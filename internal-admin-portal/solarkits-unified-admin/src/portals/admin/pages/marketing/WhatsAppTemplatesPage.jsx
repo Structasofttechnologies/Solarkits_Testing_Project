@@ -4,25 +4,30 @@ import {
   FaTimes, FaTrash, FaEdit, FaPaperPlane, FaExclamationTriangle
 } from 'react-icons/fa';
 import WhatsAppStudio from './components/WhatsAppStudio';
+import { buildCreativeFromPurposeSubHeading } from './services/emailTemplateGenerator';
+import { CAMPAIGN_OBJECTIVES, fetchPurposeConfigs } from './services/marketingDataService';
 import { marketingHttp, extractApiError } from './services/marketingApi';
 
 const DEFAULT_WA_MODAL = {
   templateDisplayName: '',
   waTemplateName: '',
+  purpose: 'product_promotion',
+  sub_heading: 'Marketing & Promotional',
   language: 'en',
   category: 'MARKETING',
   waStatus: 'APPROVED',
   ctaText: 'View Solar Kits',
   couponCode: '',
   discountValue: 0,
-  destinationUrl: 'https://solarkits.in/solar-kits',
+  destinationUrl: 'https://store.solarkits.in/preconfigured-combo-kit?utm_source=solarkits_whatsapp',
   customCreative: {
     whatsapp: {
-      body: 'Hello {{name}},\n\nExplore wholesale pricing on {{kit_name}} from SolarKits India.\n\nVisit: {{tracking_url}}',
+      body: 'Hello {{name}},\n\nExplore wholesale pricing on {{kit_name}} from SolarKits India.\n\nWhatsApp Desk: +91 77779 39842\nVisit: {{tracking_url}}',
       mediaType: 'none',
       mediaDetails: null,
       buttons: [
-        { id: 'btn_1', type: 'url', text: 'View Kit Online', url: '{{tracking_url}}' }
+        { id: 'btn_1', type: 'url', text: 'View Kit Online', url: '{{tracking_url}}' },
+        { id: 'btn_2', type: 'call', text: 'Call SolarKits Desk', phone: '+917777939842' }
       ]
     }
   }
@@ -30,6 +35,12 @@ const DEFAULT_WA_MODAL = {
 
 export default function WhatsAppTemplatesPage() {
   const [templates, setTemplates] = useState([]);
+  const [purposeConfigs, setPurposeConfigs] = useState([]);
+  const [subHeadingCatalog, setSubHeadingCatalog] = useState([]);
+  const [platformProfile, setPlatformProfile] = useState(null);
+  const [purposeFilter, setPurposeFilter] = useState('');
+  const [subHeadingFilter, setSubHeadingFilter] = useState('');
+  const [autoFillOnSwitch, setAutoFillOnSwitch] = useState(true);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [selectedIdx, setSelectedIdx] = useState(0);
@@ -45,11 +56,17 @@ export default function WhatsAppTemplatesPage() {
   const loadTemplates = async () => {
     setLoading(true);
     try {
-      const res = await marketingHttp.get('/templates?channel=whatsapp');
+      const [res, meta] = await Promise.all([
+        marketingHttp.get('/templates?channel=whatsapp'),
+        fetchPurposeConfigs(false)
+      ]);
       if (res.data?.success) {
         setTemplates(res.data.data || []);
         setSelectedIdx(0);
       }
+      if (Array.isArray(meta?.purposes)) setPurposeConfigs(meta.purposes);
+      if (Array.isArray(meta?.subHeadings)) setSubHeadingCatalog(meta.subHeadings);
+      if (meta?.platformProfile) setPlatformProfile(meta.platformProfile);
     } catch (err) {
       setBanner({ type: 'error', text: extractApiError(err, 'Failed to load WhatsApp templates') });
     } finally {
@@ -61,21 +78,79 @@ export default function WhatsAppTemplatesPage() {
     loadTemplates();
   }, []);
 
-  const curr = templates[selectedIdx] || null;
+  const availablePurposes = purposeConfigs.length > 0
+    ? purposeConfigs
+    : CAMPAIGN_OBJECTIVES.map((o) => ({ purpose_id: o.id, label: o.label }));
+
+  const purposeLabelMap = Object.fromEntries(
+    availablePurposes.map((p) => [p.purpose_id, p.label])
+  );
+
+  const subHeadingOptions = Array.from(
+    new Set([
+      ...subHeadingCatalog.map((s) => s.label),
+      ...templates.map((t) => t.sub_heading).filter(Boolean)
+    ])
+  );
+
+  const filteredTemplates = templates.filter((t) => {
+    const okP = !purposeFilter || t.purpose === purposeFilter;
+    const okS = !subHeadingFilter || t.sub_heading === subHeadingFilter;
+    return okP && okS;
+  });
+
+  const curr = filteredTemplates[selectedIdx] || filteredTemplates[0] || null;
+
+  const applyWaContextualPreset = (nextPurpose, nextSubHeading, prevState, forceApply = false) => {
+    const built = buildCreativeFromPurposeSubHeading(
+      nextPurpose,
+      nextSubHeading,
+      purposeConfigs,
+      subHeadingCatalog,
+      platformProfile
+    );
+    if (!forceApply && !autoFillOnSwitch) {
+      return {
+        ...prevState,
+        purpose: nextPurpose,
+        sub_heading: built.resolvedSubHeading
+      };
+    }
+    const baseName = `${nextPurpose}_${built.resolvedSubHeading}`
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_|_$/g, '');
+    return {
+      ...prevState,
+      purpose: nextPurpose,
+      sub_heading: built.resolvedSubHeading,
+      waTemplateName: prevState.waTemplateName || `solarkits_${baseName.slice(0, 40)}`,
+      ctaText: built.ctaText,
+      destinationUrl: built.destinationUrl,
+      customCreative: {
+        ...(prevState.customCreative || {}),
+        whatsapp: built.whatsappCreative
+      }
+    };
+  };
 
   const openCreateModal = () => {
     setEditingId(null);
-    setModalFormData(DEFAULT_WA_MODAL);
+    setAutoFillOnSwitch(true);
+    setModalFormData(applyWaContextualPreset('product_promotion', 'Marketing & Promotional', DEFAULT_WA_MODAL, true));
     setShowBuilderModal(true);
   };
 
   const openEditModal = (tmpl) => {
     setEditingId(tmpl._id);
+    setAutoFillOnSwitch(false);
     setModalFormData({
       ...DEFAULT_WA_MODAL,
       ...(tmpl.blocks_json || {}),
       templateDisplayName: tmpl.name || '',
       waTemplateName: tmpl.wa_template_name || '',
+      purpose: tmpl.purpose || tmpl.blocks_json?.purpose || 'product_promotion',
+      sub_heading: tmpl.sub_heading || tmpl.blocks_json?.sub_heading || 'Marketing & Promotional',
       language: tmpl.language || 'en',
       category: tmpl.category || 'MARKETING',
       waStatus: tmpl.wa_status || 'APPROVED',
@@ -110,7 +185,9 @@ export default function WhatsAppTemplatesPage() {
       const payload = {
         name: displayName,
         channel: 'whatsapp',
-        type: 'marketing',
+        purpose: modalFormData.purpose || 'product_promotion',
+        sub_heading: modalFormData.sub_heading || 'Marketing & Promotional',
+        type: /transactional/i.test(modalFormData.sub_heading || '') ? 'utility' : 'marketing',
         wa_template_name: metaName,
         language: modalFormData.language || 'en',
         category: modalFormData.category || 'MARKETING',
@@ -118,7 +195,7 @@ export default function WhatsAppTemplatesPage() {
         header_type: wa.mediaType === 'image' ? 'IMAGE' : wa.mediaType === 'document' ? 'DOCUMENT' : 'NONE',
         header_media_url: wa.mediaDetails?.url || '',
         body_text: wa.body || '',
-        footer_text: 'SolarKits India',
+        footer_text: wa.footerText || platformProfile?.contactPhone ? `SolarKits India | WhatsApp: ${platformProfile?.contactPhone || '+91 77779 39842'}` : 'SolarKits India | WhatsApp: +91 77779 39842',
         buttons: (wa.buttons || []).map((b) => ({
           type: b.type === 'call' ? 'PHONE_NUMBER' : 'URL',
           text: b.text,
@@ -236,19 +313,42 @@ export default function WhatsAppTemplatesPage() {
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
           <div className="lg:col-span-7 space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Saved Templates ({templates.length})</div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+              <select
+                value={purposeFilter}
+                onChange={(e) => { setPurposeFilter(e.target.value); setSelectedIdx(0); }}
+                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold cursor-pointer"
+              >
+                <option value="">All Purposes ({templates.length})</option>
+                {availablePurposes.map((p) => (
+                  <option key={p.purpose_id} value={p.purpose_id}>{p.label}</option>
+                ))}
+              </select>
+              <select
+                value={subHeadingFilter}
+                onChange={(e) => { setSubHeadingFilter(e.target.value); setSelectedIdx(0); }}
+                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold cursor-pointer"
+              >
+                <option value="">All Sub-Headings</option>
+                {subHeadingOptions.map((sh) => (
+                  <option key={sh} value={sh}>{sh}</option>
+                ))}
+              </select>
               <input
                 type="text"
-                placeholder="Test phone (e.g. +919876543210)"
+                placeholder="Test phone (e.g. +917777939842)"
                 value={testTargetPhone}
                 onChange={(e) => setTestTargetPhone(e.target.value)}
-                className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs w-56"
+                className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs w-full"
               />
             </div>
 
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Saved Templates ({filteredTemplates.length})</div>
+            </div>
+
             <div className="space-y-3">
-              {templates.map((t, idx) => (
+              {filteredTemplates.map((t, idx) => (
                 <div
                   key={t._id}
                   onClick={() => setSelectedIdx(idx)}
@@ -258,8 +358,17 @@ export default function WhatsAppTemplatesPage() {
                       : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-slate-300'
                   }`}
                 >
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="font-mono text-xs font-bold text-slate-500 dark:text-slate-400">{t.wa_template_name || t.name}</span>
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 mb-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700">
+                        {purposeLabelMap[t.purpose] || t.purpose || 'General'}
+                      </span>
+                      {t.sub_heading && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700">
+                          {t.sub_heading}
+                        </span>
+                      )}
+                    </div>
                     <button
                       type="button"
                       onClick={(e) => { e.stopPropagation(); handleStatusToggle(t); }}
@@ -270,6 +379,7 @@ export default function WhatsAppTemplatesPage() {
                       <FaCheckCircle className="w-2.5 h-2.5" /> {t.wa_status || 'DRAFT'}
                     </button>
                   </div>
+                  <div className="font-mono text-[10px] font-bold text-slate-400 mb-1">{t.wa_template_name || t.name}</div>
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white mb-1">{t.name}</h3>
                   <p className="text-xs text-slate-500 line-clamp-2 mb-3">{t.body_text}</p>
                   {t.last_error && <p className="text-[11px] text-rose-600 mb-2">Last Test Error: {t.last_error}</p>}
@@ -368,11 +478,52 @@ export default function WhatsAppTemplatesPage() {
               </button>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs font-bold text-slate-600 mb-1">Display Name *</label>
-                <input type="text" value={modalFormData.templateDisplayName} onChange={(e) => setModalFormData({ ...modalFormData, templateDisplayName: e.target.value })} placeholder="e.g. Q4 5kW Solar Promo" className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-semibold" />
+                <input type="text" value={modalFormData.templateDisplayName} onChange={(e) => setModalFormData({ ...modalFormData, templateDisplayName: e.target.value })} placeholder="e.g. PM Surya Ghar DCR WhatsApp Alert" className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-semibold" />
               </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">Campaign Purpose *</label>
+                <select
+                  value={modalFormData.purpose || 'product_promotion'}
+                  onChange={(e) => {
+                    const nextP = e.target.value;
+                    const pDoc = availablePurposes.find((p) => p.purpose_id === nextP);
+                    const nextSub = pDoc?.default_sub_heading || modalFormData.sub_heading;
+                    setModalFormData((prev) => applyWaContextualPreset(nextP, nextSub, prev));
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-semibold cursor-pointer"
+                >
+                  {availablePurposes.map((p) => (
+                    <option key={p.purpose_id} value={p.purpose_id}>{p.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-bold text-slate-600">Sub-Heading / Theme *</label>
+                  <button
+                    type="button"
+                    onClick={() => setModalFormData((prev) => applyWaContextualPreset(prev.purpose, prev.sub_heading, prev, true))}
+                    className="text-[10px] font-bold text-emerald-600 hover:underline cursor-pointer"
+                  >
+                    Auto-Fill Content
+                  </button>
+                </div>
+                <select
+                  value={modalFormData.sub_heading || 'Marketing & Promotional'}
+                  onChange={(e) => setModalFormData((prev) => applyWaContextualPreset(prev.purpose, e.target.value, prev))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-semibold cursor-pointer"
+                >
+                  {subHeadingOptions.map((sh) => (
+                    <option key={sh} value={sh}>{sh}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs font-bold text-slate-600 mb-1">Meta Template Name (snake_case) *</label>
                 <input type="text" value={modalFormData.waTemplateName} onChange={(e) => setModalFormData({ ...modalFormData, waTemplateName: e.target.value })} placeholder="e.g. solarkits_5kw_promo" className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-mono" />
@@ -394,7 +545,28 @@ export default function WhatsAppTemplatesPage() {
               </div>
             </div>
 
-            <WhatsAppStudio formData={modalFormData} setFormData={setModalFormData} selectedKitObjects={[]} />
+            <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-200/70 text-[11px]">
+              <label className="flex items-center gap-2 font-semibold text-emerald-900 dark:text-emerald-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoFillOnSwitch}
+                  onChange={(e) => setAutoFillOnSwitch(e.target.checked)}
+                  className="accent-emerald-600"
+                />
+                Auto-load matching banner media, copy &amp; WhatsApp buttons when Purpose or Sub-Heading changes
+              </label>
+            </div>
+
+            <WhatsAppStudio
+              formData={modalFormData}
+              setFormData={setModalFormData}
+              selectedKitObjects={[]}
+              purpose={modalFormData.purpose}
+              subHeading={modalFormData.sub_heading}
+              purposeConfigs={purposeConfigs}
+              subHeadingCatalog={subHeadingCatalog}
+              platformProfile={platformProfile}
+            />
 
             <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100 dark:border-slate-800">
               <button type="button" onClick={() => setShowBuilderModal(false)} className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer">

@@ -1,5 +1,6 @@
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import WebsiteTelemetryTracker from "./components/WebsiteTelemetryTracker";
+import CookieConsentBanner from "./components/CookieConsentBanner";
 import FranchiseLanding from "./pages/FranchiseLanding";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
@@ -34,6 +35,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <WebsiteTelemetryTracker />
+      <CookieConsentBanner privacyHref="https://solarkits.in/privacy-policy" />
       <Routes>
         {/* Solarkits B2B Platform & Franchisee Storefront Routes */}
         <Route path="/" element={<FranchiseLanding />} />

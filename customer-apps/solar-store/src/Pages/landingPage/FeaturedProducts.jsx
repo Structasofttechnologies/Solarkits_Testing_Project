@@ -673,7 +673,7 @@ export default function FeaturedProducts({ productsConfig }) {
                         <input
                           type="text"
                           maxLength={6}
-                          placeholder="Enter 6-digit Pincode (e.g. 302001)"
+                          placeholder="Enter 6-digit Pincode"
                           value={pincodeInput}
                           onChange={(e) => {
                             setPincodeInput(e.target.value.replace(/\D/g, ""));
@@ -758,30 +758,6 @@ export default function FeaturedProducts({ productsConfig }) {
                       {pincodeError}
                     </p>
                   )}
-
-                  {/* Popular hub quick suggestions */}
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-blue-200/80">
-                    <span className="text-[10px] uppercase font-bold text-white/50 mr-1">Popular Hubs:</span>
-                    {[
-                      { city: "Jaipur", pin: "302001" },
-                      { city: "Rajkot", pin: "360001" },
-                      { city: "Ahmedabad", pin: "380001" },
-                      { city: "Surat", pin: "395001" },
-                      { city: "Pune", pin: "411001" },
-                    ].map((hub) => (
-                      <button
-                        key={hub.pin}
-                        type="button"
-                        onClick={() => {
-                          setPincodeInput(hub.pin);
-                          handlePincodeSubmit(null, hub.pin);
-                        }}
-                        className="px-2 py-0.5 rounded-md bg-white/10 hover:bg-white/20 text-amber-300 font-semibold cursor-pointer text-[10px] transition-colors"
-                      >
-                        {hub.city} ({hub.pin})
-                      </button>
-                    ))}
-                  </div>
                 </div>
               )}
             </div>

@@ -92,6 +92,11 @@ router.put('/senders/:id', controller.updateSender);
 router.delete('/senders/:id', controller.deleteSender);
 router.post('/senders/test', controller.testSender);
 
+// Purposes & Sub-Headings Config (Dynamic MongoDB Catalog)
+router.get('/purposes', controller.getPurposeConfigs);
+router.post('/purposes', controller.upsertPurposeConfig);
+router.put('/purposes/:purposeId', controller.upsertPurposeConfig);
+
 // Templates CRUD & Testing
 router.get('/templates', controller.getTemplates);
 router.post('/templates', controller.createTemplate);
@@ -100,10 +105,13 @@ router.delete('/templates/:id', controller.deleteTemplate);
 router.patch('/templates/:id/status', controller.patchTemplateStatus);
 router.post('/templates/:id/test', controller.testTemplate);
 
-// Tracking Links & UTM Manager
+// Tracking Links, Visitor Cookie Profiles & UTM Manager
 router.get('/tracking-links', controller.getTrackingLinks);
 router.post('/tracking-links', controller.createTrackingLink);
 router.delete('/tracking-links/:id', controller.deleteTrackingLink);
+router.get('/visitor-cookies', controller.getVisitorCookies);
+router.get('/cookie-config', controller.getCookieConfig);
+router.put('/cookie-config', controller.updateCookieConfig);
 
 // Seasonal Coupons (Backed by OfferMaster)
 router.get('/coupons', controller.getCoupons);

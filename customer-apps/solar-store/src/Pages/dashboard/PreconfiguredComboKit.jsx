@@ -1503,9 +1503,9 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
               )}
             </div>
 
-            {/* Mobile Controls */}
-            <div className="lg:hidden flex items-center gap-2 w-full">
-              <div className="flex bg-surface-hover rounded-lg p-1 border border-border">
+            {/* Mobile & Tablet Controls (<1024px) */}
+            <div className="lg:hidden flex flex-wrap items-center gap-2 w-full">
+              <div className="flex bg-surface-hover rounded-lg p-1 border border-border shrink-0">
                 <IconButton
                   onClick={() => setViewMode("grid")}
                   variant={viewMode === "grid" ? "primary" : "ghost"}
@@ -1528,11 +1528,20 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
                 onClick={() => setShowInStockOnly(!showInStockOnly)}
                 variant={showInStockOnly ? "success" : "secondary"}
                 size="md"
-                fullWidth
                 leftIcon={showInStockOnly ? <FiCheckSquare size={16} /> : <FiSquare size={16} />}
-                className={showInStockOnly ? "bg-green-50 border-green-200 text-green-700" : ""}
+                className={`flex-1 min-w-[110px] ${showInStockOnly ? "bg-green-50 border-green-200 text-green-700" : ""}`}
               >
                 In Stock
+              </Button>
+
+              <Button
+                onClick={() => setIsCompareDrawerOpen(true)}
+                variant={comparedKits.length > 0 ? "primary" : "secondary"}
+                size="md"
+                leftIcon={<FiLayers size={15} />}
+                className={`shrink-0 ${comparedKits.length > 0 ? "bg-amber-500 hover:bg-amber-600 text-white font-bold" : ""}`}
+              >
+                Compare {comparedKits.length > 0 ? `(${comparedKits.length})` : ""}
               </Button>
 
               <Button
@@ -1540,8 +1549,9 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
                 variant="primary"
                 size="md"
                 leftIcon={<FiFilter size={16} />}
+                className="shrink-0"
               >
-                <span className="flex items-center gap-2">
+                <span className="flex items-center gap-1.5">
                   Filter
                   {activeFiltersCount > 0 && (
                     <span className="bg-white/20 text-white rounded-full w-5 h-5 text-xs flex items-center justify-center font-bold">
@@ -1567,7 +1577,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
                   Clear Main
                 </Button>
               </div>
-              <div className="grid grid-cols-5 gap-4">
+              <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
                 <Dropdown
                   label="Industry Type"
                   options={industryTypeOptions}

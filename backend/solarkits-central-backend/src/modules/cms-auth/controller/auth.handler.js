@@ -3,6 +3,7 @@ const nodemailer = require('../utils/nodemailer');
 const yourbulksms = require('../utils/yourbulksms');
 const jwt = require('../utils/jsonwebtoken');
 const bcrypt = require('bcrypt');
+const { buildCookieOptions, buildClearCookieOptions } = require('../../../utils/cookieConfig.util');
 
 const CmsUser = require('../models/user_db/cms_users.schema');
 const CmsRole = require('../models/user_db/cms_roles.schema');
@@ -24,13 +25,6 @@ const ms_conversion = (time) => {
   const value = parseInt(time.slice(0, -1));
   const map = { s: 1000, m: 60000, h: 3600000, d: 86400000 };
   return map[unit] ? value * map[unit] : null;
-};
-
-const cookieOptions = {
-  httpOnly: true,
-  secure: process.env.NODE_ENV === 'production',
-  sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
-  path: '/',
 };
 
 const _get_url_prefix = async (userId, userRoleId = null) => {
@@ -564,10 +558,8 @@ const login = async (req, res) => {
       REFRESH_EXP
     );
 
-    res.cookie('refresh_token', refresh_token, {
-      ...cookieOptions,
-      maxAge: ms_conversion(REFRESH_EXP) || 30 * 24 * 60 * 60 * 1000,
-    });
+    const refreshMaxAge = ms_conversion(REFRESH_EXP) || 30 * 24 * 60 * 60 * 1000;
+    res.cookie('refresh_token', refresh_token, buildCookieOptions(req, refreshMaxAge));
 
     const token = jwt.generate_token(
       { user: { id: userIdStr, token_version: tokenVersion, token_type: 'access' } },
@@ -598,7 +590,7 @@ const login = async (req, res) => {
 
 // ─── GET /identify-user-panel ─────────────────────────────────────────────────
 const identify_user_panel = async (req, res) => {
-  const clearCookie = () => res.clearCookie('refresh_token', cookieOptions);
+  const clearCookie = () => res.clearCookie('refresh_token', buildClearCookieOptions(req));
   try {
     const rawAuth = req.headers['authorization'] || req.headers['x-access-token'];
     const authHeaderToken = rawAuth ? (rawAuth.startsWith('Bearer ') ? rawAuth.slice(7) : rawAuth) : null;
@@ -682,7 +674,7 @@ const identify_user_panel = async (req, res) => {
 
 // ─── POST /refresh-access-token ───────────────────────────────────────────────
 const refresh_access_token = async (req, res) => {
-  const clearCookie = () => res.clearCookie('refresh_token', cookieOptions);
+  const clearCookie = () => res.clearCookie('refresh_token', buildClearCookieOptions(req));
   try {
     const rawAuth = req.headers['authorization'] || req.headers['x-access-token'];
     const authHeaderToken = rawAuth ? (rawAuth.startsWith('Bearer ') ? rawAuth.slice(7) : rawAuth) : null;
@@ -747,10 +739,11 @@ const refresh_access_token = async (req, res) => {
       { user: { id: user._id.toString(), token_version: user.token_version, token_type: 'refresh' } },
       REFRESH_EXP
     );
-    res.cookie('refresh_token', new_refresh_token, {
-      ...cookieOptions,
-      maxAge: ms_conversion(REFRESH_EXP) || 30 * 24 * 60 * 60 * 1000,
-    });
+    res.cookie(
+      'refresh_token',
+      new_refresh_token,
+      buildCookieOptions(req, ms_conversion(REFRESH_EXP) || 30 * 24 * 60 * 60 * 1000)
+    );
 
     const detailedPayload = await _get_detailed_auth_response(user);
 
@@ -772,7 +765,7 @@ const refresh_access_token = async (req, res) => {
 // ─── POST /logout ─────────────────────────────────────────────────────────────
 const logout = async (req, res) => {
   try {
-    res.clearCookie('refresh_token', cookieOptions);
+    res.clearCookie('refresh_token', buildClearCookieOptions(req));
     return res.status(200).json({ status: 'success', message: 'Logged out successfully.' });
   } catch (error) {
     console.error('Error in logout:', error);

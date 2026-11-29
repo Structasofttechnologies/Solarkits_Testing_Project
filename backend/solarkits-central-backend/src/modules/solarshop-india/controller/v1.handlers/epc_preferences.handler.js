@@ -319,12 +319,24 @@ exports.submit_preferences = async (req, res) => {
       updated_at: now
     };
 
-    if (req.body.email_marketing_consent !== undefined) {
+    const hasEmailConsentField = req.body.email_marketing_consent !== undefined;
+    const hasWhatsappConsentField = req.body.whatsapp_marketing_consent !== undefined;
+    const isProfileConsentLockedUpdate = req.body.consent_source === 'epc_profile_page';
+
+    if (!isProfileConsentLockedUpdate && hasEmailConsentField) {
       updateSet.email_marketing_consent = Boolean(email_marketing_consent);
     }
-    if (req.body.whatsapp_marketing_consent !== undefined) {
+    if (!isProfileConsentLockedUpdate && hasWhatsappConsentField) {
       updateSet.whatsapp_marketing_consent = Boolean(whatsapp_marketing_consent);
     }
+
+    const existingPref = await EpcPreference.findOne({ epc_id: epcId }).lean().catch(() => null);
+    const effectiveEmailConsent = !isProfileConsentLockedUpdate && hasEmailConsentField
+      ? Boolean(email_marketing_consent)
+      : Boolean(existingPref?.email_marketing_consent);
+    const effectiveWhatsappConsent = !isProfileConsentLockedUpdate && hasWhatsappConsentField
+      ? Boolean(whatsapp_marketing_consent)
+      : Boolean(existingPref?.whatsapp_marketing_consent);
 
     const preferenceDoc = await EpcPreference.findOneAndUpdate(
       { epc_id: epcId },
@@ -336,8 +348,8 @@ exports.submit_preferences = async (req, res) => {
             details: {
               industries_count: indObjIds.length,
               kits_count: kitObjIds.length,
-              email_consent: Boolean(email_marketing_consent),
-              whatsapp_consent: Boolean(whatsapp_marketing_consent)
+              email_consent: effectiveEmailConsent,
+              whatsapp_consent: effectiveWhatsappConsent
             },
             created_at: now
           }
@@ -346,14 +358,16 @@ exports.submit_preferences = async (req, res) => {
       { upsert: true, new: true, setDefaultsOnInsert: true }
     );
 
-    // Save formal consent audit record
-    await EpcMarketingConsent.create({
-      epc_id: epcId,
-      email_consent: Boolean(email_marketing_consent),
-      whatsapp_consent: Boolean(whatsapp_marketing_consent),
-      consent_source: req.body.consent_source || 'first_login_popup',
-      consent_version: 'v1.0'
-    });
+    // Save formal consent audit record only when marketing consent was actually collected/updated (login/signup/onboarding, never overwritten by profile page)
+    if (!isProfileConsentLockedUpdate && (hasEmailConsentField || hasWhatsappConsentField)) {
+      await EpcMarketingConsent.create({
+        epc_id: epcId,
+        email_consent: Boolean(email_marketing_consent),
+        whatsapp_consent: Boolean(whatsapp_marketing_consent),
+        consent_source: req.body.consent_source || 'first_login_popup',
+        consent_version: 'v1.0'
+      });
+    }
 
     return res.status(200).json({
       status: 'success',

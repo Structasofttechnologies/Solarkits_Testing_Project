@@ -49,7 +49,8 @@ import {
   DEFAULT_EXECUTIVE_CREATIVE,
   PLATFORM_LINK_GROUPS,
   findPlatformLinkMeta,
-  generateResponsiveEmailHtml
+  generateResponsiveEmailHtml,
+  buildCreativeFromPurposeSubHeading
 } from './services/emailTemplateGenerator';
 import {
   CAMPAIGN_OBJECTIVES,
@@ -88,6 +89,10 @@ export default function CreateCampaignWizard() {
   const [couponsList, setCouponsList] = useState([]);
   const [sendersList, setSendersList] = useState([]);
   const [dbTemplates, setDbTemplates] = useState([]);
+  const [purposeConfigs, setPurposeConfigs] = useState([]);
+  const [subHeadingCatalog, setSubHeadingCatalog] = useState([]);
+  const [platformProfile, setPlatformProfile] = useState(null);
+  const [showAllPurposeTemplates, setShowAllPurposeTemplates] = useState(false);
   const [marketingStates, setMarketingStates] = useState([]);
   const [leadSourcesList, setLeadSourcesList] = useState([]);
   const [govtTenderConfigsList, setGovtTenderConfigsList] = useState([]);
@@ -143,6 +148,7 @@ export default function CreateCampaignWizard() {
 
     // Step 3: Purpose, Kits & Coupon Engine
     objective: 'seasonal_coupon',
+    subHeading: 'Marketing & Promotional',
     destinationUrl: 'https://store.solarkits.in/preconfigured-combo-kit?utm_source=solarkits_marketing',
     ctaText: DEFAULT_EXECUTIVE_CREATIVE.primaryCtaText,
     selectedKitIds: [],
@@ -252,8 +258,25 @@ export default function CreateCampaignWizard() {
         setOwnersList(resources.owners || []);
         setIndustriesList(resources.industries || []);
         setCouponsList(resources.coupons || []);
-        if (Array.isArray(mktStatesRes)) setMarketingStates(mktStatesRes);
+        setMarketingStates(Array.isArray(mktStatesRes) ? mktStatesRes : []);
         if (Array.isArray(tList)) setGovtTenderConfigsList(tList);
+        if (Array.isArray(resources.purposes)) setPurposeConfigs(resources.purposes);
+        if (Array.isArray(resources.subHeadings)) setSubHeadingCatalog(resources.subHeadings);
+        if (resources.platformProfile) {
+          setPlatformProfile(resources.platformProfile);
+          setFormData((prev) => ({
+            ...prev,
+            customCreative: {
+              ...prev.customCreative,
+              contactPhone: resources.platformProfile.contactPhone || prev.customCreative?.contactPhone,
+              contactEmail: resources.platformProfile.brandEmail || prev.customCreative?.contactEmail,
+              trustMetrics:
+                Array.isArray(resources.platformProfile.trustMetrics) && resources.platformProfile.trustMetrics.length
+                  ? resources.platformProfile.trustMetrics
+                  : prev.customCreative?.trustMetrics
+            }
+          }));
+        }
 
         const allSenders = sendersRes?.data?.data || sendersRes?.data?.senders || [];
         setSendersList(allSenders);
@@ -723,10 +746,33 @@ export default function CreateCampaignWizard() {
     });
   };
 
-  // Objective change handler - aligned with MarketingCampaign.campaign_objective schema enum
+  // Objective & Sub-Heading change handlers - aligned with MarketingPurposeConfig & schema enum
+  const applyPurposeSubHeadingToDraft = (nextObjective, nextSubHeading, prev) => {
+    const built = buildCreativeFromPurposeSubHeading(
+      nextObjective,
+      nextSubHeading,
+      purposeConfigs,
+      subHeadingCatalog,
+      platformProfile
+    );
+    const prevCr = prev.customCreative || {};
+    return {
+      subHeading: built.resolvedSubHeading,
+      emailSubject: built.emailSubject,
+      emailPreviewText: built.emailPreviewText,
+      customCreative: {
+        ...prevCr,
+        ...built.customCreative,
+        systemTiers: prevCr.systemTiers,
+        whatsapp: built.whatsappCreative
+      }
+    };
+  };
+
   const handleObjectiveChange = (newObjective) => {
-    let nextCta = formData.ctaText;
-    let nextUrl = formData.destinationUrl;
+    const pDoc = purposeConfigs.find((p) => p.purpose_id === newObjective);
+    let nextCta = pDoc?.cta_text || formData.ctaText;
+    let nextUrl = pDoc?.destination_url || formData.destinationUrl;
     let nextHasCoupon = formData.hasCoupon;
 
     if (newObjective === 'seasonal_coupon') {
@@ -741,7 +787,7 @@ export default function CreateCampaignWizard() {
       nextUrl = 'https://store.solarkits.in/auth/signup?utm_source=solarkits_marketing&utm_campaign=epc_onboarding';
     } else if (newObjective === 'store_visits') {
       nextCta = 'Locate Nearest Franchise Depot & Claim Pass';
-      nextUrl = 'https://store.solarkits.in/store-locator?utm_source=solarkits_marketing&utm_campaign=store_visits';
+      nextUrl = 'https://franchise.solarkits.in/?utm_source=solarkits_marketing&utm_campaign=store_visits';
     } else if (newObjective === 'product_promotion') {
       nextCta = 'Explore Pre-Configured Solar Kits & Specs';
       nextUrl = 'https://store.solarkits.in/preconfigured-combo-kit?utm_source=solarkits_marketing&utm_campaign=product_promotion';
@@ -756,13 +802,19 @@ export default function CreateCampaignWizard() {
       nextUrl = 'https://store.solarkits.in/browse/govt-tender?utm_source=solarkits_marketing&utm_campaign=govt_tender_promotion';
     }
 
+    const nextSub = pDoc?.default_sub_heading || formData.subHeading || 'Marketing & Promotional';
+
     setFormData(prev => {
-      const prevCr = prev.customCreative || {};
+      const contextual = !prev.selectedEmailTemplateId && !prev.selectedWhatsAppTemplateId
+        ? applyPurposeSubHeadingToDraft(newObjective, nextSub, prev)
+        : { subHeading: nextSub };
+      const prevCr = contextual.customCreative || prev.customCreative || {};
       const nextBtns = Array.isArray(prevCr.ctaButtons) && prevCr.ctaButtons.length > 0
         ? prevCr.ctaButtons.map((b, i) => (i === 0 ? { ...b, text: nextCta, url: nextUrl } : b))
         : prevCr.ctaButtons;
       return {
         ...prev,
+        ...contextual,
         objective: newObjective,
         hasCoupon: nextHasCoupon,
         ctaText: nextCta,
@@ -773,6 +825,18 @@ export default function CreateCampaignWizard() {
           destinationUrl: nextUrl,
           ...(nextBtns ? { ctaButtons: nextBtns } : {})
         }
+      };
+    });
+  };
+
+  const handleSubHeadingChange = (nextSub) => {
+    setFormData((prev) => {
+      const contextual = applyPurposeSubHeadingToDraft(prev.objective, nextSub, prev);
+      return {
+        ...prev,
+        ...contextual,
+        ctaText: contextual.customCreative?.primaryCtaText || prev.ctaText,
+        destinationUrl: contextual.customCreative?.destinationUrl || prev.destinationUrl
       };
     });
   };
@@ -1838,7 +1902,7 @@ export default function CreateCampaignWizard() {
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5 uppercase tracking-wider">
                 Campaign Purpose / Strategic Objective *
@@ -1848,9 +1912,40 @@ export default function CreateCampaignWizard() {
                 onChange={(e) => handleObjectiveChange(e.target.value)}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 text-slate-900 dark:text-white text-sm font-semibold focus:outline-hidden focus:border-indigo-500 cursor-pointer"
               >
-                {CAMPAIGN_OBJECTIVES.map(obj => (
+                {(purposeConfigs.length > 0
+                  ? purposeConfigs.map((p) => ({ id: p.purpose_id, label: p.label, desc: p.description }))
+                  : CAMPAIGN_OBJECTIVES
+                ).map(obj => (
                   <option key={obj.id} value={obj.id}>
                     {obj.label || obj.name} {obj.desc ? `— ${obj.desc}` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5 uppercase tracking-wider">
+                Template Sub-Heading / Theme *
+              </label>
+              <select
+                value={formData.subHeading || 'Marketing & Promotional'}
+                onChange={(e) => handleSubHeadingChange(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 text-slate-900 dark:text-white text-sm font-semibold focus:outline-hidden focus:border-indigo-500 cursor-pointer"
+              >
+                {(subHeadingCatalog.length > 0
+                  ? subHeadingCatalog
+                  : [
+                      { label: 'Marketing & Promotional' },
+                      { label: 'Commercial / Bulk Sales' },
+                      { label: 'Transactional / Order & Dispatch Update' },
+                      { label: 'PM Surya Ghar Yojana (Residential Subsidy)' },
+                      { label: 'Govt & PSU Tender Kits' },
+                      { label: 'EPC Onboarding & KYC Verification' },
+                      { label: 'Franchise Store & Territory Partner' }
+                    ]
+                ).map((sh) => (
+                  <option key={sh.label} value={sh.label}>
+                    {sh.label}
                   </option>
                 ))}
               </select>
@@ -3195,67 +3290,141 @@ export default function CreateCampaignWizard() {
           </div>
 
           {/* MongoDB Saved Templates & Subject Quick Binding */}
-          <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-            {(formData.channel === 'EMAIL' || formData.channel === 'BOTH') && (
-              <>
+          <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-700/60">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-bold text-[10px]">
+                  Purpose: {purposeConfigs.find((p) => p.purpose_id === formData.objective)?.label || formData.objective}
+                </span>
+                {formData.subHeading && (
+                  <span className="px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 font-semibold text-[10px]">
+                    Sub-Heading: {formData.subHeading}
+                  </span>
+                )}
+              </div>
+              <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showAllPurposeTemplates}
+                  onChange={(e) => setShowAllPurposeTemplates(e.target.checked)}
+                  className="accent-indigo-600"
+                />
+                Show templates from all purposes ({dbTemplates.length})
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {(formData.channel === 'EMAIL' || formData.channel === 'BOTH') && (
+                <>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Email Subject Line *</label>
+                    <input
+                      type="text"
+                      value={formData.emailSubject}
+                      onChange={(e) => setFormData({ ...formData, emailSubject: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-semibold"
+                      placeholder="Subject line..."
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                      Saved DB Email Template ({showAllPurposeTemplates ? 'All Purposes' : 'Filtered by Purpose'})
+                    </label>
+                    <select
+                      value={formData.selectedEmailTemplateId}
+                      onChange={(e) => {
+                        const sel = dbTemplates.find((t) => String(t._id) === e.target.value);
+                        if (!sel) {
+                          setFormData((p) => ({
+                            ...p,
+                            selectedEmailTemplateId: '',
+                            templateMode: 'custom'
+                          }));
+                          return;
+                        }
+                        const savedBlocks = sel.blocks_json || {};
+                        const hydratedCreative = savedBlocks.customCreative
+                          ? { ...DEFAULT_EXECUTIVE_CREATIVE, ...savedBlocks.customCreative }
+                          : null;
+                        setFormData((p) => ({
+                          ...p,
+                          selectedEmailTemplateId: e.target.value,
+                          subHeading: sel.sub_heading || savedBlocks.sub_heading || p.subHeading,
+                          emailSubject: sel.subject || savedBlocks.emailSubject || p.emailSubject,
+                          emailPreviewText: sel.preview_text || savedBlocks.emailPreviewText || p.emailPreviewText,
+                          ctaText: savedBlocks.ctaText || hydratedCreative?.primaryCtaText || p.ctaText,
+                          destinationUrl: savedBlocks.destinationUrl || hydratedCreative?.destinationUrl || p.destinationUrl,
+                          templateMode: 'preset',
+                          ...(hydratedCreative ? { customCreative: { ...hydratedCreative, whatsapp: p.customCreative?.whatsapp } } : {})
+                        }));
+                      }}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-semibold cursor-pointer"
+                    >
+                      <option value="">-- Use Custom Email Studio Design Below --</option>
+                      {dbTemplates
+                        .filter((t) => t.channel === 'email' && (showAllPurposeTemplates || !t.purpose || t.purpose === formData.objective))
+                        .map((t) => (
+                          <option key={t._id} value={String(t._id)}>
+                            {t.name}{t.sub_heading ? ` — [${t.sub_heading}]` : ''}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                </>
+              )}
+              {(formData.channel === 'WHATSAPP' || formData.channel === 'BOTH') && (
                 <div>
-                  <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Email Subject Line *</label>
-                  <input
-                    type="text"
-                    value={formData.emailSubject}
-                    onChange={(e) => setFormData({ ...formData, emailSubject: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-semibold"
-                    placeholder="Subject line..."
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Bind Saved DB Email Template (Optional)</label>
+                  <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                    Saved DB WhatsApp Template ({showAllPurposeTemplates ? 'All Purposes' : 'Filtered by Purpose'})
+                  </label>
                   <select
-                    value={formData.selectedEmailTemplateId}
+                    value={formData.selectedWhatsAppTemplateId}
                     onChange={(e) => {
                       const sel = dbTemplates.find((t) => String(t._id) === e.target.value);
+                      if (!sel) {
+                        setFormData((p) => ({ ...p, selectedWhatsAppTemplateId: '', templateMode: 'custom' }));
+                        return;
+                      }
+                      const waHydrated = {
+                        body: sel.body_text || '',
+                        mediaType: sel.header_type === 'IMAGE' ? 'image' : sel.header_type === 'DOCUMENT' ? 'document' : 'none',
+                        mediaDetails: sel.header_media_url ? { url: sel.header_media_url, name: sel.name } : null,
+                        footerText: sel.footer_text || '',
+                        buttons: Array.isArray(sel.buttons)
+                          ? sel.buttons.map((b, i) => ({
+                              id: `btn_${i}`,
+                              type: b.type === 'PHONE_NUMBER' ? 'call' : 'url',
+                              text: b.text,
+                              url: b.url,
+                              phone: b.phone_number
+                            }))
+                          : []
+                      };
                       setFormData((p) => ({
                         ...p,
-                        selectedEmailTemplateId: e.target.value,
-                        emailSubject: sel?.subject || p.emailSubject,
-                        templateMode: e.target.value ? 'preset' : 'custom'
+                        selectedWhatsAppTemplateId: e.target.value,
+                        subHeading: sel.sub_heading || p.subHeading,
+                        templateMode: 'preset',
+                        customCreative: {
+                          ...(p.customCreative || {}),
+                          whatsapp: waHydrated
+                        }
                       }));
                     }}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-semibold"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-semibold cursor-pointer"
                   >
-                    <option value="">-- Use Custom Email Studio Design Below --</option>
-                    {dbTemplates.filter((t) => t.channel === 'email').map((t) => (
-                      <option key={t._id} value={String(t._id)}>
-                        {t.name} [{t.status}]
-                      </option>
-                    ))}
+                    <option value="">-- Use Custom WhatsApp Studio Message Below --</option>
+                    {dbTemplates
+                      .filter((t) => t.channel === 'whatsapp' && (showAllPurposeTemplates || !t.purpose || t.purpose === formData.objective))
+                      .map((t) => (
+                        <option key={t._id} value={String(t._id)}>
+                          {t.name}{t.sub_heading ? ` — [${t.sub_heading}]` : ''}
+                        </option>
+                      ))}
                   </select>
                 </div>
-              </>
-            )}
-            {(formData.channel === 'WHATSAPP' || formData.channel === 'BOTH') && (
-              <div>
-                <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Bind Saved DB WhatsApp Template (Optional)</label>
-                <select
-                  value={formData.selectedWhatsAppTemplateId}
-                  onChange={(e) =>
-                    setFormData((p) => ({
-                      ...p,
-                      selectedWhatsAppTemplateId: e.target.value,
-                      templateMode: e.target.value ? 'preset' : 'custom'
-                    }))
-                  }
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-semibold"
-                >
-                  <option value="">-- Use Custom WhatsApp Studio Message Below --</option>
-                  {dbTemplates.filter((t) => t.channel === 'whatsapp').map((t) => (
-                    <option key={t._id} value={String(t._id)}>
-                      {t.name} ({t.wa_template_name || 'meta'}) [{t.status}]
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
+              )}
+            </div>
           </div>
 
           {/* Render Active Studio */}
@@ -3266,6 +3435,11 @@ export default function CreateCampaignWizard() {
               selectedKitObjects={selectedKitObjects}
               allKitsCatalog={dynamicAreaKits}
               warehousesList={warehousesList}
+              purpose={formData.objective}
+              subHeading={formData.subHeading}
+              purposeConfigs={purposeConfigs}
+              subHeadingCatalog={subHeadingCatalog}
+              platformProfile={platformProfile}
             />
           )}
 
@@ -3276,6 +3450,10 @@ export default function CreateCampaignWizard() {
               selectedKitObjects={selectedKitObjects}
               allKitsCatalog={displayedStep3Kits}
               campaignObjective={formData.objective}
+              subHeading={formData.subHeading}
+              purposeConfigs={purposeConfigs}
+              subHeadingCatalog={subHeadingCatalog}
+              platformProfile={platformProfile}
               warehousesList={warehousesList}
             />
           )}

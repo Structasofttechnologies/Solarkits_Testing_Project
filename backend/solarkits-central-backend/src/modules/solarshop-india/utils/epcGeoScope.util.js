@@ -1,0 +1,278 @@
+const GeoLevel1 = require("../models/geolocation_db/geo_level_1.schema");
+const GeoLevel2 = require("../models/geolocation_db/geo_level_2.schema");
+const EpcCompany = require("../models/india_core_db/epc_companies.schema");
+const EpcCompanyGst = require("../models/india_core_db/epc_company_gst.schema");
+const EpcAccountLocation = require("../models/india_solarshop_db/epc_account_locations.schema");
+const EpcOffice = require("../models/india_solarshop_db/epc_offices.schema");
+const { getStateNameFromGstCode } = require("../../../utils/gstStateCodes");
+
+const escapeRegex = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+async function findGeoStateByName(name) {
+  if (!name) return null;
+  return GeoLevel1.findOne({
+    name: new RegExp(`^${escapeRegex(name.trim())}$`, "i"),
+    $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }],
+  })
+    .select("name is_active")
+    .lean();
+}
+
+/**
+ * Resolves ALL verified/registered GSTINs, States, and Districts for an EPC account
+ * dynamically from MongoDB (`EpcCompanyGst`, `EpcAccountLocation`, `EpcOffice`, `EpcCompany`, `EpcAccount`).
+ */
+async function resolveEpcRegisteredGeoAndGst(accountDoc) {
+  if (!accountDoc) {
+    return {
+      primaryLocation: null,
+      registeredStates: [],
+      registeredDistricts: [],
+      gstNumbers: [],
+      gstCount: 0,
+      gstin: null,
+      stateDoc: null,
+      districtDoc: null,
+    };
+  }
+
+  const companyId = accountDoc.company_id || null;
+
+  const [accountLocations, companyGsts, companyDoc, offices] = await Promise.all([
+    EpcAccountLocation.find({ account_id: accountDoc._id, deleted_at: null })
+      .sort({ is_primary: -1, created_at: 1 })
+      .lean(),
+    companyId
+      ? EpcCompanyGst.find({ company_id: companyId, deleted_at: null }).lean()
+      : Promise.resolve([]),
+    companyId
+      ? EpcCompany.findOne({ _id: companyId, deleted_at: null })
+          .select("working_states name legal_name brand_name")
+          .lean()
+      : Promise.resolve(null),
+    EpcOffice.find({
+      deleted_at: null,
+      is_active: true,
+      $or: [
+        { account_id: accountDoc._id },
+        ...(companyId ? [{ company_id: companyId }] : []),
+      ],
+    })
+      .select("state_id district_id state_name district_name office_name is_home_office")
+      .lean(),
+  ]);
+
+  const stateCache = new Map();
+  const getStateDocById = async (sId) => {
+    if (!sId) return null;
+    const key = String(sId);
+    if (stateCache.has(key)) return stateCache.get(key);
+    const doc = await GeoLevel1.findById(sId).select("name is_active").lean().catch(() => null);
+    stateCache.set(key, doc);
+    return doc;
+  };
+
+  const registeredStatesMap = new Map();
+  const addRegisteredState = (doc) => {
+    if (!doc || !doc._id) return;
+    const idStr = doc._id.toString();
+    if (!registeredStatesMap.has(idStr)) {
+      registeredStatesMap.set(idStr, { id: idStr, _id: idStr, name: doc.name });
+    }
+  };
+
+  const registeredDistrictsMap = new Map();
+  const addRegisteredDistrict = (doc, fallbackStateId = null) => {
+    if (!doc || !doc._id) return;
+    const idStr = doc._id.toString();
+    const stateIdStr = (doc.level_1 || fallbackStateId || "").toString() || null;
+    if (!registeredDistrictsMap.has(idStr)) {
+      registeredDistrictsMap.set(idStr, {
+        id: idStr,
+        _id: idStr,
+        name: doc.name,
+        ...(stateIdStr ? { state_id: stateIdStr } : {}),
+      });
+    }
+  };
+
+  // 1. Resolve all GSTINs from EpcCompanyGst + primary account.gstin
+  const gstMap = new Map();
+  const resolveStateForGstRecord = async (stateId, gstNumber) => {
+    let stDoc = await getStateDocById(stateId);
+    if (!stDoc && gstNumber && gstNumber.length >= 2) {
+      const codeStateName = getStateNameFromGstCode(gstNumber.slice(0, 2));
+      if (codeStateName) {
+        stDoc = await findGeoStateByName(codeStateName);
+      }
+    }
+    return stDoc;
+  };
+
+  for (const gstRec of companyGsts) {
+    const cleanGst = String(gstRec.gst_number || "").trim().toUpperCase();
+    if (!cleanGst) continue;
+    const stDoc = await resolveStateForGstRecord(gstRec.state_id, cleanGst);
+    if (stDoc) addRegisteredState(stDoc);
+    if (!gstMap.has(cleanGst)) {
+      gstMap.set(cleanGst, {
+        gstin: cleanGst,
+        state_id: stDoc ? stDoc._id.toString() : gstRec.state_id ? gstRec.state_id.toString() : null,
+        state_name: stDoc ? stDoc.name : getStateNameFromGstCode(cleanGst.slice(0, 2)) || null,
+        is_verified: true,
+        source: "company_gst",
+      });
+    }
+  }
+
+  if (accountDoc.gstin) {
+    const accGst = String(accountDoc.gstin).trim().toUpperCase();
+    if (accGst) {
+      const stDoc = await resolveStateForGstRecord(null, accGst);
+      if (stDoc) addRegisteredState(stDoc);
+      if (!gstMap.has(accGst)) {
+        const isVerified =
+          Boolean(accountDoc.is_gstin_active) ||
+          Boolean(accountDoc.gstin_verified_at) ||
+          ["verified_automatic", "verified_admin"].includes(accountDoc.gst_verification_status) ||
+          accountDoc.status === "approved";
+        gstMap.set(accGst, {
+          gstin: accGst,
+          state_id: stDoc ? stDoc._id.toString() : null,
+          state_name: stDoc ? stDoc.name : getStateNameFromGstCode(accGst.slice(0, 2)) || null,
+          is_verified: isVerified,
+          source: "account_login",
+        });
+      }
+    }
+  }
+
+  // 2. Collect all locations from EpcAccountLocation (including primary and additional)
+  let primaryStateDoc = null;
+  let primaryDistrictDoc = null;
+
+  for (const loc of accountLocations) {
+    const [stDoc, dtDoc] = await Promise.all([
+      getStateDocById(loc.state_id),
+      loc.district_id
+        ? GeoLevel2.findById(loc.district_id).select("name level_1").lean().catch(() => null)
+        : Promise.resolve(null),
+    ]);
+    if (stDoc) addRegisteredState(stDoc);
+    if (dtDoc) addRegisteredDistrict(dtDoc, stDoc?._id);
+
+    if (loc.is_primary) {
+      if (!primaryStateDoc && stDoc) primaryStateDoc = stDoc;
+      if (!primaryDistrictDoc && dtDoc) primaryDistrictDoc = dtDoc;
+    }
+  }
+
+  // 3. Collect states & districts from active verified EPC Offices
+  for (const off of offices) {
+    const [stDoc, dtDoc] = await Promise.all([
+      getStateDocById(off.state_id),
+      off.district_id
+        ? GeoLevel2.findById(off.district_id).select("name level_1").lean().catch(() => null)
+        : Promise.resolve(null),
+    ]);
+    if (stDoc) addRegisteredState(stDoc);
+    if (dtDoc) addRegisteredDistrict(dtDoc, stDoc?._id);
+  }
+
+  // 4. Collect account.states, company.working_states, account.state_name fallbacks
+  const extraStateIds = [
+    ...(Array.isArray(accountDoc.states) ? accountDoc.states : []),
+    ...(Array.isArray(companyDoc?.working_states) ? companyDoc.working_states : []),
+  ];
+  for (const sId of extraStateIds) {
+    const stDoc = await getStateDocById(sId);
+    if (stDoc) {
+      addRegisteredState(stDoc);
+      if (!primaryStateDoc) primaryStateDoc = stDoc;
+    }
+  }
+
+  if (!primaryStateDoc && accountDoc.state_name) {
+    const stDoc = await findGeoStateByName(accountDoc.state_name);
+    if (stDoc) {
+      addRegisteredState(stDoc);
+      primaryStateDoc = stDoc;
+    }
+  }
+
+  // 5. Collect account.districts / district_name fallbacks
+  if (Array.isArray(accountDoc.districts)) {
+    for (const dId of accountDoc.districts) {
+      const dtDoc = await GeoLevel2.findById(dId).select("name level_1").lean().catch(() => null);
+      if (dtDoc) {
+        addRegisteredDistrict(dtDoc);
+        if (!primaryDistrictDoc) primaryDistrictDoc = dtDoc;
+      }
+    }
+  }
+
+  if (!primaryDistrictDoc && accountDoc.district_name) {
+    const distQuery = { name: new RegExp(`^${escapeRegex(accountDoc.district_name.trim())}$`, "i") };
+    if (primaryStateDoc?._id) distQuery.level_1 = primaryStateDoc._id;
+    const dtDoc = await GeoLevel2.findOne(distQuery).select("name level_1").lean().catch(() => null);
+    if (dtDoc) {
+      addRegisteredDistrict(dtDoc);
+      primaryDistrictDoc = dtDoc;
+    }
+  }
+
+  // Final primary fallback from collected maps
+  if (!primaryStateDoc && registeredStatesMap.size > 0) {
+    const firstState = registeredStatesMap.values().next().value;
+    primaryStateDoc = { _id: firstState._id, name: firstState.name };
+  }
+  if (!primaryDistrictDoc && registeredDistrictsMap.size > 0) {
+    const firstDist = registeredDistrictsMap.values().next().value;
+    primaryDistrictDoc = { _id: firstDist._id, name: firstDist.name };
+  }
+
+  // Auto-repair missing primary EpcAccountLocation when both stateDoc & districtDoc resolve
+  const existingPrimary = accountLocations.find((l) => l.is_primary);
+  if (primaryStateDoc && primaryDistrictDoc && (!existingPrimary || !existingPrimary.state_id || !existingPrimary.district_id)) {
+    try {
+      await EpcAccountLocation.findOneAndUpdate(
+        { account_id: accountDoc._id, is_primary: true },
+        {
+          account_id: accountDoc._id,
+          state_id: primaryStateDoc._id,
+          district_id: primaryDistrictDoc._id,
+          is_primary: true,
+          deleted_at: null,
+        },
+        { upsert: true }
+      );
+    } catch (locErr) {
+      console.warn("EpcAccountLocation auto-repair notice:", locErr.message);
+    }
+  }
+
+  const primaryLocation =
+    primaryStateDoc && primaryDistrictDoc
+      ? {
+          state: { id: primaryStateDoc._id.toString(), name: primaryStateDoc.name },
+          district: { id: primaryDistrictDoc._id.toString(), name: primaryDistrictDoc.name },
+        }
+      : null;
+
+  const gstNumbers = Array.from(gstMap.values());
+
+  return {
+    primaryLocation,
+    registeredStates: Array.from(registeredStatesMap.values()),
+    registeredDistricts: Array.from(registeredDistrictsMap.values()),
+    gstNumbers,
+    gstCount: gstNumbers.length,
+    gstin: accountDoc.gstin || gstNumbers[0]?.gstin || null,
+    stateDoc: primaryStateDoc,
+    districtDoc: primaryDistrictDoc,
+  };
+}
+
+module.exports = {
+  resolveEpcRegisteredGeoAndGst,
+};

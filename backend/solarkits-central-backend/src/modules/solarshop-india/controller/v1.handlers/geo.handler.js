@@ -5,6 +5,7 @@ const GeoLevel2 = require("../../models/geolocation_db/geo_level_2.schema");
 const CompanyWarehouse = require("../../models/india_core_db/company_warehouses.schema");
 const EpcAccount = require("../../models/india_solarshop_db/epc_accounts.schema");
 const EpcAccountLocation = require("../../models/india_solarshop_db/epc_account_locations.schema");
+const { resolveEpcRegisteredGeoAndGst } = require("../../utils/epcGeoScope.util");
 
 const get_states = async (req, res) => {
     try {
@@ -27,8 +28,10 @@ const get_states = async (req, res) => {
             if (epc) {
                 let allowedStateIds = (epc.states && epc.states.length > 0) ? [...epc.states] : [];
                 if (allowedStateIds.length === 0) {
-                    const epcLoc = await EpcAccountLocation.findOne({ account_id: epcId, is_primary: true, deleted_at: null }).lean();
-                    if (epcLoc?.state_id) allowedStateIds.push(epcLoc.state_id);
+                    const epcScope = await resolveEpcRegisteredGeoAndGst(epc);
+                    for (const st of epcScope.registeredStates || []) {
+                        if (st.id) allowedStateIds.push(st.id);
+                    }
                 }
                 if (allowedStateIds.length === 0 && epc.state_name) {
                     const matchedState = await GeoLevel1.findOne({ name: new RegExp(`^${epc.state_name.trim()}$`, 'i') }).lean();
@@ -91,8 +94,12 @@ const get_districts_by_state = async (req, res) => {
             if (epc) {
                 let allowedDistrictIds = (epc.districts && epc.districts.length > 0) ? [...epc.districts] : [];
                 if (allowedDistrictIds.length === 0) {
-                    const epcLoc = await EpcAccountLocation.findOne({ account_id: epcId, is_primary: true, deleted_at: null }).lean();
-                    if (epcLoc?.district_id) allowedDistrictIds.push(epcLoc.district_id);
+                    const epcScope = await resolveEpcRegisteredGeoAndGst(epc);
+                    for (const dt of epcScope.registeredDistricts || []) {
+                        if (!dt.state_id || String(dt.state_id) === String(state_id)) {
+                            allowedDistrictIds.push(dt.id);
+                        }
+                    }
                 }
                 if (allowedDistrictIds.length === 0 && epc.district_name && query.level_1) {
                     const matchedDistrict = await GeoLevel2.findOne({
@@ -456,7 +463,7 @@ const lookup_pincode = async (req, res) => {
         const districtName = districtDoc.name || '';
         const districtId = districtDoc._id.toString();
         const pinCode = matchedPin?.pincode ? String(matchedPin.pincode) : rawPin;
-        const locality = matchedPin?.locality || KNOWN_PINCODE_HUBS[rawPin]?.locality || '';
+        const locality = matchedPin?.locality || '';
 
         // Auto-cache resolved pincode into GeoLevel2 for future sub-millisecond lookups
         if (districtDoc._id && rawPin.length === 6 && !matchedPin) {

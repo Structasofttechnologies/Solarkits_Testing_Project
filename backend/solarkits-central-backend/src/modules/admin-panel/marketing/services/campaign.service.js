@@ -734,7 +734,17 @@ const handleShortUrlClick = async (shortCode, req) => {
       $inc: { 'stats.link_clicks': 1, 'stats.website_visits': 1 }
     });
 
-    return { redirectUrl: buildUtmDestinationUrl(campaign) };
+    return {
+      redirectUrl: buildUtmDestinationUrl(campaign),
+      attrCookiePayload: {
+        cid: String(campaign._id),
+        sc: shortCode,
+        utm_source: campaign.utm_source || 'solarkits_marketing',
+        utm_medium: campaign.utm_medium || 'shortlink',
+        utm_campaign: campaign.utm_campaign || '',
+        ts: Date.now()
+      }
+    };
   }
 
   const standaloneLink = await MarketingTrackingLink.findOne({ short_code: shortCode, is_active: true });
@@ -770,10 +780,20 @@ const handleShortUrlClick = async (shortCode, req) => {
       });
     }
 
-    return { redirectUrl: standaloneLink.full_url || standaloneLink.base_url || 'https://solarkits.in' };
+    return {
+      redirectUrl: standaloneLink.full_url || standaloneLink.base_url || 'https://solarkits.in',
+      attrCookiePayload: {
+        cid: standaloneLink.campaign_id ? String(standaloneLink.campaign_id) : '',
+        sc: shortCode,
+        utm_source: standaloneLink.utm_source || '',
+        utm_medium: standaloneLink.utm_medium || '',
+        utm_campaign: standaloneLink.utm_campaign || '',
+        ts: Date.now()
+      }
+    };
   }
 
-  return { redirectUrl: 'https://solarkits.in' };
+  return { redirectUrl: 'https://solarkits.in', attrCookiePayload: null };
 };
 
 /**
@@ -904,7 +924,18 @@ const recordCtaClick = async (query = {}, req = {}) => {
   return {
     redirectUrl: safeDest,
     streamPdfUrl: isPdfDownload ? safeDest : null,
-    downloadFilename
+    downloadFilename,
+    attrCookiePayload: !isTest && cid
+      ? {
+          cid: String(cid),
+          rid: rid ? String(rid) : '',
+          utm_source: parsedDest.searchParams.get('utm_source') || 'solarkits_marketing',
+          utm_medium: parsedDest.searchParams.get('utm_medium') || 'email',
+          utm_campaign: parsedDest.searchParams.get('utm_campaign') || '',
+          cta: ctaLabel,
+          ts: Date.now()
+        }
+      : null
   };
 };
 

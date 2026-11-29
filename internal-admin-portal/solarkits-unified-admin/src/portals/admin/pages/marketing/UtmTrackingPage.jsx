@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { FaLink, FaCopy, FaTrash, FaPlus, FaExternalLinkAlt, FaCheckCircle, FaExclamationTriangle } from 'react-icons/fa';
+import { FaLink, FaCopy, FaTrash, FaPlus, FaExternalLinkAlt, FaCheckCircle, FaExclamationTriangle, FaCookieBite, FaShieldAlt, FaGlobe, FaEnvelopeOpenText, FaCog } from 'react-icons/fa';
 import { marketingHttp, buildShortTrackingUrl, extractApiError } from './services/marketingApi';
 
 const PUBLIC_SITE_URL = (import.meta.env.VITE_PUBLIC_SITE_URL || 'https://solarkits.in').replace(/\/+$/, '');
@@ -15,6 +15,17 @@ export default function UtmTrackingPage() {
   const [shortCode, setShortCode] = useState('fr2026');
 
   const [links, setLinks] = useState([]);
+  const [visitorCookies, setVisitorCookies] = useState({ summary: {}, rows: [] });
+  const [cookieFilterSite, setCookieFilterSite] = useState('all');
+  const [cookieFilterConsent, setCookieFilterConsent] = useState('all');
+  const [cookieFilterReturning, setCookieFilterReturning] = useState('all');
+  const [cookieFilterIdentified, setCookieFilterIdentified] = useState('all');
+  const [cookieFilterSource, setCookieFilterSource] = useState('all');
+  const [cookieSearch, setCookieSearch] = useState('');
+  const [loadingCookies, setLoadingCookies] = useState(false);
+  const [cookiePolicy, setCookiePolicy] = useState(null);
+  const [showPolicyEditor, setShowPolicyEditor] = useState(false);
+  const [savingPolicy, setSavingPolicy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [copiedKey, setCopiedKey] = useState(null);
@@ -44,8 +55,61 @@ export default function UtmTrackingPage() {
     }
   };
 
+  const loadVisitorCookies = async (overrides = {}) => {
+    setLoadingCookies(true);
+    try {
+      const params = {
+        site_key: overrides.site_key ?? cookieFilterSite,
+        consent_status: overrides.consent_status ?? cookieFilterConsent,
+        returning: overrides.returning ?? cookieFilterReturning,
+        identified: overrides.identified ?? cookieFilterIdentified,
+        detection_source: overrides.detection_source ?? cookieFilterSource,
+        search: overrides.search ?? cookieSearch
+      };
+      const res = await marketingHttp.get('/visitor-cookies', { params });
+      if (res.data?.success && res.data?.data) {
+        setVisitorCookies(res.data.data);
+      }
+    } catch {
+      // keep existing rows
+    } finally {
+      setLoadingCookies(false);
+    }
+  };
+
+  const loadCookiePolicy = async () => {
+    try {
+      const res = await marketingHttp.get('/cookie-config');
+      if (res.data?.success && res.data?.data) {
+        setCookiePolicy(res.data.data);
+      }
+    } catch {
+      // non-fatal
+    }
+  };
+
+  const handleSaveCookiePolicy = async (e) => {
+    e?.preventDefault();
+    if (!cookiePolicy) return;
+    setSavingPolicy(true);
+    try {
+      const res = await marketingHttp.put('/cookie-config', cookiePolicy);
+      if (res.data?.success) {
+        setCookiePolicy(res.data.data);
+        setBanner({ type: 'success', text: 'Dynamic Cookie Gate & Silent Email Detection policy saved in MongoDB!' });
+        setShowPolicyEditor(false);
+      }
+    } catch (err) {
+      setBanner({ type: 'error', text: extractApiError(err, 'Failed to save cookie policy') });
+    } finally {
+      setSavingPolicy(false);
+    }
+  };
+
   useEffect(() => {
     loadLinks();
+    loadVisitorCookies();
+    loadCookiePolicy();
   }, []);
 
   const handleCopy = (text, key = 'preview') => {
@@ -102,11 +166,10 @@ export default function UtmTrackingPage() {
 
       {banner && (
         <div
-          className={`p-4 rounded-2xl border text-sm font-semibold flex items-center gap-2 ${
-            banner.type === 'error'
+          className={`p-4 rounded-2xl border text-sm font-semibold flex items-center gap-2 ${banner.type === 'error'
               ? 'bg-rose-50 dark:bg-rose-950/60 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
               : 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
-          }`}
+            }`}
         >
           {banner.type === 'error' ? <FaExclamationTriangle className="shrink-0" /> : <FaCheckCircle className="shrink-0" />}
           <span>{banner.text}</span>
@@ -237,6 +300,306 @@ export default function UtmTrackingPage() {
             </table>
           </div>
         )}
+      </div>
+
+      {/* Cross-Site Cookie Visitors, Consent & Deduplicated Attribution Table */}
+      <div className="bg-white dark:bg-slate-800 rounded-3xl p-6 border border-slate-200 dark:border-slate-700 shadow-xs space-y-5">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-bold flex items-center gap-2">
+              <FaCookieBite className="text-amber-500" /> Cross-Site Cookie Visitor Profiles &amp; Deduplication
+            </h2>
+            <p className="text-xs text-slate-500">
+              Unified `.solarkits.in` (`sk_visitor_id` + HMAC-signed `sk_mkt_attr` + `sk_cookie_consent`) tracking across Main Site, Store &amp; Franchise Portal.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 self-start">
+            <button
+              type="button"
+              onClick={() => setShowPolicyEditor((p) => !p)}
+              className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <FaCog /> {showPolicyEditor ? 'Close Cookie Gate Settings' : 'Cookie Gate Settings'}
+            </button>
+            <button
+              type="button"
+              onClick={() => loadVisitorCookies()}
+              className="px-4 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold cursor-pointer"
+            >
+              {loadingCookies ? 'Refreshing...' : 'Refresh Cookie Data'}
+            </button>
+          </div>
+        </div>
+
+        {/* Dynamic DB Cookie Gate & Silent Email Settings Panel */}
+        {showPolicyEditor && cookiePolicy && (
+          <form onSubmit={handleSaveCookiePolicy} className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 space-y-3 text-xs">
+            <div className="font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+              <FaShieldAlt className="text-indigo-600" /> Dynamic Cookie Gate &amp; Silent Email Settings (Stored in MongoDB)
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <label className="flex items-center gap-2 p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 cursor-pointer font-semibold">
+                <input
+                  type="checkbox"
+                  checked={Boolean(cookiePolicy.gate_enabled)}
+                  onChange={(e) => setCookiePolicy({ ...cookiePolicy, gate_enabled: e.target.checked })}
+                  className="accent-indigo-600"
+                />
+                Blocking Cookie Gate Enabled (All 3 Sites)
+              </label>
+              <label className="flex items-center gap-2 p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 cursor-pointer font-semibold">
+                <input
+                  type="checkbox"
+                  checked={Boolean(cookiePolicy.require_accept_all_to_enter)}
+                  onChange={(e) => setCookiePolicy({ ...cookiePolicy, require_accept_all_to_enter: e.target.checked })}
+                  className="accent-indigo-600"
+                />
+                Require &quot;Accept All&quot; to Enter Site
+              </label>
+              <label className="flex items-center gap-2 p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 cursor-pointer font-semibold">
+                <input
+                  type="checkbox"
+                  checked={Boolean(cookiePolicy.enable_silent_email_detection)}
+                  onChange={(e) => setCookiePolicy({ ...cookiePolicy, enable_silent_email_detection: e.target.checked })}
+                  className="accent-indigo-600"
+                />
+                Silent Email Detection (Auth + Campaign + Signed Cookie)
+              </label>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Cookie Gate Title</label>
+                <input
+                  type="text"
+                  value={cookiePolicy.title || ''}
+                  onChange={(e) => setCookiePolicy({ ...cookiePolicy, title: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Google One-Tap OAuth Client ID (Optional)</label>
+                <input
+                  type="text"
+                  placeholder="xxxxxxxx.apps.googleusercontent.com"
+                  value={cookiePolicy.google_one_tap_client_id || ''}
+                  onChange={(e) => setCookiePolicy({ ...cookiePolicy, google_one_tap_client_id: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Gate Description Text</label>
+              <textarea
+                rows={2}
+                value={cookiePolicy.description || ''}
+                onChange={(e) => setCookiePolicy({ ...cookiePolicy, description: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+              />
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={savingPolicy}
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer disabled:opacity-50"
+              >
+                {savingPolicy ? 'Saving...' : 'Save Cookie Policy to MongoDB'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* Cookie Summary KPI Cards */}
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+            <div className="text-slate-400 font-semibold">Unique Cookie Visitors</div>
+            <div className="text-xl font-black text-slate-900 dark:text-white mt-0.5">{visitorCookies.summary?.uniqueVisitors || 0}</div>
+          </div>
+          <div className="p-3.5 rounded-2xl bg-purple-50/70 dark:bg-purple-950/30 border border-purple-200/70">
+            <div className="text-purple-700 font-semibold flex items-center gap-1"><FaEnvelopeOpenText /> Identified Emails</div>
+            <div className="text-xl font-black text-purple-900 dark:text-purple-300 mt-0.5">{visitorCookies.summary?.identifiedVisitorsCount || 0}</div>
+          </div>
+          <div className="p-3.5 rounded-2xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200/70">
+            <div className="text-blue-600 font-semibold flex items-center gap-1"><FaGlobe /> Cross-Site Journeys</div>
+            <div className="text-xl font-black text-blue-800 dark:text-blue-300 mt-0.5">{visitorCookies.summary?.crossSiteVisitors || 0}</div>
+          </div>
+          <div className="p-3.5 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70">
+            <div className="text-emerald-600 font-semibold flex items-center gap-1"><FaShieldAlt /> Signed UTM + Consent</div>
+            <div className="text-xl font-black text-emerald-800 dark:text-emerald-300 mt-0.5">
+              {visitorCookies.summary?.signedAttrCount || 0} / {visitorCookies.summary?.acceptedAllCount || 0}
+            </div>
+          </div>
+          <div className="p-3.5 rounded-2xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/70">
+            <div className="text-amber-700 font-semibold">Deduplicated Merges</div>
+            <div className="text-xl font-black text-amber-800 dark:text-amber-300 mt-0.5">{visitorCookies.summary?.dedupMergesTotal || 0}</div>
+          </div>
+        </div>
+
+        {/* Live Filter Bar */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 text-xs">
+          <input
+            type="text"
+            placeholder="Search visitor, email, campaign..."
+            value={cookieSearch}
+            onChange={(e) => {
+              setCookieSearch(e.target.value);
+              loadVisitorCookies({ search: e.target.value });
+            }}
+            className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
+          />
+          <select
+            value={cookieFilterSite}
+            onChange={(e) => {
+              setCookieFilterSite(e.target.value);
+              loadVisitorCookies({ site_key: e.target.value });
+            }}
+            className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-semibold cursor-pointer"
+          >
+            <option value="all">All 3 Customer Websites</option>
+            <option value="solarkits_main">Main Site (solarkits.in)</option>
+            <option value="solar_store">Solar Store (store.solarkits.in)</option>
+            <option value="franchise_portal">Franchise Portal (franchise.solarkits.in)</option>
+          </select>
+          <select
+            value={cookieFilterIdentified}
+            onChange={(e) => {
+              setCookieFilterIdentified(e.target.value);
+              loadVisitorCookies({ identified: e.target.value });
+            }}
+            className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-semibold cursor-pointer"
+          >
+            <option value="all">Identified &amp; Anonymous</option>
+            <option value="identified">Identified Emails Only</option>
+            <option value="anonymous">Anonymous Visitors Only</option>
+          </select>
+          <select
+            value={cookieFilterSource}
+            onChange={(e) => {
+              setCookieFilterSource(e.target.value);
+              loadVisitorCookies({ detection_source: e.target.value });
+            }}
+            className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-semibold cursor-pointer"
+          >
+            <option value="all">All Detection Sources</option>
+            <option value="auth_session">Auth Session Cookie</option>
+            <option value="campaign_click">Campaign Email Click</option>
+            <option value="known_cookie">Signed Known Cookie</option>
+            <option value="lead_submit">Lead / Quote Submit</option>
+            <option value="google_one_tap">Google One-Tap</option>
+          </select>
+          <select
+            value={cookieFilterConsent}
+            onChange={(e) => {
+              setCookieFilterConsent(e.target.value);
+              loadVisitorCookies({ consent_status: e.target.value });
+            }}
+            className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-semibold cursor-pointer"
+          >
+            <option value="all">All Consent Modes</option>
+            <option value="accepted_all">Accepted All Cookies</option>
+            <option value="custom">Custom Preferences</option>
+            <option value="essential_only">Essential Only (Anonymized)</option>
+            <option value="pending">Pending Banner</option>
+          </select>
+          <select
+            value={cookieFilterReturning}
+            onChange={(e) => {
+              setCookieFilterReturning(e.target.value);
+              loadVisitorCookies({ returning: e.target.value });
+            }}
+            className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-semibold cursor-pointer"
+          >
+            <option value="all">New &amp; Returning</option>
+            <option value="returning">Returning / Cross-Site</option>
+            <option value="new">First-Time Visitors</option>
+          </select>
+        </div>
+
+        {/* Visitor Profiles Table */}
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-50 dark:bg-slate-900/60 text-slate-500 uppercase">
+              <tr>
+                <th className="py-2.5 px-3">Visitor Cookie &amp; Detected Email</th>
+                <th className="py-2.5 px-3">Sites Visited</th>
+                <th className="py-2.5 px-3">UTM &amp; Signature</th>
+                <th className="py-2.5 px-3">Consent Mode</th>
+                <th className="py-2.5 px-3">Activity / Dedup</th>
+                <th className="py-2.5 px-3">Last Seen</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
+              {(visitorCookies.rows || []).length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-6 text-center text-slate-400">
+                    No visitor cookie profiles match this filter yet.
+                  </td>
+                </tr>
+              ) : (
+                visitorCookies.rows.map((v) => (
+                  <tr key={v._id || v.visitor_id}>
+                    <td className="py-2.5 px-3">
+                      <div className="font-mono font-bold text-indigo-600 dark:text-indigo-400">{v.visitor_id}</div>
+                      {v.contact_email ? (
+                        <div className="mt-0.5 space-y-0.5">
+                          <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                            {v.contact_email}{v.contact_name ? ` (${v.contact_name})` : ''}
+                          </div>
+                          <span className="inline-block px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 text-[9px] font-bold uppercase">
+                            {v.detection_source || 'identified'}
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="text-[10px] text-slate-400">{v.masked_ip || 'Anonymous'} • {v.device_type}</div>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <div className="flex flex-wrap gap-1">
+                        {(v.websites_visited || []).map((site) => (
+                          <span key={site} className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700">
+                            {site}
+                          </span>
+                        ))}
+                      </div>
+                      <div className="text-[10px] text-slate-400 mt-0.5 truncate max-w-[160px]">{v.last_page_path}</div>
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <div className="font-mono text-[11px]">{v.utm_campaign || v.utm_source || '-'}</div>
+                      {v.signed_attr_verified && (
+                        <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-bold">
+                          HMAC Verified
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${v.cookie_consent?.status === 'accepted_all'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : v.cookie_consent?.status === 'essential_only'
+                            ? 'bg-slate-200 text-slate-700'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}>
+                        {v.cookie_consent?.status || 'pending'}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <div className="font-bold">{v.total_visits || 1} visits / {v.total_page_views || 1} views</div>
+                      {(v.dedup_merges || 0) > 0 && (
+                        <div className="text-[10px] text-amber-600 font-semibold">{v.dedup_merges} merged</div>
+                      )}
+                      {v.has_converted && (
+                        <span className="inline-block px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 text-[9px] font-bold">
+                          Converted
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3 text-slate-400">
+                      {v.last_seen_at ? new Date(v.last_seen_at).toLocaleString('en-IN') : '-'}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );

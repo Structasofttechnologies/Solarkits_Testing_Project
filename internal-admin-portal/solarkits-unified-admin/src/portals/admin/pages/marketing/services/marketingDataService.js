@@ -44,8 +44,42 @@ export async function fetchMarketingMasterResources(forceRefresh = false) {
     industries: [],
     epcTypes: [],
     owners: [],
-    coupons: []
+    coupons: [],
+    purposes: [],
+    subHeadings: [],
+    platformProfile: null
   };
+}
+
+export async function fetchPurposeConfigs(forceRefresh = false) {
+  try {
+    const data = await fetchMarketingMasterResources(forceRefresh);
+    if (Array.isArray(data.purposes) && data.purposes.length > 0) {
+      return {
+        purposes: data.purposes,
+        subHeadings: data.subHeadings || [],
+        platformProfile: data.platformProfile || null
+      };
+    }
+    const res = await marketingHttp.get('/purposes');
+    return {
+      purposes: res.data?.data || [],
+      subHeadings: res.data?.subHeadings || [],
+      platformProfile: res.data?.platformProfile || null
+    };
+  } catch (err) {
+    console.warn('[marketingDataService] Failed to fetch dynamic purpose configs:', err.message);
+    return { purposes: [], subHeadings: [], platformProfile: null };
+  }
+}
+
+export async function savePurposeConfig(payload) {
+  const endpoint = payload?.purpose_id ? `/purposes/${payload.purpose_id}` : '/purposes';
+  const method = payload?.purpose_id ? 'put' : 'post';
+  const res = await marketingHttp[method](endpoint, payload);
+  resourcesCache = null;
+  resourcesFetchedAt = 0;
+  return res.data?.data;
 }
 
 export async function fetchLiveActiveStates(forceRefresh = false) {

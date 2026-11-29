@@ -9,5 +9,8 @@ module.exports = {
   MarketingSegment: require('./MarketingSegment.schema'),
   MarketingSegmentContact: require('./MarketingSegmentContact.schema'),
   MarketingAudienceSegment: require('./MarketingAudienceSegment.schema'),
-  MarketingTrackingLink: require('./MarketingTrackingLink.schema')
+  MarketingTrackingLink: require('./MarketingTrackingLink.schema'),
+  MarketingPurposeConfig: require('./MarketingPurposeConfig.schema'),
+  MarketingVisitorProfile: require('./MarketingVisitorProfile.schema'),
+  MarketingCookieConfig: require('./MarketingCookieConfig.schema')
 };

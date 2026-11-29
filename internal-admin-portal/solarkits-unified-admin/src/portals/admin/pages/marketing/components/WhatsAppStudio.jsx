@@ -5,6 +5,8 @@ import {
   Wifi, CheckCheck, Smartphone, Monitor, Plus, Trash2, X, ChevronDown, Sparkles, Upload
 } from 'lucide-react';
 import { marketingHttp, extractApiError } from '../services/marketingApi';
+import { buildCreativeFromPurposeSubHeading } from '../services/emailTemplateGenerator';
+import { fetchPurposeConfigs, CAMPAIGN_OBJECTIVES } from '../services/marketingDataService';
 
 const DYNAMIC_VARS = [
   { key: 'first_name', label: 'First Name', preview: 'Aarav' },
@@ -22,7 +24,12 @@ export default function WhatsAppStudio({
   setFormData,
   selectedKitObjects = [],
   allKitsCatalog = [],
-  warehousesList = []
+  warehousesList = [],
+  purpose = '',
+  subHeading = '',
+  purposeConfigs: propPurposeConfigs = null,
+  subHeadingCatalog: propSubHeadingCatalog = null,
+  platformProfile: propPlatformProfile = null
 }) {
   const [activeTab, setActiveTab] = useState('write'); // 'write' | 'template'
   const [previewDevice, setPreviewDevice] = useState('mobile'); // 'mobile' | 'desktop'
@@ -30,8 +37,34 @@ export default function WhatsAppStudio({
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [showProductModal, setShowProductModal] = useState(false);
   const [savedWaTemplates, setSavedWaTemplates] = useState([]);
+  const [localPurposes, setLocalPurposes] = useState([]);
+  const [localSubHeadings, setLocalSubHeadings] = useState([]);
+  const [localProfile, setLocalProfile] = useState(null);
+  const [waPurpose, setWaPurpose] = useState(purpose || formData?.purpose || 'product_promotion');
+  const [waSubHeading, setWaSubHeading] = useState(subHeading || formData?.sub_heading || formData?.subHeading || 'Marketing & Promotional');
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [uploadError, setUploadError] = useState(null);
+
+  useEffect(() => {
+    if (purpose) setWaPurpose(purpose);
+    if (subHeading) setWaSubHeading(subHeading);
+  }, [purpose, subHeading]);
+
+  useEffect(() => {
+    if (propPurposeConfigs?.length && propPlatformProfile) return;
+    let active = true;
+    fetchPurposeConfigs(false).then((meta) => {
+      if (!active) return;
+      if (Array.isArray(meta?.purposes)) setLocalPurposes(meta.purposes);
+      if (Array.isArray(meta?.subHeadings)) setLocalSubHeadings(meta.subHeadings);
+      if (meta?.platformProfile) setLocalProfile(meta.platformProfile);
+    });
+    return () => { active = false; };
+  }, [propPurposeConfigs, propPlatformProfile]);
+
+  const effectivePurposes = propPurposeConfigs?.length ? propPurposeConfigs : localPurposes;
+  const effectiveSubHeadings = propSubHeadingCatalog?.length ? propSubHeadingCatalog : localSubHeadings;
+  const effectiveProfile = propPlatformProfile || localProfile;
 
   useEffect(() => {
     let active = true;
@@ -42,7 +75,7 @@ export default function WhatsAppStudio({
         const rows = res.data?.data || res.data?.templates || [];
         setSavedWaTemplates(rows);
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => { active = false; };
   }, []);
 
@@ -132,7 +165,7 @@ export default function WhatsAppStudio({
           ? `${formData.destinationUrl}${formData.destinationUrl.includes('?') ? '&' : '?'}coupon=${formData.couponCode || 'SOLARDIWALI5000'}`
           : 'https://solarkits.in/solar-kits/3kw-dcr?coupon=SOLARDIWALI5000'
       },
-      { id: 'btn_2', type: 'call', text: 'Call Regional BDE', phone: '+919913421453' },
+      { id: 'btn_2', type: 'call', text: 'Call Regional BDE', phone: '+917777939842' },
       { id: 'btn_3', type: 'quick_reply', text: 'Request Stock Datasheet' }
     ]
   };
@@ -245,7 +278,7 @@ export default function WhatsAppStudio({
       case 'Call Btn':
         if ((wa.buttons || []).length < 3) {
           updateWa({
-            buttons: [...(wa.buttons || []), { id: `btn_${Date.now()}`, type: 'call', text: '📞 Call Sales Desk', phone: '+919913421453' }]
+            buttons: [...(wa.buttons || []), { id: `btn_${Date.now()}`, type: 'call', text: '📞 Call Sales Desk', phone: '+917777939842' }]
           });
         }
         break;
@@ -342,28 +375,76 @@ export default function WhatsAppStudio({
 
   return (
     <div className="space-y-5">
+      {/* Contextual Purpose & Sub-Heading Loader */}
+      <div className="bg-gradient-to-r from-emerald-900 via-teal-900 to-slate-900 p-3.5 rounded-2xl text-white border border-emerald-700/40 grid grid-cols-1 md:grid-cols-3 gap-2 items-center">
+        <select
+          value={waPurpose}
+          onChange={(e) => {
+            const p = e.target.value;
+            setWaPurpose(p);
+            const built = buildCreativeFromPurposeSubHeading(p, waSubHeading, effectivePurposes, effectiveSubHeadings, effectiveProfile);
+            updateWa(built.whatsappCreative);
+          }}
+          className="px-3 py-2 rounded-xl bg-slate-900/80 border border-white/20 text-xs font-semibold text-white cursor-pointer"
+        >
+          {(effectivePurposes.length ? effectivePurposes : CAMPAIGN_OBJECTIVES.map((o) => ({ purpose_id: o.id, label: o.label }))).map((p) => (
+            <option key={p.purpose_id} value={p.purpose_id}>{p.label}</option>
+          ))}
+        </select>
+        <select
+          value={waSubHeading}
+          onChange={(e) => {
+            const s = e.target.value;
+            setWaSubHeading(s);
+            const built = buildCreativeFromPurposeSubHeading(waPurpose, s, effectivePurposes, effectiveSubHeadings, effectiveProfile);
+            updateWa(built.whatsappCreative);
+          }}
+          className="px-3 py-2 rounded-xl bg-slate-900/80 border border-white/20 text-xs font-semibold text-white cursor-pointer"
+        >
+          {(effectiveSubHeadings.length ? effectiveSubHeadings : [
+            { label: 'Marketing & Promotional' },
+            { label: 'Commercial / Bulk Sales' },
+            { label: 'Transactional / Order & Dispatch Update' },
+            { label: 'PM Surya Ghar Yojana (Residential Subsidy)' },
+            { label: 'Govt & PSU Tender Kits' },
+            { label: 'EPC Onboarding & KYC Verification' },
+            { label: 'Franchise Store & Territory Partner' }
+          ]).map((s) => (
+            <option key={s.label} value={s.label}>{s.label}</option>
+          ))}
+        </select>
+        <button
+          type="button"
+          onClick={() => {
+            const built = buildCreativeFromPurposeSubHeading(waPurpose, waSubHeading, effectivePurposes, effectiveSubHeadings, effectiveProfile);
+            updateWa(built.whatsappCreative);
+          }}
+          className="px-3 py-2 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-black cursor-pointer transition-all"
+        >
+          ⚡ Load WhatsApp Copy &amp; Banner
+        </button>
+      </div>
+
       {/* Top Controls Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs">
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => setActiveTab('write')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
-              activeTab === 'write'
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${activeTab === 'write'
                 ? 'bg-emerald-600 text-white shadow-xs'
                 : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
-            }`}
+              }`}
           >
             ✏️ Write Your Message
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('template')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
-              activeTab === 'template'
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${activeTab === 'template'
                 ? 'bg-emerald-600 text-white shadow-xs'
                 : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
-            }`}
+              }`}
           >
             📋 Use Saved Template
           </button>
@@ -374,22 +455,20 @@ export default function WhatsAppStudio({
           <button
             type="button"
             onClick={() => setPreviewDevice('mobile')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-              previewDevice === 'mobile'
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${previewDevice === 'mobile'
                 ? 'bg-white dark:bg-slate-800 text-emerald-600 shadow-xs'
                 : 'text-slate-500 hover:text-slate-800 dark:hover:text-white'
-            }`}
+              }`}
           >
             <Smartphone className="w-3.5 h-3.5" /> Mobile
           </button>
           <button
             type="button"
             onClick={() => setPreviewDevice('desktop')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-              previewDevice === 'desktop'
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${previewDevice === 'desktop'
                 ? 'bg-white dark:bg-slate-800 text-emerald-600 shadow-xs'
                 : 'text-slate-500 hover:text-slate-800 dark:hover:text-white'
-            }`}
+              }`}
           >
             <Monitor className="w-3.5 h-3.5" /> Desktop
           </button>
@@ -644,11 +723,10 @@ export default function WhatsAppStudio({
           <div className="sticky top-6">
             <div className={`mx-auto transition-all ${previewDevice === 'mobile' ? 'max-w-[340px]' : 'w-full'}`}>
               {/* Phone Mockup Frame */}
-              <div className={`bg-slate-900 text-white shadow-2xl overflow-hidden ${
-                previewDevice === 'mobile'
+              <div className={`bg-slate-900 text-white shadow-2xl overflow-hidden ${previewDevice === 'mobile'
                   ? 'rounded-[2.5rem] p-3 border-4 border-slate-700'
                   : 'rounded-2xl p-2 border border-slate-700'
-              }`}>
+                }`}>
                 {/* Mobile Status Bar */}
                 {previewDevice === 'mobile' && (
                   <div className="flex items-center justify-between px-4 py-1 text-white text-[10px]">
@@ -692,7 +770,7 @@ export default function WhatsAppStudio({
                   {/* Outgoing Message Bubble */}
                   <div className="flex justify-end">
                     <div className="max-w-[92%] bg-[#DCF8C6] dark:bg-[#005c4b] text-slate-900 dark:text-white rounded-2xl rounded-tr-xs p-3 shadow-xs space-y-2">
-                      
+
                       {/* Media Header Preview */}
                       {wa.mediaType && wa.mediaType !== 'none' && (
                         <div className="rounded-xl overflow-hidden bg-white/60 dark:bg-black/20 p-2 space-y-2">
@@ -853,16 +931,14 @@ export default function WhatsAppStudio({
                   <div
                     key={k.id}
                     onClick={() => handleToggleProduct(k.id)}
-                    className={`p-3 rounded-2xl border transition-all cursor-pointer flex items-center justify-between ${
-                      isSelected
+                    className={`p-3 rounded-2xl border transition-all cursor-pointer flex items-center justify-between ${isSelected
                         ? 'border-emerald-600 bg-emerald-50/40 dark:bg-emerald-950/30'
                         : 'border-slate-200 dark:border-slate-700 hover:border-slate-300'
-                    }`}
+                      }`}
                   >
                     <div className="flex items-center gap-3">
-                      <div className={`w-5 h-5 rounded-md flex items-center justify-center text-xs font-bold text-white ${
-                        isSelected ? 'bg-emerald-600' : 'border border-slate-300'
-                      }`}>
+                      <div className={`w-5 h-5 rounded-md flex items-center justify-center text-xs font-bold text-white ${isSelected ? 'bg-emerald-600' : 'border border-slate-300'
+                        }`}>
                         {isSelected && '✓'}
                       </div>
                       <div>

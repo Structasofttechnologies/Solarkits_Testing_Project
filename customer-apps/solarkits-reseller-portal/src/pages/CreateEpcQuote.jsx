@@ -679,7 +679,7 @@ export default function CreateEpcQuote() {
         district_name: "Surat",
         pincode: "394230",
         contact_person: "Franchisee Store Incharge",
-        mobile: "9913421453",
+        mobile: "7777939842",
       });
     } else if (selectedEpc) {
       handleSelectEpc(selectedEpc);
