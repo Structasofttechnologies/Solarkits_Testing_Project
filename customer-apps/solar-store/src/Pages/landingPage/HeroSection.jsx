@@ -93,11 +93,11 @@ export default function HeroSection({ heroConfig }) {
         pagination={{ clickable: true }}
         loop={slides.length > 1}
         speed={800}
-        className="w-full h-[520px] md:h-[600px] lg:h-[680px]"
+        className="w-full h-auto min-h-[470px] sm:min-h-[540px] md:h-[600px] lg:h-[660px]"
       >
         {slides.map((slide, idx) => (
-          <SwiperSlide key={slide.id || idx}>
-            <div className={`relative w-full h-full bg-gradient-to-r ${slide.bg || "from-navy via-primary-700 to-primary-500"}`}>
+          <SwiperSlide key={slide.id || idx} className="h-auto md:h-full">
+            <div className={`relative w-full h-full min-h-[470px] sm:min-h-[540px] md:min-h-0 bg-gradient-to-r ${slide.bg || "from-navy via-primary-700 to-primary-500"}`}>
               {/* Background image */}
               <img
                 src={resolveHeroImage(slide.image || heroConfig?.bg_image, heroImg)}
@@ -116,7 +116,7 @@ export default function HeroSection({ heroConfig }) {
               <div className="hero-overlay absolute inset-0" />
 
               {/* Content */}
-              <div className="relative z-10 h-full max-w-7xl mx-auto px-6 flex items-center">
+              <div className="relative z-10 h-full max-w-7xl mx-auto px-4 sm:px-6 pt-24 pb-16 sm:pt-28 sm:pb-20 md:py-0 flex items-center">
                 <motion.div
                   key={slide.id || idx}
                   initial={{ opacity: 0, x: -40 }}
@@ -130,7 +130,7 @@ export default function HeroSection({ heroConfig }) {
                       initial={{ opacity: 0, y: -10 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ delay: 0.15 }}
-                      className="inline-flex items-center gap-2 bg-white/15 backdrop-blur-sm border border-white/25 text-white text-sm font-semibold px-4 py-1.5 rounded-full mb-5"
+                      className="inline-flex items-center gap-2 bg-white/15 backdrop-blur-sm border border-white/25 text-white text-xs sm:text-sm font-semibold px-3 sm:px-4 py-1.5 rounded-full mb-4 sm:mb-5"
                     >
                       {slide.tag}
                     </motion.div>
@@ -141,7 +141,7 @@ export default function HeroSection({ heroConfig }) {
                     initial={{ opacity: 0, y: 20 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ delay: 0.25 }}
-                    className="font-heading text-4xl md:text-5xl lg:text-6xl font-extrabold text-white leading-tight mb-4 whitespace-pre-line"
+                    className="font-heading text-2xl sm:text-4xl md:text-5xl lg:text-6xl font-extrabold text-white leading-tight mb-3 sm:mb-4 whitespace-pre-line"
                   >
                     {slide.title}
                   </motion.h1>
@@ -151,7 +151,7 @@ export default function HeroSection({ heroConfig }) {
                     initial={{ opacity: 0, y: 20 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ delay: 0.35 }}
-                    className="text-white/85 text-base md:text-lg leading-relaxed mb-8 max-w-md"
+                    className="text-white/85 text-sm sm:text-base md:text-lg leading-relaxed mb-6 sm:mb-8 max-w-md"
                   >
                     {slide.subtitle}
                   </motion.p>
@@ -161,13 +161,13 @@ export default function HeroSection({ heroConfig }) {
                     initial={{ opacity: 0, y: 20 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ delay: 0.45 }}
-                    className="flex flex-wrap gap-4"
+                    className="flex flex-wrap gap-3 sm:gap-4"
                   >
                     {slide.cta1 && slide.cta1.label && (
                       <a
                         href={slide.cta1.href || "/shop"}
                         onClick={(e) => handleCtaClick(e, slide.cta1.href, slide.cta1.label)}
-                        className="flex items-center gap-2 px-6 py-3.5 bg-accent hover:bg-accent-600 text-white font-bold text-base rounded-xl shadow-lg hover:shadow-glow transition-all duration-300 group cursor-pointer"
+                        className="flex items-center gap-2 px-5 sm:px-6 py-3 sm:py-3.5 bg-accent hover:bg-accent-600 text-white font-bold text-sm sm:text-base rounded-xl shadow-lg hover:shadow-glow transition-all duration-300 group cursor-pointer"
                       >
                         {slide.cta1.label}
                         <FiArrowRight className="group-hover:translate-x-1 transition-transform" />
@@ -177,7 +177,7 @@ export default function HeroSection({ heroConfig }) {
                       <a
                         href={slide.cta2.href || "#calculator"}
                         onClick={(e) => handleCtaClick(e, slide.cta2.href, slide.cta2.label)}
-                        className="flex items-center gap-2 px-6 py-3.5 bg-white/15 hover:bg-white/25 backdrop-blur-sm text-white font-semibold text-base rounded-xl border border-white/30 transition-all duration-300"
+                        className="flex items-center gap-2 px-5 sm:px-6 py-3 sm:py-3.5 bg-white/15 hover:bg-white/25 backdrop-blur-sm text-white font-semibold text-sm sm:text-base rounded-xl border border-white/30 transition-all duration-300"
                       >
                         {slide.cta2.label}
                       </a>
@@ -189,10 +189,10 @@ export default function HeroSection({ heroConfig }) {
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
                     transition={{ delay: 0.6 }}
-                    className="flex flex-wrap items-center gap-4 mt-8"
+                    className="flex flex-wrap items-center gap-3 sm:gap-4 mt-6 sm:mt-8"
                   >
                     {trustBadges.map((b) => (
-                      <span key={b} className="text-white/70 text-xs font-medium">{b}</span>
+                      <span key={b} className="text-white/75 text-[11px] sm:text-xs font-medium">{b}</span>
                     ))}
                   </motion.div>
                 </motion.div>
@@ -202,8 +202,8 @@ export default function HeroSection({ heroConfig }) {
         ))}
       </Swiper>
 
-      {/* Floating stat cards */}
-      <div className="hidden lg:flex absolute bottom-8 right-8 z-20 gap-4">
+      {/* Floating stat cards — Tablet & Desktop */}
+      <div className="hidden md:flex absolute bottom-6 lg:bottom-8 right-5 lg:right-8 z-20 gap-3 lg:gap-4">
         {stats.map((s, idx) => (
           <motion.div
             key={s.label || idx}

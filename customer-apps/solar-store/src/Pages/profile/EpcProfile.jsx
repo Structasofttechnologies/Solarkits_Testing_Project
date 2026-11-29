@@ -29,6 +29,7 @@ import {
 } from "react-icons/fi";
 // Note: EPC Buying Behavior & Analytics moved to Unified Admin Portal EpcProfileDrawer
 import { setAlert } from "@/features/alert.slice";
+import { checkAuth } from "@/features/auth.slice";
 import Button from "@/Components/Button";
 import Dialog from "@/Components/Dialog";
 import Loader from "@/Components/Loader";
@@ -314,6 +315,7 @@ export default function EpcProfile() {
         setGstFetchError(null);
         setStateOtpStep(1);
         fetchProfile();
+        dispatch(checkAuth());
       }
     } catch (err) {
       console.error("Onboard state error:", err);
@@ -396,6 +398,7 @@ export default function EpcProfile() {
           photo_preview: null,
         });
         fetchProfile();
+        dispatch(checkAuth());
       }
     } catch (err) {
       console.error("Add office error:", err);
@@ -426,6 +429,7 @@ export default function EpcProfile() {
           })
         );
         fetchProfile();
+        dispatch(checkAuth());
       }
     } catch (err) {
       console.error("Set home office error:", err);
@@ -457,6 +461,7 @@ export default function EpcProfile() {
           })
         );
         fetchProfile();
+        dispatch(checkAuth());
       }
     } catch (err) {
       console.error("Delete office error:", err);

@@ -148,12 +148,12 @@ export const PLATFORM_LINK_GROUPS = [
     group: 'Direct Actions (WhatsApp / Call / Email)',
     items: [
       {
-        url: 'https://wa.me/919913421453',
-        label: 'WhatsApp Quote Chat — Opens direct WhatsApp conversation (+91 99134 21453)'
+        url: 'https://wa.me/917777939842',
+        label: 'WhatsApp Quote Chat — Opens direct WhatsApp conversation (+91 77779 39842)'
       },
       {
-        url: 'tel:+919913421453',
-        label: 'Call Sales Helpline — Direct phone call to +91 99134 21453'
+        url: 'tel:+917777939842',
+        label: 'Call Sales Helpline — Direct phone call to +91 77779 39842'
       },
       {
         url: 'mailto:support@solarkits.in',
@@ -240,10 +240,17 @@ export const DEFAULT_SYSTEM_TIERS = [
   }
 ];
 
+export const CLOUDINARY_PURPOSE_BANNERS = {
+  pm_surya_ghar: 'https://res.cloudinary.com/dggmbagax/image/upload/v1795939040/solarkits/marketing-creatives/hero-banners/pm_surya_ghar.jpg',
+  commercial_kits: 'https://res.cloudinary.com/dggmbagax/image/upload/v1795939041/solarkits/marketing-creatives/hero-banners/commercial_kits.jpg',
+  epc_franchise: 'https://res.cloudinary.com/dggmbagax/image/upload/v1795939042/solarkits/marketing-creatives/hero-banners/epc_franchise.jpg',
+  three_systems: 'https://res.cloudinary.com/dggmbagax/image/upload/v1795252068/solarkits/branding/solarkits_hero_three_systems.png'
+};
+
 export const DEFAULT_TRUST_METRICS = [
-  { value: '500+ MW', label: 'Solar capacity deployed across India by EPC partners' },
-  { value: '3,500+ EPCs', label: 'Verified installers ordering from regional depots' },
-  { value: '24-Hr Dispatch', label: 'Insured delivery with GST invoice & CAD/SLD pack' }
+  { value: 'Tier-1 ALMM', label: 'DCR & Commercial solar modules ready for allocation' },
+  { value: 'Live Depots', label: 'Direct regional warehouse pickup & pan-India dispatch' },
+  { value: '24-Hr Dispatch', label: 'GST compliant invoice with CAD/SLD technical pack' }
 ];
 
 export const DEFAULT_EXECUTIVE_CREATIVE = {
@@ -254,7 +261,7 @@ export const DEFAULT_EXECUTIVE_CREATIVE = {
   themeColor: '#1E3A8A',
   accentColor: '#F59E0B',
   stripColor: '#EA580C',
-  contactPhone: '+91 99134 21453',
+  contactPhone: '+91 77779 39842',
   contactEmail: 'support@solarkits.in',
   contactWebsite: 'solarkits.in',
   categoryTag: '',
@@ -262,7 +269,7 @@ export const DEFAULT_EXECUTIVE_CREATIVE = {
   customBodyText:
     'SolarKits bundles Tier-1 ALMM modules, smart inverters, mounting hardware, and pre-wired BOS boxes into single ready-to-install packages. From managing residential subsidy sites to commercial power backup, our kits help EPC contractors quote faster and protect project margins.',
   primaryCtaText: 'WhatsApp Quote',
-  destinationUrl: 'https://wa.me/919913421453',
+  destinationUrl: 'https://wa.me/917777939842',
   mediaType: 'image', // 'banner' | 'image' | 'video'
   heroImageUrl: DEFAULT_HERO_BANNER_URL,
   videoUrl: '',
@@ -456,6 +463,125 @@ export const PURPOSE_BASED_PRESETS = [
   }
 ];
 
+/**
+ * Resolves a contextual email & WhatsApp creative payload from live MongoDB Purpose & Sub-Heading configs.
+ * Single shared helper used across EmailTemplatesPage, WhatsAppTemplatesPage, EmailStudio, and CreateCampaignWizard.
+ */
+export function buildCreativeFromPurposeSubHeading(
+  purposeId,
+  subHeadingLabelOrKey,
+  purposeConfigs = [],
+  subHeadingCatalog = [],
+  platformProfile = null
+) {
+  const purposeDoc =
+    (Array.isArray(purposeConfigs) ? purposeConfigs : []).find(
+      (p) => p.purpose_id === purposeId || p.id === purposeId
+    ) || null;
+
+  const targetSub = String(subHeadingLabelOrKey || '').trim();
+  const findSubMatch = (list = []) =>
+    list.find(
+      (s) =>
+        s &&
+        (s.key === targetSub ||
+          String(s.label || '').toLowerCase() === targetSub.toLowerCase())
+    );
+
+  const subDoc =
+    findSubMatch(purposeDoc?.sub_headings || []) ||
+    findSubMatch(Array.isArray(subHeadingCatalog) ? subHeadingCatalog : []) ||
+    null;
+
+  const bannerUrl =
+    subDoc?.hero_banner_url ||
+    purposeDoc?.hero_banner_url ||
+    CLOUDINARY_PURPOSE_BANNERS.three_systems;
+
+  const contactPhone = platformProfile?.contactPhone || '+91 77779 39842';
+  const brandEmail = platformProfile?.brandEmail || 'support@solarkits.in';
+  const waUrl = platformProfile?.whatsappUrl || 'https://wa.me/917777939842';
+  const trustMetrics =
+    Array.isArray(platformProfile?.trustMetrics) && platformProfile.trustMetrics.length >= 3
+      ? platformProfile.trustMetrics.slice(0, 3)
+      : DEFAULT_TRUST_METRICS;
+
+  const headline =
+    subDoc?.email_heading ||
+    purposeDoc?.email_heading ||
+    DEFAULT_EXECUTIVE_CREATIVE.headline;
+  const subheading =
+    subDoc?.hero_subtitle ||
+    purposeDoc?.hero_subtitle ||
+    DEFAULT_EXECUTIVE_CREATIVE.subheading;
+  const promoBadge = subDoc?.promo_badge || purposeDoc?.promo_badge || '';
+  const bodyText =
+    subDoc?.body_intro ||
+    purposeDoc?.body_intro ||
+    DEFAULT_EXECUTIVE_CREATIVE.customBodyText;
+  const highlightPoints =
+    (Array.isArray(subDoc?.highlight_points) && subDoc.highlight_points.length > 0
+      ? subDoc.highlight_points
+      : purposeDoc?.highlight_points) || [];
+  const ctaText =
+    subDoc?.cta_text || purposeDoc?.cta_text || DEFAULT_EXECUTIVE_CREATIVE.primaryCtaText;
+  const destinationUrl =
+    subDoc?.destination_url || purposeDoc?.destination_url || waUrl;
+  const themeColor =
+    subDoc?.primary_color || purposeDoc?.primary_color || DEFAULT_EXECUTIVE_CREATIVE.themeColor;
+  const accentColor =
+    subDoc?.accent_color || purposeDoc?.accent_color || DEFAULT_EXECUTIVE_CREATIVE.accentColor;
+
+  const subjectPrefix = subDoc?.subject_prefix || purposeDoc?.subject_prefix || 'SolarKits:';
+  const emailSubject = `${subjectPrefix} ${headline}`.trim();
+
+  const waBody =
+    subDoc?.wa_body ||
+    purposeDoc?.wa_body ||
+    `Hello {{name}},\n\nExplore *{{kit_name}}* on SolarKits.\n\nWhatsApp: ${contactPhone}`;
+
+  return {
+    resolvedSubHeading: subDoc?.label || purposeDoc?.default_sub_heading || targetSub || 'Marketing & Promotional',
+    emailSubject,
+    emailPreviewText: subheading,
+    ctaText,
+    destinationUrl,
+    customCreative: {
+      ...DEFAULT_EXECUTIVE_CREATIVE,
+      contactPhone,
+      contactEmail: brandEmail,
+      themeColor,
+      accentColor,
+      stripColor: accentColor,
+      headerTagline: promoBadge,
+      categoryTag: promoBadge,
+      headline,
+      subheading,
+      h1Title: promoBadge || subDoc?.label || purposeDoc?.label || DEFAULT_EXECUTIVE_CREATIVE.h1Title,
+      customBodyText: bodyText,
+      bulletPoints: highlightPoints,
+      primaryCtaText: ctaText,
+      destinationUrl,
+      mediaType: 'image',
+      heroImageUrl: bannerUrl,
+      heroImageCleared: false,
+      trustMetrics
+    },
+    whatsappCreative: {
+      body: waBody,
+      mediaType: bannerUrl ? 'image' : 'none',
+      mediaDetails: bannerUrl
+        ? { url: bannerUrl, name: `${subDoc?.key || purposeId || 'solar'}_banner.jpg`, size: 'CDN Banner' }
+        : null,
+      footerText: subDoc?.wa_footer || purposeDoc?.wa_footer || `SolarKits India | WhatsApp: ${contactPhone}`,
+      buttons: [
+        { id: 'btn_1', type: 'url', text: ctaText.replace(/\s*→$/, '').slice(0, 25), url: destinationUrl },
+        { id: 'btn_2', type: 'call', text: 'Call SolarKits Desk', phone: `+${platformProfile?.whatsappNumber || '917777939842'}` }
+      ]
+    }
+  };
+}
+
 const normalizeActionUrl = (rawUrl, fallback = 'https://store.solarkits.in/preconfigured-combo-kit') => {
   const val = String(rawUrl || '').trim();
   if (!val) return fallback;
@@ -534,7 +660,7 @@ export function generateResponsiveEmailHtml(formData = {}) {
   const safeLogoUrl = normalizeActionUrl(cr.logoUrl || OFFICIAL_SOLARKITS_LOGO_URL, OFFICIAL_SOLARKITS_LOGO_URL);
   const safeWebsiteHref = normalizeActionUrl(cr.contactWebsite, 'https://solarkits.in/');
   const safeEmail = cr.contactEmail || 'support@solarkits.in';
-  const safePhone = cr.contactPhone || '+91 99134 21453';
+  const safePhone = cr.contactPhone || '+91 77779 39842';
 
   const systemTiers =
     Array.isArray(cr.systemTiers) && cr.systemTiers.length > 0
@@ -978,12 +1104,12 @@ export function generateResponsiveEmailHtml(formData = {}) {
             <td class="pad-mob" align="center" style="padding: 6px 36px 14px; background-color: #ffffff; text-align: center;">
               <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 420px; margin: 0 auto;">
                 ${ctaButtons
-                  .slice(1)
-                  .map(
-                    (btn, bIdx) => {
-                      const btnHref = normalizeActionUrl(btn.url, destUrl);
-                      const btnDlAttr = btn.isPdf || isPdfDownloadUrl(btnHref) ? ' data-cta-dl="1"' : '';
-                      return `
+            .slice(1)
+            .map(
+              (btn, bIdx) => {
+                const btnHref = normalizeActionUrl(btn.url, destUrl);
+                const btnDlAttr = btn.isPdf || isPdfDownloadUrl(btnHref) ? ' data-cta-dl="1"' : '';
+                return `
                   <tr>
                     <td align="center" style="padding: 5px 0;">
                       <a href="${btnHref}" data-cta-slot="custom_cta_${bIdx + 2}" data-cta-label="${escapeHtmlAttr(btn.text)}"${btnDlAttr} target="_blank" style="display: block; width: 100%; box-sizing: border-box; padding: 10px 18px; background-color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; font-weight: 700; color: #334155; text-decoration: none; text-align: center; font-family: Arial, Helvetica, sans-serif;">
@@ -992,7 +1118,7 @@ export function generateResponsiveEmailHtml(formData = {}) {
                     </td>
                   </tr>
                 `;
-                    }
+              }
             )
             .join('')}
               </table>

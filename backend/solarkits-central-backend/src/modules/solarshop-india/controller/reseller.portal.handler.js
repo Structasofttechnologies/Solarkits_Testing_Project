@@ -11,6 +11,7 @@
 
 const bcrypt = require('bcrypt');
 const mongoose = require('mongoose');
+const { buildCookieOptions, buildClearCookieOptions, setKnownUserCookie, clearKnownUserCookie } = require('../../../utils/cookieConfig.util');
 const {
   Reseller,
   ResellerType,
@@ -468,12 +469,13 @@ const login_reseller = async (req, res) => {
     };
     const token = generate_token(tokenPayload);
 
-    // Set cookie
-    res.cookie('reseller_access_token', token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+    // Set cookie (supports .solarkits.in subdomains & HTTPS Render staging)
+    res.cookie('reseller_access_token', token, buildCookieOptions(req, 7 * 24 * 60 * 60 * 1000));
+    setKnownUserCookie(req, res, {
+      email: reseller.email,
+      phone: reseller.mobile,
+      name: reseller.contact_person || reseller.business_name,
+      source: 'auth_session'
     });
 
     await logAudit({
@@ -518,8 +520,10 @@ const login_reseller = async (req, res) => {
  * POST /api/india/v1/reseller/auth/logout
  */
 const logout_reseller = async (req, res) => {
-  res.clearCookie('reseller_access_token');
-  res.clearCookie('access_token');
+  const clearOpts = buildClearCookieOptions(req);
+  res.clearCookie('reseller_access_token', clearOpts);
+  res.clearCookie('access_token', clearOpts);
+  clearKnownUserCookie(req, res);
   return res.json({ status: 'success', message: 'Logged out successfully' });
 };
 
@@ -716,12 +720,13 @@ const login_reseller_pin = async (req, res) => {
     };
     const token = generate_token(tokenPayload);
 
-    // Set cookie
-    res.cookie('reseller_access_token', token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+    // Set cookie (supports .solarkits.in subdomains & HTTPS Render staging)
+    res.cookie('reseller_access_token', token, buildCookieOptions(req, 7 * 24 * 60 * 60 * 1000));
+    setKnownUserCookie(req, res, {
+      email: reseller.email,
+      phone: reseller.mobile,
+      name: reseller.contact_person || reseller.business_name,
+      source: 'auth_session'
     });
 
     await logAudit({
@@ -3198,11 +3203,12 @@ const purchase_and_onboard = async (req, res) => {
     const token = generate_token(tokenPayload);
 
     // Set cookie
-    res.cookie('reseller_access_token', token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: 7 * 24 * 60 * 60 * 1000,
+    res.cookie('reseller_access_token', token, buildCookieOptions(req, 7 * 24 * 60 * 60 * 1000));
+    setKnownUserCookie(req, res, {
+      email: reseller.email,
+      phone: reseller.mobile,
+      name: reseller.contact_person || reseller.business_name,
+      source: 'auth_session'
     });
 
     const userData = {

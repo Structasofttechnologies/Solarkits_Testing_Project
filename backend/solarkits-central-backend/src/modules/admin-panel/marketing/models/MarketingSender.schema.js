@@ -54,7 +54,7 @@ const schema = new mongoose.Schema(
 
     // ── WhatsApp Account Specifics (Meta Cloud API) ──
     wa_business_name: { type: String, trim: true },
-    wa_number: { type: String, trim: true }, // e.g. +91 9913421453
+    wa_number: { type: String, trim: true }, // e.g. +91 7777939842
     phone_number_id: { type: String, trim: true },
     waba_id: { type: String, trim: true },
     meta_access_token: { type: String },

@@ -4,11 +4,18 @@ import {
   FaTag, FaMobileAlt, FaDesktop, FaTimes, FaPaperPlane, FaExclamationTriangle, FaCheckCircle
 } from 'react-icons/fa';
 import EmailStudio from './components/EmailStudio';
-import { DEFAULT_EXECUTIVE_CREATIVE, generateResponsiveEmailHtml } from './services/emailTemplateGenerator';
+import {
+  DEFAULT_EXECUTIVE_CREATIVE,
+  generateResponsiveEmailHtml,
+  buildCreativeFromPurposeSubHeading
+} from './services/emailTemplateGenerator';
+import { CAMPAIGN_OBJECTIVES, fetchPurposeConfigs } from './services/marketingDataService';
 import { marketingHttp, extractApiError } from './services/marketingApi';
 
 const DEFAULT_MODAL_DATA = {
   templateName: '',
+  purpose: 'product_promotion',
+  sub_heading: 'Marketing & Promotional',
   emailSubject: 'SolarKits: Complete Solar Systems, Ready to Dispatch!',
   emailPreviewText: DEFAULT_EXECUTIVE_CREATIVE.subheading,
   ctaText: DEFAULT_EXECUTIVE_CREATIVE.primaryCtaText,
@@ -26,6 +33,12 @@ const DEFAULT_MODAL_DATA = {
 
 export default function EmailTemplatesPage() {
   const [templates, setTemplates] = useState([]);
+  const [purposeConfigs, setPurposeConfigs] = useState([]);
+  const [subHeadingCatalog, setSubHeadingCatalog] = useState([]);
+  const [platformProfile, setPlatformProfile] = useState(null);
+  const [purposeFilter, setPurposeFilter] = useState('');
+  const [subHeadingFilter, setSubHeadingFilter] = useState('');
+  const [autoFillOnSwitch, setAutoFillOnSwitch] = useState(true);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState('');
@@ -43,10 +56,16 @@ export default function EmailTemplatesPage() {
   const loadTemplates = async () => {
     setLoading(true);
     try {
-      const res = await marketingHttp.get('/templates?channel=email');
+      const [res, meta] = await Promise.all([
+        marketingHttp.get('/templates?channel=email'),
+        fetchPurposeConfigs(false)
+      ]);
       if (res.data?.success) {
         setTemplates(res.data.data || []);
       }
+      if (Array.isArray(meta?.purposes)) setPurposeConfigs(meta.purposes);
+      if (Array.isArray(meta?.subHeadings)) setSubHeadingCatalog(meta.subHeadings);
+      if (meta?.platformProfile) setPlatformProfile(meta.platformProfile);
     } catch (err) {
       setBanner({ type: 'error', text: extractApiError(err, 'Failed to fetch email templates') });
     } finally {
@@ -58,25 +77,78 @@ export default function EmailTemplatesPage() {
     loadTemplates();
   }, []);
 
-  const filtered = templates.filter(
-    (t) =>
-      (t.name || '').toLowerCase().includes(search.toLowerCase()) ||
-      (t.subject || '').toLowerCase().includes(search.toLowerCase())
+  const availablePurposes = purposeConfigs.length > 0
+    ? purposeConfigs
+    : CAMPAIGN_OBJECTIVES.map((o) => ({ purpose_id: o.id, label: o.label }));
+
+  const purposeLabelMap = Object.fromEntries(
+    availablePurposes.map((p) => [p.purpose_id, p.label])
   );
+
+  const subHeadingOptions = Array.from(
+    new Set([
+      ...subHeadingCatalog.map((s) => s.label),
+      ...templates.map((t) => t.sub_heading).filter(Boolean)
+    ])
+  );
+
+  const filtered = templates.filter((t) => {
+    const matchesSearch =
+      (t.name || '').toLowerCase().includes(search.toLowerCase()) ||
+      (t.subject || '').toLowerCase().includes(search.toLowerCase()) ||
+      (t.sub_heading || '').toLowerCase().includes(search.toLowerCase());
+    const matchesPurpose = !purposeFilter || t.purpose === purposeFilter;
+    const matchesSub = !subHeadingFilter || t.sub_heading === subHeadingFilter;
+    return matchesSearch && matchesPurpose && matchesSub;
+  });
+
+  const applyContextualPreset = (nextPurpose, nextSubHeading, prevState, forceApply = false) => {
+    const built = buildCreativeFromPurposeSubHeading(
+      nextPurpose,
+      nextSubHeading,
+      purposeConfigs,
+      subHeadingCatalog,
+      platformProfile
+    );
+    if (!forceApply && !autoFillOnSwitch) {
+      return {
+        ...prevState,
+        purpose: nextPurpose,
+        sub_heading: built.resolvedSubHeading
+      };
+    }
+    return {
+      ...prevState,
+      purpose: nextPurpose,
+      sub_heading: built.resolvedSubHeading,
+      emailSubject: built.emailSubject,
+      emailPreviewText: built.emailPreviewText,
+      ctaText: built.ctaText,
+      destinationUrl: built.destinationUrl,
+      customCreative: {
+        ...DEFAULT_EXECUTIVE_CREATIVE,
+        ...built.customCreative
+      }
+    };
+  };
 
   const openCreateModal = () => {
     setEditingId(null);
-    setModalFormData(DEFAULT_MODAL_DATA);
+    setAutoFillOnSwitch(true);
+    setModalFormData(applyContextualPreset('product_promotion', 'Marketing & Promotional', DEFAULT_MODAL_DATA, true));
     setShowBuilderModal(true);
   };
 
   const openEditModal = (tmpl) => {
     setEditingId(tmpl._id);
+    setAutoFillOnSwitch(false);
     const savedBlocks = tmpl.blocks_json || {};
     setModalFormData({
       ...DEFAULT_MODAL_DATA,
       ...savedBlocks,
       templateName: tmpl.name || '',
+      purpose: tmpl.purpose || savedBlocks.purpose || 'product_promotion',
+      sub_heading: tmpl.sub_heading || savedBlocks.sub_heading || 'Marketing & Promotional',
       emailSubject: tmpl.subject || '',
       emailPreviewText: tmpl.preview_text || ''
     });
@@ -98,14 +170,20 @@ export default function EmailTemplatesPage() {
       const payload = {
         name,
         channel: 'email',
-        type: 'marketing',
-        tags: modalFormData.hasCoupon ? ['Coupon', 'Promotional'] : ['Promotional'],
+        purpose: modalFormData.purpose || 'product_promotion',
+        sub_heading: modalFormData.sub_heading || 'Marketing & Promotional',
+        type: /transactional/i.test(modalFormData.sub_heading || '') ? 'utility' : 'marketing',
+        tags: [
+          purposeLabelMap[modalFormData.purpose] || modalFormData.purpose || 'Marketing',
+          modalFormData.sub_heading || 'General',
+          ...(modalFormData.hasCoupon ? ['Coupon'] : [])
+        ],
         subject,
         preview_text: modalFormData.emailPreviewText || '',
         html_content,
         banner_url: cr.heroImageUrl || '',
         blocks_json: modalFormData,
-        dynamic_variables: ['{{name}}', '{{company_name}}', '{{kit_name}}', '{{campaign_price}}', '{{coupon_code}}', '{{tracking_url}}', '{{unsubscribe_url}}']
+        dynamic_variables: ['{{name}}', '{{company_name}}', '{{kit_name}}', '{{campaign_price}}', '{{coupon_code}}', '{{state_name}}', '{{warehouse_name}}', '{{tracking_url}}', '{{unsubscribe_url}}']
       };
 
       if (editingId) {
@@ -180,13 +258,12 @@ export default function EmailTemplatesPage() {
 
       {banner && (
         <div
-          className={`p-4 rounded-2xl border text-sm font-semibold flex items-center gap-2 ${
-            banner.type === 'error'
+          className={`p-4 rounded-2xl border text-sm font-semibold flex items-center gap-2 ${banner.type === 'error'
               ? 'bg-rose-50 dark:bg-rose-950/60 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
               : banner.type === 'info'
-              ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-200 dark:border-blue-800 text-blue-800 dark:text-blue-200'
-              : 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
-          }`}
+                ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-200 dark:border-blue-800 text-blue-800 dark:text-blue-200'
+                : 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+            }`}
         >
           {banner.type === 'error' ? <FaExclamationTriangle className="shrink-0" /> : <FaCheckCircle className="shrink-0" />}
           <span>{banner.text}</span>
@@ -205,27 +282,47 @@ export default function EmailTemplatesPage() {
         ))}
       </div>
 
-      {/* Search & Test Target Bar */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-        <div className="md:col-span-2 p-3.5 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xs flex items-center gap-3">
+      {/* Search, Purpose & Sub-Heading Filters */}
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+        <div className="md:col-span-2 p-3 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xs flex items-center gap-3">
           <FaSearch className="text-slate-400 ml-2" />
           <input
             type="text"
-            placeholder="Search template title or subject line..."
+            placeholder="Search template title, subject, or sub-heading..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="w-full bg-transparent border-none outline-hidden text-sm"
           />
         </div>
-        <div className="p-2.5 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xs flex items-center">
-          <input
-            type="email"
-            placeholder="Default test email (for quick Test Send)"
-            value={testTargetEmail}
-            onChange={(e) => setTestTargetEmail(e.target.value)}
-            className="w-full px-2 bg-transparent border-none outline-hidden text-xs"
-          />
-        </div>
+        <select
+          value={purposeFilter}
+          onChange={(e) => setPurposeFilter(e.target.value)}
+          className="px-3 py-2.5 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xs text-xs font-semibold cursor-pointer"
+        >
+          <option value="">All Campaign Purposes ({templates.length})</option>
+          {availablePurposes.map((p) => (
+            <option key={p.purpose_id} value={p.purpose_id}>{p.label}</option>
+          ))}
+        </select>
+        <select
+          value={subHeadingFilter}
+          onChange={(e) => setSubHeadingFilter(e.target.value)}
+          className="px-3 py-2.5 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xs text-xs font-semibold cursor-pointer"
+        >
+          <option value="">All Sub-Headings</option>
+          {subHeadingOptions.map((sh) => (
+            <option key={sh} value={sh}>{sh}</option>
+          ))}
+        </select>
+      </div>
+      <div className="p-2.5 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xs flex items-center max-w-md">
+        <input
+          type="email"
+          placeholder="Default test email (for quick Test Send)"
+          value={testTargetEmail}
+          onChange={(e) => setTestTargetEmail(e.target.value)}
+          className="w-full px-2 bg-transparent border-none outline-hidden text-xs"
+        />
       </div>
 
       {loading ? (
@@ -243,10 +340,17 @@ export default function EmailTemplatesPage() {
           {filtered.map((t) => (
             <div key={t._id} className="bg-white dark:bg-slate-800 rounded-3xl p-6 border border-slate-200 dark:border-slate-700 shadow-xs hover:shadow-md transition-all flex flex-col justify-between">
               <div>
-                <div className="flex items-center justify-between mb-3">
-                  <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 uppercase tracking-wider">
-                    {t.type || 'marketing'}
-                  </span>
+                <div className="flex flex-wrap items-center justify-between gap-1.5 mb-3">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400">
+                      {purposeLabelMap[t.purpose] || t.purpose || t.type || 'marketing'}
+                    </span>
+                    {t.sub_heading && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200/70">
+                        {t.sub_heading}
+                      </span>
+                    )}
+                  </div>
                   <span className="text-[11px] text-slate-400">
                     {t.updated_at ? new Date(t.updated_at).toLocaleDateString('en-IN') : ''}
                   </span>
@@ -353,18 +457,81 @@ export default function EmailTemplatesPage() {
               </button>
             </div>
 
-            <div>
-              <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">Internal Template Name *</label>
-              <input
-                type="text"
-                placeholder="e.g. Q4 5kW Commercial Kit Announcement"
-                value={modalFormData.templateName}
-                onChange={(e) => setModalFormData({ ...modalFormData, templateName: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-semibold"
-              />
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">Internal Template Name *</label>
+                <input
+                  type="text"
+                  placeholder="e.g. PM Surya Ghar DCR Residential Kit"
+                  value={modalFormData.templateName}
+                  onChange={(e) => setModalFormData({ ...modalFormData, templateName: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-semibold"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">Campaign Purpose *</label>
+                <select
+                  value={modalFormData.purpose || 'product_promotion'}
+                  onChange={(e) => {
+                    const nextP = e.target.value;
+                    const pDoc = availablePurposes.find((p) => p.purpose_id === nextP);
+                    const nextSub = pDoc?.default_sub_heading || modalFormData.sub_heading;
+                    setModalFormData((prev) => applyContextualPreset(nextP, nextSub, prev));
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-semibold cursor-pointer"
+                >
+                  {availablePurposes.map((p) => (
+                    <option key={p.purpose_id} value={p.purpose_id}>{p.label}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">Sub-Heading / Theme *</label>
+                  <button
+                    type="button"
+                    onClick={() => setModalFormData((prev) => applyContextualPreset(prev.purpose, prev.sub_heading, prev, true))}
+                    className="text-[10px] font-bold text-indigo-600 hover:underline cursor-pointer"
+                  >
+                    Auto-Fill Content
+                  </button>
+                </div>
+                <select
+                  value={modalFormData.sub_heading || 'Marketing & Promotional'}
+                  onChange={(e) => setModalFormData((prev) => applyContextualPreset(prev.purpose, e.target.value, prev))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-semibold cursor-pointer"
+                >
+                  {subHeadingOptions.map((sh) => (
+                    <option key={sh} value={sh}>{sh}</option>
+                  ))}
+                </select>
+              </div>
             </div>
 
-            <EmailStudio formData={modalFormData} setFormData={setModalFormData} selectedKitObjects={[]} />
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200/70 text-[11px]">
+              <label className="flex items-center gap-2 font-semibold text-indigo-900 dark:text-indigo-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoFillOnSwitch}
+                  onChange={(e) => setAutoFillOnSwitch(e.target.checked)}
+                  className="accent-indigo-600"
+                />
+                Auto-load matching banner, heading, CTA &amp; copy whenever Purpose or Sub-Heading changes (all fields stay editable)
+              </label>
+            </div>
+
+            <EmailStudio
+              formData={modalFormData}
+              setFormData={setModalFormData}
+              selectedKitObjects={[]}
+              campaignObjective={modalFormData.purpose}
+              subHeading={modalFormData.sub_heading}
+              purposeConfigs={purposeConfigs}
+              subHeadingCatalog={subHeadingCatalog}
+              platformProfile={platformProfile}
+            />
 
             <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100 dark:border-slate-800">
               <button type="button" onClick={() => setShowBuilderModal(false)} className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer">

@@ -143,13 +143,12 @@ export default function WhatsAppSettingsPage() {
 
       {statusBanner && (
         <div
-          className={`p-4 rounded-2xl border text-sm font-semibold flex items-center gap-2 ${
-            statusBanner.type === 'error'
+          className={`p-4 rounded-2xl border text-sm font-semibold flex items-center gap-2 ${statusBanner.type === 'error'
               ? 'bg-rose-50 dark:bg-rose-950/60 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
               : statusBanner.type === 'info'
-              ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-200 dark:border-blue-800 text-blue-800 dark:text-blue-200'
-              : 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
-          }`}
+                ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-200 dark:border-blue-800 text-blue-800 dark:text-blue-200'
+                : 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+            }`}
         >
           {statusBanner.type === 'error' ? <FaExclamationTriangle className="shrink-0" /> : <FaCheckCircle className="shrink-0" />}
           <span>{statusBanner.text}</span>
@@ -255,7 +254,7 @@ export default function WhatsAppSettingsPage() {
 
           <div>
             <label className="block text-xs font-bold text-slate-600 mb-1">Registered Phone Number *</label>
-            <input type="text" placeholder="+91 9913421453" value={formData.wa_number} onChange={(e) => setFormData({ ...formData, wa_number: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-semibold" required />
+            <input type="text" placeholder="+91 7777939842" value={formData.wa_number} onChange={(e) => setFormData({ ...formData, wa_number: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-semibold" required />
           </div>
 
           <div>

@@ -1,6 +1,7 @@
 import { BrowserRouter, Route, Routes, Navigate } from "react-router-dom";
 import './App.css';
 import WebsiteTelemetryTracker from "./components/WebsiteTelemetryTracker";
+import CookieConsentBanner from "./components/CookieConsentBanner";
 import LandingPage from "./pages/LandingPage";
 import IndustriesPage from "./pages/IndustriesPage";
 import PrivacyPolicy from "./pages/policies/PrivacyPolicy";
@@ -12,6 +13,7 @@ function App() {
   return (
     <BrowserRouter>
       <WebsiteTelemetryTracker />
+      <CookieConsentBanner privacyHref="/privacy-policy" />
       <Routes>
         {/* Public landing page */}
         <Route path="/" element={<LandingPage />} />

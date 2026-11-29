@@ -55,6 +55,9 @@ const campaignService = require('../services/campaign.service');
 const emailService = require('../services/email.service');
 const whatsappService = require('../services/whatsapp.service');
 const emailQueueService = require('../services/emailQueue.service');
+const purposeConfigService = require('../services/purposeConfig.service');
+const webTelemetryService = require('../services/webTelemetry.service');
+const { buildCookieOptions, signCookieJson } = require('../../../../utils/cookieConfig.util');
 const { buildGeoAndClusterResolver, cleanStateToken, cleanGeoToken } = require('../services/segmentGeo.service');
 const { computeDynamicSegmentAnalytics } = require('../services/segmentAnalytics.service');
 const segmentGroupsController = require('./segmentGroups.controller');
@@ -277,7 +280,7 @@ const getMarketingResources = async (req, res) => {
       return `${String(origin).replace(/\/+$/, '')}/${val.replace(/^\/+/, '')}`;
     };
 
-    const [states, districts, clusters, warehouses, warehouseMappings, kitsIndia, kitsCore, industries, epcTypes, owners, coupons] =
+    const [states, districts, clusters, warehouses, warehouseMappings, kitsIndia, kitsCore, industries, epcTypes, owners, coupons, purposes, subHeadings, platformProfile] =
       await Promise.all([
         getIndiaStates(),
         GeoLevel2.find(districtQuery).select('name level_1 cluster').sort({ name: 1 }).lean().catch(() => []),
@@ -310,7 +313,10 @@ const getMarketingResources = async (req, res) => {
           .select('offer_name offer_type discount_type discount_value coupon_code start_date end_date is_active products_applicable cluster_id customer_category')
           .sort({ created_at: -1 })
           .lean()
-          .catch(() => [])
+          .catch(() => []),
+        purposeConfigService.getPurposeConfigs({ activeOnly: false }).catch(() => []),
+        purposeConfigService.getSubHeadingCatalog().catch(() => []),
+        purposeConfigService.getPlatformMarketingProfile().catch(() => null)
       ]);
 
     const kitsMap = new Map();
@@ -473,7 +479,10 @@ const getMarketingResources = async (req, res) => {
         industries,
         epcTypes,
         owners,
-        coupons
+        coupons,
+        purposes,
+        subHeadings,
+        platformProfile
       }
     });
   } catch (error) {
@@ -2180,13 +2189,42 @@ const testSender = async (req, res) => {
 };
 
 // ── 5. Templates CRUD & Live Test ──────────────────────────────────────────
+const getPurposeConfigs = async (req, res) => {
+  try {
+    const activeOnly = req.query.active_only === 'true';
+    const [purposes, subHeadings, platformProfile] = await Promise.all([
+      purposeConfigService.getPurposeConfigs({ activeOnly }),
+      purposeConfigService.getSubHeadingCatalog(),
+      purposeConfigService.getPlatformMarketingProfile()
+    ]);
+    res.json({ success: true, data: purposes, subHeadings, platformProfile });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+const upsertPurposeConfig = async (req, res) => {
+  try {
+    const payload = {
+      ...req.body,
+      purpose_id: req.params.purposeId || req.body.purpose_id
+    };
+    const doc = await purposeConfigService.upsertPurposeConfig(payload);
+    res.json({ success: true, data: doc, message: 'Purpose configuration saved successfully.' });
+  } catch (error) {
+    res.status(400).json({ success: false, message: error.message });
+  }
+};
+
 const getTemplates = async (req, res) => {
   try {
-    const { channel, wa_status, is_active } = req.query;
+    const { channel, wa_status, is_active, purpose, sub_heading } = req.query;
     const filter = {};
     if (channel) filter.channel = channel;
     if (wa_status) filter.wa_status = wa_status;
     if (is_active !== undefined) filter.is_active = is_active === 'true';
+    if (purpose) filter.purpose = purpose;
+    if (sub_heading) filter.sub_heading = sub_heading;
 
     const templates = await MarketingTemplate.find(filter).sort({ created_at: -1 }).lean();
     res.json({ success: true, data: templates });
@@ -2378,7 +2416,14 @@ const bulkUpdateFormMappings = async (req, res) => {
 const handleShortUrl = async (req, res) => {
   try {
     const { code } = req.params;
-    const { redirectUrl } = await campaignService.handleShortUrlClick(code, req);
+    const { redirectUrl, attrCookiePayload } = await campaignService.handleShortUrlClick(code, req);
+    if (attrCookiePayload) {
+      res.cookie(
+        'sk_mkt_attr',
+        signCookieJson(attrCookiePayload),
+        buildCookieOptions(req, 30 * 24 * 60 * 60 * 1000, { httpOnly: true, crossSite: true })
+      );
+    }
     res.redirect(redirectUrl);
   } catch (error) {
     res.redirect('https://solarkits.in');
@@ -2391,6 +2436,13 @@ const handleCtaClick = async (req, res) => {
     const result = await campaignService.recordCtaClick(req.query, req);
     if (result.headOnly) {
       return res.status(200).end();
+    }
+    if (result.attrCookiePayload) {
+      res.cookie(
+        'sk_mkt_attr',
+        signCookieJson(result.attrCookiePayload),
+        buildCookieOptions(req, 30 * 24 * 60 * 60 * 1000, { httpOnly: true, crossSite: true })
+      );
     }
     if (result.streamPdfUrl) {
       try {
@@ -3497,6 +3549,8 @@ module.exports = {
   updateSender,
   deleteSender,
   testSender,
+  getPurposeConfigs,
+  upsertPurposeConfig,
   getTemplates,
   createTemplate,
   updateTemplate,
@@ -3511,6 +3565,30 @@ module.exports = {
   getTrackingLinks,
   createTrackingLink,
   deleteTrackingLink,
+  getVisitorCookies: async (req, res) => {
+    try {
+      const data = await webTelemetryService.getVisitorCookieProfiles(req.query);
+      res.json({ success: true, data });
+    } catch (error) {
+      res.status(500).json({ success: false, message: error.message });
+    }
+  },
+  getCookieConfig: async (req, res) => {
+    try {
+      const data = await webTelemetryService.getCookieConsentConfig();
+      res.json({ success: true, data });
+    } catch (error) {
+      res.status(500).json({ success: false, message: error.message });
+    }
+  },
+  updateCookieConfig: async (req, res) => {
+    try {
+      const data = await webTelemetryService.updateCookieConsentConfig(req.body);
+      res.json({ success: true, data, message: 'Cookie Gate & silent identification policy updated in MongoDB.' });
+    } catch (error) {
+      res.status(400).json({ success: false, message: error.message });
+    }
+  },
   getReports,
   getAudienceList,
   importDynamicCsvLeads,

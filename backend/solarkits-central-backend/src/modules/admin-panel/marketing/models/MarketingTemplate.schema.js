@@ -15,6 +15,8 @@ const schema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true },
     channel: { type: String, enum: ['email', 'whatsapp'], required: true },
+    purpose: { type: String, trim: true, index: true, default: 'product_promotion' },
+    sub_heading: { type: String, trim: true, index: true, default: 'Marketing & Promotional' },
     type: { type: String, enum: ['marketing', 'utility', 'promotional', 'followup'], default: 'marketing' },
     tags: [{ type: String }],
     is_active: { type: Boolean, default: true },
@@ -60,6 +62,8 @@ const schema = new mongoose.Schema(
     toObject: { virtuals: true }
   }
 );
+
+schema.index({ channel: 1, purpose: 1, sub_heading: 1 });
 
 schema.virtual('id').get(function () {
   return this._id;

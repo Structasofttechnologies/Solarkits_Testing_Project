@@ -44,9 +44,34 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
   const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
 
-  const isEpcUser = Boolean(user && (user.gstin || user.primaryLocation || user.registeredStates));
-  const epcRegisteredState = user?.primaryLocation?.state || (user?.registeredStates && user.registeredStates[0]) || null;
-  const epcRegisteredDistrict = user?.primaryLocation?.district || (user?.registeredDistricts && user.registeredDistricts[0]) || null;
+  const isEpcUser = Boolean(user && (user.gstin || user.primaryLocation || (user.registeredStates && user.registeredStates.length > 0) || (user.gstNumbers && user.gstNumbers.length > 0)));
+  const activeSelStateId = (selectedState?.id || selectedState?._id || "").toString();
+  const activeSelDistId = (selectedDistrict?.id || selectedDistrict?._id || "").toString();
+
+  const epcStatePool = (user?.registeredStates && user.registeredStates.length > 0)
+    ? user.registeredStates
+    : (user?.primaryLocation?.state ? [user.primaryLocation.state] : []);
+
+  const matchedSelectedStateInEpc = epcStatePool.find(
+    (s) => (s.id || s._id || "").toString() === activeSelStateId
+  );
+  const epcRegisteredState = matchedSelectedStateInEpc || user?.primaryLocation?.state || epcStatePool[0] || null;
+  const activeEpcStateId = (epcRegisteredState?.id || epcRegisteredState?._id || "").toString();
+
+  const epcDistrictPool = (user?.registeredDistricts && user.registeredDistricts.length > 0)
+    ? user.registeredDistricts.filter((d) => !d.state_id || !activeEpcStateId || String(d.state_id) === activeEpcStateId)
+    : (user?.primaryLocation?.district ? [user.primaryLocation.district] : []);
+
+  const matchedSelectedDistInEpc = epcDistrictPool.find(
+    (d) => (d.id || d._id || "").toString() === activeSelDistId
+  );
+  const epcRegisteredDistrict =
+    matchedSelectedDistInEpc ||
+    (epcDistrictPool.length > 0
+      ? epcDistrictPool[0]
+      : (selectedDistrict && (!selectedDistrict.state_id || String(selectedDistrict.state_id) === activeEpcStateId)
+          ? selectedDistrict
+          : user?.primaryLocation?.district || null));
 
   // 🔒 Lock EPC contractor location strictly to their registered GSTIN location
   useEffect(() => {
@@ -93,23 +118,26 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
 
   // Fetch or set districts list
   useEffect(() => {
-    // If EPC is logged in, restrict districts strictly to their registered GST district
-    if (isEpcUser && epcRegisteredDistrict) {
-      const userDistricts = (user.registeredDistricts && user.registeredDistricts.length > 0)
-        ? user.registeredDistricts
-        : [epcRegisteredDistrict];
-      setDistrictsList(userDistricts);
-      return;
+    const activeStateId = (selectedState?.id || selectedState?._id || "").toString();
+
+    // If EPC is logged in and has registered district(s) mapped specifically to this selected state, scope strictly to them
+    if (isEpcUser) {
+      const stateDistricts = (user?.registeredDistricts || []).filter(
+        (d) => !d.state_id || !activeStateId || String(d.state_id) === activeStateId
+      );
+      if (stateDistricts.length > 0) {
+        setDistrictsList(stateDistricts);
+        return;
+      }
     }
 
     const fetchDistricts = async () => {
-      if (!selectedState?.id && !selectedState?._id) {
+      if (!activeStateId) {
         setDistrictsList([]);
         return;
       }
       try {
-        const stateId = selectedState.id || selectedState._id;
-        const response = await axios.get(`${apiBase}/india/v1/geo/districts?state_id=${stateId}`);
+        const response = await axios.get(`${apiBase}/india/v1/geo/districts?state_id=${activeStateId}`, { withCredentials: true });
         if (response.data?.districts) {
           setDistrictsList(response.data.districts);
           if (!selectedDistrict && response.data.districts.length > 0) {
@@ -124,9 +152,13 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
   }, [isEpcUser, epcRegisteredDistrict, user?.registeredDistricts, selectedState?.id, selectedState?._id, apiBase, dispatch, selectedDistrict]);
 
   const handleLocationChange = (newSelectedState, newSelectedDistrict) => {
-    // For registered EPCs, forbid switching away from registered state/district
+    // For registered EPCs, allow switching within their GST-registered states & districts, and forbid unregistered locations
     if (isEpcUser) {
-      return;
+      const targetStateId = (newSelectedState?.id || newSelectedState?._id || "").toString();
+      const stateAllowed = !targetStateId || epcStatePool.length === 0 || epcStatePool.some((s) => (s.id || s._id || "").toString() === targetStateId);
+      if (!stateAllowed) {
+        return;
+      }
     }
     if (cart && cart.length > 0 && selectedState && newSelectedState) {
       const currentId = (selectedState.id || selectedState._id || '').toString();
@@ -191,8 +223,11 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
     );
   }
 
-  const stateOptions = statesList.map(s => ({ text: s.name, value: s.id || s._id }));
-  const districtOptions = districtsList.map(d => ({ text: d.name, value: d.id || d._id }));
+  const stateOptions = (isEpcUser && epcStatePool.length > 0 ? epcStatePool : statesList).map(s => ({ text: s.name, value: s.id || s._id }));
+  const filteredDistrictsForState = isEpcUser && epcDistrictPool.length > 0
+    ? epcDistrictPool
+    : districtsList.filter(d => !d.state_id || !activeSelStateId || String(d.state_id) === activeSelStateId);
+  const districtOptions = filteredDistrictsForState.map(d => ({ text: d.name, value: d.id || d._id }));
 
   return (
     <>
@@ -281,14 +316,29 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
             </button>
           )}
 
-          {isEpcUser && (
-            <span
-              className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30"
-              title={`Registered GST Location: ${user.gstin ? `GSTIN ${user.gstin}` : 'Verified Contractor'}`}
-            >
-              GST Registered
-            </span>
-          )}
+          {isEpcUser && (() => {
+            const gstList = (Array.isArray(user?.gstNumbers) && user.gstNumbers.length > 0)
+              ? user.gstNumbers
+              : (user?.gstin ? [{ gstin: user.gstin, state_name: user?.state_name || epcRegisteredState?.name || "", is_verified: true }] : []);
+            const gstCount = Number.isFinite(user?.gstCount) ? user.gstCount : gstList.length;
+            const gstSummaryTitle = gstList.length > 0
+              ? `Verified GSTINs (${gstCount}): ${gstList.map(g => `${g.gstin}${g.state_name ? ` (${g.state_name})` : ''}`).join(', ')}`
+              : 'Registered GST Contractor';
+            return (
+              <button
+                type="button"
+                onClick={() => navigate("/profile")}
+                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                title={`${gstSummaryTitle} — Click to view or manage GSTINs`}
+              >
+                <span className="hidden sm:inline">GST Registered</span>
+                <span className="sm:hidden">GST</span>
+                <span className="px-1.5 py-0.2 rounded-full bg-emerald-600 text-white text-[9px] font-black leading-tight">
+                  {gstCount}
+                </span>
+              </button>
+            );
+          })()}
         </div>
 
         {/* Franchisee Partner Badge */}

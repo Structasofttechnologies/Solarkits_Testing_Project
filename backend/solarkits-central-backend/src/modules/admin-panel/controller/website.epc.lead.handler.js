@@ -16,6 +16,7 @@ const { GeoLevel1 } = require('../models/geolocation_db');
 const { promoteMatchingSegmentLeads } = require('../marketing/services/segmentPromotion.service');
 const { linkLeadToVisit } = require('../marketing/services/webTelemetry.service');
 const { resolveWebsiteInfo } = require('../marketing/constants/websiteRegistry');
+const { setKnownUserCookie } = require('../../../utils/cookieConfig.util');
 
 // Helper to generate unique Lead ID
 const generateLeadId = async () => {
@@ -126,7 +127,12 @@ exports.submit_website_lead = async (req, res) => {
 
     // Bridge inquiry conversion to Website Performance session telemetry
     await linkLeadToVisit(
-      tracking,
+      {
+        ...(tracking || {}),
+        email: newLead.email && !newLead.email.endsWith('@lead.solarkits.in') ? newLead.email : tracking?.email,
+        phone: newLead.phone,
+        name: newLead.name
+      },
       {
         lead_id: newLead._id,
         lead_model: 'website_epc_leads',
@@ -135,6 +141,16 @@ exports.submit_website_lead = async (req, res) => {
       },
       req
     );
+
+    if (newLead.email && !newLead.email.endsWith('@lead.solarkits.in')) {
+      setKnownUserCookie(req, res, {
+        email: newLead.email,
+        phone: newLead.phone,
+        name: newLead.name,
+        lead_id: newLead._id,
+        source: 'lead_submit'
+      });
+    }
 
     // Real-time notification to Admin bell icon
     try {

@@ -28,6 +28,7 @@ const { logAudit } = require('../utils/audit.service');
 const { sendFranchisePartnerCredentialsEmail } = require('../utils/nodemailer');
 const { DEFAULT_FRANCHISE_FORM_FIELDS } = require('../constants/franchiseFormFields.default');
 const { linkLeadToVisit } = require('../marketing/services/webTelemetry.service');
+const { setKnownUserCookie } = require('../../../utils/cookieConfig.util');
 
 // ─── 0. QUICKEKYC GST-LINKED MOBILE OTP VERIFICATION ────────────────────────
 /**
@@ -430,7 +431,12 @@ const submit_lead = async (req, res) => {
     });
 
     await linkLeadToVisit(
-      tracking,
+      {
+        ...(tracking || {}),
+        email: newLead.email || tracking?.email,
+        phone: newLead.mobile_number !== 'N/A' ? newLead.mobile_number : tracking?.phone,
+        name: newLead.full_name || newLead.business_name
+      },
       {
         lead_id: newLead._id,
         lead_model: 'franchise_leads',
@@ -439,6 +445,16 @@ const submit_lead = async (req, res) => {
       },
       req
     );
+
+    if (newLead.email) {
+      setKnownUserCookie(req, res, {
+        email: newLead.email,
+        phone: newLead.mobile_number !== 'N/A' ? newLead.mobile_number : null,
+        name: newLead.full_name || newLead.business_name,
+        lead_id: newLead._id,
+        source: 'lead_submit'
+      });
+    }
 
     return res.status(201).json({
       status: 'success',

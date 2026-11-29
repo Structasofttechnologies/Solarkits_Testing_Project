@@ -8,6 +8,7 @@ import slide2kW from "../../assets/images/solarkits_slide_2kw.png";
 import slide3kW from "../../assets/images/solarkits_slide_3kw.png";
 import bannerMaster from "../../assets/images/solarkits_banner_1_2_3kw.png";
 import slideFranchise from "../../assets/images/solarkits_slide_franchise.png";
+import MobileHeroCarousel from "./MobileHeroCarousel";
 
 const SOLAR_IMAGES = [
   {
@@ -148,6 +149,8 @@ export default function HeroSection() {
       onMouseEnter={() => setIsPlaying(false)}
       onMouseLeave={() => setIsPlaying(true)}
     >
+      <MobileHeroCarousel slides={SOLAR_IMAGES} />
+
       <div className="hero-slides-stage">
         {/* Background Image Base Layer (Guarantees no black screen and natural aspect ratio height on mobile) */}
         <img

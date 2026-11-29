@@ -114,15 +114,15 @@ export default function BulkOrderCart() {
 
     // Sort options for dropdown
     const sortOptions = [
-        { value:"default", text:"Default Sorting" },
-        { value:"price-low", text:"Price: Low to High" },
-        { value:"price-high", text:"Price: High to Low" },
-        { value:"capacity", text:"Capacity: High to Low" },
-        { value:"discount", text:"Pack Discount: High to Low" },
-        { value:"savings", text:"Savings: High to Low" },
-        { value:"name-asc", text:"Name: A to Z" },
-        { value:"name-desc", text:"Name: Z to A" },
-        { value:"kits-per-pack", text:"Kits per Pack: High to Low" },
+        { value: "default", text: "Default Sorting" },
+        { value: "price-low", text: "Price: Low to High" },
+        { value: "price-high", text: "Price: High to Low" },
+        { value: "capacity", text: "Capacity: High to Low" },
+        { value: "discount", text: "Pack Discount: High to Low" },
+        { value: "savings", text: "Savings: High to Low" },
+        { value: "name-asc", text: "Name: A to Z" },
+        { value: "name-desc", text: "Name: Z to A" },
+        { value: "kits-per-pack", text: "Kits per Pack: High to Low" },
     ];
 
     const finalItems = useMemo(() => {
@@ -142,21 +142,21 @@ export default function BulkOrderCart() {
         }
 
         // Apply sorting
-        if (sortBy ==="price-low") {
+        if (sortBy === "price-low") {
             result.sort((a, b) => a.bulkPack?.pricePerKitAfterDiscount - b.bulkPack?.pricePerKitAfterDiscount);
-        } else if (sortBy ==="price-high") {
+        } else if (sortBy === "price-high") {
             result.sort((a, b) => b.bulkPack?.pricePerKitAfterDiscount - a.bulkPack?.pricePerKitAfterDiscount);
-        } else if (sortBy ==="capacity") {
+        } else if (sortBy === "capacity") {
             result.sort((a, b) => b.capacityKW - a.capacityKW);
-        } else if (sortBy ==="discount") {
+        } else if (sortBy === "discount") {
             result.sort((a, b) => b.bulkPack?.packDiscountPercent - a.bulkPack?.packDiscountPercent);
-        } else if (sortBy ==="savings") {
+        } else if (sortBy === "savings") {
             result.sort((a, b) => b.bulkPack?.totalSavingsPerPack - a.bulkPack?.totalSavingsPerPack);
-        } else if (sortBy ==="name-asc") {
+        } else if (sortBy === "name-asc") {
             result.sort((a, b) => a.kitName.localeCompare(b.kitName));
-        } else if (sortBy ==="name-desc") {
+        } else if (sortBy === "name-desc") {
             result.sort((a, b) => b.kitName.localeCompare(a.kitName));
-        } else if (sortBy ==="kits-per-pack") {
+        } else if (sortBy === "kits-per-pack") {
             result.sort((a, b) => b.bulkPack?.kitsPerPack - a.bulkPack?.kitsPerPack);
         }
 
@@ -171,19 +171,19 @@ export default function BulkOrderCart() {
             const pricePerKit = bulkPack.pricePerKitAfterDiscount || item.ourPrice;
             return sum + (item.qty * pricePerKit * kitsPerPack);
         }, 0);
-        
+
         const totalMarketPrice = cart.reduce((sum, item) => {
             const bulkPack = item.bulkPack || {};
             const kitsPerPack = bulkPack.kitsPerPack || 1;
             return sum + (item.qty * item.marketPrice * kitsPerPack);
         }, 0);
-        
+
         const totalOurPrice = cart.reduce((sum, item) => {
             const bulkPack = item.bulkPack || {};
             const kitsPerPack = bulkPack.kitsPerPack || 1;
             return sum + (item.qty * item.ourPrice * kitsPerPack);
         }, 0);
-        
+
         const totalPacks = cart.reduce((sum, item) => sum + item.qty, 0);
         const totalKits = cart.reduce((sum, item) => {
             const bulkPack = item.bulkPack || {};
@@ -194,10 +194,10 @@ export default function BulkOrderCart() {
 
         // Individual level savings (comparing to our regular price)
         const individualSavings = totalOurPrice - total;
-        
+
         // Bulk level savings (comparing to market price)
         const bulkSavings = totalMarketPrice - total;
-        
+
         // Calculate total delivery savings
         const totalDeliverySavings = cart.reduce(
             (sum, item) => sum + (item.includedDeliveryCharge || 0) * item.qty,
@@ -217,7 +217,7 @@ export default function BulkOrderCart() {
             const bulkPack = item.bulkPack || {};
             const kitsPerPack = bulkPack.kitsPerPack || 1;
             const pricePerKit = bulkPack.pricePerKitAfterDiscount || item.ourPrice;
-            
+
             if (!acc[tier]) {
                 acc[tier] = {
                     packs: 0,
@@ -247,15 +247,15 @@ export default function BulkOrderCart() {
             const bulkPack = item.bulkPack || {};
             const size = bulkPack.kitsPerPack || 1;
             const pricePerKit = bulkPack.pricePerKitAfterDiscount || item.ourPrice;
-            
+
             if (!acc[size]) {
-                acc[size] = { 
-                    packs: 0, 
-                    kits: 0, 
+                acc[size] = {
+                    packs: 0,
+                    kits: 0,
                     total: 0,
                     marketValue: 0,
                     ourValue: 0,
-                    savings: 0 
+                    savings: 0
                 };
             }
             acc[size].packs += item.qty;
@@ -521,18 +521,18 @@ export default function BulkOrderCart() {
                     <div className="flex bg-surface-hover rounded-xl p-1 border border-border">
                         <IconButton
                             onClick={() => setViewMode("grid")}
-                            variant={viewMode ==="grid" ?"primary" :"ghost"}
+                            variant={viewMode === "grid" ? "primary" : "ghost"}
                             size="sm"
-                            className={`rounded-lg ${viewMode ==="grid" ?"bg-surface shadow-sm text-primary dark:text-info" :"text-text-secondary"}`}
+                            className={`rounded-lg ${viewMode === "grid" ? "bg-surface shadow-sm text-primary dark:text-info" : "text-text-secondary"}`}
                             title="Grid View"
                         >
                             <FiGrid size={20} />
                         </IconButton>
                         <IconButton
                             onClick={() => setViewMode("list")}
-                            variant={viewMode ==="list" ?"primary" :"ghost"}
+                            variant={viewMode === "list" ? "primary" : "ghost"}
                             size="sm"
-                            className={`rounded-lg ${viewMode ==="list" ?"bg-surface shadow-sm text-primary dark:text-info" :"text-text-secondary"}`}
+                            className={`rounded-lg ${viewMode === "list" ? "bg-surface shadow-sm text-primary dark:text-info" : "text-text-secondary"}`}
                             title="List View"
                         >
                             <FiList size={20} />
@@ -558,12 +558,12 @@ export default function BulkOrderCart() {
                         leftIcon={<FiPieChart size={18} />}
                         className="text-text-secondary hover:text-text-primary dark:text-info"
                     >
-                        {showSummary ?"Hide" :"Show"} Summary
+                        {showSummary ? "Hide" : "Show"} Summary
                     </Button>
                 </div>
 
                 {/* Active Filters */}
-                {(searchTerm || sortBy !=="default") && (
+                {(searchTerm || sortBy !== "default") && (
                     <div className="flex flex-wrap items-center gap-2 mt-4 pt-4 border-t border-border">
                         <span className="text-sm text-text-muted">Active filters:</span>
                         {searchTerm && (
@@ -574,7 +574,7 @@ export default function BulkOrderCart() {
                                 </button>
                             </span>
                         )}
-                        {sortBy !=="default" && (
+                        {sortBy !== "default" && (
                             <span className="inline-flex items-center gap-1 px-3 py-1.5 bg-surface-hover text-text-primary dark:text-info rounded-full text-sm border border-border">
                                 Sort: {sortOptions.find(opt => opt.value === sortBy)?.text}
                                 <button onClick={() => setSortBy("default")} className="ml-1 hover:text-text-secondary">
@@ -638,31 +638,31 @@ export default function BulkOrderCart() {
                                                     {data.packs} {data.packs === 1 ? 'pack' : 'packs'}
                                                 </span>
                                             </div>
-                                        <div className="grid grid-cols-2 gap-2 text-sm">
-                                            <div>
-                                                <span className="text-text-secondary">Solar Kits:</span>
-                                                <span className="font-medium ml-1">{data.kits}</span>
+                                            <div className="grid grid-cols-2 gap-2 text-sm">
+                                                <div>
+                                                    <span className="text-text-secondary">Solar Kits:</span>
+                                                    <span className="font-medium ml-1">{data.kits}</span>
+                                                </div>
+                                                <div>
+                                                    <span className="text-text-secondary">Value:</span>
+                                                    <span className="font-medium ml-1">₹{data.total.toLocaleString("en-IN")}</span>
+                                                </div>
                                             </div>
-                                            <div>
-                                                <span className="text-text-secondary">Value:</span>
-                                                <span className="font-medium ml-1">₹{data.total.toLocaleString("en-IN")}</span>
+                                            <div className="mt-2 text-xs space-y-1">
+                                                <div className="flex justify-between text-success">
+                                                    <span>Individual Savings:</span>
+                                                    <span className="font-semibold">₹{data.individualSavings.toLocaleString("en-IN")}</span>
+                                                </div>
+                                                <div className="flex justify-between text-primary dark:text-info">
+                                                    <span>Bulk Extra Savings:</span>
+                                                    <span className="font-semibold">₹{(data.bulkSavings - data.individualSavings).toLocaleString("en-IN")}</span>
+                                                </div>
+                                                <div className="flex justify-between font-semibold text-success border-t border-success/20 pt-1 mt-1">
+                                                    <span>Total Savings:</span>
+                                                    <span>₹{data.bulkSavings.toLocaleString("en-IN")}</span>
+                                                </div>
                                             </div>
                                         </div>
-                                        <div className="mt-2 text-xs space-y-1">
-                                            <div className="flex justify-between text-success">
-                                                <span>Individual Savings:</span>
-                                                <span className="font-semibold">₹{data.individualSavings.toLocaleString("en-IN")}</span>
-                                            </div>
-                                            <div className="flex justify-between text-primary dark:text-info">
-                                                <span>Bulk Extra Savings:</span>
-                                                <span className="font-semibold">₹{(data.bulkSavings - data.individualSavings).toLocaleString("en-IN")}</span>
-                                            </div>
-                                            <div className="flex justify-between font-semibold text-success border-t border-success/20 pt-1 mt-1">
-                                                <span>Total Savings:</span>
-                                                <span>₹{data.bulkSavings.toLocaleString("en-IN")}</span>
-                                            </div>
-                                        </div>
-                                    </div>
                                     );
                                 })}
                             </div>
@@ -811,12 +811,12 @@ export default function BulkOrderCart() {
                             </div>
                             <h3 className="text-2xl font-semibold text-text-primary dark:text-info mb-3">No products found</h3>
                             <p className="text-text-secondary mb-8 max-w-md mx-auto text-lg">
-                                {searchTerm || sortBy !=="default"
-                                    ?"No products match your current filters. Try adjusting your search criteria."
-                                    :"Your bulk cart is empty. Add some products to get started!"
+                                {searchTerm || sortBy !== "default"
+                                    ? "No products match your current filters. Try adjusting your search criteria."
+                                    : "Your bulk cart is empty. Add some products to get started!"
                                 }
                             </p>
-                            {(searchTerm || sortBy !=="default") && (
+                            {(searchTerm || sortBy !== "default") && (
                                 <Button
                                     onClick={clearAllFilters}
                                     variant="primary"
@@ -827,8 +827,8 @@ export default function BulkOrderCart() {
                                 </Button>
                             )}
                         </div>
-                    ) : viewMode ==="grid" ? (
-                        <div className="grid grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5">
+                    ) : viewMode === "grid" ? (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4 sm:gap-5">
                             {finalItems.map((kit) => (
                                 <BulkKitCard
                                     key={kit.id}
@@ -863,12 +863,12 @@ export default function BulkOrderCart() {
                             </div>
                             <h3 className="text-xl font-semibold text-text-primary dark:text-info mb-2">No products found</h3>
                             <p className="text-text-secondary text-sm mb-6">
-                                {searchTerm || sortBy !=="default"
-                                    ?"No products match your current filters."
-                                    :"Your bulk cart is empty."
+                                {searchTerm || sortBy !== "default"
+                                    ? "No products match your current filters."
+                                    : "Your bulk cart is empty."
                                 }
                             </p>
-                            {(searchTerm || sortBy !=="default") && (
+                            {(searchTerm || sortBy !== "default") && (
                                 <Button
                                     onClick={clearAllFilters}
                                     variant="primary"
@@ -879,7 +879,7 @@ export default function BulkOrderCart() {
                                 </Button>
                             )}
                         </div>
-                    ) : viewMode ==="grid" ? (
+                    ) : viewMode === "grid" ? (
                         <div className="grid grid-cols-1 gap-4">
                             {finalItems.map((kit) => (
                                 <BulkKitCard
@@ -947,7 +947,7 @@ export default function BulkOrderCart() {
                                                 ₹{cartTotals.totalSavings.toLocaleString("en-IN")}
                                             </p>
                                             <p className="text-xs text-success/70">
-                                                Includes ₹{(cartTotals.bulkSavings).toLocaleString("en-IN")} bulk + 
+                                                Includes ₹{(cartTotals.bulkSavings).toLocaleString("en-IN")} bulk +
                                                 ₹{cartTotals.totalDeliverySavings.toLocaleString("en-IN")} delivery
                                             </p>
                                         </div>
@@ -957,7 +957,7 @@ export default function BulkOrderCart() {
 
                             {/* Right Section - Actions */}
                             <div className="flex flex-col sm:flex-row sm:items-center gap-4">
-                                       <div className="text-center sm:text-right bg-surface-hover p-3 rounded-xl">
+                                <div className="text-center sm:text-right bg-surface-hover p-3 rounded-xl">
                                     <p className="text-text-muted text-sm">Request Summary</p>
                                     <div className="flex items-center gap-3 justify-center sm:justify-end">
                                         <span className="text-text-primary dark:text-info font-semibold">
@@ -995,14 +995,14 @@ export default function BulkOrderCart() {
                                     <FiPercent className="text-success" size={16} />
                                     You save {cartTotals.avgDiscount}% on your bulk order
                                 </div>
-                                
+
                                 {cartTotals.totalDeliverySavings > 0 && (
                                     <div className="bg-primary/10 text-primary dark:text-info text-sm font-semibold px-4 py-2 rounded-full border border-primary/30 flex items-center gap-2">
                                         <FiTruck className="text-primary dark:text-info" size={16} />
                                         Free delivery on {cartTotals.packsWithFreeDelivery} {cartTotals.packsWithFreeDelivery === 1 ? 'pack' : 'packs'}
                                     </div>
                                 )}
-                                
+
                                 <div className="bg-amber-50 text-amber-500 text-sm font-semibold px-4 py-2 rounded-full border border-amber-200 flex items-center gap-2">
                                     <FaWarehouse className="text-amber-500" size={16} />
                                     {cartTotals.totalPacks} bulk {cartTotals.totalPacks === 1 ? 'pack' : 'packs'}

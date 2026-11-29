@@ -20,10 +20,11 @@ import {
   DEFAULT_HERO_BANNER_URL,
   isPdfDownloadUrl,
   findPlatformLinkMeta,
-  generateResponsiveEmailHtml
+  generateResponsiveEmailHtml,
+  buildCreativeFromPurposeSubHeading
 } from '../services/emailTemplateGenerator';
 import { marketingHttp, extractApiError } from '../services/marketingApi';
-import { fetchLiveComboKits } from '../services/marketingDataService';
+import { fetchLiveComboKits, fetchPurposeConfigs, CAMPAIGN_OBJECTIVES } from '../services/marketingDataService';
 
 // Rich Section Metadata with intuitive icons, color coding, and editor anchors
 const SECTION_METADATA_MAP = {
@@ -195,9 +196,8 @@ function DestinationLinkPicker({
             if (val === '__CUSTOM__' || val === '__PDF__') return;
             onChange(val, false);
           }}
-          className={`flex-1 min-w-0 rounded-lg border border-blue-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 font-semibold cursor-pointer ${
-            compact ? 'px-2 py-1 text-[10.5px]' : 'px-2.5 py-1.5 text-[11px]'
-          }`}
+          className={`flex-1 min-w-0 rounded-lg border border-blue-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 font-semibold cursor-pointer ${compact ? 'px-2 py-1 text-[10.5px]' : 'px-2.5 py-1.5 text-[11px]'
+            }`}
         >
           {currentIsPdf && (
             <option value="__PDF__">
@@ -220,11 +220,10 @@ function DestinationLinkPicker({
 
         {onUploadPdf && (
           <label
-            className={`inline-flex items-center gap-1 rounded-lg font-bold cursor-pointer shrink-0 transition-colors ${
-              currentIsPdf
-                ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                : 'bg-amber-600 hover:bg-amber-700 text-white'
-            } ${compact ? 'px-2 py-1 text-[10px]' : 'px-2.5 py-1.5 text-[10.5px]'}`}
+            className={`inline-flex items-center gap-1 rounded-lg font-bold cursor-pointer shrink-0 transition-colors ${currentIsPdf
+              ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+              : 'bg-amber-600 hover:bg-amber-700 text-white'
+              } ${compact ? 'px-2 py-1 text-[10px]' : 'px-2.5 py-1.5 text-[10.5px]'}`}
             title="Upload PDF brochure/datasheet to Cloudinary (auto-downloads when user clicks this button)"
           >
             <Upload className="w-3 h-3" />
@@ -250,9 +249,8 @@ function DestinationLinkPicker({
           value={value || ''}
           onChange={(e) => onChange(e.target.value, isPdfDownloadUrl(e.target.value))}
           placeholder="Destination URL or uploaded PDF link..."
-          className={`flex-1 min-w-0 rounded-lg border border-slate-200 dark:border-slate-700 font-mono bg-white dark:bg-slate-800 ${
-            compact ? 'px-2 py-1 text-[10px]' : 'px-2.5 py-1 text-[10.5px]'
-          }`}
+          className={`flex-1 min-w-0 rounded-lg border border-slate-200 dark:border-slate-700 font-mono bg-white dark:bg-slate-800 ${compact ? 'px-2 py-1 text-[10px]' : 'px-2.5 py-1 text-[10.5px]'
+            }`}
         />
         {currentIsPdf && (
           <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200 text-[9.5px] font-bold shrink-0">
@@ -290,7 +288,11 @@ export default function EmailStudio({
   selectedKitObjects = [],
   allKitsCatalog = [],
   warehousesList = [],
-  campaignObjective = ''
+  campaignObjective = '',
+  subHeading = '',
+  purposeConfigs: propPurposeConfigs = null,
+  subHeadingCatalog: propSubHeadingCatalog = null,
+  platformProfile: propPlatformProfile = null
 }) {
   const [activeTab, setActiveTab] = useState('custom'); // 'custom' | 'template'
   const [previewDevice, setPreviewDevice] = useState('desktop'); // 'desktop' | 'mobile'
@@ -298,16 +300,46 @@ export default function EmailStudio({
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [showProductModal, setShowProductModal] = useState(false);
 
-  // Saved templates fetched directly from MongoDB (`marketing_templates`)
+  // Saved templates & dynamic Purpose configs fetched from MongoDB
   const [savedCustomTemplates, setSavedCustomTemplates] = useState([]);
+  const [localPurposeConfigs, setLocalPurposeConfigs] = useState([]);
+  const [localSubHeadingCatalog, setLocalSubHeadingCatalog] = useState([]);
+  const [localPlatformProfile, setLocalPlatformProfile] = useState(null);
   const [showSaveModal, setShowSaveModal] = useState(false);
   const [saveTemplateName, setSaveTemplateName] = useState('');
   const [saveTemplateCategory, setSaveTemplateCategory] = useState('Promotional');
+  const [saveTemplatePurpose, setSaveTemplatePurpose] = useState(campaignObjective || formData?.purpose || 'product_promotion');
+  const [saveTemplateSubHeading, setSaveTemplateSubHeading] = useState(subHeading || formData?.sub_heading || formData?.subHeading || 'Marketing & Promotional');
   const [saveSuccessMsg, setSaveSuccessMsg] = useState('');
   const [uploadingAssetField, setUploadingAssetField] = useState(null);
   const [assetUploadError, setAssetUploadError] = useState('');
   const [fetchedCatalog, setFetchedCatalog] = useState([]);
   const [loadingLiveCatalog, setLoadingLiveCatalog] = useState(false);
+
+  useEffect(() => {
+    if (campaignObjective || formData?.purpose) {
+      setSaveTemplatePurpose(campaignObjective || formData.purpose);
+    }
+    if (subHeading || formData?.sub_heading || formData?.subHeading) {
+      setSaveTemplateSubHeading(subHeading || formData.sub_heading || formData.subHeading);
+    }
+  }, [campaignObjective, subHeading, formData?.purpose, formData?.sub_heading, formData?.subHeading]);
+
+  useEffect(() => {
+    if (propPurposeConfigs?.length && propPlatformProfile) return;
+    let active = true;
+    fetchPurposeConfigs(false).then((meta) => {
+      if (!active) return;
+      if (Array.isArray(meta?.purposes)) setLocalPurposeConfigs(meta.purposes);
+      if (Array.isArray(meta?.subHeadings)) setLocalSubHeadingCatalog(meta.subHeadings);
+      if (meta?.platformProfile) setLocalPlatformProfile(meta.platformProfile);
+    });
+    return () => { active = false; };
+  }, [propPurposeConfigs, propPlatformProfile]);
+
+  const effectivePurposes = (propPurposeConfigs?.length ? propPurposeConfigs : localPurposeConfigs);
+  const effectiveSubHeadings = (propSubHeadingCatalog?.length ? propSubHeadingCatalog : localSubHeadingCatalog);
+  const effectiveProfile = propPlatformProfile || localPlatformProfile;
   const [viewingKitDetail, setViewingKitDetail] = useState(null);
   const [activeEditorSectionId, setActiveEditorSectionId] = useState(null);
 
@@ -367,6 +399,8 @@ export default function EmailStudio({
           id: t._id,
           _id: t._id,
           name: t.name,
+          purpose: t.purpose || t.blocks_json?.purpose || 'product_promotion',
+          sub_heading: t.sub_heading || t.blocks_json?.sub_heading || '',
           category: t.type || 'marketing',
           createdAt: t.created_at ? new Date(t.created_at).toLocaleDateString('en-IN') : '',
           emailSubject: t.subject || '',
@@ -854,7 +888,7 @@ export default function EmailStudio({
       return formData.customCreative.ctaButtons;
     }
     const baseCta = formData.ctaText || DEFAULT_EXECUTIVE_CREATIVE.primaryCtaText || 'WhatsApp Quote';
-    const rawDest = formData.destinationUrl || DEFAULT_EXECUTIVE_CREATIVE.destinationUrl || 'https://wa.me/919913421453';
+    const rawDest = formData.destinationUrl || DEFAULT_EXECUTIVE_CREATIVE.destinationUrl || 'https://wa.me/917777939842';
     const baseUrl = formData.couponCode && !rawDest.includes('wa.me')
       ? `${rawDest}${rawDest.includes('?') ? '&' : '?'}coupon=${formData.couponCode}`
       : rawDest;
@@ -969,15 +1003,22 @@ export default function EmailStudio({
       await marketingHttp.post('/templates', {
         name,
         channel: 'email',
-        type: 'marketing',
-        tags: [saveTemplateCategory],
+        purpose: saveTemplatePurpose || 'product_promotion',
+        sub_heading: saveTemplateSubHeading || 'Marketing & Promotional',
+        type: /transactional/i.test(saveTemplateSubHeading || '') ? 'utility' : 'marketing',
+        tags: [saveTemplateCategory, saveTemplateSubHeading].filter(Boolean),
         subject,
         preview_text: previewText,
         html_content: generateResponsiveEmailHtml({
           ...formData,
           ...blocksPayload
         }),
-        blocks_json: blocksPayload
+        banner_url: creative.heroImageUrl || '',
+        blocks_json: {
+          ...blocksPayload,
+          purpose: saveTemplatePurpose || 'product_promotion',
+          sub_heading: saveTemplateSubHeading || 'Marketing & Promotional'
+        }
       });
       await loadDbEmailTemplates();
       setSaveSuccessMsg(`Creative "${name}" saved to MongoDB Template Library!`);
@@ -1482,7 +1523,7 @@ export default function EmailStudio({
                 emailSubject: flagship.emailSubject,
                 emailPreviewText: flagship.emailPreviewText,
                 ctaText: flagship.primaryCtaText,
-                destinationUrl: 'https://wa.me/919913421453',
+                destinationUrl: 'https://wa.me/917777939842',
                 customCreative: {
                   ...DEFAULT_EXECUTIVE_CREATIVE,
                   ...flagship
@@ -1522,16 +1563,88 @@ export default function EmailStudio({
         </div>
       </div>
 
-      {/* ── 5 PURPOSE-BASED TEMPLATE PRESETS (1-CLICK LOAD) ── */}
-      <div className="bg-gradient-to-r from-blue-900 via-indigo-900 to-slate-900 p-4 rounded-2xl text-white shadow-md border border-blue-700/40 space-y-2.5">
-        <div className="flex items-center justify-between">
+      {/* ── PURPOSE & SUB-HEADING DYNAMIC CONTEXT SWITCHER + 5 COMMERCIAL PRESETS ── */}
+      <div className="bg-gradient-to-r from-blue-900 via-indigo-900 to-slate-900 p-4 rounded-2xl text-white shadow-md border border-blue-700/40 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-amber-300" />
             <span className="text-xs font-black uppercase tracking-wider text-amber-300">
-              Purpose-Based Email Templates (1-Click Switch)
+              Dynamic Purpose &amp; Sub-Heading Content Engine
             </span>
           </div>
-          <span className="text-[10px] bg-white/20 px-2 py-0.5 rounded-full font-bold">5 Commercial Presets</span>
+          <span className="text-[10px] bg-white/20 px-2 py-0.5 rounded-full font-bold">
+            Live DB Metrics: {effectiveProfile?.contactPhone || '+91 77779 39842'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+          <select
+            value={saveTemplatePurpose}
+            onChange={(e) => {
+              const nextP = e.target.value;
+              setSaveTemplatePurpose(nextP);
+              const built = buildCreativeFromPurposeSubHeading(nextP, saveTemplateSubHeading, effectivePurposes, effectiveSubHeadings, effectiveProfile);
+              setFormData((prev) => ({
+                ...prev,
+                emailSubject: built.emailSubject,
+                emailPreviewText: built.emailPreviewText,
+                ctaText: built.ctaText,
+                destinationUrl: built.destinationUrl,
+                customCreative: { ...(prev.customCreative || DEFAULT_EXECUTIVE_CREATIVE), ...built.customCreative }
+              }));
+            }}
+            className="px-3 py-2 rounded-xl bg-slate-900/80 border border-white/20 text-xs font-semibold text-white cursor-pointer"
+          >
+            {(effectivePurposes.length ? effectivePurposes : CAMPAIGN_OBJECTIVES.map((o) => ({ purpose_id: o.id, label: o.label }))).map((p) => (
+              <option key={p.purpose_id} value={p.purpose_id}>{p.label}</option>
+            ))}
+          </select>
+          <select
+            value={saveTemplateSubHeading}
+            onChange={(e) => {
+              const nextSub = e.target.value;
+              setSaveTemplateSubHeading(nextSub);
+              const built = buildCreativeFromPurposeSubHeading(saveTemplatePurpose, nextSub, effectivePurposes, effectiveSubHeadings, effectiveProfile);
+              setFormData((prev) => ({
+                ...prev,
+                emailSubject: built.emailSubject,
+                emailPreviewText: built.emailPreviewText,
+                ctaText: built.ctaText,
+                destinationUrl: built.destinationUrl,
+                customCreative: { ...(prev.customCreative || DEFAULT_EXECUTIVE_CREATIVE), ...built.customCreative }
+              }));
+            }}
+            className="px-3 py-2 rounded-xl bg-slate-900/80 border border-white/20 text-xs font-semibold text-white cursor-pointer"
+          >
+            {(effectiveSubHeadings.length ? effectiveSubHeadings : [
+              { key: 'marketing_promotional', label: 'Marketing & Promotional' },
+              { key: 'commercial_bulk_sales', label: 'Commercial / Bulk Sales' },
+              { key: 'transactional_order_dispatch', label: 'Transactional / Order & Dispatch Update' },
+              { key: 'pm_surya_ghar_yojana', label: 'PM Surya Ghar Yojana (Residential Subsidy)' },
+              { key: 'govt_psu_tender_kits', label: 'Govt & PSU Tender Kits' },
+              { key: 'epc_onboarding_kyc', label: 'EPC Onboarding & KYC Verification' },
+              { key: 'franchise_store_partner', label: 'Franchise Store & Territory Partner' }
+            ]).map((s) => (
+              <option key={s.key || s.label} value={s.label}>{s.label}</option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => {
+              const built = buildCreativeFromPurposeSubHeading(saveTemplatePurpose, saveTemplateSubHeading, effectivePurposes, effectiveSubHeadings, effectiveProfile);
+              setFormData((prev) => ({
+                ...prev,
+                emailSubject: built.emailSubject,
+                emailPreviewText: built.emailPreviewText,
+                ctaText: built.ctaText,
+                destinationUrl: built.destinationUrl,
+                customCreative: { ...(prev.customCreative || DEFAULT_EXECUTIVE_CREATIVE), ...built.customCreative }
+              }));
+            }}
+            className="px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-900 text-xs font-black cursor-pointer transition-all"
+          >
+            ⚡ Apply Banner &amp; Contextual Copy
+          </button>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 pt-1">
@@ -1693,13 +1806,18 @@ export default function EmailStudio({
                         className="p-3.5 rounded-xl border border-emerald-200 dark:border-emerald-800/80 bg-emerald-50/20 dark:bg-emerald-950/20 hover:border-emerald-500 hover:bg-emerald-50/40 dark:hover:bg-emerald-950/40 transition-all cursor-pointer space-y-1.5 group"
                       >
                         <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <span className="text-xs font-bold text-slate-900 dark:text-white group-hover:text-emerald-700 dark:group-hover:text-emerald-400">
                               {tmpl.name}
                             </span>
                             <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900 text-emerald-800 dark:text-emerald-200">
-                              {tmpl.category || 'Custom'}
+                              {tmpl.purpose || tmpl.category || 'Custom'}
                             </span>
+                            {tmpl.sub_heading && (
+                              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
+                                {tmpl.sub_heading}
+                              </span>
+                            )}
                           </div>
                           <div className="flex items-center gap-2">
                             <span className="text-[10px] text-slate-400 font-mono">{tmpl.createdAt}</span>
@@ -1860,7 +1978,7 @@ export default function EmailStudio({
                     </label>
                     <input
                       type="text"
-                      value={creative.contactPhone || '+91 99134 21453'}
+                      value={creative.contactPhone || '+91 77779 39842'}
                       onChange={(e) => updateCreative({ contactPhone: e.target.value })}
                       placeholder="+91..."
                       className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold"
@@ -3469,7 +3587,7 @@ export default function EmailStudio({
                       <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-2">
                         <div className="text-[10px] font-bold text-slate-600 text-left space-y-0.5">
                           <div>Email: <span style={{ color: creative.themeColor || '#1E3A8A' }}>{creative.contactEmail || 'support@solarkits.in'}</span></div>
-                          <div>Telephone: {creative.contactPhone || '+91 99134 21453'}</div>
+                          <div>Telephone: {creative.contactPhone || '+91 77779 39842'}</div>
                           <div>{creative.footerAddress || '© 2026 SolarKits (India) Pvt. Ltd.'}</div>
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
@@ -3601,9 +3719,48 @@ export default function EmailStudio({
                   />
                 </div>
 
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1 uppercase">
+                      Campaign Purpose
+                    </label>
+                    <select
+                      value={saveTemplatePurpose}
+                      onChange={(e) => setSaveTemplatePurpose(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold bg-white dark:bg-slate-900"
+                    >
+                      {(effectivePurposes.length ? effectivePurposes : CAMPAIGN_OBJECTIVES.map((o) => ({ purpose_id: o.id, label: o.label }))).map((p) => (
+                        <option key={p.purpose_id} value={p.purpose_id}>{p.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1 uppercase">
+                      Sub-Heading
+                    </label>
+                    <select
+                      value={saveTemplateSubHeading}
+                      onChange={(e) => setSaveTemplateSubHeading(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold bg-white dark:bg-slate-900"
+                    >
+                      {(effectiveSubHeadings.length ? effectiveSubHeadings : [
+                        { label: 'Marketing & Promotional' },
+                        { label: 'Commercial / Bulk Sales' },
+                        { label: 'Transactional / Order & Dispatch Update' },
+                        { label: 'PM Surya Ghar Yojana (Residential Subsidy)' },
+                        { label: 'Govt & PSU Tender Kits' },
+                        { label: 'EPC Onboarding & KYC Verification' },
+                        { label: 'Franchise Store & Territory Partner' }
+                      ]).map((s) => (
+                        <option key={s.label} value={s.label}>{s.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
                 <div>
                   <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1 uppercase">
-                    Template Category
+                    Template Category Tag
                   </label>
                   <select
                     value={saveTemplateCategory}

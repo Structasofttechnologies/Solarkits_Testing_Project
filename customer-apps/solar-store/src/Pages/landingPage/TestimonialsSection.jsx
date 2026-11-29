@@ -118,8 +118,8 @@ function StarRating({ rating, size = "text-sm" }) {
         <FiStar
           key={index}
           className={`${size} ${index < rating
-              ? "fill-orange-400 text-orange-400"
-              : "fill-gray-100 text-gray-200"
+            ? "fill-orange-400 text-orange-400"
+            : "fill-gray-100 text-gray-200"
             }`}
         />
       ))}
@@ -135,7 +135,7 @@ function TestimonialCard({ testimonial }) {
       viewport={{ once: true, amount: 0.2 }}
       whileHover={{ y: -8 }}
       transition={{ duration: 0.35 }}
-      className="group relative flex h-full min-h-[440px] flex-col overflow-hidden rounded-3xl border border-gray-100 bg-white p-6 shadow-md transition-shadow duration-300 hover:shadow-2xl md:p-7"
+      className="group relative flex h-full min-h-[340px] sm:min-h-[410px] flex-col overflow-hidden rounded-3xl border border-gray-100 bg-white p-5 sm:p-6 shadow-md transition-shadow duration-300 hover:shadow-2xl md:p-7"
     >
       {/* Decorative quote icon */}
       <RiDoubleQuotesL className="absolute right-5 top-4 text-7xl text-primary-50 transition-transform duration-300 group-hover:rotate-6 group-hover:scale-110" />
