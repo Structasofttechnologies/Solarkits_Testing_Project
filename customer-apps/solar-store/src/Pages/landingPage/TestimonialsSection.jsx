@@ -180,11 +180,23 @@ function TestimonialCard({ testimonial }) {
 
       {/* Customer information */}
       <div className="flex items-center gap-3 border-t border-gray-100 pt-5">
-        <div
-          className={`grid h-12 w-12 flex-shrink-0 place-items-center rounded-full bg-gradient-to-br text-sm font-extrabold text-white shadow-md ${testimonial.color}`}
-        >
-          {testimonial.initials}
-        </div>
+        {testimonial.image ? (
+          <img
+            src={
+              testimonial.image.startsWith("http") || testimonial.image.startsWith("data:")
+                ? testimonial.image
+                : `${import.meta.env.VITE_API_URL?.replace(/\/api\/?$/, "") || import.meta.env.VITE_BACKEND_URL || "http://localhost:5000"}${testimonial.image.startsWith("/") ? "" : "/"}${testimonial.image}`
+            }
+            alt={testimonial.name || "Customer"}
+            className="h-12 w-12 flex-shrink-0 rounded-full object-cover border border-primary-100 shadow-md"
+          />
+        ) : (
+          <div
+            className={`grid h-12 w-12 flex-shrink-0 place-items-center rounded-full bg-gradient-to-br text-sm font-extrabold text-white shadow-md ${testimonial.color || "from-blue-500 to-indigo-600"}`}
+          >
+            {testimonial.initials || (testimonial.name ? testimonial.name.split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase() : "SK")}
+          </div>
+        )}
 
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
@@ -305,7 +317,7 @@ export default function TestimonialsSection({ testimonialsConfig }) {
 
         {/* Testimonials slider */}
         <Swiper
-          key={items.map((t, i) => `${t.id || i}-${t.name}`).join('_')}
+          key={items.map((t, i) => `${t.id || i}-${t.name}-${t.image || ""}`).join('_')}
           modules={[Autoplay, Pagination]}
           loop={items.length > 2}
           grabCursor

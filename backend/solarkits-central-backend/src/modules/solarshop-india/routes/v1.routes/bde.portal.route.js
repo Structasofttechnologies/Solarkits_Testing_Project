@@ -80,6 +80,7 @@ router.put('/epc-leads/status/:id', verify_bde_auth, handler.update_epc_lead_sta
 // ── 3 & 4. GST-Based EPC Onboarding & Franchisee Assignment ───────────────────
 router.post('/epc/verify-gst', verify_bde_auth, handler.verify_epc_gstin);
 router.post('/epc/onboard-with-gst', verify_bde_auth, handler.onboard_epc_with_gst);
+router.post('/epc/share-credentials', verify_bde_auth, handler.share_epc_credentials);
 router.get('/epc/eligible-franchisees', verify_bde_auth, handler.get_eligible_franchisees_for_epc);
 router.post('/epc/assign-franchisee', verify_bde_auth, handler.assign_epc_to_franchisee);
 

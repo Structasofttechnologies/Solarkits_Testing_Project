@@ -77,6 +77,30 @@ const {
 } = require('../../admin-panel/services/bde.lead.service');
 const { performGstVerification } = require('../../admin-panel/services/gst.verification.service');
 const { resolveEffectiveTarget } = require('../../admin-panel/services/franchisee.goal.service');
+const { send_mail } = require('../utils/nodemailer');
+const { sendWhatsAppOTP } = require('../utils/whatsapp');
+
+function _resolveSolarStoreLoginUrl(req) {
+  if (process.env.SOLAR_STORE_URL && process.env.SOLAR_STORE_URL.trim()) {
+    return `${process.env.SOLAR_STORE_URL.trim().replace(/\/+$/, '')}/auth/login`;
+  }
+  const reqOrigin = req?.get?.('origin') || '';
+  const urls = (process.env.FRONTEND_URLS || '')
+    .split(',')
+    .map((u) => u.trim())
+    .filter(Boolean);
+  const isLocalReq = reqOrigin.includes('localhost') || reqOrigin.includes('127.0.0.1');
+  if (isLocalReq) {
+    const localStore = urls.find((u) => u.includes('localhost:5173')) || 'http://localhost:5173';
+    return `${localStore.replace(/\/+$/, '')}/auth/login`;
+  }
+  const prodStore =
+    urls.find((u) => u.includes('store.solarkits.in')) ||
+    urls.find((u) => u.includes('solar-store')) ||
+    urls.find((u) => u.includes('solarkits.in')) ||
+    'https://store.solarkits.in';
+  return `${prodStore.replace(/\/+$/, '')}/auth/login`;
+}
 
 // Helper to mask sensitive KYC fields
 function maskAadhaar(val) {
@@ -2165,11 +2189,19 @@ exports.verify_epc_gstin = async (req, res) => {
     if (existingAccount) {
       return res.status(409).json({
         status: 'error',
-        message: `An EPC with GST number ${cleanGst} is already registered under "${existingAccount.name}" (Account: ${existingAccount.email}).`,
+        code: 'DUPLICATE_GSTIN',
+        message: `An EPC with GST number ${cleanGst} is already registered under "${existingAccount.company_name || existingAccount.name}" (Account: ${existingAccount.email}). You cannot onboard this GSTIN again.`,
         existing_account: {
           id: existingAccount._id,
+          gstin: existingAccount.gstin || cleanGst,
           name: existingAccount.name,
+          company_name: existingAccount.company_name || existingAccount.name,
           email: existingAccount.email,
+          mobile: existingAccount.mobile || existingAccount.whatsapp || existingAccount.registered_whatsapp || null,
+          state_name: existingAccount.state_name || null,
+          district_name: existingAccount.district_name || null,
+          status: existingAccount.status || 'approved',
+          onboarded_at: existingAccount.createdAt || null,
           franchisee: existingAccount.onboarded_by_reseller_id?.business_name || null,
         },
       });
@@ -2564,10 +2596,20 @@ exports.onboard_epc_with_gst = async (req, res) => {
         signup_request_id: signupRequest._id,
         company_id: epcCompany._id,
         name: epcAccount.name,
+        company_name: epcAccount.company_name || epcAccount.name,
+        contact_person: epcAccount.contact_person,
         email: epcAccount.email,
+        mobile: epcAccount.mobile || epcAccount.whatsapp,
         gstin: epcAccount.gstin,
+        epc_type: epcAccount.epc_type,
         state_name: finalStateName,
         district_name: finalDistrictName,
+        store_login_url: _resolveSolarStoreLoginUrl(req),
+        credentials: {
+          email: cleanEmail,
+          mobile: cleanMobile,
+          password: initialPassword,
+        },
         assigned_reseller_name: assignedResellerName,
         assigned_reseller_id: assignedResellerId,
         matched_franchisee: targetFranchisee ? {
@@ -2586,6 +2628,161 @@ exports.onboard_epc_with_gst = async (req, res) => {
   } catch (err) {
     console.error('[onboard_epc_with_gst Error]', err);
     return res.status(500).json({ status: 'error', message: 'Failed to onboard EPC', error: err.message });
+  }
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 5b. SHARE EPC LOGIN CREDENTIALS TEMPLATE (WHATSAPP / EMAIL)
+// ─────────────────────────────────────────────────────────────────────────────
+exports.share_epc_credentials = async (req, res) => {
+  try {
+    const bdeId = req.user?.id || req.user?._id;
+    const {
+      epc_account_id,
+      channel = 'both', // 'whatsapp' | 'email' | 'both'
+      email,
+      mobile,
+      company_name,
+      contact_person,
+      gstin,
+      password,
+      login_url,
+    } = req.body || {};
+
+    const selectedChannel = String(channel || '').toLowerCase();
+    if (!['whatsapp', 'email', 'both'].includes(selectedChannel)) {
+      return res.status(400).json({ status: 'error', message: 'Invalid share channel. Use whatsapp, email, or both.' });
+    }
+
+    let epcDoc = null;
+    if (epc_account_id && mongoose.Types.ObjectId.isValid(epc_account_id)) {
+      epcDoc = await EpcAccount.findById(epc_account_id).lean();
+    }
+
+    const targetCompany = (company_name || epcDoc?.company_name || epcDoc?.name || '').trim();
+    const targetContact = (contact_person || epcDoc?.contact_person || targetCompany || 'Partner').trim();
+    const targetEmail = (email || epcDoc?.email || '').trim().toLowerCase();
+    const targetMobileRaw = (mobile || epcDoc?.whatsapp || epcDoc?.mobile || '').trim();
+    const targetMobile10 = targetMobileRaw.replace(/\D/g, '').slice(-10);
+    const targetGstin = (gstin || epcDoc?.gstin || '').trim().toUpperCase();
+    const storeLoginUrl = (login_url || _resolveSolarStoreLoginUrl(req)).trim();
+    const effectivePassword = (password || '').trim();
+
+    if (!effectivePassword) {
+      return res.status(400).json({ status: 'error', message: 'Login password is required to share credentials.' });
+    }
+
+    const wantEmail = selectedChannel === 'email' || selectedChannel === 'both';
+    const wantWhatsapp = selectedChannel === 'whatsapp' || selectedChannel === 'both';
+
+    if (wantEmail && !targetEmail) {
+      return res.status(400).json({ status: 'error', message: 'EPC email address is required to send via Email.' });
+    }
+    if (wantWhatsapp && targetMobile10.length !== 10) {
+      return res.status(400).json({ status: 'error', message: 'Valid 10-digit WhatsApp/Mobile number is required to send via WhatsApp.' });
+    }
+
+    const results = {
+      email: wantEmail ? { attempted: true, sent: false, recipient: targetEmail, error: null } : { attempted: false },
+      whatsapp: wantWhatsapp ? { attempted: true, sent: false, recipient: targetMobile10, error: null } : { attempted: false },
+    };
+
+    if (wantEmail) {
+      try {
+        const subject = `Welcome to SolarKits Store — Login Credentials for ${targetCompany || 'Your EPC Account'}`;
+        const htmlBody = `
+          <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f1f5f9; padding: 32px 16px; color: #0f172a;">
+            <div style="max-width: 580px; margin: 0 auto; background: #ffffff; border-radius: 18px; overflow: hidden; border: 1px solid #e2e8f0; box-shadow: 0 12px 30px rgba(15, 23, 42, 0.08);">
+              <div style="background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); padding: 26px 28px; text-align: center; border-bottom: 4px solid #f97316;">
+                <div style="display: inline-block; background: #ffffff; color: #0f172a; font-weight: 900; font-size: 20px; letter-spacing: 0.5px; padding: 8px 18px; border-radius: 10px; margin-bottom: 10px;">
+                  SOLAR<span style="color: #f97316;">KITS</span>
+                </div>
+                <p style="color: #cbd5e1; margin: 4px 0 0 0; font-size: 13px;">Direct Solar Store • EPC Partner Onboarding</p>
+              </div>
+              <div style="padding: 28px;">
+                <p style="margin: 0 0 12px 0; font-size: 15px;">Dear <strong>${targetContact}</strong>,</p>
+                <p style="margin: 0 0 20px 0; font-size: 14px; color: #475569; line-height: 1.6;">
+                  Congratulations! Your EPC contractor account for <strong>${targetCompany}</strong>${targetGstin ? ` (GSTIN: <code>${targetGstin}</code>)` : ''} is now active with Direct Solar Store procurement access.
+                </p>
+                <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 14px; padding: 18px 20px; margin-bottom: 22px;">
+                  <div style="font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: #2563eb; margin-bottom: 12px;">Your Solar Store Login Credentials</div>
+                  <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
+                    <tr><td style="padding: 6px 0; color: #64748b;">Login Portal:</td><td style="padding: 6px 0; font-weight: 700;"><a href="${storeLoginUrl}" style="color: #2563eb; text-decoration: none;">${storeLoginUrl}</a></td></tr>
+                    <tr><td style="padding: 6px 0; color: #64748b;">Login Email:</td><td style="padding: 6px 0; font-family: monospace; font-weight: 700;">${targetEmail}</td></tr>
+                    ${targetMobile10 ? `<tr><td style="padding: 6px 0; color: #64748b;">Login Mobile:</td><td style="padding: 6px 0; font-family: monospace; font-weight: 700;">${targetMobile10}</td></tr>` : ''}
+                    <tr><td style="padding: 6px 0; color: #64748b;">Password:</td><td style="padding: 6px 0; font-family: monospace; font-weight: 800; color: #1d4ed8;">${effectivePassword}</td></tr>
+                  </table>
+                </div>
+                <div style="text-align: center; margin: 24px 0 8px 0;">
+                  <a href="${storeLoginUrl}" style="display: inline-block; background: #2563eb; color: #ffffff; font-weight: 700; font-size: 14px; padding: 13px 28px; border-radius: 12px; text-decoration: none;">
+                    Login to SolarKits Store →
+                  </a>
+                </div>
+              </div>
+              <div style="background: #f8fafc; padding: 16px 24px; text-align: center; border-top: 1px solid #e2e8f0; font-size: 11px; color: #94a3b8;">
+                Sent by ${req.user?.full_name || 'SolarKits BDE Team'} • &copy; ${new Date().getFullYear()} SolarKits
+              </div>
+            </div>
+          </div>
+        `;
+        await send_mail(targetEmail, subject, htmlBody);
+        results.email.sent = true;
+      } catch (emailErr) {
+        results.email.error = emailErr.message || 'Email delivery failed';
+      }
+    }
+
+    if (wantWhatsapp) {
+      try {
+        const waMessage = [
+          `*SOLARKITS — EPC Store Access Activated*`,
+          ``,
+          `Hello *${targetContact}*,`,
+          `Your EPC account for *${targetCompany}*${targetGstin ? ` (GSTIN: ${targetGstin})` : ''} is now active on the SolarKits Store!`,
+          ``,
+          `*Login Credentials:*`,
+          `• Portal Link: ${storeLoginUrl}`,
+          `• Email: ${targetEmail || 'N/A'}`,
+          `• Mobile: ${targetMobile10}`,
+          `• Password: ${effectivePassword}`,
+          ``,
+          `Click the link above to log in and start ordering solar kits.`,
+        ].join('\n');
+        await sendWhatsAppOTP(targetMobile10, waMessage);
+        results.whatsapp.sent = true;
+      } catch (waErr) {
+        results.whatsapp.error = waErr.message || 'WhatsApp delivery failed';
+      }
+    }
+
+    const anySent = results.email.sent || results.whatsapp.sent;
+
+    await BDEActivityLog.create({
+      bde_id: bdeId,
+      actor_type: 'bde',
+      actor_id: bdeId,
+      actor_name: req.user?.full_name || 'BDE Representative',
+      action: 'EPC_CREDENTIALS_SHARED',
+      notes: `Shared EPC credentials for "${targetCompany}" via ${selectedChannel} (Email sent: ${Boolean(results.email.sent)}, WhatsApp sent: ${Boolean(results.whatsapp.sent)}).`,
+    });
+
+    if (!anySent) {
+      return res.status(502).json({
+        status: 'error',
+        message: 'Failed to send credentials on selected channel(s). Please check delivery settings or use manual share.',
+        results,
+      });
+    }
+
+    return res.status(200).json({
+      status: 'success',
+      message: 'EPC login credentials shared successfully.',
+      results,
+      store_login_url: storeLoginUrl,
+    });
+  } catch (err) {
+    console.error('[share_epc_credentials Error]', err);
+    return res.status(500).json({ status: 'error', message: 'Failed to share EPC credentials', error: err.message });
   }
 };
 

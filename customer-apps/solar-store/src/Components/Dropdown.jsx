@@ -75,7 +75,7 @@ export default function Dropdown({
 
   return (
     <div className={`flex flex-col ${className}`}>
-      {label && <label className="text-text-primary font-medium mb-1">{label}</label>}
+      {label && <label className="text-xs font-semibold text-text-secondary mb-1.5 tracking-wide">{label}</label>}
 
       <Listbox value={value ?? ""} onChange={onChange} disabled={disabled}>
         {({ open }) => {
@@ -92,7 +92,7 @@ export default function Dropdown({
             <div className="relative">
               <Listbox.Button
                 ref={buttonRef}
-                className={`relative w-full border border-border rounded-md px-3 py-2 text-sm 
+                className={`relative w-full h-10 border border-border rounded-lg px-3 py-2 text-sm 
                 text-left flex items-center justify-between cursor-pointer focus:outline-none focus:ring-2 focus:ring-ring bg-surface hover:bg-surface-hover transition ${disabled ? "opacity-60 cursor-not-allowed" : ""}`}
                 disabled={disabled}
               > 
@@ -109,7 +109,14 @@ export default function Dropdown({
                   )}
                   {selectedOption ? selectedOption.text : placeholder}
                 </span>
-                <FaChevronDown className="ml-2 text-text-secondary text-xs" />
+                <span className="flex items-center gap-1.5 ml-2 shrink-0">
+                  {selectedOption?.count !== undefined && (
+                    <span className="px-1.5 py-0.5 text-[11px] font-semibold rounded-full bg-primary/10 text-primary dark:bg-primary/20 dark:text-info">
+                      {selectedOption.count}
+                    </span>
+                  )}
+                  <FaChevronDown className="text-text-secondary text-xs" />
+                </span>
               </Listbox.Button>
 
               <Transition 
@@ -154,7 +161,22 @@ export default function Dropdown({
                                   )}
                                   <span className="truncate">{opt.text}</span>
                                 </span>
-                                {isSelected && <FaCheck className="text-xs ml-2 shrink-0" />}
+                                <span className="flex items-center gap-1.5 ml-2 shrink-0">
+                                  {opt.count !== undefined && (
+                                    <span
+                                      className={`px-1.5 py-0.5 text-[11px] font-semibold rounded-full ${
+                                        isSelected
+                                          ? "bg-white/20 text-white"
+                                          : opt.count > 0
+                                            ? "bg-primary/10 text-primary dark:bg-primary/20 dark:text-info"
+                                            : "bg-slate-100 text-slate-400 dark:bg-slate-800 dark:text-slate-500"
+                                      }`}
+                                    >
+                                      {opt.count}
+                                    </span>
+                                  )}
+                                  {isSelected && <FaCheck className="text-xs shrink-0" />}
+                                </span>
                               </div>
                             );
                           }}

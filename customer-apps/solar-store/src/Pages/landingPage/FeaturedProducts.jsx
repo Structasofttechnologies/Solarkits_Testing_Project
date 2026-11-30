@@ -279,6 +279,7 @@ export default function FeaturedProducts({ productsConfig }) {
   const [pincodeError, setPincodeError] = useState("");
   const [resolvedLoc, setResolvedLoc] = useState(null);
   const [areaKits, setAreaKits] = useState([]);
+  const [isAreaSearchActive, setIsAreaSearchActive] = useState(false);
 
   // Regional Dropdown Selector States
   const [filterMode, setFilterMode] = useState("pincode"); // "pincode" | "dropdown"
@@ -364,10 +365,13 @@ export default function FeaturedProducts({ productsConfig }) {
     }
   }, [selectedPincode]);
 
-  // Load area kits whenever selectedPincode or selectedDistrict changes
+  // Load area kits whenever user explicitly activates area search
   useEffect(() => {
     let isMounted = true;
     const fetchAreaBestSellers = async () => {
+      if (!isAreaSearchActive) {
+        return;
+      }
       const pin = selectedPincode;
       const distId = selectedDistrict?.id || selectedDistrict?._id;
       if (!pin && !distId) {
@@ -394,7 +398,7 @@ export default function FeaturedProducts({ productsConfig }) {
 
     fetchAreaBestSellers();
     return () => { isMounted = false; };
-  }, [selectedPincode, selectedDistrict?.id, selectedDistrict?._id]);
+  }, [isAreaSearchActive, selectedPincode, selectedDistrict?.id, selectedDistrict?._id]);
 
   // Handle direct pincode submit
   const handlePincodeSubmit = async (e, directPin) => {
@@ -434,6 +438,7 @@ export default function FeaturedProducts({ productsConfig }) {
         setSelectedDropdownState(stName);
         setSelectedDropdownDistrict(distName);
         setSelectedDropdownPincode(pin);
+        setIsAreaSearchActive(true);
       } else {
         setPincodeError(`No active district found for PIN ${pin}. Please verify.`);
       }
@@ -457,6 +462,7 @@ export default function FeaturedProducts({ productsConfig }) {
     setSelectedDropdownPincode("");
     setResolvedLoc(null);
     setAreaKits([]);
+    setIsAreaSearchActive(false);
     setPincodeError("");
   };
 
@@ -479,6 +485,7 @@ export default function FeaturedProducts({ productsConfig }) {
         state_name: selectedDropdownState,
         locality: ""
       });
+      setIsAreaSearchActive(true);
     }
   };
 
@@ -501,14 +508,15 @@ export default function FeaturedProducts({ productsConfig }) {
 
   // Compute final items to show in Swiper
   const displayItems = useMemo(() => {
-    // If area best sellers were fetched for this pincode / district
-    if ((selectedPincode || selectedDistrict) && areaKits.length > 0) {
+    // If user explicitly searched by pincode / district in the area finder
+    if (isAreaSearchActive && (selectedPincode || selectedDistrict) && areaKits.length > 0) {
       const locLabel = resolvedLoc?.district_name || selectedDistrict?.name || "your area";
       return areaKits.map((k, idx) => {
         const v = k.variants?.[0] || {};
         const price = Number(v.ourPrice || k.base_price_cached || k.price || 48000);
-        const mrp = Number(v.marketPrice || k.marketPrice || Math.round(price * 1.25));
-        const discount = v.discountPercent || (mrp > price ? Math.round(((mrp - price) / mrp) * 100) : 0);
+        const rawMrp = Number(v.marketPrice || k.marketPrice || 0);
+        const mrp = rawMrp > price ? rawMrp : Math.round(price * 1.25);
+        const discount = v.discountPercent > 0 ? v.discountPercent : (mrp > price ? Math.round(((mrp - price) / mrp) * 100) : 0);
 
         return {
           id: k.id || k._id,
@@ -530,9 +538,9 @@ export default function FeaturedProducts({ productsConfig }) {
       });
     }
 
-    // Default National scope: use configured products
+    // Default National scope: use configured products from Admin
     return configuredItems;
-  }, [selectedPincode, selectedDistrict, areaKits, resolvedLoc, configuredItems]);
+  }, [isAreaSearchActive, selectedPincode, selectedDistrict, areaKits, resolvedLoc, configuredItems]);
 
   return (
     <section
@@ -600,7 +608,7 @@ export default function FeaturedProducts({ productsConfig }) {
 
             {/* Form / Resolved Location Pill */}
             <div className="shrink-0 w-full lg:w-auto">
-              {selectedPincode ? (
+              {isAreaSearchActive && (selectedPincode || resolvedLoc) ? (
                 <div className="flex flex-col sm:flex-row sm:items-center gap-3 bg-white/10 backdrop-blur-md p-4 rounded-2xl border border-white/15">
                   <div className="flex items-center gap-3">
                     <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0 border border-emerald-400/30">
@@ -615,9 +623,11 @@ export default function FeaturedProducts({ productsConfig }) {
                         {resolvedLoc?.district_name || selectedDistrict?.name || 'Area'},{" "}
                         <span className="text-amber-400">{resolvedLoc?.state_name || selectedState?.name || 'India'}</span>
                       </p>
-                      <span className="text-[11px] font-bold text-blue-200">
-                        PIN: {selectedPincode}
-                      </span>
+                      {selectedPincode && (
+                        <span className="text-[11px] font-bold text-blue-200">
+                          PIN: {selectedPincode}
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -648,18 +658,16 @@ export default function FeaturedProducts({ productsConfig }) {
                     <button
                       type="button"
                       onClick={() => setFilterMode("pincode")}
-                      className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                        filterMode === "pincode" ? "bg-amber-500 text-slate-950 shadow-xs" : "text-blue-200 hover:text-white"
-                      }`}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${filterMode === "pincode" ? "bg-amber-500 text-slate-950 shadow-xs" : "text-blue-200 hover:text-white"
+                        }`}
                     >
                       📍 By Pincode
                     </button>
                     <button
                       type="button"
                       onClick={() => setFilterMode("dropdown")}
-                      className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                        filterMode === "dropdown" ? "bg-amber-500 text-slate-950 shadow-xs" : "text-blue-200 hover:text-white"
-                      }`}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${filterMode === "dropdown" ? "bg-amber-500 text-slate-950 shadow-xs" : "text-blue-200 hover:text-white"
+                        }`}
                     >
                       🏛️ Select State & District
                     </button>

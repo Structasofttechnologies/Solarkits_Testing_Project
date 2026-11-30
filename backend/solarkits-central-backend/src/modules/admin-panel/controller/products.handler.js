@@ -758,6 +758,7 @@ const search_skus = async (req, res) => {
       $project: {
         id: '$_id',
         sku_code: 1,
+        sku_image: '$image',
         product_name: '$product.name',
         product_image: '$product.image',
         product_id: '$product._id',
@@ -1048,6 +1049,7 @@ module.exports = {
         data: {
           id: sku._id,
           sku_code: sku.sku_code,
+          sku_image: sku.image || null,
           product_name: sku.product_id?.name,
           product_image: sku.product_id?.image,
           product_description: sku.product_id?.description,
@@ -1130,6 +1132,7 @@ module.exports.debug_search_skus = async (req, res) => {
         _id: 1,
         id: '$_id',
         sku_code: 1,
+        sku_image: '$image',
         product_name: '$product.name',
         product_image: '$product.image',
         product_id: '$product._id',

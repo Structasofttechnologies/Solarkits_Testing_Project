@@ -2742,19 +2742,22 @@ const get_reseller_bank_details = async (req, res) => {
 // ─── 17. CHECK TERRITORY AVAILABILITY ──────────────────────────────────────────
 /**
  * GET /api/india/v1/reseller/territory/availability
- * Query: { territory_level?, country_id?, country_name?, state?, state_id?, state_name?, district?, district_id?, district_name?, pincode? }
+ * Query: { territory_level?, country_id?, country_name?, state?, state_id?, state_name?, cluster_id?, cluster_name?, cluster_code?, district?, district_id?, district_name?, pincode? }
  */
 const check_territory_availability = async (req, res) => {
   try {
     const {
-      territory_level = 'district',
+      territory_level = 'cluster',
       country_id, country_name,
       state, state_id, state_name,
+      cluster_id, cluster_name, cluster_code,
       district, district_id, district_name,
       pincode,
     } = req.query || req.body || {};
 
     const cleanState = (state || state_name || '').trim();
+    const cleanClusterName = (cluster_name || '').trim();
+    const cleanClusterCode = (cluster_code || '').trim();
     const cleanDistrict = (district || district_name || '').trim();
     const cleanPincode = (pincode || '').trim();
 
@@ -2787,7 +2790,43 @@ const check_territory_availability = async (req, res) => {
     }
     if (stateDoc) targetStateId = stateDoc._id;
 
-    // Resolve District
+    // Resolve Cluster (from Franchisee Cluster Management)
+    let clusterDoc = null;
+    if (cluster_id && mongoose.Types.ObjectId.isValid(cluster_id)) {
+      clusterDoc = await FranchiseeCluster.findOne({ _id: cluster_id, deleted_at: null })
+        .populate('assigned_franchisee_id', 'business_name email activation_status address')
+        .populate('state_id', 'name')
+        .populate('district_ids', 'name')
+        .lean();
+    } else if (cleanClusterCode || cleanClusterName) {
+      const cFilter = { deleted_at: null };
+      if (targetStateId) cFilter.state_id = targetStateId;
+      if (cleanClusterCode) {
+        cFilter.cluster_code = new RegExp('^' + cleanClusterCode.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i');
+      } else {
+        cFilter.cluster_name = new RegExp('^' + cleanClusterName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i');
+      }
+      clusterDoc = await FranchiseeCluster.findOne(cFilter)
+        .populate('assigned_franchisee_id', 'business_name email activation_status address')
+        .populate('state_id', 'name')
+        .populate('district_ids', 'name')
+        .lean();
+    }
+
+    if (clusterDoc && !stateDoc && clusterDoc.state_id) {
+      targetStateId = clusterDoc.state_id._id || clusterDoc.state_id;
+    }
+
+    const clusterDistrictIds = clusterDoc
+      ? (clusterDoc.district_ids || []).map((d) => d._id || d).filter(Boolean)
+      : [];
+    const clusterDistrictNames = clusterDoc
+      ? (clusterDoc.district_names && clusterDoc.district_names.length > 0
+          ? clusterDoc.district_names
+          : (clusterDoc.district_ids || []).map((d) => d.name).filter(Boolean))
+      : [];
+
+    // Resolve District (fallback/legacy or when district is also passed)
     let districtDoc = null;
     if (targetDistrictId && mongoose.Types.ObjectId.isValid(targetDistrictId)) {
       districtDoc = await GeoLevel2.findById(targetDistrictId).lean();
@@ -2811,7 +2850,14 @@ const check_territory_availability = async (req, res) => {
 
     // Check for Active Conflicting Territories
     let activeDistrictTerritory = null;
-    if (targetDistrictId) {
+    if (clusterDoc && clusterDistrictIds.length > 0 && !clusterDoc.is_shared_territory_allowed) {
+      activeDistrictTerritory = await ResellerTerritory.findOne({
+        territory_level: 'district',
+        district_id: { $in: clusterDistrictIds },
+        status: 'active',
+        deleted_at: null,
+      }).populate('reseller_id', 'business_name email activation_status address').lean();
+    } else if (targetDistrictId) {
       activeDistrictTerritory = await ResellerTerritory.findOne({
         territory_level: 'district',
         district_id: targetDistrictId,
@@ -2848,19 +2894,63 @@ const check_territory_availability = async (req, res) => {
     }
 
     // Check active leads under evaluation
-    const activeLead = cleanDistrict ? await FranchiseLead.findOne({
-      district: new RegExp('^' + cleanDistrict + '$', 'i'),
-      status: { $in: ['NEW', 'CONTACTED', 'IN_DISCUSSION', 'QUALIFIED', 'PROPOSAL_SENT'] },
-      deleted_at: null,
-    }).lean() : null;
+    const activeLeadStatuses = ['NEW', 'CONTACTED', 'IN_DISCUSSION', 'QUALIFIED', 'PROPOSAL_SENT'];
+    let activeLead = null;
+    if (clusterDoc) {
+      const leadOr = [{ cluster_id: clusterDoc._id }];
+      if (clusterDoc.cluster_name) {
+        leadOr.push({ cluster_name: new RegExp('^' + clusterDoc.cluster_name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i') });
+      }
+      if (clusterDistrictNames.length > 0) {
+        leadOr.push({ district: { $in: clusterDistrictNames } });
+      }
+      activeLead = await FranchiseLead.findOne({
+        $or: leadOr,
+        status: { $in: activeLeadStatuses },
+        deleted_at: null,
+      }).lean();
+    } else if (cleanDistrict) {
+      activeLead = await FranchiseLead.findOne({
+        district: new RegExp('^' + cleanDistrict + '$', 'i'),
+        status: { $in: activeLeadStatuses },
+        deleted_at: null,
+      }).lean();
+    }
 
     const assignedTerritory = activeDistrictTerritory || activeStateTerritory || activeCountryTerritory || activePincodeTerritory;
+    const isClusterInactive = clusterDoc && (!clusterDoc.is_active || clusterDoc.status === 'inactive');
+    const isClusterAllocated = clusterDoc && (
+      clusterDoc.status === 'allotted' ||
+      clusterDoc.status === 'reserved' ||
+      Boolean(clusterDoc.assigned_franchisee_id)
+    ) && !clusterDoc.is_shared_territory_allowed;
 
-    const displayState = stateDoc?.name || cleanState || 'State';
-    const displayDistrict = districtDoc?.name || cleanDistrict || 'District';
-    const locationDisplay = cleanDistrict ? `${displayDistrict}, ${displayState}` : displayState;
+    const displayState = stateDoc?.name || clusterDoc?.state_name || clusterDoc?.state_id?.name || cleanState || 'State';
+    const displayCluster = clusterDoc?.cluster_name || cleanClusterName || null;
+    const displayDistrict = districtDoc?.name || cleanDistrict || clusterDistrictNames[0] || displayCluster || 'District';
+    const locationDisplay = displayCluster
+      ? `${displayCluster}, ${displayState}`
+      : (cleanDistrict ? `${displayDistrict}, ${displayState}` : displayState);
 
-    if (assignedTerritory && assignedTerritory.reseller_id) {
+    const clusterMeta = {
+      cluster_id: clusterDoc?._id || null,
+      cluster_name: displayCluster,
+      cluster_code: clusterDoc?.cluster_code || cleanClusterCode || null,
+      district_names: clusterDistrictNames,
+    };
+
+    if (isClusterInactive || isClusterAllocated || (assignedTerritory && assignedTerritory.reseller_id)) {
+      const conflictingPartnerName =
+        clusterDoc?.assigned_franchisee_id?.business_name ||
+        assignedTerritory?.reseller_id?.business_name ||
+        'Authorized Partner';
+      const assignedLevel = isClusterAllocated ? 'cluster' : (assignedTerritory?.territory_level || territory_level);
+      const assignedPartnerType = assignedLevel === 'state'
+        ? 'State Master Partner'
+        : assignedLevel === 'cluster'
+          ? 'Cluster Authorized Franchisee'
+          : 'District Authorized Franchisee';
+
       return res.status(200).json({
         status: 'success',
         data: {
@@ -2868,18 +2958,21 @@ const check_territory_availability = async (req, res) => {
           status: 'ALLOCATED',
           state: displayState,
           district: displayDistrict,
+          ...clusterMeta,
           pincode: cleanPincode,
           state_id: targetStateId || null,
-          district_id: targetDistrictId || null,
-          assigned_level: assignedTerritory.territory_level,
-          assigned_partner_type: assignedTerritory.territory_level === 'state' ? 'State Master Partner' : 'District Authorized Franchisee',
+          district_id: targetDistrictId || clusterDistrictIds[0] || null,
+          assigned_level: assignedLevel,
+          assigned_partner_type: assignedPartnerType,
           available_slots: 0,
           can_join_waitlist: true,
           hub: `Regional ${displayState} Distribution Hub`,
-          notes: `Territory in ${locationDisplay} is currently assigned to an authorized partner holding exclusive regional dealership rights.`,
-          message: `Franchise territory in ${locationDisplay} is currently allocated. You can join the Priority Waitlist or apply for adjacent uncovered areas.`,
+          notes: isClusterInactive
+            ? `Cluster ${displayCluster} is currently inactive.`
+            : `Territory in ${locationDisplay} is currently ${clusterDoc?.status === 'reserved' ? 'reserved' : 'assigned to an authorized partner'} holding exclusive regional dealership rights.`,
+          message: `Franchise territory in ${locationDisplay} is currently allocated. You can join the Priority Waitlist or apply for adjacent uncovered clusters.`,
           conflicting_reseller: {
-            business_name: assignedTerritory.reseller_id.business_name || 'Authorized Partner',
+            business_name: conflictingPartnerName,
           },
         },
       });
@@ -2893,9 +2986,10 @@ const check_territory_availability = async (req, res) => {
           status: 'LIMITED',
           state: displayState,
           district: displayDistrict,
+          ...clusterMeta,
           pincode: cleanPincode,
           state_id: targetStateId || null,
-          district_id: targetDistrictId || null,
+          district_id: targetDistrictId || clusterDistrictIds[0] || null,
           available_slots: 1,
           can_join_waitlist: false,
           hub: `Regional ${displayState} Distribution Hub`,
@@ -2913,9 +3007,10 @@ const check_territory_availability = async (req, res) => {
         status: 'AVAILABLE',
         state: displayState,
         district: displayDistrict,
+        ...clusterMeta,
         pincode: cleanPincode,
         state_id: targetStateId || null,
-        district_id: targetDistrictId || null,
+        district_id: targetDistrictId || clusterDistrictIds[0] || null,
         available_slots: 1,
         can_join_waitlist: false,
         hub: `Regional ${displayState} Distribution Hub`,
