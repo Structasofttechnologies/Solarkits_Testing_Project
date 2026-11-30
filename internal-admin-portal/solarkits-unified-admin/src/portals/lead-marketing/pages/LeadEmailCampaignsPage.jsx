@@ -12,7 +12,9 @@ import {
   FaBullseye,
   FaRocket,
   FaExclamationTriangle,
-  FaCode
+  FaCode,
+  FaCog,
+  FaExternalLinkAlt
 } from 'react-icons/fa';
 import {
   leadMarketingHttp,
@@ -22,10 +24,13 @@ import {
 } from '../services/leadMarketingApi';
 import {
   DEFAULT_EXECUTIVE_CREATIVE,
-  PURPOSE_BASED_PRESETS,
   COLOR_PALETTES,
-  generateResponsiveEmailHtml
+  generateResponsiveEmailHtml,
+  buildCreativeFromPurposeSubHeading,
+  groupPlatformLinks,
+  findPlatformLinkMeta
 } from '../../admin/pages/marketing/services/emailTemplateGenerator';
+import DynamicStep3PurposeRenderer from '../../admin/pages/marketing/components/DynamicStep3PurposeRenderer';
 import CampaignLifecycleButtons from '../../admin/pages/marketing/CampaignLifecycleButtons';
 
 const PRIMARY_SEGMENTS = [
@@ -36,7 +41,8 @@ const PRIMARY_SEGMENTS = [
 
 const buildDefaultLeadForm = () => ({
   campaign_name: '',
-  campaign_objective: 'Generate High-Intent Solar Inquiries & Conversions',
+  purpose_id: '',
+  campaign_objective: '',
   campaign_category: 'General Promotional',
   campaign_owner_name: 'Admin',
   attribution_window_days: 30,
@@ -52,10 +58,18 @@ const buildDefaultLeadForm = () => ({
   manual_lead_ids: [],
   email_sender_id: '',
   email_template_id: '',
-  subject: PURPOSE_BASED_PRESETS[0]?.emailSubject || 'SolarKits: Direct Factory Solar Systems Ready to Dispatch',
-  preview_text: PURPOSE_BASED_PRESETS[0]?.emailPreviewText || '',
-  cta_text: PURPOSE_BASED_PRESETS[0]?.primaryCtaText || 'Claim Partner Pricing',
-  landing_page_url: 'https://solarkits.in/solar-kits',
+  subject: '',
+  preview_text: '',
+  cta_text: '',
+  landing_page_url: '',
+  cta_buttons: [],
+  selected_kit_ids: [],
+  coupon_offer_id: '',
+  coupon_code: '',
+  discount_type: 'flat',
+  discount_value: 0,
+  coupon_expiry: new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 16),
+  step3_payload: {},
   composer_mode: 'visual', // 'visual' | 'raw_html'
   raw_html_content: '',
   schedule_mode: 'draft', // 'draft' | 'immediate' | 'scheduled'
@@ -80,6 +94,14 @@ export default function LeadEmailCampaignsPage() {
     bdes: [],
     email_senders: [],
     email_templates: [],
+    purposes: [],
+    platform_links: [],
+    platform_profile: null,
+    kits: [],
+    tender_kits: [],
+    coupons: [],
+    warehouses: [],
+    website_forms: [],
     settings: { lead_statuses: [], campaign_categories: [], attribution_config: { default_window_days: 30 } }
   });
 
@@ -92,7 +114,7 @@ export default function LeadEmailCampaignsPage() {
   // Campaign Form State
   const [form, setForm] = useState(buildDefaultLeadForm);
 
-  const [creative, setCreative] = useState({ ...DEFAULT_EXECUTIVE_CREATIVE, ...PURPOSE_BASED_PRESETS[0] });
+  const [creative, setCreative] = useState({ ...DEFAULT_EXECUTIVE_CREATIVE });
   const [previewViewport, setPreviewViewport] = useState('desktop');
   const [audiencePreview, setAudiencePreview] = useState({ eligible_count: 0, suppressed_skipped: 0, no_email_skipped: 0, sample: [] });
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -120,6 +142,20 @@ export default function LeadEmailCampaignsPage() {
         const defaultSender = (md.email_senders || []).find((s) => s.is_default && s.is_active) ||
           (md.email_senders || []).find((s) => s.is_active) ||
           (md.email_senders || [])[0];
+        const firstPurpose = (md.purposes || [])[0] || null;
+        const builtInit = firstPurpose
+          ? buildCreativeFromPurposeSubHeading(
+              firstPurpose.purpose_id,
+              firstPurpose.default_sub_heading,
+              md.purposes || [],
+              [],
+              md.platform_profile || null,
+              md.kits || []
+            )
+          : null;
+        const defBtns = Array.isArray(firstPurpose?.cta_buttons) ? firstPurpose.cta_buttons : [];
+        const defBtn = defBtns.find((b) => b?.is_default) || defBtns[0] || null;
+
         setForm((prev) => ({
           ...prev,
           email_sender_id: prev.email_sender_id || defaultSender?._id || '',
@@ -132,8 +168,22 @@ export default function LeadEmailCampaignsPage() {
             md.settings?.attribution_config?.attribution_window_days ||
               md.settings?.attribution_config?.default_window_days ||
               30
-          )
+          ),
+          ...(firstPurpose && !prev.purpose_id
+            ? {
+                purpose_id: firstPurpose.purpose_id,
+                campaign_objective: prev.campaign_objective || firstPurpose.label || firstPurpose.purpose_id,
+                cta_text: prev.cta_text || defBtn?.label || builtInit?.ctaText || firstPurpose.cta_text || '',
+                landing_page_url: prev.landing_page_url || defBtn?.target_url || builtInit?.destinationUrl || firstPurpose.destination_url || '',
+                cta_buttons: defBtns,
+                subject: prev.subject || builtInit?.emailSubject || '',
+                preview_text: prev.preview_text || builtInit?.emailPreviewText || ''
+              }
+            : {})
         }));
+        if (builtInit && !editQueryId) {
+          setCreative((c) => (!c.headline ? { ...builtInit.customCreative } : c));
+        }
       }
       if (cmpRes.data?.success) {
         setCampaigns(cmpRes.data.data || []);
@@ -143,11 +193,34 @@ export default function LeadEmailCampaignsPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [editQueryId]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  const leadPurposes = useMemo(() => {
+    const all = Array.isArray(meta.purposes) ? meta.purposes : [];
+    const activeSegs = Array.isArray(form.target_primary_segments) ? form.target_primary_segments : [];
+    const filtered = activeSegs.length === 0
+      ? all
+      : all.filter((p) => !Array.isArray(p.applicable_lead_segments) || p.applicable_lead_segments.length === 0 || p.applicable_lead_segments.some((s) => activeSegs.includes(s)));
+    if (form.purpose_id && !filtered.some((p) => p.purpose_id === form.purpose_id)) {
+      const curr = all.find((p) => p.purpose_id === form.purpose_id);
+      if (curr) return [curr, ...filtered];
+    }
+    return filtered;
+  }, [meta.purposes, form.target_primary_segments, form.purpose_id]);
+
+  const activeLeadPurpose = useMemo(() => {
+    const all = Array.isArray(meta.purposes) ? meta.purposes : [];
+    return all.find((p) => p.purpose_id === form.purpose_id) || null;
+  }, [meta.purposes, form.purpose_id]);
+
+  const selectedLeadKitObjects = useMemo(() => {
+    const pool = [...(meta.kits || []), ...(meta.tender_kits || [])];
+    return pool.filter((k) => (form.selected_kit_ids || []).includes(String(k._id || k.id)));
+  }, [meta.kits, meta.tender_kits, form.selected_kit_ids]);
 
   // Computed HTML Output
   const generatedHtml = useMemo(() => {
@@ -157,9 +230,25 @@ export default function LeadEmailCampaignsPage() {
       emailPreviewText: form.preview_text,
       ctaText: form.cta_text,
       destinationUrl: form.landing_page_url,
-      customCreative: { ...creative, primaryCtaText: form.cta_text, destinationUrl: form.landing_page_url }
+      selectedKitObjects: selectedLeadKitObjects,
+      couponCode: form.coupon_code,
+      hasCoupon: Boolean(form.coupon_code),
+      discountType: form.discount_type,
+      discountValue: form.discount_value,
+      customCreative: {
+        ...creative,
+        primaryCtaText: form.cta_text,
+        destinationUrl: form.landing_page_url,
+        ctaButtons: Array.isArray(form.cta_buttons) && form.cta_buttons.length > 0
+          ? form.cta_buttons.map((b) => ({
+              id: b.button_key || b.label,
+              text: b.label || form.cta_text,
+              url: b.target_url || form.landing_page_url
+            }))
+          : creative.ctaButtons
+      }
     });
-  }, [form.composer_mode, form.raw_html_content, form.subject, form.preview_text, form.cta_text, form.landing_page_url, creative]);
+  }, [form.composer_mode, form.raw_html_content, form.subject, form.preview_text, form.cta_text, form.landing_page_url, form.coupon_code, form.discount_type, form.discount_value, form.cta_buttons, selectedLeadKitObjects, creative]);
 
   // Live Eligible Audience Count
   const refreshAudiencePreview = useCallback(async () => {
@@ -222,14 +311,45 @@ export default function LeadEmailCampaignsPage() {
     });
   };
 
-  const applyPreset = (preset) => {
-    setCreative({ ...DEFAULT_EXECUTIVE_CREATIVE, ...preset });
+  const applyLeadPurpose = (purposeDoc, overwriteCopy = true) => {
+    if (!purposeDoc) return;
+    const built = buildCreativeFromPurposeSubHeading(
+      purposeDoc.purpose_id,
+      purposeDoc.default_sub_heading,
+      meta.purposes || [],
+      [],
+      meta.platform_profile || null,
+      meta.kits || []
+    );
+    const pBtns = Array.isArray(purposeDoc.cta_buttons) ? purposeDoc.cta_buttons : [];
+    const defBtn = pBtns.find((b) => b?.is_default) || pBtns[0] || null;
+    const nextCta = defBtn?.label || built.ctaText || purposeDoc.cta_text || '';
+    const nextUrl = defBtn?.target_url || built.destinationUrl || purposeDoc.destination_url || '';
+
+    setCreative((c) => ({
+      ...(overwriteCopy ? built.customCreative : c),
+      primaryCtaText: nextCta,
+      destinationUrl: nextUrl,
+      ctaButtons: pBtns.map((b) => ({
+        id: b.button_key || b.label,
+        text: b.label,
+        url: b.target_url
+      }))
+    }));
     setForm((prev) => ({
       ...prev,
-      composer_mode: 'visual',
-      subject: preset.emailSubject || prev.subject,
-      preview_text: preset.emailPreviewText || prev.preview_text,
-      cta_text: preset.primaryCtaText || prev.cta_text
+      purpose_id: purposeDoc.purpose_id,
+      campaign_objective: purposeDoc.label || purposeDoc.purpose_id,
+      cta_text: nextCta,
+      landing_page_url: nextUrl,
+      cta_buttons: pBtns,
+      ...(overwriteCopy
+        ? {
+            composer_mode: 'visual',
+            subject: built.emailSubject || prev.subject,
+            preview_text: built.emailPreviewText || prev.preview_text
+          }
+        : {})
     }));
   };
 
@@ -269,6 +389,7 @@ export default function LeadEmailCampaignsPage() {
     try {
       const payload = {
         campaign_name: form.campaign_name.trim(),
+        purpose_id: form.purpose_id || null,
         campaign_objective: form.campaign_objective,
         campaign_category: form.campaign_category,
         campaign_owner_name: form.campaign_owner_name,
@@ -289,6 +410,11 @@ export default function LeadEmailCampaignsPage() {
         html_content: generatedHtml,
         cta_text: form.cta_text,
         landing_page_url: form.landing_page_url,
+        cta_buttons: Array.isArray(form.cta_buttons) ? form.cta_buttons : [],
+        selected_kit_ids: Array.isArray(form.selected_kit_ids) ? form.selected_kit_ids : [],
+        coupon_offer_id: form.coupon_offer_id || null,
+        coupon_code: form.coupon_code ? form.coupon_code.trim().toUpperCase() : null,
+        step3_payload: form.step3_payload || {},
         blocks_json: creative,
         schedule_mode: form.schedule_mode,
         scheduled_at: form.schedule_mode === 'scheduled' && form.scheduled_at ? form.scheduled_at : null,
@@ -325,6 +451,7 @@ export default function LeadEmailCampaignsPage() {
       email_sender_id: String(camp.email_sender_id || prev.email_sender_id || ''),
       email_template_id: String(camp.email_template_id || ''),
       campaign_name: camp.campaign_name || '',
+      purpose_id: camp.purpose_id || prev.purpose_id || '',
       campaign_objective: camp.campaign_objective || prev.campaign_objective,
       campaign_category: camp.campaign_category || prev.campaign_category,
       campaign_owner_name: camp.campaign_owner_name || 'Admin',
@@ -343,6 +470,11 @@ export default function LeadEmailCampaignsPage() {
       preview_text: camp.preview_text || '',
       cta_text: camp.cta_text || prev.cta_text,
       landing_page_url: camp.landing_page_url || prev.landing_page_url,
+      cta_buttons: Array.isArray(camp.cta_buttons) ? camp.cta_buttons : [],
+      selected_kit_ids: Array.isArray(camp.selected_kit_ids) ? camp.selected_kit_ids.map(String) : [],
+      coupon_offer_id: camp.coupon_offer_id ? String(camp.coupon_offer_id) : '',
+      coupon_code: camp.coupon_code || '',
+      step3_payload: camp.step3_payload || {},
       composer_mode: hasBlocks ? 'visual' : (camp.html_content ? 'raw_html' : 'visual'),
       raw_html_content: !hasBlocks && camp.html_content ? camp.html_content : '',
       schedule_mode: 'draft',
@@ -457,7 +589,8 @@ export default function LeadEmailCampaignsPage() {
               setEditingCampaignId('');
               setSearchParams({});
               setForm((prev) => ({ ...buildDefaultLeadForm(), email_sender_id: prev.email_sender_id || '' }));
-              setCreative({ ...DEFAULT_EXECUTIVE_CREATIVE, ...PURPOSE_BASED_PRESETS[0] });
+              setCreative({ ...DEFAULT_EXECUTIVE_CREATIVE });
+              if (leadPurposes[0]) applyLeadPurpose(leadPurposes[0], true);
               setViewMode('create');
               setBuilderStep(1);
             }}
@@ -688,13 +821,34 @@ export default function LeadEmailCampaignsPage() {
                     </select>
                   </div>
                   <div>
-                    <label className="block font-bold mb-1">Campaign Objective</label>
-                    <input
-                      type="text"
-                      value={form.campaign_objective}
-                      onChange={(e) => setForm((f) => ({ ...f, campaign_objective: e.target.value }))}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900"
-                    />
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block font-bold">Campaign Purpose / Objective *</label>
+                      <a
+                        href="/admin-panel/settings/marketing-purposes"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-[10px] font-bold text-indigo-600 hover:underline flex items-center gap-1"
+                      >
+                        <FaCog className="w-2.5 h-2.5" /> Admin Settings
+                      </a>
+                    </div>
+                    <select
+                      value={form.purpose_id}
+                      onChange={(e) => {
+                        const sel = (meta.purposes || []).find((p) => p.purpose_id === e.target.value);
+                        if (sel) applyLeadPurpose(sel, true);
+                      }}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 font-semibold"
+                    >
+                      {leadPurposes.length === 0 && (
+                        <option value="">No lead marketing purposes configured in Admin</option>
+                      )}
+                      {leadPurposes.map((p) => (
+                        <option key={p.purpose_id} value={p.purpose_id}>
+                          {p.label} {p.description ? `— ${p.description}` : ''}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
@@ -718,6 +872,146 @@ export default function LeadEmailCampaignsPage() {
                       />
                     </div>
                   </div>
+                </div>
+
+                {/* Purpose CTA Action, Destination URL & Dependent Modules (Admin-Driven) */}
+                <div className="pt-3 border-t border-slate-100 dark:border-slate-700 space-y-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <span className="font-bold text-sm">CTA Action, Opening URL &amp; Purpose Modules</span>
+                    <span className="text-[11px] text-slate-500">
+                      Controlled by Admin Panel → Campaign &amp; Marketing Settings
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-bold mb-1">CTA Action Button</label>
+                      {Array.isArray(activeLeadPurpose?.cta_buttons) && activeLeadPurpose.cta_buttons.length > 0 && (
+                        <select
+                          value={
+                            activeLeadPurpose.cta_buttons.find((b) => b.label === form.cta_text)?.label || '__CUSTOM__'
+                          }
+                          onChange={(e) => {
+                            if (e.target.value === '__CUSTOM__') return;
+                            const btn = activeLeadPurpose.cta_buttons.find((b) => b.label === e.target.value);
+                            setForm((f) => ({
+                              ...f,
+                              cta_text: e.target.value,
+                              landing_page_url: btn?.target_url || f.landing_page_url
+                            }));
+                          }}
+                          className="w-full px-3 py-2 mb-1.5 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 font-semibold"
+                        >
+                          {activeLeadPurpose.cta_buttons.map((b) => (
+                            <option key={b.button_key || b.label} value={b.label}>
+                              {b.label} ({b.button_type || 'primary'})
+                            </option>
+                          ))}
+                          <option value="__CUSTOM__">Custom CTA Label Below</option>
+                        </select>
+                      )}
+                      <input
+                        type="text"
+                        value={form.cta_text}
+                        onChange={(e) => setForm((f) => ({ ...f, cta_text: e.target.value }))}
+                        placeholder="Primary CTA button text..."
+                        className="w-full px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block font-bold mb-1">Target Opening URL</label>
+                      <select
+                        value={findPlatformLinkMeta(form.landing_page_url, meta.platform_links)?.url || '__CUSTOM__'}
+                        onChange={(e) => {
+                          if (e.target.value !== '__CUSTOM__') {
+                            setForm((f) => ({ ...f, landing_page_url: e.target.value }));
+                          }
+                        }}
+                        className="w-full px-3 py-2 mb-1.5 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 font-semibold"
+                      >
+                        {groupPlatformLinks(meta.platform_links).map((grp) => (
+                          <optgroup key={grp.group} label={grp.group}>
+                            {grp.items.map((item) => (
+                              <option key={item.url} value={item.url}>
+                                {item.label}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))}
+                        {(meta.website_forms || []).length > 0 && (
+                          <optgroup label="Website Forms">
+                            {meta.website_forms.map((wf) => (
+                              <option key={wf.slug || wf.url} value={wf.url || wf.slug}>
+                                {wf.name || wf.title || wf.slug}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        <option value="__CUSTOM__">Custom URL (edit below)</option>
+                      </select>
+                      <div className="relative">
+                        <input
+                          type="text"
+                          value={form.landing_page_url}
+                          onChange={(e) => setForm((f) => ({ ...f, landing_page_url: e.target.value }))}
+                          placeholder="https://..."
+                          className="w-full pl-3 pr-8 py-1.5 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 font-mono"
+                        />
+                        {form.landing_page_url && (
+                          <a
+                            href={form.landing_page_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="absolute right-2.5 top-2 text-slate-400 hover:text-indigo-600"
+                          >
+                            <FaExternalLinkAlt className="w-3 h-3" />
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <DynamicStep3PurposeRenderer
+                    purposeConfig={activeLeadPurpose}
+                    kits={meta.kits || []}
+                    tenderKits={meta.tender_kits || []}
+                    coupons={meta.coupons || []}
+                    warehouses={meta.warehouses || []}
+                    platformLinks={meta.platform_links || []}
+                    selectedStates={form.state_names}
+                    selectedKitIds={form.selected_kit_ids}
+                    onToggleKit={(kitId) =>
+                      setForm((f) => {
+                        const arr = f.selected_kit_ids || [];
+                        return {
+                          ...f,
+                          selected_kit_ids: arr.includes(kitId) ? arr.filter((x) => x !== kitId) : [...arr, kitId]
+                        };
+                      })
+                    }
+                    selectedKitObjects={selectedLeadKitObjects}
+                    couponOfferId={form.coupon_offer_id}
+                    couponCode={form.coupon_code}
+                    discountType={form.discount_type}
+                    discountValue={form.discount_value}
+                    couponExpiry={form.coupon_expiry}
+                    onUpdateCouponFields={(patch) =>
+                      setForm((f) => ({
+                        ...f,
+                        ...(patch.coupon_offer_id !== undefined ? { coupon_offer_id: patch.coupon_offer_id } : {}),
+                        ...(patch.couponCode !== undefined ? { coupon_code: patch.couponCode } : {}),
+                        ...(patch.discountType !== undefined ? { discount_type: patch.discountType } : {}),
+                        ...(patch.discountValue !== undefined ? { discount_value: patch.discountValue } : {}),
+                        ...(patch.couponExpiry !== undefined ? { coupon_expiry: patch.couponExpiry } : {})
+                      }))
+                    }
+                    step3Payload={form.step3_payload}
+                    onUpdateStep3Field={(key, val) =>
+                      setForm((f) => ({ ...f, step3_payload: { ...(f.step3_payload || {}), [key]: val } }))
+                    }
+                    mode="lead"
+                  />
                 </div>
 
                 <div className="pt-3 border-t border-slate-100 dark:border-slate-700">
@@ -1000,16 +1294,20 @@ export default function LeadEmailCampaignsPage() {
                 </div>
 
                 <div>
-                  <label className="block font-bold mb-1">Load SolarKits Branded Preset</label>
-                  <div className="grid grid-cols-1 gap-1.5">
-                    {PURPOSE_BASED_PRESETS.slice(0, 5).map((preset) => (
+                  <label className="block font-bold mb-1">Apply Creative from Admin Purpose</label>
+                  <div className="grid grid-cols-1 gap-1.5 max-h-40 overflow-y-auto pr-1">
+                    {leadPurposes.map((p) => (
                       <button
-                        key={preset.id}
+                        key={p.purpose_id}
                         type="button"
-                        onClick={() => applyPreset(preset)}
-                        className="text-left px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-teal-50 dark:hover:bg-slate-700 font-semibold cursor-pointer"
+                        onClick={() => applyLeadPurpose(p, true)}
+                        className={`text-left px-3 py-2 rounded-xl border font-semibold cursor-pointer ${
+                          form.purpose_id === p.purpose_id
+                            ? 'border-teal-500 bg-teal-50/70 dark:bg-teal-950/30 text-teal-800 dark:text-teal-200'
+                            : 'border-slate-200 dark:border-slate-700 hover:bg-teal-50 dark:hover:bg-slate-700'
+                        }`}
                       >
-                        {preset.label}
+                        {p.label}
                       </button>
                     ))}
                   </div>

@@ -41,6 +41,7 @@ import axios from "axios";
 import { authHeaderObj } from "@/app/authHeader";
 import DynamicBulkUploadModal from "../../../../components/bulk-upload/DynamicBulkUploadModal";
 import { EPC_DIRECTORY_FIELD_OPTIONS, EPC_DIRECTORY_PRESETS } from "../../../../components/bulk-upload/bulkUploadSchemas";
+import { fetchBulkUploadGroups } from "../../../../components/bulk-upload/fetchBulkUploadMetadata";
 
 // Custom debounce hook
 function useDebounce(value, delay) {
@@ -103,6 +104,8 @@ export default function EPCsIndia({ moduleUniqueId }) {
     const [sourceFilter, setSourceFilter] = useState("all");
     const [stateFilter, setStateFilter] = useState([]);
     const [clusterFilter, setClusterFilter] = useState("all");
+    const [groupFilter, setGroupFilter] = useState("all");
+    const [groupsList, setGroupsList] = useState([]);
     const [clusterGroups, setClusterGroups] = useState([]);
     const [stateGroups, setStateGroups] = useState([]);
     const [dateFrom, setDateFrom] = useState("");
@@ -203,7 +206,8 @@ export default function EPCsIndia({ moduleUniqueId }) {
                 ...(dateFrom && { fromDate: dateFrom }),
                 ...(dateTo && { toDate: dateTo }),
                 ...(stateFilter.length > 0 && { stateIds: stateFilter.join(',') }),
-                ...(clusterFilter && clusterFilter !== "all" && { clusterId: clusterFilter })
+                ...(clusterFilter && clusterFilter !== "all" && { clusterId: clusterFilter }),
+                ...(groupFilter && groupFilter !== "all" && { group: groupFilter })
             });
 
             const response = await axios.get(
@@ -260,6 +264,7 @@ export default function EPCsIndia({ moduleUniqueId }) {
     // Load states on mount and listen for real-time approved EPCs
     useEffect(() => {
         fetchStates();
+        fetchBulkUploadGroups().then(setGroupsList).catch(() => {});
 
         if (typeof BroadcastChannel !== 'undefined') {
             const channel = new BroadcastChannel('epc_registration_channel');
@@ -287,6 +292,7 @@ export default function EPCsIndia({ moduleUniqueId }) {
         sourceFilter,
         stateFilter,
         clusterFilter,
+        groupFilter,
         dateFrom,
         dateTo
     ]);
@@ -331,7 +337,7 @@ export default function EPCsIndia({ moduleUniqueId }) {
     }, []);
 
     // ============ DYNAMIC BULK UPLOAD HANDLER ============
-    const handleBulkDirectoryImport = async (validRows, { batchDefaults, requiredFields }) => {
+    const handleBulkDirectoryImport = async (validRows, { batchDefaults, requiredFields, onProgress }) => {
         const epcsPayload = validRows.map((row) => ({
             name: row.name,
             email: row.email || undefined,
@@ -349,23 +355,49 @@ export default function EPCsIndia({ moduleUniqueId }) {
             pincode: row.pincode || undefined,
             address_line: row.address_line || undefined,
             epc_type: row.epc_type || undefined,
+            group: row.group || undefined,
             source: row.source || undefined,
             remarks: row.remarks || undefined,
             custom_attributes: row._customFields || {},
         }));
 
-        const response = await axios.post(
-            `${API_URL}/epcs/in/list?unique_id=${moduleUniqueId}&req_for=add`,
-            { epcs: epcsPayload, default_settings: { ...batchDefaults, required_fields: requiredFields } },
-            { headers: { ...authHeaderObj() } }
-        );
+        const CHUNK_SIZE = 1000;
+        let added = 0;
+        let merged = 0;
+        let duplicate = 0;
+        let failed = 0;
+        const mergedClusterSummary = {};
+        const mergedSkippedDetails = [];
 
-        const summary = response.data?.summary || {};
-        const added = Number(summary.added || 0);
-        const merged = Number(summary.merged || 0);
-        const duplicate = Number(summary.duplicate || 0);
-        const failed = Number(summary.failed || 0) + Number(summary.email_conflict || 0);
-        const clusterSummaryEntries = Object.entries(response.data?.cluster_summary || {});
+        for (let i = 0; i < epcsPayload.length; i += CHUNK_SIZE) {
+            const chunk = epcsPayload.slice(i, i + CHUNK_SIZE);
+            const response = await axios.post(
+                `${API_URL}/epcs/in/list?unique_id=${moduleUniqueId}&req_for=add`,
+                { epcs: chunk, default_settings: { ...batchDefaults, required_fields: requiredFields } },
+                { headers: { ...authHeaderObj() } }
+            );
+            const summary = response.data?.summary || {};
+            added += Number(summary.added || 0);
+            merged += Number(summary.merged || 0);
+            duplicate += Number(summary.duplicate || 0);
+            failed += Number(summary.failed || 0) + Number(summary.email_conflict || 0);
+
+            for (const [k, v] of Object.entries(response.data?.cluster_summary || {})) {
+                mergedClusterSummary[k] = (mergedClusterSummary[k] || 0) + Number(v || 0);
+            }
+            if (mergedSkippedDetails.length < 500 && Array.isArray(response.data?.skipped_details)) {
+                for (const d of response.data.skipped_details) {
+                    if (mergedSkippedDetails.length >= 500) break;
+                    mergedSkippedDetails.push({
+                        ...d,
+                        row_number: d.row_number ? d.row_number + i : undefined,
+                    });
+                }
+            }
+            onProgress?.(Math.min(i + CHUNK_SIZE, epcsPayload.length), epcsPayload.length);
+        }
+
+        const clusterSummaryEntries = Object.entries(mergedClusterSummary);
 
         if (added > 0 || merged > 0) {
             fetchEPCs();
@@ -383,7 +415,7 @@ export default function EPCsIndia({ moduleUniqueId }) {
         return {
             success: true,
             message: msg,
-            skippedDetails: response.data?.skipped_details || [],
+            skippedDetails: mergedSkippedDetails,
         };
     };
 
@@ -586,6 +618,7 @@ export default function EPCsIndia({ moduleUniqueId }) {
         setSourceFilter("all");
         setStateFilter([]);
         setClusterFilter("all");
+        setGroupFilter("all");
         setDateFrom("");
         setDateTo("");
         setSortBy("created_at");

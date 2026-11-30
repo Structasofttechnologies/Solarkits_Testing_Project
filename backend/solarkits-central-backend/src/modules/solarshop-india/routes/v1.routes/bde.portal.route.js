@@ -14,6 +14,7 @@ const { verify_bde_auth } = require('../../middlewares/verify_bde_auth');
 const handler = require('../../controller/bde.portal.handler');
 const employeeHandler = require('../../../admin-panel/controller/store.setup.employee.handler');
 const epcTypesHandler = require('../../../admin-panel/controller/epc.types.handler');
+const groupCatalogCtrl = require('../../../admin-panel/marketing/controllers/groupCatalog.controller');
 const { upload_any_files } = require('../../../admin-panel/utils/upload.files');
 
 const proofUpload = upload_any_files('public/uploads/store_setup', 10);
@@ -65,6 +66,8 @@ router.get('/pipeline', verify_bde_auth, handler.get_bde_pipeline);
 
 // ── 1 & 2. EPC Leads Management & Master Classification Types ────────────────
 router.get('/epc-types/active', epcTypesHandler.list_active_epc_types);
+router.get('/epc-leads/groups', verify_bde_auth, groupCatalogCtrl.getGroups);
+router.post('/epc-leads/groups', verify_bde_auth, groupCatalogCtrl.createGroup);
 router.post('/epc-leads/create', verify_bde_auth, handler.create_epc_lead);
 router.post('/epc-leads/bulk-create', verify_bde_auth, handler.bulk_create_epc_leads);
 router.get('/epc-leads/clusters', verify_bde_auth, handler.get_epc_lead_clusters);

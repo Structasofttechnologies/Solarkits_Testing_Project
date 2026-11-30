@@ -18,7 +18,7 @@ export default function BillingPayments() {
   const [feedback, setFeedback] = useState(null);
 
   const [form, setForm] = useState({
-    provider: "sender",
+    provider: "resend",
     invoice_number: `INV-${Date.now().toString().slice(-6)}`,
     billing_period: "",
     amount_invoiced: "",
@@ -108,11 +108,10 @@ export default function BillingPayments() {
       {/* Message Alert */}
       {feedback && (
         <div
-          className={`p-4 rounded-xl text-xs font-semibold flex items-center justify-between ${
-            feedback.type === "success"
+          className={`p-4 rounded-xl text-xs font-semibold flex items-center justify-between ${feedback.type === "success"
               ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
               : "bg-red-50 text-red-800 border border-red-200"
-          }`}
+            }`}
         >
           <span>{feedback.text}</span>
           <button onClick={() => setFeedback(null)} className="text-slate-400 hover:text-slate-600">×</button>
@@ -153,18 +152,17 @@ export default function BillingPayments() {
       <div className="flex items-center gap-2 border-b border-slate-200 pb-2">
         {[
           { id: "all", label: "All Invoices" },
-          { id: "sender", label: "Sender.net Subscription" },
+          { id: "resend", label: "Resend Plan & Billing" },
           { id: "aws_ses", label: "AWS SES Pay-As-You-Go" },
           { id: "smtp", label: "SMTP Relay" }
         ].map((tab) => (
           <button
             key={tab.id}
             onClick={() => setActiveProviderTab(tab.id)}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition ${
-              activeProviderTab === tab.id
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition ${activeProviderTab === tab.id
                 ? "bg-slate-900 text-white shadow-sm"
                 : "text-slate-600 hover:bg-slate-100"
-            }`}
+              }`}
           >
             {tab.label}
           </button>
@@ -213,11 +211,10 @@ export default function BillingPayments() {
                       <td className="py-3 font-extrabold text-slate-900">₹{inv.amount_invoiced?.toLocaleString()}</td>
                       <td className="py-3">
                         <span
-                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                            isPaid
+                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase ${isPaid
                               ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                               : "bg-amber-50 text-amber-700 border border-amber-200"
-                          }`}
+                            }`}
                         >
                           {inv.payment_status}
                         </span>
@@ -262,7 +259,7 @@ export default function BillingPayments() {
                   onChange={(e) => setForm({ ...form, provider: e.target.value })}
                   className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white"
                 >
-                  <option value="sender">Sender.net</option>
+                  <option value="resend">Resend</option>
                   <option value="aws_ses">AWS SES</option>
                   <option value="smtp">Dedicated SMTP</option>
                 </select>

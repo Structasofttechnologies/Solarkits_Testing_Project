@@ -18,6 +18,12 @@ const leadCampaignSchema = new mongoose.Schema(
       trim: true,
       maxlength: 250
     },
+    purpose_id: {
+      type: String,
+      trim: true,
+      index: true,
+      default: ''
+    },
     campaign_objective: {
       type: String,
       trim: true,
@@ -58,6 +64,11 @@ const leadCampaignSchema = new mongoose.Schema(
     html_content: { type: String, default: '' },
     cta_text: { type: String, trim: true, default: 'Learn More' },
     landing_page_url: { type: String, trim: true, default: 'https://solarkits.in' },
+    cta_buttons: { type: [mongoose.Schema.Types.Mixed], default: [] },
+    selected_kit_ids: [{ type: mongoose.Schema.Types.ObjectId }],
+    coupon_offer_id: { type: mongoose.Schema.Types.ObjectId, ref: 'offer_masters', default: null },
+    coupon_code: { type: String, trim: true, default: '' },
+    step3_payload: { type: mongoose.Schema.Types.Mixed, default: {} },
     blocks_json: { type: mongoose.Schema.Types.Mixed, default: null },
 
     // Scheduling & Ownership

@@ -267,6 +267,8 @@ export default function BdeEpcLeads() {
   const [stageFilter, setStageFilter] = useState('all');
   const [districtFilter, setDistrictFilter] = useState('all');
   const [epcTypeFilter, setEpcTypeFilter] = useState('all');
+  const [groupFilter, setGroupFilter] = useState('all');
+  const [groupsList, setGroupsList] = useState([]);
   const [epcTypeCounts, setEpcTypeCounts] = useState({});
   const [epcTypes, setEpcTypes] = useState([]);
 
@@ -367,6 +369,7 @@ export default function BdeEpcLeads() {
           district: districtFilter,
           cluster_name: clusterFilter !== 'all' ? clusterFilter : undefined,
           epc_type: epcTypeFilter !== 'all' ? epcTypeFilter : undefined,
+          group: groupFilter !== 'all' ? groupFilter : undefined,
           limit: 100,
         },
       });
@@ -398,7 +401,7 @@ export default function BdeEpcLeads() {
     } finally {
       setLoading(false);
     }
-  }, [search, stageFilter, districtFilter, clusterFilter, epcTypeFilter, fetchActiveEpcTypes]);
+  }, [search, stageFilter, districtFilter, clusterFilter, epcTypeFilter, groupFilter, fetchActiveEpcTypes]);
 
   useEffect(() => {
     fetchLeads();
@@ -406,6 +409,9 @@ export default function BdeEpcLeads() {
 
   useEffect(() => {
     fetchActiveEpcTypes();
+    api.get('/epc-leads/groups').then((res) => {
+      if (Array.isArray(res.data?.data)) setGroupsList(res.data.data);
+    }).catch(() => { });
   }, [fetchActiveEpcTypes]);
 
   // Keep Form Data & Bulk Settings default EPC Type aligned with active master types
@@ -1107,7 +1113,7 @@ export default function BdeEpcLeads() {
     setEditLead(lead);
     setFormErrors({});
     const leadState = lead.state_name || lead.state || (territories[0]?.state_name || '');
-    
+
     // Resolve initial district from lead, or state's first district, NOT defaulting to another state's district
     let initialDistrict = lead.district_name || lead.district || '';
     if (!initialDistrict) {
@@ -1471,6 +1477,20 @@ export default function BdeEpcLeads() {
               ))}
             </select>
 
+            {/* Kit / Custom Group Filter */}
+            <select
+              value={groupFilter}
+              onChange={(e) => setGroupFilter(e.target.value)}
+              className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-700 focus:outline-none"
+            >
+              <option value="all">All Groups ({groupsList.length})</option>
+              {groupsList.map((g) => (
+                <option key={g._id} value={g.name}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+
             {/* View Mode Toggle */}
             <div className="flex items-center bg-slate-100 p-1 rounded-xl">
               <button
@@ -1502,11 +1522,10 @@ export default function BdeEpcLeads() {
             <button
               type="button"
               onClick={() => setClusterFilter('all')}
-              className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition ${
-                clusterFilter === 'all'
+              className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition ${clusterFilter === 'all'
                   ? 'bg-indigo-600 text-white border-indigo-600'
                   : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-              }`}
+                }`}
             >
               All Clusters
             </button>
@@ -1515,11 +1534,10 @@ export default function BdeEpcLeads() {
                 key={c.cluster_name}
                 type="button"
                 onClick={() => setClusterFilter(clusterFilter === c.cluster_name ? 'all' : c.cluster_name)}
-                className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition ${
-                  clusterFilter === c.cluster_name
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition ${clusterFilter === c.cluster_name
                     ? 'bg-indigo-600 text-white border-indigo-600'
                     : 'bg-indigo-50/70 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
-                }`}
+                  }`}
               >
                 {c.cluster_name} ({c.count})
               </button>

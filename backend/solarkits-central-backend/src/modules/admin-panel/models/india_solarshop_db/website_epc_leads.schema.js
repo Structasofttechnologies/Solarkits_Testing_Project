@@ -111,6 +111,9 @@ const schema = new mongoose.Schema({
     enum: ['verified_automatic', 'verified_admin', 'pending_admin', 'unverified'],
     default: 'pending_admin',
   },
+  group_ids: [{ type: mongoose.Schema.Types.ObjectId }],
+  group_names: [{ type: String, trim: true }],
+  kit_capacity_kw: { type: Number, default: null },
   query_message: {
     type: String,
     default: null,

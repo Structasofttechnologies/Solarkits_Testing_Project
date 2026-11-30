@@ -1,61 +1,67 @@
-const { EmailQuota, EmailAlert, EmailProvider } = require('../models');
+const { EmailQuota, seedInitialDataIfEmpty } = require('../models');
+const { buildUnifiedProviderCards, normalizeCanonicalProvider } = require('./liveTelemetry.service');
 
 /**
- * Quota Management Service
+ * Quota Management Service — Live Resend / AWS SES / SMTP Quota Ledger
  */
 class QuotaService {
   static async getQuotaOverview() {
-    const quotas = await EmailQuota.find().sort({ provider: 1 }).lean();
-    const providers = await EmailProvider.find().lean();
-    const providerMap = {};
-    providers.forEach(p => { providerMap[p.provider_key] = p; });
-
-    return quotas.map(q => {
-      const p = providerMap[q.provider] || {};
-      const usagePercentage = q.allocated_limit > 0
-        ? Math.min(100, Math.round((q.used_count / q.allocated_limit) * 100))
-        : 0;
-
-      return {
-        ...q,
-        provider_name: p.name || q.display_name,
-        is_enabled: p.is_enabled ?? true,
-        is_default: p.is_default ?? false,
-        usage_percentage: usagePercentage,
-        is_low: q.remaining_count <= q.low_quota_threshold
-      };
-    });
+    return buildUnifiedProviderCards();
   }
 
-  static async updateQuotaConfig(provider, { allocated_limit, low_quota_threshold, reset_period }) {
-    const quota = await EmailQuota.findOne({ provider });
+  static async updateQuotaConfig(
+    provider,
+    { allocated_limit, daily_limit, monthly_limit, low_quota_threshold, reset_period, topup_url, plan_name, plan_tier }
+  ) {
+    await seedInitialDataIfEmpty();
+    const canonical = normalizeCanonicalProvider(provider);
+    const quota = await EmailQuota.findOne({ provider: canonical });
     if (!quota) {
       throw new Error(`Quota record for provider '${provider}' not found.`);
     }
 
-    if (allocated_limit !== undefined) {
-      quota.allocated_limit = Number(allocated_limit);
-      quota.remaining_count = Math.max(0, quota.allocated_limit - quota.used_count);
+    if (daily_limit !== undefined && daily_limit !== '') {
+      quota.daily_limit = Math.max(0, Number(daily_limit));
     }
-    if (low_quota_threshold !== undefined) {
-      quota.low_quota_threshold = Number(low_quota_threshold);
+    if (monthly_limit !== undefined && monthly_limit !== '') {
+      quota.monthly_limit = Math.max(0, Number(monthly_limit));
+      quota.allocated_limit = quota.monthly_limit;
+    } else if (allocated_limit !== undefined && allocated_limit !== '') {
+      const val = Math.max(0, Number(allocated_limit));
+      quota.allocated_limit = val;
+      if (quota.reset_period === 'rolling_24h') {
+        quota.daily_limit = val;
+      } else {
+        quota.monthly_limit = val;
+      }
+    }
+    if (low_quota_threshold !== undefined && low_quota_threshold !== '') {
+      quota.low_quota_threshold = Math.max(0, Number(low_quota_threshold));
     }
     if (reset_period) {
       quota.reset_period = reset_period;
     }
-
-    // Reset alert flag if remaining is now above threshold
-    if (quota.remaining_count > quota.low_quota_threshold) {
-      quota.is_low_quota_alert_sent = false;
+    if (plan_tier && ['free', 'paid'].includes(plan_tier)) {
+      quota.plan_tier = plan_tier;
+      quota.is_testing_mode = plan_tier === 'free' && ['aws_ses', 'smtp'].includes(canonical);
+    }
+    if (topup_url !== undefined) {
+      quota.topup_url = String(topup_url || '').trim();
+    }
+    if (plan_name !== undefined && String(plan_name).trim()) {
+      quota.plan_name = String(plan_name).trim();
     }
 
     quota.last_synced_at = new Date();
     await quota.save();
-    return quota;
+    const cards = await buildUnifiedProviderCards();
+    return cards.find((c) => c.provider === canonical) || quota;
   }
 
   static async resetQuotaUsage(provider) {
-    const quota = await EmailQuota.findOne({ provider });
+    await seedInitialDataIfEmpty();
+    const canonical = normalizeCanonicalProvider(provider);
+    const quota = await EmailQuota.findOne({ provider: canonical });
     if (!quota) throw new Error(`Provider '${provider}' quota not found.`);
 
     quota.used_count = 0;

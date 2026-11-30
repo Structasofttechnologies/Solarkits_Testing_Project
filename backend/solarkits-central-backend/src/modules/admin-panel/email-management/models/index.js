@@ -6,115 +6,81 @@ const EmailProvider = require('./EmailProvider');
 const EmailPayment = require('./EmailPayment');
 const EmailAlert = require('./EmailAlert');
 
+const PROVIDER_QUOTA_DEFAULTS = [
+  {
+    provider: 'resend',
+    display_name: 'Resend API Quota',
+    plan_name: 'Resend Free Plan (100/day • 3,000/month)',
+    plan_tier: 'free',
+    daily_limit: 100,
+    monthly_limit: 3000,
+    allocated_limit: 3000,
+    used_count: 0,
+    remaining_count: 3000,
+    reset_period: 'monthly',
+    is_testing_mode: false,
+    topup_url: 'https://resend.com/settings/billing',
+    pricing_url: 'https://resend.com/pricing',
+    low_quota_threshold: 20
+  },
+  {
+    provider: 'aws_ses',
+    display_name: 'AWS SES Free Sandbox Quota',
+    plan_name: 'AWS SES Free Sandbox (200/24h)',
+    plan_tier: 'free',
+    daily_limit: 200,
+    monthly_limit: 0,
+    allocated_limit: 200,
+    used_count: 0,
+    remaining_count: 200,
+    reset_period: 'rolling_24h',
+    is_testing_mode: true,
+    topup_url: 'https://console.aws.amazon.com/ses/home#/account',
+    pricing_url: 'https://aws.amazon.com/ses/pricing/',
+    low_quota_threshold: 40
+  },
+  {
+    provider: 'smtp',
+    display_name: 'SMTP Relay Quota (Backup)',
+    plan_name: 'Gmail SMTP Relay (500/day Free Limit)',
+    plan_tier: 'free',
+    daily_limit: 500,
+    monthly_limit: 0,
+    allocated_limit: 500,
+    used_count: 0,
+    remaining_count: 500,
+    reset_period: 'rolling_24h',
+    is_testing_mode: true,
+    topup_url: 'https://workspace.google.com/pricing',
+    pricing_url: 'https://workspace.google.com/pricing',
+    low_quota_threshold: 50
+  }
+];
+
 /**
- * Ensures initial default providers and quotas exist in MongoDB if database is fresh.
- * All subsequent data, updates, emails, and balances are 100% dynamic in MongoDB.
+ * Ensures real quota policy configs exist for Resend, AWS SES, and SMTP without inserting fake usage or dummy invoices.
  */
 async function seedInitialDataIfEmpty() {
   try {
-    const providerCount = await EmailProvider.countDocuments();
-    if (providerCount === 0) {
-      console.log('[EmailManagement] Initializing default dynamic providers in MongoDB...');
-      await EmailProvider.insertMany([
-        {
-          provider_key: 'sender',
-          name: 'Sender.net API Service',
-          is_enabled: true,
-          is_default: true,
-          fallback_enabled: true,
-          fallback_provider_key: 'aws_ses',
-          priority: 1,
-          credentials: {
-            api_key: process.env.SENDER_API_KEY || '',
-            from_email: process.env.SENDER_FROM_EMAIL || 'support@solarkits.in',
-            from_name: 'SolarKits Official'
-          },
-          max_send_rate: 20,
-          health_status: 'healthy'
-        },
-        {
-          provider_key: 'aws_ses',
-          name: 'Amazon Simple Email Service (SES)',
-          is_enabled: true,
-          is_default: false,
-          fallback_enabled: true,
-          fallback_provider_key: 'smtp',
-          priority: 2,
-          credentials: {
-            region: process.env.AWS_REGION || 'ap-south-1',
-            access_key_id: process.env.AWS_ACCESS_KEY_ID || '',
-            secret_access_key: process.env.AWS_SECRET_ACCESS_KEY || '',
-            from_email: process.env.AWS_SES_FROM_EMAIL || 'notifications@solarkits.in',
-            from_name: 'SolarKits Cloud'
-          },
-          max_send_rate: 14,
-          health_status: 'healthy'
-        },
-        {
-          provider_key: 'smtp',
-          name: 'Dedicated SMTP Relay',
-          is_enabled: true,
-          is_default: false,
-          fallback_enabled: false,
-          priority: 3,
-          credentials: {
-            host: process.env.SMTP_HOST || 'smtp.gmail.com',
-            port: Number(process.env.SMTP_PORT) || 587,
-            secure: false,
-            user: process.env.SMTP_USER || process.env.EMAIL_USER || '',
-            pass: process.env.SMTP_PASS || process.env.EMAIL_PASS || '',
-            from_email: process.env.SMTP_FROM || 'noreply@solarkits.in',
-            from_name: 'SolarKits Relay'
-          },
-          max_send_rate: 10,
-          health_status: 'healthy'
-        }
-      ]);
-    }
+    const now = new Date();
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
 
-    const quotaCount = await EmailQuota.countDocuments();
-    if (quotaCount === 0) {
-      console.log('[EmailManagement] Initializing dynamic quota ledgers in MongoDB...');
-      const now = new Date();
-      const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
-
-      await EmailQuota.insertMany([
+    for (const def of PROVIDER_QUOTA_DEFAULTS) {
+      await EmailQuota.findOneAndUpdate(
+        { provider: def.provider },
         {
-          provider: 'sender',
-          display_name: 'Sender.net Monthly Limit',
-          allocated_limit: 50000,
-          used_count: 0,
-          remaining_count: 50000,
-          reset_period: 'monthly',
-          period_start: new Date(now.getFullYear(), now.getMonth(), 1),
-          period_end: monthEnd,
-          low_quota_threshold: 5000
+          $setOnInsert: {
+            ...def,
+            period_start: def.reset_period === 'monthly' ? monthStart : now,
+            period_end: def.reset_period === 'monthly' ? monthEnd : null
+          }
         },
-        {
-          provider: 'aws_ses',
-          display_name: 'AWS SES 24h Rolling Quota',
-          allocated_limit: 10000,
-          used_count: 0,
-          remaining_count: 10000,
-          reset_period: 'rolling_24h',
-          period_start: now,
-          low_quota_threshold: 1500
-        },
-        {
-          provider: 'smtp',
-          display_name: 'Direct SMTP Relay Quota',
-          allocated_limit: 5000,
-          used_count: 0,
-          remaining_count: 5000,
-          reset_period: 'monthly',
-          period_start: new Date(now.getFullYear(), now.getMonth(), 1),
-          period_end: monthEnd,
-          low_quota_threshold: 500
-        }
-      ]);
+        { upsert: true }
+      );
     }
   } catch (err) {
-    console.warn('[EmailManagement] seedInitialData error (non-fatal):', err.message);
+    console.warn('[EmailManagement] ensureQuotaDefaults error (non-fatal):', err.message);
   }
 }
 

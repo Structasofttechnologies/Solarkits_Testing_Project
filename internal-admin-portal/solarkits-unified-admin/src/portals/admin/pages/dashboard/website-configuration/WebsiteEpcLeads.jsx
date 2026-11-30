@@ -24,6 +24,7 @@ import { authHeaderObj } from '../../../app/authHeader';
 import SendEpcWelcomeAccessModal from '../../../components/SendEpcWelcomeAccessModal';
 import DynamicBulkUploadModal from '../../../components/bulk-upload/DynamicBulkUploadModal';
 import { EPC_LEAD_FIELD_OPTIONS, EPC_LEAD_PRESETS } from '../../../components/bulk-upload/bulkUploadSchemas';
+import { fetchBulkUploadGroups } from '../../../components/bulk-upload/fetchBulkUploadMetadata';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
@@ -66,13 +67,15 @@ export default function WebsiteEpcLeads() {
   const [clusterFilter, setClusterFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [bdeFilter, setBdeFilter] = useState('all');
+  const [groupFilter, setGroupFilter] = useState('all');
+  const [groupsList, setGroupsList] = useState([]);
   const [page, setPage] = useState(1);
   const [pagination, setPagination] = useState({ total: 0, pages: 1, limit: 20 });
 
   // Auto reset to page 1 on filter/search change
   useEffect(() => {
     setPage(1);
-  }, [debouncedSearch, stateFilter, clusterFilter, statusFilter, bdeFilter]);
+  }, [debouncedSearch, stateFilter, clusterFilter, statusFilter, bdeFilter, groupFilter]);
 
   // Multi-Selection State
   const [selectedLeadIds, setSelectedLeadIds] = useState([]);
@@ -89,7 +92,7 @@ export default function WebsiteEpcLeads() {
     setTimeout(() => setToast(null), 4000);
   };
 
-  const handleBulkLeadsImport = async (validRows, { batchDefaults, requiredFields }) => {
+  const handleBulkLeadsImport = async (validRows, { batchDefaults, requiredFields, onProgress }) => {
     const transformedPayload = validRows.map((row) => ({
       name: row.company_name,
       company_name: row.company_name,
@@ -107,6 +110,7 @@ export default function WebsiteEpcLeads() {
       pincode: row.pincode || null,
       address_line: row.address_line || null,
       epc_type: row.epc_type || batchDefaults?.default_epc_type || null,
+      group: row.group || null,
       lead_source: row.lead_source || batchDefaults?.default_lead_source || null,
       interested_products: row.interested_products || null,
       follow_up_date: row.follow_up_date || null,
@@ -115,21 +119,46 @@ export default function WebsiteEpcLeads() {
       custom_attributes: row._customFields || {},
     }));
 
-    const res = await axios.post(
-      `${API_BASE}/website-leads/import`,
-      { leads: transformedPayload, default_settings: { ...batchDefaults, required_fields: requiredFields } },
-      getHeaders()
-    );
+    const CHUNK_SIZE = 1000;
+    let totalImported = 0;
+    let totalDuplicates = 0;
+    let totalInvalid = 0;
+    const mergedSkipped = [];
+    let anySuccess = false;
 
-    if (res.data?.success) {
-      showToast(res.data.message || `Successfully imported ${transformedPayload.length} leads!`, 'success');
+    for (let i = 0; i < transformedPayload.length; i += CHUNK_SIZE) {
+      const chunk = transformedPayload.slice(i, i + CHUNK_SIZE);
+      const res = await axios.post(
+        `${API_BASE}/website-leads/import`,
+        { leads: chunk, default_settings: { ...batchDefaults, required_fields: requiredFields } },
+        getHeaders()
+      );
+      if (res.data?.success) anySuccess = true;
+      totalImported += Number(res.data?.imported_count ?? res.data?.count ?? 0);
+      totalDuplicates += Number(res.data?.duplicates_skipped ?? 0);
+      totalInvalid += Number(res.data?.skipped_invalid ?? 0);
+      if (mergedSkipped.length < 500 && Array.isArray(res.data?.skipped_details)) {
+        for (const d of res.data.skipped_details) {
+          if (mergedSkipped.length >= 500) break;
+          mergedSkipped.push({
+            ...d,
+            row_number: d.row_number ? d.row_number + i : undefined,
+          });
+        }
+      }
+      onProgress?.(Math.min(i + CHUNK_SIZE, transformedPayload.length), transformedPayload.length);
+    }
+
+    const finalMsg = `Imported ${totalImported} lead(s) across States & Clusters. Skipped ${totalDuplicates} duplicate(s) and ${totalInvalid} invalid row(s).`;
+    if (anySuccess) {
+      showToast(finalMsg, 'success');
       fetchLeads();
     }
 
     return {
-      success: Boolean(res.data?.success),
-      message: res.data?.message || `Imported ${transformedPayload.length} leads.`,
-      skippedDetails: res.data?.skipped_details || [],
+      success: anySuccess,
+      message: finalMsg,
+      skippedDetails: mergedSkipped,
     };
   };
 
@@ -146,6 +175,7 @@ export default function WebsiteEpcLeads() {
       if (clusterFilter !== 'all') params.append('cluster_name', clusterFilter);
       if (statusFilter !== 'all') params.append('status', statusFilter);
       if (bdeFilter !== 'all') params.append('bde_id', bdeFilter);
+      if (groupFilter !== 'all') params.append('group', groupFilter);
 
       const res = await axios.get(`${API_BASE}/website-leads/list?${params.toString()}`, getHeaders());
       if (res.data?.success) {
@@ -163,11 +193,15 @@ export default function WebsiteEpcLeads() {
     } finally {
       setLoading(false);
     }
-  }, [debouncedSearch, stateFilter, clusterFilter, statusFilter, bdeFilter, page]);
+  }, [debouncedSearch, stateFilter, clusterFilter, statusFilter, bdeFilter, groupFilter, page]);
 
   useEffect(() => {
     fetchLeads();
   }, [fetchLeads]);
+
+  useEffect(() => {
+    fetchBulkUploadGroups().then(setGroupsList).catch(() => { });
+  }, []);
 
   // Handle Select All
   const handleSelectAll = (e) => {
@@ -245,11 +279,10 @@ export default function WebsiteEpcLeads() {
       {/* Toast Alert */}
       {toast && (
         <div
-          className={`fixed top-4 right-4 z-50 flex items-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold shadow-2xl transition-all ${
-            toast.type === 'error'
-              ? 'bg-rose-600 text-white shadow-rose-600/30'
-              : 'bg-emerald-600 text-white shadow-emerald-600/30'
-          }`}
+          className={`fixed top-4 right-4 z-50 flex items-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold shadow-2xl transition-all ${toast.type === 'error'
+            ? 'bg-rose-600 text-white shadow-rose-600/30'
+            : 'bg-emerald-600 text-white shadow-emerald-600/30'
+            }`}
         >
           {toast.type === 'error' ? <FiAlertCircle /> : <FiCheckCircle />}
           <span>{toast.message}</span>
@@ -430,7 +463,7 @@ export default function WebsiteEpcLeads() {
 
       {/* Filter & Search Toolbar */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm">
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-6 gap-3">
           {/* Search */}
           <div className="relative md:col-span-2">
             <FiSearch className="absolute left-3.5 top-3 text-slate-400 text-sm" />
@@ -519,11 +552,10 @@ export default function WebsiteEpcLeads() {
                 setClusterFilter('all');
                 setPage(1);
               }}
-              className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors cursor-pointer ${
-                clusterFilter === 'all'
-                  ? 'bg-indigo-600 text-white border-indigo-600'
-                  : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-              }`}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors cursor-pointer ${clusterFilter === 'all'
+                ? 'bg-indigo-600 text-white border-indigo-600'
+                : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                }`}
             >
               All ({stats.total_leads})
             </button>
@@ -540,11 +572,10 @@ export default function WebsiteEpcLeads() {
                       setClusterFilter(c.cluster_name);
                       setPage(1);
                     }}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
-                      isSelectedCluster
-                        ? 'bg-indigo-600 text-white border-indigo-600'
-                        : 'bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800 hover:border-indigo-400'
-                    }`}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${isSelectedCluster
+                      ? 'bg-indigo-600 text-white border-indigo-600'
+                      : 'bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800 hover:border-indigo-400'
+                      }`}
                   >
                     {c.cluster_name}
                     {c.cluster_code ? ` (${c.cluster_code})` : ''} • {c.state_name} ({c.count})
@@ -609,9 +640,8 @@ export default function WebsiteEpcLeads() {
                   return (
                     <tr
                       key={lead._id}
-                      className={`transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/40 ${
-                        isSelected ? 'bg-indigo-50/50 dark:bg-indigo-950/30' : ''
-                      }`}
+                      className={`transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/40 ${isSelected ? 'bg-indigo-50/50 dark:bg-indigo-950/30' : ''
+                        }`}
                     >
                       {/* Checkbox */}
                       <td className="py-3.5 px-4 text-center">

@@ -1,24 +1,13 @@
-const AnalyticsService = require('../services/analytics.service');
-const { EmailLog, seedInitialDataIfEmpty } = require('../models');
+const { getUnifiedDashboardOverview } = require('../services/liveTelemetry.service');
 
 class DashboardController {
   static async getOverview(req, res) {
     try {
-      await seedInitialDataIfEmpty();
-      const kpis = await AnalyticsService.getDashboardKPIs();
-      const trends = await AnalyticsService.getTimeSeriesTrends(14);
-      const recentActivity = await EmailLog.find()
-        .sort({ created_at: -1 })
-        .limit(10)
-        .lean();
+      const data = await getUnifiedDashboardOverview();
 
       return res.status(200).json({
         success: true,
-        data: {
-          kpis,
-          trends,
-          recent_activity: recentActivity
-        }
+        data
       });
     } catch (err) {
       console.error('[DashboardController] getOverview error:', err);

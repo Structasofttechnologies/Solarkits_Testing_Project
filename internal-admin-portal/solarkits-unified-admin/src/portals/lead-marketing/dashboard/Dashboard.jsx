@@ -19,7 +19,8 @@ import {
   FaTrophy,
   FaUserTie,
   FaFileExport,
-  FaCog
+  FaCog,
+  FaCoins
 } from "react-icons/fa";
 
 const LeadOverviewPage = lazy(() => import("../pages/LeadOverviewPage"));
@@ -33,6 +34,7 @@ const OverallConversionDashboardPage = lazy(() => import("../pages/OverallConver
 const BdeFollowUpTrackingPage = lazy(() => import("../pages/BdeFollowUpTrackingPage"));
 const LeadReportsExportPage = lazy(() => import("../pages/LeadReportsExportPage"));
 const LeadMarketingSettingsPage = lazy(() => import("../pages/LeadMarketingSettingsPage"));
+const EmailQuotaOverviewPage = lazy(() => import("../../admin/pages/email-management/EmailQuotaOverviewPage"));
 
 /* Complete 14-Module Admin Sidebar Menu (FRD Section 3) */
 const menus = [
@@ -120,7 +122,13 @@ const menus = [
       unique_id: "LM_REPORTS"
     },
     {
-      name: "14 Marketing Settings",
+      name: "14 Email Quota & Usage",
+      icon: <FaCoins />,
+      path: "/lead-marketing-panel/email-quota",
+      unique_id: "LM_EMAIL_QUOTA"
+    },
+    {
+      name: "15 Marketing Settings",
       icon: <FaCog />,
       path: "/lead-marketing-panel/settings",
       unique_id: "LM_SETTINGS"
@@ -258,6 +266,10 @@ export default function LeadMarketingDashboardPortal() {
                   <Route
                     path="/settings"
                     element={<Suspense fallback={<Loader text="Loading Settings..." />}><LeadMarketingSettingsPage /></Suspense>}
+                  />
+                  <Route
+                    path="/email-quota"
+                    element={<Suspense fallback={<Loader text="Loading Email Quota Overview..." />}><EmailQuotaOverviewPage panelLabel="Lead Marketing" /></Suspense>}
                   />
                   <Route path="*" element={<Navigate to="/lead-marketing-panel/dashboard" replace />} />
                 </Routes>

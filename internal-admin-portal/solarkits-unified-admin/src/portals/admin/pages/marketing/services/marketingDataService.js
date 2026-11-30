@@ -5,24 +5,11 @@ import { marketingHttp } from './marketingApi';
 
 export const API_BASE_URL = getAdminApiBaseUrl();
 
-// ── 1. Unified Campaign Objectives ──────────────────────────────────────
-export const CAMPAIGN_OBJECTIVES = [
-  { id: 'seasonal_coupon', label: 'Discount Coupon & Promotional Offer', name: 'Discount Coupon & Promotional Offer', kpi: 'Coupons redeemed, kit orders', desc: 'Distribute discount coupon vouchers for eligible solar kits' },
-  { id: 'sales', label: 'Kit Sales & Repeat Orders', name: 'Kit Sales & Repeat Orders', kpi: 'Kits sold, sales revenue', desc: 'Direct commercial kit sales & bulk orders' },
-  { id: 'govt_tender_promotion', label: 'Government & PSU Tender Kits Promotion', name: 'Government & PSU Tender Kits Promotion', kpi: 'Tender kit inquiries, state bids', desc: 'Promote state-specific approved Government & PSU tender solar kits to regional EPC contractors' },
-  { id: 'lead_generation', label: 'Lead Generation & Bulk Inquiries', name: 'Lead Generation & Bulk Inquiries', kpi: 'Qualified leads, quotes', desc: 'Capture new EPC commercial bulk kit inquiries' },
-  { id: 'epc_onboarding', label: 'EPC Onboarding & KYC Verification Drive', name: 'EPC Onboarding & KYC Verification Drive', kpi: 'KYC verified EPCs', desc: 'Accelerate GST & EPC onboarding verifications' },
-  { id: 'store_visits', label: 'Franchisee Store Visits', name: 'Franchisee Store Visits', kpi: 'Verified check-ins', desc: 'Drive local EPC traffic to regional franchise depots' },
-  { id: 'product_promotion', label: 'Product Promotion & Awareness', name: 'Product Promotion & Awareness', kpi: 'Product page views', desc: 'Highlight TopCon bifacial & hybrid string inverters' },
-  { id: 'add_to_cart', label: 'Add to Cart & Quotation Push', name: 'Add to Cart & Quotation Push', kpi: 'Carts & quote requests', desc: 'Follow up with ready buyers to confirm kit orders' },
-  { id: 'epc_activation', label: 'Inactive EPC Reactivation', name: 'Inactive EPC Reactivation', kpi: 'Reactivated buyers', desc: 'Re-engage EPCs who have not ordered recently' }
-];
-
 let resourcesCache = null;
 let resourcesFetchedAt = 0;
 
 /**
- * Load all dynamic master resources (states, clusters, warehouses, kits, industries, epcTypes, owners, coupons)
+ * Load all dynamic master resources (states, clusters, warehouses, kits, industries, epcTypes, owners, coupons, purposes, platformConfig)
  * directly from MongoDB via `/admin-api/marketing/resources`.
  */
 export async function fetchMarketingMasterResources(forceRefresh = false) {
@@ -47,29 +34,43 @@ export async function fetchMarketingMasterResources(forceRefresh = false) {
     coupons: [],
     purposes: [],
     subHeadings: [],
-    platformProfile: null
+    platformProfile: null,
+    platformLinks: [],
+    platformConfig: null,
+    step3SourceCounts: {}
   };
 }
 
-export async function fetchPurposeConfigs(forceRefresh = false) {
+export async function fetchPurposeConfigs(forceRefresh = false, { panel = '', segment = '' } = {}) {
   try {
-    const data = await fetchMarketingMasterResources(forceRefresh);
-    if (Array.isArray(data.purposes) && data.purposes.length > 0) {
-      return {
-        purposes: data.purposes,
-        subHeadings: data.subHeadings || [],
-        platformProfile: data.platformProfile || null
-      };
+    if (!panel && !segment) {
+      const data = await fetchMarketingMasterResources(forceRefresh);
+      if (Array.isArray(data.purposes) && data.purposes.length > 0) {
+        return {
+          purposes: data.purposes,
+          subHeadings: data.subHeadings || [],
+          platformProfile: data.platformProfile || null,
+          platformLinks: data.platformLinks || data.platformProfile?.platformLinks || [],
+          platformConfig: data.platformConfig || null,
+          step3SourceCounts: data.step3SourceCounts || {}
+        };
+      }
     }
-    const res = await marketingHttp.get('/purposes');
+    const params = {};
+    if (panel) params.panel = panel;
+    if (segment) params.segment = segment;
+    const res = await marketingHttp.get('/purposes', { params });
     return {
       purposes: res.data?.data || [],
       subHeadings: res.data?.subHeadings || [],
-      platformProfile: res.data?.platformProfile || null
+      platformProfile: res.data?.platformProfile || null,
+      platformLinks: res.data?.platformLinks || res.data?.platformProfile?.platformLinks || [],
+      platformConfig: res.data?.platformConfig || null,
+      step3SourceCounts: res.data?.step3SourceCounts || {}
     };
   } catch (err) {
     console.warn('[marketingDataService] Failed to fetch dynamic purpose configs:', err.message);
-    return { purposes: [], subHeadings: [], platformProfile: null };
+    return { purposes: [], subHeadings: [], platformProfile: null, platformLinks: [], platformConfig: null, step3SourceCounts: {} };
   }
 }
 
@@ -80,6 +81,55 @@ export async function savePurposeConfig(payload) {
   resourcesCache = null;
   resourcesFetchedAt = 0;
   return res.data?.data;
+}
+
+export async function deletePurposeConfig(purposeId) {
+  const res = await marketingHttp.delete(`/purposes/${purposeId}`);
+  resourcesCache = null;
+  resourcesFetchedAt = 0;
+  return res.data;
+}
+
+export async function fetchPlatformConfig() {
+  const res = await marketingHttp.get('/platform-config');
+  return res.data?.data || null;
+}
+
+export async function savePlatformConfig(payload) {
+  const res = await marketingHttp.put('/platform-config', payload);
+  resourcesCache = null;
+  resourcesFetchedAt = 0;
+  return res.data?.data || null;
+}
+
+export async function fetchMarketingAutomations() {
+  const res = await marketingHttp.get('/automations');
+  return res.data?.data || [];
+}
+
+export async function saveMarketingAutomations(rules) {
+  const res = await marketingHttp.put('/automations', { rules });
+  return res.data?.data || [];
+}
+
+export async function fetchMarketingNotificationConfig() {
+  const res = await marketingHttp.get('/notifications-config');
+  return res.data?.data || [];
+}
+
+export async function saveMarketingNotificationConfig(alerts) {
+  const res = await marketingHttp.put('/notifications-config', { alerts });
+  return res.data?.data || [];
+}
+
+export async function sendMarketingNotificationTest(payload) {
+  const res = await marketingHttp.post('/notifications-config/test', payload);
+  return res.data;
+}
+
+export async function fetchMarketingActivityLogs() {
+  const res = await marketingHttp.get('/activity-logs');
+  return res.data?.data || [];
 }
 
 export async function fetchLiveActiveStates(forceRefresh = false) {

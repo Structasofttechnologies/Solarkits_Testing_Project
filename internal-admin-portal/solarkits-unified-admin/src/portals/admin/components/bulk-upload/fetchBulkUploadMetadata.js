@@ -95,3 +95,23 @@ export async function fetchBulkUploadLeadSources() {
     return [];
   }
 }
+
+/**
+ * Loads live Kit-wise (1 kW, 2 kW, 3 kW, etc.) and custom groups from MongoDB.
+ */
+export async function fetchBulkUploadGroups() {
+  try {
+    const res = await axios.get(`${ADMIN_API_BASE}/marketing/groups`, reqConfig());
+    return res.data?.data || [];
+  } catch (_) {
+    return [];
+  }
+}
+
+/**
+ * Creates or returns a custom/kit group inline during bulk upload.
+ */
+export async function createBulkUploadGroup(payload) {
+  const res = await axios.post(`${ADMIN_API_BASE}/marketing/groups`, payload, reqConfig());
+  return res.data;
+}

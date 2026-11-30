@@ -5,7 +5,7 @@ import {
 } from 'react-icons/fa';
 import WhatsAppStudio from './components/WhatsAppStudio';
 import { buildCreativeFromPurposeSubHeading } from './services/emailTemplateGenerator';
-import { CAMPAIGN_OBJECTIVES, fetchPurposeConfigs } from './services/marketingDataService';
+import { fetchPurposeConfigs } from './services/marketingDataService';
 import { marketingHttp, extractApiError } from './services/marketingApi';
 
 const DEFAULT_WA_MODAL = {
@@ -80,7 +80,7 @@ export default function WhatsAppTemplatesPage() {
 
   const availablePurposes = purposeConfigs.length > 0
     ? purposeConfigs
-    : CAMPAIGN_OBJECTIVES.map((o) => ({ purpose_id: o.id, label: o.label }));
+    : [{ purpose_id: 'product_promotion', label: 'Product Promotion' }];
 
   const purposeLabelMap = Object.fromEntries(
     availablePurposes.map((p) => [p.purpose_id, p.label])
@@ -287,13 +287,12 @@ export default function WhatsAppTemplatesPage() {
 
       {banner && (
         <div
-          className={`p-4 rounded-2xl border text-sm font-semibold flex items-center gap-2 ${
-            banner.type === 'error'
+          className={`p-4 rounded-2xl border text-sm font-semibold flex items-center gap-2 ${banner.type === 'error'
               ? 'bg-rose-50 dark:bg-rose-950/60 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
               : banner.type === 'info'
-              ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-200 dark:border-blue-800 text-blue-800 dark:text-blue-200'
-              : 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
-          }`}
+                ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-200 dark:border-blue-800 text-blue-800 dark:text-blue-200'
+                : 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+            }`}
         >
           {banner.type === 'error' ? <FaExclamationTriangle className="shrink-0" /> : <FaCheckCircle className="shrink-0" />}
           <span>{banner.text}</span>
@@ -352,11 +351,10 @@ export default function WhatsAppTemplatesPage() {
                 <div
                   key={t._id}
                   onClick={() => setSelectedIdx(idx)}
-                  className={`p-5 rounded-3xl border transition-all cursor-pointer ${
-                    selectedIdx === idx
+                  className={`p-5 rounded-3xl border transition-all cursor-pointer ${selectedIdx === idx
                       ? 'border-emerald-500 bg-emerald-50/20 dark:bg-emerald-950/30 shadow-md ring-2 ring-emerald-500/20'
                       : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-slate-300'
-                  }`}
+                    }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-1.5 mb-2">
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -372,9 +370,8 @@ export default function WhatsAppTemplatesPage() {
                     <button
                       type="button"
                       onClick={(e) => { e.stopPropagation(); handleStatusToggle(t); }}
-                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold cursor-pointer ${
-                        t.wa_status === 'APPROVED' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
-                      }`}
+                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold cursor-pointer ${t.wa_status === 'APPROVED' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                        }`}
                     >
                       <FaCheckCircle className="w-2.5 h-2.5" /> {t.wa_status || 'DRAFT'}
                     </button>

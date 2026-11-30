@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { marketingHttp, extractApiError } from '../services/marketingApi';
 import { buildCreativeFromPurposeSubHeading } from '../services/emailTemplateGenerator';
-import { fetchPurposeConfigs, CAMPAIGN_OBJECTIVES } from '../services/marketingDataService';
+import { fetchPurposeConfigs } from '../services/marketingDataService';
 
 const DYNAMIC_VARS = [
   { key: 'first_name', label: 'First Name', preview: 'Aarav' },
@@ -387,7 +387,7 @@ export default function WhatsAppStudio({
           }}
           className="px-3 py-2 rounded-xl bg-slate-900/80 border border-white/20 text-xs font-semibold text-white cursor-pointer"
         >
-          {(effectivePurposes.length ? effectivePurposes : CAMPAIGN_OBJECTIVES.map((o) => ({ purpose_id: o.id, label: o.label }))).map((p) => (
+          {(effectivePurposes.length ? effectivePurposes : [{ purpose_id: 'product_promotion', label: 'Product Promotion' }]).map((p) => (
             <option key={p.purpose_id} value={p.purpose_id}>{p.label}</option>
           ))}
         </select>

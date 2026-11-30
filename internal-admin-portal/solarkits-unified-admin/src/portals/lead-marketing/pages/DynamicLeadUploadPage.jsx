@@ -69,6 +69,9 @@ export default function DynamicLeadUploadPage() {
   // Import Config
   const [primarySegmentKey, setPrimarySegmentKey] = useState('franchisee_leads');
   const [subgroupIds, setSubgroupIds] = useState([]);
+  const [groupIds, setGroupIds] = useState([]);
+  const [newGroupName, setNewGroupName] = useState('');
+  const [creatingGroup, setCreatingGroup] = useState(false);
   const [duplicateRule, setDuplicateRule] = useState('skip');
   const [defaultSource, setDefaultSource] = useState('upload');
   const [defaultCountry, setDefaultCountry] = useState('India');
@@ -80,6 +83,9 @@ export default function DynamicLeadUploadPage() {
   const [rowStart, setRowStart] = useState(1);
   const [rowEnd, setRowEnd] = useState(0); // 0 = all rows
   const [previewData, setPreviewData] = useState(null);
+  const [previewFilter, setPreviewFilter] = useState('all'); // 'all' | 'valid_new' | 'duplicates' | 'invalid'
+  const [selectedPreviewIndices, setSelectedPreviewIndices] = useState(() => new Set());
+  const [excludedRowIndices, setExcludedRowIndices] = useState(() => new Set());
   const [uploadReport, setUploadReport] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -109,6 +115,9 @@ export default function DynamicLeadUploadPage() {
     if (!file) return;
     setError(null);
     setPreviewData(null);
+    setPreviewFilter('all');
+    setSelectedPreviewIndices(new Set());
+    setExcludedRowIndices(new Set());
     setUploadReport(null);
     setFileName(file.name);
     const buf = await file.arrayBuffer();
@@ -155,27 +164,33 @@ export default function DynamicLeadUploadPage() {
     });
   }, [detectedColumns]);
 
-  const buildMappedRows = () =>
-    rawCombinedRows.map((raw) => {
-      const mapped = { __sheet: raw.__sheet, custom_fields: {} };
-      for (const [col, target] of Object.entries(columnMapping)) {
-        const val = raw[col];
-        if (!target || target === '__ignore__') continue;
-        if (target === '__custom__') {
-          mapped.custom_fields[col] = val;
-        } else {
-          mapped[target] = val;
+  const buildMappedRows = (excludeSet = excludedRowIndices) =>
+    rawCombinedRows
+      .map((raw, idx) => ({ raw, rowNumber: idx + 1 }))
+      .filter(({ rowNumber }) => !excludeSet.has(rowNumber))
+      .map(({ raw, rowNumber }) => {
+        const mapped = { __sheet: raw.__sheet, _source_row: rowNumber, custom_fields: {} };
+        for (const [col, target] of Object.entries(columnMapping)) {
+          const val = raw[col];
+          if (!target || target === '__ignore__') continue;
+          if (target === '__custom__') {
+            mapped.custom_fields[col] = val;
+          } else {
+            mapped[target] = val;
+          }
         }
-      }
-      return mapped;
-    });
+        return mapped;
+      });
 
   const handlePreviewValidation = async () => {
     setBusy(true);
     setError(null);
     setUploadReport(null);
+    setSelectedPreviewIndices(new Set());
+    setExcludedRowIndices(new Set());
+    setPreviewFilter('all');
     try {
-      const mapped = buildMappedRows();
+      const mapped = buildMappedRows(new Set());
       const res = await leadMarketingHttp.post('/imports/preview', {
         rows: mapped,
         primary_segment_key: primarySegmentKey
@@ -188,17 +203,63 @@ export default function DynamicLeadUploadPage() {
     }
   };
 
+  const recalculatePreviewSummary = (rowsList) => ({
+    total_rows: rowsList.length,
+    valid_new: rowsList.filter((r) => r.status === 'valid_new').length,
+    duplicates_in_db: rowsList.filter((r) => r.status === 'duplicate_db').length,
+    duplicates_in_file: rowsList.filter((r) => r.status === 'duplicate_file').length,
+    invalid_rows: rowsList.filter((r) => r.status === 'invalid').length
+  });
+
+  const removePreviewRowIndices = (indicesToRemove) => {
+    if (!previewData || !indicesToRemove || indicesToRemove.size === 0) return;
+    setExcludedRowIndices((prev) => {
+      const next = new Set(prev);
+      indicesToRemove.forEach((id) => next.add(id));
+      return next;
+    });
+    setSelectedPreviewIndices((prev) => {
+      const next = new Set(prev);
+      indicesToRemove.forEach((id) => next.delete(id));
+      return next;
+    });
+    setPreviewData((prev) => {
+      if (!prev) return prev;
+      const nextRows = (prev.preview_rows || []).filter((r) => !indicesToRemove.has(r.row_index));
+      return {
+        ...prev,
+        summary: recalculatePreviewSummary(nextRows),
+        preview_rows: nextRows
+      };
+    });
+  };
+
+  const filteredPreviewTableRows = useMemo(() => {
+    const list = previewData?.preview_rows || [];
+    if (previewFilter === 'valid_new') return list.filter((r) => r.status === 'valid_new');
+    if (previewFilter === 'duplicates') return list.filter((r) => r.status === 'duplicate_db' || r.status === 'duplicate_file');
+    if (previewFilter === 'invalid') return list.filter((r) => r.status === 'invalid');
+    return list;
+  }, [previewData, previewFilter]);
+
   const handleConfirmImport = async () => {
     setBusy(true);
     setError(null);
     try {
-      const mapped = buildMappedRows();
+      const mapped = buildMappedRows(excludedRowIndices);
+      if (mapped.length === 0) {
+        setError('No rows remaining to import after deletion.');
+        setBusy(false);
+        return;
+      }
       const res = await leadMarketingHttp.post('/imports/execute', {
         rows: mapped,
         file_name: fileName,
         sheet_names: selectedSheets,
         primary_segment_key: primarySegmentKey,
         subgroup_ids: subgroupIds,
+        default_group_ids: groupIds,
+        default_group_names: (meta.groups || []).filter((g) => groupIds.includes(g._id)).map((g) => g.name),
         lead_source: defaultSource,
         duplicate_rule: duplicateRule,
         column_mapping: columnMapping,
@@ -209,6 +270,8 @@ export default function DynamicLeadUploadPage() {
       if (res.data?.success) {
         setUploadReport(res.data.data);
         setPreviewData(null);
+        setSelectedPreviewIndices(new Set());
+        setExcludedRowIndices(new Set());
         await loadMetaAndHistory();
       }
     } catch (err) {
@@ -307,6 +370,68 @@ export default function DynamicLeadUploadPage() {
                   className={`px-2.5 py-1 rounded-lg border font-semibold cursor-pointer ${active ? 'bg-teal-600 text-white border-teal-600' : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700'}`}
                 >
                   {sg.name}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Kit-wise / Custom Groups + Inline Create */}
+        <div className="pt-2 border-t border-slate-200 dark:border-slate-700 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="font-bold block">Kit-wise / Custom Groups (1 kW, 2 kW, 3 kW, Custom)</label>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={newGroupName}
+                onChange={(e) => setNewGroupName(e.target.value)}
+                placeholder="New group name (e.g. 2 kW Group)"
+                className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 w-52"
+              />
+              <button
+                type="button"
+                disabled={!newGroupName.trim() || creatingGroup}
+                onClick={async () => {
+                  const nm = newGroupName.trim();
+                  if (!nm || creatingGroup) return;
+                  try {
+                    setCreatingGroup(true);
+                    const res = await leadMarketingHttp.post('/groups', { name: nm });
+                    const created = res.data?.data;
+                    if (created?._id) {
+                      setMeta((prev) => ({
+                        ...prev,
+                        groups: (prev.groups || []).some((g) => g._id === created._id) ? prev.groups : [...(prev.groups || []), created]
+                      }));
+                      setGroupIds((prev) => (prev.includes(created._id) ? prev : [...prev, created._id]));
+                      setNewGroupName('');
+                    }
+                  } catch (_) {} finally {
+                    setCreatingGroup(false);
+                  }
+                }}
+                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white font-bold cursor-pointer"
+              >
+                {creatingGroup ? 'Creating...' : '+ Create Group'}
+              </button>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {(meta.groups || []).map((g) => {
+              const active = groupIds.includes(g._id);
+              return (
+                <button
+                  key={g._id}
+                  type="button"
+                  onClick={() => setGroupIds((p) => (active ? p.filter((x) => x !== g._id) : [...p, g._id]))}
+                  className={`px-2.5 py-1 rounded-lg border font-bold cursor-pointer inline-flex items-center gap-1 ${
+                    active ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  <span>{g.name}</span>
+                  {g.group_type === 'kit' && (
+                    <span className={`text-[9px] px-1 rounded ${active ? 'bg-white/20 text-white' : 'bg-indigo-100 text-indigo-700'}`}>Kit</span>
+                  )}
                 </button>
               );
             })}
@@ -445,36 +570,161 @@ export default function DynamicLeadUploadPage() {
         <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-4 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap gap-2">
-              <span className="px-3 py-1 rounded-lg bg-slate-100 dark:bg-slate-900 font-bold">Total: {previewData.summary.total_rows}</span>
-              <span className="px-3 py-1 rounded-lg bg-emerald-50 text-emerald-700 font-bold">New Valid: {previewData.summary.valid_new}</span>
-              <span className="px-3 py-1 rounded-lg bg-amber-50 text-amber-700 font-bold">DB Duplicates: {previewData.summary.duplicates_in_db}</span>
-              <span className="px-3 py-1 rounded-lg bg-rose-50 text-rose-700 font-bold">Invalid Rows: {previewData.summary.invalid_rows}</span>
+              <button
+                type="button"
+                onClick={() => setPreviewFilter('all')}
+                className={`px-3 py-1 rounded-lg font-bold cursor-pointer border ${previewFilter === 'all' ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900' : 'bg-slate-100 dark:bg-slate-900 border-transparent'}`}
+              >
+                All: {previewData.summary.total_rows}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewFilter('valid_new')}
+                className={`px-3 py-1 rounded-lg font-bold cursor-pointer border ${previewFilter === 'valid_new' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}`}
+              >
+                New Valid: {previewData.summary.valid_new}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewFilter('duplicates')}
+                className={`px-3 py-1 rounded-lg font-bold cursor-pointer border ${previewFilter === 'duplicates' ? 'bg-amber-600 text-white border-amber-600' : 'bg-amber-50 text-amber-700 border-amber-200'}`}
+              >
+                Duplicates: {(previewData.summary.duplicates_in_db || 0) + (previewData.summary.duplicates_in_file || 0)}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewFilter('invalid')}
+                className={`px-3 py-1 rounded-lg font-bold cursor-pointer border ${previewFilter === 'invalid' ? 'bg-rose-600 text-white border-rose-600' : 'bg-rose-50 text-rose-700 border-rose-200'}`}
+              >
+                Invalid / Fake: {previewData.summary.invalid_rows}
+              </button>
             </div>
             <button
               type="button"
               onClick={handleConfirmImport}
-              disabled={busy}
-              className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer"
+              disabled={busy || (previewData.preview_rows || []).length === 0}
+              className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold cursor-pointer"
             >
               {busy ? 'Importing...' : `Confirm & Import (${duplicateRule === 'update' ? 'Update Duplicates' : 'Skip Duplicates'})`}
             </button>
           </div>
 
+          {(previewData.summary.invalid_rows > 0 || selectedPreviewIndices.size > 0) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-rose-50/60 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-800">
+              <div className="flex flex-wrap items-center gap-2">
+                {previewData.summary.invalid_rows > 0 && (
+                  <span className="font-bold text-rose-700 dark:text-rose-300">
+                    {previewData.summary.invalid_rows} fake / invalid row(s) detected (select checkboxes to remove specific rows before import)
+                  </span>
+                )}
+                {selectedPreviewIndices.size > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-[10px] font-black">
+                    {selectedPreviewIndices.size} selected
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {previewData.summary.invalid_rows > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const invIds = (previewData.preview_rows || []).filter((r) => r.status === 'invalid').map((r) => r.row_index);
+                      setSelectedPreviewIndices(new Set(invIds));
+                      setPreviewFilter('invalid');
+                    }}
+                    className="px-2.5 py-1 rounded-lg border border-rose-300 bg-white dark:bg-slate-900 text-rose-700 font-bold cursor-pointer"
+                  >
+                    Select All Invalid ({previewData.summary.invalid_rows})
+                  </button>
+                )}
+                {selectedPreviewIndices.size > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPreviewIndices(new Set())}
+                      className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white dark:bg-slate-900 text-slate-600 font-bold cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removePreviewRowIndices(selectedPreviewIndices)}
+                      className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <FaTrash /> Delete Selected ({selectedPreviewIndices.size})
+                    </button>
+                  </>
+                )}
+                {previewFilter === 'invalid' && previewData.summary.invalid_rows > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const invIds = new Set((previewData.preview_rows || []).filter((r) => r.status === 'invalid').map((r) => r.row_index));
+                      removePreviewRowIndices(invIds);
+                      setPreviewFilter('all');
+                    }}
+                    className="px-3 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <FaTrash /> Remove All Invalid ({previewData.summary.invalid_rows})
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           <div className="overflow-x-auto max-h-72 border border-slate-200 dark:border-slate-700 rounded-xl">
             <table className="w-full text-left">
-              <thead className="bg-slate-50 dark:bg-slate-900 text-[10px] uppercase sticky top-0">
+              <thead className="bg-slate-50 dark:bg-slate-900 text-[10px] uppercase sticky top-0 z-10">
                 <tr>
+                  <th className="py-2 px-3 w-8 text-center">
+                    <input
+                      type="checkbox"
+                      checked={
+                        filteredPreviewTableRows.length > 0 &&
+                        filteredPreviewTableRows.every((r) => selectedPreviewIndices.has(r.row_index))
+                      }
+                      onChange={() => {
+                        const visibleIds = filteredPreviewTableRows.map((r) => r.row_index);
+                        if (visibleIds.length === 0) return;
+                        const allSelected = visibleIds.every((id) => selectedPreviewIndices.has(id));
+                        setSelectedPreviewIndices((prev) => {
+                          const next = new Set(prev);
+                          if (allSelected) visibleIds.forEach((id) => next.delete(id));
+                          else visibleIds.forEach((id) => next.add(id));
+                          return next;
+                        });
+                      }}
+                      className="w-3.5 h-3.5 accent-rose-600 cursor-pointer"
+                      title="Select / deselect visible rows"
+                    />
+                  </th>
                   <th className="py-2 px-3">#</th>
                   <th className="py-2 px-3">Validation Status</th>
                   <th className="py-2 px-3">Company</th>
                   <th className="py-2 px-3">Email</th>
                   <th className="py-2 px-3">Mobile</th>
                   <th className="py-2 px-3">Notes / Duplicate Match</th>
+                  <th className="py-2 px-3 text-right">Del</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
-                {previewData.preview_rows.map((r) => (
-                  <tr key={r.row_index}>
+                {filteredPreviewTableRows.map((r) => (
+                  <tr key={r.row_index} className={selectedPreviewIndices.has(r.row_index) ? 'bg-rose-50 dark:bg-rose-950/30' : r.status === 'invalid' ? 'bg-rose-50/30 dark:bg-rose-950/10' : ''}>
+                    <td className="py-1.5 px-3 text-center">
+                      <input
+                        type="checkbox"
+                        checked={selectedPreviewIndices.has(r.row_index)}
+                        onChange={() => {
+                          setSelectedPreviewIndices((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(r.row_index)) next.delete(r.row_index);
+                            else next.add(r.row_index);
+                            return next;
+                          });
+                        }}
+                        className="w-3.5 h-3.5 accent-rose-600 cursor-pointer"
+                      />
+                    </td>
                     <td className="py-1.5 px-3">{r.row_index}</td>
                     <td className="py-1.5 px-3 font-bold">
                       {r.status === 'valid_new' && <span className="text-emerald-600">Valid New</span>}
@@ -487,6 +737,16 @@ export default function DynamicLeadUploadPage() {
                     <td className="py-1.5 px-3 font-mono">{r.mobile_number}</td>
                     <td className="py-1.5 px-3 text-[11px] text-slate-500">
                       {r.errors.join(', ') || (r.duplicate_match ? `Matched ${r.duplicate_match.matched_on} with ${r.duplicate_match.lead_id} (${r.duplicate_match.company_name})` : 'Ready')}
+                    </td>
+                    <td className="py-1.5 px-3 text-right">
+                      <button
+                        type="button"
+                        onClick={() => removePreviewRowIndices(new Set([r.row_index]))}
+                        className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                        title="Remove row from import"
+                      >
+                        <FaTrash />
+                      </button>
                     </td>
                   </tr>
                 ))}

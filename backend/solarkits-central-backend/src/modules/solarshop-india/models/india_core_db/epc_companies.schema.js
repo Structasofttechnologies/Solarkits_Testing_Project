@@ -18,4 +18,18 @@ const schema = new mongoose.Schema({
 
 schema.virtual('id').get(function () { return this._id; });
 
+schema.index({ deleted_at: 1, created_at: -1 });
+schema.index({ deleted_at: 1, email: 1 });
+schema.index({ deleted_at: 1, mobile_number: 1 });
+schema.index({ deleted_at: 1, gst_number: 1 });
+schema.index({ deleted_at: 1, cluster_id: 1, created_at: -1 });
+schema.index({ deleted_at: 1, cluster_name: 1, created_at: -1 });
+schema.index({ deleted_at: 1, state_name: 1, created_at: -1 });
+schema.index({ deleted_at: 1, source: 1, created_at: -1 });
+schema.index({ deleted_at: 1, district_name: 1 });
+schema.index({ deleted_at: 1, name: 1 });
+schema.index({ working_states: 1, deleted_at: 1 });
+schema.index({ group_ids: 1, deleted_at: 1 });
+schema.index({ group_names: 1, deleted_at: 1 });
+
 module.exports = db.model('epc_companies', schema);

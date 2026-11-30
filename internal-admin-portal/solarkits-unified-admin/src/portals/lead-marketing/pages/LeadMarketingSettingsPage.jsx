@@ -452,7 +452,20 @@ export default function LeadMarketingSettingsPage() {
 
               {/* Campaign Categories */}
               <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-3">
-                <div className="font-black text-sm">Campaign Categories ({(meta.settings.campaign_categories || []).length})</div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="font-black text-sm">Campaign Categories ({(meta.settings.campaign_categories || []).length})</div>
+                  <a
+                    href="/admin-panel/settings/marketing-purposes"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-[11px] font-bold text-indigo-600 hover:underline"
+                  >
+                    Manage Shared Purposes &amp; CTAs →
+                  </a>
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  Shared Campaign Purposes, CTA Action buttons, destination URLs, and Step-3 dynamic widgets are controlled centrally under Admin Panel → Campaign &amp; Marketing Settings.
+                </p>
                 <div className="space-y-1.5 max-h-72 overflow-y-auto">
                   {(meta.settings.campaign_categories || []).map((cat, idx) => (
                     <div key={`${cat.name}-${idx}`} className="p-2 rounded-xl bg-slate-50 dark:bg-slate-900">

@@ -152,6 +152,9 @@ const leadMasterSchema = new mongoose.Schema(
       }
     ],
     subgroup_names: [{ type: String, trim: true }],
+    group_ids: [{ type: mongoose.Schema.Types.ObjectId, ref: 'marketing_groups' }],
+    group_names: [{ type: String, trim: true }],
+    kit_capacity_kw: { type: Number, default: null },
     lead_source: {
       type: String,
       trim: true,

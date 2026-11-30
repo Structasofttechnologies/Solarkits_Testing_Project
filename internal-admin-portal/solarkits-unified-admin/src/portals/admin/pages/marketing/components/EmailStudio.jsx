@@ -9,22 +9,19 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_EXECUTIVE_CREATIVE,
-  PURPOSE_BASED_PRESETS,
   DEFAULT_EMAIL_SECTIONS,
   DEFAULT_SECTIONS_ORDER,
-  DEFAULT_SYSTEM_TIERS,
-  DEFAULT_TRUST_METRICS,
   COLOR_PALETTES,
-  PLATFORM_LINK_GROUPS,
   SOLARKITS_MEDIA_ASSETS,
   DEFAULT_HERO_BANNER_URL,
   isPdfDownloadUrl,
   findPlatformLinkMeta,
   generateResponsiveEmailHtml,
-  buildCreativeFromPurposeSubHeading
+  buildCreativeFromPurposeSubHeading,
+  groupPlatformLinks
 } from '../services/emailTemplateGenerator';
 import { marketingHttp, extractApiError } from '../services/marketingApi';
-import { fetchLiveComboKits, fetchPurposeConfigs, CAMPAIGN_OBJECTIVES } from '../services/marketingDataService';
+import { fetchLiveComboKits, fetchPurposeConfigs } from '../services/marketingDataService';
 
 // Rich Section Metadata with intuitive icons, color coding, and editor anchors
 const SECTION_METADATA_MAP = {
@@ -170,7 +167,9 @@ function DestinationLinkPicker({
   uploadFieldKey,
   uploadingAssetField,
   onUploadPdf,
-  compact = false
+  compact = false,
+  /** Grouped platform links: [{ group, items: [{ url, label }] }] */
+  platformLinkGroups = []
 }) {
   const cleanVal = String(value || '').trim();
   const baseNoUtm = (() => {
@@ -181,7 +180,8 @@ function DestinationLinkPicker({
       return cleanVal;
     }
   })();
-  const matchedMeta = findPlatformLinkMeta(cleanVal) || findPlatformLinkMeta(baseNoUtm);
+  const matchedMeta = findPlatformLinkMeta(cleanVal, platformLinkGroups.flatMap(g => g.items || []))
+    || findPlatformLinkMeta(baseNoUtm, platformLinkGroups.flatMap(g => g.items || []));
   const currentIsPdf = Boolean(isPdf || isPdfDownloadUrl(cleanVal));
   const selectValue = matchedMeta ? matchedMeta.url : (currentIsPdf ? '__PDF__' : '__CUSTOM__');
   const isUploading = uploadingAssetField === uploadFieldKey;
@@ -204,7 +204,7 @@ function DestinationLinkPicker({
               📄 Uploaded PDF: {extractPdfFilenameFromUrl(cleanVal)} — Downloads PDF on click
             </option>
           )}
-          {PLATFORM_LINK_GROUPS.map((grp) => (
+          {platformLinkGroups.map((grp) => (
             <optgroup key={grp.group} label={grp.group}>
               {grp.items.map((item) => (
                 <option key={item.url} value={item.url}>
@@ -292,7 +292,9 @@ export default function EmailStudio({
   subHeading = '',
   purposeConfigs: propPurposeConfigs = null,
   subHeadingCatalog: propSubHeadingCatalog = null,
-  platformProfile: propPlatformProfile = null
+  platformProfile: propPlatformProfile = null,
+  /** Live platform links from MongoDB (replaces static PLATFORM_LINK_GROUPS) */
+  platformLinks: propPlatformLinks = null
 }) {
   const [activeTab, setActiveTab] = useState('custom'); // 'custom' | 'template'
   const [previewDevice, setPreviewDevice] = useState('desktop'); // 'desktop' | 'mobile'
@@ -340,6 +342,8 @@ export default function EmailStudio({
   const effectivePurposes = (propPurposeConfigs?.length ? propPurposeConfigs : localPurposeConfigs);
   const effectiveSubHeadings = (propSubHeadingCatalog?.length ? propSubHeadingCatalog : localSubHeadingCatalog);
   const effectiveProfile = propPlatformProfile || localPlatformProfile;
+  /** Grouped platform links for destination pickers — live from MongoDB or empty fallback */
+  const effectivePlatformLinkGroups = groupPlatformLinks(Array.isArray(propPlatformLinks) ? propPlatformLinks : []);
   const [viewingKitDetail, setViewingKitDetail] = useState(null);
   const [activeEditorSectionId, setActiveEditorSectionId] = useState(null);
 
@@ -797,7 +801,7 @@ export default function EmailStudio({
       const baseTiers =
         Array.isArray(prevCr.systemTiers) && prevCr.systemTiers.length > 0
           ? [...prevCr.systemTiers]
-          : DEFAULT_SYSTEM_TIERS.map((t) => ({ ...t }));
+          : [];
       if (!pickedKit) {
         baseTiers[idx] = { ...(baseTiers[idx] || {}), kitId: '' };
       } else {
@@ -822,7 +826,7 @@ export default function EmailStudio({
       const baseTiers =
         Array.isArray(prevCr.systemTiers) && prevCr.systemTiers.length > 0
           ? [...prevCr.systemTiers]
-          : DEFAULT_SYSTEM_TIERS.map((t) => ({ ...t }));
+          : [];
       baseTiers[idx] = { ...(baseTiers[idx] || {}), ...patch };
       return {
         ...prev,
@@ -1146,8 +1150,8 @@ export default function EmailStudio({
         ? creative.systemTiers
         : liveFallbackTiers.length > 0
           ? liveFallbackTiers
-          : (Array.isArray(creative.systemTiers) && creative.systemTiers.length > 0 ? creative.systemTiers : DEFAULT_SYSTEM_TIERS);
-    const metrics = Array.isArray(creative.trustMetrics) && creative.trustMetrics.length > 0 ? creative.trustMetrics : DEFAULT_TRUST_METRICS;
+          : (Array.isArray(creative.systemTiers) && creative.systemTiers.length > 0 ? creative.systemTiers : []);
+    const metrics = Array.isArray(creative.trustMetrics) ? creative.trustMetrics : [];
 
     switch (sectionId) {
       case 'banner': {
@@ -1517,18 +1521,27 @@ export default function EmailStudio({
           <button
             type="button"
             onClick={() => {
-              const flagship = PURPOSE_BASED_PRESETS[0];
-              setFormData(prev => ({
-                ...prev,
-                emailSubject: flagship.emailSubject,
-                emailPreviewText: flagship.emailPreviewText,
-                ctaText: flagship.primaryCtaText,
-                destinationUrl: 'https://wa.me/917777939842',
-                customCreative: {
-                  ...DEFAULT_EXECUTIVE_CREATIVE,
-                  ...flagship
-                }
-              }));
+              // Build reference layout from first available purpose (admin-driven)
+              const firstPurpose = effectivePurposes[0];
+              if (firstPurpose) {
+                const built = buildCreativeFromPurposeSubHeading(
+                  firstPurpose.purpose_id,
+                  saveTemplateSubHeading,
+                  effectivePurposes,
+                  effectiveSubHeadings,
+                  effectiveProfile
+                );
+                setFormData(prev => ({
+                  ...prev,
+                  emailSubject: built.emailSubject || prev.emailSubject,
+                  emailPreviewText: built.emailPreviewText || prev.emailPreviewText,
+                  ctaText: built.ctaText || prev.ctaText,
+                  destinationUrl: built.destinationUrl || prev.destinationUrl,
+                  customCreative: { ...DEFAULT_EXECUTIVE_CREATIVE, ...(built.customCreative || {}) }
+                }));
+              } else {
+                setFormData(prev => ({ ...prev, customCreative: { ...DEFAULT_EXECUTIVE_CREATIVE } }));
+              }
               setActiveTab('custom');
             }}
             className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-teal-700 via-blue-700 to-indigo-700 text-white text-xs font-extrabold shadow-xs hover:shadow-md flex items-center gap-1.5 cursor-pointer transition-all hover:scale-[1.02]"
@@ -1595,7 +1608,7 @@ export default function EmailStudio({
             }}
             className="px-3 py-2 rounded-xl bg-slate-900/80 border border-white/20 text-xs font-semibold text-white cursor-pointer"
           >
-            {(effectivePurposes.length ? effectivePurposes : CAMPAIGN_OBJECTIVES.map((o) => ({ purpose_id: o.id, label: o.label }))).map((p) => (
+            {(effectivePurposes.length ? effectivePurposes : [{ purpose_id: 'product_promotion', label: 'Product Promotion' }]).map((p) => (
               <option key={p.purpose_id} value={p.purpose_id}>{p.label}</option>
             ))}
           </select>
@@ -1648,48 +1661,37 @@ export default function EmailStudio({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 pt-1">
-          {PURPOSE_BASED_PRESETS.map((pst) => (
+          {/* Admin-driven purpose quick-apply buttons (replaces hardcoded PURPOSE_BASED_PRESETS) */}
+          {effectivePurposes.map((pst) => (
             <button
-              key={pst.id}
+              key={pst.purpose_id}
               type="button"
               onClick={() => {
+                const built = buildCreativeFromPurposeSubHeading(
+                  pst.purpose_id,
+                  saveTemplateSubHeading,
+                  effectivePurposes,
+                  effectiveSubHeadings,
+                  effectiveProfile
+                );
                 setFormData(prev => ({
                   ...prev,
-                  emailSubject: pst.emailSubject || prev.emailSubject,
-                  emailPreviewText: pst.emailPreviewText || pst.subheading || prev.emailPreviewText,
-                  ctaText: pst.primaryCtaText || prev.ctaText,
+                  emailSubject: built.emailSubject || prev.emailSubject,
+                  emailPreviewText: built.emailPreviewText || prev.emailPreviewText,
+                  ctaText: built.ctaText || prev.ctaText,
+                  destinationUrl: built.destinationUrl || prev.destinationUrl,
                   customCreative: {
                     ...DEFAULT_EXECUTIVE_CREATIVE,
-                    themeColor: pst.themeColor || DEFAULT_EXECUTIVE_CREATIVE.themeColor,
-                    accentColor: pst.accentColor || DEFAULT_EXECUTIVE_CREATIVE.accentColor,
-                    stripColor: pst.stripColor || DEFAULT_EXECUTIVE_CREATIVE.stripColor,
-                    headline: pst.headline,
-                    subheading: pst.subheading,
-                    categoryTag: pst.categoryTag ?? '',
-                    h1Title: pst.h1Title,
-                    customBodyText: pst.customBodyText,
-                    primaryCtaText: pst.primaryCtaText,
-                    mediaType: pst.mediaType || 'image',
-                    heroImageUrl: creative.heroImageUrl || pst.heroImageUrl || DEFAULT_HERO_BANNER_URL,
-                    intelligenceImageUrl: creative.intelligenceImageUrl || pst.intelligenceImageUrl || '',
-                    showcaseHeading: pst.showcaseHeading || DEFAULT_EXECUTIVE_CREATIVE.showcaseHeading,
-                    showcaseSubheading: pst.showcaseSubheading || DEFAULT_EXECUTIVE_CREATIVE.showcaseSubheading,
+                    ...(prev.customCreative || {}),
+                    ...(built.customCreative || {}),
+                    // Preserve kit tiers if already selected
                     systemTiers: (
-                      Array.isArray(creative.systemTiers) && creative.systemTiers.some((t) => t?.kitId)
-                        ? creative.systemTiers
-                        : (selectedKitObjects.length > 0 || effectiveKitsCatalog.length > 0
-                          ? (selectedKitObjects.length > 0 ? selectedKitObjects : effectiveKitsCatalog).slice(0, 3).map((k, idx) => buildTierFromKit(k, idx))
-                          : (pst.systemTiers || DEFAULT_SYSTEM_TIERS).map((t, i) => ({
-                            ...t,
-                            imageUrl: creative.systemTiers?.[i]?.imageUrl || t.imageUrl || ''
-                          })))
-                    ),
-                    intelligenceHeading: pst.intelligenceHeading || DEFAULT_EXECUTIVE_CREATIVE.intelligenceHeading,
-                    intelligenceText: pst.intelligenceText || DEFAULT_EXECUTIVE_CREATIVE.intelligenceText,
-                    trustMetrics: pst.trustMetrics || DEFAULT_TRUST_METRICS,
-                    primaryDualCtaText: pst.primaryDualCtaText || DEFAULT_EXECUTIVE_CREATIVE.primaryDualCtaText,
-                    secondaryCtaText: pst.secondaryCtaText || DEFAULT_EXECUTIVE_CREATIVE.secondaryCtaText,
-                    bulletPoints: pst.bulletPoints || []
+                      Array.isArray(prev.customCreative?.systemTiers) && prev.customCreative.systemTiers.some((t) => t?.kitId)
+                        ? prev.customCreative.systemTiers
+                        : (selectedKitObjects.length > 0
+                          ? selectedKitObjects.slice(0, 3).map((k, idx) => buildTierFromKit(k, idx))
+                          : (built.customCreative?.systemTiers || []))
+                    )
                   }
                 }));
                 setActiveTab('custom');
@@ -1702,12 +1704,15 @@ export default function EmailStudio({
                 </span>
               </div>
               <div className="flex items-center gap-1.5 mt-1">
-                <span className="w-2.5 h-2.5 rounded-full border border-white/40" style={{ backgroundColor: pst.themeColor || '#1E3A8A' }} />
-                <span className="w-2.5 h-2.5 rounded-full border border-white/40" style={{ backgroundColor: pst.stripColor || '#EA580C' }} />
-                <span className="text-[9px] text-slate-300 truncate">{pst.badge || pst.purpose}</span>
+                <span className="text-[9px] text-slate-300 truncate">{pst.purpose_id}</span>
               </div>
             </button>
           ))}
+          {effectivePurposes.length === 0 && (
+            <p className="col-span-5 text-[10px] text-slate-400 italic py-1">
+              No purposes configured — add them in Admin Panel → Marketing Settings.
+            </p>
+          )}
         </div>
       </div>
 
@@ -2840,7 +2845,7 @@ export default function EmailStudio({
                       ? creative.systemTiers
                       : (effectiveKitsCatalog.length > 0
                         ? effectiveKitsCatalog.slice(0, 3).map((k, kIdx) => buildTierFromKit(k, kIdx))
-                        : DEFAULT_SYSTEM_TIERS)
+                        : [])
                     ).map((tier, idx, tiersArr) => {
                       const matchedKit = findKitForTier(tier);
                       const kitPhotos = Array.isArray(matchedKit?.available_photos) ? matchedKit.available_photos : [];
@@ -3005,6 +3010,7 @@ export default function EmailStudio({
                             </span>
                             <DestinationLinkPicker
                               compact
+                              platformLinkGroups={effectivePlatformLinkGroups}
                               value={tier.ctaUrl || 'https://store.solarkits.in/preconfigured-combo-kit'}
                               isPdf={Boolean(tier.isPdf)}
                               uploadFieldKey={`tier_pdf_${idx}`}
@@ -3074,13 +3080,13 @@ export default function EmailStudio({
                     3-Column Trust Metrics Strip (Rounded Highlight Cards)
                   </span>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    {(Array.isArray(creative.trustMetrics) && creative.trustMetrics.length > 0 ? creative.trustMetrics : DEFAULT_TRUST_METRICS).slice(0, 3).map((m, idx) => (
+                    {(Array.isArray(creative.trustMetrics) ? creative.trustMetrics : []).slice(0, 3).map((m, idx) => (
                       <div key={idx} className="p-2 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 space-y-1">
                         <input
                           type="text"
                           value={m.value}
                           onChange={(e) => {
-                            const base = Array.isArray(creative.trustMetrics) && creative.trustMetrics.length > 0 ? [...creative.trustMetrics] : [...DEFAULT_TRUST_METRICS];
+                            const base = Array.isArray(creative.trustMetrics) ? [...creative.trustMetrics] : [];
                             base[idx] = { ...base[idx], value: e.target.value };
                             updateCreative({ trustMetrics: base });
                           }}
@@ -3091,7 +3097,7 @@ export default function EmailStudio({
                           type="text"
                           value={m.label}
                           onChange={(e) => {
-                            const base = Array.isArray(creative.trustMetrics) && creative.trustMetrics.length > 0 ? [...creative.trustMetrics] : [...DEFAULT_TRUST_METRICS];
+                            const base = Array.isArray(creative.trustMetrics) ? [...creative.trustMetrics] : [];
                             base[idx] = { ...base[idx], label: e.target.value };
                             updateCreative({ trustMetrics: base });
                           }}
@@ -3220,6 +3226,7 @@ export default function EmailStudio({
                               Opens Platform Page / PDF Download (Tracked per User &amp; Button)
                             </label>
                             <DestinationLinkPicker
+                              platformLinkGroups={effectivePlatformLinkGroups}
                               value={btn.url}
                               isPdf={Boolean(btn.isPdf)}
                               uploadFieldKey={`cta_pdf_${btn.id}`}
@@ -3321,6 +3328,7 @@ export default function EmailStudio({
                         placeholder="Download Datasheet"
                       />
                       <DestinationLinkPicker
+                        platformLinkGroups={effectivePlatformLinkGroups}
                         value={creative.primaryDualCtaUrl ?? 'https://store.solarkits.in/preconfigured-combo-kit'}
                         isPdf={Boolean(creative.primaryDualCtaIsPdf)}
                         uploadFieldKey="dual_left_pdf"
@@ -3348,6 +3356,7 @@ export default function EmailStudio({
                         placeholder="Visit our Website"
                       />
                       <DestinationLinkPicker
+                        platformLinkGroups={effectivePlatformLinkGroups}
                         value={creative.secondaryCtaUrl ?? 'https://solarkits.in/'}
                         isPdf={Boolean(creative.secondaryCtaIsPdf)}
                         uploadFieldKey="dual_right_pdf"
@@ -3729,7 +3738,7 @@ export default function EmailStudio({
                       onChange={(e) => setSaveTemplatePurpose(e.target.value)}
                       className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold bg-white dark:bg-slate-900"
                     >
-                      {(effectivePurposes.length ? effectivePurposes : CAMPAIGN_OBJECTIVES.map((o) => ({ purpose_id: o.id, label: o.label }))).map((p) => (
+                      {(effectivePurposes.length ? effectivePurposes : [{ purpose_id: 'product_promotion', label: 'Product Promotion' }]).map((p) => (
                         <option key={p.purpose_id} value={p.purpose_id}>{p.label}</option>
                       ))}
                     </select>

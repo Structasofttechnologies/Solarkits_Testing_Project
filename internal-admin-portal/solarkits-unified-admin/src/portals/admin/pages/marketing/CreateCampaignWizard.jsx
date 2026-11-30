@@ -39,21 +39,22 @@ import {
   FaPlay,
   FaListUl,
   FaBan,
-  FaLandmark
+  FaLandmark,
+  FaCog
 } from 'react-icons/fa';
 import IndiaTargetingMap from './components/IndiaTargetingMap';
 import WhatsAppStudio from './components/WhatsAppStudio';
 import EmailStudio from './components/EmailStudio';
+import DynamicStep3PurposeRenderer from './components/DynamicStep3PurposeRenderer';
 import { marketingHttp, extractApiError } from './services/marketingApi';
 import {
   DEFAULT_EXECUTIVE_CREATIVE,
-  PLATFORM_LINK_GROUPS,
+  groupPlatformLinks,
   findPlatformLinkMeta,
   generateResponsiveEmailHtml,
   buildCreativeFromPurposeSubHeading
 } from './services/emailTemplateGenerator';
 import {
-  CAMPAIGN_OBJECTIVES,
   fetchAreaKits,
   fetchMarketingMasterResources,
   fetchLiveQueueStatus,
@@ -92,9 +93,11 @@ export default function CreateCampaignWizard() {
   const [purposeConfigs, setPurposeConfigs] = useState([]);
   const [subHeadingCatalog, setSubHeadingCatalog] = useState([]);
   const [platformProfile, setPlatformProfile] = useState(null);
+  const [platformLinks, setPlatformLinks] = useState([]);
   const [showAllPurposeTemplates, setShowAllPurposeTemplates] = useState(false);
   const [marketingStates, setMarketingStates] = useState([]);
   const [leadSourcesList, setLeadSourcesList] = useState([]);
+  const [groupsCatalogList, setGroupsCatalogList] = useState([]);
   const [govtTenderConfigsList, setGovtTenderConfigsList] = useState([]);
   const [queueStatus, setQueueStatus] = useState(null);
   const [loadingData, setLoadingData] = useState(true);
@@ -140,24 +143,27 @@ export default function CreateCampaignWizard() {
     require_consent: false,
     include_imported_leads: true,
     selectedLeadSources: [],
+    selectedGroupNames: [],
     audienceGroups: {
       registered: true,
       verified: true,
       buyer: true
     },
 
-    // Step 3: Purpose, Kits & Coupon Engine
-    objective: 'seasonal_coupon',
-    subHeading: 'Marketing & Promotional',
-    destinationUrl: 'https://store.solarkits.in/preconfigured-combo-kit?utm_source=solarkits_marketing',
-    ctaText: DEFAULT_EXECUTIVE_CREATIVE.primaryCtaText,
+    // Step 3: Purpose, Dependent Modules & CTA Engine (Admin-Driven)
+    objective: '',
+    subHeading: '',
+    destinationUrl: '',
+    ctaText: '',
+    ctaButtons: [],
+    step3Payload: {},
     selectedKitIds: [],
     kitMoqs: {},
     hasCoupon: false,
     coupon_offer_id: '',
     couponCode: '',
     discountType: 'per_kit', // 'flat' | 'per_kit' | 'percent'
-    discountValue: 5000,
+    discountValue: 0,
     minOrderQty: 1,
     includeKitDetailsInCreative: true,
     couponExpiry: new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 16),
@@ -168,8 +174,8 @@ export default function CreateCampaignWizard() {
     templateMode: 'custom', // 'preset' | 'custom'
     selectedWhatsAppTemplateId: '',
     selectedEmailTemplateId: '',
-    emailSubject: 'SolarKits: Complete Solar Systems, Ready to Dispatch!',
-    emailPreviewText: DEFAULT_EXECUTIVE_CREATIVE.subheading,
+    emailSubject: '',
+    emailPreviewText: '',
     customCreative: {
       ...DEFAULT_EXECUTIVE_CREATIVE
     },
@@ -201,16 +207,18 @@ export default function CreateCampaignWizard() {
     async function loadResources() {
       setLoadingData(true);
       try {
-        const [resources, sendersRes, templatesRes, leadSrcRes, qStatus, mktStatesRes, tList] = await Promise.all([
+        const [resources, sendersRes, templatesRes, leadSrcRes, groupsRes, qStatus, mktStatesRes, tList] = await Promise.all([
           fetchMarketingMasterResources(true),
           marketingHttp.get('/senders').catch(() => null),
           marketingHttp.get('/templates').catch(() => null),
           fetchMarketingLeadSources().catch(() => []),
+          marketingHttp.get('/groups').catch(() => null),
           fetchLiveQueueStatus(),
           fetchMarketingStates().catch(() => []),
           fetchLiveGovtTenderConfigs().catch(() => [])
         ]);
         if (!mounted) return;
+        setGroupsCatalogList(Array.isArray(groupsRes?.data?.data) ? groupsRes.data.data : []);
 
         const normClusters = (resources.clusters || []).map((c) => ({
           ...c,
@@ -260,19 +268,30 @@ export default function CreateCampaignWizard() {
         setCouponsList(resources.coupons || []);
         setMarketingStates(Array.isArray(mktStatesRes) ? mktStatesRes : []);
         if (Array.isArray(tList)) setGovtTenderConfigsList(tList);
-        if (Array.isArray(resources.purposes)) setPurposeConfigs(resources.purposes);
-        if (Array.isArray(resources.subHeadings)) setSubHeadingCatalog(resources.subHeadings);
-        if (resources.platformProfile) {
-          setPlatformProfile(resources.platformProfile);
+        const loadedPurposes = Array.isArray(resources.purposes) ? resources.purposes : [];
+        const loadedSubHeadings = Array.isArray(resources.subHeadings) ? resources.subHeadings : [];
+        const loadedProfile = resources.platformProfile || null;
+        const loadedLinks = Array.isArray(resources.platformLinks)
+          ? resources.platformLinks
+          : Array.isArray(loadedProfile?.platformLinks)
+            ? loadedProfile.platformLinks
+            : [];
+
+        setPurposeConfigs(loadedPurposes);
+        setSubHeadingCatalog(loadedSubHeadings);
+        setPlatformProfile(loadedProfile);
+        setPlatformLinks(loadedLinks);
+
+        if (loadedProfile) {
           setFormData((prev) => ({
             ...prev,
             customCreative: {
               ...prev.customCreative,
-              contactPhone: resources.platformProfile.contactPhone || prev.customCreative?.contactPhone,
-              contactEmail: resources.platformProfile.brandEmail || prev.customCreative?.contactEmail,
+              contactPhone: loadedProfile.contactPhone || prev.customCreative?.contactPhone,
+              contactEmail: loadedProfile.brandEmail || prev.customCreative?.contactEmail,
               trustMetrics:
-                Array.isArray(resources.platformProfile.trustMetrics) && resources.platformProfile.trustMetrics.length
-                  ? resources.platformProfile.trustMetrics
+                Array.isArray(loadedProfile.trustMetrics) && loadedProfile.trustMetrics.length
+                  ? loadedProfile.trustMetrics
                   : prev.customCreative?.trustMetrics
             }
           }));
@@ -289,13 +308,64 @@ export default function CreateCampaignWizard() {
         const defaultWaSender = allSenders.find((s) => s.type === 'whatsapp' && s.is_active && s.is_default) || allSenders.find((s) => s.type === 'whatsapp' && s.is_active) || allSenders.find((s) => s.type === 'whatsapp');
         const firstOwner = (resources.owners || [])[0];
 
-        setFormData((prev) => ({
-          ...prev,
-          assigned_manager: prev.assigned_manager || (firstOwner ? String(firstOwner._id) : ''),
-          owner: prev.owner || (firstOwner ? firstOwner.name : 'Admin'),
-          email_sender_id: prev.email_sender_id || (defaultEmailSender ? String(defaultEmailSender._id) : ''),
-          whatsapp_sender_id: prev.whatsapp_sender_id || (defaultWaSender ? String(defaultWaSender._id) : '')
-        }));
+        const firstEpcPurpose =
+          loadedPurposes.find((p) => !Array.isArray(p.applicable_panels) || p.applicable_panels.length === 0 || p.applicable_panels.includes('epc_marketing')) ||
+          loadedPurposes[0] ||
+          null;
+
+        setFormData((prev) => {
+          const initialObjective = prev.objective || firstEpcPurpose?.purpose_id || '';
+          const initialSub = prev.subHeading || firstEpcPurpose?.default_sub_heading || '';
+          const built = !editCampaignId && initialObjective
+            ? buildCreativeFromPurposeSubHeading(
+                initialObjective,
+                initialSub,
+                loadedPurposes,
+                loadedSubHeadings,
+                loadedProfile,
+                normKits
+              )
+            : null;
+          const pBtns = Array.isArray(firstEpcPurpose?.cta_buttons) ? firstEpcPurpose.cta_buttons : [];
+          const defBtn = pBtns.find((b) => b?.is_default) || pBtns[0] || null;
+          const nextHasOffer = (firstEpcPurpose?.step3_widgets || []).some(
+            (w) => w.is_enabled !== false && (w.widget_type === 'offer_coupon_selector' || w.widget_type === 'incentive_voucher_fields')
+          );
+
+          return {
+            ...prev,
+            assigned_manager: prev.assigned_manager || (firstOwner ? String(firstOwner._id) : ''),
+            owner: prev.owner || (firstOwner ? firstOwner.name : 'Admin'),
+            email_sender_id: prev.email_sender_id || (defaultEmailSender ? String(defaultEmailSender._id) : ''),
+            whatsapp_sender_id: prev.whatsapp_sender_id || (defaultWaSender ? String(defaultWaSender._id) : ''),
+            ...(built
+              ? {
+                  objective: initialObjective,
+                  subHeading: built.resolvedSubHeading || initialSub,
+                  ctaText: prev.ctaText || defBtn?.label || built.ctaText || '',
+                  destinationUrl: prev.destinationUrl || defBtn?.target_url || built.destinationUrl || '',
+                  ctaButtons: prev.ctaButtons?.length ? prev.ctaButtons : pBtns,
+                  hasCoupon: prev.hasCoupon || nextHasOffer,
+                  emailSubject: prev.emailSubject || built.emailSubject || '',
+                  emailPreviewText: prev.emailPreviewText || built.emailPreviewText || '',
+                  customCreative: {
+                    ...built.customCreative,
+                    ...prev.customCreative,
+                    contactPhone: loadedProfile?.contactPhone || prev.customCreative?.contactPhone || '',
+                    contactEmail: loadedProfile?.brandEmail || prev.customCreative?.contactEmail || '',
+                    headline: prev.customCreative?.headline || built.customCreative.headline,
+                    subheading: prev.customCreative?.subheading || built.customCreative.subheading,
+                    customBodyText: prev.customCreative?.customBodyText || built.customCreative.customBodyText,
+                    primaryCtaText: prev.ctaText || defBtn?.label || built.ctaText || '',
+                    destinationUrl: prev.destinationUrl || defBtn?.target_url || built.destinationUrl || '',
+                    ctaButtons: built.customCreative.ctaButtons,
+                    systemTiers: built.customCreative.systemTiers,
+                    whatsapp: built.whatsappCreative
+                  }
+                }
+              : {})
+          };
+        });
 
         if (editCampaignId) {
           try {
@@ -315,6 +385,7 @@ export default function CreateCampaignWizard() {
               const waSenderId = cmp.whatsapp_sender_id?._id || cmp.whatsapp_sender_id || '';
               const emailTmplId = cmp.email_template_id?._id || cmp.email_template_id || '';
               const waTmplId = cmp.whatsapp_template_id?._id || cmp.whatsapp_template_id || '';
+              const cmpPurposeDoc = loadedPurposes.find((p) => p.purpose_id === (cmp.campaign_objective || cmp.purpose));
               setFormData((prev) => ({
                 ...prev,
                 campaignName: cmp.campaign_name || '',
@@ -334,13 +405,18 @@ export default function CreateCampaignWizard() {
                 require_consent: Boolean(cmp.require_consent),
                 include_imported_leads: cmp.include_imported_leads !== false,
                 selectedLeadSources: Array.isArray(cmp.lead_sources) ? cmp.lead_sources : [],
+                selectedGroupNames: Array.isArray(cmp.group_names) ? cmp.group_names : [],
                 audienceGroups: {
                   registered: cmp.epc_groups?.registered_epc ?? true,
                   verified: cmp.epc_groups?.verified_epc ?? false,
                   buyer: cmp.epc_groups?.buyer_epc ?? false
                 },
-                objective: cmp.campaign_objective || prev.objective,
-                destinationUrl: cmp.destination_url || prev.destinationUrl,
+                objective: cmp.campaign_objective || cmp.purpose || prev.objective,
+                subHeading: cmp.sub_heading || cmpPurposeDoc?.default_sub_heading || prev.subHeading,
+                ctaText: cmp.call_to_action || cmp.cta_text || cmpPurposeDoc?.cta_text || prev.ctaText,
+                destinationUrl: cmp.destination_url || cmpPurposeDoc?.destination_url || prev.destinationUrl,
+                ctaButtons: Array.isArray(cmp.cta_buttons) && cmp.cta_buttons.length > 0 ? cmp.cta_buttons : (cmpPurposeDoc?.cta_buttons || prev.ctaButtons),
+                step3Payload: cmp.step3_payload || {},
                 selectedKitIds: Array.isArray(cmp.kit_ids) ? cmp.kit_ids.map(String) : [],
                 hasCoupon: Boolean(cmp.coupon_code || cmp.coupon_offer_id),
                 coupon_offer_id: cmp.coupon_offer_id ? String(cmp.coupon_offer_id) : '',
@@ -539,9 +615,35 @@ export default function CreateCampaignWizard() {
     return result;
   }, [govtTenderConfigsList, formData.selectedStates, dynamicAreaKits, liveKitsCatalog]);
 
+  const epcPurposes = useMemo(() => {
+    const filtered = purposeConfigs.filter(
+      (p) => !Array.isArray(p.applicable_panels) || p.applicable_panels.length === 0 || p.applicable_panels.includes('epc_marketing')
+    );
+    if (formData.objective && !filtered.some((p) => p.purpose_id === formData.objective)) {
+      const curr = purposeConfigs.find((p) => p.purpose_id === formData.objective);
+      if (curr) return [curr, ...filtered];
+    }
+    return filtered;
+  }, [purposeConfigs, formData.objective]);
+
+  const activePurposeConfig = useMemo(() => {
+    return purposeConfigs.find((p) => p.purpose_id === formData.objective) || null;
+  }, [purposeConfigs, formData.objective]);
+
+  const isEpcSignupGoal = useMemo(() => {
+    const goalCfg = activePurposeConfig?.step5_goal_config;
+    if (goalCfg && (goalCfg.conversion_unit || goalCfg.require_kit_target === false)) {
+      return goalCfg.conversion_unit === 'epc_signup' || goalCfg.require_kit_target === false;
+    }
+    return formData.objective === 'epc_onboarding';
+  }, [activePurposeConfig, formData.objective]);
+
   const displayedStep3Kits = useMemo(() => {
-    return formData.objective === 'govt_tender_promotion' ? govtTenderFilteredKits : dynamicAreaKits;
-  }, [formData.objective, govtTenderFilteredKits, dynamicAreaKits]);
+    const usesTenderWidget = (activePurposeConfig?.step3_widgets || []).some(
+      (w) => w.is_enabled !== false && (w.data_source === 'govt_tender_configs' || w.widget_key === 'govt_tender_kits')
+    );
+    return usesTenderWidget || formData.objective === 'govt_tender_promotion' ? govtTenderFilteredKits : dynamicAreaKits;
+  }, [activePurposeConfig, formData.objective, govtTenderFilteredKits, dynamicAreaKits]);
 
   // Detect if ONLY Registered EPC is selected (Registered EPCs haven't logged in yet and have no preferences)
   const isOnlyRegistered = useMemo(() => {
@@ -626,6 +728,10 @@ export default function CreateCampaignWizard() {
       channel: String(formData.channel || 'both').toLowerCase(),
       include_imported_leads: Boolean(formData.include_imported_leads),
       lead_sources: formData.include_imported_leads ? (formData.selectedLeadSources || []) : [],
+      group_names: Array.isArray(formData.selectedGroupNames) ? formData.selectedGroupNames : [],
+      group_ids: groupsCatalogList
+        .filter((g) => (formData.selectedGroupNames || []).includes(g.name) && g._id)
+        .map((g) => g._id),
       require_consent: Boolean(formData.require_consent)
     };
   }, [
@@ -633,6 +739,7 @@ export default function CreateCampaignWizard() {
     activeStatesList,
     clustersList,
     warehousesList,
+    groupsCatalogList,
     formData.selectedStates,
     formData.selectedClusterIds,
     formData.servingWarehouses,
@@ -643,8 +750,21 @@ export default function CreateCampaignWizard() {
     formData.channel,
     formData.include_imported_leads,
     formData.selectedLeadSources,
+    formData.selectedGroupNames,
     formData.require_consent
   ]);
+
+  const handleToggleGroupName = (groupName) => {
+    if (!groupName) return;
+    setFormData((prev) => {
+      const current = prev.selectedGroupNames || [];
+      const exists = current.includes(groupName);
+      return {
+        ...prev,
+        selectedGroupNames: exists ? current.filter((g) => g !== groupName) : [...current, groupName]
+      };
+    });
+  };
 
   // Toggle uploaded/website Lead Source selection
   const handleToggleLeadSource = (sourceVal) => {
@@ -746,14 +866,15 @@ export default function CreateCampaignWizard() {
     });
   };
 
-  // Objective & Sub-Heading change handlers - aligned with MarketingPurposeConfig & schema enum
+  // Objective & Sub-Heading change handlers - aligned with Admin MarketingPurposeConfig
   const applyPurposeSubHeadingToDraft = (nextObjective, nextSubHeading, prev) => {
     const built = buildCreativeFromPurposeSubHeading(
       nextObjective,
       nextSubHeading,
       purposeConfigs,
       subHeadingCatalog,
-      platformProfile
+      platformProfile,
+      liveKitsCatalog
     );
     const prevCr = prev.customCreative || {};
     return {
@@ -763,62 +884,46 @@ export default function CreateCampaignWizard() {
       customCreative: {
         ...prevCr,
         ...built.customCreative,
-        systemTiers: prevCr.systemTiers,
+        systemTiers: prevCr.systemTiers?.length ? prevCr.systemTiers : built.customCreative.systemTiers,
         whatsapp: built.whatsappCreative
       }
     };
   };
 
   const handleObjectiveChange = (newObjective) => {
-    const pDoc = purposeConfigs.find((p) => p.purpose_id === newObjective);
-    let nextCta = pDoc?.cta_text || formData.ctaText;
-    let nextUrl = pDoc?.destination_url || formData.destinationUrl;
-    let nextHasCoupon = formData.hasCoupon;
+    const pDoc = purposeConfigs.find((p) => p.purpose_id === newObjective) || null;
+    const pButtons = Array.isArray(pDoc?.cta_buttons) ? pDoc.cta_buttons : [];
+    const defaultBtn = pButtons.find((b) => b?.is_default) || pButtons[0] || null;
+    const nextCta = defaultBtn?.label || pDoc?.cta_text || pDoc?.default_cta || '';
+    const nextUrl = defaultBtn?.target_url || pDoc?.destination_url || '';
+    const hasOfferWidget = (pDoc?.step3_widgets || []).some(
+      (w) => w.is_enabled !== false && (w.widget_type === 'offer_coupon_selector' || w.widget_type === 'incentive_voucher_fields')
+    );
+    const nextSub = pDoc?.default_sub_heading || formData.subHeading || '';
 
-    if (newObjective === 'seasonal_coupon') {
-      nextCta = 'Apply Coupon & Claim Kit Offer';
-      nextUrl = 'https://store.solarkits.in/preconfigured-combo-kit?utm_source=solarkits_marketing&utm_campaign=seasonal_coupon';
-      nextHasCoupon = true;
-    } else if (newObjective === 'sales') {
-      nextCta = 'Order Wholesale Kits Online';
-      nextUrl = 'https://store.solarkits.in/shop?utm_source=solarkits_marketing&utm_campaign=kit_sales';
-    } else if (newObjective === 'epc_onboarding' || newObjective === 'lead_generation') {
-      nextCta = 'Register as EPC Partner & Claim ₹5,000 Credit';
-      nextUrl = 'https://store.solarkits.in/auth/signup?utm_source=solarkits_marketing&utm_campaign=epc_onboarding';
-    } else if (newObjective === 'store_visits') {
-      nextCta = 'Locate Nearest Franchise Depot & Claim Pass';
-      nextUrl = 'https://franchise.solarkits.in/?utm_source=solarkits_marketing&utm_campaign=store_visits';
-    } else if (newObjective === 'product_promotion') {
-      nextCta = 'Explore Pre-Configured Solar Kits & Specs';
-      nextUrl = 'https://store.solarkits.in/preconfigured-combo-kit?utm_source=solarkits_marketing&utm_campaign=product_promotion';
-    } else if (newObjective === 'add_to_cart') {
-      nextCta = 'Resume Order & Apply Discount';
-      nextUrl = 'https://store.solarkits.in/cart?utm_source=solarkits_marketing&utm_campaign=add_to_cart';
-    } else if (newObjective === 'epc_activation') {
-      nextCta = 'Reactivate Account & Explore Combos';
-      nextUrl = 'https://store.solarkits.in/know-my-margin?utm_source=solarkits_marketing&utm_campaign=epc_activation';
-    } else if (newObjective === 'govt_tender_promotion') {
-      nextCta = 'Explore Govt Tender Solar Kits';
-      nextUrl = 'https://store.solarkits.in/browse/govt-tender?utm_source=solarkits_marketing&utm_campaign=govt_tender_promotion';
-    }
-
-    const nextSub = pDoc?.default_sub_heading || formData.subHeading || 'Marketing & Promotional';
-
-    setFormData(prev => {
+    setFormData((prev) => {
       const contextual = !prev.selectedEmailTemplateId && !prev.selectedWhatsAppTemplateId
         ? applyPurposeSubHeadingToDraft(newObjective, nextSub, prev)
         : { subHeading: nextSub };
       const prevCr = contextual.customCreative || prev.customCreative || {};
-      const nextBtns = Array.isArray(prevCr.ctaButtons) && prevCr.ctaButtons.length > 0
-        ? prevCr.ctaButtons.map((b, i) => (i === 0 ? { ...b, text: nextCta, url: nextUrl } : b))
-        : prevCr.ctaButtons;
+      const nextBtns =
+        pButtons.length > 0
+          ? pButtons.map((b) => ({
+              id: b.button_key || b.label,
+              text: b.label,
+              url: b.target_url,
+              isPdf: /\.pdf(\?|$)/i.test(String(b.target_url || ''))
+            }))
+          : prevCr.ctaButtons;
+
       return {
         ...prev,
         ...contextual,
         objective: newObjective,
-        hasCoupon: nextHasCoupon,
+        hasCoupon: hasOfferWidget,
         ctaText: nextCta,
         destinationUrl: nextUrl,
+        ctaButtons: pButtons,
         customCreative: {
           ...prevCr,
           primaryCtaText: nextCta,
@@ -1035,10 +1140,20 @@ export default function CreateCampaignWizard() {
       const resolvedEmailSubject = formData.emailSubject || formData.customCreative?.headline || null;
       const resolvedEmailHtml = formData.selectedEmailTemplateId ? null : generatedEmailHtml;
 
+      const resolvedCtaBtns = Array.isArray(formData.ctaButtons) && formData.ctaButtons.length > 0
+        ? formData.ctaButtons
+        : formData.ctaText
+          ? [{ button_key: 'primary', label: formData.ctaText, button_type: 'primary', target_url: formData.destinationUrl || '', is_default: true }]
+          : [];
+
       const payload = {
         campaign_name: formData.campaignName.trim(),
         campaign_type: ch,
         campaign_objective: formData.objective,
+        sub_heading: formData.subHeading || null,
+        call_to_action: formData.ctaText || null,
+        cta_buttons: resolvedCtaBtns,
+        step3_payload: formData.step3Payload || {},
         assigned_manager: /^[a-f\d]{24}$/i.test(String(formData.assigned_manager)) ? formData.assigned_manager : null,
         budget: Number(formData.budget || 0),
         status: mode === 'scheduled' ? 'scheduled' : 'draft',
@@ -1062,7 +1177,7 @@ export default function CreateCampaignWizard() {
         coupon_offer_id: couponOfferId,
         coupon_code: formData.hasCoupon && formData.couponCode ? formData.couponCode.trim().toUpperCase() : null,
         target_leads: Number(formData.targetLeads || 0),
-        target_conversions: formData.objective === 'epc_onboarding' ? Number(formData.targetEpcSignups || 0) : Number(formData.targetKitCount || 0),
+        target_conversions: isEpcSignupGoal ? Number(formData.targetEpcSignups || 0) : Number(formData.targetKitCount || 0),
         target_revenue: Number(selectedKitsRevenue || 0),
         target_messages: audienceCalculation.deduplicatedTotal,
         kit_ids: offeredKitIds,
@@ -1625,9 +1740,12 @@ export default function CreateCampaignWizard() {
                       </label>
                     </div>
                     <span className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                      Uploaded / Web Leads Included: {audienceCalculation.leadsCount.toLocaleString('en-IN')}
+                      Uploaded EPCs / Web Leads / Converted EPCs: {audienceCalculation.leadsCount.toLocaleString('en-IN')}
                     </span>
                   </div>
+                  <p className="text-[11px] text-emerald-700 dark:text-emerald-300 bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200/70 dark:border-emerald-800/50 rounded-lg px-2.5 py-1.5">
+                    All EPCs (Admin, BDE &amp; Website EPCs — registered, with or without GSTIN) are included automatically. From Lead Marketing, ONLY leads who submit GSTIN or sign up / log in from the EPC Portal are included here; normal non-EPC leads stay out.
+                  </p>
 
                   {formData.include_imported_leads && (
                     <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 space-y-2.5">
@@ -1890,93 +2008,139 @@ export default function CreateCampaignWizard() {
         </div>
       )}
 
-      {/* STEP 3: Purpose, Area-Linked Kits & Coupon Engine */}
+      {/* STEP 3: Admin-Controlled Campaign Purpose, Dependent Modules & CTA Action */}
       {currentStep === 3 && (
         <div className="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs space-y-6">
-          <div className="border-b border-slate-100 dark:border-slate-700/60 pb-4">
-            <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <FaGift className="text-indigo-600" /> 3. Campaign Purpose, Area Kits & Coupon Voucher Engine
-            </h2>
-            <p className="text-xs text-slate-500 mt-1">
-              Set strategic campaign objective, select kits dynamically in-stock at serving warehouses, and configure single-use EPC discount vouchers.
-            </p>
+          <div className="border-b border-slate-100 dark:border-slate-700/60 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <FaGift className="text-indigo-600" /> 3. Campaign Purpose, CTA Action & Dynamic Modules
+              </h2>
+              <p className="text-xs text-slate-500 mt-1">
+                Purposes, CTAs, target links, and Step-3 dependent widgets are controlled centrally from Admin Panel Marketing Settings.
+              </p>
+            </div>
+            <a
+              href="/admin-panel/settings/marketing-purposes"
+              target="_blank"
+              rel="noreferrer"
+              className="px-3 py-1.5 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-xs font-bold flex items-center gap-1.5 hover:bg-indigo-100 shrink-0"
+            >
+              <FaCog className="w-3.5 h-3.5" /> Manage Purposes &amp; Step-3 in Admin
+            </a>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5 uppercase tracking-wider">
-                Campaign Purpose / Strategic Objective *
+                Campaign Purpose / Objective *
               </label>
               <select
                 value={formData.objective}
                 onChange={(e) => handleObjectiveChange(e.target.value)}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 text-slate-900 dark:text-white text-sm font-semibold focus:outline-hidden focus:border-indigo-500 cursor-pointer"
               >
-                {(purposeConfigs.length > 0
-                  ? purposeConfigs.map((p) => ({ id: p.purpose_id, label: p.label, desc: p.description }))
-                  : CAMPAIGN_OBJECTIVES
-                ).map(obj => (
-                  <option key={obj.id} value={obj.id}>
-                    {obj.label || obj.name} {obj.desc ? `— ${obj.desc}` : ''}
+                {epcPurposes.length === 0 && (
+                  <option value="">No EPC purposes loaded — check Admin Settings</option>
+                )}
+                {epcPurposes.map((obj) => (
+                  <option key={obj.purpose_id} value={obj.purpose_id}>
+                    {obj.label} {obj.description ? `— ${obj.description}` : ''}
                   </option>
                 ))}
               </select>
+              {activePurposeConfig?.description && (
+                <p className="text-[11px] text-slate-500 mt-1">{activePurposeConfig.description}</p>
+              )}
             </div>
 
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5 uppercase tracking-wider">
                 Template Sub-Heading / Theme *
               </label>
-              <select
-                value={formData.subHeading || 'Marketing & Promotional'}
-                onChange={(e) => handleSubHeadingChange(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 text-slate-900 dark:text-white text-sm font-semibold focus:outline-hidden focus:border-indigo-500 cursor-pointer"
-              >
-                {(subHeadingCatalog.length > 0
-                  ? subHeadingCatalog
-                  : [
-                      { label: 'Marketing & Promotional' },
-                      { label: 'Commercial / Bulk Sales' },
-                      { label: 'Transactional / Order & Dispatch Update' },
-                      { label: 'PM Surya Ghar Yojana (Residential Subsidy)' },
-                      { label: 'Govt & PSU Tender Kits' },
-                      { label: 'EPC Onboarding & KYC Verification' },
-                      { label: 'Franchise Store & Territory Partner' }
-                    ]
-                ).map((sh) => (
-                  <option key={sh.label} value={sh.label}>
-                    {sh.label}
-                  </option>
-                ))}
-              </select>
+              {(() => {
+                const subOptions = Array.from(
+                  new Map(
+                    [...(activePurposeConfig?.sub_headings || []), ...subHeadingCatalog]
+                      .filter((s) => s?.label)
+                      .map((s) => [s.label, s])
+                  ).values()
+                );
+                return (
+                  <select
+                    value={formData.subHeading}
+                    onChange={(e) => handleSubHeadingChange(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 text-slate-900 dark:text-white text-sm font-semibold focus:outline-hidden focus:border-indigo-500 cursor-pointer"
+                  >
+                    {subOptions.length === 0 && <option value="">Default Theme</option>}
+                    {subOptions.map((sh) => (
+                      <option key={sh.label} value={sh.label}>
+                        {sh.label}
+                      </option>
+                    ))}
+                  </select>
+                );
+              })()}
             </div>
 
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5 uppercase tracking-wider">
-                Call to Action (CTA Button) *
+                Call to Action (CTA Action Button) *
               </label>
-              <select
-                value={formData.ctaText}
-                onChange={(e) => setFormData({ ...formData, ctaText: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 text-slate-900 dark:text-white text-sm font-semibold focus:outline-hidden focus:border-indigo-500 cursor-pointer"
-              >
-                <option value="Add to Cart & Apply Coupon">Add to Cart & Apply Coupon</option>
-                <option value="Register as EPC Partner & Claim ₹5,000 Credit">Register as EPC Partner & Claim ₹5,000 Credit</option>
-                <option value="Locate Nearest Franchise Depot & Claim Pass">Locate Nearest Franchise Depot & Claim Pass</option>
-                <option value="Complete KYC & Unlock Wholesale Pricing">Complete KYC & Unlock Wholesale Pricing</option>
-                <option value="View Kit Online (Direct PDP)">View Kit Online (Direct PDP)</option>
-                <option value="Request Wholesale Price List">Request Wholesale Price List</option>
-                <option value="Explore TopCon Bifacial Kits & Specs">Explore TopCon Bifacial Kits & Specs</option>
-                <option value="Resume Order & Apply ₹5,000 Discount">Resume Order & Apply ₹5,000 Discount</option>
-                <option value="Reactivate Account & Claim ₹7,500 Credit">Reactivate Account & Claim ₹7,500 Credit</option>
-                <option value="Explore Govt Tender Solar Kits">Explore Govt Tender Solar Kits</option>
-              </select>
+              {(() => {
+                const configuredBtns = Array.isArray(activePurposeConfig?.cta_buttons) ? activePurposeConfig.cta_buttons : [];
+                const matchedBtn = configuredBtns.find((b) => b.label === formData.ctaText);
+                return (
+                  <div className="space-y-1.5">
+                    <select
+                      value={matchedBtn ? matchedBtn.label : '__CUSTOM_CTA__'}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === '__CUSTOM_CTA__') return;
+                        const btn = configuredBtns.find((b) => b.label === val);
+                        const nextUrl = btn?.target_url || formData.destinationUrl;
+                        setFormData((prev) => ({
+                          ...prev,
+                          ctaText: val,
+                          destinationUrl: nextUrl,
+                          customCreative: {
+                            ...(prev.customCreative || {}),
+                            primaryCtaText: val,
+                            destinationUrl: nextUrl
+                          }
+                        }));
+                      }}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 text-slate-900 dark:text-white text-sm font-semibold focus:outline-hidden focus:border-indigo-500 cursor-pointer"
+                    >
+                      {configuredBtns.map((btn) => (
+                        <option key={btn.button_key || btn.label} value={btn.label}>
+                          {btn.label} ({btn.button_type || 'primary'})
+                        </option>
+                      ))}
+                      <option value="__CUSTOM_CTA__">Custom CTA Text (edit below)</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={formData.ctaText}
+                      onChange={(e) =>
+                        setFormData((prev) => ({
+                          ...prev,
+                          ctaText: e.target.value,
+                          customCreative: { ...(prev.customCreative || {}), primaryCtaText: e.target.value }
+                        }))
+                      }
+                      placeholder="CTA button label..."
+                      className="w-full px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold"
+                    />
+                  </div>
+                );
+              })()}
             </div>
           </div>
 
           <div>
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5 uppercase tracking-wider">
-              Destination Landing URL (Pick Platform Page or Edit URL)
+              Destination Opening URL (When CTA Button Is Clicked)
             </label>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
               <select
@@ -1984,7 +2148,7 @@ export default function CreateCampaignWizard() {
                   try {
                     const u = new URL(formData.destinationUrl || '');
                     const clean = `${u.origin}${u.pathname}`;
-                    return findPlatformLinkMeta(clean)?.url || findPlatformLinkMeta(formData.destinationUrl)?.url || '__CUSTOM__';
+                    return findPlatformLinkMeta(clean, platformLinks)?.url || findPlatformLinkMeta(formData.destinationUrl, platformLinks)?.url || '__CUSTOM__';
                   } catch {
                     return '__CUSTOM__';
                   }
@@ -2003,7 +2167,7 @@ export default function CreateCampaignWizard() {
                 }}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 text-slate-900 dark:text-white text-xs font-semibold cursor-pointer"
               >
-                {PLATFORM_LINK_GROUPS.map((grp) => (
+                {groupPlatformLinks(platformLinks).map((grp) => (
                   <optgroup key={grp.group} label={grp.group}>
                     {grp.items.map((item) => (
                       <option key={item.url} value={item.url}>
@@ -2012,1240 +2176,122 @@ export default function CreateCampaignWizard() {
                     ))}
                   </optgroup>
                 ))}
-                <option value="__CUSTOM__">🔗 Custom URL (manual below)</option>
+                <option value="__CUSTOM__">Custom Opening URL (edit below)</option>
               </select>
               <div className="relative">
                 <input
                   type="text"
                   value={formData.destinationUrl}
-                  onChange={(e) => setFormData({ ...formData, destinationUrl: e.target.value })}
+                  onChange={(e) =>
+                    setFormData((prev) => ({
+                      ...prev,
+                      destinationUrl: e.target.value,
+                      customCreative: { ...(prev.customCreative || {}), destinationUrl: e.target.value }
+                    }))
+                  }
+                  placeholder="https://..."
                   className="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 text-slate-900 dark:text-white text-xs font-mono focus:outline-hidden focus:border-indigo-500"
                 />
-                <a
-                  href={formData.destinationUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="absolute right-3 top-3 text-slate-400 hover:text-indigo-600"
-                >
-                  <FaExternalLinkAlt className="w-3.5 h-3.5" />
-                </a>
+                {formData.destinationUrl && (
+                  <a
+                    href={formData.destinationUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="absolute right-3 top-3 text-slate-400 hover:text-indigo-600"
+                  >
+                    <FaExternalLinkAlt className="w-3.5 h-3.5" />
+                  </a>
+                )}
               </div>
             </div>
+
+            {Array.isArray(activePurposeConfig?.cta_buttons) && activePurposeConfig.cta_buttons.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 mt-2.5">
+                <span className="text-[10px] font-bold uppercase text-slate-400">Configured CTA Presets:</span>
+                {activePurposeConfig.cta_buttons.map((btn) => {
+                  const active = formData.ctaText === btn.label && formData.destinationUrl === btn.target_url;
+                  return (
+                    <button
+                      key={btn.button_key || btn.label}
+                      type="button"
+                      onClick={() =>
+                        setFormData((prev) => ({
+                          ...prev,
+                          ctaText: btn.label,
+                          destinationUrl: btn.target_url || prev.destinationUrl,
+                          customCreative: {
+                            ...(prev.customCreative || {}),
+                            primaryCtaText: btn.label,
+                            destinationUrl: btn.target_url || prev.destinationUrl
+                          }
+                        }))
+                      }
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                        active
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                      }`}
+                    >
+                      {btn.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
-          {/* 1. DEDICATED PURPOSE: DISCOUNT COUPON & PROMOTIONAL OFFER */}
-          {formData.objective === 'seasonal_coupon' && (
-            <>
-              {/* Dynamically Fetched Area Kits for Coupon Eligibility */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <label className="text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider flex items-center gap-1.5">
-                      <FaBoxes className="text-amber-600" /> Select Eligible Solar Kits for this Coupon Code *
-                    </label>
-                    <p className="text-[11px] text-slate-400 mt-0.5">
-                      Coupon voucher will strictly apply only to these selected in-stock kits from your serving warehouses.
-                    </p>
-                  </div>
-                  <span className="text-[11px] text-slate-400 font-medium">
-                    Warehouses: {formData.servingWarehouses.join(', ') || 'All Depots'}
-                  </span>
-                </div>
+          <DynamicStep3PurposeRenderer
+            purposeConfig={activePurposeConfig}
+            kits={dynamicAreaKits}
+            tenderKits={govtTenderFilteredKits}
+            coupons={couponsList}
+            warehouses={servingWarehousesDetailed}
+            platformLinks={platformLinks}
+            selectedStates={formData.selectedStates}
+            servingWarehouses={formData.servingWarehouses}
+            selectedKitIds={formData.selectedKitIds}
+            onToggleKit={handleToggleKit}
+            kitMoqs={formData.kitMoqs}
+            onChangeKitMoq={(kitId, val) =>
+              setFormData((prev) => {
+                const updatedKitMoqs = { ...prev.kitMoqs, [kitId]: val };
+                const lowest =
+                  selectedKitObjects.length > 0
+                    ? Math.min(...selectedKitObjects.map((k) => (k.id === kitId ? val : (updatedKitMoqs[k.id] ?? k.moq ?? 1))))
+                    : val;
+                return { ...prev, kitMoqs: updatedKitMoqs, minOrderQty: lowest };
+              })
+            }
+            selectedKitObjects={selectedKitObjects}
+            isMoqInvalid={isMoqInvalid}
+            minimumRequiredMoq={minimumRequiredMoq}
+            onAutoFixAllMoqs={handleAutoFixAllMoqs}
+            couponOfferId={formData.coupon_offer_id}
+            couponCode={formData.couponCode}
+            discountType={formData.discountType}
+            discountValue={formData.discountValue}
+            minOrderQty={formData.minOrderQty}
+            couponExpiry={formData.couponExpiry}
+            singleUsePerEpc={formData.singleUsePerEpc}
+            deactivateOnCampaignEnd={formData.deactivateOnCampaignEnd}
+            onUpdateCouponFields={(patch) => setFormData((prev) => ({ ...prev, ...patch }))}
+            step3Payload={formData.step3Payload}
+            onUpdateStep3Field={(key, val) =>
+              setFormData((prev) => ({
+                ...prev,
+                step3Payload: { ...(prev.step3Payload || {}), [key]: val }
+              }))
+            }
+            mode="epc"
+          />
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {dynamicAreaKits.map(kit => {
-                    const isSelected = formData.selectedKitIds.includes(kit.id);
-                    const kitPrice = Number(kit.base_price || kit.selling_price_cached || kit.defaultPrice || kit.price || 0);
-                    const kitStock = Number(kit.stockQty ?? kit.stock_in_selected_warehouses ?? 0);
-                    const kitMoqVal = formData.kitMoqs?.[kit.id] ?? kit.moq ?? 25;
 
-                    return (
-                      <div
-                        key={kit.id}
-                        onClick={() => handleToggleKit(kit.id)}
-                        className={`p-4 rounded-xl border-2 transition-all cursor-pointer flex flex-col justify-between ${isSelected
-                          ? 'border-amber-500 bg-amber-50/50 dark:bg-amber-950/30 shadow-xs'
-                          : 'border-slate-200 dark:border-slate-700 hover:border-slate-300'
-                          }`}
-                      >
-                        <div>
-                          <div className="flex items-start justify-between gap-2">
-                            <div>
-                              <div className="flex items-center gap-2 mb-1">
-                                <span className="text-sm font-bold text-slate-900 dark:text-white">{kit.name}</span>
-                                {isSelected && (
-                                  <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-amber-600 text-white">
-                                    Coupon Eligible
-                                  </span>
-                                )}
-                              </div>
 
-                              {/* Components & Spec Badges */}
-                              <div className="flex items-center gap-1.5 flex-wrap my-1">
-                                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-600">
-                                  ⚡ {kit.name.split(' ')[0]} {kit.name.split(' ')[1]}
-                                </span>
-                                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-600">
-                                  🛡️ {kit.warranty || '12 Years'}
-                                </span>
-                                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border border-emerald-200">
-                                  GST 5% Included
-                                </span>
-                              </div>
 
-                              <p className="text-[11px] text-slate-500 font-medium line-clamp-1">
-                                {kit.components_summary || kit.sub_title}
-                              </p>
-                            </div>
 
-                            <button
-                              type="button"
-                              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all shrink-0 ${isSelected
-                                ? 'bg-amber-600 text-white'
-                                : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
-                                }`}
-                            >
-                              {isSelected ? '✓ Included' : '+ Add Kit'}
-                            </button>
-                          </div>
 
-                          {/* Pricing Display */}
-                          <div className="mt-2 flex items-baseline gap-2 flex-wrap">
-                            <span className="text-base font-black text-slate-900 dark:text-white">
-                              ₹{kitPrice.toLocaleString('en-IN')}
-                            </span>
-                            <span className="text-[10px] text-slate-400 font-semibold">/ kit</span>
-                            {kit.batch_total && (
-                              <span className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400">
-                                • Batch: ₹{Number(kit.batch_total).toLocaleString('en-IN')} ({kit.moq} kits)
-                              </span>
-                            )}
-                          </div>
 
-                          <p className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 mt-1">
-                            ✓ {kitStock} Units Live in Serving Warehouses
-                            {formData.servingWarehouses.length > 1 && (
-                              <span className="text-[10px] text-slate-500 dark:text-slate-400 font-normal ml-1">
-                                ({formData.servingWarehouses.map(w => `${w}: ${kit.warehouse_stock?.[w] || 0}`).join(' • ')})
-                              </span>
-                            )}
-                          </p>
-                        </div>
 
-                        {/* Solar Shop MOQ Requirement with Quick Batch Selector */}
-                        <div
-                          className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800 space-y-2"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <div className="flex items-center justify-between">
-                            <div>
-                              <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                                <FaBoxes className="text-amber-600 w-3.5 h-3.5" /> Solar Shop Wholesale MOQ:
-                              </span>
-                              <span className="text-[10px] text-slate-400 block">
-                                Loose order batch requirement in store
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-1.5">
-                              <input
-                                type="number"
-                                min="1"
-                                value={kitMoqVal}
-                                onChange={(e) => {
-                                  const val = Math.max(1, parseInt(e.target.value) || 1);
-                                  setFormData(prev => ({
-                                    ...prev,
-                                    kitMoqs: { ...prev.kitMoqs, [kit.id]: val },
-                                    minOrderQty: val
-                                  }));
-                                }}
-                                className="w-16 px-2 py-0.5 text-center font-bold text-xs rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-hidden focus:border-amber-500"
-                              />
-                              <span className="text-[11px] font-bold text-slate-500">Kits</span>
-                            </div>
-                          </div>
-
-                          {/* Quick Store Batch Quantity Pills */}
-                          {kit.loose_order_quantities && kit.loose_order_quantities.length > 0 && (
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="text-[10px] text-slate-400 font-bold uppercase">Store Batches:</span>
-                              {kit.loose_order_quantities.map(qty => (
-                                <button
-                                  key={qty}
-                                  type="button"
-                                  onClick={() => {
-                                    setFormData(prev => ({
-                                      ...prev,
-                                      kitMoqs: { ...prev.kitMoqs, [kit.id]: qty },
-                                      minOrderQty: qty
-                                    }));
-                                  }}
-                                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer ${kitMoqVal === qty
-                                    ? 'bg-amber-600 text-white shadow-2xs'
-                                    : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
-                                    }`}
-                                >
-                                  {qty} Kits
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Coupon Code Configuration Box */}
-              <div className="p-5 rounded-2xl bg-gradient-to-br from-amber-50/50 via-white to-amber-50/20 dark:from-slate-900 dark:via-slate-800 dark:to-slate-900 border-2 border-amber-200 dark:border-amber-800/60 space-y-4">
-                <div className="flex items-center justify-between flex-wrap gap-2">
-                  <div className="flex items-center gap-2">
-                    <FaGift className="text-amber-600 w-5 h-5" />
-                    <h4 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-wider">
-                      Coupon Voucher Configuration & OfferMaster Link
-                    </h4>
-                  </div>
-                  <select
-                    value={formData.coupon_offer_id}
-                    onChange={(e) => {
-                      const sel = couponsList.find((c) => String(c._id) === e.target.value);
-                      if (sel) {
-                        setFormData((p) => ({
-                          ...p,
-                          hasCoupon: true,
-                          coupon_offer_id: String(sel._id),
-                          couponCode: sel.coupon_code || p.couponCode,
-                          discountType: sel.discount_type === 'percentage' ? 'percent' : 'flat',
-                          discountValue: sel.discount_value || p.discountValue
-                        }));
-                      } else {
-                        setFormData((p) => ({ ...p, coupon_offer_id: '' }));
-                      }
-                    }}
-                    className="px-3 py-1.5 rounded-xl border border-amber-300 dark:border-amber-800 bg-white dark:bg-slate-900 text-xs font-bold"
-                  >
-                    <option value="">-- Create / Custom Code Below --</option>
-                    {couponsList.filter((c) => c.coupon_code).map((c) => (
-                      <option key={c._id} value={String(c._id)}>
-                        {c.coupon_code} — {c.offer_name} ({c.discount_value}{c.discount_type === 'percentage' ? '%' : '₹'})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1 uppercase">
-                      Coupon Voucher Code *
-                    </label>
-                    <input
-                      type="text"
-                      value={formData.couponCode}
-                      onChange={(e) => setFormData({ ...formData, couponCode: e.target.value.toUpperCase() })}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm font-mono font-bold uppercase focus:outline-hidden focus:border-amber-500"
-                      placeholder="e.g. SOLARDIWALI5000"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1 uppercase">
-                      Discount Type *
-                    </label>
-                    <select
-                      value={formData.discountType}
-                      onChange={(e) => setFormData({ ...formData, discountType: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-bold focus:outline-hidden focus:border-amber-500 cursor-pointer"
-                    >
-                      <option value="per_kit">Per Kit Discount (₹ / Kit)</option>
-                      <option value="flat">Flat Discount on Order Total (₹)</option>
-                      <option value="percent">Percentage Discount (%)</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1 uppercase">
-                      Discount Value *
-                    </label>
-                    <input
-                      type="number"
-                      value={formData.discountValue}
-                      onChange={(e) => setFormData({ ...formData, discountValue: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm font-bold focus:outline-hidden focus:border-amber-500"
-                      placeholder="e.g. 5000"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1 uppercase flex items-center justify-between">
-                      <span>Minimum Order Qty (MOQ) *</span>
-                      <span className={`text-[10px] font-bold ${isMoqInvalid ? 'text-red-600' : 'text-emerald-600'}`}>
-                        {selectedKitObjects.length > 1
-                          ? `${selectedKitObjects.length} Kits Selected`
-                          : `store req: ≥ ${minimumRequiredMoq} kits`}
-                      </span>
-                    </label>
-
-                    {selectedKitObjects.length <= 1 ? (
-                      <div>
-                        <input
-                          type="number"
-                          min="1"
-                          value={formData.minOrderQty}
-                          onChange={(e) => {
-                            const val = Math.max(1, parseInt(e.target.value) || 1);
-                            const kId = selectedKitObjects[0]?.id;
-                            setFormData(prev => ({
-                              ...prev,
-                              minOrderQty: val,
-                              kitMoqs: kId ? { ...prev.kitMoqs, [kId]: val } : prev.kitMoqs
-                            }));
-                          }}
-                          className={`w-full px-3 py-2 rounded-xl border text-sm font-bold focus:outline-hidden ${isMoqInvalid
-                            ? 'border-red-500 bg-red-50/50 dark:bg-red-950/20 text-red-900 dark:text-red-200'
-                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:border-amber-500'
-                            }`}
-                          placeholder="25"
-                        />
-                        <p className="text-[10px] text-slate-400 mt-1">
-                          Coupon unlocks in Solar Shop cart only when EPC orders ≥ this MOQ of eligible kits.
-                        </p>
-                      </div>
-                    ) : (
-                      /* When multiple kits are selected, show compact summary pill */
-                      <div className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 space-y-1">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[10px] font-bold text-slate-500 uppercase">Selected Kit MOQs:</span>
-                          <span className="text-[10px] font-black text-indigo-600">
-                            {selectedKitObjects.map(k => `${formData.kitMoqs?.[k.id] ?? k.moq ?? 25}`).join(' / ')} Kits
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-1 flex-wrap">
-                          {selectedKitObjects.map(k => {
-                            const kMoq = formData.kitMoqs?.[k.id] ?? k.moq ?? 25;
-                            const isBelow = kMoq < (k.moq || 25);
-                            return (
-                              <span
-                                key={k.id}
-                                className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md border flex items-center gap-1 ${isBelow
-                                  ? 'bg-red-50 text-red-700 border-red-300 dark:bg-red-950/60 dark:text-red-300'
-                                  : 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/60 dark:text-amber-200'
-                                  }`}
-                              >
-                                {k.name.split(' ')[0]} {k.name.split(' ')[1]}: <strong>{kMoq}</strong>
-                              </span>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* 🎯 Individual MOQ Requirements for ALL Selected Kits */}
-                {selectedKitObjects.length > 0 && (
-                  <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-amber-200/90 dark:border-amber-800/60 space-y-3 shadow-2xs">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 pb-2 border-b border-amber-100 dark:border-slate-800">
-                      <div className="flex items-center gap-2">
-                        <div className="w-6 h-6 rounded-md bg-amber-500/10 text-amber-600 flex items-center justify-center font-bold">
-                          <FaBoxes className="w-3.5 h-3.5" />
-                        </div>
-                        <span className="text-xs font-black uppercase text-slate-900 dark:text-white tracking-wider">
-                          Minimum Order Quantity (MOQ) for Each Included Kit ({selectedKitObjects.length} Kits Selected)
-                        </span>
-                      </div>
-                      <span className="text-[10px] font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950 px-2 py-0.5 rounded-full border border-amber-200 dark:border-amber-900">
-                        Live Auto-Synced from Solar Shop Wholesale Batches
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                      {selectedKitObjects.map(kit => {
-                        const kitMoqVal = formData.kitMoqs?.[kit.id] ?? kit.moq ?? 25;
-                        const storeReqMoq = kit.moq ?? 25;
-                        const isKitInvalid = kitMoqVal < storeReqMoq;
-
-                        return (
-                          <div
-                            key={kit.id}
-                            className={`p-3.5 rounded-xl border-2 transition-all space-y-2.5 ${isKitInvalid
-                              ? 'border-red-400 bg-red-50/50 dark:bg-red-950/20'
-                              : 'border-amber-200 dark:border-slate-700 bg-amber-50/20 dark:bg-slate-800/50'
-                              }`}
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="min-w-0">
-                                <h5 className="text-xs font-bold text-slate-900 dark:text-white truncate" title={kit.name}>
-                                  {kit.name}
-                                </h5>
-                                <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
-                                  <span className="text-[10px] font-semibold text-slate-500">
-                                    ₹{Number(kit.base_price).toLocaleString('en-IN')} / kit
-                                  </span>
-                                  <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${isKitInvalid
-                                    ? 'text-red-700 bg-red-100 dark:bg-red-900/50'
-                                    : 'text-emerald-700 bg-emerald-100 dark:bg-emerald-900/50'
-                                    }`}>
-                                    Store MOQ: ≥ {storeReqMoq} Kits
-                                  </span>
-                                </div>
-                              </div>
-                              <span className="px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-wider bg-amber-600 text-white shrink-0">
-                                Included
-                              </span>
-                            </div>
-
-                            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-700">
-                              <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
-                                Minimum Order Qty:
-                              </span>
-                              <div className="flex items-center gap-1.5">
-                                <input
-                                  type="number"
-                                  min="1"
-                                  value={kitMoqVal}
-                                  onChange={(e) => {
-                                    const val = Math.max(1, parseInt(e.target.value) || 1);
-                                    setFormData(prev => {
-                                      const updatedKitMoqs = { ...prev.kitMoqs, [kit.id]: val };
-                                      const lowest = Math.min(...selectedKitObjects.map(k => k.id === kit.id ? val : (updatedKitMoqs[k.id] ?? k.moq ?? 25)));
-                                      return {
-                                        ...prev,
-                                        kitMoqs: updatedKitMoqs,
-                                        minOrderQty: lowest
-                                      };
-                                    });
-                                  }}
-                                  className={`w-16 px-2 py-1 text-center font-bold text-xs rounded-lg border focus:outline-hidden ${isKitInvalid
-                                    ? 'border-red-500 bg-white text-red-900 focus:border-red-600'
-                                    : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:border-amber-500'
-                                    }`}
-                                />
-                                <span className="text-[11px] font-bold text-slate-500">Kits</span>
-                              </div>
-                            </div>
-
-                            {/* Store Batch Quantity Quick Buttons */}
-                            {kit.loose_order_quantities && kit.loose_order_quantities.length > 0 && (
-                              <div className="flex items-center gap-1 flex-wrap pt-0.5">
-                                <span className="text-[9px] text-slate-400 font-bold uppercase">Store Batches:</span>
-                                {kit.loose_order_quantities.map(qty => (
-                                  <button
-                                    key={qty}
-                                    type="button"
-                                    onClick={() => {
-                                      setFormData(prev => {
-                                        const updatedKitMoqs = { ...prev.kitMoqs, [kit.id]: qty };
-                                        const lowest = Math.min(...selectedKitObjects.map(k => k.id === kit.id ? qty : (updatedKitMoqs[k.id] ?? k.moq ?? 25)));
-                                        return {
-                                          ...prev,
-                                          kitMoqs: updatedKitMoqs,
-                                          minOrderQty: lowest
-                                        };
-                                      });
-                                    }}
-                                    className={`px-1.5 py-0.5 rounded text-[9px] font-bold transition-all cursor-pointer ${kitMoqVal === qty
-                                      ? 'bg-amber-600 text-white shadow-2xs'
-                                      : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
-                                      }`}
-                                  >
-                                    {qty} Kits
-                                  </button>
-                                ))}
-                              </div>
-                            )}
-
-                            {isKitInvalid && (
-                              <p className="text-[10px] font-bold text-red-600 dark:text-red-400">
-                                ⚠ Minimum order in Solar Shop is {storeReqMoq} kits!
-                              </p>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {/* Validation Banner if ANY Selected Kit is Below Store Threshold */}
-                {isMoqInvalid && (
-                  <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border-2 border-red-300 dark:border-red-800 text-xs text-red-800 dark:text-red-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-xs">
-                    <div className="flex items-center gap-2.5">
-                      <FaExclamationTriangle className="text-red-600 w-4 h-4 shrink-0" />
-                      <div>
-                        <span className="font-bold block">Coupon Code Disabled & Inactive in Solar Shop</span>
-                        <p className="text-[11px] text-red-700 dark:text-red-300">
-                          {invalidMoqKits.length > 0
-                            ? invalidMoqKits.map(k => `${k.name} has MOQ ${formData.kitMoqs?.[k.id] || k.moq} (Store requires ≥ ${k.moq} Kits)`).join(' • ')
-                            : `Selected MOQ (${formData.minOrderQty} Kits) is less than the store required minimum.`}
-                          . Contractors will NOT be able to apply this coupon code at checkout!
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleAutoFixAllMoqs}
-                      className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold text-xs shrink-0 cursor-pointer shadow-xs whitespace-nowrap"
-                    >
-                      Auto-Fix All MOQs to Store Batches
-                    </button>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-amber-100 dark:border-slate-700/60">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1 uppercase">
-                      Coupon Expiry Date & Time *
-                    </label>
-                    <input
-                      type="datetime-local"
-                      value={formData.couponExpiry}
-                      onChange={(e) => setFormData({ ...formData, couponExpiry: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-semibold focus:outline-hidden focus:border-amber-500 cursor-pointer"
-                    />
-                  </div>
-
-                  <div className="space-y-2 pt-3">
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={formData.singleUsePerEpc}
-                        onChange={(e) => setFormData({ ...formData, singleUsePerEpc: e.target.checked })}
-                        className="rounded-sm text-amber-600 cursor-pointer"
-                      />
-                      <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                        Single Use per EPC: Limit 1 redemption per verified GSTIN
-                      </span>
-                    </label>
-
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={formData.deactivateOnCampaignEnd}
-                        onChange={(e) => setFormData({ ...formData, deactivateOnCampaignEnd: e.target.checked })}
-                        className="rounded-sm text-amber-600 cursor-pointer"
-                      />
-                      <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                        Auto-deactivate coupon code immediately when campaign ends or is paused
-                      </span>
-                    </label>
-                  </div>
-                </div>
-              </div>
-            </>
-          )}
-
-          {/* DEDICATED PURPOSE: GOVERNMENT & PSU TENDER KITS PROMOTION */}
-          {formData.objective === 'govt_tender_promotion' && (
-            <div className="space-y-4">
-              <div className="p-4 rounded-2xl bg-gradient-to-r from-blue-900/10 via-indigo-900/10 to-slate-900/10 dark:from-blue-950/40 dark:via-indigo-950/40 dark:to-slate-950/40 border-2 border-blue-500/30 dark:border-blue-700/40 space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="p-2 rounded-xl bg-blue-600 text-white shadow-xs">
-                      <FaLandmark className="w-5 h-5 text-amber-300" />
-                    </span>
-                    <div>
-                      <h4 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-2">
-                        Government & PSU Tender Solar Kits Promotion
-                      </h4>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        Promoting state-approved tender combo kits with DCR compliance, wholesale bulk supply tags, and state specifications.
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-[11px] font-bold text-slate-500 uppercase">Step 2 Target States:</span>
-                    {formData.selectedStates && formData.selectedStates.length > 0 ? (
-                      formData.selectedStates.map(st => (
-                        <span key={st} className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-200 border border-blue-300">
-                          🏛️ {st}
-                        </span>
-                      ))
-                    ) : (
-                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800">
-                        No states selected in Step 2
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* Kit Selection Header */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <label className="text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider flex items-center gap-1.5">
-                      <FaBoxes className="text-blue-600" /> Select Government Tender Kits Mapped for Selected States *
-                    </label>
-                    <p className="text-[11px] text-slate-400 mt-0.5">
-                      Showing only combo kits configured under Govt Tender Kits Configuration that actively match your Step 2 state selection.
-                    </p>
-                  </div>
-                  <span className="text-[11px] text-slate-400 font-medium">
-                    {govtTenderFilteredKits.length} Available in Selected States
-                  </span>
-                </div>
-
-                {govtTenderFilteredKits.length === 0 ? (
-                  <div className="p-8 rounded-2xl border-2 border-dashed border-amber-300 dark:border-amber-700 bg-amber-50/50 dark:bg-amber-950/20 text-center space-y-2">
-                    <FaExclamationTriangle className="w-8 h-8 text-amber-500 mx-auto" />
-                    <h5 className="text-sm font-bold text-slate-800 dark:text-slate-200">
-                      No Government Tender Kits Configured for Selected States ({formData.selectedStates.join(', ') || 'None'})
-                    </h5>
-                    <p className="text-xs text-slate-500 max-w-md mx-auto">
-                      There are currently no active Government Tender Kit configurations matching the states selected in Step 2.
-                      Please map combo kits to these states in <strong>Product Configurations &gt; Govt Tender Kits</strong> or select different states in Step 2.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {govtTenderFilteredKits.map(kit => {
-                      const isSelected = formData.selectedKitIds.includes(kit.id);
-                      const kitPrice = Number(kit.base_price || kit.selling_price_cached || kit.defaultPrice || kit.price || 0);
-                      const kitStock = Number(kit.stockQty ?? kit.stock_in_selected_warehouses ?? 0);
-                      const kitMoqVal = formData.kitMoqs?.[kit.id] ?? kit.moq ?? 25;
-
-                      return (
-                        <div
-                          key={kit.id}
-                          onClick={() => handleToggleKit(kit.id)}
-                          className={`p-4 rounded-xl border-2 transition-all cursor-pointer flex flex-col justify-between ${isSelected
-                            ? 'border-blue-600 bg-blue-50/50 dark:bg-blue-950/30 shadow-xs'
-                            : 'border-slate-200 dark:border-slate-700 hover:border-slate-300'
-                            }`}
-                        >
-                          <div>
-                            <div className="flex items-start justify-between gap-2">
-                              <div>
-                                {/* Tender State & Badge Row */}
-                                <div className="flex items-center gap-1.5 flex-wrap mb-1.5">
-                                  <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-blue-700 text-white shadow-xs uppercase tracking-wider flex items-center gap-1">
-                                    <FaLandmark className="text-[9px] text-amber-300" />
-                                    {kit.primary_badge || 'GOVT. TENDER'}
-                                  </span>
-                                  {kit.target_state && (
-                                    <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
-                                      📍 {kit.target_state}
-                                    </span>
-                                  )}
-                                  {kit.secondary_badge && (
-                                    <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-amber-500 text-white shadow-2xs uppercase">
-                                      {kit.secondary_badge}
-                                    </span>
-                                  )}
-                                  {kit.dcr_module_available && (
-                                    <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border border-emerald-200">
-                                      ✓ DCR Modules
-                                    </span>
-                                  )}
-                                </div>
-
-                                <div className="flex items-center gap-2 mb-1">
-                                  <span className="text-sm font-bold text-slate-900 dark:text-white">
-                                    {kit.tender_name || kit.name}
-                                  </span>
-                                </div>
-
-                                {/* Tender Tagline */}
-                                {kit.tender_tagline && (
-                                  <p className="text-xs font-semibold text-amber-600 dark:text-amber-400 italic mb-1">
-                                    "{kit.tender_tagline}"
-                                  </p>
-                                )}
-
-                                {/* Tender Specifications & Eligibility Box */}
-                                {kit.tender_description && (
-                                  <div className="my-1.5 p-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[11px] text-slate-600 dark:text-slate-300">
-                                    <p className="font-bold text-[10px] text-slate-400 uppercase tracking-wider mb-0.5">
-                                      🏛️ Tender Specifications & Eligibility:
-                                    </p>
-                                    <p className="line-clamp-2 leading-relaxed">
-                                      {kit.tender_description}
-                                    </p>
-                                  </div>
-                                )}
-
-                                {/* Base Catalog Kit components */}
-                                <div className="flex items-center gap-1.5 flex-wrap my-1">
-                                  <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-600">
-                                    ⚡ Base: {kit.name}
-                                  </span>
-                                  <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-600">
-                                    🛡️ {kit.warranty || '12 Years'}
-                                  </span>
-                                  <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border border-emerald-200">
-                                    GST 5% Included
-                                  </span>
-                                </div>
-
-                                <p className="text-[11px] text-slate-500 font-medium line-clamp-1">
-                                  {kit.components_summary || kit.sub_title}
-                                </p>
-                              </div>
-
-                              <button
-                                type="button"
-                                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all shrink-0 ${isSelected
-                                  ? 'bg-blue-600 text-white'
-                                  : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
-                                  }`}
-                              >
-                                {isSelected ? '✓ Included' : '+ Add Kit'}
-                              </button>
-                            </div>
-
-                            {/* Pricing Display */}
-                            <div className="mt-2 flex items-baseline gap-2 flex-wrap">
-                              <span className="text-base font-black text-slate-900 dark:text-white">
-                                ₹{kitPrice.toLocaleString('en-IN')}
-                              </span>
-                              <span className="text-[10px] text-slate-400 font-semibold">/ kit</span>
-                              {kit.batch_total && (
-                                <span className="text-[11px] font-bold text-blue-600 dark:text-blue-400">
-                                  • Batch: ₹{Number(kit.batch_total).toLocaleString('en-IN')} ({kit.moq} kits)
-                                </span>
-                              )}
-                            </div>
-
-                            <p className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 mt-1">
-                              ✓ {kitStock} Units Live in Serving Warehouses
-                              {formData.servingWarehouses.length > 1 && (
-                                <span className="text-[10px] text-slate-500 dark:text-slate-400 font-normal ml-1">
-                                  ({formData.servingWarehouses.map(w => `${w}: ${kit.warehouse_stock?.[w] || 0}`).join(' • ')})
-                                </span>
-                              )}
-                            </p>
-                          </div>
-
-                          {/* Solar Shop MOQ Requirement with Quick Batch Selector */}
-                          <div
-                            className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800 space-y-2"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <div className="flex items-center justify-between">
-                              <div>
-                                <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                                  <FaBoxes className="text-blue-600 w-3.5 h-3.5" /> Solar Shop Wholesale MOQ:
-                                </span>
-                                <span className="text-[10px] text-slate-400 block">
-                                  Loose order batch requirement in store
-                                </span>
-                              </div>
-                              <div className="flex items-center gap-1.5">
-                                <input
-                                  type="number"
-                                  min="1"
-                                  value={kitMoqVal}
-                                  onChange={(e) => {
-                                    const val = Math.max(1, parseInt(e.target.value) || 1);
-                                    setFormData(prev => ({
-                                      ...prev,
-                                      kitMoqs: { ...prev.kitMoqs, [kit.id]: val },
-                                      minOrderQty: val
-                                    }));
-                                  }}
-                                  className="w-16 px-2 py-0.5 text-center font-bold text-xs rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-hidden focus:border-blue-500"
-                                />
-                                <span className="text-[11px] font-bold text-slate-500">Kits</span>
-                              </div>
-                            </div>
-
-                            {/* Quick Store Batch Quantity Pills */}
-                            {kit.loose_order_quantities && kit.loose_order_quantities.length > 0 && (
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="text-[10px] text-slate-400 font-bold uppercase">Store Batches:</span>
-                                {kit.loose_order_quantities.map(qty => (
-                                  <button
-                                    key={qty}
-                                    type="button"
-                                    onClick={() => {
-                                      setFormData(prev => ({
-                                        ...prev,
-                                        kitMoqs: { ...prev.kitMoqs, [kit.id]: qty },
-                                        minOrderQty: qty
-                                      }));
-                                    }}
-                                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer ${kitMoqVal === qty
-                                      ? 'bg-blue-600 text-white shadow-2xs'
-                                      : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
-                                      }`}
-                                  >
-                                    {qty} Kits
-                                  </button>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* 2. DEDICATED PURPOSE: DIRECT KIT SALES & REPEAT ORDERS */}
-          {formData.objective === 'sales' && (
-            <div className="space-y-4">
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <label className="text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider flex items-center gap-1.5">
-                      <FaBoxes className="text-indigo-600" /> Select In-Stock Solar Kits for Direct Commercial Wholesale Orders *
-                    </label>
-                    <p className="text-[11px] text-slate-400 mt-0.5">
-                      Select commercial kits to allocate for direct repeat wholesale orders across serving depots.
-                    </p>
-                  </div>
-                  <span className="text-[11px] text-slate-400 font-medium">
-                    Serving: {formData.servingWarehouses.join(', ') || 'All Depots'}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {dynamicAreaKits.map(kit => {
-                    const isSelected = formData.selectedKitIds.includes(kit.id);
-                    const kitPrice = Number(kit.base_price || kit.selling_price_cached || kit.defaultPrice || kit.price || 0);
-                    const kitStock = Number(kit.stockQty ?? kit.stock_in_selected_warehouses ?? 0);
-                    const kitMoqVal = formData.kitMoqs?.[kit.id] ?? kit.moq ?? 25;
-
-                    return (
-                      <div
-                        key={kit.id}
-                        onClick={() => handleToggleKit(kit.id)}
-                        className={`p-4 rounded-xl border-2 transition-all cursor-pointer flex flex-col justify-between ${isSelected
-                          ? 'border-indigo-600 bg-indigo-50/50 dark:bg-indigo-950/30 shadow-xs'
-                          : 'border-slate-200 dark:border-slate-700 hover:border-slate-300'
-                          }`}
-                      >
-                        <div>
-                          <div className="flex items-start justify-between gap-2">
-                            <div>
-                              <div className="flex items-center gap-2 mb-1">
-                                <span className="text-sm font-bold text-slate-900 dark:text-white">{kit.name}</span>
-                                {isSelected && (
-                                  <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-indigo-600 text-white">
-                                    Selected for Sale
-                                  </span>
-                                )}
-                              </div>
-                              <div className="flex items-center gap-1.5 flex-wrap my-1">
-                                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-600">
-                                  ⚡ {kit.name.split(' ')[0]} {kit.name.split(' ')[1]}
-                                </span>
-                                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-600">
-                                  🛡️ {kit.warranty || '12 Years'}
-                                </span>
-                                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border border-emerald-200">
-                                  GST 5% Included
-                                </span>
-                              </div>
-                              <p className="text-[11px] text-slate-500 font-medium line-clamp-1">
-                                {kit.components_summary || kit.sub_title}
-                              </p>
-                            </div>
-
-                            <button
-                              type="button"
-                              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all shrink-0 ${isSelected
-                                ? 'bg-indigo-600 text-white'
-                                : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
-                                }`}
-                            >
-                              {isSelected ? '✓ Added' : '+ Allocate Kit'}
-                            </button>
-                          </div>
-
-                          <div className="mt-2 flex items-baseline gap-2 flex-wrap">
-                            <span className="text-base font-black text-slate-900 dark:text-white">
-                              ₹{kitPrice.toLocaleString('en-IN')}
-                            </span>
-                            <span className="text-[10px] text-slate-400 font-semibold">/ kit</span>
-                            {kit.batch_total && (
-                              <span className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400">
-                                • Batch: ₹{Number(kit.batch_total).toLocaleString('en-IN')} ({kit.moq} kits)
-                              </span>
-                            )}
-                          </div>
-
-                          <p className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 mt-1">
-                            ✓ {kitStock} Units Live in Serving Warehouses
-                            {formData.servingWarehouses.length > 1 && (
-                              <span className="text-[10px] text-slate-500 dark:text-slate-400 font-normal ml-1">
-                                ({formData.servingWarehouses.map(w => `${w}: ${kit.warehouse_stock?.[w] || 0}`).join(' • ')})
-                              </span>
-                            )}
-                          </p>
-                        </div>
-
-                        {/* Quick Store Batch Quantity Pills */}
-                        {kit.loose_order_quantities && kit.loose_order_quantities.length > 0 && (
-                          <div
-                            className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center gap-1.5 flex-wrap"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <span className="text-[10px] text-slate-400 font-bold uppercase">Wholesale Batches:</span>
-                            {kit.loose_order_quantities.map(qty => (
-                              <button
-                                key={qty}
-                                type="button"
-                                onClick={() => {
-                                  setFormData(prev => ({
-                                    ...prev,
-                                    kitMoqs: { ...prev.kitMoqs, [kit.id]: qty },
-                                    minOrderQty: qty
-                                  }));
-                                }}
-                                className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer ${kitMoqVal === qty
-                                  ? 'bg-indigo-600 text-white shadow-2xs'
-                                  : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
-                                  }`}
-                              >
-                                {qty} Kits
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Direct Wholesale Pricing & Volume Terms Box */}
-              <div className="p-5 rounded-2xl bg-indigo-50/40 dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 space-y-3">
-                <h4 className="text-xs font-bold text-indigo-900 dark:text-indigo-200 uppercase tracking-wider flex items-center gap-2">
-                  <FaTag className="text-indigo-600" /> Commercial Wholesale Terms & Dispatch Guarantees
-                </h4>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-                  <div className="p-3 rounded-xl bg-white dark:bg-slate-800 border border-indigo-100 dark:border-indigo-900">
-                    <span className="text-[10px] font-bold uppercase text-slate-400 block mb-1">Minimum Order Qty (MOQ)</span>
-                    <p className="text-sm font-black text-slate-900 dark:text-white">1 Kit Minimum</p>
-                    <p className="text-[10px] text-slate-500 mt-0.5">Direct contractor pallet dispatch</p>
-                  </div>
-                  <div className="p-3 rounded-xl bg-white dark:bg-slate-800 border border-indigo-100 dark:border-indigo-900">
-                    <span className="text-[10px] font-bold uppercase text-slate-400 block mb-1">Dispatch SLA</span>
-                    <p className="text-sm font-black text-emerald-600 dark:text-emerald-400">Same-Day / 24-Hour Dispatch</p>
-                    <p className="text-[10px] text-slate-500 mt-0.5">From certified serving depots</p>
-                  </div>
-                  <div className="p-3 rounded-xl bg-white dark:bg-slate-800 border border-indigo-100 dark:border-indigo-900">
-                    <span className="text-[10px] font-bold uppercase text-slate-400 block mb-1">Payment & Credit Slabs</span>
-                    <p className="text-sm font-black text-slate-900 dark:text-white">Net-15 / Advance Slabs</p>
-                    <p className="text-[10px] text-slate-500 mt-0.5">Automated GST wholesale invoice</p>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* 3. DEDICATED PURPOSE: ADD TO CART & QUOTATION PUSH */}
-          {formData.objective === 'add_to_cart' && (
-            <div className="p-5 rounded-2xl bg-amber-50/40 dark:bg-slate-900 border border-amber-200 dark:border-amber-800 space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h4 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-2">
-                    <FaBoxes className="text-amber-600" /> Abandoned Cart Recovery & Direct Quotation Push
-                  </h4>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Target EPCs with pending items in cart or open quotation requests with exclusive checkout incentives.
-                  </p>
-                </div>
-                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950 border border-amber-300">
-                  Cart Push
-                </span>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1 uppercase">
-                    Cart Recovery Code *
-                  </label>
-                  <input
-                    type="text"
-                    value={formData.couponCode}
-                    onChange={(e) => setFormData({ ...formData, couponCode: e.target.value.toUpperCase() })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-mono font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1 uppercase">
-                    Cart Checkout Discount Value (₹) *
-                  </label>
-                  <input
-                    type="number"
-                    value={formData.discountValue}
-                    onChange={(e) => setFormData({ ...formData, discountValue: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-bold"
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* 4. DEDICATED PURPOSE: PRODUCT PROMOTION & AWARENESS */}
-          {formData.objective === 'product_promotion' && (
-            <div className="p-5 rounded-2xl bg-blue-50/40 dark:bg-slate-900 border border-blue-200 dark:border-blue-800 space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h4 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-2">
-                    <FaRocket className="text-blue-600" /> New Technology & Product Awareness Showcase
-                  </h4>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Promote high-efficiency N-Type TopCon bifacial panels, hybrid inverters & BOS combo innovations.
-                  </p>
-                </div>
-                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 dark:bg-blue-950 border border-blue-300">
-                  Tech Showcase
-                </span>
-              </div>
-              <div className="p-4 rounded-xl bg-white dark:bg-slate-800 border border-blue-100 dark:border-blue-900 flex items-center justify-between">
-                <div>
-                  <p className="text-xs font-bold text-slate-900 dark:text-white">Includes Direct Datasheet & Engineering Specs Link</p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">EPCs can download certified technical brochures & warranty cards directly from CTA.</p>
-                </div>
-                <span className="text-xs font-bold text-blue-600 bg-blue-50 dark:bg-blue-950 px-2.5 py-1 rounded-lg">
-                  Datasheet Attached
-                </span>
-              </div>
-            </div>
-          )}
-
-          {/* 5. DEDICATED PURPOSE: INACTIVE EPC REACTIVATION */}
-          {formData.objective === 'epc_activation' && (
-            <div className="p-5 rounded-2xl bg-rose-50/40 dark:bg-slate-900 border border-rose-200 dark:border-rose-800 space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h4 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-2">
-                    <FaClock className="text-rose-600" /> Inactive EPC Contractor Reactivation & Win-Back Drive
-                  </h4>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Target EPCs who haven't placed an order in 60+ days with special welcome-back wallet credits.
-                  </p>
-                </div>
-                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 dark:bg-rose-950 border border-rose-300">
-                  Win-Back
-                </span>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1 uppercase">
-                    Win-Back Voucher Code *
-                  </label>
-                  <input
-                    type="text"
-                    value={formData.couponCode}
-                    onChange={(e) => setFormData({ ...formData, couponCode: e.target.value.toUpperCase() })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-mono font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1 uppercase">
-                    Win-Back Reorder Credit (₹) *
-                  </label>
-                  <input
-                    type="number"
-                    value={formData.discountValue}
-                    onChange={(e) => setFormData({ ...formData, discountValue: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-bold"
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* CONDITIONAL SECTION: EPC SIGN-UP & CONTRACTOR REGISTRATION DRIVE */}
-          {formData.objective === 'epc_onboarding' && (
-            <div className="p-5 rounded-2xl bg-gradient-to-br from-indigo-50/70 via-white to-blue-50/40 dark:from-slate-900 dark:via-slate-800 dark:to-slate-900 border-2 border-indigo-200 dark:border-indigo-800 space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <FaUserPlus className="text-indigo-600 w-5 h-5" />
-                  <h4 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-wider">
-                    New EPC Contractor Registration & Onboarding Engine
-                  </h4>
-                </div>
-                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300 border border-indigo-300">
-                  Partner Acquisition
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1 uppercase">
-                    Registration Welcome Voucher *
-                  </label>
-                  <input
-                    type="text"
-                    value={formData.couponCode}
-                    onChange={(e) => setFormData({ ...formData, couponCode: e.target.value.toUpperCase() })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm font-mono font-bold uppercase focus:outline-hidden focus:border-indigo-500"
-                    placeholder="WELCOMEEPC"
-                  />
-                  <p className="text-[10px] text-slate-400 mt-1">Credited automatically upon verified GST registration</p>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1 uppercase">
-                    Welcome Credit Amount (₹) *
-                  </label>
-                  <input
-                    type="number"
-                    value={formData.discountValue}
-                    onChange={(e) => setFormData({ ...formData, discountValue: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm font-bold focus:outline-hidden focus:border-indigo-500"
-                    placeholder="5000"
-                  />
-                  <p className="text-[10px] text-slate-400 mt-1">Direct wallet cashback on first B2B purchase</p>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1 uppercase">
-                    EPC Registration Expiry / Offer Window
-                  </label>
-                  <input
-                    type="datetime-local"
-                    value={formData.couponExpiry}
-                    onChange={(e) => setFormData({ ...formData, couponExpiry: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-semibold focus:outline-hidden focus:border-indigo-500 cursor-pointer"
-                  />
-                </div>
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-100 dark:border-indigo-900 space-y-2">
-                <span className="text-[11px] font-bold text-indigo-900 dark:text-indigo-200 uppercase tracking-wide block">
-                  Contractor Verification Guarantees
-                </span>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs text-slate-700 dark:text-slate-300">
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input type="checkbox" defaultChecked className="rounded-sm text-indigo-600" />
-                    <span>Mandatory GSTIN & PAN Auto-Verification via Sandbox</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input type="checkbox" defaultChecked className="rounded-sm text-indigo-600" />
-                    <span>Physical Welcome Swatch & Solar Cable Sample Kit Dispatched</span>
-                  </label>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* CONDITIONAL SECTION: FRANCHISE STORE VISITS */}
-          {formData.objective === 'store_visits' && (
-            <div className="p-5 rounded-2xl bg-gradient-to-br from-emerald-50/70 via-white to-teal-50/40 dark:from-slate-900 dark:via-slate-800 dark:to-slate-900 border-2 border-emerald-200 dark:border-emerald-800 space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <FaStore className="text-emerald-600 w-5 h-5" />
-                  <h4 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-wider">
-                    Franchise Store Footfall & Walk-in Pickup Voucher
-                  </h4>
-                </div>
-                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-300">
-                  Depot Pickup Incentive
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1 uppercase">
-                    Store Walk-in Voucher Code *
-                  </label>
-                  <input
-                    type="text"
-                    value={formData.couponCode}
-                    onChange={(e) => setFormData({ ...formData, couponCode: e.target.value.toUpperCase() })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm font-mono font-bold uppercase focus:outline-hidden focus:border-emerald-500"
-                    placeholder="STOREVISIT2000"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1 uppercase">
-                    Counter Pickup Credit (₹) *
-                  </label>
-                  <input
-                    type="number"
-                    value={formData.discountValue}
-                    onChange={(e) => setFormData({ ...formData, discountValue: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm font-bold focus:outline-hidden focus:border-emerald-500"
-                    placeholder="2000"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1 uppercase">
-                    Voucher Expiry
-                  </label>
-                  <input
-                    type="datetime-local"
-                    value={formData.couponExpiry}
-                    onChange={(e) => setFormData({ ...formData, couponExpiry: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-semibold focus:outline-hidden focus:border-emerald-500 cursor-pointer"
-                  />
-                </div>
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-100 dark:border-emerald-900">
-                <span className="text-[11px] font-bold text-emerald-900 dark:text-emerald-200 uppercase tracking-wide block mb-2">
-                  Participating Franchise Depots for this Campaign:
-                </span>
-                <div className="flex flex-wrap gap-2">
-                  {servingWarehousesDetailed.map(wh => (
-                    <span
-                      key={wh.id || wh.warehouse_code}
-                      className="px-2.5 py-1 rounded-lg text-xs font-bold bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-emerald-200 dark:border-emerald-800 flex items-center gap-1.5"
-                    >
-                      <FaWarehouse className="text-emerald-600 w-3 h-3" /> {wh.warehouse_name || wh.name}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* CONDITIONAL SECTION: EPC KYC ONBOARDING DRIVE */}
-          {formData.objective === 'epc_onboarding' && (
-            <div className="p-5 rounded-2xl bg-gradient-to-br from-amber-50/70 via-white to-yellow-50/40 dark:from-slate-900 dark:via-slate-800 dark:to-slate-900 border-2 border-amber-200 dark:border-amber-800 space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <FaCheckCircle className="text-amber-600 w-5 h-5" />
-                  <h4 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-wider">
-                    EPC KYC Verification & Compliance Acceleration
-                  </h4>
-                </div>
-                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 border border-amber-300">
-                  Compliance Drive
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1 uppercase">
-                    KYC Incentive Reward Code *
-                  </label>
-                  <input
-                    type="text"
-                    value={formData.couponCode}
-                    onChange={(e) => setFormData({ ...formData, couponCode: e.target.value.toUpperCase() })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm font-mono font-bold uppercase focus:outline-hidden focus:border-amber-500"
-                    placeholder="KYCVERIFIED1000"
-                  />
-                  <p className="text-[10px] text-slate-400 mt-1">Unlocked directly upon GST and Bank account approval</p>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1 uppercase">
-                    Instant Wallet Bonus (₹) *
-                  </label>
-                  <input
-                    type="number"
-                    value={formData.discountValue}
-                    onChange={(e) => setFormData({ ...formData, discountValue: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm font-bold focus:outline-hidden focus:border-amber-500"
-                    placeholder="1000"
-                  />
-                </div>
-              </div>
-            </div>
-          )}
         </div>
       )}
 
@@ -3440,6 +2486,7 @@ export default function CreateCampaignWizard() {
               purposeConfigs={purposeConfigs}
               subHeadingCatalog={subHeadingCatalog}
               platformProfile={platformProfile}
+              platformLinks={platformLinks}
             />
           )}
 
@@ -3454,6 +2501,7 @@ export default function CreateCampaignWizard() {
               purposeConfigs={purposeConfigs}
               subHeadingCatalog={subHeadingCatalog}
               platformProfile={platformProfile}
+              platformLinks={platformLinks}
               warehousesList={warehousesList}
             />
           )}
@@ -3504,18 +2552,20 @@ export default function CreateCampaignWizard() {
             </div>
 
             <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/40 border border-amber-200 dark:border-amber-800">
-              <span className="text-[10px] uppercase font-bold text-amber-600">Target Conversion Needed</span>
+              <span className="text-[10px] uppercase font-bold text-amber-600">
+                {activePurposeConfig?.step5_goal_config?.target_label || 'Target Conversion Needed'}
+              </span>
               <p className="text-xl font-black text-amber-600 mt-1">
-                {formData.objective === 'epc_onboarding' ? formData.targetEpcSignups : formData.targetKitCount}
+                {isEpcSignupGoal ? formData.targetEpcSignups : formData.targetKitCount}
               </p>
               <p className="text-[10px] text-slate-400 mt-0.5">
-                Est. {audienceCalculation.deduplicatedTotal > 0 ? (((formData.objective === 'epc_onboarding' ? formData.targetEpcSignups : formData.targetKitCount) / audienceCalculation.deduplicatedTotal) * 100).toFixed(2) : '0.00'}% conversion
+                Est. {audienceCalculation.deduplicatedTotal > 0 ? (((isEpcSignupGoal ? formData.targetEpcSignups : formData.targetKitCount) / audienceCalculation.deduplicatedTotal) * 100).toFixed(2) : '0.00'}% conversion
               </p>
             </div>
           </div>
 
-          {/* CONNECTED TARGETS: KIT-RELATED OBJECTIVES */}
-          {formData.objective !== 'epc_onboarding' ? (
+          {/* CONNECTED TARGETS: KIT-RELATED OR SIGN-UP OBJECTIVES */}
+          {!isEpcSignupGoal ? (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <div>
@@ -3563,11 +2613,17 @@ export default function CreateCampaignWizard() {
                         className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-900/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                       >
                         <div className="flex items-center gap-3">
-                          <img
-                            src={kit.image || 'https://images.unsplash.com/photo-1509391365360-2e959784a276?w=200&auto=format&fit=crop&q=80'}
-                            alt={kit.name}
-                            className="w-14 h-14 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                          />
+                          {kit.image ? (
+                            <img
+                              src={kit.image}
+                              alt={kit.name}
+                              className="w-14 h-14 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                            />
+                          ) : (
+                            <div className="w-14 h-14 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 flex items-center justify-center text-slate-400">
+                              <FaBoxes className="w-5 h-5" />
+                            </div>
+                          )}
                           <div>
                             <p className="text-xs font-bold text-slate-900 dark:text-white">{kit.name}</p>
                             <p className="text-[10px] text-slate-400 font-mono mt-0.5">SKU: {kit.sku || 'SLR-CK-AUTO'}</p>
@@ -3940,7 +2996,7 @@ export default function CreateCampaignWizard() {
                 <div className="flex flex-wrap gap-1 pt-0.5">
                   {(formData.selectedLeadSources || []).length === 0 ? (
                     <span className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-                      Sources: All Uploaded &amp; Website Leads
+                      Sources: All Uploaded &amp; Website EPCs
                     </span>
                   ) : (
                     formData.selectedLeadSources.map((srcVal) => {
@@ -3952,6 +3008,15 @@ export default function CreateCampaignWizard() {
                       );
                     })
                   )}
+                </div>
+              )}
+              {(formData.selectedGroupNames || []).length > 0 && (
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {formData.selectedGroupNames.map((gName) => (
+                    <span key={gName} className="px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-900/50 text-[10px] font-bold text-indigo-700 dark:text-indigo-200">
+                      Group: {gName}
+                    </span>
+                  ))}
                 </div>
               )}
             </div>
@@ -4029,17 +3094,17 @@ export default function CreateCampaignWizard() {
                 </button>
               </div>
               <p className="text-sm font-black text-slate-900 dark:text-white">
-                {formData.objective === 'epc_onboarding'
+                {isEpcSignupGoal
                   ? `Campaign Goal: ${formData.targetEpcSignups || 50} Verified EPC Sign-ups`
                   : `Campaign Goal: ${formData.targetKitCount} Kits to Close`}
               </p>
               <p className="text-xs text-slate-500">
-                {formData.objective === 'epc_onboarding'
+                {isEpcSignupGoal
                   ? `Target Leads: ${formData.targetLeads}`
                   : `Quarterly Target: ${formData.quarterlyKitGoal} Kits • Proj. Revenue: ₹${selectedKitsRevenue.toLocaleString('en-IN')}`}
               </p>
               <p className="text-[11px] text-amber-600 font-semibold">
-                Required Conversion: ~{audienceCalculation.deduplicatedTotal > 0 ? (formData.objective === 'epc_onboarding'
+                Required Conversion: ~{audienceCalculation.deduplicatedTotal > 0 ? (isEpcSignupGoal
                   ? (((formData.targetEpcSignups || 50) / audienceCalculation.deduplicatedTotal) * 100).toFixed(2)
                   : ((formData.targetKitCount / audienceCalculation.deduplicatedTotal) * 100).toFixed(2)) : '0.00'}%
               </p>

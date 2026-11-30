@@ -49,13 +49,27 @@ export default function LeadOverviewPage() {
   const [selectedCluster, setSelectedCluster] = useState('');
   const [selectedDistrict, setSelectedDistrict] = useState('');
   const [selectedLeadSegment, setSelectedLeadSegment] = useState('ALL'); // 'ALL' | 'franchisee_leads' | 'epc_signup_leads' | 'epc_sales_leads'
+  const [selectedGroup, setSelectedGroup] = useState('ALL');
+  const [groupsCatalog, setGroupsCatalog] = useState([]);
+
+  useEffect(() => {
+    leadMarketingHttp
+      .get('/groups')
+      .then((res) => {
+        if (res.data?.success && Array.isArray(res.data.data)) setGroupsCatalog(res.data.data);
+      })
+      .catch(() => { });
+  }, []);
 
   const loadOverview = useCallback(async (runSync = false) => {
     if (runSync) setSyncing(true);
     else setLoading(true);
     setError(null);
     try {
-      const res = await leadMarketingHttp.get(`/dashboards/overview?date_preset=${datePreset}${runSync ? '&sync=true' : ''}`);
+      const qs = new URLSearchParams({ date_preset: datePreset });
+      if (runSync) qs.append('sync', 'true');
+      if (selectedGroup && selectedGroup !== 'ALL') qs.append('group', selectedGroup);
+      const res = await leadMarketingHttp.get(`/dashboards/overview?${qs.toString()}`);
       if (res.data?.success) setData(res.data.data);
     } catch (err) {
       setError(extractError(err, 'Failed loading lead overview analytics'));
@@ -63,7 +77,7 @@ export default function LeadOverviewPage() {
       setLoading(false);
       setSyncing(false);
     }
-  }, [datePreset]);
+  }, [datePreset, selectedGroup]);
 
   useEffect(() => {
     loadOverview(false);
@@ -185,6 +199,7 @@ export default function LeadOverviewPage() {
     setSelectedCluster('');
     setSelectedDistrict('');
     setSelectedLeadSegment('ALL');
+    setSelectedGroup('ALL');
     setGeoTab('states');
     setMapMode('india');
   };
@@ -417,8 +432,8 @@ export default function LeadOverviewPage() {
           </div>
         </div>
 
-        {/* Cascading State -> Cluster -> District -> Lead Type Filter Bar */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs bg-slate-50 dark:bg-slate-900/60 p-3 rounded-xl border border-slate-200 dark:border-slate-700">
+        {/* Cascading State -> Cluster -> District -> Lead Type -> Kit Group Filter Bar */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 text-xs bg-slate-50 dark:bg-slate-900/60 p-3 rounded-xl border border-slate-200 dark:border-slate-700">
           <select
             value={selectedState}
             onChange={(e) => selectStateDrill(e.target.value)}
@@ -468,6 +483,17 @@ export default function LeadOverviewPage() {
             <option value="franchisee_leads">Franchisee Leads</option>
             <option value="epc_signup_leads">EPC Signup Leads</option>
             <option value="epc_sales_leads">EPC Sales Leads</option>
+          </select>
+
+          <select
+            value={selectedGroup}
+            onChange={(e) => setSelectedGroup(e.target.value)}
+            className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 font-bold text-emerald-700 dark:text-emerald-300"
+          >
+            <option value="ALL">All Kit / Lead Groups</option>
+            {groupsCatalog.map((g) => (
+              <option key={g._id || g.name} value={g.name}>{g.name}</option>
+            ))}
           </select>
 
           <button
@@ -552,6 +578,7 @@ export default function LeadOverviewPage() {
                         } else {
                           if (row.state_name) setSelectedState(row.state_name);
                           setSelectedDistrict(row.name);
+                          setMapMode('district');
                         }
                       }}
                       className="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-700/30"
@@ -589,6 +616,7 @@ export default function LeadOverviewPage() {
           <div className="xl:col-span-7 xl:order-2">
             <LeadGeoMapVisualizer
               statesData={geoOv.states || []}
+              clustersData={geoOv.clusters || []}
               districtsData={geoOv.districts || []}
               districtClusterMap={geoOv.district_cluster_map || {}}
               mode={mapMode}
@@ -597,9 +625,12 @@ export default function LeadOverviewPage() {
               selectedDistrictName={selectedDistrict}
               selectedSegment={selectedLeadSegment}
               onSelectState={(st) => selectStateDrill(st)}
+              onSelectCluster={(clu, st) => selectClusterDrill(clu, st)}
               onSelectDistrict={(d, st) => {
                 if (st) setSelectedState(st);
                 setSelectedDistrict(d);
+                setGeoTab('districts');
+                setMapMode('district');
               }}
             />
           </div>

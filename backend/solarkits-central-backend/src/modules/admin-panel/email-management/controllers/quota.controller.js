@@ -13,11 +13,16 @@ class QuotaController {
   static async updateConfig(req, res) {
     try {
       const { provider } = req.params;
-      const { allocated_limit, low_quota_threshold, reset_period } = req.body;
+      const { allocated_limit, daily_limit, monthly_limit, low_quota_threshold, reset_period, topup_url, plan_name, plan_tier } = req.body;
       const updated = await QuotaService.updateQuotaConfig(provider, {
         allocated_limit,
+        daily_limit,
+        monthly_limit,
         low_quota_threshold,
-        reset_period
+        reset_period,
+        topup_url,
+        plan_name,
+        plan_tier
       });
       return res.status(200).json({ success: true, message: 'Quota limits updated.', data: updated });
     } catch (err) {
