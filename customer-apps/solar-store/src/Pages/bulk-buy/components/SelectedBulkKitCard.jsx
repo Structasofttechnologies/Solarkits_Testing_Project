@@ -31,19 +31,9 @@ const resolveImageUrl = (url) => {
   return url;
 };
 
-const FALLBACK_COMPONENT_IMAGES = {
-  Panel: "https://res.cloudinary.com/dggmbagax/image/upload/v1788257426/solarkits/public/uploads/products/tps_mod_540w_mono.jpg",
-  Inverter: "https://res.cloudinary.com/dggmbagax/image/upload/v1788257570/solarkits/public/uploads/products/hav_inv_3kw_1p.jpg",
-  "BOS Kit": "https://res.cloudinary.com/dggmbagax/image/upload/v1788328065/solarkits/solarkits-admin-panel-backend/public/uploads/combo_kits/BOS_1788328062998_421348048.jpg",
-  Battery: "https://res.cloudinary.com/dggmbagax/image/upload/v1788257664/solarkits/public/uploads/products/exi_bat_5_12kwh_lfp.svg",
-  panel: "https://res.cloudinary.com/dggmbagax/image/upload/v1788257426/solarkits/public/uploads/products/tps_mod_540w_mono.jpg",
-  inverter: "https://res.cloudinary.com/dggmbagax/image/upload/v1788257570/solarkits/public/uploads/products/hav_inv_3kw_1p.jpg",
-  bos: "https://res.cloudinary.com/dggmbagax/image/upload/v1788328065/solarkits/solarkits-admin-panel-backend/public/uploads/combo_kits/BOS_1788328062998_421348048.jpg",
-};
-
-const resolveComponentImageUrl = (url, typeOrTitle) => {
+const resolveComponentImageUrl = (url) => {
   if (!url || typeof url !== 'string' || url.trim() === "" || url.includes("default")) {
-    return FALLBACK_COMPONENT_IMAGES[typeOrTitle] || null;
+    return null;
   }
   if (url.includes("localhost:3001")) {
     return url.replace("localhost:3001", "localhost:5000");
@@ -56,8 +46,8 @@ const resolveComponentImageUrl = (url, typeOrTitle) => {
 
 const ImageWithPlaceholder = ({ src, alt }) => {
   const getInitial = useCallback(() => {
-    return resolveComponentImageUrl(src, alt) || FALLBACK_COMPONENT_IMAGES[alt] || null;
-  }, [src, alt]);
+    return resolveComponentImageUrl(src) || null;
+  }, [src]);
 
   const [imgSrc, setImgSrc] = useState(getInitial);
   const [hasError, setHasError] = useState(false);
@@ -69,22 +59,16 @@ const ImageWithPlaceholder = ({ src, alt }) => {
   }, [getInitial]);
 
   const handleImgError = () => {
-    const fallback = FALLBACK_COMPONENT_IMAGES[alt];
-    if (fallback && imgSrc !== fallback) {
-      setImgSrc(fallback);
-      setHasError(false);
-    } else {
-      setHasError(true);
-    }
+    setHasError(true);
   };
 
   if (hasError || !imgSrc) {
     return (
       <div className="flex items-center justify-center bg-surface-hover rounded-xl p-3 w-[150px] h-[80px] mx-auto border border-dashed border-border">
         <svg width="40" height="40" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" className="text-gray-300">
-          <rect x="2" y="2" width="20" height="20" rx="4" fill="#F3F4F6" stroke="#E5E7EB" strokeWidth="1"/>
-          <circle cx="8.5" cy="8.5" r="1.5" fill="#D1D5DB"/>
-          <path d="M4 20L9 13L14 17L17 14L20 18" stroke="#D1D5DB" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+          <rect x="2" y="2" width="20" height="20" rx="4" fill="#F3F4F6" stroke="#E5E7EB" strokeWidth="1" />
+          <circle cx="8.5" cy="8.5" r="1.5" fill="#D1D5DB" />
+          <path d="M4 20L9 13L14 17L17 14L20 18" stroke="#D1D5DB" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </div>
     );
@@ -171,7 +155,7 @@ const SelectedBulkKitCard = memo(({ kit }) => {
     const tierLabel = tier || "Standard Upgrade";
     const hasCustomColor = !!color;
     const iconColor = hasCustomColor ? color : undefined;
-    
+
     // Create a dynamic description from the first benefit or a default placeholder
     const firstBenefit = benefits && benefits.length > 0 ? benefits[0] : "";
     const description = firstBenefit || "Custom configured upgrade variant with premium components";
@@ -419,7 +403,7 @@ const SelectedBulkKitCard = memo(({ kit }) => {
           );
 
           return (
-            <div key={index} className={`flex flex-col border rounded-lg p-4 ${index === selectedVariant ? `${ variantTierConfig.border}` : "border-border"}`}>
+            <div key={index} className={`flex flex-col border rounded-lg p-4 ${index === selectedVariant ? `${variantTierConfig.border}` : "border-border"}`}>
               <div className={`flex items-center gap-2 mb-3 ${variantTierConfig.gradient} p-2 rounded-lg`}>
                 {variantTierConfig.icon}
                 <span className={`font-bold ${variantTierConfig.text}`}>{variant.productTier}</span>

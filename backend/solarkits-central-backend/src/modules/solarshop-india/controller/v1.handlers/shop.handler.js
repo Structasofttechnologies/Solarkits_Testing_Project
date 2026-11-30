@@ -1844,7 +1844,12 @@ const get_combo_kits_by_district = async (req, res) => {
 
           const componentAttributes = resolveComponentAttributes(skuInfo, skuInfo?.product, skuInfo?.brand, name);
 
-          const compImg = bk.image || skuInfo?.image || skuInfo?.product?.image || "";
+          const compImg =
+            (skuInfo?.image && !skuInfo.image.includes("default"))
+              ? skuInfo.image
+              : (skuInfo?.product?.image && !skuInfo.product.image.includes("default"))
+                ? skuInfo.product.image
+                : "";
           let finalCompImage = "";
           if (compImg) {
             if (compImg.startsWith("/")) {
@@ -1871,10 +1876,6 @@ const get_combo_kits_by_district = async (req, res) => {
             bosImage = finalCompImage;
           }
         });
-      }
-
-      if (!bosImage) {
-        bosImage = "https://res.cloudinary.com/dggmbagax/image/upload/v1788328065/solarkits/solarkits-admin-panel-backend/public/uploads/combo_kits/BOS_1788328062998_421348048.jpg";
       }
 
       const catObj = kit.solar_kit_id?.category_id || {};

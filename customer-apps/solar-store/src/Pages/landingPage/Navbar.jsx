@@ -66,7 +66,17 @@ const NAV_LINKS = [
   { label: "Why SolarKits", href: "#why-choose", icon: FiCheckCircle },
   { label: "Customer Reviews", href: "#testimonials", icon: FiStar },
 ];
-export default function Navbar() {
+const DEFAULT_ANNOUNCEMENTS = [
+  "⚡ India's #1 Solar Kits & EPC Marketplace",
+  "🎁 Free Pan-India Delivery on Orders Above ₹5,000",
+  "📋 GST Input Tax Invoicing on Every Order",
+  "☀️ PM Surya Ghar Muft Bijli Yojana Subsidy Ready Kits",
+  "🛡️ 25-Year Performance Warranty on Solar Panels",
+  "📞 Solar Helpline: 1800-XXX-XXXX (Mon–Sat, 9AM–6PM)",
+  "🤝 Become a Franchise Partner — High ROI & Territory Exclusivity",
+];
+
+export default function Navbar({ headerConfig }) {
   const [scrolled, setScrolled] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [eshopDropdownOpen, setEshopDropdownOpen] = useState(false);
@@ -83,6 +93,21 @@ export default function Navbar() {
   const totalCartItems = useSelector(selectCartTotalItems);
   const { selectedState, selectedDistrict, selectedPincode } = useSelector((state) => state.slice);
   const [locationModalOpen, setLocationModalOpen] = useState(false);
+  const lastPromptedPathRef = useRef(null);
+
+  // Auto-open region/pincode selector whenever user visits without a saved location
+  useEffect(() => {
+    if (selectedDistrict || selectedPincode) {
+      lastPromptedPathRef.current = null;
+      return;
+    }
+    if (lastPromptedPathRef.current === location.pathname) return;
+    const timer = setTimeout(() => {
+      lastPromptedPathRef.current = location.pathname;
+      setLocationModalOpen(true);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [location.pathname, selectedDistrict, selectedPincode]);
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 30);
     window.addEventListener("scroll", onScroll, { passive: true });
@@ -158,37 +183,30 @@ export default function Navbar() {
     const franchiseUrl = getFranchisePortalUrl();
     window.open(franchiseUrl, "_blank", "noopener,noreferrer");
   };
+  const showAnnouncementStrip = headerConfig?.announcement_enabled !== false;
+  const announcementItems =
+    headerConfig?.announcement_items && headerConfig.announcement_items.length > 0
+      ? headerConfig.announcement_items
+      : DEFAULT_ANNOUNCEMENTS;
+
   return (
     <>
-      <div className="bg-gradient-to-r from-primary-900 via-primary-700 to-primary-800 text-white text-xs font-medium overflow-hidden border-b border-primary-600/40 select-none">
-        <div className="flex items-center justify-center">
-          <div className="marquee-inner py-2 gap-8 flex items-center">
-            {[
-              "⚡ India's #1 Solar Kits & EPC Marketplace",
-              "🎁 Free Pan-India Delivery on Orders Above ₹5,000",
-              "📋 GST Input Tax Invoicing on Every Order",
-              "☀️ PM Surya Ghar Muft Bijli Yojana Subsidy Ready Kits",
-              "🛡️ 25-Year Performance Warranty on Solar Panels",
-              "📞 Solar Helpline: 1800-XXX-XXXX (Mon–Sat, 9AM–6PM)",
-              "🤝 Become a Franchise Partner — High ROI & Territory Exclusivity",
-              "⚡ India's #1 Solar Kits & EPC Marketplace",
-              "🎁 Free Pan-India Delivery on Orders Above ₹5,000",
-              "📋 GST Input Tax Invoicing on Every Order",
-              "☀️ PM Surya Ghar Muft Bijli Yojana Subsidy Ready Kits",
-              "🛡️ 25-Year Performance Warranty on Solar Panels",
-              "📞 Solar Helpline: 1800-XXX-XXXX (Mon–Sat, 9AM–6PM)",
-              "🤝 Become a Franchise Partner — High ROI & Territory Exclusivity",
-            ].map((text, i) => (
-              <span
-                key={i}
-                className="whitespace-nowrap px-4 inline-flex items-center gap-2 text-white/90 font-medium hover:text-white transition-colors"
-              >
-                {text}
-              </span>
-            ))}
+      {showAnnouncementStrip && announcementItems.length > 0 && (
+        <div className="bg-gradient-to-r from-primary-900 via-primary-700 to-primary-800 text-white text-xs font-medium overflow-hidden border-b border-primary-600/40 select-none">
+          <div className="flex items-center justify-center">
+            <div className="marquee-inner py-2 gap-8 flex items-center">
+              {[...announcementItems, ...announcementItems].map((text, i) => (
+                <span
+                  key={i}
+                  className="whitespace-nowrap px-4 inline-flex items-center gap-2 text-white/90 font-medium hover:text-white transition-colors"
+                >
+                  {text}
+                </span>
+              ))}
+            </div>
           </div>
         </div>
-      </div>
+      )}
       <motion.header
         initial={{ y: -80, opacity: 0 }}
         animate={{ y: 0, opacity: 1 }}
@@ -290,8 +308,8 @@ export default function Navbar() {
                               key={sector.title}
                               onClick={() => handleNavClick(sector.href || sector.appRoute || "/shop")}
                               className={`flex items-center gap-3 p-3 rounded-2xl border transition-all cursor-pointer group shadow-2xs ${isBlue
-                                  ? "bg-blue-50/60 hover:bg-blue-100/70 border-blue-200/80 hover:border-blue-300"
-                                  : "bg-amber-50/60 hover:bg-amber-100/70 border-amber-200/80 hover:border-amber-300"
+                                ? "bg-blue-50/60 hover:bg-blue-100/70 border-blue-200/80 hover:border-blue-300"
+                                : "bg-amber-50/60 hover:bg-amber-100/70 border-amber-200/80 hover:border-amber-300"
                                 }`}
                             >
                               <div
@@ -305,8 +323,8 @@ export default function Navbar() {
                                   <div className="flex items-center gap-1.5">
                                     <p
                                       className={`text-xs font-bold transition-colors ${isBlue
-                                          ? "text-blue-900 group-hover:text-blue-700"
-                                          : "text-amber-900 group-hover:text-amber-700"
+                                        ? "text-blue-900 group-hover:text-blue-700"
+                                        : "text-amber-900 group-hover:text-amber-700"
                                         }`}
                                     >
                                       {sector.title}
@@ -485,7 +503,7 @@ export default function Navbar() {
                 <span className="truncate max-w-[68px] sm:max-w-[150px]">
                   {selectedDistrict?.name
                     ? `${selectedPincode ? `${selectedPincode} • ` : ""}${selectedDistrict.name}`
-                    : "Select PIN"}
+                    : "Set Location"}
                 </span>
               </button>
 
@@ -552,7 +570,10 @@ export default function Navbar() {
           </div>
         </div>
       </motion.header>
-      <PincodeLocationModal isOpen={locationModalOpen} onClose={() => setLocationModalOpen(false)} />
+      <PincodeLocationModal
+        isOpen={locationModalOpen}
+        onClose={() => setLocationModalOpen(false)}
+      />
       <AnimatePresence>
         {menuOpen && (
           <>

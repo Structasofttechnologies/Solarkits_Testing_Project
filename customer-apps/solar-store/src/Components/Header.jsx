@@ -70,23 +70,18 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
     (epcDistrictPool.length > 0
       ? epcDistrictPool[0]
       : (selectedDistrict && (!selectedDistrict.state_id || String(selectedDistrict.state_id) === activeEpcStateId)
-          ? selectedDistrict
-          : user?.primaryLocation?.district || null));
+        ? selectedDistrict
+        : user?.primaryLocation?.district || null));
 
-  // 🔒 Lock EPC contractor state strictly to their registered GSTIN state(s)
-  // while preserving a valid district/pincode selected within that state
+  // 🔒 Lock EPC contractor location strictly to their registered GSTIN location
   useEffect(() => {
     if (isEpcUser && epcRegisteredState && epcRegisteredDistrict) {
       const stateMatches = (selectedState?.id || selectedState?._id) === (epcRegisteredState.id || epcRegisteredState._id);
-      const distValidInState = Boolean(
-        selectedDistrict &&
-        (!selectedDistrict.state_id || String(selectedDistrict.state_id) === activeEpcStateId)
-      );
-      if (!stateMatches || !distValidInState) {
+      const districtMatches = (selectedDistrict?.id || selectedDistrict?._id) === (epcRegisteredDistrict.id || epcRegisteredDistrict._id);
+      if (!stateMatches || !districtMatches) {
         dispatch(setSelectedLocation({
           selectedState: epcRegisteredState,
-          selectedDistrict: distValidInState ? selectedDistrict : epcRegisteredDistrict,
-          ...(stateMatches && distValidInState ? {} : { selectedPincode: null })
+          selectedDistrict: epcRegisteredDistrict
         }));
       }
     } else if (user && user.primaryLocation && !selectedState && !selectedDistrict) {
@@ -95,7 +90,24 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
         dispatch(setSelectedLocation({ selectedState: state, selectedDistrict: district }));
       }
     }
-  }, [isEpcUser, epcRegisteredState, epcRegisteredDistrict, activeEpcStateId, user, selectedState, selectedDistrict, dispatch]);
+  }, [isEpcUser, epcRegisteredState, epcRegisteredDistrict, user, selectedState, selectedDistrict, dispatch]);
+
+  // Auto-open region/pincode selector for visitors without a configured location
+  const hasPromptedRef = useRef(false);
+  useEffect(() => {
+    if (loading || selectedDistrict || selectedPincode) {
+      hasPromptedRef.current = false;
+      return;
+    }
+    if (isEpcUser && epcRegisteredDistrict) return;
+    if (user?.primaryLocation?.district) return;
+    if (hasPromptedRef.current) return;
+    const timer = setTimeout(() => {
+      hasPromptedRef.current = true;
+      setPincodeModalOpen(true);
+    }, 450);
+    return () => clearTimeout(timer);
+  }, [loading, selectedDistrict, selectedPincode, isEpcUser, epcRegisteredDistrict, user]);
 
   // Fetch or set states list
   useEffect(() => {
@@ -186,9 +198,11 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
       localStorage.removeItem("user");
       localStorage.removeItem("access_token");
       localStorage.removeItem("refresh_token");
+      localStorage.removeItem("userLocationConfigured");
       sessionStorage.removeItem("user");
       sessionStorage.removeItem("access_token");
       sessionStorage.removeItem("refresh_token");
+      dispatch(setSelectedLocation({ selectedState: null, selectedDistrict: null, selectedPincode: null }));
       dispatch(setAlert({ type: "success", message: "Logged out successfully" }));
       navigate("/auth/login");
     } catch (err) {
@@ -254,7 +268,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
         {/* Middle - Geolocation Selector */}
         <div className="flex items-center gap-1.5 md:space-x-2.5 bg-surface-hover px-2.5 md:px-4 py-1 md:py-1.5 rounded-full border border-border shadow-inner min-w-0">
           <div
-            onClick={() => setPincodeModalOpen(true)}
+            onClick={() => !isEpcUser && setPincodeModalOpen(true)}
             className="flex items-center space-x-1 md:space-x-1.5 text-text-secondary cursor-pointer hover:opacity-80 min-w-0"
             title="Click to enter Pincode"
           >
@@ -272,11 +286,11 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
             <DropdownWithSearchInput
               value={selectedState?.id || selectedState?._id || ""}
               onChange={(val) => {
-                const pool = isEpcUser && epcStatePool.length > 0 ? epcStatePool : statesList;
-                const found = pool.find(s => (s.id || s._id) === val);
+                if (isEpcUser) return;
+                const found = statesList.find(s => (s.id || s._id) === val);
                 if (found) {
                   handleLocationChange(found, null);
-                } else if (!isEpcUser) {
+                } else {
                   handleLocationChange(null, null);
                 }
               }}
@@ -294,10 +308,11 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
             <DropdownWithSearchInput
               value={selectedDistrict?.id || selectedDistrict?._id || ""}
               onChange={(val) => {
-                const found = filteredDistrictsForState.find(d => (d.id || d._id) === val);
+                if (isEpcUser) return;
+                const found = districtsList.find(d => (d.id || d._id) === val);
                 if (found) {
                   handleLocationChange(selectedState, found);
-                } else if (!isEpcUser) {
+                } else {
                   handleLocationChange(selectedState, null);
                 }
               }}
@@ -309,14 +324,16 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
               forceDown={true}
             />
           </div>
-          <button
-            type="button"
-            onClick={() => setPincodeModalOpen(true)}
-            className="hidden md:inline-block text-[10px] font-bold px-2 py-1 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25 border border-amber-500/30 cursor-pointer shrink-0 transition-colors"
-            title="Enter 6-digit Pincode"
-          >
-            {selectedPincode ? `PIN: ${selectedPincode}` : "Enter PIN"}
-          </button>
+          {!isEpcUser && (
+            <button
+              type="button"
+              onClick={() => setPincodeModalOpen(true)}
+              className="hidden md:inline-block text-[10px] font-bold px-2 py-1 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25 border border-amber-500/30 cursor-pointer shrink-0 transition-colors"
+              title="Enter 6-digit Pincode"
+            >
+              {selectedPincode ? `PIN: ${selectedPincode}` : "Enter PIN"}
+            </button>
+          )}
 
           {isEpcUser && (() => {
             const gstList = (Array.isArray(user?.gstNumbers) && user.gstNumbers.length > 0)
@@ -625,6 +642,10 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
         </AnimatePresence>,
         document.body
       )}
+      <PincodeLocationModal
+        isOpen={pincodeModalOpen}
+        onClose={() => setPincodeModalOpen(false)}
+      />
     </>
   );
 }

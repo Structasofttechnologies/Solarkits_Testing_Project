@@ -149,6 +149,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
       state_id: stateObj.id,
     };
 
+    localStorage.setItem("userLocationConfigured", "true");
     dispatch(
       setSelectedLocation({
         selectedState: stateObj,
@@ -187,6 +188,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
       return;
     }
 
+    localStorage.setItem("userLocationConfigured", "true");
     dispatch(
       setSelectedLocation({
         selectedState: foundState,

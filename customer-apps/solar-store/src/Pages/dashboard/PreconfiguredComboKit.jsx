@@ -219,24 +219,86 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
     ) : null);
   }, [selected, availableKits]);
 
-  // Get unique kit types from data
-  const comboKitTypeOptions = useMemo(() => {
-    let filteredKits = availableKits;
+  // Sellable kits with at least one assigned variant (matches displayed kit grid)
+  const validKits = useMemo(
+    () => availableKits.filter((k) => k.variants && k.variants.length > 0),
+    [availableKits]
+  );
 
+  const matchesComboKitType = (kit, value) => {
+    if (kit.hasNoAssignedVariants) return false;
+    return Boolean(kit.variants?.some((v) => v.productTier?.toLowerCase() === String(value).toLowerCase()));
+  };
+
+  const matchesPricePerKw = (kit, value) => {
+    const ranges = {
+      "0-25000": [0, 25000],
+      "25000-60000": [25000, 50000],
+      "50000-75000": [50000, 75000],
+      "75000-100000": [75000, 100000],
+      "100000+": [100000, Infinity],
+    };
+    const [min, max] = ranges[value] || [0, Infinity];
+    return Boolean(
+      kit.variants?.some((v) => {
+        const pricePerKw = v.ourPrice / (kit.capacityKW || 1);
+        return pricePerKw >= min && pricePerKw <= max;
+      })
+    );
+  };
+
+  const matchesPopularKits = (kit, value) => {
+    if (value === "all") return true;
+    const hasExplicitFlag = Boolean(
+      kit.isPopular ||
+      kit.is_popular ||
+      kit.popular ||
+      (kit.badge && /popular|best|trending/i.test(kit.badge)) ||
+      (kit.tags && kit.tags.some((t) => /popular|trending|bestseller/i.test(t)))
+    );
+    if (hasExplicitFlag) return true;
+    if (value === "popular" || value === "most_popular") {
+      return kit.capacityKW === 3 || kit.capacityKW === 5 || Boolean(kit.isPopular);
+    }
+    if (value === "trending") {
+      return kit.capacityKW === 5 || kit.capacityKW === 10;
+    }
+    if (value === "top_rated") {
+      return (kit.rating && kit.rating >= 4.5) || kit.capacityKW === 3;
+    }
+    return true;
+  };
+
+  const matchesGovtTender = (kit, value) => {
+    if (value === "govt_tender_only") return Boolean(kit.is_govt_tender);
+    if (value === "regular_only") return !kit.is_govt_tender;
+    return true;
+  };
+
+  // Base pool for Details Filters (respects active Quick Filters)
+  const detailsBaseKits = useMemo(() => {
+    let base = validKits;
+    if (filters.industryType && filters.industryType !== "all") {
+      base = base.filter((k) => matchesIndustryType(k, filters.industryType));
+    }
     if (filters.category && filters.category !== "all") {
-      filteredKits = filteredKits.filter(kit => kit.category?.toLowerCase() === filters.category.toLowerCase());
+      base = base.filter((k) => matchesCategory(k, filters.category));
     }
     if (filters.subCategory && filters.subCategory !== "all") {
-      filteredKits = filteredKits.filter(kit => kit.subCategory?.toLowerCase() === filters.subCategory.toLowerCase() || kit.usageType?.toLowerCase() === filters.subCategory.toLowerCase());
+      base = base.filter((k) => matchesSubCategory(k, filters.subCategory));
     }
     if (filters.systemType && filters.systemType !== "all") {
-      filteredKits = filteredKits.filter(kit => kit.projectType?.toLowerCase() === filters.systemType.toLowerCase() || kit.inverter?.type?.toLowerCase() === filters.systemType.toLowerCase());
+      base = base.filter((k) => matchesSystemType(k, filters.systemType));
     }
     if (filters.projectRange && filters.projectRange !== "all") {
-      filteredKits = filteredKits.filter(kit => String(kit.projectRange?.id) === String(filters.projectRange));
+      base = base.filter((k) => matchesProjectRange(k, filters.projectRange));
     }
+    return base;
+  }, [validKits, filters.industryType, filters.category, filters.subCategory, filters.systemType, filters.projectRange]);
 
-    const types = [...new Set(filteredKits
+  // Get unique kit types from data with dynamic counts
+  const comboKitTypeOptions = useMemo(() => {
+    const types = [...new Set(detailsBaseKits
       .filter(kit => !kit.hasNoAssignedVariants)
       .flatMap(kit =>
         kit.variants?.map(v => v.productTier) || []
@@ -244,13 +306,91 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
     )];
 
     return [
-      { value: "all", text: "All Combo Kit Types" },
+      { value: "all", text: "All Combo Kit Types", count: detailsBaseKits.length },
       ...types.map(type => ({
         value: type.toLowerCase(),
-        text: type
+        text: type,
+        count: detailsBaseKits.filter((k) => matchesComboKitType(k, type.toLowerCase())).length,
       }))
     ];
-  }, [availableKits, filters.category, filters.subCategory, filters.systemType, filters.projectRange]);
+  }, [detailsBaseKits]);
+
+  const pricePerKwOptions = useMemo(
+    () =>
+      (options.pricePerKw || []).map((opt) => ({
+        ...opt,
+        count:
+          opt.value === "all"
+            ? detailsBaseKits.length
+            : detailsBaseKits.filter((k) => matchesPricePerKw(k, opt.value)).length,
+      })),
+    [detailsBaseKits]
+  );
+
+  const popularKitsOptions = useMemo(
+    () =>
+      (options.popularKits || []).map((opt) => ({
+        ...opt,
+        count:
+          opt.value === "all"
+            ? detailsBaseKits.length
+            : detailsBaseKits.filter((k) => matchesPopularKits(k, opt.value)).length,
+      })),
+    [detailsBaseKits]
+  );
+
+  const govtTenderOptions = useMemo(
+    () =>
+      (options.govtTender || []).map((opt) => ({
+        ...opt,
+        count:
+          opt.value === "all"
+            ? detailsBaseKits.length
+            : detailsBaseKits.filter((k) => matchesGovtTender(k, opt.value)).length,
+      })),
+    [detailsBaseKits]
+  );
+
+  // Shared Quick-Filter matching helpers (used for both option counts and kit filtering)
+  const matchesIndustryType = (kit, value, id) => {
+    const kitInd = (kit.industryType || kit.industry_type_name || "").toLowerCase();
+    const selInd = String(value || "").toLowerCase();
+    if (kitInd && kitInd === selInd) return true;
+    if (kit.industry_type_id && (String(kit.industry_type_id) === String(value) || (id && String(kit.industry_type_id) === String(id)))) return true;
+    return Boolean(kitInd && selInd && (kitInd.includes(selInd) || selInd.includes(kitInd)));
+  };
+
+  const matchesCategory = (kit, value, id) => {
+    const kitCat = (kit.category || "").toLowerCase();
+    const selCat = String(value || "").toLowerCase();
+    if (kitCat && kitCat === selCat) return true;
+    if (kit.category_id && (String(kit.category_id) === String(value) || (id && String(kit.category_id) === String(id)))) return true;
+    return Boolean(kitCat && selCat && (kitCat.includes(selCat) || selCat.includes(kitCat)));
+  };
+
+  const matchesSubCategory = (kit, value, id) => {
+    const kitSub = (kit.subCategory || kit.usageType || "").toLowerCase();
+    const selSub = String(value || "").toLowerCase();
+    if (kitSub && kitSub === selSub) return true;
+    if (kit.subcategory_id && (String(kit.subcategory_id) === String(value) || (id && String(kit.subcategory_id) === String(id)))) return true;
+    return Boolean(kitSub && selSub && (kitSub.includes(selSub) || selSub.includes(kitSub)));
+  };
+
+  const matchesSystemType = (kit, value) => {
+    const kitType = (kit.projectType || kit.inverter?.type || kit.systemType || "").toLowerCase();
+    const selType = String(value || "").toLowerCase();
+    if (kitType && kitType === selType) return true;
+    return Boolean(kitType && selType && (kitType.includes(selType) || selType.includes(kitType)));
+  };
+
+  const matchesProjectRange = (kit, value) => {
+    if (!kit.projectRange) return false;
+    return (
+      String(kit.projectRange.id) === String(value) ||
+      String(kit.projectRange.text) === String(value) ||
+      String(kit.project_range_id) === String(value)
+    );
+  };
 
   const industryTypeOptions = useMemo(() => {
     const list = [];
@@ -259,26 +399,39 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
       shopHierarchy.forEach((ind) => {
         if (ind.name && !seen.has(ind.name.toLowerCase())) {
           seen.add(ind.name.toLowerCase());
-          list.push({ value: ind.name, text: ind.name, id: ind.id });
+          list.push({
+            value: ind.name,
+            text: ind.name,
+            id: ind.id,
+            count: validKits.filter((k) => matchesIndustryType(k, ind.name, ind.id)).length,
+          });
         }
       });
     }
-    availableKits.forEach((kit) => {
+    validKits.forEach((kit) => {
       const name = kit.industryType || kit.industry_type_name;
       if (name && !seen.has(name.toLowerCase())) {
         seen.add(name.toLowerCase());
-        list.push({ value: name, text: name });
+        list.push({
+          value: name,
+          text: name,
+          count: validKits.filter((k) => matchesIndustryType(k, name)).length,
+        });
       }
     });
 
     return [
-      { value: "all", text: "All Industry Types" },
+      { value: "all", text: "All Industry Types", count: validKits.length },
       ...list
     ];
-  }, [shopHierarchy, availableKits]);
+  }, [shopHierarchy, validKits]);
 
   const categoryOptions = useMemo(() => {
     const catMap = new Map();
+    const baseKits =
+      filters.industryType && filters.industryType !== "all"
+        ? validKits.filter((k) => matchesIndustryType(k, filters.industryType))
+        : validKits;
 
     if (shopHierarchy && shopHierarchy.length > 0) {
       let relevantInds = shopHierarchy;
@@ -292,34 +445,42 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
       relevantInds.forEach(ind => {
         (ind.categories || []).forEach(cat => {
           if (cat.name && !catMap.has(cat.name.toLowerCase())) {
-            catMap.set(cat.name.toLowerCase(), { value: cat.name, text: cat.name, id: cat.id });
+            catMap.set(cat.name.toLowerCase(), {
+              value: cat.name,
+              text: cat.name,
+              id: cat.id,
+              count: baseKits.filter((k) => matchesCategory(k, cat.name, cat.id)).length,
+            });
           }
         });
       });
     }
 
-    let filteredKits = availableKits;
-    if (filters.industryType && filters.industryType !== "all") {
-      filteredKits = filteredKits.filter(kit => {
-        const ind = (kit.industryType || kit.industry_type_name || "").toLowerCase();
-        const sel = filters.industryType.toLowerCase();
-        return ind === sel || (kit.industry_type_id && String(kit.industry_type_id) === String(filters.industryType)) || ind.includes(sel) || sel.includes(ind);
-      });
-    }
-    filteredKits.forEach(kit => {
+    baseKits.forEach(kit => {
       if (kit.category && !catMap.has(kit.category.toLowerCase())) {
-        catMap.set(kit.category.toLowerCase(), { value: kit.category, text: kit.category });
+        catMap.set(kit.category.toLowerCase(), {
+          value: kit.category,
+          text: kit.category,
+          count: baseKits.filter((k) => matchesCategory(k, kit.category)).length,
+        });
       }
     });
 
     return [
-      { value: "all", text: "All Categories" },
+      { value: "all", text: "All Categories", count: baseKits.length },
       ...Array.from(catMap.values())
     ];
-  }, [shopHierarchy, availableKits, filters.industryType]);
+  }, [shopHierarchy, validKits, filters.industryType]);
 
   const subCategoryOptions = useMemo(() => {
     const subsMap = new Map();
+    let baseKits = validKits;
+    if (filters.industryType && filters.industryType !== "all") {
+      baseKits = baseKits.filter((k) => matchesIndustryType(k, filters.industryType));
+    }
+    if (filters.category && filters.category !== "all") {
+      baseKits = baseKits.filter((k) => matchesCategory(k, filters.category));
+    }
 
     if (shopHierarchy && shopHierarchy.length > 0) {
       let relevantInds = shopHierarchy;
@@ -338,7 +499,8 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
                   value: sub.name,
                   text: sub.name,
                   id: sub.id,
-                  image: sub.image || null
+                  image: sub.image || null,
+                  count: baseKits.filter((k) => matchesSubCategory(k, sub.name, sub.id)).length,
                 });
               }
             });
@@ -347,36 +509,36 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
       });
     }
 
-    let filteredKits = availableKits;
-    if (filters.industryType && filters.industryType !== "all") {
-      filteredKits = filteredKits.filter(kit => {
-        const ind = (kit.industryType || kit.industry_type_name || "").toLowerCase();
-        const sel = filters.industryType.toLowerCase();
-        return ind === sel || (kit.industry_type_id && String(kit.industry_type_id) === String(filters.industryType)) || ind.includes(sel) || sel.includes(ind);
-      });
-    }
-    if (filters.category && filters.category !== "all") {
-      filteredKits = filteredKits.filter(kit => kit.category?.toLowerCase() === filters.category.toLowerCase());
-    }
-    filteredKits.forEach(kit => {
+    baseKits.forEach(kit => {
       const subName = kit.subCategory || kit.usageType;
       if (subName && !subsMap.has(subName.toLowerCase())) {
         subsMap.set(subName.toLowerCase(), {
           value: subName,
           text: subName,
-          image: kit.usageTypeImage || null
+          image: kit.usageTypeImage || null,
+          count: baseKits.filter((k) => matchesSubCategory(k, subName)).length,
         });
       }
     });
 
     return [
-      { value: "all", text: "All Sub-Categories" },
+      { value: "all", text: "All Sub-Categories", count: baseKits.length },
       ...Array.from(subsMap.values())
     ];
-  }, [shopHierarchy, availableKits, filters.industryType, filters.category]);
+  }, [shopHierarchy, validKits, filters.industryType, filters.category]);
 
   const systemTypeOptions = useMemo(() => {
     const typesMap = new Map();
+    let baseKits = validKits;
+    if (filters.industryType && filters.industryType !== "all") {
+      baseKits = baseKits.filter((k) => matchesIndustryType(k, filters.industryType));
+    }
+    if (filters.category && filters.category !== "all") {
+      baseKits = baseKits.filter((k) => matchesCategory(k, filters.category));
+    }
+    if (filters.subCategory && filters.subCategory !== "all") {
+      baseKits = baseKits.filter((k) => matchesSubCategory(k, filters.subCategory));
+    }
 
     if (shopHierarchy && shopHierarchy.length > 0) {
       let relevantInds = shopHierarchy;
@@ -396,7 +558,8 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
                     typesMap.set(mt.name.toLowerCase(), {
                       value: mt.name,
                       text: mt.name,
-                      id: mt.id || mt.type_id
+                      id: mt.id || mt.type_id,
+                      count: baseKits.filter((k) => matchesSystemType(k, mt.name)).length,
                     });
                   }
                 });
@@ -407,35 +570,38 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
       });
     }
 
-    let filteredKits = availableKits;
-    if (filters.industryType && filters.industryType !== "all") {
-      filteredKits = filteredKits.filter(kit => {
-        const ind = (kit.industryType || kit.industry_type_name || "").toLowerCase();
-        const sel = filters.industryType.toLowerCase();
-        return ind === sel || (kit.industry_type_id && String(kit.industry_type_id) === String(filters.industryType)) || ind.includes(sel) || sel.includes(ind);
-      });
-    }
-    if (filters.category && filters.category !== "all") {
-      filteredKits = filteredKits.filter(kit => kit.category?.toLowerCase() === filters.category.toLowerCase());
-    }
-    if (filters.subCategory && filters.subCategory !== "all") {
-      filteredKits = filteredKits.filter(kit => (kit.subCategory?.toLowerCase() === filters.subCategory.toLowerCase() || kit.usageType?.toLowerCase() === filters.subCategory.toLowerCase()));
-    }
-    filteredKits.forEach(kit => {
+    baseKits.forEach(kit => {
       const typeName = kit.projectType || kit.inverter?.type || kit.systemType;
       if (typeName && !typesMap.has(typeName.toLowerCase())) {
-        typesMap.set(typeName.toLowerCase(), { value: typeName, text: typeName });
+        typesMap.set(typeName.toLowerCase(), {
+          value: typeName,
+          text: typeName,
+          count: baseKits.filter((k) => matchesSystemType(k, typeName)).length,
+        });
       }
     });
 
     return [
-      { value: "all", text: "All System Types" },
+      { value: "all", text: "All System Types", count: baseKits.length },
       ...Array.from(typesMap.values())
     ];
-  }, [shopHierarchy, availableKits, filters.industryType, filters.category, filters.subCategory]);
+  }, [shopHierarchy, validKits, filters.industryType, filters.category, filters.subCategory]);
 
   const projectRangeOptions = useMemo(() => {
     const rangesMap = new Map();
+    let baseKits = validKits;
+    if (filters.industryType && filters.industryType !== "all") {
+      baseKits = baseKits.filter((k) => matchesIndustryType(k, filters.industryType));
+    }
+    if (filters.category && filters.category !== "all") {
+      baseKits = baseKits.filter((k) => matchesCategory(k, filters.category));
+    }
+    if (filters.subCategory && filters.subCategory !== "all") {
+      baseKits = baseKits.filter((k) => matchesSubCategory(k, filters.subCategory));
+    }
+    if (filters.systemType && filters.systemType !== "all") {
+      baseKits = baseKits.filter((k) => matchesSystemType(k, filters.systemType));
+    }
 
     if (shopHierarchy && shopHierarchy.length > 0) {
       let relevantInds = shopHierarchy;
@@ -458,7 +624,8 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
                         rangesMap.set(idVal, {
                           value: idVal,
                           text: r.range_label || `${r.min_value} - ${r.max_value} ${r.unit_symbol || 'kW'}`,
-                          min: r.min_value || 0
+                          min: r.min_value || 0,
+                          count: baseKits.filter((k) => matchesProjectRange(k, idVal)).length,
                         });
                       }
                     });
@@ -471,31 +638,15 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
       });
     }
 
-    let filteredKits = availableKits;
-    if (filters.industryType && filters.industryType !== "all") {
-      filteredKits = filteredKits.filter(kit => {
-        const ind = (kit.industryType || kit.industry_type_name || "").toLowerCase();
-        const sel = filters.industryType.toLowerCase();
-        return ind === sel || (kit.industry_type_id && String(kit.industry_type_id) === String(filters.industryType)) || ind.includes(sel) || sel.includes(ind);
-      });
-    }
-    if (filters.category && filters.category !== "all") {
-      filteredKits = filteredKits.filter(kit => kit.category?.toLowerCase() === filters.category.toLowerCase());
-    }
-    if (filters.subCategory && filters.subCategory !== "all") {
-      filteredKits = filteredKits.filter(kit => (kit.subCategory?.toLowerCase() === filters.subCategory.toLowerCase() || kit.usageType?.toLowerCase() === filters.subCategory.toLowerCase()));
-    }
-    if (filters.systemType && filters.systemType !== "all") {
-      filteredKits = filteredKits.filter(kit => (kit.projectType?.toLowerCase() === filters.systemType.toLowerCase() || kit.inverter?.type?.toLowerCase() === filters.systemType.toLowerCase() || kit.systemType?.toLowerCase() === filters.systemType.toLowerCase()));
-    }
-    filteredKits.forEach(kit => {
+    baseKits.forEach(kit => {
       if (kit.projectRange) {
         const idVal = String(kit.projectRange.id || kit.projectRange.text);
         if (idVal && !rangesMap.has(idVal)) {
           rangesMap.set(idVal, {
             value: idVal,
             text: kit.projectRange.text || idVal,
-            min: kit.projectRange.min || 0
+            min: kit.projectRange.min || 0,
+            count: baseKits.filter((k) => matchesProjectRange(k, idVal)).length,
           });
         }
       }
@@ -504,10 +655,10 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
     const uniqueRanges = Array.from(rangesMap.values()).sort((a, b) => (a.min || 0) - (b.min || 0));
 
     return [
-      { value: "all", text: "All Project Ranges" },
-      ...uniqueRanges.map(r => ({ value: r.value, text: r.text }))
+      { value: "all", text: "All Project Ranges", count: baseKits.length },
+      ...uniqueRanges.map(r => ({ value: r.value, text: r.text, count: r.count }))
     ];
-  }, [shopHierarchy, availableKits, filters.industryType, filters.category, filters.subCategory, filters.systemType]);
+  }, [shopHierarchy, validKits, filters.industryType, filters.category, filters.subCategory, filters.systemType]);
 
   const getDropdownOptions = (key) => {
     switch (key) {
@@ -523,8 +674,12 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
         return systemTypeOptions;
       case "projectRange":
         return projectRangeOptions;
+      case "pricePerKw":
+        return pricePerKwOptions;
       case "popularKits":
-        return options.popularKits || [];
+        return popularKitsOptions;
+      case "govtTender":
+        return govtTenderOptions;
       case "frequencyBuyer":
         return options.frequencyBuyer || [];
       default:
@@ -676,79 +831,29 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
 
       result = result.filter((k) => {
         switch (key) {
-          case "industryType": {
-            const kitInd = (k.industryType || k.industry_type_name || "").toLowerCase();
-            const selInd = value.toLowerCase();
-            if (kitInd === selInd) return true;
-            if (k.industry_type_id && String(k.industry_type_id) === String(value)) return true;
-            return kitInd.includes(selInd) || selInd.includes(kitInd);
-          }
+          case "industryType":
+            return matchesIndustryType(k, value);
 
-          case "category": {
-            const kitCat = (k.category || "").toLowerCase();
-            const selCat = value.toLowerCase();
-            if (kitCat === selCat) return true;
-            if (k.category_id && String(k.category_id) === String(value)) return true;
-            return kitCat.includes(selCat) || selCat.includes(kitCat);
-          }
+          case "category":
+            return matchesCategory(k, value);
 
-          case "subCategory": {
-            const kitSub = (k.subCategory || k.usageType || "").toLowerCase();
-            const selSub = value.toLowerCase();
-            if (kitSub === selSub) return true;
-            if (k.subcategory_id && String(k.subcategory_id) === String(value)) return true;
-            return kitSub.includes(selSub) || selSub.includes(kitSub);
-          }
+          case "subCategory":
+            return matchesSubCategory(k, value);
 
-          case "systemType": {
-            const kitType = (k.projectType || k.inverter?.type || k.systemType || "").toLowerCase();
-            const selType = value.toLowerCase();
-            if (kitType === selType) return true;
-            return kitType.includes(selType) || selType.includes(kitType);
-          }
+          case "systemType":
+            return matchesSystemType(k, value);
 
           case "subProjectType":
             return k.subProjectType?.toLowerCase() === value.toLowerCase();
 
           case "comboKitType":
-            if (k.hasNoAssignedVariants) return false;
-            return k.variants?.some(v => v.productTier?.toLowerCase() === value);
+            return matchesComboKitType(k, value);
 
-          case "pricePerKw": {
-            const hasVariantInRange = k.variants?.some(v => {
-              const pricePerKw = v.ourPrice / (k.capacityKW || 1);
-              const ranges = {
-                "0-25000": [0, 25000], "25000-60000": [25000, 50000], "50000-75000": [50000, 75000], "75000-100000": [75000, 100000], "100000+": [100000, Infinity],
-              };
-              const [min, max] = ranges[value] || [0, Infinity];
-              return pricePerKw >= min && pricePerKw <= max;
-            });
-            return hasVariantInRange;
-          }
+          case "pricePerKw":
+            return matchesPricePerKw(k, value);
 
-          case "popularKits": {
-            if (value === "all") return true;
-            const hasExplicitFlag = Boolean(
-              k.isPopular ||
-              k.is_popular ||
-              k.popular ||
-              (k.badge && /popular|best|trending/i.test(k.badge)) ||
-              (k.tags && k.tags.some(t => /popular|trending|bestseller/i.test(t)))
-            );
-            if (hasExplicitFlag) return true;
-
-            // Frontend fallback when backend is not connected yet
-            if (value === "popular" || value === "most_popular") {
-              return k.capacityKW === 3 || k.capacityKW === 5 || Boolean(k.isPopular);
-            }
-            if (value === "trending") {
-              return k.capacityKW === 5 || k.capacityKW === 10;
-            }
-            if (value === "top_rated") {
-              return (k.rating && k.rating >= 4.5) || k.capacityKW === 3;
-            }
-            return true;
-          }
+          case "popularKits":
+            return matchesPopularKits(k, value);
 
           case "frequencyBuyer": {
             if (value === "all") return true;
@@ -774,10 +879,8 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
             return true;
           }
 
-          case "projectRange": {
-            if (!k.projectRange) return false;
-            return String(k.projectRange.id) === String(value) || String(k.projectRange.text) === String(value) || String(k.project_range_id) === String(value);
-          }
+          case "projectRange":
+            return matchesProjectRange(k, value);
 
           case "capacityKW":
             // Handled above in capacity quick filter
@@ -920,9 +1023,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
           }
 
           case "govtTender":
-            if (value === "govt_tender_only") return Boolean(k.is_govt_tender);
-            if (value === "regular_only") return !k.is_govt_tender;
-            return true;
+            return matchesGovtTender(k, value);
 
           default:
             return true;
@@ -1199,7 +1300,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
                                   ? "Price Per Kw"
                                   : key.replace(/([A-Z])/g, " $1").replace(/^./, str => str.toUpperCase())
                       }
-                      options={key === "comboKitType" ? getDropdownOptions(key) : (options[key] || getDropdownOptions(key))}
+                      options={getDropdownOptions(key)}
                       value={filters[key]}
                       onChange={(val) => setFilters((prev) => ({ ...prev, [key]: val }))}
                       className="w-full"
@@ -1384,7 +1485,9 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
               <h3 className="text-base sm:text-lg font-black text-white mt-0.5">
                 Solar Combo Kits for{" "}
                 <span className="text-amber-400">
-                  {selectedDistrict?.name || "All India"}, {selectedState?.name || ""}
+                  {selectedDistrict?.name
+                    ? `${selectedDistrict.name}${selectedState?.name ? `, ${selectedState.name}` : ""}`
+                    : "All India"}
                 </span>
               </h3>
               <p className="text-xs text-blue-200/80 mt-0.5">
@@ -1406,17 +1509,17 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
         </div>
 
         {/* Search + Controls */}
-        <div className="bg-surface rounded-xl shadow-sm border border-border p-4 mb-6">
-          <div className="flex flex-col lg:flex-row gap-4 items-start lg:items-center">
+        <div className="bg-surface rounded-2xl shadow-sm border border-border p-4 sm:p-5 mb-5">
+          <div className="flex flex-col lg:flex-row gap-3 items-stretch lg:items-center">
             {/* Search */}
             <div className="relative flex-1 w-full">
-              <FiSearch className="absolute left-3 top-1/2 transform -translate-y-1/2 text-text-muted" size={18} />
+              <FiSearch className="absolute left-3.5 top-1/2 transform -translate-y-1/2 text-text-muted" size={17} />
               <input
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder="Search by kit name, brand, capacity (e.g. 3kW), type..."
-                className="w-full pl-10 pr-10 py-3 text-sm border border-border rounded-xl focus:outline-none focus:ring-2 focus:ring-primary bg-surface-hover"
+                className="w-full h-10 pl-10 pr-10 text-sm border border-border rounded-xl focus:outline-none focus:ring-2 focus:ring-primary bg-surface-hover"
               />
               {searchTerm && (
                 <IconButton
@@ -1568,16 +1671,16 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
 
             {/* Main Filters */}
             <div className="bg-surface-hover rounded-xl p-4 border border-border">
-              <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center justify-between mb-3 pb-2 border-b border-border/60">
                 <div className="flex items-center gap-2">
-                  <FiPackage className="text-primary dark:text-info" size={18} />
-                  <h3 className="font-semibold text-text-primary dark:text-info">Quick Filters</h3>
+                  <FiPackage className="text-primary dark:text-info" size={17} />
+                  <h3 className="text-sm font-bold text-text-primary dark:text-info">Quick Filters</h3>
                 </div>
                 <Button onClick={clearMainFilters} variant="link" size="sm">
                   Clear Main
                 </Button>
               </div>
-              <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3.5">
                 <Dropdown
                   label="Industry Type"
                   options={industryTypeOptions}
@@ -1611,7 +1714,9 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
                   value={filters.subCategory}
                   onChange={(val) => setFilters((prev) => ({
                     ...prev,
-                    subCategory: val
+                    subCategory: val,
+                    systemType: "all",
+                    projectRange: "all"
                   }))}
                   className="w-full"
                 />
@@ -1621,7 +1726,8 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
                   value={filters.systemType}
                   onChange={(val) => setFilters((prev) => ({
                     ...prev,
-                    systemType: val
+                    systemType: val,
+                    projectRange: "all"
                   }))}
                   className="w-full"
                 />
@@ -1639,17 +1745,17 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
             </div>
 
             {/* Details Filters */}
-            <div className="bg-surface-hover rounded-xl p-4 border border-border mt-4">
-              <div className="flex items-center justify-between mb-3">
+            <div className="bg-surface-hover rounded-xl p-4 border border-border mt-3.5">
+              <div className="flex items-center justify-between mb-3 pb-2 border-b border-border/60">
                 <div className="flex items-center gap-2">
-                  <FiTrendingUp className="text-primary dark:text-info" size={18} />
-                  <h3 className="font-semibold text-text-primary dark:text-info">Details Filters</h3>
+                  <FiTrendingUp className="text-primary dark:text-info" size={17} />
+                  <h3 className="text-sm font-bold text-text-primary dark:text-info">Details Filters</h3>
                 </div>
                 <Button onClick={clearSubFilters} variant="link" size="sm">
                   Clear Details
                 </Button>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
                 {subFilterKeys.map((key) => (
                   <Dropdown
                     key={key}
@@ -1666,7 +1772,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
                                 ? "Price Per Kw"
                                 : key.replace(/([A-Z])/g, " $1").replace(/^./, str => str.toUpperCase())
                     }
-                    options={key === "comboKitType" ? getDropdownOptions(key) : (options[key] || getDropdownOptions(key))}
+                    options={getDropdownOptions(key)}
                     value={filters[key]}
                     onChange={(val) => setFilters((prev) => ({ ...prev, [key]: val }))}
                     className="w-full"
@@ -1678,10 +1784,10 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
         </div>
 
         {/* Main Content */}
-        <div className="flex gap-6">
+        <div className="flex flex-col lg:flex-row gap-6 items-start">
           {/* Sidebar - Desktop */}
-          <aside className="hidden lg:block w-64 flex-shrink-0">
-            <div className="bg-surface rounded-xl border border-border shadow-sm sticky top-4">
+          <aside className="hidden lg:block w-64 xl:w-72 flex-shrink-0">
+            <div className="bg-surface rounded-2xl border border-border shadow-sm sticky top-20 overflow-hidden">
               <div className="bg-gradient-to-r from-primary to-primary-end px-4 py-3 rounded-t-xl">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
@@ -1711,8 +1817,8 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
           {/* Kits Grid/List */}
           <main className="flex-1 min-w-0 w-full">
             {/* System Capacity Quick Selection Bar */}
-            <div className="bg-surface rounded-xl p-3 border border-border mb-5 shadow-sm">
-              <div className="flex items-center gap-2 overflow-x-auto scrollbar-none pb-1 sm:pb-0">
+            <div className="bg-surface rounded-2xl p-3 sm:p-3.5 border border-border mb-5 shadow-sm">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-bold text-text-secondary whitespace-nowrap px-2">
                   System Capacity:
                 </span>
@@ -1723,8 +1829,8 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
                     setFilters(prev => ({ ...prev, capacityKW: "all" }));
                   }}
                   className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${(selectedCapacity === null && (!filters.capacityKW || filters.capacityKW === "all"))
-                      ? "bg-primary text-white shadow-xs"
-                      : "bg-surface-hover text-text-secondary hover:text-text-primary border border-border/60"
+                    ? "bg-primary text-white shadow-xs"
+                    : "bg-surface-hover text-text-secondary hover:text-text-primary border border-border/60"
                     }`}
                 >
                   All Capacities
@@ -1741,8 +1847,8 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
                         setFilters(prev => ({ ...prev, capacityKW: newCap !== null ? String(newCap) : "all" }));
                       }}
                       className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${isSelected
-                          ? "bg-primary text-white shadow-xs"
-                          : "bg-surface-hover text-text-secondary hover:text-text-primary border border-border/60"
+                        ? "bg-primary text-white shadow-xs"
+                        : "bg-surface-hover text-text-secondary hover:text-text-primary border border-border/60"
                         }`}
                     >
                       <span>{cap.label}</span>
