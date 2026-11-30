@@ -40,6 +40,9 @@ const schema = new mongoose.Schema(
     },
     cluster_name: { type: String, trim: true, default: '', index: true },
     cluster_code: { type: String, trim: true, default: '', index: true },
+    group_ids: [{ type: mongoose.Schema.Types.ObjectId, ref: 'marketing_groups' }],
+    group_names: [{ type: String, trim: true }],
+    kit_capacity_kw: { type: Number, default: null },
     dynamic_fields: { type: mongoose.Schema.Types.Mixed, default: {} },
     source_file_name: { type: String, trim: true, default: '' },
     promotion_status: {

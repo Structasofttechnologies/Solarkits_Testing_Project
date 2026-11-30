@@ -31,6 +31,8 @@ import {
   fetchBulkUploadAllClusters,
   fetchBulkUploadEpcTypes,
   fetchBulkUploadLeadSources,
+  fetchBulkUploadGroups,
+  createBulkUploadGroup,
 } from './fetchBulkUploadMetadata';
 
 const MATCH_BADGE_MAP = {
@@ -67,6 +69,7 @@ export default function DynamicBulkUploadModal({
     epcType: false,
     leadSource: false,
     remarks: false,
+    groups: false,
   },
   allowCustomColumns = true,
   customColumnsDefaultOn = false,
@@ -95,6 +98,9 @@ export default function DynamicBulkUploadModal({
   const [allIndiaClusters, setAllIndiaClusters] = useState([]);
   const [epcTypesList, setEpcTypesList] = useState([]);
   const [leadSourcesList, setLeadSourcesList] = useState([]);
+  const [groupsList, setGroupsList] = useState([]);
+  const [newGroupName, setNewGroupName] = useState('');
+  const [creatingGroup, setCreatingGroup] = useState(false);
   const [loadingMeta, setLoadingMeta] = useState(false);
 
   const [batchDefaults, setBatchDefaults] = useState({
@@ -105,6 +111,8 @@ export default function DynamicBulkUploadModal({
     default_epc_type: '',
     default_lead_source: '',
     default_remarks: '',
+    default_group_ids: [],
+    default_group_names: [],
   });
 
   // Uploaded spreadsheet state + Dynamic Auto-Mapping
@@ -115,13 +123,17 @@ export default function DynamicBulkUploadModal({
   const [parseError, setParseError] = useState('');
   const [parsingFile, setParsingFile] = useState(false);
 
-  // Step 3: Editable preview rows + filter
+  // Step 3: Editable preview rows + filter + bulk selection
   const [previewRows, setPreviewRows] = useState([]);
   const [reviewFilter, setReviewFilter] = useState('all'); // 'all' | 'valid' | 'errors'
+  const [previewPage, setPreviewPage] = useState(1);
+  const PREVIEW_PAGE_SIZE = 50;
+  const [selectedRowIndices, setSelectedRowIndices] = useState(() => new Set());
   const [showColumnMapper, setShowColumnMapper] = useState(true);
 
   // Submission & Option B duplicate result state
   const [submitting, setSubmitting] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(null);
   const [submitResult, setSubmitResult] = useState(null);
 
   // Initialize Step 1 defaults & fetch live DB metadata when modal opens
@@ -139,6 +151,7 @@ export default function DynamicBulkUploadModal({
     setRawRecords([]);
     setHeaderMappings([]);
     setPreviewRows([]);
+    setSelectedRowIndices(new Set());
     setParseError('');
     setSubmitResult(null);
     setReviewFilter('all');
@@ -150,6 +163,8 @@ export default function DynamicBulkUploadModal({
       default_epc_type: '',
       default_lead_source: '',
       default_remarks: '',
+      default_group_ids: [],
+      default_group_names: [],
       ...(initialBatchDefaults || {}),
     });
 
@@ -162,12 +177,14 @@ export default function DynamicBulkUploadModal({
         ? (hasLeadSourceOverride ? Promise.resolve(leadSourcesOptions) : fetchBulkUploadLeadSources())
         : Promise.resolve([]),
       fetchBulkUploadAllClusters(),
+      fetchBulkUploadGroups(),
     ])
-      .then(([states, epcTypes, sources, allClus]) => {
+      .then(([states, epcTypes, sources, allClus, groups]) => {
         setStatesList(states || []);
         setEpcTypesList(epcTypes || []);
         setLeadSourcesList(sources || []);
         setAllIndiaClusters(allClus || []);
+        setGroupsList(groups || []);
       })
       .finally(() => setLoadingMeta(false));
   }, [isOpen]);
@@ -531,6 +548,59 @@ export default function DynamicBulkUploadModal({
 
   const handleRemovePreviewRow = (rowIndex) => {
     setPreviewRows((prev) => prev.filter((r) => r._rowIndex !== rowIndex));
+    setSelectedRowIndices((prev) => {
+      if (!prev.has(rowIndex)) return prev;
+      const next = new Set(prev);
+      next.delete(rowIndex);
+      return next;
+    });
+  };
+
+  const handleToggleSelectRow = (rowIndex) => {
+    setSelectedRowIndices((prev) => {
+      const next = new Set(prev);
+      if (next.has(rowIndex)) next.delete(rowIndex);
+      else next.add(rowIndex);
+      return next;
+    });
+  };
+
+  const handleToggleSelectAllVisible = () => {
+    const visibleIds = filteredPreviewRows.map((r) => r._rowIndex);
+    if (visibleIds.length === 0) return;
+    const allVisibleSelected = visibleIds.every((id) => selectedRowIndices.has(id));
+    setSelectedRowIndices((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        visibleIds.forEach((id) => next.delete(id));
+      } else {
+        visibleIds.forEach((id) => next.add(id));
+      }
+      return next;
+    });
+  };
+
+  const handleSelectAllInvalid = () => {
+    setSelectedRowIndices(new Set(errorRows.map((r) => r._rowIndex)));
+    if (errorRows.length > 0) setReviewFilter('errors');
+  };
+
+  const handleDeleteSelectedRows = () => {
+    if (selectedRowIndices.size === 0) return;
+    setPreviewRows((prev) => prev.filter((r) => !selectedRowIndices.has(r._rowIndex)));
+    setSelectedRowIndices(new Set());
+  };
+
+  const handleDeleteAllInvalid = () => {
+    if (errorRows.length === 0) return;
+    const invalidIds = new Set(errorRows.map((r) => r._rowIndex));
+    setPreviewRows((prev) => prev.filter((r) => !invalidIds.has(r._rowIndex)));
+    setSelectedRowIndices((prev) => {
+      const next = new Set(prev);
+      invalidIds.forEach((id) => next.delete(id));
+      return next;
+    });
+    if (reviewFilter === 'errors') setReviewFilter('all');
   };
 
   const activeFieldList = useMemo(
@@ -573,9 +643,21 @@ export default function DynamicBulkUploadModal({
     return previewRows;
   }, [previewRows, validRows, errorRows, reviewFilter]);
 
+  const previewTotalPages = Math.max(1, Math.ceil(filteredPreviewRows.length / PREVIEW_PAGE_SIZE));
+  const safePreviewPage = Math.min(previewPage, previewTotalPages);
+  const paginatedPreviewRows = useMemo(() => {
+    const start = (safePreviewPage - 1) * PREVIEW_PAGE_SIZE;
+    return filteredPreviewRows.slice(start, start + PREVIEW_PAGE_SIZE);
+  }, [filteredPreviewRows, safePreviewPage]);
+
+  useEffect(() => {
+    setPreviewPage(1);
+  }, [reviewFilter, previewRows.length]);
+
   const handleConfirmImport = async () => {
     if (validRows.length === 0 || typeof onSubmitImport !== 'function') return;
     setSubmitting(true);
+    setUploadProgress(null);
     setParseError('');
     try {
       const customFieldsMeta = managedFieldOptions.filter((f) => f.isCustomField);
@@ -607,12 +689,14 @@ export default function DynamicBulkUploadModal({
         fieldOptions: managedFieldOptions,
         batchDefaults,
         captureCustomColumns,
+        onProgress: (done, total) => setUploadProgress({ done, total }),
       });
       setSubmitResult(res || { success: true, message: `Imported ${preparedValidRows.length} record(s).` });
     } catch (err) {
       setParseError(err?.response?.data?.message || err?.message || 'Bulk upload failed.');
     } finally {
       setSubmitting(false);
+      setUploadProgress(null);
     }
   };
 
@@ -1021,6 +1105,127 @@ export default function DynamicBulkUploadModal({
                   </div>
                 )}
                 </div>
+
+                {/* Kit-wise & Custom Group Assignment + Inline Create (Lead Marketing only) */}
+                {enableDefaultFields.groups && (
+                <div className="pt-3 border-t border-slate-200 dark:border-slate-700 space-y-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <span className="text-[11px] font-extrabold text-slate-800 dark:text-slate-100">
+                        Assign Kit-wise / Custom Group(s) to Uploaded Batch
+                      </span>
+                      <p className="text-[10px] text-slate-500">
+                        Select existing Kit groups (1 kW, 2 kW, 3 kW, etc.) or create a new group to filter later across EPCs, Maps &amp; Campaigns
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={newGroupName}
+                        onChange={(e) => setNewGroupName(e.target.value)}
+                        onKeyDown={async (e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            const trimmed = newGroupName.trim();
+                            if (!trimmed || creatingGroup) return;
+                            try {
+                              setCreatingGroup(true);
+                              const res = await createBulkUploadGroup({ name: trimmed });
+                              const created = res?.data;
+                              if (created?._id) {
+                                setGroupsList((prev) =>
+                                  prev.some((g) => String(g._id) === String(created._id)) ? prev : [...prev, created]
+                                );
+                                handleBatchDefaultChange({
+                                  default_group_ids: Array.from(new Set([...(batchDefaults.default_group_ids || []), created._id])),
+                                  default_group_names: Array.from(new Set([...(batchDefaults.default_group_names || []), created.name])),
+                                });
+                                setNewGroupName('');
+                              }
+                            } catch (_) {} finally {
+                              setCreatingGroup(false);
+                            }
+                          }
+                        }}
+                        placeholder="New group name (e.g. 2 kW Group / Subsidy EPCs)"
+                        className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs w-56"
+                      />
+                      <button
+                        type="button"
+                        disabled={!newGroupName.trim() || creatingGroup}
+                        onClick={async () => {
+                          const trimmed = newGroupName.trim();
+                          if (!trimmed || creatingGroup) return;
+                          try {
+                            setCreatingGroup(true);
+                            const res = await createBulkUploadGroup({ name: trimmed });
+                            const created = res?.data;
+                            if (created?._id) {
+                              setGroupsList((prev) =>
+                                prev.some((g) => String(g._id) === String(created._id)) ? prev : [...prev, created]
+                              );
+                              handleBatchDefaultChange({
+                                default_group_ids: Array.from(new Set([...(batchDefaults.default_group_ids || []), created._id])),
+                                default_group_names: Array.from(new Set([...(batchDefaults.default_group_names || []), created.name])),
+                              });
+                              setNewGroupName('');
+                            }
+                          } catch (_) {} finally {
+                            setCreatingGroup(false);
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        <FiPlus className="w-3 h-3" /> {creatingGroup ? 'Creating...' : 'Create Group'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {groupsList.map((g) => {
+                      const selectedIds = batchDefaults.default_group_ids || [];
+                      const isChecked = selectedIds.some((id) => String(id) === String(g._id));
+                      return (
+                        <button
+                          key={g._id}
+                          type="button"
+                          onClick={() => {
+                            const nextIds = isChecked
+                              ? selectedIds.filter((id) => String(id) !== String(g._id))
+                              : [...selectedIds, g._id];
+                            const nextNames = groupsList
+                              .filter((item) => nextIds.some((id) => String(id) === String(item._id)))
+                              .map((item) => item.name);
+                            handleBatchDefaultChange({
+                              default_group_ids: nextIds,
+                              default_group_names: nextNames,
+                            });
+                          }}
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer transition inline-flex items-center gap-1.5 ${
+                            isChecked
+                              ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                              : 'bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                          }`}
+                        >
+                          <span>{g.name}</span>
+                          {g.group_type === 'kit' && (
+                            <span
+                              className={`text-[9px] px-1.5 py-0.2 rounded-full uppercase ${
+                                isChecked ? 'bg-white/20 text-white' : 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
+                              }`}
+                            >
+                              Kit
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                    {groupsList.length === 0 && (
+                      <span className="text-[11px] text-slate-400">Loading dynamic kit &amp; custom groups...</span>
+                    )}
+                  </div>
+                </div>
+                )}
               </div>
             )}
           </div>
@@ -1175,7 +1380,7 @@ export default function DynamicBulkUploadModal({
                   </p>
                 </div>
 
-                <div className="flex items-center gap-1.5 text-xs font-bold">
+                <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold">
                   <button
                     type="button"
                     onClick={() => setReviewFilter('all')}
@@ -1212,10 +1417,87 @@ export default function DynamicBulkUploadModal({
                 </div>
               </div>
 
+              {(errorRows.length > 0 || selectedRowIndices.size > 0) && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl border border-rose-200/80 dark:border-rose-900/60 bg-rose-50/50 dark:bg-rose-950/20 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {errorRows.length > 0 && (
+                      <span className="text-[11px] font-bold text-rose-700 dark:text-rose-300 flex items-center gap-1.5">
+                        <FiAlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        {errorRows.length} invalid / fake / incomplete lead(s) filtered for review
+                      </span>
+                    )}
+                    {selectedRowIndices.size > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-[10px] font-black">
+                        {selectedRowIndices.size} selected
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {errorRows.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleSelectAllInvalid}
+                        className="px-2.5 py-1 rounded-lg border border-rose-300 dark:border-rose-700 bg-white dark:bg-slate-900 text-rose-700 dark:text-rose-300 text-[11px] font-bold hover:bg-rose-100/70 cursor-pointer"
+                      >
+                        Select All Needs Fix ({errorRows.length})
+                      </button>
+                    )}
+                    {selectedRowIndices.size > 0 && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedRowIndices(new Set())}
+                          className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 text-[11px] font-bold hover:bg-slate-100 cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleDeleteSelectedRows}
+                          className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold inline-flex items-center gap-1 shadow-2xs cursor-pointer"
+                        >
+                          <FiTrash2 className="w-3 h-3" /> Delete Selected ({selectedRowIndices.size})
+                        </button>
+                      </>
+                    )}
+                    {reviewFilter === 'errors' && errorRows.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleDeleteAllInvalid}
+                        className="px-3 py-1 rounded-lg border border-rose-600 bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <FiTrash2 className="w-3 h-3" /> Remove All Invalid ({errorRows.length})
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <div className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-auto max-h-80">
                 <table className="w-full text-left text-xs border-collapse">
                   <thead className="bg-slate-100 dark:bg-slate-900/80 text-[10px] uppercase font-bold text-slate-600 dark:text-slate-300 sticky top-0 z-10">
                     <tr>
+                      <th className="px-2.5 py-2 border-b border-slate-200 dark:border-slate-700 w-9 text-center">
+                        <input
+                          type="checkbox"
+                          checked={
+                            filteredPreviewRows.length > 0 &&
+                            filteredPreviewRows.every((r) => selectedRowIndices.has(r._rowIndex))
+                          }
+                          ref={(el) => {
+                            if (el) {
+                              const some = filteredPreviewRows.some((r) => selectedRowIndices.has(r._rowIndex));
+                              const all =
+                                filteredPreviewRows.length > 0 &&
+                                filteredPreviewRows.every((r) => selectedRowIndices.has(r._rowIndex));
+                              el.indeterminate = some && !all;
+                            }
+                          }}
+                          onChange={handleToggleSelectAllVisible}
+                          title="Select or unselect all rows in current view"
+                          className="w-3.5 h-3.5 accent-rose-600 cursor-pointer"
+                        />
+                      </th>
                       <th className="px-2.5 py-2 border-b border-slate-200 dark:border-slate-700 w-10">#</th>
                       <th className="px-2.5 py-2 border-b border-slate-200 dark:border-slate-700 w-24">Status</th>
                       <th className="px-2.5 py-2 border-b border-slate-200 dark:border-slate-700 min-w-[165px]">
@@ -1244,8 +1526,25 @@ export default function DynamicBulkUploadModal({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-700/60">
-                    {filteredPreviewRows.map((row) => (
-                      <tr key={row._rowIndex} className={row._isValid ? 'hover:bg-slate-50/70 dark:hover:bg-slate-800/50' : 'bg-rose-50/30 dark:bg-rose-950/10'}>
+                    {paginatedPreviewRows.map((row) => (
+                      <tr
+                        key={row._rowIndex}
+                        className={`${
+                          selectedRowIndices.has(row._rowIndex)
+                            ? 'bg-rose-100/50 dark:bg-rose-950/30'
+                            : row._isValid
+                            ? 'hover:bg-slate-50/70 dark:hover:bg-slate-800/50'
+                            : 'bg-rose-50/30 dark:bg-rose-950/10'
+                        }`}
+                      >
+                        <td className="px-2.5 py-1.5 text-center">
+                          <input
+                            type="checkbox"
+                            checked={selectedRowIndices.has(row._rowIndex)}
+                            onChange={() => handleToggleSelectRow(row._rowIndex)}
+                            className="w-3.5 h-3.5 accent-rose-600 cursor-pointer"
+                          />
+                        </td>
                         <td className="px-2.5 py-1.5 text-[11px] font-mono text-slate-400">{row._rowIndex}</td>
                         <td className="px-2.5 py-1.5">
                           {row._isValid ? (
@@ -1329,6 +1628,34 @@ export default function DynamicBulkUploadModal({
                   </tbody>
                 </table>
               </div>
+              {filteredPreviewRows.length > PREVIEW_PAGE_SIZE && (
+                <div className="px-4 py-2 border-t border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
+                  <span>
+                    Showing {((safePreviewPage - 1) * PREVIEW_PAGE_SIZE) + 1}–{Math.min(safePreviewPage * PREVIEW_PAGE_SIZE, filteredPreviewRows.length)} of {filteredPreviewRows.length} rows
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={safePreviewPage <= 1}
+                      onClick={() => setPreviewPage((p) => Math.max(1, p - 1))}
+                      className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 disabled:opacity-40 cursor-pointer"
+                    >
+                      Prev
+                    </button>
+                    <span className="font-semibold">
+                      Page {safePreviewPage} / {previewTotalPages}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={safePreviewPage >= previewTotalPages}
+                      onClick={() => setPreviewPage((p) => Math.min(previewTotalPages, p + 1))}
+                      className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 disabled:opacity-40 cursor-pointer"
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -1401,7 +1728,11 @@ export default function DynamicBulkUploadModal({
               className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-2 shadow-xs cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
             >
               <FiUploadCloud className="w-4 h-4" />
-              {submitting ? 'Importing...' : `${submitLabel} (${validRows.length})`}
+              {submitting
+                ? uploadProgress
+                  ? `Importing (${uploadProgress.done}/${uploadProgress.total})...`
+                  : 'Importing...'
+                : `${submitLabel} (${validRows.length})`}
             </button>
           </div>
         </div>

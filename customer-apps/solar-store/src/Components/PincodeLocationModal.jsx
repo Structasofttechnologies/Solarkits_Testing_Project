@@ -91,6 +91,21 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
       });
 
       if (res.data?.success && res.data?.district) {
+        if (isEpcUser) {
+          const epcStates = (user?.registeredStates && user.registeredStates.length > 0)
+            ? user.registeredStates
+            : (user?.primaryLocation?.state ? [user.primaryLocation.state] : []);
+          const resStateId = (res.data.state?.id || res.data.state?._id || "").toString();
+          const resStateName = (res.data.state?.name || "").toLowerCase();
+          const isAllowedState = epcStates.length === 0 || epcStates.some(
+            (s) => (s.id || s._id || "").toString() === resStateId || (s.name || "").toLowerCase() === resStateName
+          );
+          if (!isAllowedState) {
+            const allowedNames = epcStates.map((s) => s.name).filter(Boolean).join(", ");
+            setPincodeError(`PIN ${pin} belongs to ${res.data.state?.name || "another state"}. EPC orders are restricted to your GST-registered state(s): ${allowedNames || "Registered State"}.`);
+            return;
+          }
+        }
         setPincodeResult(res.data);
       } else {
         setPincodeError(res.data?.message || `Pincode ${pin} not found in database.`);
@@ -142,9 +157,9 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
       })
     );
 
-    // Refresh kits & inventory for new district
+    // Refresh kits & inventory for new district & state
     if (distObj.id) {
-      dispatch(getAvailableKitData({ districtId: distObj.id }));
+      dispatch(getAvailableKitData({ districtId: distObj.id, stateId: stateObj.id }));
       dispatch(fetchLiveInventory({ districtId: distObj.id }));
     }
 
@@ -182,7 +197,8 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
 
     if (foundDist.id || foundDist._id) {
       const distId = foundDist.id || foundDist._id;
-      dispatch(getAvailableKitData({ districtId: distId }));
+      const stId = foundState.id || foundState._id;
+      dispatch(getAvailableKitData({ districtId: distId, stateId: stId }));
       dispatch(fetchLiveInventory({ districtId: distId }));
     }
 

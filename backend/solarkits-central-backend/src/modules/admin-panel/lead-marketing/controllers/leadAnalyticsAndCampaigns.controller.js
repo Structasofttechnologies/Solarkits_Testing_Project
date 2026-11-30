@@ -49,7 +49,14 @@ const getOverviewDashboard = async (req, res) => {
     if (req.query.sync === 'true') await syncLiveConversions().catch(() => { });
 
     const dateRange = buildDateRangeFilter(req.query.date_preset, req.query.start_date, req.query.end_date);
-    const leadMatch = { deleted_at: null };
+    const leadMatch = buildLeadFilterQuery({
+      group: req.query.group,
+      group_id: req.query.group_id,
+      state_name: req.query.state_name,
+      cluster_name: req.query.cluster_name,
+      district_name: req.query.district_name,
+      primary_segment_key: req.query.primary_segment_key
+    });
     if (dateRange) leadMatch.created_at = dateRange;
 
     const [
@@ -772,8 +779,9 @@ const createLeadCampaign = async (req, res) => {
     const campaign = await LeadCampaign.create({
       campaign_code: code,
       campaign_name: String(b.campaign_name).trim(),
-      campaign_objective: b.campaign_objective || 'Lead Engagement & Conversion',
-      campaign_category: b.campaign_category || 'General Promotional',
+      purpose_id: String(b.purpose_id || '').trim(),
+      campaign_objective: b.campaign_objective || '',
+      campaign_category: b.campaign_category || '',
       target_primary_segments: Array.isArray(b.target_primary_segments) ? b.target_primary_segments : [],
       target_subgroup_ids: Array.isArray(b.target_subgroup_ids) ? b.target_subgroup_ids : [],
       country_names: Array.isArray(b.country_names) ? b.country_names : [],
@@ -789,8 +797,13 @@ const createLeadCampaign = async (req, res) => {
       subject: String(b.subject).trim(),
       preview_text: b.preview_text || '',
       html_content: b.html_content || '',
-      cta_text: b.cta_text || 'Learn More',
-      landing_page_url: b.landing_page_url || 'https://solarkits.in',
+      cta_text: b.cta_text || '',
+      landing_page_url: b.landing_page_url || '',
+      cta_buttons: Array.isArray(b.cta_buttons) ? b.cta_buttons : [],
+      selected_kit_ids: Array.isArray(b.selected_kit_ids) ? b.selected_kit_ids : [],
+      coupon_offer_id: mongoose.Types.ObjectId.isValid(String(b.coupon_offer_id || '')) ? b.coupon_offer_id : null,
+      coupon_code: String(b.coupon_code || '').trim(),
+      step3_payload: b.step3_payload || {},
       blocks_json: b.blocks_json || null,
       schedule_mode: b.schedule_mode || 'draft',
       scheduled_at: b.scheduled_at ? new Date(b.scheduled_at) : null,
@@ -858,6 +871,7 @@ const updateLeadCampaign = async (req, res) => {
       {
         $set: {
           campaign_name: String(b.campaign_name).trim(),
+          purpose_id: String(b.purpose_id ?? existing.purpose_id ?? '').trim(),
           campaign_objective: b.campaign_objective || existing.campaign_objective,
           campaign_category: b.campaign_category || existing.campaign_category,
           target_primary_segments: Array.isArray(b.target_primary_segments) ? b.target_primary_segments : [],
@@ -875,8 +889,13 @@ const updateLeadCampaign = async (req, res) => {
           subject: String(b.subject).trim(),
           preview_text: b.preview_text || '',
           html_content: b.html_content || '',
-          cta_text: b.cta_text || 'Learn More',
-          landing_page_url: b.landing_page_url || 'https://solarkits.in',
+          cta_text: b.cta_text ?? existing.cta_text ?? '',
+          landing_page_url: b.landing_page_url ?? existing.landing_page_url ?? '',
+          cta_buttons: Array.isArray(b.cta_buttons) ? b.cta_buttons : (existing.cta_buttons || []),
+          selected_kit_ids: Array.isArray(b.selected_kit_ids) ? b.selected_kit_ids : (existing.selected_kit_ids || []),
+          coupon_offer_id: mongoose.Types.ObjectId.isValid(String(b.coupon_offer_id || '')) ? b.coupon_offer_id : null,
+          coupon_code: b.coupon_code !== undefined ? String(b.coupon_code || '').trim() : (existing.coupon_code || ''),
+          step3_payload: b.step3_payload !== undefined ? b.step3_payload : (existing.step3_payload || {}),
           blocks_json: b.blocks_json || null,
           schedule_mode: b.schedule_mode || 'draft',
           scheduled_at: b.scheduled_at ? new Date(b.scheduled_at) : null,

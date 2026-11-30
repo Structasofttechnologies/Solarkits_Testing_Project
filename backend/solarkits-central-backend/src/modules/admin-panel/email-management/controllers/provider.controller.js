@@ -1,21 +1,62 @@
 const { EmailProvider } = require('../models');
 const ProviderFactory = require('../providers/providerFactory');
 const EmailManagerService = require('../services/emailManager.service');
+const { buildUnifiedProviderCards, resolveDynamicProvidersState } = require('../services/liveTelemetry.service');
 
 class ProviderController {
   static async getAll(req, res) {
     try {
-      const providers = await EmailProvider.find().sort({ priority: 1 }).lean();
-      // Mask sensitive API keys / passwords for safe UI display
-      const safeProviders = providers.map(p => {
-        const creds = { ...(p.credentials || {}) };
+      const [cards, stateMap, epDocs] = await Promise.all([
+        buildUnifiedProviderCards(),
+        resolveDynamicProvidersState(),
+        EmailProvider.find({ provider_key: { $in: ['resend', 'aws_ses', 'smtp'] } }).lean()
+      ]);
+
+      const epByKey = new Map(epDocs.map((p) => [p.provider_key, p]));
+      const unified = cards.map((card, index) => {
+        const st = stateMap[card.provider] || {};
+        const ep = epByKey.get(card.provider) || {};
+        const creds = {
+          ...(ep.credentials || {}),
+          from_email: card.sender_email || ep.credentials?.from_email || '',
+          from_name: card.sender_name || ep.credentials?.from_name || '',
+          host: card.smtp_host || ep.credentials?.host || '',
+          region: card.aws_region || ep.credentials?.region || 'ap-south-1'
+        };
         if (creds.api_key) creds.api_key_masked = creds.api_key.substring(0, 4) + '••••••••' + creds.api_key.slice(-4);
+        if (card.provider === 'resend' && !creds.api_key_masked && process.env.RESEND_API_KEY) {
+          creds.api_key_masked = String(process.env.RESEND_API_KEY).substring(0, 5) + '••••••••' + String(process.env.RESEND_API_KEY).slice(-4);
+        }
         if (creds.pass) creds.pass_masked = '••••••••';
-        if (creds.secret_access_key) creds.secret_access_key_masked = creds.secret_access_key.substring(0, 3) + '••••••••' + creds.secret_access_key.slice(-3);
-        return { ...p, credentials: creds };
+        if (creds.secret_access_key) {
+          creds.secret_access_key_masked = creds.secret_access_key.substring(0, 3) + '••••••••' + creds.secret_access_key.slice(-3);
+        }
+
+        return {
+          provider_key: card.provider,
+          name: card.provider_name,
+          subtitle: card.subtitle,
+          plan_name: card.plan_name,
+          is_configured: card.is_configured,
+          is_testing_mode: card.is_testing_mode,
+          is_enabled: ep.is_enabled ?? card.is_configured,
+          is_default: card.is_default || (card.provider === 'resend' && !epDocs.some((d) => d.is_default)),
+          fallback_enabled: ep.fallback_enabled ?? false,
+          fallback_provider_key: ep.fallback_provider_key || null,
+          priority: ep.priority ?? index + 1,
+          max_send_rate: ep.max_send_rate ?? (card.provider === 'aws_ses' ? 1 : card.provider === 'resend' ? 2 : 10),
+          health_status: card.is_configured ? (ep.health_status || 'healthy') : 'untested',
+          last_tested_at: ep.last_tested_at || card.senders?.[0]?.last_tested_at || null,
+          credentials: creds,
+          senders: st.senders || [],
+          daily: card.daily,
+          monthly: card.monthly,
+          topup_url: card.topup_url,
+          pricing_url: card.pricing_url
+        };
       });
 
-      return res.status(200).json({ success: true, data: safeProviders });
+      return res.status(200).json({ success: true, data: unified });
     } catch (err) {
       return res.status(500).json({ success: false, message: err.message });
     }
@@ -76,23 +117,21 @@ class ProviderController {
     try {
       const { provider_key } = req.params;
       const provider = await EmailProvider.findOne({ provider_key });
-      if (!provider) {
-        return res.status(404).json({ success: false, message: `Provider '${provider_key}' not found.` });
-      }
-
-      const instance = await ProviderFactory.getProviderInstance(provider_key, provider.credentials);
+      const instance = await ProviderFactory.getProviderInstance(provider_key, provider ? provider.credentials : null);
       const testResult = await instance.testConnection();
 
-      provider.health_status = testResult.success ? 'healthy' : 'degraded';
-      provider.last_tested_at = new Date();
-      provider.last_error = testResult.success ? null : testResult.message;
-      await provider.save();
+      if (provider) {
+        provider.health_status = testResult.success ? 'healthy' : 'degraded';
+        provider.last_tested_at = new Date();
+        provider.last_error = testResult.success ? null : testResult.message;
+        await provider.save();
+      }
 
       return res.status(200).json({
         success: testResult.success,
         message: testResult.message,
         duration_ms: testResult.duration_ms,
-        health_status: provider.health_status
+        health_status: testResult.success ? 'healthy' : 'degraded'
       });
     } catch (err) {
       return res.status(500).json({ success: false, message: err.message });

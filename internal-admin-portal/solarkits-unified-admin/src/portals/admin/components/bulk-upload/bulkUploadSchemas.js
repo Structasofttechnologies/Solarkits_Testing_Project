@@ -3,7 +3,7 @@
  * and specialized module requirements across Admin & Marketing.
  */
 
-const EMAIL_RX = /^[A-Za-z0-9._%+&-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
+import { validateLeadEmail, validateLeadPhone } from './parseSpreadsheetFile';
 
 export const EPC_DIRECTORY_FIELD_OPTIONS = [
   {
@@ -13,7 +13,7 @@ export const EPC_DIRECTORY_FIELD_OPTIONS = [
     required: true,
     category: 'Required',
     sample: 'Apex Solar Solutions',
-    aliases: ['company', 'company_name', 'firm_name', 'epc_name', 'business_name', 'organization'],
+    aliases: ['company', 'company_name', 'firm_name', 'firm', 'epc_name', 'business_name', 'organization', 'vendor', 'vendor_firm', 'vendor_name'],
   },
   {
     key: 'email',
@@ -22,10 +22,11 @@ export const EPC_DIRECTORY_FIELD_OPTIONS = [
     required: true,
     category: 'Required',
     sample: 'contact@apexsolar.in',
-    aliases: ['email_id', 'email_address', 'mail', 'e_mail'],
+    aliases: ['email_id', 'email_address', 'listed_email', 'vendor_email', 'mail', 'e_mail'],
     validate: (val, _row, _defaults, fieldMeta) => {
       if (!val) return fieldMeta?.required ? 'Email Address is required' : '';
-      return EMAIL_RX.test(val) ? '' : 'Invalid email format';
+      const check = validateLeadEmail(val);
+      return check.valid ? '' : check.reason;
     },
   },
   {
@@ -36,7 +37,7 @@ export const EPC_DIRECTORY_FIELD_OPTIONS = [
     category: 'Required',
     defaultKey: 'default_state',
     sample: 'Maharashtra',
-    aliases: ['state', 'working_states', 'states', 'province'],
+    aliases: ['state', 'working_states', 'states', 'province', 'state_ut_roster', 'state_ut', 'state_roster'],
   },
   {
     key: 'mobile_number',
@@ -45,7 +46,7 @@ export const EPC_DIRECTORY_FIELD_OPTIONS = [
     required: false,
     category: 'Contact',
     sample: '9823012345',
-    aliases: ['phone', 'phone_number', 'mobile', 'whatsapp', 'whatsapp_number', 'contact_no'],
+    aliases: ['phone', 'phone_number', 'mobile', 'listed_mobile', 'listed_phone', 'vendor_mobile', 'whatsapp', 'whatsapp_number', 'contact_no'],
   },
   {
     key: 'gst_number',
@@ -125,6 +126,15 @@ export const EPC_DIRECTORY_FIELD_OPTIONS = [
     aliases: ['lead_source', 'channel'],
   },
   {
+    key: 'group',
+    label: 'Kit / Lead Group',
+    description: 'Optional kit-wise or custom group (e.g. 1 kW Group, 3 kW Group)',
+    required: false,
+    category: 'Classification',
+    sample: '3 kW Group',
+    aliases: ['group_name', 'groups', 'kit_group', 'kit_capacity'],
+  },
+  {
     key: 'remarks',
     label: 'Campaign Note / Remarks',
     description: 'Custom note (or default)',
@@ -174,11 +184,17 @@ export const EPC_LEAD_FIELD_OPTIONS = [
   {
     key: 'email',
     label: 'Email Address',
-    description: 'Contractor email (optional check)',
+    description: 'Contractor email (validates fake/invalid emails)',
     required: false,
+    alwaysValidate: true,
     category: 'Optional',
     sample: 'info@suntechsolar.in',
     aliases: ['email_id', 'email_address', 'mail', 'e_mail'],
+    validate: (val, _row, _defaults, fieldMeta) => {
+      if (!val) return fieldMeta?.required ? 'Email Address is required' : '';
+      const check = validateLeadEmail(val);
+      return check.valid ? '' : check.reason;
+    },
   },
   {
     key: 'contact_person',
@@ -248,6 +264,15 @@ export const EPC_LEAD_FIELD_OPTIONS = [
     defaultKey: 'default_epc_type',
     sample: 'Verified EPC',
     aliases: ['type', 'category', 'classification', 'classification_type'],
+  },
+  {
+    key: 'group',
+    label: 'Kit / Custom Group',
+    description: 'Optional group tag (e.g. 1 kW Group, 3 kW Group)',
+    required: false,
+    category: 'Classification',
+    sample: '3 kW Group',
+    aliases: ['group_name', 'kit_group', 'kit_size', 'kw_group', 'groups'],
   },
   {
     key: 'lead_source',
@@ -358,11 +383,17 @@ export const SEGMENT_LEAD_FIELD_OPTIONS = [
   {
     key: 'email',
     label: 'Email Address',
-    description: 'Lead email address (optional)',
+    description: 'Lead email address (validates fake/invalid emails)',
     required: false,
+    alwaysValidate: true,
     category: 'Contact',
     sample: 'mahadev@solar.in',
     aliases: ['email_id', 'email_address', 'mail', 'e_mail'],
+    validate: (val, _row, _defaults, fieldMeta) => {
+      if (!val) return fieldMeta?.required ? 'Email Address is required' : '';
+      const check = validateLeadEmail(val);
+      return check.valid ? '' : check.reason;
+    },
   },
   {
     key: 'company_name',
@@ -497,21 +528,15 @@ export const LEAD_MARKETING_FIELD_OPTIONS = [
     aliases: ['phone', 'phone_number', 'mobile', 'mob', 'whatsapp', 'whatsapp_number', 'contact_no', 'tel'],
     validate: (val, row, defaults, fieldMeta) => {
       const cleanVal = String(val || '').trim();
-      const hasEmail = Boolean(String(row?.email || '').trim());
+      const emailCheck = validateLeadEmail(row?.email);
       if (!cleanVal) {
         if (fieldMeta?.required) return 'Mobile Number is required';
-        if (!hasEmail) return 'Provide Mobile Number or Email Address';
+        if (!emailCheck.valid) return 'Provide valid Mobile Number or Email Address';
         return '';
       }
-      const digits = cleanVal.replace(/\D/g, '');
-      const country = String(row?.country_name || defaults?.default_country || 'India').trim().toLowerCase();
-      if (country === 'india' && digits.length !== 10) {
-        return 'Must be a 10-digit Indian mobile number';
-      }
-      if (digits.length < 7 || digits.length > 15) {
-        return 'Mobile number must be 7-15 digits';
-      }
-      return '';
+      const country = String(row?.country_name || defaults?.default_country || 'India').trim();
+      const check = validateLeadPhone(cleanVal, { country });
+      return check.valid ? '' : check.reason;
     },
   },
   {
@@ -526,7 +551,8 @@ export const LEAD_MARKETING_FIELD_OPTIONS = [
     validate: (val, _row, _defaults, fieldMeta) => {
       const cleanVal = String(val || '').trim();
       if (!cleanVal) return fieldMeta?.required ? 'Email Address is required' : '';
-      return EMAIL_RX.test(cleanVal) ? '' : 'Invalid email format';
+      const check = validateLeadEmail(cleanVal);
+      return check.valid ? '' : check.reason;
     },
   },
   {

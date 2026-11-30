@@ -3,6 +3,8 @@ const router = express.Router();
 const check_auth = require('../../middlewares/check.auth');
 const crmCtrl = require('../controllers/leadCrm.controller');
 const analyticsCtrl = require('../controllers/leadAnalyticsAndCampaigns.controller');
+const QuotaController = require('../../email-management/controllers/quota.controller');
+const GroupCatalogController = require('../../marketing/controllers/groupCatalog.controller');
 
 // Auth guard mirroring marketing.route.js cleanly
 const lead_marketing_auth = async (req, res, next) => {
@@ -41,6 +43,7 @@ router.use(lead_marketing_auth);
 
 // Meta & Live Masters
 router.get('/meta', crmCtrl.getLeadMarketingMeta);
+router.get('/email-quota', QuotaController.getOverview);
 
 // Overview, 3 Primary Segment Dashboards & Multi-Level Geo Map
 router.get('/dashboards/overview', analyticsCtrl.getOverviewDashboard);
@@ -88,6 +91,8 @@ router.get('/reports/export', analyticsCtrl.exportReport);
 // Settings, Sub-Groups, Custom Fields & Audit Logs
 router.post('/subgroups', crmCtrl.createSubgroup);
 router.delete('/subgroups/:id', crmCtrl.deleteSubgroup);
+router.get('/groups', GroupCatalogController.getGroups);
+router.post('/groups', GroupCatalogController.createGroup);
 router.post('/custom-fields', crmCtrl.createCustomField);
 router.delete('/custom-fields/:id', crmCtrl.deleteCustomField);
 router.put('/settings', crmCtrl.updateSettings);

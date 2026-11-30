@@ -9,7 +9,7 @@ import {
   generateResponsiveEmailHtml,
   buildCreativeFromPurposeSubHeading
 } from './services/emailTemplateGenerator';
-import { CAMPAIGN_OBJECTIVES, fetchPurposeConfigs } from './services/marketingDataService';
+import { fetchPurposeConfigs } from './services/marketingDataService';
 import { marketingHttp, extractApiError } from './services/marketingApi';
 
 const DEFAULT_MODAL_DATA = {
@@ -79,7 +79,7 @@ export default function EmailTemplatesPage() {
 
   const availablePurposes = purposeConfigs.length > 0
     ? purposeConfigs
-    : CAMPAIGN_OBJECTIVES.map((o) => ({ purpose_id: o.id, label: o.label }));
+    : [{ purpose_id: 'product_promotion', label: 'Product Promotion' }];
 
   const purposeLabelMap = Object.fromEntries(
     availablePurposes.map((p) => [p.purpose_id, p.label])

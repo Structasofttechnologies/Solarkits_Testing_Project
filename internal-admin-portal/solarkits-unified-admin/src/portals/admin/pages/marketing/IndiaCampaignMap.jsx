@@ -12,8 +12,9 @@ import {
 } from 'react-icons/fi';
 import { FaPlus, FaCoins } from 'react-icons/fa';
 import { useNavigate } from 'react-router-dom';
+import { marketingHttp } from './services/marketingApi';
 import {
-  CAMPAIGN_OBJECTIVES,
+  fetchPurposeConfigs,
   fetchLiveClusters,
   fetchLiveWarehouses,
   fetchLiveActiveStates,
@@ -62,6 +63,9 @@ export default function IndiaCampaignMap({ embedded = false }) {
   const [clusterFilter, setClusterFilter] = useState('ALL');
   const [districtFilter, setDistrictFilter] = useState('ALL');
   const [epcTypeFilter, setEpcTypeFilter] = useState('ALL'); // 'ALL' | 'Registered EPC' | 'Verified EPC' | 'Buyer EPC'
+  const [groupFilter, setGroupFilter] = useState('ALL');
+  const [groupsCatalog, setGroupsCatalog] = useState([]);
+  const [purposeConfigs, setPurposeConfigs] = useState([]);
   const [channelFilter, setChannelFilter] = useState('ALL');
   const [objectiveFilter, setObjectiveFilter] = useState('ALL');
   const [warehouseFilter, setWarehouseFilter] = useState('ALL');
@@ -89,27 +93,32 @@ export default function IndiaCampaignMap({ embedded = false }) {
   const loadLiveTerritory = useCallback(async () => {
     setLoadingMapData(true);
     try {
-      const [tData, cList, wList, sList, qStat] = await Promise.all([
+      const [tData, cList, wList, sList, qStat, grpRes, pMeta] = await Promise.all([
         fetchMarketingTerritoryMap({
           type: channelFilter !== 'ALL' ? channelFilter.toLowerCase() : undefined,
-          objective: objectiveFilter !== 'ALL' ? objectiveFilter : undefined
+          objective: objectiveFilter !== 'ALL' ? objectiveFilter : undefined,
+          group: groupFilter !== 'ALL' ? groupFilter : undefined
         }),
         fetchLiveClusters(true).catch(() => []),
         fetchLiveWarehouses().catch(() => []),
         fetchLiveActiveStates().catch(() => []),
-        fetchLiveQueueStatus().catch(() => null)
+        fetchLiveQueueStatus().catch(() => null),
+        marketingHttp.get('/groups').then((r) => r.data?.data || []).catch(() => []),
+        fetchPurposeConfigs(false).catch(() => ({ purposes: [] }))
       ]);
       if (tData) setMapPayload(tData);
       if (Array.isArray(cList)) setClustersList(cList);
       if (Array.isArray(wList)) setWarehousesList(wList);
       if (Array.isArray(sList)) setActiveStatesList(sList);
       if (qStat) setQueueStatus(qStat);
+      if (Array.isArray(grpRes) && grpRes.length > 0) setGroupsCatalog(grpRes);
+      if (Array.isArray(pMeta?.purposes)) setPurposeConfigs(pMeta.purposes);
     } catch (err) {
       console.error('Failed loading live India campaign map:', err.message);
     } finally {
       setLoadingMapData(false);
     }
-  }, [channelFilter, objectiveFilter]);
+  }, [channelFilter, objectiveFilter, groupFilter]);
 
   useEffect(() => {
     loadLiveTerritory();
@@ -149,49 +158,68 @@ export default function IndiaCampaignMap({ embedded = false }) {
     return { districtFeatures: dFeatures, stateBoundaries: sBoundaries };
   }, [geoData]);
 
-  // Fit entire India cleanly inside SVG_WIDTH x SVG_HEIGHT with zero top gap or bottom clip
-  const { projection, pathGenerator } = useMemo(() => {
-    if (!geoData?.features?.length) return { projection: null, pathGenerator: null };
-    const fullCollection = { type: 'FeatureCollection', features: geoData.features };
-    const proj = d3Geo.geoMercator().fitExtent([[18, 18], [SVG_WIDTH - 18, SVG_HEIGHT - 18]], fullCollection);
+  // Isolate ONLY the active State / Cluster / District features so surrounding areas stay hidden cleanly
+  const { visibleDistrictFeatures, visibleStateBoundaries, projection, pathGenerator } = useMemo(() => {
+    if (!geoData?.features?.length) {
+      return { visibleDistrictFeatures: [], visibleStateBoundaries: [], projection: null, pathGenerator: null };
+    }
+
+    let scopedDistricts = districtFeatures;
+    let scopedBoundaries = stateBoundaries;
+
+    if (selectedState) {
+      const stTok = clean(selectedState);
+      const stDist = districtFeatures.filter((f) => clean(f.properties?.st_nm || '') === stTok);
+      const stBound = stateBoundaries.filter((b) => clean(b.properties?.st_nm || '') === stTok);
+      if (stDist.length > 0) scopedDistricts = stDist;
+      if (stBound.length > 0) scopedBoundaries = stBound;
+      else scopedBoundaries = [];
+    }
+
+    if (clusterFilter !== 'ALL') {
+      const matchedClu = clustersList.find((c) => clean(c.cluster_name) === clean(clusterFilter));
+      const cluDistTokens = new Set((matchedClu?.district_names || []).map((dn) => clean(dn)));
+      const cluDist = scopedDistricts.filter((f) => {
+        const dTok = clean(f.properties?.district || '');
+        const dKey = `${clean(f.properties?.st_nm || '')}::${dTok}`;
+        const dStat = mapPayload?.districts_lookup?.find((d) => `${clean(d.state_name)}::${clean(d.district_name)}` === dKey);
+        return cluDistTokens.has(dTok) || (dStat?.cluster_name && clean(dStat.cluster_name) === clean(clusterFilter));
+      });
+      if (cluDist.length > 0) scopedDistricts = cluDist;
+    }
+
+    if (districtFilter !== 'ALL') {
+      const dfTok = clean(districtFilter);
+      const singleDist = scopedDistricts.filter((f) => clean(f.properties?.district || '') === dfTok);
+      if (singleDist.length > 0) scopedDistricts = singleDist;
+    }
+
+    const fitFeatures =
+      scopedDistricts.length > 0
+        ? scopedDistricts
+        : scopedBoundaries.length > 0
+          ? scopedBoundaries
+          : geoData.features;
+
+    const proj = d3Geo.geoMercator().fitExtent([[28, 28], [SVG_WIDTH - 28, SVG_HEIGHT - 28]], {
+      type: 'FeatureCollection',
+      features: fitFeatures
+    });
     const pathGen = d3Geo.geoPath().projection(proj);
-    return { projection: proj, pathGenerator: pathGen };
-  }, [geoData]);
+    return {
+      visibleDistrictFeatures: scopedDistricts,
+      visibleStateBoundaries: districtFilter !== 'ALL' || clusterFilter !== 'ALL' ? [] : scopedBoundaries,
+      projection: proj,
+      pathGenerator: pathGen
+    };
+  }, [geoData, districtFeatures, stateBoundaries, selectedState, clusterFilter, districtFilter, clustersList, mapPayload]);
 
-  // Smooth Zoom to State or District when selected
+  // Reset zoom & pan whenever isolated territory boundary changes so fitExtent fills viewport crisply
   useEffect(() => {
-    if (!geoData || !projection) return;
-    if (!selectedState && districtFilter === 'ALL') {
-      setZoom(1);
-      setPan({ x: 0, y: 0 });
-      return;
-    }
-    const targetFeatures = districtFilter !== 'ALL'
-      ? districtFeatures.filter(
-          (f) =>
-            clean(f.properties?.district || '') === clean(districtFilter) &&
-            (!selectedState || clean(f.properties?.st_nm || '') === clean(selectedState))
-        )
-      : districtFeatures.filter((f) => clean(f.properties?.st_nm || '') === clean(selectedState));
-
-    if (targetFeatures.length > 0) {
-      const bounds = d3Geo.geoBounds({ type: 'FeatureCollection', features: targetFeatures });
-      const p0 = projection(bounds[0]);
-      const p1 = projection(bounds[1]);
-      if (!p0 || !p1) return;
-      const x0 = Math.min(p0[0], p1[0]);
-      const x1 = Math.max(p0[0], p1[0]);
-      const y0 = Math.min(p0[1], p1[1]);
-      const y1 = Math.max(p0[1], p1[1]);
-      const dx = Math.max(10, Math.abs(x1 - x0));
-      const dy = Math.max(10, Math.abs(y1 - y0));
-      const midX = (x0 + x1) / 2;
-      const midY = (y0 + y1) / 2;
-      const targetScale = Math.min(6, Math.max(1.8, 0.78 / Math.max(dx / SVG_WIDTH, dy / SVG_HEIGHT)));
-      setZoom(targetScale);
-      setPan({ x: SVG_WIDTH / 2 - targetScale * midX, y: SVG_HEIGHT / 2 - targetScale * midY });
-    }
-  }, [selectedState, districtFilter, geoData, projection, districtFeatures]);
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+    setHoveredData(null);
+  }, [selectedState, clusterFilter, districtFilter]);
 
   // Normalize API state, cluster & district lookups
   const {
@@ -495,19 +523,116 @@ export default function IndiaCampaignMap({ embedded = false }) {
     return Array.from(names).filter(Boolean).sort();
   }, [activeStatesList, mapPayload]);
 
+  // Smooth centroid labels for Cluster Pins (State view / India view) & District Counts (Cluster / District view)
+  const { clusterMarkers, districtMarkers } = useMemo(() => {
+    if (!pathGenerator || visibleDistrictFeatures.length === 0) {
+      return { clusterMarkers: [], districtMarkers: [] };
+    }
+
+    const dMarkers = [];
+    const cluPointBuckets = new Map();
+
+    for (const f of visibleDistrictFeatures) {
+      const centroid = pathGenerator.centroid(f);
+      if (!centroid || Number.isNaN(centroid[0]) || Number.isNaN(centroid[1])) continue;
+      const stName = f.properties?.st_nm || '';
+      const distName = f.properties?.district || '';
+      const { distNode } = getFeatureTerritory(f) || {};
+      const cnt = epcTypeFilter === 'ALL'
+        ? Number(distNode?.platform_total_epcs || 0)
+        : epcCountForType(distNode);
+
+      dMarkers.push({
+        key: `${stName}::${distName}`,
+        x: centroid[0],
+        y: centroid[1],
+        district: distName,
+        state: stName,
+        count: cnt,
+        reg: Number(distNode?.platform_registered_epcs || 0),
+        ver: Number(distNode?.platform_verified_epcs || 0),
+        buyer: Number(distNode?.platform_buyer_epcs || 0),
+        distNode
+      });
+
+      const cluName = distNode?.cluster_name || '';
+      if (cluName) {
+        const ck = `${clean(stName)}::${clean(cluName)}`;
+        if (!cluPointBuckets.has(ck)) {
+          cluPointBuckets.set(ck, { points: [], state: stName, clusterName: cluName });
+        }
+        cluPointBuckets.get(ck).points.push(centroid);
+      }
+    }
+
+    const cluRowLookup = new Map(
+      visibleClusterRows.map((c) => [`${clean(c.state_name)}::${clean(c.cluster_name)}`, c])
+    );
+
+    const cMarkers = [];
+    for (const [ck, bucket] of cluPointBuckets.entries()) {
+      const cluRow = cluRowLookup.get(ck);
+      if (!cluRow) continue;
+      const avgX = bucket.points.reduce((a, p) => a + p[0], 0) / bucket.points.length;
+      const avgY = bucket.points.reduce((a, p) => a + p[1], 0) / bucket.points.length;
+      const totalCnt = epcTypeFilter === 'ALL'
+        ? Number(cluRow.platform_total_epcs || 0)
+        : epcCountForType(cluRow);
+      cMarkers.push({
+        key: ck,
+        x: avgX,
+        y: avgY,
+        cluster: cluRow,
+        count: totalCnt
+      });
+    }
+
+    return { clusterMarkers: cMarkers, districtMarkers: dMarkers };
+  }, [pathGenerator, visibleDistrictFeatures, getFeatureTerritory, epcTypeFilter, epcCountForType, visibleClusterRows]);
+
   const selectStateDrill = (stName) => {
     setSelectedState(stName);
     setClusterFilter('ALL');
     setDistrictFilter('ALL');
-    if (stName) setLeftTab('clusters');
-    else setLeftTab('states');
+    if (stName) {
+      setLeftTab('clusters');
+      const stNode = territoryByStateToken.get(clean(stName)) || allStateRows.find((r) => clean(r.state) === clean(stName)) || null;
+      setSelectedTerritory({
+        district: `${stName} (State Overview)`,
+        state: stName,
+        territory: stNode,
+        districtStats: null,
+        clusterStats: null
+      });
+    } else {
+      setLeftTab('states');
+      setSelectedTerritory(null);
+    }
   };
 
   const selectClusterDrill = (cluName, stateHint = '') => {
-    if (stateHint) setSelectedState(stateHint);
+    const resolvedSt =
+      stateHint ||
+      allClusterRows.find((c) => clean(c.cluster_name) === clean(cluName))?.state_name ||
+      selectedState ||
+      '';
+    if (resolvedSt) setSelectedState(resolvedSt);
     setClusterFilter(cluName);
     setDistrictFilter('ALL');
-    if (cluName !== 'ALL') setLeftTab('districts');
+    if (cluName !== 'ALL') {
+      setLeftTab('districts');
+      const cluObj = allClusterRows.find((c) => clean(c.cluster_name) === clean(cluName)) || null;
+      const stNode = resolvedSt ? (territoryByStateToken.get(clean(resolvedSt)) || null) : null;
+      setSelectedTerritory({
+        district: `${cluName} (Cluster)`,
+        state: resolvedSt || cluObj?.state_name || '',
+        territory: stNode,
+        districtStats: null,
+        clusterStats: cluObj
+      });
+    } else if (resolvedSt) {
+      selectStateDrill(resolvedSt);
+    }
   };
 
   const resetAllGeoFilters = () => {
@@ -515,6 +640,7 @@ export default function IndiaCampaignMap({ embedded = false }) {
     setClusterFilter('ALL');
     setDistrictFilter('ALL');
     setEpcTypeFilter('ALL');
+    setGroupFilter('ALL');
     setChannelFilter('ALL');
     setObjectiveFilter('ALL');
     setWarehouseFilter('ALL');
@@ -767,13 +893,13 @@ export default function IndiaCampaignMap({ embedded = false }) {
               className="px-2.5 py-1 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl font-semibold"
             >
               <option value="ALL">All Objectives</option>
-              {CAMPAIGN_OBJECTIVES.map((obj) => (
-                <option key={obj.id} value={obj.id}>{obj.label}</option>
+              {purposeConfigs.map((obj) => (
+                <option key={obj.purpose_id} value={obj.purpose_id}>{obj.label}</option>
               ))}
             </select>
           </div>
 
-          {(selectedState || clusterFilter !== 'ALL' || districtFilter !== 'ALL' || epcTypeFilter !== 'ALL' || channelFilter !== 'ALL' || objectiveFilter !== 'ALL') && (
+          {(selectedState || clusterFilter !== 'ALL' || districtFilter !== 'ALL' || epcTypeFilter !== 'ALL' || groupFilter !== 'ALL' || channelFilter !== 'ALL' || objectiveFilter !== 'ALL') && (
             <button
               type="button"
               onClick={resetAllGeoFilters}
@@ -991,6 +1117,15 @@ export default function IndiaCampaignMap({ embedded = false }) {
                         onClick={() => {
                           if (d.state_name) setSelectedState(d.state_name);
                           setDistrictFilter(d.district_name);
+                          const stNode = d.state_name ? (territoryByStateToken.get(clean(d.state_name)) || null) : null;
+                          const cluObj = d.cluster_name ? (allClusterRows.find((c) => clean(c.cluster_name) === clean(d.cluster_name)) || null) : null;
+                          setSelectedTerritory({
+                            district: d.district_name,
+                            state: d.state_name || '',
+                            territory: stNode,
+                            districtStats: d,
+                            clusterStats: cluObj
+                          });
                         }}
                         className={`cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-700/30 ${
                           clean(districtFilter) === clean(d.district_name) ? 'bg-indigo-50/70 dark:bg-indigo-950/30' : ''
@@ -1132,7 +1267,7 @@ export default function IndiaCampaignMap({ embedded = false }) {
           {pathGenerator && (
             <svg className="w-full h-full" viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`} preserveAspectRatio="xMidYMid meet">
               <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
-                {districtFeatures.map((feature, idx) => {
+                {visibleDistrictFeatures.map((feature, idx) => {
                   const style = getFeatureStyle(feature);
                   const isHovered =
                     hoveredData &&
@@ -1150,7 +1285,7 @@ export default function IndiaCampaignMap({ embedded = false }) {
                       fill={style.fill}
                       fillOpacity={style.fillOpacity}
                       stroke={isSelected ? '#1e1b4b' : isHovered ? '#0f172a' : '#64748b'}
-                      strokeWidth={isSelected ? 2 : isHovered ? 1.5 : 0.45}
+                      strokeWidth={(isSelected ? 2 : isHovered ? 1.5 : 0.65) / zoom}
                       className="transition-colors duration-150 cursor-pointer"
                       onMouseEnter={() => {
                         const { stNode, distNode, clusterNode } = getFeatureTerritory(feature) || {};
@@ -1162,11 +1297,22 @@ export default function IndiaCampaignMap({ embedded = false }) {
                           clusterStats: clusterNode
                         });
                       }}
-                      onClick={() => {
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const fSt = feature.properties?.st_nm || '';
+                        const fDist = feature.properties?.district || 'Unknown District';
                         const { stNode, distNode, clusterNode } = getFeatureTerritory(feature) || {};
+                        if (!selectedState && fSt) {
+                          selectStateDrill(fSt);
+                        } else if (selectedState && clusterFilter === 'ALL' && distNode?.cluster_name) {
+                          selectClusterDrill(distNode.cluster_name, fSt || selectedState);
+                        } else {
+                          if (fSt) setSelectedState(fSt);
+                          if (fDist && fDist !== 'Unknown District') setDistrictFilter(fDist);
+                        }
                         setSelectedTerritory({
-                          district: feature.properties?.district || 'Unknown District',
-                          state: feature.properties?.st_nm || '',
+                          district: fDist,
+                          state: fSt,
                           territory: stNode,
                           districtStats: distNode,
                           clusterStats: clusterNode
@@ -1176,16 +1322,124 @@ export default function IndiaCampaignMap({ embedded = false }) {
                   );
                 })}
 
-                {stateBoundaries.map((boundary, idx) => (
+                {visibleStateBoundaries.map((boundary, idx) => (
                   <path
                     key={`b-${idx}`}
                     d={pathGenerator(boundary)}
                     fill="none"
                     stroke="#334155"
-                    strokeWidth="1.2"
+                    strokeWidth={1.3 / zoom}
                     strokeLinejoin="round"
                     className="pointer-events-none"
                   />
+                ))}
+
+                {/* Interactive Cluster Centroid Badges with EPC Counts (Shown in State or All-India view when no single Cluster is isolated) */}
+                {selectedState && clusterFilter === 'ALL' && districtFilter === 'ALL' && clusterMarkers.map((cm) => (
+                  <g
+                    key={cm.key}
+                    transform={`translate(${cm.x}, ${cm.y})`}
+                    className="cursor-pointer"
+                    onMouseEnter={() => {
+                      const stNode = territoryByStateToken.get(clean(cm.cluster.state_name)) || null;
+                      setHoveredData({
+                        district: `${cm.cluster.cluster_name} (Cluster)`,
+                        state: cm.cluster.state_name,
+                        territory: stNode,
+                        districtStats: null,
+                        clusterStats: cm.cluster
+                      });
+                    }}
+                    onMouseLeave={() => setHoveredData(null)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      selectClusterDrill(cm.cluster.cluster_name, cm.cluster.state_name);
+                    }}
+                  >
+                    <circle r={13 / zoom} fill="#4f46e5" stroke="#ffffff" strokeWidth={2 / zoom} />
+                    <text
+                      y={3.5 / zoom}
+                      textAnchor="middle"
+                      fill="#ffffff"
+                      fontSize={9 / zoom}
+                      fontWeight="800"
+                    >
+                      {cm.count}
+                    </text>
+                    <rect
+                      x={-52 / zoom}
+                      y={15 / zoom}
+                      width={104 / zoom}
+                      height={16 / zoom}
+                      rx={4 / zoom}
+                      fill="#0f172a"
+                      fillOpacity={0.86}
+                    />
+                    <text
+                      y={26 / zoom}
+                      textAnchor="middle"
+                      fill="#ffffff"
+                      fontSize={8.5 / zoom}
+                      fontWeight="700"
+                    >
+                      {String(cm.cluster.cluster_name || '').slice(0, 18)}
+                    </text>
+                  </g>
+                ))}
+
+                {/* District Count & Name Pins (Shown clearly when Cluster or District is selected inside isolated boundary) */}
+                {(clusterFilter !== 'ALL' || districtFilter !== 'ALL' || (selectedState && districtMarkers.length <= 35)) && districtMarkers.map((dm) => (
+                  <g
+                    key={`dm-${dm.key}`}
+                    transform={`translate(${dm.x}, ${dm.y})`}
+                    className="cursor-pointer"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (dm.state) setSelectedState(dm.state);
+                      setDistrictFilter(dm.district);
+                      const stNode = dm.state ? (territoryByStateToken.get(clean(dm.state)) || null) : null;
+                      const cluObj = dm.distNode?.cluster_name
+                        ? allClusterRows.find((c) => clean(c.cluster_name) === clean(dm.distNode.cluster_name)) || null
+                        : null;
+                      setSelectedTerritory({
+                        district: dm.district,
+                        state: dm.state,
+                        territory: stNode,
+                        districtStats: dm.distNode,
+                        clusterStats: cluObj
+                      });
+                    }}
+                  >
+                    <circle
+                      r={(dm.count > 0 ? 11 : 7) / zoom}
+                      fill={dm.count > 0 ? '#059669' : '#64748b'}
+                      stroke="#ffffff"
+                      strokeWidth={1.5 / zoom}
+                    />
+                    <text
+                      y={3 / zoom}
+                      textAnchor="middle"
+                      fill="#ffffff"
+                      fontSize={8.5 / zoom}
+                      fontWeight="800"
+                    >
+                      {dm.count}
+                    </text>
+                    {(clusterFilter !== 'ALL' || districtFilter !== 'ALL') && (
+                      <text
+                        y={20 / zoom}
+                        textAnchor="middle"
+                        fill="#0f172a"
+                        stroke="#ffffff"
+                        strokeWidth={2.2 / zoom}
+                        paintOrder="stroke"
+                        fontSize={9 / zoom}
+                        fontWeight="800"
+                      >
+                        {dm.district}
+                      </text>
+                    )}
+                  </g>
                 ))}
               </g>
             </svg>

@@ -1091,25 +1091,25 @@ export default function MarketingDashboard() {
             </div>
 
             <div
-              onClick={() => navigate('/marketing-panel/email-settings')}
+              onClick={() => navigate('/marketing-panel/email-quota')}
               className="p-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-indigo-500/50 transition-all cursor-pointer shadow-xs group"
             >
               <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 flex items-center justify-center mb-3 group-hover:scale-110 transition-transform">
                 <FaEnvelope />
               </div>
-              <h4 className="text-sm font-bold text-slate-900 dark:text-white mb-1">Email Configuration</h4>
-              <p className="text-xs text-slate-500">SMTP accounts, signatures & templates</p>
+              <h4 className="text-sm font-bold text-slate-900 dark:text-white mb-1">Email Quota &amp; Usage</h4>
+              <p className="text-xs text-slate-500">Live Resend, AWS SES &amp; SMTP quota + plan top-up</p>
             </div>
 
             <div
-              onClick={() => navigate('/marketing-panel/whatsapp-settings')}
+              onClick={() => navigate('/marketing-panel/whatsapp-templates')}
               className="p-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-indigo-500/50 transition-all cursor-pointer shadow-xs group"
             >
               <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mb-3 group-hover:scale-110 transition-transform">
                 <FaWhatsapp />
               </div>
-              <h4 className="text-sm font-bold text-slate-900 dark:text-white mb-1">WhatsApp Business API</h4>
-              <p className="text-xs text-slate-500">WABA numbers, templates & Cloud API tokens</p>
+              <h4 className="text-sm font-bold text-slate-900 dark:text-white mb-1">WhatsApp Templates</h4>
+              <p className="text-xs text-slate-500">Manage approved promotional &amp; alert templates</p>
             </div>
 
             <div

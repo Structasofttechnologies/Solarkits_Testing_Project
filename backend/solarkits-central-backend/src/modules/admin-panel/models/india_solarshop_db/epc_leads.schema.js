@@ -82,6 +82,9 @@ const schema = new mongoose.Schema(
     epc_type: { type: String, default: 'New EPC', trim: true, index: true },
     epc_type_code: { type: String, default: null, trim: true },
     epc_type_id: { type: mongoose.Schema.Types.ObjectId, ref: 'epc_types', default: null },
+    group_ids: [{ type: mongoose.Schema.Types.ObjectId }],
+    group_names: [{ type: String, trim: true }],
+    kit_capacity_kw: { type: Number, default: null },
     custom_attributes: { type: mongoose.Schema.Types.Mixed, default: {} },
 
     // Franchisee Attribution

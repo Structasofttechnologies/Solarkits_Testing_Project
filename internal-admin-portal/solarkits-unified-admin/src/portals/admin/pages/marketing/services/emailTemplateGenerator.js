@@ -28,140 +28,23 @@ export const SOLARKITS_MEDIA_ASSETS = {
   }
 };
 
-export const PLATFORM_LINK_GROUPS = [
-  {
-    group: 'Solar Store (store.solarkits.in)',
-    items: [
-      {
-        url: 'https://store.solarkits.in/preconfigured-combo-kit',
-        label: 'Combo Kits Catalog — Ready-to-dispatch 1kW, 2kW & 3kW+ solar kits'
-      },
-      {
-        url: 'https://store.solarkits.in/shop',
-        label: 'Store Shop — Browse all pre-configured solar hardware & kits'
-      },
-      {
-        url: 'https://store.solarkits.in/custom-combo-kit',
-        label: 'Custom Kit Builder — Configure custom panels, inverter & BOS specs'
-      },
-      {
-        url: 'https://store.solarkits.in/browse/govt-tender',
-        label: 'Govt Tender Kits — State-wise govt tender & subsidy solar kits'
-      },
-      {
-        url: 'https://store.solarkits.in/browse/industry',
-        label: 'Industry Solutions — C&I solar kits filtered by industry segment'
-      },
-      {
-        url: 'https://store.solarkits.in/know-my-margin',
-        label: 'Know My Margin — EPC project margin & ROI calculator'
-      },
-      {
-        url: 'https://store.solarkits.in/epc-catalogue',
-        label: 'EPC Catalogue — White-label partner hardware catalogue'
-      },
-      {
-        url: 'https://store.solarkits.in/bulk-buy',
-        label: 'Bulk Buy Wholesale — High-volume loose & container pricing'
-      },
-      {
-        url: 'https://store.solarkits.in/po-orders',
-        label: 'PO Orders & Allocations — Purchase order & stock allocation desk'
-      },
-      {
-        url: 'https://store.solarkits.in/cart',
-        label: 'Shopping Cart — Checkout & apply seasonal coupon voucher'
-      },
-      {
-        url: 'https://store.solarkits.in/store-locator',
-        label: 'Store Locator — Find nearest SolarKits depot or franchise store'
-      },
-      {
-        url: 'https://store.solarkits.in/knowledge-center',
-        label: 'Knowledge Center — Datasheets, installation SOPs & tutorials'
-      },
-      {
-        url: 'https://store.solarkits.in/track-order',
-        label: 'Track Order Status — Live dispatch & delivery telemetry'
-      },
-      {
-        url: 'https://store.solarkits.in/auth/signup',
-        label: 'EPC Partner Signup — Register new EPC buyer account'
-      },
-      {
-        url: 'https://store.solarkits.in/auth/login',
-        label: 'EPC Partner Login — Sign in to Solar Store portal'
-      }
-    ]
-  },
-  {
-    group: 'SolarKits Main Website (solarkits.in)',
-    items: [
-      {
-        url: 'https://solarkits.in/',
-        label: 'SolarKits Homepage — Main corporate landing & overview page'
-      },
-      {
-        url: 'https://solarkits.in/industries',
-        label: 'Industries Showcase — Sector-wise solar deployment solutions'
-      }
-    ]
-  },
-  {
-    group: 'Franchise Portal (franchise.solarkits.in)',
-    items: [
-      {
-        url: 'https://franchise.solarkits.in/',
-        label: 'Franchise Landing — Franchise partner program & benefits'
-      },
-      {
-        url: 'https://franchise.solarkits.in/eligibility',
-        label: 'Eligibility Checker — Check territory availability & qualification'
-      },
-      {
-        url: 'https://franchise.solarkits.in/register',
-        label: 'Franchise Registration — Apply for authorized franchise store'
-      },
-      {
-        url: 'https://franchise.solarkits.in/login',
-        label: 'Franchise Login — Reseller partner dashboard sign-in'
-      },
-      {
-        url: 'https://franchise.solarkits.in/dashboard',
-        label: 'Franchise Dashboard — Live store telemetry & quotes overview'
-      },
-      {
-        url: 'https://franchise.solarkits.in/catalog',
-        label: 'Franchise Authorized Catalog — Depot-linked franchise pricing'
-      },
-      {
-        url: 'https://franchise.solarkits.in/epc-quotes',
-        label: 'EPC Quotations — Create & manage EPC project quotes'
-      },
-      {
-        url: 'https://franchise.solarkits.in/trial-kit-quotes',
-        label: 'Trial Kit Quotes — Send sample / trial kit proposals'
-      }
-    ]
-  },
-  {
-    group: 'Direct Actions (WhatsApp / Call / Email)',
-    items: [
-      {
-        url: 'https://wa.me/917777939842',
-        label: 'WhatsApp Quote Chat — Opens direct WhatsApp conversation (+91 77779 39842)'
-      },
-      {
-        url: 'tel:+917777939842',
-        label: 'Call Sales Helpline — Direct phone call to +91 77779 39842'
-      },
-      {
-        url: 'mailto:support@solarkits.in',
-        label: 'Email Support — Opens mail composer to support@solarkits.in'
-      }
-    ]
-  }
-];
+export function groupPlatformLinks(platformLinks = []) {
+  const list = Array.isArray(platformLinks) ? platformLinks : [];
+  const groupsMap = new Map();
+  list.forEach((item) => {
+    if (!item || !item.url || item.is_active === false) return;
+    const grpName = item.category || 'Platform Links';
+    if (!groupsMap.has(grpName)) groupsMap.set(grpName, []);
+    groupsMap.get(grpName).push({
+      key: item.key || item.url,
+      url: item.url,
+      label: item.label || item.url,
+      category: grpName,
+      open_in_new_tab: item.open_in_new_tab !== false
+    });
+  });
+  return Array.from(groupsMap.entries()).map(([group, items]) => ({ group, items }));
+}
 
 export const COLOR_PALETTES = [
   {
@@ -216,30 +99,6 @@ export const DEFAULT_SECTIONS_ORDER = [
   'custom_ctas'
 ];
 
-export const DEFAULT_SYSTEM_TIERS = [
-  {
-    eyebrow: '1 KW DCR KIT',
-    title: '1 K.W. Solarkits DCR Kit',
-    desc: 'Compact 1 kW residential rooftop DCR combo kit. PM Surya Ghar subsidy-compliant panels with single-phase Wi-Fi string inverter and pre-wired BOSkit.',
-    badge: '1 kW DCR',
-    imageUrl: ''
-  },
-  {
-    eyebrow: '2 KW DCR COMBOKIT',
-    title: '2 K.W. Solarkits DCR Combokit',
-    desc: 'Popular 2 kW household solar combo package. Pre-matched ALMM DCR modules, 2 kW inverter, and ready-to-install AC/DC BOS protection.',
-    badge: '2 kW DCR',
-    imageUrl: ''
-  },
-  {
-    eyebrow: '3 KW DCR COMBOKIT',
-    title: '3 KW Solarkits DCR Combokit',
-    desc: 'High-efficiency 3 kW residential DCR combo kit. Engineered for fast installation with matched inverter, mounting hardware, and certified BOSkit.',
-    badge: '3 kW DCR',
-    imageUrl: ''
-  }
-];
-
 export const CLOUDINARY_PURPOSE_BANNERS = {
   pm_surya_ghar: 'https://res.cloudinary.com/dggmbagax/image/upload/v1795939040/solarkits/marketing-creatives/hero-banners/pm_surya_ghar.jpg',
   commercial_kits: 'https://res.cloudinary.com/dggmbagax/image/upload/v1795939041/solarkits/marketing-creatives/hero-banners/commercial_kits.jpg',
@@ -247,232 +106,80 @@ export const CLOUDINARY_PURPOSE_BANNERS = {
   three_systems: 'https://res.cloudinary.com/dggmbagax/image/upload/v1795252068/solarkits/branding/solarkits_hero_three_systems.png'
 };
 
-export const DEFAULT_TRUST_METRICS = [
-  { value: 'Tier-1 ALMM', label: 'DCR & Commercial solar modules ready for allocation' },
-  { value: 'Live Depots', label: 'Direct regional warehouse pickup & pan-India dispatch' },
-  { value: '24-Hr Dispatch', label: 'GST compliant invoice with CAD/SLD technical pack' }
-];
+/**
+ * Convert live MongoDB combo kits into zigzag system showcase tier cards.
+ */
+export function buildSystemTiersFromKits(kits = [], fallbackDestUrl = '') {
+  const list = Array.isArray(kits) ? kits : [];
+  return list.slice(0, 3).map((k) => {
+    const cap = k.capacity ? `${k.capacity} kW` : '';
+    const sysType = k.system_type || k.category_name || 'SOLAR KIT';
+    return {
+      kitId: String(k.id || k._id || ''),
+      eyebrow: [cap, sysType].filter(Boolean).join(' • ').toUpperCase(),
+      title: k.tender_name || k.name || 'Solar Combo Kit',
+      desc: k.tender_description || k.description || k.sub_title || '',
+      badge: cap || k.project_range || 'Explore Kit',
+      imageUrl: k.tender_image_url || k.kit_image || k.image || '',
+      ctaUrl: fallbackDestUrl || ''
+    };
+  });
+}
 
 export const DEFAULT_EXECUTIVE_CREATIVE = {
   logoUrl: OFFICIAL_SOLARKITS_LOGO_URL,
   headerTagline: '',
-  headline: 'Three Systems. One Platform. Built for every solar load.',
-  subheading: 'Pre-engineered Tier-1 solar kits, inverters & BOS hardware — packed and ready to dispatch.',
+  headline: '',
+  subheading: '',
   themeColor: '#1E3A8A',
   accentColor: '#F59E0B',
   stripColor: '#EA580C',
-  contactPhone: '+91 77779 39842',
-  contactEmail: 'support@solarkits.in',
+  contactPhone: '',
+  contactEmail: '',
   contactWebsite: 'solarkits.in',
   categoryTag: '',
-  h1Title: 'Complete solar power, when your clients need it.',
-  customBodyText:
-    'SolarKits bundles Tier-1 ALMM modules, smart inverters, mounting hardware, and pre-wired BOS boxes into single ready-to-install packages. From managing residential subsidy sites to commercial power backup, our kits help EPC contractors quote faster and protect project margins.',
-  primaryCtaText: 'WhatsApp Quote',
-  destinationUrl: 'https://wa.me/917777939842',
+  h1Title: '',
+  customBodyText: '',
+  primaryCtaText: '',
+  destinationUrl: '',
   mediaType: 'image', // 'banner' | 'image' | 'video'
   heroImageUrl: DEFAULT_HERO_BANNER_URL,
   videoUrl: '',
   videoPosterUrl: '',
   sectionsOrder: DEFAULT_SECTIONS_ORDER,
-  showcaseHeading: 'Find your kit.',
-  showcaseSubheading: 'Pre-engineered 1 kW, 2 kW & 3 kW DCR Residential Solar Combo Kits — ready to dispatch.',
-  systemTiers: DEFAULT_SYSTEM_TIERS,
-  intelligenceHeading: 'Intelligence That Makes Solar Deployment Faster.',
-  intelligenceText:
-    'More than hardware supply, SolarKits Portal is the engine behind every EPC order. From instant BOM sizing and CAD/SLD engineering tools to live regional depot tracking and GST billing, every step works smarter.',
+  showcaseHeading: 'Featured Solar Systems',
+  showcaseSubheading: '',
+  systemTiers: [],
+  intelligenceHeading: '',
+  intelligenceText: '',
   intelligenceImageUrl: '',
-  trustMetrics: DEFAULT_TRUST_METRICS,
-  valuePills: ['1 kW DCR Solar Kit', '2 kW DCR Combo Kit', '3 kW DCR Combo Kit'],
+  trustMetrics: [],
+  valuePills: [],
   bulletPoints: [],
   closingPitch: '',
-  secondaryCtaText: 'Visit our Website',
-  secondaryCtaUrl: 'https://solarkits.in/',
+  secondaryCtaText: '',
+  secondaryCtaUrl: '',
   secondaryCtaIsPdf: false,
-  primaryDualCtaText: 'Download Datasheet',
-  primaryDualCtaUrl: 'https://store.solarkits.in/preconfigured-combo-kit',
+  primaryDualCtaText: '',
+  primaryDualCtaUrl: '',
   primaryDualCtaIsPdf: false,
   footerTitle: 'SOLARKITS INDIA',
-  footerTagline: "Powering India's Leading Solar EPC Network",
+  footerTagline: '',
   footerAddress: '© 2026 SolarKits (India) Pvt. Ltd.',
   unsubscribeBtnText: 'Unsubscribe',
   footerDisclaimer: ''
 };
 
 /**
- * 3 Signature Boss-Reference Templates + Purpose-Based Presets (1-Click Switch)
- */
-export const PURPOSE_BASED_PRESETS = [
-  {
-    id: 'boss_showcase_navy',
-    label: '🏢 1. System Showcase (Royal Navy)',
-    badge: 'Boss Reference • Default',
-    purpose: 'showcase',
-    themeColor: '#1E3A8A',
-    accentColor: '#F59E0B',
-    stripColor: '#EA580C',
-    emailSubject: 'SolarKits: Complete Solar Systems, Ready to Dispatch!',
-    emailPreviewText: 'Three Systems. One Platform. Built for every residential, hybrid, and C&I solar load.',
-    headline: 'Three Systems. One Platform. Built for every solar load.',
-    subheading: 'Pre-engineered Tier-1 solar kits, inverters & BOS hardware — packed and ready to dispatch.',
-    h1Title: 'Complete solar power, when your clients need it.',
-    customBodyText:
-      'SolarKits bundles Tier-1 ALMM modules, smart inverters, mounting hardware, and pre-wired BOS boxes into single ready-to-install packages. From managing residential subsidy sites to commercial power backup, our kits help EPC contractors quote faster and protect project margins.',
-    primaryCtaText: 'WhatsApp Quote',
-    mediaType: 'image',
-    heroImageUrl: DEFAULT_HERO_BANNER_URL,
-    intelligenceImageUrl: '',
-    showcaseHeading: 'Find your kit.',
-    showcaseSubheading: 'From residential rooftops to commercial & industrial plants.',
-    systemTiers: DEFAULT_SYSTEM_TIERS,
-    intelligenceHeading: 'Intelligence That Makes Solar Deployment Faster.',
-    intelligenceText:
-      'More than hardware supply, SolarKits Portal is the engine behind every EPC order. From instant BOM sizing and CAD/SLD engineering tools to live regional depot tracking and GST billing, every step works smarter.',
-    trustMetrics: DEFAULT_TRUST_METRICS,
-    primaryDualCtaText: 'Download Datasheet',
-    secondaryCtaText: 'Visit our Website',
-    bulletPoints: []
-  },
-  {
-    id: 'boss_hybrid_teal',
-    label: '⚡ 2. Hybrid & Storage (Teal + Coral)',
-    badge: 'Exact Boss Palette',
-    purpose: 'product_launch',
-    themeColor: '#006272',
-    accentColor: '#0D9488',
-    stripColor: '#F97316',
-    emailSubject: 'SolarKits Hybrid & ESS: Power When Your Clients Need It!',
-    emailPreviewText: 'Quote solar plus reliable battery storage in one integrated package.',
-    headline: 'Three Systems. One Family. Built for every outage & load.',
-    subheading: 'High-efficiency hybrid inverters + LFP battery storage + Tier-1 TOPCon modules.',
-    h1Title: 'Energy, when your customers need it.',
-    customBodyText:
-      'PowerBackup Hybrid stores solar energy when the sun shines and delivers reliable backup when the grid fails. From peak-demand load shifting to uninterrupted commercial operations, our pre-engineered storage kits help EPCs win high-margin projects.',
-    primaryCtaText: 'Get Hybrid Quote',
-    mediaType: 'image',
-    heroImageUrl: '',
-    intelligenceImageUrl: '',
-    showcaseHeading: 'Find your residential DCR kit.',
-    showcaseSubheading: 'Pre-engineered 1 kW, 2 kW & 3 kW On-Grid DCR Solar Combo Kits — ready to dispatch.',
-    systemTiers: DEFAULT_SYSTEM_TIERS,
-    intelligenceHeading: 'Intelligence That Makes Energy Work Better.',
-    intelligenceText:
-      'Monitor generation, battery state-of-charge, and live dispatch status from the SolarKits Portal and EPC Mobile App. Predictive sizing and instant SLDs keep every engineering layer working smarter.',
-    trustMetrics: [
-      { value: '98.2% Eff.', label: 'Maximum hybrid inverter conversion efficiency' },
-      { value: '6,000+ Cycles', label: 'Long-life LFP cell durability under Indian climates' },
-      { value: '24-Hr Dispatch', label: 'Ready stock across Bhiwandi, Gujarat & Rajasthan depots' }
-    ],
-    primaryDualCtaText: 'Download Datasheet',
-    secondaryCtaText: 'Visit our Website',
-    bulletPoints: []
-  },
-  {
-    id: 'boss_offer_slate',
-    label: '🎁 3. Bulk Wholesale Offer (Slate + Gold)',
-    badge: 'Promo & Coupon',
-    purpose: 'festive_offer',
-    themeColor: '#0F172A',
-    accentColor: '#F59E0B',
-    stripColor: '#D97706',
-    emailSubject: 'Exclusive EPC Allocation: Wholesale SolarKits Rates & Instant Voucher',
-    emailPreviewText: 'Lock volume pricing across DCR, Hybrid & Commercial kits with 24-hour depot dispatch.',
-    headline: 'Direct Factory Allocation. Built for Growing EPCs.',
-    subheading: 'Volume partner rates, GST tax invoice & priority regional warehouse loading.',
-    h1Title: 'Lock in your seasonal EPC allocation today.',
-    customBodyText:
-      'Rooftop solar demand is accelerating across every cluster. Reserve ready-stock ALMM DCR and commercial kits directly from your nearest SolarKits regional depot with instant coupon savings and full transit insurance.',
-    primaryCtaText: 'Claim Partner Pricing',
-    mediaType: 'image',
-    heroImageUrl: '',
-    intelligenceImageUrl: '',
-    showcaseHeading: 'Choose your allocation tier.',
-    showcaseSubheading: 'Transparent wholesale batches with immediate GST invoicing.',
-    systemTiers: DEFAULT_SYSTEM_TIERS,
-    intelligenceHeading: 'Order, Track & Manage on Mobile & Web.',
-    intelligenceText:
-      'Skip multi-vendor delays. Check live warehouse stock, apply your partner voucher, download BOM & SLD files, and track dispatch straight from your phone.',
-    trustMetrics: [
-      { value: 'GST 100%', label: 'Compliant B2B tax invoice on every kit order' },
-      { value: '1-Click BOM', label: 'Instant CAD drawings, SLDs & technical datasheets' },
-      { value: '0 Delays', label: 'Transit-insured dispatches from nearest depot' }
-    ],
-    primaryDualCtaText: 'Explore Wholesale Kits',
-    secondaryCtaText: 'Apply Coupon in Store',
-    bulletPoints: []
-  },
-  {
-    id: 'price_drop',
-    label: '🔥 4. Flash Price Drop',
-    badge: 'Clearance',
-    purpose: 'price_drop',
-    themeColor: '#1E3A8A',
-    accentColor: '#F59E0B',
-    stripColor: '#DC2626',
-    emailSubject: 'Flash B2B Price Drop on Ready-Stock Solar Kits',
-    emailPreviewText: 'Limited depot stock available at slashed wholesale EPC pricing.',
-    headline: 'Slashed Wholesale Rates on Ready-Stock Solar Kits.',
-    subheading: 'Factory-direct pricing on Tier-1 ALMM modules & combo systems.',
-    h1Title: 'Ready to load. Ready to earn higher margins.',
-    customBodyText:
-      'Take advantage of limited warehouse allocation across our regional depots. Every kit ships complete with modules, inverter, and certified SolarKits BOSkit.',
-    primaryCtaText: 'View Slashed Prices',
-    mediaType: 'image',
-    heroImageUrl: '',
-    intelligenceImageUrl: '',
-    showcaseHeading: 'Available clearance tiers.',
-    showcaseSubheading: 'First-come, first-served allocation from serving depots.',
-    systemTiers: DEFAULT_SYSTEM_TIERS,
-    intelligenceHeading: 'Real-Time Stock & Dispatch Visibility.',
-    intelligenceText:
-      'Reserve your batch online in minutes and track every shipment live through the SolarKits Partner Portal.',
-    trustMetrics: DEFAULT_TRUST_METRICS,
-    primaryDualCtaText: 'Download Price List',
-    secondaryCtaText: 'Order Now',
-    bulletPoints: []
-  },
-  {
-    id: 'onboarding',
-    label: '🤝 5. EPC Partner Welcome',
-    badge: 'Onboarding',
-    purpose: 'onboarding',
-    themeColor: '#006272',
-    accentColor: '#10B981',
-    stripColor: '#EA580C',
-    emailSubject: 'Welcome to SolarKits — Your B2B Wholesale Portal is Active',
-    emailPreviewText: 'Access wholesale solar kit pricing, free CAD/SLD tools, and 24-hr depot support.',
-    headline: "Welcome to India's Smart Solar EPC Network.",
-    subheading: 'Direct wholesale portal access, engineering tools & regional warehouse support.',
-    h1Title: 'Everything your solar business needs to scale faster.',
-    customBodyText:
-      'Thank you for joining SolarKits India. As a verified EPC partner, you now have direct access to transparent kit pricing, free CAD & SLD sizing tools, and dedicated regional depot logistics.',
-    primaryCtaText: 'Open Partner Portal',
-    mediaType: 'image',
-    heroImageUrl: '',
-    intelligenceImageUrl: '',
-    showcaseHeading: 'Explore our 3 core kit lines.',
-    showcaseSubheading: 'Engineered for residential, hybrid, and commercial tenders.',
-    systemTiers: DEFAULT_SYSTEM_TIERS,
-    intelligenceHeading: 'Your Mobile & Desktop Engineering Desk.',
-    intelligenceText:
-      'Quote projects in minutes with ready-made datasheets, instant GST billing, and live delivery status updates right from your phone.',
-    trustMetrics: DEFAULT_TRUST_METRICS,
-    primaryDualCtaText: 'Download Welcome Pack',
-    secondaryCtaText: 'Browse Solar Kits',
-    bulletPoints: []
-  }
-];
-
-/**
- * Resolves a contextual email & WhatsApp creative payload from live MongoDB Purpose & Sub-Heading configs.
- * Single shared helper used across EmailTemplatesPage, WhatsAppTemplatesPage, EmailStudio, and CreateCampaignWizard.
+ * Resolves a contextual email & WhatsApp creative payload purely from live MongoDB Purpose, Sub-Heading, Platform Profile & Kits.
  */
 export function buildCreativeFromPurposeSubHeading(
   purposeId,
   subHeadingLabelOrKey,
   purposeConfigs = [],
   subHeadingCatalog = [],
-  platformProfile = null
+  platformProfile = null,
+  liveKits = []
 ) {
   const purposeDoc =
     (Array.isArray(purposeConfigs) ? purposeConfigs : []).find(
@@ -496,41 +203,51 @@ export function buildCreativeFromPurposeSubHeading(
   const bannerUrl =
     subDoc?.hero_banner_url ||
     purposeDoc?.hero_banner_url ||
-    CLOUDINARY_PURPOSE_BANNERS.three_systems;
+    platformProfile?.defaultBannerUrl ||
+    DEFAULT_HERO_BANNER_URL;
 
-  const contactPhone = platformProfile?.contactPhone || '+91 77779 39842';
-  const brandEmail = platformProfile?.brandEmail || 'support@solarkits.in';
-  const waUrl = platformProfile?.whatsappUrl || 'https://wa.me/917777939842';
-  const trustMetrics =
-    Array.isArray(platformProfile?.trustMetrics) && platformProfile.trustMetrics.length >= 3
-      ? platformProfile.trustMetrics.slice(0, 3)
-      : DEFAULT_TRUST_METRICS;
+  const contactPhone = platformProfile?.contactPhone || '';
+  const brandEmail = platformProfile?.brandEmail || '';
+  const brandWebsite = platformProfile?.websiteUrl || 'https://solarkits.in/';
+  const waUrl = platformProfile?.whatsappUrl || '';
+  const trustMetrics = Array.isArray(platformProfile?.trustMetrics) ? platformProfile.trustMetrics.slice(0, 3) : [];
+
+  const configuredCtas = Array.isArray(purposeDoc?.cta_buttons) ? purposeDoc.cta_buttons : [];
+  const defaultCtaItem = configuredCtas.find((b) => b?.is_default) || configuredCtas[0] || null;
 
   const headline =
     subDoc?.email_heading ||
     purposeDoc?.email_heading ||
-    DEFAULT_EXECUTIVE_CREATIVE.headline;
+    purposeDoc?.label ||
+    '';
   const subheading =
     subDoc?.hero_subtitle ||
     purposeDoc?.hero_subtitle ||
-    DEFAULT_EXECUTIVE_CREATIVE.subheading;
+    purposeDoc?.description ||
+    '';
   const promoBadge = subDoc?.promo_badge || purposeDoc?.promo_badge || '';
   const bodyText =
     subDoc?.body_intro ||
     purposeDoc?.body_intro ||
-    DEFAULT_EXECUTIVE_CREATIVE.customBodyText;
+    '';
   const highlightPoints =
     (Array.isArray(subDoc?.highlight_points) && subDoc.highlight_points.length > 0
       ? subDoc.highlight_points
       : purposeDoc?.highlight_points) || [];
   const ctaText =
-    subDoc?.cta_text || purposeDoc?.cta_text || DEFAULT_EXECUTIVE_CREATIVE.primaryCtaText;
+    defaultCtaItem?.label ||
+    subDoc?.cta_text ||
+    purposeDoc?.cta_text ||
+    purposeDoc?.default_cta ||
+    '';
   const destinationUrl =
-    subDoc?.destination_url || purposeDoc?.destination_url || waUrl;
-  const themeColor =
-    subDoc?.primary_color || purposeDoc?.primary_color || DEFAULT_EXECUTIVE_CREATIVE.themeColor;
-  const accentColor =
-    subDoc?.accent_color || purposeDoc?.accent_color || DEFAULT_EXECUTIVE_CREATIVE.accentColor;
+    defaultCtaItem?.target_url ||
+    subDoc?.destination_url ||
+    purposeDoc?.destination_url ||
+    waUrl ||
+    brandWebsite;
+  const themeColor = subDoc?.primary_color || purposeDoc?.primary_color || '#1E3A8A';
+  const accentColor = subDoc?.accent_color || purposeDoc?.accent_color || '#F59E0B';
 
   const subjectPrefix = subDoc?.subject_prefix || purposeDoc?.subject_prefix || 'SolarKits:';
   const emailSubject = `${subjectPrefix} ${headline}`.trim();
@@ -538,18 +255,47 @@ export function buildCreativeFromPurposeSubHeading(
   const waBody =
     subDoc?.wa_body ||
     purposeDoc?.wa_body ||
-    `Hello {{name}},\n\nExplore *{{kit_name}}* on SolarKits.\n\nWhatsApp: ${contactPhone}`;
+    (headline ? `*${headline}*\n\nHello {{name}},\n\n${bodyText || ''}\n\nVisit: ${destinationUrl}` : '');
+
+  const normalizedCtaButtons = configuredCtas
+    .filter((b) => b && (b.label || b.target_url))
+    .map((b) => ({
+      id: b.button_key || b.label,
+      text: b.label,
+      url: b.target_url,
+      isPdf: /\.pdf(\?|$)/i.test(String(b.target_url || ''))
+    }));
+
+  const dynamicTiers = buildSystemTiersFromKits(liveKits, destinationUrl);
+
+  const waButtons = [];
+  if (ctaText && destinationUrl) {
+    waButtons.push({ id: 'btn_1', type: 'url', text: ctaText.replace(/\s*→$/, '').slice(0, 25), url: destinationUrl });
+  }
+  if (platformProfile?.whatsappNumber || contactPhone) {
+    waButtons.push({
+      id: 'btn_2',
+      type: 'call',
+      text: 'Call SolarKits Desk',
+      phone: platformProfile?.whatsappNumber ? `+${String(platformProfile.whatsappNumber).replace(/^\+/, '')}` : contactPhone
+    });
+  }
 
   return {
-    resolvedSubHeading: subDoc?.label || purposeDoc?.default_sub_heading || targetSub || 'Marketing & Promotional',
+    resolvedSubHeading: subDoc?.label || purposeDoc?.default_sub_heading || targetSub || '',
     emailSubject,
     emailPreviewText: subheading,
     ctaText,
     destinationUrl,
     customCreative: {
       ...DEFAULT_EXECUTIVE_CREATIVE,
+      logoUrl: platformProfile?.logoUrl || OFFICIAL_SOLARKITS_LOGO_URL,
       contactPhone,
       contactEmail: brandEmail,
+      contactWebsite: brandWebsite,
+      footerAddress: platformProfile?.footerAddress || DEFAULT_EXECUTIVE_CREATIVE.footerAddress,
+      intelligenceHeading: platformProfile?.defaultIntelligenceHeading || '',
+      intelligenceText: platformProfile?.defaultIntelligenceText || '',
       themeColor,
       accentColor,
       stripColor: accentColor,
@@ -557,11 +303,13 @@ export function buildCreativeFromPurposeSubHeading(
       categoryTag: promoBadge,
       headline,
       subheading,
-      h1Title: promoBadge || subDoc?.label || purposeDoc?.label || DEFAULT_EXECUTIVE_CREATIVE.h1Title,
+      h1Title: promoBadge || subDoc?.label || purposeDoc?.label || '',
       customBodyText: bodyText,
       bulletPoints: highlightPoints,
       primaryCtaText: ctaText,
       destinationUrl,
+      ctaButtons: normalizedCtaButtons,
+      systemTiers: dynamicTiers,
       mediaType: 'image',
       heroImageUrl: bannerUrl,
       heroImageCleared: false,
@@ -573,16 +321,13 @@ export function buildCreativeFromPurposeSubHeading(
       mediaDetails: bannerUrl
         ? { url: bannerUrl, name: `${subDoc?.key || purposeId || 'solar'}_banner.jpg`, size: 'CDN Banner' }
         : null,
-      footerText: subDoc?.wa_footer || purposeDoc?.wa_footer || `SolarKits India | WhatsApp: ${contactPhone}`,
-      buttons: [
-        { id: 'btn_1', type: 'url', text: ctaText.replace(/\s*→$/, '').slice(0, 25), url: destinationUrl },
-        { id: 'btn_2', type: 'call', text: 'Call SolarKits Desk', phone: `+${platformProfile?.whatsappNumber || '917777939842'}` }
-      ]
+      footerText: subDoc?.wa_footer || purposeDoc?.wa_footer || (contactPhone ? `${platformProfile?.brandName || 'SolarKits'} | ${contactPhone}` : platformProfile?.brandName || 'SolarKits'),
+      buttons: waButtons
     }
   };
 }
 
-const normalizeActionUrl = (rawUrl, fallback = 'https://store.solarkits.in/preconfigured-combo-kit') => {
+const normalizeActionUrl = (rawUrl, fallback = 'https://solarkits.in/') => {
   const val = String(rawUrl || '').trim();
   if (!val) return fallback;
   if (/^({{.*}}|https?:\/\/|mailto:|tel:|#)/i.test(val)) return val;
@@ -598,12 +343,18 @@ const escapeHtmlAttr = (str = '') =>
 
 export const isPdfDownloadUrl = (rawUrl = '') => /\.pdf(\?|$)/i.test(String(rawUrl || '').trim());
 
-export const findPlatformLinkMeta = (rawUrl = '') => {
+export const findPlatformLinkMeta = (rawUrl = '', platformLinks = []) => {
   const clean = String(rawUrl || '').trim();
   if (!clean) return null;
-  for (const grp of PLATFORM_LINK_GROUPS) {
-    const found = grp.items.find((it) => it.url === clean);
-    if (found) return { group: grp.group, ...found };
+  const list = Array.isArray(platformLinks) ? platformLinks : [];
+  for (const item of list) {
+    if (!item) continue;
+    if (Array.isArray(item.items)) {
+      const found = item.items.find((sub) => sub?.url === clean);
+      if (found) return { group: item.group || item.category || 'Platform Links', ...found };
+    } else if (item.url === clean) {
+      return { group: item.category || 'Platform Links', ...item };
+    }
   }
   return null;
 };
@@ -632,18 +383,18 @@ export function generateResponsiveEmailHtml(formData = {}) {
   }
   const primaryCol = cr.themeColor || '#1E3A8A';
   const accentCol = cr.stripColor || '#EA580C';
-  const subject = formData.emailSubject || 'SolarKits: Complete Solar Systems, Ready to Dispatch!';
+  const subject = formData.emailSubject || cr.headline || formData.campaignName || 'SolarKits Campaign Update';
   const preheader =
     formData.emailPreviewText ||
     cr.subheading ||
-    'Three Systems. One Platform. Pre-engineered Tier-1 solar kits ready to dispatch.';
+    '';
   const ctaButtons =
     Array.isArray(cr.ctaButtons) && cr.ctaButtons.length > 0 ? cr.ctaButtons : formData.ctaButtons || [];
   const firstCtaBtn = Array.isArray(ctaButtons) && ctaButtons.length > 0 ? ctaButtons[0] : null;
-  const primaryCta = firstCtaBtn?.text || formData.ctaText || cr.primaryCtaText || 'WhatsApp Quote';
+  const primaryCta = firstCtaBtn?.text || formData.ctaText || cr.primaryCtaText || '';
   const destUrl = normalizeActionUrl(
     firstCtaBtn?.url || formData.destinationUrl || cr.destinationUrl,
-    'https://store.solarkits.in/preconfigured-combo-kit'
+    'https://solarkits.in/'
   );
   const primaryIsPdf = Boolean(firstCtaBtn?.isPdf || isPdfDownloadUrl(destUrl));
   const couponCode = String(formData.couponCode || '').trim();
@@ -659,8 +410,8 @@ export function generateResponsiveEmailHtml(formData = {}) {
 
   const safeLogoUrl = normalizeActionUrl(cr.logoUrl || OFFICIAL_SOLARKITS_LOGO_URL, OFFICIAL_SOLARKITS_LOGO_URL);
   const safeWebsiteHref = normalizeActionUrl(cr.contactWebsite, 'https://solarkits.in/');
-  const safeEmail = cr.contactEmail || 'support@solarkits.in';
-  const safePhone = cr.contactPhone || '+91 77779 39842';
+  const safeEmail = cr.contactEmail || '';
+  const safePhone = cr.contactPhone || '';
 
   const systemTiers =
     Array.isArray(cr.systemTiers) && cr.systemTiers.length > 0
@@ -676,8 +427,7 @@ export function generateResponsiveEmailHtml(formData = {}) {
         imageUrl: k.tender_image_url || k.kit_image || k.image || '',
         ctaUrl: destUrl
       }));
-  const trustMetrics =
-    Array.isArray(cr.trustMetrics) && cr.trustMetrics.length > 0 ? cr.trustMetrics : DEFAULT_TRUST_METRICS;
+  const trustMetrics = Array.isArray(cr.trustMetrics) ? cr.trustMetrics : [];
   const previewProducts = formData.previewProducts || formData.selectedKitObjects || [];
 
   const sectionsOrder =
@@ -735,13 +485,14 @@ export function generateResponsiveEmailHtml(formData = {}) {
     return '';
   };
 
-  // Render alternating zigzag system showcase cards (Boss Reference Screenshot #2)
+  // Render alternating zigzag system showcase cards
   const renderZigzagTiersHtml = () => {
+    if (!systemTiers || systemTiers.length === 0) return '';
     const rowsHtml = systemTiers
       .map((tier, idx) => {
         const isImageRight = idx % 2 === 0;
         const imgUrl = normalizeActionUrl(tier.imageUrl, '');
-        const tierHref = normalizeActionUrl(tier.ctaUrl || 'https://store.solarkits.in/preconfigured-combo-kit', 'https://store.solarkits.in/preconfigured-combo-kit');
+        const tierHref = normalizeActionUrl(tier.ctaUrl || destUrl, destUrl);
         const tierLabel = escapeHtmlAttr(tier.title || `Kit #${idx + 1}`);
         const tierDlAttr = tier.isPdf || isPdfDownloadUrl(tierHref) ? ' data-cta-dl="1"' : '';
 
@@ -833,18 +584,22 @@ export function generateResponsiveEmailHtml(formData = {}) {
     switch (sectionId) {
       case 'banner':
         return `
-          <!-- HERO TITLE & ANIMATED VISUAL -->
-          <tr>
+          <!-- HERO TITLE & VISUAL -->
+          ${cr.headline || cr.subheading
+            ? `<tr>
             <td align="center" style="padding: 10px 24px 6px; background-color: #ffffff; background-image: linear-gradient(#ffffff, #ffffff) !important; text-align: center;">
-              <h2 class="mobile-h2" style="margin: 0 0 6px; font-size: 20px; line-height: 27px; font-weight: 700; color: ${primaryCol}; font-family: Arial, Helvetica, sans-serif; text-align: center;">
-                ${cr.headline || 'Three Systems. One Platform. Built for every solar load.'}
-              </h2>
+              ${cr.headline
+                ? `<h2 class="mobile-h2" style="margin: 0 0 6px; font-size: 20px; line-height: 27px; font-weight: 700; color: ${primaryCol}; font-family: Arial, Helvetica, sans-serif; text-align: center;">${cr.headline}</h2>`
+                : ''
+              }
               ${cr.subheading
-            ? `<p style="margin: 0 auto 8px; max-width: 490px; font-size: 13px; line-height: 19px; color: #64748b; font-family: Arial, Helvetica, sans-serif; text-align: center;">${cr.subheading}</p>`
+                ? `<p style="margin: 0 auto 8px; max-width: 490px; font-size: 13px; line-height: 19px; color: #64748b; font-family: Arial, Helvetica, sans-serif; text-align: center;">${cr.subheading}</p>`
+                : ''
+              }
+            </td>
+          </tr>`
             : ''
           }
-            </td>
-          </tr>
           <tr>
             <td align="center" style="background-color: #ffffff; background-image: linear-gradient(#ffffff, #ffffff) !important; text-align: center;">
               ${renderHeroVisualHtml()}
@@ -853,6 +608,7 @@ export function generateResponsiveEmailHtml(formData = {}) {
         `;
 
       case 'pitch':
+        if (!cr.categoryTag && !cr.customBodyText && !cr.h1Title) return '';
         return `
           <!-- INTRO NARRATIVE & TAGLINE -->
           <tr>
@@ -861,9 +617,10 @@ export function generateResponsiveEmailHtml(formData = {}) {
             ? `<p style="margin: 0 0 8px; font-size: 11px; letter-spacing: 1.8px; font-weight: 700; color: ${accentCol}; text-transform: uppercase; font-family: Arial, Helvetica, sans-serif;">${cr.categoryTag}</p>`
             : ''
           }
-              <p style="margin: 0 auto; max-width: 510px; font-size: 14px; line-height: 24px; color: #666666 !important; font-family: Arial, Helvetica, sans-serif; text-align: center;">
-                ${formatMultilineHtml(cr.customBodyText)}
-              </p>
+              ${cr.customBodyText
+            ? `<p style="margin: 0 auto; max-width: 510px; font-size: 14px; line-height: 24px; color: #666666 !important; font-family: Arial, Helvetica, sans-serif; text-align: center;">${formatMultilineHtml(cr.customBodyText)}</p>`
+            : ''
+          }
               ${cr.h1Title
             ? `<p style="margin: 14px 0 0; font-size: 14px; line-height: 22px; font-weight: 600; color: ${primaryCol} !important; font-family: Arial, Helvetica, sans-serif; text-align: center;">${cr.h1Title}</p>`
             : ''
@@ -873,6 +630,7 @@ export function generateResponsiveEmailHtml(formData = {}) {
         `;
 
       case 'primary_cta':
+        if (!primaryCta) return '';
         return `
           <!-- PRIMARY CTA BUTTON -->
           <tr>
@@ -955,16 +713,19 @@ export function generateResponsiveEmailHtml(formData = {}) {
 
       case 'intelligence': {
         const intelSrc = normalizeActionUrl(cr.intelligenceImageUrl, '');
+        if (!cr.intelligenceHeading && !cr.intelligenceText && !intelSrc) return '';
         return `
-          <!-- INTELLIGENCE & PORTAL + PHONE ANIMATION -->
+          <!-- INTELLIGENCE & PORTAL SHOWCASE -->
           <tr>
             <td class="pad-mob" align="center" style="padding: 22px 26px 8px; background-color: #ffffff; background-image: linear-gradient(#ffffff, #ffffff) !important; text-align: center;">
-              <h3 style="margin: 0 0 10px; font-size: 18px; line-height: 24px; font-weight: 700; color: ${primaryCol}; font-family: Arial, Helvetica, sans-serif; text-align: center;">
-                ${cr.intelligenceHeading || 'Intelligence That Makes Solar Deployment Faster.'}
-              </h3>
-              <p style="margin: 0 auto ${intelSrc ? '14px' : '4px'}; max-width: 510px; font-size: 14px; line-height: 23px; color: #666666; font-family: Arial, Helvetica, sans-serif; text-align: center;">
-                ${formatMultilineHtml(cr.intelligenceText || DEFAULT_EXECUTIVE_CREATIVE.intelligenceText)}
-              </p>
+              ${cr.intelligenceHeading
+                ? `<h3 style="margin: 0 0 10px; font-size: 18px; line-height: 24px; font-weight: 700; color: ${primaryCol}; font-family: Arial, Helvetica, sans-serif; text-align: center;">${cr.intelligenceHeading}</h3>`
+                : ''
+              }
+              ${cr.intelligenceText
+                ? `<p style="margin: 0 auto ${intelSrc ? '14px' : '4px'}; max-width: 510px; font-size: 14px; line-height: 23px; color: #666666; font-family: Arial, Helvetica, sans-serif; text-align: center;">${formatMultilineHtml(cr.intelligenceText)}</p>`
+                : ''
+              }
               ${intelSrc
             ? `
               <a href="${destUrl}" data-cta-slot="portal_banner" data-cta-label="Portal & Phone Animation" target="_blank" style="display: block; text-decoration: none;">
@@ -1043,12 +804,13 @@ export function generateResponsiveEmailHtml(formData = {}) {
       }
 
       case 'closing_pitch': {
-        const leftLabel = cr.primaryDualCtaText || 'Download Datasheet';
+        const leftLabel = cr.primaryDualCtaText || '';
         const leftUrl = normalizeActionUrl(cr.primaryDualCtaUrl || destUrl, destUrl);
         const leftDlAttr = cr.primaryDualCtaIsPdf || isPdfDownloadUrl(leftUrl) ? ' data-cta-dl="1"' : '';
-        const rightLabel = cr.secondaryCtaText || 'Visit our Website';
+        const rightLabel = cr.secondaryCtaText || '';
         const rightUrl = normalizeActionUrl(cr.secondaryCtaUrl || safeWebsiteHref, safeWebsiteHref);
         const rightDlAttr = cr.secondaryCtaIsPdf || isPdfDownloadUrl(rightUrl) ? ' data-cta-dl="1"' : '';
+        if (!cr.closingPitch && !leftLabel && !rightLabel) return '';
 
         return `
           <!-- SIDE-BY-SIDE DUAL ACTION BUTTONS -->
@@ -1063,11 +825,14 @@ export function generateResponsiveEmailHtml(formData = {}) {
           </tr>`
             : ''
           }
+          ${(leftLabel || rightLabel)
+            ? `
           <tr>
             <td class="pad-mob" align="center" style="padding: 14px 20px 18px; background-color: #ffffff; background-image: linear-gradient(#ffffff, #ffffff) !important; text-align: center;">
               <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 420px; margin: 0 auto;">
                 <tr>
-                  <td width="50%" align="center" class="stack-col" style="padding: 6px 8px; text-align: center;">
+                  ${leftLabel ? `
+                  <td width="${rightLabel ? '50%' : '100%'}" align="center" class="stack-col" style="padding: 6px 8px; text-align: center;">
                     <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="180" style="width: 180px; margin: 0 auto;">
                       <tr>
                         <td align="center" bgcolor="${primaryCol}" style="border-radius: 5px; background-color: ${primaryCol};">
@@ -1077,8 +842,9 @@ export function generateResponsiveEmailHtml(formData = {}) {
                         </td>
                       </tr>
                     </table>
-                  </td>
-                  <td width="50%" align="center" class="stack-col" style="padding: 6px 8px; text-align: center;">
+                  </td>` : ''}
+                  ${rightLabel ? `
+                  <td width="${leftLabel ? '50%' : '100%'}" align="center" class="stack-col" style="padding: 6px 8px; text-align: center;">
                     <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="180" style="width: 180px; margin: 0 auto;">
                       <tr>
                         <td align="center" bgcolor="${accentCol}" style="border-radius: 5px; background-color: ${accentCol};">
@@ -1088,11 +854,12 @@ export function generateResponsiveEmailHtml(formData = {}) {
                         </td>
                       </tr>
                     </table>
-                  </td>
+                  </td>` : ''}
                 </tr>
               </table>
             </td>
-          </tr>
+          </tr>`
+            : ''}
         `;
       }
 
@@ -1132,7 +899,8 @@ export function generateResponsiveEmailHtml(formData = {}) {
   };
 
   const icons = SOLARKITS_MEDIA_ASSETS.socialIcons;
-  const waHref = `https://wa.me/${String(safePhone).replace(/\D/g, '')}`;
+  const phoneDigits = String(safePhone || '').replace(/\D/g, '');
+  const waHref = phoneDigits ? `https://wa.me/${phoneDigits}` : safeWebsiteHref;
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -1199,8 +967,8 @@ export function generateResponsiveEmailHtml(formData = {}) {
               <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%">
                 <tr>
                   <td width="52%" valign="middle" class="stack-col" style="padding: 10px 6px; font-family: Arial, Helvetica, sans-serif; font-size: 13px; line-height: 20px; color: #58595b; text-align: left;">
-                    <div><strong>Email address: <a href="mailto:${safeEmail}" style="color: ${primaryCol}; text-decoration: none;">${safeEmail}</a></strong></div>
-                    <div><strong>Telephone: ${safePhone}</strong></div>
+                    ${safeEmail ? `<div><strong>Email address: <a href="mailto:${safeEmail}" style="color: ${primaryCol}; text-decoration: none;">${safeEmail}</a></strong></div>` : ''}
+                    ${safePhone ? `<div><strong>Telephone: ${safePhone}</strong></div>` : ''}
                     <div><strong>${cr.footerAddress || '© 2026 SolarKits (India) Pvt. Ltd.'}</strong></div>
                   </td>
                   <td width="48%" valign="middle" align="right" class="stack-col" style="padding: 10px 6px; text-align: right;">

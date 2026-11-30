@@ -26,7 +26,6 @@ import {
   MdVisibility,
 } from "react-icons/md";
 import { FaMagnifyingGlassLocation, FaMapLocationDot } from "react-icons/fa6";
-import { BiSolidLayerPlus } from "react-icons/bi";
 import { GoProject } from "react-icons/go";
 import { HiCube, HiOutlineTemplate } from "react-icons/hi";
 import { FiSmartphone, FiUsers, FiBarChart2 } from "react-icons/fi";
@@ -344,12 +343,6 @@ const menus = [
               path: "/admin-panel/settings/location-setting/setup-location",
               unique_id: "ADM_SETUP_LOC"
             },
-            {
-              name: "Cluster Setup",
-              icon: <BiSolidLayerPlus />,
-              path: "/admin-panel/settings/location-setting/cluster-setup",
-              unique_id: "ADM_CLUSTER_SETUP"
-            },
           ],
         },
         {
@@ -368,6 +361,12 @@ const menus = [
           name: "Franchise Business Profiles",
           icon: <FaBriefcase />,
           path: "/admin-panel/settings/business-profiles",
+          unique_id: "00000000"
+        },
+        {
+          name: "Campaign & Marketing Settings",
+          icon: <FaBullhorn />,
+          path: "/admin-panel/settings/marketing-purposes",
           unique_id: "00000000"
         }
       ],

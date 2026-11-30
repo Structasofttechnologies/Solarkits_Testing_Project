@@ -483,18 +483,30 @@ const create_account = async (req, res) => {
             });
         }
 
-        // 🔥 Duplicate check
+        // 🔥 Duplicate check across email, mobile/whatsapp, registered_whatsapp, and GSTIN
+        const cleanGstinDup = gstin ? String(gstin).trim().toUpperCase() : null;
+        const dupOr = [
+            { email: email },
+            { whatsapp: finalWhatsapp },
+            { whatsapp: cleanMobile },
+            { mobile: finalWhatsapp },
+            { mobile: cleanMobile },
+            { registered_whatsapp: finalWhatsapp },
+            { registered_whatsapp: cleanMobile }
+        ];
+        if (cleanGstinDup) dupOr.push({ gstin: cleanGstinDup });
+
         const existing = await EpcAccount.findOne({
-            $or: [{ email: email }, { whatsapp: finalWhatsapp }],
+            $or: dupOr,
             status: { $in: ['approved', 'pending'] },
             deleted_at: null
         });
 
         if (existing) {
             await session.abortTransaction();
-            return res.status(400).json({
+            return res.status(409).json({
                 success: false,
-                message: "Account already exists"
+                message: "Account already exists with this email, mobile number, or GSTIN"
             });
         }
 

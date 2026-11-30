@@ -12,6 +12,7 @@ import {
   FaCheck
 } from "react-icons/fa";
 import { getDashboardOverview } from "../../api/emailManagementApi";
+import ProviderQuotaCards from "../../components/email/ProviderQuotaCards";
 
 export default function EmailDashboard({ onNavigateTab }) {
   const [data, setData] = useState(null);
@@ -71,9 +72,36 @@ export default function EmailDashboard({ onNavigateTab }) {
   const quota = kpis.quota || { allocated: 0, used: 0, remaining: 0, usage_pct: 0 };
   const financials = kpis.financials || { invoiced: 0, paid: 0, pending: 0, currency: "INR" };
   const recent = data?.recent_activity || [];
+  const providerCards = data?.provider_cards || [];
 
   return (
     <div className="space-y-6">
+      {/* Live API Provider Quota Cards (Resend Free Day/Month, AWS SES Testing, SMTP) */}
+      {providerCards.length > 0 && (
+        <div className="space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-extrabold text-slate-900">
+                Live Provider Quota Overview (Resend • AWS SES • SMTP)
+              </h2>
+              <p className="text-[11px] text-slate-500">
+                Real-time active sender accounts, daily &amp; monthly usage from database, and instant top-up / plan links.
+              </p>
+            </div>
+            <button
+              onClick={() => onNavigateTab("quotas")}
+              className="text-xs font-bold text-blue-600 hover:underline self-start sm:self-auto"
+            >
+              Adjust Quota Limits →
+            </button>
+          </div>
+          <ProviderQuotaCards
+            providers={providerCards}
+            onAdjustQuota={() => onNavigateTab("quotas")}
+          />
+        </div>
+      )}
+
       {/* Top Metric Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Card 1: Today Dispatched */}
@@ -116,10 +144,12 @@ export default function EmailDashboard({ onNavigateTab }) {
           </div>
         </div>
 
-        {/* Card 3: Remaining Quota */}
+        {/* Card 3: Active Plan Remaining Quota */}
         <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm hover:border-indigo-300 transition">
           <div className="flex items-center justify-between mb-3">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">Remaining Quota</span>
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              {data?.active_provider ? `${data.active_provider.provider_name} Quota` : "Remaining Quota"}
+            </span>
             <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">
               <FaCoins className="w-3.5 h-3.5" />
             </div>
@@ -136,7 +166,7 @@ export default function EmailDashboard({ onNavigateTab }) {
               ></div>
             </div>
             <div className="flex justify-between items-center text-[11px] text-slate-400 mt-1">
-              <span>{quota.usage_pct}% consumed</span>
+              <span>{quota.usage_pct}% consumed ({data?.active_provider?.plan_tier === "paid" ? "Paid Plan" : "Free Plan"})</span>
               <button
                 onClick={() => onNavigateTab("quotas")}
                 className="text-indigo-600 hover:underline font-semibold"
@@ -231,7 +261,7 @@ export default function EmailDashboard({ onNavigateTab }) {
               >
                 <div>
                   <div className="text-xs font-bold text-slate-900">Manage Email Providers</div>
-                  <div className="text-[11px] text-slate-500">Configure Sender, AWS SES, or SMTP keys</div>
+                  <div className="text-[11px] text-slate-500">Configure Resend, AWS SES, or SMTP keys</div>
                 </div>
                 <FaArrowRight className="w-3 h-3 text-slate-400" />
               </button>
@@ -292,6 +322,7 @@ export default function EmailDashboard({ onNavigateTab }) {
               <thead>
                 <tr className="border-b border-slate-200 text-slate-400 font-semibold uppercase tracking-wider">
                   <th className="pb-3 pl-2">Recipient</th>
+                  <th className="pb-3">From Sender</th>
                   <th className="pb-3">Subject</th>
                   <th className="pb-3">Provider</th>
                   <th className="pb-3">Purpose</th>
@@ -311,6 +342,7 @@ export default function EmailDashboard({ onNavigateTab }) {
                   return (
                     <tr key={item._id} className="hover:bg-slate-50/70 transition">
                       <td className="py-3 pl-2 font-semibold text-slate-900">{item.recipient}</td>
+                      <td className="py-3 text-slate-600 font-medium">{item.from_email || "-"}</td>
                       <td className="py-3 text-slate-600 max-w-xs truncate">{item.subject}</td>
                       <td className="py-3">
                         <span className="px-2 py-0.5 rounded-md text-[11px] font-bold uppercase bg-slate-100 text-slate-700">

@@ -410,6 +410,113 @@ export const autoMapFileHeaders = (
 const EMAIL_RX = /^[A-Za-z0-9._%+&-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
 const GST_RX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
 
+const PLACEHOLDER_EMAIL_TOKENS = new Set([
+  'na', 'n/a', 'nil', 'none', 'null', '-', '.', '--', 'noemail', 'no-email', 'no_email',
+  'notavailable', 'not_available', 'notprovided', 'test', 'testing', 'fake', 'dummy',
+  'sample', 'asdf', 'qwerty', 'unknown', 'invalid', 'abc', 'xyz', '12345', '123456', '000000'
+]);
+
+const FAKE_OR_DISPOSABLE_EMAIL_DOMAINS = new Set([
+  'example.com', 'example.org', 'example.net', 'example.in',
+  'test.com', 'test.in', 'testing.com', 'fake.com', 'fakeemail.com', 'dummy.com',
+  'sample.com', 'mailinator.com', 'guerrillamail.com', 'guerrillamail.org',
+  'guerrillamailblock.com', 'tempmail.com', 'temp-mail.org', 'temp-mail.io',
+  '10minutemail.com', 'yopmail.com', 'trashmail.com', 'throwawaymail.com',
+  'getnada.com', 'dispostable.com', 'sharklasers.com', 'grr.la', 'maildrop.cc',
+  'na.com', 'na.in', 'nil.com', 'none.com', 'noemail.com', 'email.com',
+  'domain.com', 'company.com', 'abc.com', 'xyz.com', 'asd.com', 'qwe.com',
+  'aaa.com', '123.com', 'invalid.com', 'localhost', 'localhost.localdomain'
+]);
+
+const TYPO_EMAIL_DOMAINS = new Set([
+  'gmail.con', 'gmail.cm', 'gmail.co', 'gmail.om', 'gmial.com', 'gmai.com',
+  'gamil.com', 'gnail.com', 'gmal.com', 'yaho.com', 'yahooo.com', 'yhoo.com',
+  'hotmal.com', 'hotmai.com', 'outlok.com', 'outloo.com', 'redifmail.com', 'rediffmai.com'
+]);
+
+const FREE_WEBMAIL_DOMAINS = new Set([
+  'gmail.com', 'yahoo.com', 'yahoo.in', 'yahoo.co.in', 'hotmail.com',
+  'outlook.com', 'live.com', 'rediffmail.com', 'icloud.com', 'protonmail.com'
+]);
+
+const TRIVIAL_MIRROR_DOMAINS = new Set(['admin', 'user', 'demo', 'no', 'info', 'mail', 'sales']);
+const DUMMY_PHONES = new Set(['1234567890', '0123456789']);
+
+export const normalizeEmailCell = (rawVal) =>
+  String(rawVal || '')
+    .replace(/^Email\s*:\s*/i, '')
+    .replace(/\[dot\]/gi, '.')
+    .replace(/\[at\]/gi, '@')
+    .replace(/^["'<]+|["'>]+$/g, '')
+    .trim()
+    .toLowerCase();
+
+export const validateLeadEmail = (rawVal) => {
+  const clean = normalizeEmailCell(rawVal);
+  if (!clean) return { valid: false, isEmpty: true, email: '', reason: '' };
+  if (PLACEHOLDER_EMAIL_TOKENS.has(clean)) {
+    return { valid: false, isEmpty: false, email: clean, reason: 'Fake / placeholder email value' };
+  }
+  if (/\s/.test(clean) || clean.length > 254) {
+    return { valid: false, isEmpty: false, email: clean, reason: 'Invalid email format' };
+  }
+  const atParts = clean.split('@');
+  if (atParts.length !== 2) {
+    return { valid: false, isEmpty: false, email: clean, reason: 'Invalid email format' };
+  }
+  const [local, domain] = atParts;
+  if (!local || local.length > 64 || local.startsWith('.') || local.endsWith('.') || local.includes('..') || !/^[a-z0-9._%+&-]+$/.test(local)) {
+    return { valid: false, isEmpty: false, email: clean, reason: 'Invalid email format' };
+  }
+  if (!domain || !domain.includes('.') || domain.startsWith('.') || domain.endsWith('.') || domain.includes('..')) {
+    return { valid: false, isEmpty: false, email: clean, reason: 'Invalid email domain' };
+  }
+  const labels = domain.split('.');
+  const tld = labels[labels.length - 1];
+  const sld = labels[0];
+  if (!/^[a-z]{2,24}$/.test(tld) || labels.some((l) => !l || l.startsWith('-') || l.endsWith('-') || !/^[a-z0-9-]+$/.test(l))) {
+    return { valid: false, isEmpty: false, email: clean, reason: 'Invalid email domain' };
+  }
+  if (labels.length === 2 && sld.length < 2) {
+    return { valid: false, isEmpty: false, email: clean, reason: 'Fake / invalid short domain' };
+  }
+  if (TYPO_EMAIL_DOMAINS.has(domain)) {
+    return { valid: false, isEmpty: false, email: clean, reason: `Typo / invalid domain (${domain})` };
+  }
+  if (FAKE_OR_DISPOSABLE_EMAIL_DOMAINS.has(domain)) {
+    return { valid: false, isEmpty: false, email: clean, reason: `Fake / disposable domain (${domain})` };
+  }
+  if (FREE_WEBMAIL_DOMAINS.has(domain) && PLACEHOLDER_EMAIL_TOKENS.has(local)) {
+    return { valid: false, isEmpty: false, email: clean, reason: 'Fake / placeholder email address' };
+  }
+  if (local === sld && TRIVIAL_MIRROR_DOMAINS.has(local)) {
+    return { valid: false, isEmpty: false, email: clean, reason: 'Fake / placeholder email address' };
+  }
+  if (!EMAIL_RX.test(clean)) {
+    return { valid: false, isEmpty: false, email: clean, reason: 'Invalid email format' };
+  }
+  return { valid: true, isEmpty: false, email: clean, reason: '' };
+};
+
+export const validateLeadPhone = (rawVal, { country = 'india' } = {}) => {
+  const digits = String(rawVal || '').replace(/\D/g, '');
+  if (!digits) return { valid: false, isEmpty: true, digits: '', phone10: '', reason: '' };
+  const phone10 = digits.length >= 10 ? digits.slice(-10) : digits;
+  const checkStr = phone10 || digits;
+  if (/^(\d)\1+$/.test(checkStr) || DUMMY_PHONES.has(phone10)) {
+    return { valid: false, isEmpty: false, digits, phone10, reason: 'Fake / dummy mobile number' };
+  }
+  const isIndia = String(country || 'india').trim().toLowerCase() === 'india';
+  if (isIndia) {
+    if (!/^[6-9]\d{9}$/.test(phone10)) {
+      return { valid: false, isEmpty: false, digits, phone10, reason: 'Invalid 10-digit Indian mobile (starts 6-9)' };
+    }
+  } else if (digits.length < 7 || digits.length > 15) {
+    return { valid: false, isEmpty: false, digits, phone10, reason: 'Mobile number must be 7-15 digits' };
+  }
+  return { valid: true, isEmpty: false, digits, phone10, reason: '' };
+};
+
 const CLIENT_NON_LATIN_STATES = {
   'à¤®à¤¹à¤¾à¤°à¤¾à¤·à¥à¤Ÿà¥à¤°': 'maharashtra',
   'à¤—à¥à¤œà¤°à¤¾à¤¤': 'gujarat',
@@ -678,10 +785,12 @@ export const buildValidatedPreviewRows = ({
 
       if (!val) continue;
 
-      if (['mobile_number', 'phone', 'whatsapp_number'].includes(key) && !/^[6-9]\d{9}$/.test(val) && val.length !== 10) {
-        mapped._errors[key] = 'Must be a 10-digit mobile number';
-      } else if (key === 'email' && !EMAIL_RX.test(val)) {
-        mapped._errors[key] = 'Invalid email format';
+      if (['mobile_number', 'phone', 'whatsapp_number'].includes(key)) {
+        const phoneCheck = validateLeadPhone(val, { country: mapped?.country_name || batchDefaults?.default_country || 'India' });
+        if (!phoneCheck.valid) mapped._errors[key] = phoneCheck.reason;
+      } else if (key === 'email') {
+        const emailCheck = validateLeadEmail(val);
+        if (!emailCheck.valid) mapped._errors[key] = emailCheck.reason;
       } else if (['gst_number', 'gstin'].includes(key) && val && !GST_RX.test(val)) {
         mapped._errors[key] = 'Invalid 15-char GSTIN format';
       } else if (key === 'pincode' && val && !/^\d{6}$/.test(val)) {
@@ -760,10 +869,12 @@ export const revalidateSingleRow = (
     }
     if (!val || (!field.required && !activeSet.has(key) && !field.alwaysValidate)) continue;
 
-    if (['mobile_number', 'phone', 'whatsapp_number'].includes(key) && val.length !== 10) {
-      next._errors[key] = 'Must be a 10-digit mobile number';
-    } else if (key === 'email' && !EMAIL_RX.test(val)) {
-      next._errors[key] = 'Invalid email format';
+    if (['mobile_number', 'phone', 'whatsapp_number'].includes(key)) {
+      const phoneCheck = validateLeadPhone(val, { country: next?.country_name || batchDefaults?.default_country || 'India' });
+      if (!phoneCheck.valid) next._errors[key] = phoneCheck.reason;
+    } else if (key === 'email') {
+      const emailCheck = validateLeadEmail(val);
+      if (!emailCheck.valid) next._errors[key] = emailCheck.reason;
     } else if (['gst_number', 'gstin'].includes(key) && !GST_RX.test(val)) {
       next._errors[key] = 'Invalid 15-char GSTIN format';
     } else if (key === 'pincode' && !/^\d{6}$/.test(val)) {
@@ -796,8 +907,8 @@ export const downloadDynamicSampleTemplate = ({
   const defaultSamples = sampleRows.length > 0
     ? sampleRows
     : [
-        Object.fromEntries(activeFields.map((f) => [f.key, f.sample || ''])),
-      ];
+      Object.fromEntries(activeFields.map((f) => [f.key, f.sample || ''])),
+    ];
 
   const lines = [
     headers.map(escapeCsvCell).join(','),

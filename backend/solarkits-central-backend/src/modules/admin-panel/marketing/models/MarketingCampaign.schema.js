@@ -7,7 +7,7 @@ const recipientSchema = new mongoose.Schema(
     lead_id: { type: mongoose.Schema.Types.ObjectId, ref: 'website_epc_leads', default: null },
     source_type: {
       type: String,
-      enum: ['epc', 'epc_account', 'lead', 'website_lead', 'csv_import', 'segment', 'segment_contact'],
+      enum: ['epc', 'epc_account', 'epc_company', 'lead', 'website_lead', 'bde_epc_lead', 'converted_lead', 'csv_import', 'segment', 'segment_contact'],
       default: 'epc_account'
     },
     segment_id: { type: mongoose.Schema.Types.ObjectId, ref: 'marketing_segments', default: null },
@@ -72,27 +72,7 @@ const campaignSchema = new mongoose.Schema(
     campaign_type: { type: String, enum: ['email', 'whatsapp', 'both'], required: true, default: 'both' },
     campaign_objective: {
       type: String,
-      enum: [
-        'lead_generation',
-        'sales',
-        'epc_onboarding',
-        'epc_signup',
-        'coupon_discount',
-        'franchisee_onboarding',
-        'product_promotion',
-        'awareness',
-        'engagement',
-        'store_visits',
-        'add_to_cart',
-        'orders',
-        'epc_activation',
-        'seasonal_coupon',
-        'festive_offer',
-        'new_kit_launch',
-        'reactivation',
-        'brand_awareness',
-        'govt_tender_promotion'
-      ],
+      trim: true,
       default: 'lead_generation'
     },
     target_audience_summary: { type: String, default: '' },
@@ -126,8 +106,8 @@ const campaignSchema = new mongoose.Schema(
     // Step 2: EPC Audience selection & overlap handling
     epc_groups: {
       registered_epc: { type: Boolean, default: true },
-      verified_epc:   { type: Boolean, default: false },
-      buyer_epc:      { type: Boolean, default: false }
+      verified_epc: { type: Boolean, default: false },
+      buyer_epc: { type: Boolean, default: false }
     },
     segment_ids: [{ type: mongoose.Schema.Types.ObjectId, ref: 'marketing_segments' }],
     segment_state_filter: { type: String, trim: true, default: '' },
@@ -152,35 +132,14 @@ const campaignSchema = new mongoose.Schema(
     store_ids: [{ type: mongoose.Schema.Types.ObjectId, ref: 'franchisee_stores' }],
     location_basis: { type: String, enum: ['registered', 'delivery'], default: 'registered' },
 
-    // Step 4: Purpose selection & 10 Dynamic Modes
+    // Step 4: Dynamic Purpose selection configured by Admin Panel
     purpose: {
       type: String,
-      enum: [
-        'store_visits',
-        'kit_sales',
-        'new_kit',
-        'popular_kit',
-        'reward_kit_foreign_trip',
-        'coupon_kit',
-        'offer_announcement',
-        'sample_to_bulk',
-        'inactive_reactivation',
-        'govt_tender_promotion',
-        'custom',
-        'marketing',
-        'onboarding',
-        'product_launch',
-        'festive_offer',
-        'price_drop',
-        'wholesale',
-        'transactional',
-        'system_alerts',
-        'support',
-        'all'
-      ],
+      trim: true,
       default: 'kit_sales'
     },
     purpose_data: { type: mongoose.Schema.Types.Mixed, default: {} },
+    step3_payload: { type: mongoose.Schema.Types.Mixed, default: {} },
 
     // Step 5: Kit Campaign Configuration
     kit_selection_method: { type: String, enum: ['manual', 'favourite', 'last_purchased', 'popular', 'recommended'], default: 'manual' },
@@ -192,10 +151,11 @@ const campaignSchema = new mongoose.Schema(
     campaign_price: { type: Number, default: 0 },
     call_to_action: {
       type: String,
-      enum: ['view_kit', 'add_to_cart', 'buy_now', 'request_quote', 'book_visit', 'view_reward_progress'],
+      trim: true,
       default: 'view_kit'
     },
-    destination_url: { type: String, default: 'https://solarkits.in' },
+    cta_buttons: { type: [mongoose.Schema.Types.Mixed], default: [] },
+    destination_url: { type: String, trim: true, default: 'https://store.solarkits.in/preconfigured-combo-kit' },
 
     // Step 6: Achievement Targets & MIS Linkage
     goal_level: { type: String, enum: ['company', 'state', 'cluster', 'store'], default: 'cluster' },
@@ -235,6 +195,8 @@ const campaignSchema = new mongoose.Schema(
     require_consent: { type: Boolean, default: true },
     include_imported_leads: { type: Boolean, default: true },
     lead_sources: [{ type: String, trim: true }],
+    group_ids: [{ type: mongoose.Schema.Types.ObjectId }],
+    group_names: [{ type: String, trim: true }],
     paused_at: { type: Date, default: null },
     cancelled_at: { type: Date, default: null },
     last_error: { type: String, default: null },

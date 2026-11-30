@@ -26,6 +26,7 @@ const COUNTRY_NAME_ALIASES = {
 export default function LeadGeoMapVisualizer({
   countriesData = [],
   statesData = [],
+  clustersData = [],
   districtsData = [],
   districtClusterMap = {},
   mode = 'india', // 'world' | 'india' | 'district'
@@ -35,6 +36,7 @@ export default function LeadGeoMapVisualizer({
   selectedSegment = 'ALL', // 'ALL' | 'franchisee_leads' | 'epc_signup_leads' | 'epc_sales_leads'
   onSelectCountry,
   onSelectState,
+  onSelectCluster,
   onSelectDistrict
 }) {
   const [worldGeo, setWorldGeo] = useState(null);
@@ -90,6 +92,21 @@ export default function LeadGeoMapVisualizer({
     }
     return m;
   }, [statesData]);
+
+  const clusterLookup = useMemo(() => {
+    const m = new Map();
+    for (const c of clustersData) {
+      const k = cleanName(c.name || c.cluster_name);
+      if (k) m.set(k, c);
+    }
+    return m;
+  }, [clustersData]);
+
+  useEffect(() => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+    setHovered(null);
+  }, [mode, selectedStateName, selectedClusterName, selectedDistrictName]);
 
   const districtLookup = useMemo(() => {
     const m = new Map();
@@ -163,20 +180,49 @@ export default function LeadGeoMapVisualizer({
     }
 
     if (indiaGeo?.features) {
-      const activeFeatures =
-        mode === 'district' && selectedStateName
-          ? indiaGeo.features.filter((f) => cleanName(f.properties?.st_nm) === cleanName(selectedStateName))
-          : indiaGeo.features;
+      let activeFeatures = indiaGeo.features;
+      if (selectedStateName) {
+        const stFiltered = activeFeatures.filter(
+          (f) => cleanName(f.properties?.st_nm) === cleanName(selectedStateName)
+        );
+        if (stFiltered.length > 0) activeFeatures = stFiltered;
+      }
+
+      if (selectedClusterName) {
+        const clObj = clusterLookup.get(cleanName(selectedClusterName));
+        const clDistTokens = new Set((clObj?.district_names || []).map((dn) => cleanName(dn)));
+        const clFiltered = activeFeatures.filter((f) => {
+          const stNm = f.properties?.st_nm || '';
+          const distNm = f.properties?.district || '';
+          const normKey = `${cleanName(stNm)}::${cleanName(distNm)}`;
+          const dStats = districtLookup.get(normKey) || districtLookup.get(cleanName(distNm));
+          const cluInfo = districtClusterMap?.[normKey];
+          const cluName = dStats?.cluster_name || cluInfo?.cluster_name || '';
+          return (
+            clDistTokens.has(cleanName(distNm)) ||
+            (cluName && cleanName(cluName) === cleanName(selectedClusterName))
+          );
+        });
+        if (clFiltered.length > 0) activeFeatures = clFiltered;
+      }
+
+      if (selectedDistrictName) {
+        const dFiltered = activeFeatures.filter(
+          (f) => cleanName(f.properties?.district) === cleanName(selectedDistrictName)
+        );
+        if (dFiltered.length > 0) activeFeatures = dFiltered;
+      }
 
       const collection = {
         type: 'FeatureCollection',
         features: activeFeatures.length > 0 ? activeFeatures : indiaGeo.features
       };
 
-      const projection = d3Geo.geoMercator().fitExtent([[18, 18], [SVG_WIDTH - 18, SVG_HEIGHT - 18]], collection);
+      const projection = d3Geo.geoMercator().fitExtent([[24, 24], [SVG_WIDTH - 24, SVG_HEIGHT - 24]], collection);
       const pathGen = d3Geo.geoPath().projection(projection);
 
       const statePoints = new Map();
+      const clusterPoints = new Map();
       const features = collection.features.map((feat, idx) => {
         const stNm = feat.properties?.st_nm || '';
         const distNm = feat.properties?.district || '';
@@ -185,8 +231,9 @@ export default function LeadGeoMapVisualizer({
         const dStats = districtLookup.get(normKey) || districtLookup.get(cleanName(distNm));
         const cluInfo = districtClusterMap?.[normKey] || null;
         const cluName = dStats?.cluster_name || cluInfo?.cluster_name || '';
+        const cluStats = cluName ? (clusterLookup.get(cleanName(cluName)) || null) : null;
 
-        const stats = mode === 'district' ? (dStats || stStats) : stStats;
+        const stats = mode === 'district' || selectedStateName ? (dStats || stStats) : stStats;
         const val = metricValue(stats);
         const distVal = metricValue(dStats);
 
@@ -224,10 +271,28 @@ export default function LeadGeoMapVisualizer({
           sp.sy += c[1];
           sp.n += 1;
         }
+        if (cluName && !Number.isNaN(c[0]) && !Number.isNaN(c[1]) && matchesState) {
+          const ck = `${cleanName(stNm)}::${cleanName(cluName)}`;
+          if (!clusterPoints.has(ck)) {
+            clusterPoints.set(ck, {
+              name: cluName,
+              stateName: stNm,
+              sx: 0,
+              sy: 0,
+              n: 0,
+              stats: cluStats,
+              clusterInfo: cluInfo
+            });
+          }
+          const cp = clusterPoints.get(ck);
+          cp.sx += c[0];
+          cp.sy += c[1];
+          cp.n += 1;
+        }
 
         return {
           key: `${stNm}_${distNm}_${idx}`,
-          name: mode === 'district' ? distNm : stNm,
+          name: mode === 'district' || selectedStateName ? distNm : stNm,
           stateName: stNm,
           districtName: distNm,
           d: pathGen(feat),
@@ -235,6 +300,7 @@ export default function LeadGeoMapVisualizer({
           stats,
           stateStats: stStats,
           districtStats: dStats,
+          clusterStats: cluStats,
           clusterInfo: cluInfo,
           val,
           distVal,
@@ -245,16 +311,29 @@ export default function LeadGeoMapVisualizer({
       });
 
       const stateMarkers =
-        mode === 'india'
+        mode === 'india' && !selectedStateName
           ? Array.from(statePoints.entries())
             .filter(([, v]) => v.val > 0)
             .map(([stName, v]) => ({ name: stName, x: v.sx / v.n, y: v.sy / v.n, val: v.val }))
           : [];
 
-      return { features, stateMarkers, kind: mode };
+      const clusterMarkers =
+        selectedStateName && !selectedClusterName && !selectedDistrictName
+          ? Array.from(clusterPoints.values()).map((cp) => ({
+            name: cp.name,
+            stateName: cp.stateName,
+            x: cp.sx / cp.n,
+            y: cp.sy / cp.n,
+            val: metricValue(cp.stats),
+            stats: cp.stats,
+            clusterInfo: cp.clusterInfo
+          }))
+          : [];
+
+      return { features, stateMarkers, clusterMarkers, kind: mode };
     }
 
-    return { features: [], stateMarkers: [], kind: mode };
+    return { features: [], stateMarkers: [], clusterMarkers: [], kind: mode };
   }, [
     mode,
     worldGeo,
@@ -264,6 +343,7 @@ export default function LeadGeoMapVisualizer({
     selectedDistrictName,
     countryLookup,
     stateLookup,
+    clusterLookup,
     districtLookup,
     districtClusterMap,
     metricValue,
@@ -390,10 +470,16 @@ export default function LeadGeoMapVisualizer({
               <FiMapPin className="text-teal-400 shrink-0" />
               <span>{hovered.districtName ? `${hovered.districtName}, ${hovered.stateName}` : hovered.name}</span>
             </div>
-            {(hovered.clusterInfo || hovered.districtStats?.cluster_name) && (
-              <div className="text-[10px] font-bold text-amber-300">
-                Cluster: {hovered.districtStats?.cluster_name || hovered.clusterInfo?.cluster_name}{' '}
+            {(hovered.clusterInfo || hovered.districtStats?.cluster_name || hovered.isClusterPin) && (
+              <div className="text-[10px] font-bold text-amber-300 border-b border-slate-700 pb-1">
+                Cluster: {hovered.districtStats?.cluster_name || hovered.clusterInfo?.cluster_name || hovered.clusterName}{' '}
                 {hovered.clusterInfo?.cluster_code ? `(${hovered.clusterInfo.cluster_code})` : ''}
+                {hovered.clusterStats && (
+                  <div className="text-slate-200 font-semibold mt-0.5">
+                    Cluster Leads: <strong>{metricValue(hovered.clusterStats).toLocaleString('en-IN')}</strong>{' '}
+                    (F: {hovered.clusterStats.franchisee_leads ?? 0} • S: {hovered.clusterStats.epc_signup_leads ?? 0} • B: {hovered.clusterStats.epc_sales_leads ?? 0})
+                  </div>
+                )}
               </div>
             )}
             {hovered.districtStats && (
@@ -459,8 +545,8 @@ export default function LeadGeoMapVisualizer({
                     onMouseLeave={() => setHovered(null)}
                     onClick={() => {
                       if (mode === 'world' && onSelectCountry) onSelectCountry(f.name, f.stats);
-                      else if (mode === 'india' && onSelectState) onSelectState(f.stateName, f.stats);
-                      else if (mode === 'district' && onSelectDistrict) onSelectDistrict(f.districtName, f.stateName, f.stats);
+                      else if (mode === 'india' && !selectedStateName && onSelectState) onSelectState(f.stateName, f.stats);
+                      else if (onSelectDistrict) onSelectDistrict(f.districtName, f.stateName, f.districtStats || f.stats);
                     }}
                   />
                 );
@@ -480,17 +566,85 @@ export default function LeadGeoMapVisualizer({
                 </g>
               ))}
 
-              {mode === 'district' &&
+              {(renderedMap.clusterMarkers || []).map((cm) => (
+                <g
+                  key={`cm-${cm.stateName}-${cm.name}`}
+                  transform={`translate(${cm.x}, ${cm.y})`}
+                  className="cursor-pointer"
+                  onMouseEnter={() =>
+                    setHovered({
+                      isClusterPin: true,
+                      name: `${cm.name} (Cluster)`,
+                      clusterName: cm.name,
+                      stateName: cm.stateName,
+                      stateStats: stateLookup.get(cleanName(cm.stateName)),
+                      clusterStats: cm.stats,
+                      clusterInfo: cm.clusterInfo
+                    })
+                  }
+                  onMouseLeave={() => setHovered(null)}
+                  onClick={() => {
+                    if (onSelectCluster) onSelectCluster(cm.name, cm.stateName, cm.stats);
+                  }}
+                >
+                  <circle r={12 / zoom} fill="#0F766E" stroke="#FFFFFF" strokeWidth={1.8 / zoom} />
+                  <text textAnchor="middle" dy={3 / zoom} fill="#FFFFFF" fontSize={8.5 / zoom} fontWeight="800">
+                    {cm.val}
+                  </text>
+                  <rect
+                    x={-48 / zoom}
+                    y={14 / zoom}
+                    width={96 / zoom}
+                    height={15 / zoom}
+                    rx={4 / zoom}
+                    fill="#0F172A"
+                    fillOpacity="0.85"
+                  />
+                  <text textAnchor="middle" dy={24 / zoom} fill="#FFFFFF" fontSize={8 / zoom} fontWeight="700">
+                    {String(cm.name || '').slice(0, 17)}
+                  </text>
+                </g>
+              ))}
+
+              {(selectedClusterName || selectedDistrictName || (selectedStateName && renderedMap.features.length <= 45)) &&
                 renderedMap.features
-                  .filter((f) => f.matchesSelection && (f.distVal || f.val) > 0 && f.centroid && !Number.isNaN(f.centroid[0]))
-                  .map((f) => (
-                    <g key={`lbl_${f.key}`} transform={`translate(${f.centroid[0]}, ${f.centroid[1]})`} className="pointer-events-none">
-                      <circle r="9" fill="#0F172A" fillOpacity="0.82" stroke="#FFFFFF" strokeWidth="1" />
-                      <text textAnchor="middle" dy="3" fill="#FFFFFF" fontSize="8" fontWeight="700">
-                        {f.distVal || f.val}
-                      </text>
-                    </g>
-                  ))}
+                  .filter((f) => f.matchesSelection && f.centroid && !Number.isNaN(f.centroid[0]))
+                  .map((f) => {
+                    const cnt = f.distVal || 0;
+                    return (
+                      <g
+                        key={`lbl_${f.key}`}
+                        transform={`translate(${f.centroid[0]}, ${f.centroid[1]})`}
+                        className="cursor-pointer"
+                        onClick={() => onSelectDistrict && onSelectDistrict(f.districtName, f.stateName, f.districtStats || f.stats)}
+                      >
+                        <circle
+                          r={(cnt > 0 ? 10 : 7) / zoom}
+                          fill={cnt > 0 ? '#0F766E' : '#64748B'}
+                          fillOpacity="0.9"
+                          stroke="#FFFFFF"
+                          strokeWidth={1.2 / zoom}
+                        />
+                        <text textAnchor="middle" dy={3 / zoom} fill="#FFFFFF" fontSize={8 / zoom} fontWeight="800">
+                          {cnt}
+                        </text>
+                        {(selectedClusterName || selectedDistrictName) && (
+                          <text
+                            textAnchor="middle"
+                            dy={19 / zoom}
+                            fill="#0F172A"
+                            stroke="#FFFFFF"
+                            strokeWidth={2 / zoom}
+                            paintOrder="stroke"
+                            fontSize={8.5 / zoom}
+                            fontWeight="800"
+                          >
+                            {f.districtName}
+                          </text>
+                        )}
+                      </g>
+                    );
+                  })}
             </g>
           </svg>
         )}

@@ -73,15 +73,20 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
           ? selectedDistrict
           : user?.primaryLocation?.district || null));
 
-  // 🔒 Lock EPC contractor location strictly to their registered GSTIN location
+  // 🔒 Lock EPC contractor state strictly to their registered GSTIN state(s)
+  // while preserving a valid district/pincode selected within that state
   useEffect(() => {
     if (isEpcUser && epcRegisteredState && epcRegisteredDistrict) {
       const stateMatches = (selectedState?.id || selectedState?._id) === (epcRegisteredState.id || epcRegisteredState._id);
-      const districtMatches = (selectedDistrict?.id || selectedDistrict?._id) === (epcRegisteredDistrict.id || epcRegisteredDistrict._id);
-      if (!stateMatches || !districtMatches) {
+      const distValidInState = Boolean(
+        selectedDistrict &&
+        (!selectedDistrict.state_id || String(selectedDistrict.state_id) === activeEpcStateId)
+      );
+      if (!stateMatches || !distValidInState) {
         dispatch(setSelectedLocation({
           selectedState: epcRegisteredState,
-          selectedDistrict: epcRegisteredDistrict
+          selectedDistrict: distValidInState ? selectedDistrict : epcRegisteredDistrict,
+          ...(stateMatches && distValidInState ? {} : { selectedPincode: null })
         }));
       }
     } else if (user && user.primaryLocation && !selectedState && !selectedDistrict) {
@@ -90,7 +95,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
         dispatch(setSelectedLocation({ selectedState: state, selectedDistrict: district }));
       }
     }
-  }, [isEpcUser, epcRegisteredState, epcRegisteredDistrict, user, selectedState, selectedDistrict, dispatch]);
+  }, [isEpcUser, epcRegisteredState, epcRegisteredDistrict, activeEpcStateId, user, selectedState, selectedDistrict, dispatch]);
 
   // Fetch or set states list
   useEffect(() => {
@@ -249,7 +254,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
         {/* Middle - Geolocation Selector */}
         <div className="flex items-center gap-1.5 md:space-x-2.5 bg-surface-hover px-2.5 md:px-4 py-1 md:py-1.5 rounded-full border border-border shadow-inner min-w-0">
           <div
-            onClick={() => !isEpcUser && setPincodeModalOpen(true)}
+            onClick={() => setPincodeModalOpen(true)}
             className="flex items-center space-x-1 md:space-x-1.5 text-text-secondary cursor-pointer hover:opacity-80 min-w-0"
             title="Click to enter Pincode"
           >
@@ -267,11 +272,11 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
             <DropdownWithSearchInput
               value={selectedState?.id || selectedState?._id || ""}
               onChange={(val) => {
-                if (isEpcUser) return;
-                const found = statesList.find(s => (s.id || s._id) === val);
+                const pool = isEpcUser && epcStatePool.length > 0 ? epcStatePool : statesList;
+                const found = pool.find(s => (s.id || s._id) === val);
                 if (found) {
                   handleLocationChange(found, null);
-                } else {
+                } else if (!isEpcUser) {
                   handleLocationChange(null, null);
                 }
               }}
@@ -289,11 +294,10 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
             <DropdownWithSearchInput
               value={selectedDistrict?.id || selectedDistrict?._id || ""}
               onChange={(val) => {
-                if (isEpcUser) return;
-                const found = districtsList.find(d => (d.id || d._id) === val);
+                const found = filteredDistrictsForState.find(d => (d.id || d._id) === val);
                 if (found) {
                   handleLocationChange(selectedState, found);
-                } else {
+                } else if (!isEpcUser) {
                   handleLocationChange(selectedState, null);
                 }
               }}
@@ -305,16 +309,14 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
               forceDown={true}
             />
           </div>
-          {!isEpcUser && (
-            <button
-              type="button"
-              onClick={() => setPincodeModalOpen(true)}
-              className="hidden md:inline-block text-[10px] font-bold px-2 py-1 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25 border border-amber-500/30 cursor-pointer shrink-0 transition-colors"
-              title="Enter 6-digit Pincode"
-            >
-              {selectedPincode ? `PIN: ${selectedPincode}` : "Enter PIN"}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setPincodeModalOpen(true)}
+            className="hidden md:inline-block text-[10px] font-bold px-2 py-1 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25 border border-amber-500/30 cursor-pointer shrink-0 transition-colors"
+            title="Enter 6-digit Pincode"
+          >
+            {selectedPincode ? `PIN: ${selectedPincode}` : "Enter PIN"}
+          </button>
 
           {isEpcUser && (() => {
             const gstList = (Array.isArray(user?.gstNumbers) && user.gstNumbers.length > 0)

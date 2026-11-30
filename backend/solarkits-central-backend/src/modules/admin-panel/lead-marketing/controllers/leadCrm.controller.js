@@ -14,12 +14,28 @@ const {
   LeadCampaignRecipient,
   LeadConversion
 } = require('../models');
-const { MarketingSender, MarketingTemplate, MarketingUnsubscribe } = require('../../marketing/models');
-const { BDEFollowUp, BDELead } = require('../../models/india_solarshop_db');
+const {
+  MarketingSender,
+  MarketingTemplate,
+  MarketingUnsubscribe,
+  WebsiteFormMapping
+} = require('../../marketing/models');
+const {
+  BDEFollowUp,
+  BDELead,
+  WarehouseComboKit,
+  GovtTenderKit,
+  OfferMaster
+} = require('../../models/india_solarshop_db');
+const { WarehouseComboKit: CoreWarehouseComboKit } = require('../../models/core_db');
+const CompanyWarehouse = require('../../models/company_warehouse_db/company_warehouses.schema');
+const purposeConfigService = require('../../marketing/services/purposeConfig.service');
 const { ensureLeadMarketingSeeded } = require('../services/seedLeadMarketing.service');
 const {
   normalizeEmail,
   isValidEmail,
+  validateLeadEmail,
+  validateLeadPhone,
   normalizePhone10,
   slugify,
   buildDateRangeFilter,
@@ -28,6 +44,7 @@ const {
   reserveLeadCodeSequence
 } = require('../services/leadGeoResolver.service');
 const { syncLiveConversions } = require('../services/leadAttribution.service');
+const { listAllGroups, resolveGroupAssignments } = require('../../marketing/services/groupCatalog.service');
 
 const VALID_PRIMARY_SEGMENTS = ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads'];
 
@@ -94,26 +111,52 @@ const getLeadMarketingMeta = async (req, res) => {
     const [
       primarySegments,
       subgroups,
+      groups,
       settings,
       customFields,
       lookups,
       senders,
-      templates
+      templates,
+      purposes,
+      platformConfig,
+      platformProfile,
+      indiaKits,
+      coreKits,
+      tenderKits,
+      coupons,
+      warehouses,
+      websiteForms
     ] = await Promise.all([
       LeadPrimarySegment.find({ is_active: true }).sort({ sort_order: 1 }).lean(),
       LeadSubgroup.find({ deleted_at: null, is_active: true }).sort({ sort_order: 1, name: 1 }).lean(),
+      listAllGroups({ scope: 'all' }).catch(() => []),
       LeadMarketingSettings.findOne({ key: 'global' }).lean(),
       LeadCustomField.find({ is_active: true }).sort({ created_at: 1 }).lean(),
       buildMasterLookups(),
-      MarketingSender ? MarketingSender.find({}).select('name email_provider from_email from_name type is_active is_default').lean().catch(() => []) : [],
-      MarketingTemplate ? MarketingTemplate.find({ channel: 'email', is_active: true }).select('name subject preview_text type tags').sort({ created_at: -1 }).lean().catch(() => []) : []
+      MarketingSender ? MarketingSender.find({}).select('name email_provider sender_email sender_name from_email from_name type status is_active is_default').lean().catch(() => []) : [],
+      MarketingTemplate ? MarketingTemplate.find({ channel: 'email', is_active: true }).select('name subject preview_text type tags purpose sub_heading html_content banner_url brochure_pdf_url blocks_json').sort({ created_at: -1 }).lean().catch(() => []) : [],
+      purposeConfigService.getPurposeConfigs({ activeOnly: true, panel: 'lead_marketing' }).catch(() => []),
+      purposeConfigService.getPlatformConfig().catch(() => null),
+      purposeConfigService.getPlatformMarketingProfile().catch(() => null),
+      WarehouseComboKit ? WarehouseComboKit.find({ deleted_at: null, is_active: true }).select('name capacity mrp selling_price wholesale_price warehouse_id state_id description image').sort({ name: 1 }).limit(150).lean().catch(() => []) : [],
+      CoreWarehouseComboKit ? CoreWarehouseComboKit.find({ deleted_at: null, is_active: true }).select('name capacity mrp selling_price wholesale_price warehouse_id state_id description image').sort({ name: 1 }).limit(150).lean().catch(() => []) : [],
+      GovtTenderKit ? GovtTenderKit.find({ deleted_at: null, is_active: true }).select('name tender_name scheme_name capacity state_name state_id price description').sort({ name: 1 }).limit(150).lean().catch(() => []) : [],
+      OfferMaster ? OfferMaster.find({ deleted_at: null, is_active: true, $or: [{ offer_type: 'coupon' }, { coupon_code: { $ne: null } }] }).select('offer_name coupon_code discount_type discount_value end_date is_active').sort({ created_at: -1 }).lean().catch(() => []) : [],
+      CompanyWarehouse ? CompanyWarehouse.find({ deleted_at: null, status_code: { $ne: 'inactive' } }).select('warehouse_name warehouse_code level_1 address').sort({ warehouse_name: 1 }).lean().catch(() => []) : [],
+      WebsiteFormMapping ? WebsiteFormMapping.find({}).select('form_name form_code target_url').lean().catch(() => []) : []
     ]);
+
+    const kitsMap = new Map();
+    [...(coreKits || []), ...(indiaKits || [])].forEach((k) => {
+      if (k?._id) kitsMap.set(String(k._id), { ...k, id: String(k._id), source_type: 'combo_kit' });
+    });
 
     res.json({
       success: true,
       data: {
         primary_segments: primarySegments,
         subgroups,
+        groups,
         settings,
         custom_fields: customFields,
         countries: lookups.countries,
@@ -122,7 +165,15 @@ const getLeadMarketingMeta = async (req, res) => {
         clusters: lookups.clusters,
         bdes: lookups.bdes,
         email_senders: senders.filter((s) => s.type === 'email' || !s.type),
-        email_templates: templates
+        email_templates: templates,
+        purposes,
+        platform_links: platformConfig?.platform_links || [],
+        platform_profile: platformProfile,
+        kits: Array.from(kitsMap.values()),
+        tender_kits: tenderKits || [],
+        coupons: coupons || [],
+        warehouses: warehouses || [],
+        website_forms: websiteForms || []
       }
     });
   } catch (error) {
@@ -147,6 +198,19 @@ const buildLeadFilterQuery = (params = {}) => {
   if (Array.isArray(params.subgroup_ids) && params.subgroup_ids.length > 0) {
     const validSub = params.subgroup_ids.filter((id) => mongoose.Types.ObjectId.isValid(String(id))).map((id) => new mongoose.Types.ObjectId(String(id)));
     if (validSub.length > 0) q.subgroup_ids = { $in: validSub };
+  }
+  const groupParam = params.group_id || params.group;
+  if (groupParam && groupParam !== 'ALL' && groupParam !== 'all') {
+    const gStr = String(groupParam).trim();
+    const gOr = [
+      { group_names: new RegExp(`^${gStr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
+      { subgroup_names: new RegExp(`^${gStr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') }
+    ];
+    if (mongoose.Types.ObjectId.isValid(gStr)) {
+      const oid = new mongoose.Types.ObjectId(gStr);
+      gOr.push({ group_ids: oid }, { subgroup_ids: oid });
+    }
+    q.$and = [...(q.$and || []), { $or: gOr }];
   }
   if (params.country_name && params.country_name !== 'ALL') {
     q.country_name = new RegExp(`^${String(params.country_name).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
@@ -258,18 +322,21 @@ const createLead = async (req, res) => {
     const mobileNormalized = normalizePhone10(body.mobile_number);
     const gstNumber = body.gst_number ? String(body.gst_number).trim().toUpperCase() : null;
 
-    // Duplicate check across email / mobile / GST
+    const leadIdInput = body.lead_id ? String(body.lead_id).trim() : null;
+
+    // Duplicate check across email / mobile / GST / lead_id (never allow duplicate leads)
     const dupOr = [];
     if (email) dupOr.push({ email });
     if (mobileNormalized && mobileNormalized.length >= 8) dupOr.push({ mobile_normalized: mobileNormalized });
     if (gstNumber && gstNumber.length >= 10) dupOr.push({ gst_number: gstNumber });
+    if (leadIdInput) dupOr.push({ lead_id: leadIdInput });
 
-    if (dupOr.length > 0 && !body.allow_merge_update) {
+    if (dupOr.length > 0) {
       const existing = await LeadMaster.findOne({ deleted_at: null, $or: dupOr }).lean();
       if (existing) {
         return res.status(409).json({
           success: false,
-          message: `Duplicate lead detected (${existing.lead_id} - ${existing.company_name}). Update existing record or edit instead.`,
+          message: `Duplicate lead detected (${existing.lead_id} - ${existing.company_name}). Email, mobile number, GST, or Lead ID already exists.`,
           duplicate: existing
         });
       }
@@ -424,6 +491,29 @@ const updateLead = async (req, res) => {
     }
     if (body.gst_number !== undefined) {
       lead.gst_number = body.gst_number ? String(body.gst_number).trim().toUpperCase() : null;
+    }
+
+    // Prevent updating email, mobile, or GST to a value already used by another lead
+    const updateDupOr = [];
+    if (body.email !== undefined && lead.email) updateDupOr.push({ email: lead.email });
+    if (body.mobile_number !== undefined && lead.mobile_normalized && lead.mobile_normalized.length >= 8) {
+      updateDupOr.push({ mobile_normalized: lead.mobile_normalized });
+    }
+    if (body.gst_number !== undefined && lead.gst_number && lead.gst_number.length >= 10) {
+      updateDupOr.push({ gst_number: lead.gst_number });
+    }
+    if (updateDupOr.length > 0) {
+      const existingDup = await LeadMaster.findOne({
+        _id: { $ne: lead._id },
+        deleted_at: null,
+        $or: updateDupOr
+      }).lean();
+      if (existingDup) {
+        return res.status(409).json({
+          success: false,
+          message: `Duplicate lead detected (${existingDup.lead_id} - ${existingDup.company_name}). Email, mobile number, or GST already exists.`
+        });
+      }
     }
     if (body.lead_source !== undefined) lead.lead_source = String(body.lead_source || 'manual').trim();
     if (body.remarks !== undefined) lead.remarks = String(body.remarks || '').trim();
@@ -797,7 +887,8 @@ const previewLeadImport = async (req, res) => {
     const byGst = new Map();
     for (const l of existingLeads) {
       if (l.email) byEmail.set(normalizeEmail(l.email), l);
-      if (l.mobile_normalized) byPhone.set(l.mobile_normalized, l);
+      const normPh = l.mobile_normalized || normalizePhone10(l.mobile_number);
+      if (normPh) byPhone.set(normPh, l);
       if (l.gst_number) byGst.set(String(l.gst_number).toUpperCase(), l);
     }
 
@@ -808,16 +899,20 @@ const previewLeadImport = async (req, res) => {
     let duplicatesFile = 0;
     let invalidCount = 0;
 
-    const previewRows = rows.slice(0, 500).map((row, idx) => {
+    const previewRows = rows.slice(0, 2500).map((row, idx) => {
       const company = String(row.company_name || '').trim();
-      const email = normalizeEmail(row.email);
-      const phone10 = normalizePhone10(row.mobile_number);
+      const emailCheck = validateLeadEmail(row.email);
+      const email = emailCheck.valid ? emailCheck.email : '';
+      const rawPhone = String(row.mobile_number || '').trim();
+      const phoneCheck = validateLeadPhone(rawPhone, { country: row.country_name || 'India' });
+      const phone10 = phoneCheck.valid ? phoneCheck.phone10 : '';
       const gst = row.gst_number ? String(row.gst_number).trim().toUpperCase() : '';
 
       const errors = [];
       if (!company) errors.push('Missing Company Name');
-      if (row.email && !isValidEmail(email)) errors.push('Invalid Email');
-      if (!email && (!phone10 || phone10.length < 7)) errors.push('Provide valid Email or Mobile Number');
+      if (!emailCheck.isEmpty && !emailCheck.valid) errors.push(emailCheck.reason || 'Invalid / Fake Email');
+      if (!phoneCheck.isEmpty && !phoneCheck.valid) errors.push(phoneCheck.reason || 'Invalid / Fake Mobile Number');
+      if (!email && !phone10) errors.push('Provide valid Email or Mobile Number');
 
       let duplicateMatch = null;
       if (email && byEmail.has(email)) duplicateMatch = { matched_on: 'email', existing: byEmail.get(email) };
@@ -893,6 +988,8 @@ const executeLeadImport = async (req, res) => {
       default_bde_id = '',
       default_status = 'New',
       default_remarks = '',
+      default_group_ids = [],
+      default_group_names = [],
       required_fields = null
     } = req.body || {};
 
@@ -923,7 +1020,8 @@ const executeLeadImport = async (req, res) => {
     const byGst = new Map();
     for (const l of existingLeads) {
       if (l.email) byEmail.set(normalizeEmail(l.email), l);
-      if (l.mobile_normalized) byPhone.set(l.mobile_normalized, l);
+      const normPh = l.mobile_normalized || normalizePhone10(l.mobile_number);
+      if (normPh) byPhone.set(normPh, l);
       if (l.gst_number) byGst.set(String(l.gst_number).toUpperCase(), l);
     }
 
@@ -945,9 +1043,11 @@ const executeLeadImport = async (req, res) => {
       const raw = rows[i] || {};
       const rawCompany = String(raw.company_name || '').trim();
       const contactPerson = String(raw.contact_person || '').trim();
-      const email = normalizeEmail(raw.email);
+      const emailCheck = validateLeadEmail(raw.email);
+      const email = emailCheck.valid ? emailCheck.email : '';
       const phoneRaw = raw.mobile_number ? String(raw.mobile_number).trim() : '';
-      const phone10 = normalizePhone10(phoneRaw);
+      const phoneCheck = validateLeadPhone(phoneRaw, { country: raw.country_name || default_country || 'India' });
+      const phone10 = phoneCheck.valid ? phoneCheck.phone10 : '';
       const gst = raw.gst_number ? String(raw.gst_number).trim().toUpperCase() : null;
       const pincode = raw.pincode ? String(raw.pincode).replace(/\D/g, '').slice(0, 6) || null : null;
       const addressLine = raw.address_line ? String(raw.address_line).trim() : null;
@@ -964,8 +1064,8 @@ const executeLeadImport = async (req, res) => {
       if (reqSet) {
         if (reqSet.has('company_name') && !rawCompany) invalidReason = 'Missing Company Name';
         else if (reqSet.has('contact_person') && !contactPerson) invalidReason = 'Missing Contact Person';
-        else if (reqSet.has('mobile_number') && phone10.length < 7) invalidReason = 'Missing valid Mobile Number';
-        else if (reqSet.has('email') && (!email || !isValidEmail(email))) invalidReason = 'Missing or invalid Email';
+        else if (reqSet.has('mobile_number') && !phoneCheck.valid) invalidReason = phoneCheck.reason || 'Missing valid Mobile Number';
+        else if (reqSet.has('email') && !emailCheck.valid) invalidReason = emailCheck.reason || 'Missing or invalid / fake Email';
         else if (reqSet.has('gst_number') && !gst) invalidReason = 'Missing GSTIN / GST Number';
         else if (reqSet.has('state_name') && !geo.state_name) invalidReason = 'Missing State';
         else if (reqSet.has('district_name') && !geo.district_name) invalidReason = 'Missing District / City';
@@ -974,9 +1074,10 @@ const executeLeadImport = async (req, res) => {
       }
 
       if (!invalidReason) {
-        if (raw.email && !isValidEmail(email)) invalidReason = 'Invalid Email';
-        else if (!email && phone10.length < 7) invalidReason = 'Missing valid Email/Phone';
-        else if (!rawCompany && !contactPerson && !email && phone10.length < 7) invalidReason = 'Empty lead row';
+        if (!emailCheck.isEmpty && !emailCheck.valid) invalidReason = emailCheck.reason || 'Invalid / fake Email';
+        else if (!phoneCheck.isEmpty && !phoneCheck.valid) invalidReason = phoneCheck.reason || 'Invalid / fake Mobile Number';
+        else if (!email && !phone10) invalidReason = 'Missing valid Email/Phone';
+        else if (!rawCompany && !contactPerson && !email && !phone10) invalidReason = 'Empty lead row';
       }
 
       const company = rawCompany || contactPerson || email || phone10 || phoneRaw;
@@ -1085,6 +1186,12 @@ const executeLeadImport = async (req, res) => {
       const leadCode = nextLeadCode();
       const isUnsub = email ? unsubEmails.has(email) : false;
       const finalRemarks = String(raw.remarks || default_remarks || '').trim();
+      const rowGroupText = String(raw.group || raw.group_name || raw.kit_group || raw.groups || '').trim();
+      const groupMeta = await resolveGroupAssignments({
+        defaultGroupIds: default_group_ids,
+        defaultGroupNames: default_group_names,
+        rowGroupText
+      });
 
       const created = await LeadMaster.create({
         lead_id: leadCode,
@@ -1100,6 +1207,9 @@ const executeLeadImport = async (req, res) => {
         primary_segment_key,
         subgroup_ids: subgroups.map((s) => s._id),
         subgroup_names: subgroupNames,
+        group_ids: groupMeta.group_ids,
+        group_names: groupMeta.group_names,
+        kit_capacity_kw: groupMeta.kit_capacity_kw,
         lead_source: sourceEntry.source,
         source_histories: [sourceEntry],
         import_batch_ids: [batchId],

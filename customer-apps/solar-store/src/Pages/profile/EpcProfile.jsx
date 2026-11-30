@@ -50,6 +50,8 @@ export default function EpcProfile() {
   const [loading, setLoading] = useState(true);
   const [profileData, setProfileData] = useState(null);
   const [allStates, setAllStates] = useState([]);
+  const [stateClusters, setStateClusters] = useState([]);
+  const [loadingClusters, setLoadingClusters] = useState(false);
   const [stateDistricts, setStateDistricts] = useState([]);
   const [loadingDistricts, setLoadingDistricts] = useState(false);
 
@@ -80,6 +82,7 @@ export default function EpcProfile() {
   // Add Office Form
   const [newOfficeForm, setNewOfficeForm] = useState({
     state_id: "",
+    cluster_id: "",
     district_id: "",
     office_name: "",
     address: "",
@@ -115,10 +118,10 @@ export default function EpcProfile() {
     }
   };
 
-  // Fetch all states for dropdown
+  // Fetch all active states for multi-state onboarding dropdown
   const fetchAllStates = async () => {
     try {
-      const res = await axiosInstance.get(`${API_URL}/india/v1/geo/states`);
+      const res = await axiosInstance.get(`${API_URL}/india/v1/geo/states?scope=all`);
       if (res.data?.states) {
         setAllStates(res.data.states);
       }
@@ -127,22 +130,38 @@ export default function EpcProfile() {
     }
   };
 
-  // Fetch districts when state changes in Add Office modal
+  // Fetch franchise clusters and districts when state changes in Add Office modal
   const fetchDistrictsForState = async (stateId) => {
     if (!stateId) {
+      setStateClusters([]);
       setStateDistricts([]);
       return;
     }
     try {
+      setLoadingClusters(true);
       setLoadingDistricts(true);
-      const res = await axiosInstance.get(`${API_URL}/india/v1/geo/districts?state_id=${stateId}`);
-      if (res.data?.districts) {
-        setStateDistricts(res.data.districts);
+      const [clustersRes, districtsRes] = await Promise.allSettled([
+        axiosInstance.get(`${API_URL}/india/v1/franchise-clusters/list?state_id=${stateId}`),
+        axiosInstance.get(`${API_URL}/india/v1/geo/districts?state_id=${stateId}&scope=all`),
+      ]);
+
+      if (clustersRes.status === "fulfilled" && Array.isArray(clustersRes.value.data?.data)) {
+        setStateClusters(clustersRes.value.data.data);
+      } else {
+        setStateClusters([]);
+      }
+
+      if (districtsRes.status === "fulfilled" && districtsRes.value.data?.districts) {
+        setStateDistricts(districtsRes.value.data.districts);
+      } else {
+        setStateDistricts([]);
       }
     } catch (err) {
-      console.error("Failed to fetch districts:", err);
+      console.error("Failed to fetch clusters/districts:", err);
+      setStateClusters([]);
       setStateDistricts([]);
     } finally {
+      setLoadingClusters(false);
       setLoadingDistricts(false);
     }
   };
@@ -160,6 +179,39 @@ export default function EpcProfile() {
       (o) => o.state_id?.toString() === selectedStateFilter.toString()
     );
   }, [profileData?.offices, selectedStateFilter]);
+
+  // Districts filtered by selected Franchise Cluster (or all cluster districts / state districts)
+  const filteredOfficeDistricts = useMemo(() => {
+    if (newOfficeForm.cluster_id && stateClusters.length > 0) {
+      const matchedCluster = stateClusters.find(
+        (c) => (c._id || c.id)?.toString() === newOfficeForm.cluster_id.toString()
+      );
+      if (matchedCluster && Array.isArray(matchedCluster.district_ids)) {
+        return matchedCluster.district_ids
+          .map((d) => ({
+            id: (d._id || d.id || d).toString(),
+            name: d.name || "",
+          }))
+          .filter((d) => d.name)
+          .sort((a, b) => a.name.localeCompare(b.name));
+      }
+    }
+    if (stateClusters.length > 0) {
+      const seen = new Map();
+      for (const clu of stateClusters) {
+        for (const d of clu.district_ids || []) {
+          const id = (d._id || d.id || d).toString();
+          if (d.name && !seen.has(id)) {
+            seen.set(id, { id, name: d.name });
+          }
+        }
+      }
+      if (seen.size > 0) {
+        return Array.from(seen.values()).sort((a, b) => a.name.localeCompare(b.name));
+      }
+    }
+    return stateDistricts;
+  }, [stateClusters, newOfficeForm.cluster_id, stateDistricts]);
 
   // States available for new onboarding (exclude already onboarded)
   const availableStatesForOnboarding = useMemo(() => {
@@ -387,6 +439,7 @@ export default function EpcProfile() {
         setShowAddOfficeModal(false);
         setNewOfficeForm({
           state_id: "",
+          cluster_id: "",
           district_id: "",
           office_name: "",
           address: "",
@@ -1348,7 +1401,7 @@ export default function EpcProfile() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             {/* State Selection */}
             <div>
               <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-1.5">
@@ -1361,6 +1414,7 @@ export default function EpcProfile() {
                   setNewOfficeForm((prev) => ({
                     ...prev,
                     state_id: sId,
+                    cluster_id: "",
                     district_id: "",
                   }));
                   fetchDistrictsForState(sId);
@@ -1377,6 +1431,38 @@ export default function EpcProfile() {
               </select>
             </div>
 
+            {/* Franchise Cluster Selection (State-wise from Admin Panel) */}
+            <div>
+              <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-1.5">
+                Franchise Cluster
+              </label>
+              <select
+                value={newOfficeForm.cluster_id}
+                onChange={(e) =>
+                  setNewOfficeForm((prev) => ({
+                    ...prev,
+                    cluster_id: e.target.value,
+                    district_id: "",
+                  }))
+                }
+                disabled={!newOfficeForm.state_id || loadingClusters}
+                className="w-full px-3.5 py-2.5 bg-surface border border-border rounded-xl text-sm font-bold text-text-primary focus:outline-none focus:border-primary disabled:opacity-50"
+              >
+                <option value="">
+                  {loadingClusters
+                    ? "Loading Clusters..."
+                    : stateClusters.length > 0
+                    ? `-- All Clusters (${stateClusters.length}) --`
+                    : "-- No Clusters Configured --"}
+                </option>
+                {stateClusters.map((clu) => (
+                  <option key={clu._id || clu.id} value={clu._id || clu.id}>
+                    {clu.cluster_name} {clu.cluster_code ? `(${clu.cluster_code})` : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             {/* District Selection */}
             <div>
               <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-1.5">
@@ -1384,12 +1470,19 @@ export default function EpcProfile() {
               </label>
               <select
                 value={newOfficeForm.district_id}
-                onChange={(e) =>
+                onChange={(e) => {
+                  const distId = e.target.value;
+                  const matchingCluster = stateClusters.find((c) =>
+                    (c.district_ids || []).some(
+                      (d) => (d._id || d.id || d)?.toString() === distId
+                    )
+                  );
                   setNewOfficeForm((prev) => ({
                     ...prev,
-                    district_id: e.target.value,
-                  }))
-                }
+                    district_id: distId,
+                    cluster_id: prev.cluster_id || (matchingCluster ? (matchingCluster._id || matchingCluster.id) : ""),
+                  }));
+                }}
                 disabled={!newOfficeForm.state_id || loadingDistricts}
                 required
                 className="w-full px-3.5 py-2.5 bg-surface border border-border rounded-xl text-sm font-bold text-text-primary focus:outline-none focus:border-primary disabled:opacity-50"
@@ -1399,7 +1492,7 @@ export default function EpcProfile() {
                     ? "Loading Districts..."
                     : "-- Choose District --"}
                 </option>
-                {stateDistricts.map((d) => (
+                {filteredOfficeDistricts.map((d) => (
                   <option key={d.id} value={d.id}>
                     {d.name}
                   </option>

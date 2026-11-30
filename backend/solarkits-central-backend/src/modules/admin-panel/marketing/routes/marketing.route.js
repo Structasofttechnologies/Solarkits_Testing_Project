@@ -1,6 +1,8 @@
 const express = require('express');
 const router = express.Router();
 const controller = require('../controllers/marketing.controller');
+const QuotaController = require('../../email-management/controllers/quota.controller');
+const GroupCatalogController = require('../controllers/groupCatalog.controller');
 const check_auth = require('../../middlewares/check.auth');
 const { upload_files } = require('../../../account-panel/utils/upload.files');
 
@@ -86,16 +88,30 @@ router.put('/audience/segments/:id', controller.updateAudienceSegment);
 router.delete('/audience/segments/:id', controller.deleteAudienceSegment);
 
 // Email & WhatsApp Senders
+router.get('/email-quota', QuotaController.getOverview);
 router.get('/senders', controller.getSenders);
 router.post('/senders', controller.createSender);
 router.put('/senders/:id', controller.updateSender);
 router.delete('/senders/:id', controller.deleteSender);
 router.post('/senders/test', controller.testSender);
 
-// Purposes & Sub-Headings Config (Dynamic MongoDB Catalog)
+// Purposes, CTA, Step-3 Widgets & Platform Config (Single Source of Truth controlled by Admin Panel)
 router.get('/purposes', controller.getPurposeConfigs);
 router.post('/purposes', controller.upsertPurposeConfig);
 router.put('/purposes/:purposeId', controller.upsertPurposeConfig);
+router.delete('/purposes/:purposeId', controller.deletePurposeConfig);
+
+router.get('/platform-config', controller.getPlatformConfig);
+router.put('/platform-config', controller.updatePlatformConfig);
+
+router.get('/automations', controller.getAutomations);
+router.put('/automations', controller.updateAutomations);
+
+router.get('/notifications-config', controller.getNotificationsConfig);
+router.put('/notifications-config', controller.updateNotificationsConfig);
+router.post('/notifications-config/test', controller.testNotificationPing);
+
+router.get('/activity-logs', controller.getActivityLogs);
 
 // Templates CRUD & Testing
 router.get('/templates', controller.getTemplates);
@@ -131,6 +147,8 @@ router.get('/locations/states', controller.getLocationStates);
 router.get('/locations/districts', controller.getLocationDistricts);
 router.get('/locations/clusters', controller.getLocationClusters);
 router.get('/kits', controller.getConfiguredKits);
+router.get('/groups', GroupCatalogController.getGroups);
+router.post('/groups', GroupCatalogController.createGroup);
 
 // Isolated Segment Groups & Dynamic CSV Leads
 router.get('/segments', controller.getSegments);

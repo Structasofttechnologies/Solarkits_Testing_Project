@@ -27,6 +27,7 @@ export default function CentralLeadDatabasePage() {
   const [meta, setMeta] = useState({
     primary_segments: [],
     subgroups: [],
+    groups: [],
     settings: { lead_statuses: [], lead_sources: [] },
     custom_fields: [],
     countries: [],
@@ -47,6 +48,7 @@ export default function CentralLeadDatabasePage() {
     search: '',
     primary_segment_key: 'ALL',
     subgroup_id: '',
+    group: 'ALL',
     country_name: 'ALL',
     state_name: 'ALL',
     district_name: 'ALL',
@@ -298,7 +300,19 @@ export default function CentralLeadDatabasePage() {
           </select>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+        <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5">
+          <select
+            value={filters.group || 'ALL'}
+            onChange={(e) => setFilters((p) => ({ ...p, group: e.target.value }))}
+            className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-semibold text-indigo-700 dark:text-indigo-300"
+          >
+            <option value="ALL">All Kit / Custom Groups</option>
+            {(meta.groups || []).map((g) => (
+              <option key={g._id} value={g._id}>
+                {g.name}
+              </option>
+            ))}
+          </select>
           <select
             value={filters.country_name}
             onChange={(e) => setFilters((p) => ({ ...p, country_name: e.target.value }))}

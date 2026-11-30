@@ -43,6 +43,7 @@ export default function GeographicalLeadMapPage() {
   const [filters, setFilters] = useState({
     primary_segment_key: 'ALL',
     subgroup_id: '',
+    group: 'ALL',
     country_name: 'ALL',
     state_name: 'ALL',
     district_name: 'ALL',
@@ -52,6 +53,7 @@ export default function GeographicalLeadMapPage() {
     date_preset: 'all'
   });
 
+  const [groupsCatalog, setGroupsCatalog] = useState([]);
   const [mapMode, setMapMode] = useState('india'); // 'world' | 'india' | 'district'
   const [activeTab, setActiveTab] = useState('states'); // 'states' | 'countries' | 'districts' | 'clusters' | 'leads'
   const [geoData, setGeoData] = useState(null);
@@ -61,12 +63,13 @@ export default function GeographicalLeadMapPage() {
   const [leadModalInfo, setLeadModalInfo] = useState(null);
 
   useEffect(() => {
-    leadMarketingHttp
-      .get('/meta')
-      .then((res) => {
-        if (res.data?.success && res.data?.data) setMeta(res.data.data);
-      })
-      .catch(() => {});
+    Promise.all([
+      leadMarketingHttp.get('/meta').catch(() => null),
+      leadMarketingHttp.get('/groups').catch(() => null)
+    ]).then(([metaRes, grpRes]) => {
+      if (metaRes?.data?.success && metaRes.data?.data) setMeta(metaRes.data.data);
+      if (grpRes?.data?.success && Array.isArray(grpRes.data.data)) setGroupsCatalog(grpRes.data.data);
+    });
   }, []);
 
   const fetchGeoMap = useCallback(async () => {
@@ -96,11 +99,54 @@ export default function GeographicalLeadMapPage() {
   }, [meta.subgroups, filters.primary_segment_key]);
 
   const cascadingDistricts = useMemo(() => {
-    if (!filters.state_name || filters.state_name === 'ALL') return meta.districts;
-    const stObj = meta.states.find((s) => s.name?.toLowerCase() === filters.state_name.toLowerCase());
-    if (!stObj) return meta.districts;
-    return meta.districts.filter((d) => String(d.state_id) === String(stObj._id));
-  }, [filters.state_name, meta.states, meta.districts]);
+    let list = meta.districts || [];
+    if (filters.state_name && filters.state_name !== 'ALL') {
+      const stObj = meta.states.find((s) => s.name?.toLowerCase() === filters.state_name.toLowerCase());
+      if (stObj) list = list.filter((d) => String(d.state_id) === String(stObj._id));
+    }
+    if (filters.cluster_name && filters.cluster_name !== 'ALL') {
+      const clObj = (geoData?.clusters || meta.clusters || []).find(
+        (c) => String(c.name || c.cluster_name || '').toLowerCase() === filters.cluster_name.toLowerCase()
+      );
+      if (Array.isArray(clObj?.district_names) && clObj.district_names.length > 0) {
+        const dSet = new Set(clObj.district_names.map((dn) => String(dn).toLowerCase().trim()));
+        list = list.filter((d) => dSet.has(String(d.name || '').toLowerCase().trim()));
+      }
+    }
+    return list;
+  }, [filters.state_name, filters.cluster_name, meta.states, meta.districts, meta.clusters, geoData]);
+
+  const cascadingClusterOptions = useMemo(() => {
+    const all = geoData?.clusters?.length ? geoData.clusters : (meta.clusters || []).map((c) => ({ ...c, name: c.cluster_name || c.name }));
+    if (!filters.state_name || filters.state_name === 'ALL') return all;
+    return all.filter((c) => String(c.state_name || '').toLowerCase() === filters.state_name.toLowerCase());
+  }, [filters.state_name, geoData, meta.clusters]);
+
+  const selectStateDrill = (stateName) => {
+    const cleanSt = stateName || 'ALL';
+    setFilters((f) => ({ ...f, state_name: cleanSt, cluster_name: 'ALL', district_name: 'ALL' }));
+    if (cleanSt !== 'ALL') {
+      setMapMode('district');
+      setActiveTab('clusters');
+    } else {
+      setMapMode('india');
+      setActiveTab('states');
+    }
+  };
+
+  const selectClusterDrill = (clusterName, stateHint = '') => {
+    const cleanClu = clusterName || 'ALL';
+    setFilters((f) => ({
+      ...f,
+      state_name: stateHint || f.state_name,
+      cluster_name: cleanClu,
+      district_name: 'ALL'
+    }));
+    if (cleanClu !== 'ALL') {
+      setMapMode('district');
+      setActiveTab('districts');
+    }
+  };
 
   const selectedStateStats = useMemo(() => {
     if (!geoData?.states || filters.state_name === 'ALL') return null;
@@ -125,6 +171,7 @@ export default function GeographicalLeadMapPage() {
     setFilters({
       primary_segment_key: 'ALL',
       subgroup_id: '',
+      group: 'ALL',
       country_name: 'ALL',
       state_name: 'ALL',
       district_name: 'ALL',
@@ -133,6 +180,7 @@ export default function GeographicalLeadMapPage() {
       lead_status: 'ALL',
       date_preset: 'all'
     });
+    setActiveTab('states');
     setMapMode('india');
   };
 
@@ -235,6 +283,17 @@ export default function GeographicalLeadMapPage() {
           </select>
 
           <select
+            value={filters.group}
+            onChange={(e) => setFilters((f) => ({ ...f, group: e.target.value }))}
+            className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 font-bold text-indigo-700 dark:text-indigo-300"
+          >
+            <option value="ALL">All Kit / Lead Groups</option>
+            {groupsCatalog.map((g) => (
+              <option key={g._id || g.name} value={g.name}>{g.name}</option>
+            ))}
+          </select>
+
+          <select
             value={filters.country_name}
             onChange={(e) => {
               const cn = e.target.value;
@@ -252,11 +311,7 @@ export default function GeographicalLeadMapPage() {
 
           <select
             value={filters.state_name}
-            onChange={(e) => {
-              const st = e.target.value;
-              setFilters((f) => ({ ...f, state_name: st, district_name: 'ALL' }));
-              if (st !== 'ALL') setMapMode('district');
-            }}
+            onChange={(e) => selectStateDrill(e.target.value)}
             className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 font-semibold"
           >
             <option value="ALL">All States</option>
@@ -267,7 +322,14 @@ export default function GeographicalLeadMapPage() {
 
           <select
             value={filters.district_name}
-            onChange={(e) => setFilters((f) => ({ ...f, district_name: e.target.value }))}
+            onChange={(e) => {
+              const dn = e.target.value;
+              setFilters((f) => ({ ...f, district_name: dn }));
+              if (dn !== 'ALL') {
+                setMapMode('district');
+                setActiveTab('districts');
+              }
+            }}
             className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 font-semibold"
           >
             <option value="ALL">All Districts</option>
@@ -278,11 +340,11 @@ export default function GeographicalLeadMapPage() {
 
           <select
             value={filters.cluster_name}
-            onChange={(e) => setFilters((f) => ({ ...f, cluster_name: e.target.value }))}
-            className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 font-semibold"
+            onChange={(e) => selectClusterDrill(e.target.value)}
+            className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 font-bold text-teal-700 dark:text-teal-300"
           >
-            <option value="ALL">All SolarKits Clusters</option>
-            {meta.clusters.map((cl) => {
+            <option value="ALL">All SolarKits Clusters ({cascadingClusterOptions.length})</option>
+            {cascadingClusterOptions.map((cl) => {
               const label = cl.cluster_name || cl.name;
               return <option key={cl._id || label} value={label}>{label}</option>;
             })}
@@ -378,10 +440,7 @@ export default function GeographicalLeadMapPage() {
             {filters.state_name !== 'ALL' && (
               <button
                 type="button"
-                onClick={() => {
-                  setFilters((f) => ({ ...f, state_name: 'ALL', district_name: 'ALL' }));
-                  setMapMode('india');
-                }}
+                onClick={handleResetFilters}
                 className="text-xs font-bold text-amber-700 dark:text-amber-400 hover:underline cursor-pointer"
               >
                 ← Back to All States
@@ -392,19 +451,26 @@ export default function GeographicalLeadMapPage() {
           <LeadGeoMapVisualizer
             countriesData={countriesList}
             statesData={statesList}
+            clustersData={clustersList}
             districtsData={districtsList}
             districtClusterMap={geoData?.district_cluster_map || {}}
             mode={mapMode}
             selectedStateName={filters.state_name !== 'ALL' ? filters.state_name : ''}
+            selectedClusterName={filters.cluster_name !== 'ALL' ? filters.cluster_name : ''}
+            selectedDistrictName={filters.district_name !== 'ALL' ? filters.district_name : ''}
             selectedSegment={filters.primary_segment_key}
             onSelectCountry={(countryName) => {
               if (!countryName) return;
-              setFilters((f) => ({ ...f, country_name: countryName, state_name: 'ALL', district_name: 'ALL' }));
+              setFilters((f) => ({ ...f, country_name: countryName, state_name: 'ALL', cluster_name: 'ALL', district_name: 'ALL' }));
               if (countryName.toLowerCase() === 'india') setMapMode('india');
             }}
             onSelectState={(stateName) => {
               if (!stateName) return;
-              setFilters((f) => ({ ...f, state_name: stateName, district_name: 'ALL' }));
+              selectStateDrill(stateName);
+            }}
+            onSelectCluster={(clusterName, stateName) => {
+              if (!clusterName) return;
+              selectClusterDrill(clusterName, stateName);
             }}
             onSelectDistrict={(districtName, stateName) => {
               if (!districtName) return;
@@ -413,6 +479,8 @@ export default function GeographicalLeadMapPage() {
                 state_name: stateName || f.state_name,
                 district_name: districtName
               }));
+              setMapMode('district');
+              setActiveTab('districts');
               openDistrictLeadModal(
                 `${districtName}${stateName ? `, ${stateName}` : ''} — Leads`,
                 (l) =>
@@ -518,10 +586,65 @@ export default function GeographicalLeadMapPage() {
             </div>
           )}
 
-          {/* Top States Ranking */}
-          <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700">
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">Top States by Unique Leads</div>
-            {statesList.length === 0 ? (
+          {/* Interactive Drilldown Card: State -> Clusters -> Districts */}
+          <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="font-bold uppercase tracking-wider text-slate-500">
+                {filters.cluster_name !== 'ALL'
+                  ? `${filters.cluster_name} Districts (${districtsList.filter((d) => !filters.cluster_name || filters.cluster_name === 'ALL' || String(d.cluster_name || '').toLowerCase() === filters.cluster_name.toLowerCase()).length})`
+                  : filters.state_name !== 'ALL'
+                    ? `${filters.state_name} Clusters (${clustersList.filter((c) => !filters.state_name || filters.state_name === 'ALL' || String(c.state_name || '').toLowerCase() === filters.state_name.toLowerCase()).length})`
+                    : 'States (Click to view Clusters)'}
+              </div>
+              {(filters.state_name !== 'ALL' || filters.cluster_name !== 'ALL') && (
+                <button type="button" onClick={handleResetFilters} className="text-[11px] font-bold text-teal-600 hover:underline cursor-pointer">
+                  All India
+                </button>
+              )}
+            </div>
+
+            {filters.cluster_name !== 'ALL' ? (
+              <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
+                {districtsList
+                  .filter((d) => String(d.cluster_name || '').toLowerCase() === filters.cluster_name.toLowerCase())
+                  .map((d) => (
+                    <button
+                      key={`${d.state_name}-${d.name}`}
+                      type="button"
+                      onClick={() => {
+                        setFilters((f) => ({ ...f, state_name: d.state_name || f.state_name, district_name: d.name }));
+                        setMapMode('district');
+                      }}
+                      className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs text-left transition cursor-pointer ${
+                        filters.district_name.toLowerCase() === d.name.toLowerCase()
+                          ? 'bg-amber-50 dark:bg-amber-950/40 border border-amber-300 font-bold'
+                          : 'bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-700/60'
+                      }`}
+                    >
+                      <span className="truncate font-semibold text-slate-800 dark:text-slate-100">{d.name}</span>
+                      <span className="font-black text-teal-700 dark:text-teal-400 ml-2">{d.unique_leads} leads</span>
+                    </button>
+                  ))}
+              </div>
+            ) : filters.state_name !== 'ALL' ? (
+              <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
+                {clustersList
+                  .filter((c) => String(c.state_name || '').toLowerCase() === filters.state_name.toLowerCase())
+                  .map((c) => (
+                    <button
+                      key={c.cluster_code || c.name}
+                      type="button"
+                      onClick={() => selectClusterDrill(c.name, c.state_name)}
+                      className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs text-left bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-700/60 transition cursor-pointer"
+                    >
+                      <span className="truncate font-semibold text-slate-800 dark:text-slate-100">
+                        {c.name} <span className="text-[10px] text-slate-400">({(c.district_names || []).length} dist)</span>
+                      </span>
+                      <span className="font-black text-teal-700 dark:text-teal-400 ml-2">{c.unique_leads} leads</span>
+                    </button>
+                  ))}
+              </div>
+            ) : statesList.length === 0 ? (
               <div className="text-xs text-slate-400 py-4 text-center">No state geo data available for active filters.</div>
             ) : (
               <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
@@ -529,7 +652,7 @@ export default function GeographicalLeadMapPage() {
                   <button
                     key={st.name}
                     type="button"
-                    onClick={() => setFilters((f) => ({ ...f, state_name: st.name, district_name: 'ALL' }))}
+                    onClick={() => selectStateDrill(st.name)}
                     className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs text-left transition cursor-pointer ${
                       filters.state_name.toLowerCase() === st.name.toLowerCase()
                         ? 'bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 font-bold'
@@ -614,12 +737,12 @@ export default function GeographicalLeadMapPage() {
                         type="button"
                         onClick={() => {
                           if (activeTab === 'states') {
-                            setFilters((f) => ({ ...f, state_name: row.name, district_name: 'ALL' }));
-                            setMapMode('district');
+                            selectStateDrill(row.name);
                           } else if (activeTab === 'districts') {
                             setFilters((f) => ({ ...f, state_name: row.state_name || f.state_name, district_name: row.name }));
+                            setMapMode('district');
                           } else if (activeTab === 'clusters') {
-                            setFilters((f) => ({ ...f, cluster_name: row.name }));
+                            selectClusterDrill(row.name, row.state_name);
                           } else {
                             setFilters((f) => ({ ...f, country_name: row.name }));
                           }

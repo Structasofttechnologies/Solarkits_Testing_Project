@@ -22,8 +22,9 @@ const get_states = async (req, res) => {
         }
 
         // 🔒 If authenticated EPC user, restrict strictly to their registered state(s)
+        // unless ?scope=all is explicitly passed (e.g. for Multi-State GST Onboarding)
         const epcId = req.user?.account_id || req.user?.id;
-        if (epcId && mongoose.Types.ObjectId.isValid(epcId)) {
+        if (req.query.scope !== 'all' && epcId && mongoose.Types.ObjectId.isValid(epcId)) {
             const epc = await EpcAccount.findById(epcId).lean();
             if (epc) {
                 let allowedStateIds = (epc.states && epc.states.length > 0) ? [...epc.states] : [];
@@ -88,8 +89,9 @@ const get_districts_by_state = async (req, res) => {
         }
 
         // 🔒 If authenticated EPC user, restrict strictly to their registered district(s)
+        // unless ?scope=all is explicitly passed (e.g. for Add District Office)
         const epcId = req.user?.account_id || req.user?.id;
-        if (epcId && mongoose.Types.ObjectId.isValid(epcId)) {
+        if (req.query.scope !== 'all' && epcId && mongoose.Types.ObjectId.isValid(epcId)) {
             const epc = await EpcAccount.findById(epcId).lean();
             if (epc) {
                 let allowedDistrictIds = (epc.districts && epc.districts.length > 0) ? [...epc.districts] : [];

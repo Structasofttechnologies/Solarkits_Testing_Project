@@ -133,6 +133,7 @@ export default function LeadMarketingBulkUploadModal({
         lead_source: row.lead_source || defaultSource,
         lead_status: row.lead_status || defaultStatus,
         remarks: row.remarks || defaults.default_remarks || '',
+        group: row.group || '',
         custom_fields: row._customFields || {},
       };
     });
@@ -143,6 +144,8 @@ export default function LeadMarketingBulkUploadModal({
       sheet_names: ['Sheet1'],
       primary_segment_key: targetSegment,
       subgroup_ids: subgroupIds,
+      default_group_ids: defaults.default_group_ids || [],
+      default_group_names: defaults.default_group_names || [],
       lead_source: defaultSource,
       duplicate_rule: duplicateRule,
       column_mapping: columnMappingObj,
@@ -197,6 +200,7 @@ export default function LeadMarketingBulkUploadModal({
         epcType: false,
         leadSource: true,
         remarks: true,
+        groups: true,
       }}
       allowCustomColumns={true}
       customColumnsDefaultOn={true}

@@ -83,21 +83,24 @@ export const decodeCsvArrayBuffer = (buffer) => {
 
 export const detectCsvDelimiter = (text) => {
   let inQuotes = false;
-  let firstLine = '';
+  let sampleLines = '';
+  let lineCount = 0;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (ch === '"') inQuotes = !inQuotes;
     if (!inQuotes && (ch === '\n' || ch === '\r')) {
-      if (firstLine.trim()) break;
-      continue;
+      if (sampleLines.trim()) {
+        lineCount += 1;
+        if (lineCount >= 10) break;
+      }
     }
-    firstLine += ch;
+    sampleLines += ch;
   }
 
   const counts = { '\t': 0, ',': 0, ';': 0, '|': 0 };
   inQuotes = false;
-  for (let i = 0; i < firstLine.length; i++) {
-    const ch = firstLine[i];
+  for (let i = 0; i < sampleLines.length; i++) {
+    const ch = sampleLines[i];
     if (ch === '"') inQuotes = !inQuotes;
     else if (!inQuotes && Object.prototype.hasOwnProperty.call(counts, ch)) {
       counts[ch] += 1;
@@ -168,12 +171,15 @@ export const parseCsvText = (rawText) => {
     if (row.some((cell) => cell !== '')) rows.push(row);
   }
 
-  if (rows.length < 2) {
-    return { headers: (rows[0] || []).map((h, i) => h || `Column_${i + 1}`), records: [], delimiter };
+  const headerRowIdx = detectHeaderRowIndex(rows, (v) => String(v ?? '').trim());
+  const dataRows = rows.slice(headerRowIdx + 1);
+
+  if (dataRows.length === 0) {
+    return { headers: (rows[headerRowIdx] || []).map((h, i) => (h && String(h).trim()) || `Column_${i + 1}`), records: [], delimiter };
   }
 
-  const headers = rows[0].map((h, i) => (h && String(h).trim()) || `Column_${i + 1}`);
-  const records = rows.slice(1).map((values) => {
+  const headers = rows[headerRowIdx].map((h, i) => (h && String(h).trim()) || `Column_${i + 1}`);
+  const records = dataRows.map((values) => {
     const obj = {};
     headers.forEach((header, idx) => {
       obj[header] = values[idx] !== undefined ? String(values[idx]).trim() : '';
@@ -190,6 +196,45 @@ const formatSpreadsheetCell = (val) => {
     return Number.isNaN(val.getTime()) ? '' : val.toISOString().split('T')[0];
   }
   return String(val).trim();
+};
+
+/**
+ * Finds the actual table header row index, skipping leading title/banner/metadata rows
+ * (e.g., merged single-cell titles in Excel exports) where most columns are empty.
+ */
+const detectHeaderRowIndex = (rows = [], formatCell = (v) => String(v ?? '').trim()) => {
+  if (!Array.isArray(rows) || rows.length < 2) return 0;
+  const sampleLimit = Math.min(rows.length, 15);
+  const stats = [];
+  let maxFilled = 0;
+
+  for (let i = 0; i < sampleLimit; i++) {
+    const row = Array.isArray(rows[i]) ? rows[i] : [];
+    const values = row.map(formatCell).filter(Boolean);
+    const filled = values.length;
+    if (filled > maxFilled) maxFilled = filled;
+    stats.push({ idx: i, filled, values });
+  }
+
+  if (maxFilled <= 1) return 0;
+
+  const minHeaderFilled = Math.max(2, Math.ceil(maxFilled * 0.6));
+  const candidates = stats.filter((s) => s.filled >= minHeaderFilled);
+  if (candidates.length === 0) return 0;
+
+  // Prefer the earliest row with enough populated columns that looks like headers
+  // (unique short labels rather than emails, URLs, or pure numbers).
+  for (const cand of candidates) {
+    const uniqueCount = new Set(cand.values.map((v) => v.toLowerCase())).size;
+    const dataLikeCount = cand.values.filter(
+      (v) => /^https?:\/\//i.test(v) || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) || /^\d+(\.\d+)?$/.test(v)
+    ).length;
+    if (uniqueCount >= Math.ceil(cand.filled * 0.7) && dataLikeCount <= Math.floor(cand.filled * 0.25)) {
+      return cand.idx;
+    }
+  }
+
+  return candidates[0].idx;
 };
 
 /**
@@ -210,8 +255,9 @@ export const parseSpreadsheetFile = async (file) => {
     if (nonEmptyRows.length === 0) {
       return { headers: [], records: [], fileName, format: 'xlsx' };
     }
-    const headers = nonEmptyRows[0].map((h, idx) => formatSpreadsheetCell(h) || `Column_${idx + 1}`);
-    const records = nonEmptyRows.slice(1).map((values) => {
+    const headerRowIdx = detectHeaderRowIndex(nonEmptyRows, formatSpreadsheetCell);
+    const headers = nonEmptyRows[headerRowIdx].map((h, idx) => formatSpreadsheetCell(h) || `Column_${idx + 1}`);
+    const records = nonEmptyRows.slice(headerRowIdx + 1).map((values) => {
       const obj = {};
       headers.forEach((header, idx) => {
         obj[header] = formatSpreadsheetCell(values[idx]);
@@ -231,16 +277,16 @@ export const parseSpreadsheetFile = async (file) => {
  * Rich built-in alias lexicon so ANY renamed file column or renamed DB column maps seamlessly.
  */
 const GLOBAL_CANONICAL_ALIASES = {
-  company_name: ['company', 'companyname', 'firm', 'firmname', 'epc', 'epcname', 'business', 'businessname', 'organization', 'organisation', 'org', 'agency', 'enterprise', 'contractor', 'partner', 'partnername', 'party', 'partyname', 'vendor', 'dealer'],
-  name: ['name', 'companyname', 'company', 'firmname', 'epcname', 'fullname', 'businessname', 'leadname', 'partyname', 'partnername'],
+  company_name: ['company', 'companyname', 'firm', 'firmname', 'epc', 'epcname', 'business', 'businessname', 'organization', 'organisation', 'org', 'agency', 'enterprise', 'contractor', 'partner', 'partnername', 'party', 'partyname', 'vendor', 'vendorfirm', 'vendorname', 'dealer'],
+  name: ['name', 'companyname', 'company', 'firm', 'firmname', 'epcname', 'fullname', 'businessname', 'leadname', 'partyname', 'partnername', 'vendor', 'vendorfirm', 'vendorname'],
   contact_person: ['contactperson', 'contactname', 'fullname', 'owner', 'ownername', 'proprietor', 'director', 'person', 'personname', 'clientname', 'customername', 'leadname', 'representative', 'poc'],
-  mobile_number: ['mobilenumber', 'mobile', 'mobileno', 'mob', 'phone', 'phonenumber', 'phoneno', 'contactno', 'contactnumber', 'tel', 'telephone', 'cell', 'cellno', 'callno', 'ph', 'phno', 'whatsapp', 'whatsappnumber', 'whatsappno'],
-  phone: ['phone', 'phonenumber', 'phoneno', 'mobile', 'mobilenumber', 'mobileno', 'mob', 'contactno', 'contactnumber', 'tel', 'cell', 'ph'],
+  mobile_number: ['mobilenumber', 'mobile', 'mobileno', 'mob', 'listedmobile', 'listedphone', 'vendormobile', 'phone', 'phonenumber', 'phoneno', 'contactno', 'contactnumber', 'tel', 'telephone', 'cell', 'cellno', 'callno', 'ph', 'phno', 'whatsapp', 'whatsappnumber', 'whatsappno'],
+  phone: ['phone', 'phonenumber', 'phoneno', 'mobile', 'mobilenumber', 'mobileno', 'mob', 'listedmobile', 'listedphone', 'contactno', 'contactnumber', 'tel', 'cell', 'ph'],
   whatsapp_number: ['whatsapp', 'whatsappnumber', 'whatsappno', 'wa', 'wanumber', 'wano'],
-  email: ['email', 'emailid', 'emailaddress', 'mail', 'mailid', 'officialemail', 'workemail', 'businessemail'],
+  email: ['email', 'emailid', 'emailaddress', 'listedemail', 'vendoremail', 'mail', 'mailid', 'officialemail', 'workemail', 'businessemail'],
   gst_number: ['gst', 'gstin', 'gstno', 'gstnumber', 'gstinnumber', 'taxid', 'gsttaxid'],
-  state_name: ['state', 'statename', 'province', 'pradesh', 'ut', 'stateut', 'region', 'locationstate'],
-  state: ['state', 'statename', 'province', 'pradesh', 'ut', 'stateut', 'region'],
+  state_name: ['state', 'statename', 'province', 'pradesh', 'ut', 'stateut', 'stateutroster', 'stateroster', 'region', 'locationstate'],
+  state: ['state', 'statename', 'province', 'pradesh', 'ut', 'stateut', 'stateutroster', 'stateroster', 'region'],
   district_name: ['district', 'districtname', 'dist', 'city', 'taluka', 'tehsil', 'town', 'zilla', 'area', 'location', 'citydistrict', 'districtcity'],
   district: ['district', 'districtname', 'dist', 'city', 'taluka', 'tehsil', 'town', 'zilla', 'area'],
   cluster_name: ['cluster', 'clustername', 'clustercode', 'clusterarea', 'territory', 'territorycluster', 'zone'],
@@ -291,6 +337,14 @@ const scoreHeaderMatch = (rawHeader, field) => {
     /^(are|is|do|does|did|would|will|can|could|how|which|what|when|where|why)[_\s]+/i.test(String(rawHeader || '').trim().replace(/^_+/, ''));
 
   if (looksLikeSurveyQuestion) {
+    return { score: 0, via: null };
+  }
+
+  // Do not fuzzy-map URL, ID, or citation columns (e.g. "Source URL", "Source record ID") into Onboarding Source
+  if (
+    (field.key === 'source' || field.key === 'lead_source') &&
+    headerWords.some((w) => ['url', 'link', 'id', 'record', 'date', 'evidence', 'authority', 'supplemental'].includes(w))
+  ) {
     return { score: 0, via: null };
   }
 
@@ -409,6 +463,113 @@ export const autoMapFileHeaders = (
 
 const EMAIL_RX = /^[A-Za-z0-9._%+&-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
 const GST_RX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
+
+const PLACEHOLDER_EMAIL_TOKENS = new Set([
+  'na', 'n/a', 'nil', 'none', 'null', '-', '.', '--', 'noemail', 'no-email', 'no_email',
+  'notavailable', 'not_available', 'notprovided', 'test', 'testing', 'fake', 'dummy',
+  'sample', 'asdf', 'qwerty', 'unknown', 'invalid', 'abc', 'xyz', '12345', '123456', '000000'
+]);
+
+const FAKE_OR_DISPOSABLE_EMAIL_DOMAINS = new Set([
+  'example.com', 'example.org', 'example.net', 'example.in',
+  'test.com', 'test.in', 'testing.com', 'fake.com', 'fakeemail.com', 'dummy.com',
+  'sample.com', 'mailinator.com', 'guerrillamail.com', 'guerrillamail.org',
+  'guerrillamailblock.com', 'tempmail.com', 'temp-mail.org', 'temp-mail.io',
+  '10minutemail.com', 'yopmail.com', 'trashmail.com', 'throwawaymail.com',
+  'getnada.com', 'dispostable.com', 'sharklasers.com', 'grr.la', 'maildrop.cc',
+  'na.com', 'na.in', 'nil.com', 'none.com', 'noemail.com', 'email.com',
+  'domain.com', 'company.com', 'abc.com', 'xyz.com', 'asd.com', 'qwe.com',
+  'aaa.com', '123.com', 'invalid.com', 'localhost', 'localhost.localdomain'
+]);
+
+const TYPO_EMAIL_DOMAINS = new Set([
+  'gmail.con', 'gmail.cm', 'gmail.co', 'gmail.om', 'gmial.com', 'gmai.com',
+  'gamil.com', 'gnail.com', 'gmal.com', 'yaho.com', 'yahooo.com', 'yhoo.com',
+  'hotmal.com', 'hotmai.com', 'outlok.com', 'outloo.com', 'redifmail.com', 'rediffmai.com'
+]);
+
+const FREE_WEBMAIL_DOMAINS = new Set([
+  'gmail.com', 'yahoo.com', 'yahoo.in', 'yahoo.co.in', 'hotmail.com',
+  'outlook.com', 'live.com', 'rediffmail.com', 'icloud.com', 'protonmail.com'
+]);
+
+const TRIVIAL_MIRROR_DOMAINS = new Set(['admin', 'user', 'demo', 'no', 'info', 'mail', 'sales']);
+const DUMMY_PHONES = new Set(['1234567890', '0123456789']);
+
+export const normalizeEmailCell = (rawVal) =>
+  String(rawVal || '')
+    .replace(/^Email\s*:\s*/i, '')
+    .replace(/\[dot\]/gi, '.')
+    .replace(/\[at\]/gi, '@')
+    .replace(/^["'<]+|["'>]+$/g, '')
+    .trim()
+    .toLowerCase();
+
+export const validateLeadEmail = (rawVal) => {
+  const clean = normalizeEmailCell(rawVal);
+  if (!clean) return { valid: false, isEmpty: true, email: '', reason: '' };
+  if (PLACEHOLDER_EMAIL_TOKENS.has(clean)) {
+    return { valid: false, isEmpty: false, email: clean, reason: 'Fake / placeholder email value' };
+  }
+  if (/\s/.test(clean) || clean.length > 254) {
+    return { valid: false, isEmpty: false, email: clean, reason: 'Invalid email format' };
+  }
+  const atParts = clean.split('@');
+  if (atParts.length !== 2) {
+    return { valid: false, isEmpty: false, email: clean, reason: 'Invalid email format' };
+  }
+  const [local, domain] = atParts;
+  if (!local || local.length > 64 || local.startsWith('.') || local.endsWith('.') || local.includes('..') || !/^[a-z0-9._%+&-]+$/.test(local)) {
+    return { valid: false, isEmpty: false, email: clean, reason: 'Invalid email format' };
+  }
+  if (!domain || !domain.includes('.') || domain.startsWith('.') || domain.endsWith('.') || domain.includes('..')) {
+    return { valid: false, isEmpty: false, email: clean, reason: 'Invalid email domain' };
+  }
+  const labels = domain.split('.');
+  const tld = labels[labels.length - 1];
+  const sld = labels[0];
+  if (!/^[a-z]{2,24}$/.test(tld) || labels.some((l) => !l || l.startsWith('-') || l.endsWith('-') || !/^[a-z0-9-]+$/.test(l))) {
+    return { valid: false, isEmpty: false, email: clean, reason: 'Invalid email domain' };
+  }
+  if (labels.length === 2 && sld.length < 2) {
+    return { valid: false, isEmpty: false, email: clean, reason: 'Fake / invalid short domain' };
+  }
+  if (TYPO_EMAIL_DOMAINS.has(domain)) {
+    return { valid: false, isEmpty: false, email: clean, reason: `Typo / invalid domain (${domain})` };
+  }
+  if (FAKE_OR_DISPOSABLE_EMAIL_DOMAINS.has(domain)) {
+    return { valid: false, isEmpty: false, email: clean, reason: `Fake / disposable domain (${domain})` };
+  }
+  if (FREE_WEBMAIL_DOMAINS.has(domain) && PLACEHOLDER_EMAIL_TOKENS.has(local)) {
+    return { valid: false, isEmpty: false, email: clean, reason: 'Fake / placeholder email address' };
+  }
+  if (local === sld && TRIVIAL_MIRROR_DOMAINS.has(local)) {
+    return { valid: false, isEmpty: false, email: clean, reason: 'Fake / placeholder email address' };
+  }
+  if (!EMAIL_RX.test(clean)) {
+    return { valid: false, isEmpty: false, email: clean, reason: 'Invalid email format' };
+  }
+  return { valid: true, isEmpty: false, email: clean, reason: '' };
+};
+
+export const validateLeadPhone = (rawVal, { country = 'india' } = {}) => {
+  const digits = String(rawVal || '').replace(/\D/g, '');
+  if (!digits) return { valid: false, isEmpty: true, digits: '', phone10: '', reason: '' };
+  const phone10 = digits.length >= 10 ? digits.slice(-10) : digits;
+  const checkStr = phone10 || digits;
+  if (/^(\d)\1+$/.test(checkStr) || DUMMY_PHONES.has(phone10)) {
+    return { valid: false, isEmpty: false, digits, phone10, reason: 'Fake / dummy mobile number' };
+  }
+  const isIndia = String(country || 'india').trim().toLowerCase() === 'india';
+  if (isIndia) {
+    if (!/^[6-9]\d{9}$/.test(phone10)) {
+      return { valid: false, isEmpty: false, digits, phone10, reason: 'Invalid 10-digit Indian mobile (starts 6-9)' };
+    }
+  } else if (digits.length < 7 || digits.length > 15) {
+    return { valid: false, isEmpty: false, digits, phone10, reason: 'Mobile number must be 7-15 digits' };
+  }
+  return { valid: true, isEmpty: false, digits, phone10, reason: '' };
+};
 
 const CLIENT_NON_LATIN_STATES = {
   'महाराष्ट्र': 'maharashtra',
@@ -678,10 +839,12 @@ export const buildValidatedPreviewRows = ({
 
       if (!val) continue;
 
-      if (['mobile_number', 'phone', 'whatsapp_number'].includes(key) && !/^[6-9]\d{9}$/.test(val) && val.length !== 10) {
-        mapped._errors[key] = 'Must be a 10-digit mobile number';
-      } else if (key === 'email' && !EMAIL_RX.test(val)) {
-        mapped._errors[key] = 'Invalid email format';
+      if (['mobile_number', 'phone', 'whatsapp_number'].includes(key)) {
+        const phoneCheck = validateLeadPhone(val, { country: mapped?.country_name || batchDefaults?.default_country || 'India' });
+        if (!phoneCheck.valid) mapped._errors[key] = phoneCheck.reason;
+      } else if (key === 'email') {
+        const emailCheck = validateLeadEmail(val);
+        if (!emailCheck.valid) mapped._errors[key] = emailCheck.reason;
       } else if (['gst_number', 'gstin'].includes(key) && val && !GST_RX.test(val)) {
         mapped._errors[key] = 'Invalid 15-char GSTIN format';
       } else if (key === 'pincode' && val && !/^\d{6}$/.test(val)) {
@@ -760,10 +923,12 @@ export const revalidateSingleRow = (
     }
     if (!val || (!field.required && !activeSet.has(key) && !field.alwaysValidate)) continue;
 
-    if (['mobile_number', 'phone', 'whatsapp_number'].includes(key) && val.length !== 10) {
-      next._errors[key] = 'Must be a 10-digit mobile number';
-    } else if (key === 'email' && !EMAIL_RX.test(val)) {
-      next._errors[key] = 'Invalid email format';
+    if (['mobile_number', 'phone', 'whatsapp_number'].includes(key)) {
+      const phoneCheck = validateLeadPhone(val, { country: next?.country_name || batchDefaults?.default_country || 'India' });
+      if (!phoneCheck.valid) next._errors[key] = phoneCheck.reason;
+    } else if (key === 'email') {
+      const emailCheck = validateLeadEmail(val);
+      if (!emailCheck.valid) next._errors[key] = emailCheck.reason;
     } else if (['gst_number', 'gstin'].includes(key) && !GST_RX.test(val)) {
       next._errors[key] = 'Invalid 15-char GSTIN format';
     } else if (key === 'pincode' && !/^\d{6}$/.test(val)) {
@@ -796,8 +961,8 @@ export const downloadDynamicSampleTemplate = ({
   const defaultSamples = sampleRows.length > 0
     ? sampleRows
     : [
-        Object.fromEntries(activeFields.map((f) => [f.key, f.sample || ''])),
-      ];
+      Object.fromEntries(activeFields.map((f) => [f.key, f.sample || ''])),
+    ];
 
   const lines = [
     headers.map(escapeCsvCell).join(','),

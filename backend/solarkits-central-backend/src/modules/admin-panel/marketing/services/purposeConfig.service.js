@@ -1,11 +1,19 @@
-const { MarketingPurposeConfig, MarketingSender } = require('../models');
+const {
+  MarketingPurposeConfig,
+  MarketingPlatformConfig,
+  MarketingSender,
+  MarketingTemplate,
+  WebsiteFormMapping
+} = require('../models');
 const {
   EpcAccount,
   WebsiteEpcLead,
   FranchiseeCluster,
-  WarehouseComboKit
+  WarehouseComboKit,
+  GovtTenderKit,
+  OfferMaster
 } = require('../../models/india_solarshop_db');
-const { WebsiteContent, WarehouseComboKit: CoreWarehouseComboKit } = require('../../models/core_db');
+const { WebsiteContent, WarehouseComboKit: CoreWarehouseComboKit, SolarKit } = require('../../models/core_db');
 const CompanyWarehouse = require('../../models/company_warehouse_db/company_warehouses.schema');
 const GeoLevel1 = require('../../models/geolocation_db/geolocation_level_1.schema');
 
@@ -21,10 +29,126 @@ const DEFAULT_WA_NUMBER = '917777939842';
 const DEFAULT_WA_URL = `https://wa.me/${DEFAULT_WA_NUMBER}`;
 const DEFAULT_WA_FOOTER = `SolarKits India | WhatsApp: ${DEFAULT_PHONE_DISPLAY}`;
 
-/**
- * Canonical sub-heading profiles used across Purpose presets and Studio auto-fill.
- * Admin users can override any field or add new sub-headings via Purpose Config API.
- */
+const STARTER_PLATFORM_LINKS = [
+  {
+    link_key: 'store_all_kits',
+    group_name: 'SolarKits B2B Store & Kits',
+    label: 'All Pre-Configured Solar Combo Kits — Storefront Catalog',
+    url: 'https://store.solarkits.in/preconfigured-combo-kit',
+    description: 'Browse all ready-to-dispatch On-Grid, Off-Grid & Hybrid Solar Combo Kits',
+    applicable_panels: ['epc_marketing', 'lead_marketing'],
+    is_active: true,
+    sort_order: 1
+  },
+  {
+    link_key: 'store_shop',
+    group_name: 'SolarKits B2B Store & Kits',
+    label: 'Wholesale Storefront (/shop) — Direct Ordering Portal',
+    url: 'https://store.solarkits.in/shop',
+    description: 'Direct B2B wholesale store catalog & PO placement',
+    applicable_panels: ['epc_marketing', 'lead_marketing'],
+    is_active: true,
+    sort_order: 2
+  },
+  {
+    link_key: 'store_pm_surya_ghar',
+    group_name: 'Govt Schemes & DCR Tenders',
+    label: 'PM Surya Ghar DCR Combo Kits (/preconfigured-combo-kit?scheme=pm-surya-ghar)',
+    url: 'https://store.solarkits.in/preconfigured-combo-kit?scheme=pm-surya-ghar',
+    description: '100% MNRE DCR & ALMM residential subsidy compliant kits',
+    applicable_panels: ['epc_marketing', 'lead_marketing'],
+    is_active: true,
+    sort_order: 3
+  },
+  {
+    link_key: 'store_commercial_kits',
+    group_name: 'SolarKits B2B Store & Kits',
+    label: 'Commercial / C&I Bulk Combo Kits (/preconfigured-combo-kit?category=commercial)',
+    url: 'https://store.solarkits.in/preconfigured-combo-kit?category=commercial',
+    description: 'High-capacity C&I rooftop combo kits & volume slabs',
+    applicable_panels: ['epc_marketing', 'lead_marketing'],
+    is_active: true,
+    sort_order: 4
+  },
+  {
+    link_key: 'store_cart_checkout',
+    group_name: 'Cart & Checkout Recovery',
+    label: 'Complete Cart & Checkout Reservation (/cart)',
+    url: 'https://store.solarkits.in/cart',
+    description: 'Direct checkout link for pending cart & quote push campaigns',
+    applicable_panels: ['epc_marketing', 'lead_marketing'],
+    is_active: true,
+    sort_order: 5
+  },
+  {
+    link_key: 'store_epc_kyc',
+    group_name: 'EPC Partner Onboarding & KYC',
+    label: 'EPC Registration & GSTIN KYC Verification Portal',
+    url: 'https://store.solarkits.in/?action=kyc',
+    description: '2-minute GSTIN KYC verification & partner rate activation',
+    applicable_panels: ['epc_marketing', 'lead_marketing'],
+    is_active: true,
+    sort_order: 6
+  },
+  {
+    link_key: 'solarkits_solar_kits',
+    group_name: 'Main Website & Lead Magnets',
+    label: 'SolarKits Official Solar Kits Overview (solarkits.in/solar-kits)',
+    url: 'https://solarkits.in/solar-kits',
+    description: 'Primary educational & commercial lead landing page',
+    applicable_panels: ['epc_marketing', 'lead_marketing'],
+    is_active: true,
+    sort_order: 7
+  },
+  {
+    link_key: 'franchise_portal',
+    group_name: 'Franchise & Regional Hubs',
+    label: 'SolarKits Franchisee & Regional Store Portal (franchise.solarkits.in)',
+    url: 'https://franchise.solarkits.in',
+    description: 'Authorized store directory, ROI calculator & territory partner applications',
+    applicable_panels: ['epc_marketing', 'lead_marketing'],
+    is_active: true,
+    sort_order: 8
+  },
+  {
+    link_key: 'whatsapp_quote_desk',
+    group_name: 'Direct Quote & Engineering Desk',
+    label: 'WhatsApp Engineering & Quote Desk',
+    url: DEFAULT_WA_URL,
+    description: 'Direct WhatsApp chat with B2B solar engineers',
+    applicable_panels: ['epc_marketing', 'lead_marketing'],
+    is_active: true,
+    sort_order: 9
+  },
+  {
+    link_key: 'call_helpline',
+    group_name: 'Direct Quote & Engineering Desk',
+    label: 'Call SolarKits B2B Helpline',
+    url: `tel:+${DEFAULT_WA_NUMBER}`,
+    description: 'Direct telephone link to central EPC desk',
+    applicable_panels: ['epc_marketing', 'lead_marketing'],
+    is_active: true,
+    sort_order: 10
+  },
+  {
+    link_key: 'email_support',
+    group_name: 'Direct Quote & Engineering Desk',
+    label: 'Email Support Desk (support@solarkits.in)',
+    url: 'mailto:support@solarkits.in',
+    description: 'Open mail composer to support@solarkits.in',
+    applicable_panels: ['epc_marketing', 'lead_marketing'],
+    is_active: true,
+    sort_order: 11
+  }
+];
+
+const STARTER_BANNER_ASSETS = [
+  { asset_key: 'pm_surya_ghar', label: 'PM Surya Ghar Rooftop Banner', url: BANNER_ASSETS.pm_surya_ghar },
+  { asset_key: 'commercial_kits', label: 'Commercial Bulk Kits Banner', url: BANNER_ASSETS.commercial_kits },
+  { asset_key: 'epc_franchise', label: 'EPC & Franchise Partner Banner', url: BANNER_ASSETS.epc_franchise },
+  { asset_key: 'three_systems', label: 'Three Systems Lineup Banner', url: BANNER_ASSETS.three_systems }
+];
+
 const SUB_HEADING_CATALOG = [
   {
     key: 'marketing_promotional',
@@ -98,19 +222,19 @@ const SUB_HEADING_CATALOG = [
     hero_banner_url: BANNER_ASSETS.pm_surya_ghar,
     subject_prefix: 'PM Surya Ghar Muft Bijli Yojana:',
     email_heading: 'DCR-Compliant Rooftop Solar Kits Ready for PM Surya Ghar Subsidy',
-    hero_subtitle: 'MNRE & ALMM-approved 2 kW, 3 kW, 5 kW & 10 kW Made-in-India DCR solar kits engineered for fast residential DISCOM approval.',
-    promo_badge: 'PM SURYA GHAR YOJANA • 100% DCR SUBSIDY READY',
-    body_intro: 'Help homeowners claim up to ₹78,000 DBT subsidy faster with pre-certified DCR SolarKits containing ALMM modules, smart grid-tie inverters & complete BOS.',
+    hero_subtitle: 'Serve homeowner subsidy installations faster with MNRE DCR cells, ALMM modules, single-phase string inverters & pre-wired BOS.',
+    promo_badge: 'PM SURYA GHAR • 100% MNRE DCR & ALMM COMPLIANT',
+    body_intro: 'Equip your installation teams across {{state_name}} with factory-certified 2 kW, 3 kW & 5 kW DCR kits backed by serial traceability.',
     highlight_points: [
-      'Guaranteed DCR cell & module compliance for PM Surya Ghar portal upload',
-      'Complete DCR serial number certificates & ALMM datasheets bundled per kit',
-      'Pre-wired ACDB/DCDB & earthing kits cut residential install time to 4 hours'
+      '100% DCR cells + ALMM panels eligible for direct portal subsidy claim',
+      'Pre-wired ACDB/DCDB + earthing accessories for same-day installation',
+      'Complete DCR declaration certificates included per order'
     ],
-    cta_text: 'Book DCR Subsidy Solar Kits →',
-    destination_url: 'https://store.solarkits.in/preconfigured-combo-kit?scheme=pm-surya-ghar&utm_source=solarkits_marketing',
+    cta_text: 'Book PM Surya Ghar DCR Kits →',
+    destination_url: 'https://store.solarkits.in/preconfigured-combo-kit?scheme=pm-surya-ghar&utm_source=solarkits_govt_scheme',
     primary_color: '#1E3A8A',
     accent_color: '#f97316',
-    wa_header_text: '🇮🇳 PM Surya Ghar Yojana — Approved DCR Kits',
+    wa_header_text: '☀️ PM Surya Ghar Approved DCR Kits',
     wa_body: 'Namaste {{name}},\n\nServe residential subsidy installations in *{{state_name}}* with 100% MNRE DCR-compliant *{{kit_name}}*.\n\n✅ Bundled DCR & ALMM Certificates\n✅ Fast Dispatch for {{company}}\n💬 WhatsApp Desk: https://wa.me/917777939842',
     wa_footer: DEFAULT_WA_FOOTER
   },
@@ -118,21 +242,21 @@ const SUB_HEADING_CATALOG = [
     key: 'govt_psu_tender_kits',
     label: 'Govt & PSU Tender Kits',
     hero_banner_url: BANNER_ASSETS.pm_surya_ghar,
-    subject_prefix: 'Govt & PSU Tender Compliance:',
-    email_heading: 'DCR, ALMM & MNRE-Compliant Tender Solar Kit Assemblies',
-    hero_subtitle: 'Built for state nodal agencies, DISCOM tenders, GeM bids & PSU institutional rooftop deployments with full test certification.',
-    promo_badge: 'GOVT & PSU TENDER EDITION • ALMM / BIS CERTIFIED',
-    body_intro: 'Bid and execute Government & PSU solar contracts confidently with pre-validated BOM kits, IEC test reports, and multi-site warehouse fulfillment.',
+    subject_prefix: 'Govt & PSU Tender Supply:',
+    email_heading: 'State-Approved Govt & PSU Solar Tender Kits With Full Certification',
+    hero_subtitle: 'Engineered institutional & KUSUM/PSU tender assemblies complete with IEC lab test reports, ALMM listings & DCR traceability.',
+    promo_badge: 'GOVT / PSU TENDER • FULL LAB TRACEABILITY',
+    body_intro: 'Executing institutional rooftop, agriculture pump or PSU tender allocations in {{state_name}}? Lock compliant kit inventory with SolarKits.',
     highlight_points: [
-      'Complete tender documentation kit (ALMM, BIS, IEC & DCR traceability)',
-      'Custom BOM matching for institutional & DISCOM technical specs',
-      'Dedicated institutional bid & credit support for Empaneled EPCs'
+      'MNRE, BIS, IEC & ALMM compliance pack included with every batch',
+      'Dedicated institutional proforma invoice & inspection coordination',
+      'Reliable state-wise regional depot dispatch guarantees'
     ],
-    cta_text: 'Request Tender BOM & Quote →',
-    destination_url: 'https://store.solarkits.in/preconfigured-combo-kit?type=govt-tender&utm_source=solarkits_marketing',
-    primary_color: '#0f2942',
+    cta_text: 'Request Tender BOM Quote →',
+    destination_url: 'https://store.solarkits.in/preconfigured-combo-kit?scheme=pm-surya-ghar&utm_source=solarkits_govt_tender',
+    primary_color: '#0f172a',
     accent_color: '#0284c7',
-    wa_header_text: '🏛️ Govt & PSU Tender SolarKits Specifications',
+    wa_header_text: '🏛️ Govt & PSU Tender DCR Supply',
     wa_body: 'Hello {{name}},\n\nExecuting a Govt / PSU tender in *{{state_name}}*? Get tender-ready ALMM + DCR *{{kit_name}}* assemblies with full lab documentation.\n\n📞 Tender Desk: +91 77779 39842',
     wa_footer: DEFAULT_WA_FOOTER
   },
@@ -140,21 +264,21 @@ const SUB_HEADING_CATALOG = [
     key: 'epc_onboarding_kyc',
     label: 'EPC Onboarding & KYC Verification',
     hero_banner_url: BANNER_ASSETS.epc_franchise,
-    subject_prefix: 'Unlock Verified EPC Benefits:',
-    email_heading: 'Complete Your SolarKits EPC KYC to Unlock Depot Partner Rates',
-    hero_subtitle: 'Verify your GSTIN in 2 minutes to access wholesale dealer rates, instant GST invoices, coupon privileges, and regional priority dispatch.',
-    promo_badge: 'EPC PARTNER ONBOARDING • INSTANT GSTIN VERIFICATION',
-    body_intro: 'Hi {{name}}, activate full Verified EPC tier privileges for {{company}} and gain direct online ordering across SolarKits regional depots.',
+    subject_prefix: 'Activate Partner KYC:',
+    email_heading: 'Verify GSTIN & Activate Verified EPC Partner Rates on SolarKits',
+    hero_subtitle: 'Unlock distributor pricing slabs, B2B quote generation tools, coupon discounts & instant regional warehouse stock visibility.',
+    promo_badge: 'EPC PARTNER PROGRAM • 2-MINUTE GSTIN KYC',
+    body_intro: 'Hi {{name}}, your {{company}} profile is invited to join our Verified EPC network in {{state_name}} for instant B2B checkout access.',
     highlight_points: [
-      'Access exclusive Verified EPC wholesale pricing & volume coupons',
-      'Download branded proposals & customer quotes in 1 click',
-      'Zero minimum commitment — order single or multi-kit lots online'
+      'Direct Verified EPC pricing tiers & volume rebates',
+      'Instant branded solar quotation PDF generator for end clients',
+      'Priority WhatsApp & BDE account onboarding assistance'
     ],
-    cta_text: 'Complete KYC Verification Now →',
-    destination_url: 'https://store.solarkits.in/?action=kyc&utm_source=solarkits_epc_onboarding',
+    cta_text: 'Complete EPC KYC Onboarding →',
+    destination_url: 'https://store.solarkits.in/?action=kyc&utm_source=solarkits_onboarding',
     primary_color: '#065f46',
-    accent_color: '#059669',
-    wa_header_text: '🪪 Complete Your SolarKits EPC KYC Verification',
+    accent_color: '#10b981',
+    wa_header_text: '🤝 Verify Your SolarKits EPC Profile',
     wa_body: 'Hello {{name}},\n\nUnlock verified wholesale EPC rates for *{{company}}*! Upload your GSTIN & business profile in 2 minutes to start ordering at partner rates.\n\nNeed onboarding help? Reply or WhatsApp +91 77779 39842',
     wa_footer: DEFAULT_WA_FOOTER
   },
@@ -162,21 +286,21 @@ const SUB_HEADING_CATALOG = [
     key: 'franchise_store_partner',
     label: 'Franchise Store & Territory Partner',
     hero_banner_url: BANNER_ASSETS.epc_franchise,
-    subject_prefix: 'Regional Franchise & Depot Opportunity:',
-    email_heading: 'Visit Your Regional SolarKits Franchise Depot & Experience Live Hardware',
-    hero_subtitle: 'Inspect Tier-1 modules, hybrid inverters & plug-and-play BOS boxes firsthand, or partner as an authorized SolarKits district distributor.',
-    promo_badge: 'TERRITORY DEPOT & FRANCHISE NETWORK',
-    body_intro: 'Connect with the SolarKits franchise & territory depot team serving {{state_name}}. Schedule a live technical walkthrough or franchise inquiry today.',
+    subject_prefix: 'Regional Franchise Hub:',
+    email_heading: 'Inspect Live Solar Kits & Grow Your District Franchise Presence',
+    hero_subtitle: 'Visit your nearest SolarKits regional franchise depot or apply for authorized district territory partner rights in {{state_name}}.',
+    promo_badge: 'FRANCHISE STORE & TERRITORY HUB',
+    body_intro: 'Connect with your regional SolarKits depot team in {{state_name}} to inspect hardware firsthand, book counter pickups or explore territory rights.',
     highlight_points: [
-      'Hands-on inspection of complete solar combo kit packaging & BOS quality',
-      'Same-day district counter pickup & regional stock reservation',
-      'Exclusive territory distributor & franchise growth support'
+      'Hands-on hardware walkthrough across panels, inverters & BOS',
+      'Zero-stockout regional inventory support & local delivery',
+      'Territory protection & district marketing support for partners'
     ],
-    cta_text: 'Explore Franchise & Store Locations →',
-    destination_url: 'https://franchise.solarkits.in/?utm_source=solarkits_marketing',
-    primary_color: '#1e3a8a',
+    cta_text: 'Explore Franchise & Store Hub →',
+    destination_url: 'https://franchise.solarkits.in/?utm_source=solarkits_franchise',
+    primary_color: '#1e40af',
     accent_color: '#d97706',
-    wa_header_text: '📍 SolarKits Regional Store & Franchise Network',
+    wa_header_text: '🏬 SolarKits Franchise Store & Hub Desk',
     wa_body: 'Namaste {{name}},\n\nVisit our authorized regional depot or explore franchise partnership opportunities in *{{state_name}}*.\n\n🏢 Inspect Live Kits & BOS\n💬 Franchise Desk: https://wa.me/917777939842',
     wa_footer: DEFAULT_WA_FOOTER
   }
@@ -193,6 +317,8 @@ const DEFAULT_PURPOSE_CONFIGS = [
     purpose_id: 'seasonal_coupon',
     label: 'Discount Coupon & Promotional Offer',
     description: 'Distribute time-bound discount coupon vouchers for eligible solar combo kits',
+    applicable_panels: ['epc_marketing', 'lead_marketing'],
+    applicable_lead_segments: ['epc_sales_leads', 'epc_signup_leads', 'franchisee_leads'],
     default_cta: 'apply_coupon',
     default_sub_heading: 'Marketing & Promotional',
     hero_banner_url: BANNER_ASSETS.three_systems,
@@ -206,24 +332,77 @@ const DEFAULT_PURPOSE_CONFIGS = [
       'Valid for single-use EPC partner redemption per verified GSTIN',
       'Same-day stock reservation from regional depots'
     ],
-    cta_text: 'Apply Coupon & Save Now →',
-    destination_url: 'https://store.solarkits.in/preconfigured-combo-kit?utm_source=solarkits_coupon',
+    cta_text: 'Apply Coupon & Claim Kit Offer',
+    destination_url: 'https://store.solarkits.in/preconfigured-combo-kit?utm_source=solarkits_marketing&utm_campaign=seasonal_coupon',
+    cta_buttons: [
+      {
+        button_key: 'apply_coupon_offer',
+        label: 'Apply Coupon & Claim Kit Offer',
+        button_type: 'primary',
+        target_url: 'https://store.solarkits.in/preconfigured-combo-kit?utm_source=solarkits_marketing&utm_campaign=seasonal_coupon',
+        link_source: 'kit_page',
+        open_in_new_tab: true,
+        is_default: true
+      },
+      {
+        button_key: 'whatsapp_coupon',
+        label: 'Redeem Coupon on WhatsApp →',
+        button_type: 'whatsapp',
+        target_url: `${DEFAULT_WA_URL}?text=Hi%20SolarKits%2C%20I%20want%20to%20redeem%20campaign%20coupon`,
+        link_source: 'whatsapp_desk',
+        open_in_new_tab: true,
+        is_default: false
+      }
+    ],
+    step3_widgets: [
+      {
+        widget_key: 'area_kits',
+        widget_type: 'kits_selector',
+        title: 'Live In-Stock Solar Combo Kits (Serving Warehouse & Cluster Filtered)',
+        subtitle: 'Select eligible solar combo kits & volume MOQ slabs for this coupon offer',
+        badge_text: 'Warehouse Combo Kits',
+        data_source: 'warehouse_combo_kits',
+        config: { allow_moq_selection: true, show_wholesale_terms: false },
+        is_enabled: true,
+        sort_order: 1
+      },
+      {
+        widget_key: 'coupon_offer_master',
+        widget_type: 'offer_coupon_selector',
+        title: 'OfferMaster Promotional Coupon & Single-Use Rules',
+        subtitle: 'Attach an existing OfferMaster coupon or generate a new campaign voucher',
+        badge_text: 'OfferMaster DB',
+        data_source: 'offer_masters',
+        config: {
+          allow_single_use_toggle: true,
+          allow_custom_voucher_code: true,
+          code_label: 'Campaign Coupon Code *',
+          discount_label: 'Discount Value (₹) *'
+        },
+        is_enabled: true,
+        sort_order: 2
+      }
+    ],
+    step5_goal_config: {
+      conversion_unit: 'kits_sold',
+      target_label: 'Target Solar Kits Sold / Coupon Redemptions',
+      require_kit_target: true
+    },
     primary_color: '#7c3aed',
     accent_color: '#ea580c',
     wa_header_text: '🎟️ Exclusive SolarKits Discount Voucher',
     wa_body: 'Hello {{name}},\n\nSave extra on *{{kit_name}}* with your exclusive voucher *{{coupon_code}}* valid for {{company}}!\n\n👉 Redeem online or WhatsApp https://wa.me/917777939842',
     wa_footer: DEFAULT_WA_FOOTER,
-    sub_headings: pickSubHeadingsForPurpose([
-      'marketing_promotional',
-      'pm_surya_ghar_yojana',
-      'commercial_bulk_sales'
-    ]),
+    sub_headings: pickSubHeadingsForPurpose(['marketing_promotional', 'pm_surya_ghar_yojana', 'commercial_bulk_sales']),
+    is_system_default: true,
     sort_order: 1
   },
   {
     purpose_id: 'sales',
     label: 'Kit Sales & Repeat Orders',
     description: 'Direct commercial kit sales, restocking, and repeat EPC orders',
+    applicable_panels: ['epc_marketing', 'lead_marketing'],
+    applicable_lead_segments: ['epc_sales_leads', 'epc_signup_leads'],
     default_cta: 'order_now',
     default_sub_heading: 'Commercial / Bulk Sales',
     hero_banner_url: BANNER_ASSETS.commercial_kits,
@@ -237,24 +416,61 @@ const DEFAULT_PURPOSE_CONFIGS = [
       'Priority dispatch for verified repeat EPC accounts',
       'Dedicated technical support at +91 77779 39842'
     ],
-    cta_text: 'Order Kits Online →',
-    destination_url: 'https://store.solarkits.in/preconfigured-combo-kit?utm_source=solarkits_sales',
+    cta_text: 'Order Wholesale Kits Online',
+    destination_url: 'https://store.solarkits.in/shop?utm_source=solarkits_marketing&utm_campaign=kit_sales',
+    cta_buttons: [
+      {
+        button_key: 'order_wholesale_kits',
+        label: 'Order Wholesale Kits Online',
+        button_type: 'primary',
+        target_url: 'https://store.solarkits.in/shop?utm_source=solarkits_marketing&utm_campaign=kit_sales',
+        link_source: 'kit_page',
+        open_in_new_tab: true,
+        is_default: true
+      },
+      {
+        button_key: 'view_commercial_slabs',
+        label: 'View Commercial Slab Rates →',
+        button_type: 'secondary',
+        target_url: 'https://store.solarkits.in/preconfigured-combo-kit?category=commercial',
+        link_source: 'platform_link',
+        open_in_new_tab: true,
+        is_default: false
+      }
+    ],
+    step3_widgets: [
+      {
+        widget_key: 'sales_kits',
+        widget_type: 'kits_selector',
+        title: 'Allocate Commercial & Direct-Sales Combo Kits',
+        subtitle: 'Select ready stock solar kits & wholesale MOQ batches from serving warehouses',
+        badge_text: 'Direct Wholesale',
+        data_source: 'warehouse_combo_kits',
+        config: { allow_moq_selection: true, show_wholesale_terms: true },
+        is_enabled: true,
+        sort_order: 1
+      }
+    ],
+    step5_goal_config: {
+      conversion_unit: 'kits_sold',
+      target_label: 'Target Solar Kits Sold',
+      require_kit_target: true
+    },
     primary_color: '#1E3A8A',
     accent_color: '#ea580c',
     wa_header_text: '⚡ Ready SolarKits Inventory — Fast Dispatch',
     wa_body: 'Hello {{name}},\n\nFresh stock of *{{kit_name}}* is available at *{{price}}* for immediate dispatch to {{company}}.\n\nBook allocation directly: https://wa.me/917777939842',
     wa_footer: DEFAULT_WA_FOOTER,
-    sub_headings: pickSubHeadingsForPurpose([
-      'commercial_bulk_sales',
-      'transactional_order_dispatch',
-      'marketing_promotional'
-    ]),
+    sub_headings: pickSubHeadingsForPurpose(['commercial_bulk_sales', 'transactional_order_dispatch', 'marketing_promotional']),
+    is_system_default: true,
     sort_order: 2
   },
   {
     purpose_id: 'govt_tender_promotion',
     label: 'Government & PSU Tender Kits Promotion',
     description: 'Promote state-specific approved PM Surya Ghar DCR & Govt/PSU tender kits',
+    applicable_panels: ['epc_marketing', 'lead_marketing'],
+    applicable_lead_segments: ['epc_sales_leads', 'epc_signup_leads'],
     default_cta: 'get_quote',
     default_sub_heading: 'PM Surya Ghar Yojana (Residential Subsidy)',
     hero_banner_url: BANNER_ASSETS.pm_surya_ghar,
@@ -268,24 +484,62 @@ const DEFAULT_PURPOSE_CONFIGS = [
       'Complete net-metering ready ACDB/DCDB & earthing balance of system',
       'Fast dispatch across Gujarat, Maharashtra, Rajasthan & regional depots'
     ],
-    cta_text: 'Get PM Surya Ghar DCR Quote →',
+    cta_text: 'Explore Govt & PM Surya Ghar Kits',
     destination_url: 'https://store.solarkits.in/preconfigured-combo-kit?scheme=pm-surya-ghar&utm_source=solarkits_govt_scheme',
+    cta_buttons: [
+      {
+        button_key: 'explore_govt_kits',
+        label: 'Explore Govt & PM Surya Ghar Kits',
+        button_type: 'primary',
+        target_url: 'https://store.solarkits.in/preconfigured-combo-kit?scheme=pm-surya-ghar&utm_source=solarkits_govt_scheme',
+        link_source: 'platform_link',
+        open_in_new_tab: true,
+        is_default: true
+      },
+      {
+        button_key: 'request_tender_quote',
+        label: 'Get Govt Tender DCR Quote →',
+        button_type: 'whatsapp',
+        target_url: `${DEFAULT_WA_URL}?text=Hi%20SolarKits%2C%20I%20need%20a%20Govt%20Tender%20DCR%20Quote`,
+        link_source: 'whatsapp_desk',
+        open_in_new_tab: true,
+        is_default: false
+      }
+    ],
+    step3_widgets: [
+      {
+        widget_key: 'govt_tender_kits',
+        widget_type: 'kits_selector',
+        title: 'Government, PSU & PM Surya Ghar Approved DCR Kits',
+        subtitle: 'Filtered dynamically from live Govt Tender Configurations by selected States',
+        badge_text: 'MNRE DCR / ALMM',
+        data_source: 'govt_tender_configs',
+        filters: { state_filtered: true },
+        config: { allow_moq_selection: true, show_wholesale_terms: false },
+        is_enabled: true,
+        sort_order: 1
+      }
+    ],
+    step5_goal_config: {
+      conversion_unit: 'kits_sold',
+      target_label: 'Target Tender DCR Kits Allocated',
+      require_kit_target: true
+    },
     primary_color: '#1E3A8A',
     accent_color: '#f97316',
     wa_header_text: '☀️ PM Surya Ghar & Govt Tender DCR SolarKits',
     wa_body: 'Namaste {{name}},\n\nOrder 100% MNRE DCR & ALMM approved *{{kit_name}}* for PM Surya Ghar subsidy & PSU tenders in *{{state_name}}*.\n\n📄 Full DCR Certificates Included\n💬 Quote on WhatsApp: https://wa.me/917777939842',
     wa_footer: DEFAULT_WA_FOOTER,
-    sub_headings: pickSubHeadingsForPurpose([
-      'pm_surya_ghar_yojana',
-      'govt_psu_tender_kits',
-      'commercial_bulk_sales'
-    ]),
+    sub_headings: pickSubHeadingsForPurpose(['pm_surya_ghar_yojana', 'govt_psu_tender_kits', 'commercial_bulk_sales']),
+    is_system_default: true,
     sort_order: 3
   },
   {
     purpose_id: 'lead_generation',
     label: 'Lead Generation & Bulk Inquiries',
     description: 'Capture new EPC inquiries, bulk BOM requirements & project quotations',
+    applicable_panels: ['epc_marketing', 'lead_marketing'],
+    applicable_lead_segments: ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads'],
     default_cta: 'get_quote',
     default_sub_heading: 'Commercial / Bulk Sales',
     hero_banner_url: BANNER_ASSETS.commercial_kits,
@@ -299,24 +553,72 @@ const DEFAULT_PURPOSE_CONFIGS = [
       'Zero hidden procurement headaches — single verified dispatch',
       'Direct WhatsApp engineering assistance (+91 77779 39842)'
     ],
-    cta_text: 'Request Custom Project Quote →',
-    destination_url: `${DEFAULT_WA_URL}?text=Hi%20SolarKits%2C%20I%20want%20a%20custom%20kit%20quote`,
+    cta_text: 'Register & Request Partner Quote',
+    destination_url: 'https://solarkits.in/solar-kits?utm_source=solarkits_marketing',
+    cta_buttons: [
+      {
+        button_key: 'request_partner_quote',
+        label: 'Register & Request Partner Quote',
+        button_type: 'primary',
+        target_url: 'https://solarkits.in/solar-kits?utm_source=solarkits_marketing',
+        link_source: 'website_form',
+        open_in_new_tab: true,
+        is_default: true
+      },
+      {
+        button_key: 'whatsapp_bom',
+        label: 'Chat With Engineering Desk',
+        button_type: 'whatsapp',
+        target_url: `${DEFAULT_WA_URL}?text=Hi%20SolarKits%2C%20I%20want%20a%20custom%20kit%20quote`,
+        link_source: 'whatsapp_desk',
+        open_in_new_tab: true,
+        is_default: false
+      }
+    ],
+    step3_widgets: [
+      {
+        widget_key: 'lead_capture_form',
+        widget_type: 'datasheet_brochure_picker',
+        title: 'Lead Generation Capture Form & Custom BOM Spotlight',
+        subtitle: 'Attach a brochure / technical datasheet or highlight featured combo kits in inquiry CTA',
+        badge_text: 'Lead Capture',
+        data_source: 'website_form_mappings',
+        config: { show_form_mappings: true },
+        is_enabled: true,
+        sort_order: 1
+      },
+      {
+        widget_key: 'lead_highlight_kits',
+        widget_type: 'kits_selector',
+        title: 'Featured Combo Kits (Optional BOM Showcase)',
+        subtitle: 'Highlight sample systems for prospect inquiries',
+        badge_text: 'Optional Showcase',
+        data_source: 'all_kits',
+        config: { allow_moq_selection: false, show_wholesale_terms: false },
+        is_enabled: true,
+        sort_order: 2
+      }
+    ],
+    step5_goal_config: {
+      conversion_unit: 'leads_generated',
+      target_label: 'Target Qualified Inquiries / Leads',
+      require_kit_target: false
+    },
     primary_color: '#0369a1',
     accent_color: '#f59e0b',
     wa_header_text: '📋 Custom Solar BOM & Project Quote Desk',
     wa_body: 'Hello {{name}},\n\nShare your monthly kW demand for *{{company}}* and get an engineered SolarKits bulk quote with warehouse availability.\n\nReply directly or call +91 77779 39842.',
     wa_footer: DEFAULT_WA_FOOTER,
-    sub_headings: pickSubHeadingsForPurpose([
-      'commercial_bulk_sales',
-      'govt_psu_tender_kits',
-      'pm_surya_ghar_yojana'
-    ]),
+    sub_headings: pickSubHeadingsForPurpose(['commercial_bulk_sales', 'govt_psu_tender_kits', 'pm_surya_ghar_yojana']),
+    is_system_default: true,
     sort_order: 4
   },
   {
     purpose_id: 'epc_onboarding',
     label: 'EPC Onboarding & KYC Verification Drive',
     description: 'Accelerate GSTIN KYC verification & onboarding for registered EPC contractors',
+    applicable_panels: ['epc_marketing', 'lead_marketing'],
+    applicable_lead_segments: ['epc_signup_leads', 'franchisee_leads'],
     default_cta: 'whatsapp_chat',
     default_sub_heading: 'EPC Onboarding & KYC Verification',
     hero_banner_url: BANNER_ASSETS.epc_franchise,
@@ -330,24 +632,72 @@ const DEFAULT_PURPOSE_CONFIGS = [
       'Generate branded customer solar quotes directly inside your portal',
       'Dedicated relationship manager support (+91 77779 39842)'
     ],
-    cta_text: 'Complete EPC KYC Onboarding →',
+    cta_text: 'Complete EPC KYC Onboarding',
     destination_url: 'https://store.solarkits.in/?action=kyc&utm_source=solarkits_onboarding',
+    cta_buttons: [
+      {
+        button_key: 'complete_kyc',
+        label: 'Complete EPC KYC Onboarding',
+        button_type: 'primary',
+        target_url: 'https://store.solarkits.in/?action=kyc&utm_source=solarkits_onboarding',
+        link_source: 'website_form',
+        open_in_new_tab: true,
+        is_default: true
+      },
+      {
+        button_key: 'kyc_whatsapp',
+        label: 'Need KYC Help? Chat on WhatsApp',
+        button_type: 'whatsapp',
+        target_url: `${DEFAULT_WA_URL}?text=Hi%20SolarKits%2C%20I%20need%20help%20with%20EPC%20KYC%20onboarding`,
+        link_source: 'whatsapp_desk',
+        open_in_new_tab: true,
+        is_default: false
+      }
+    ],
+    step3_widgets: [
+      {
+        widget_key: 'onboarding_kyc_incentives',
+        widget_type: 'onboarding_checklist',
+        title: 'New EPC Contractor Onboarding, KYC Verification & Welcome Bonus',
+        subtitle: 'Configure welcome voucher, GST/KYC bonus credit, and onboarding enablement checklist',
+        badge_text: 'Partner Acquisition',
+        data_source: 'admin_checklist',
+        config: {
+          code_label: 'Welcome / KYC Incentive Code',
+          discount_label: 'First-Order / KYC Wallet Bonus (₹)',
+          default_code: 'KYCVERIFIED1000',
+          default_bonus: 1000,
+          checklist_items: [
+            'Automated KYC & GST Verification Link Included',
+            'Dedicated Regional Cluster BDE Support Assigned',
+            'Downloadable B2B Product & Pricing Catalog Attached',
+            'Physical Welcome Swatch & Solar Cable Sample Kit Dispatched'
+          ]
+        },
+        is_enabled: true,
+        sort_order: 1
+      }
+    ],
+    step5_goal_config: {
+      conversion_unit: 'epc_signups',
+      target_label: 'Target EPC Sign-ups / KYC Verifications',
+      require_kit_target: false
+    },
     primary_color: '#065f46',
     accent_color: '#10b981',
     wa_header_text: '🤝 SolarKits EPC Onboarding & KYC Desk',
     wa_body: 'Welcome {{name}}!\n\nComplete GSTIN KYC verification for *{{company}}* to unlock Verified EPC pricing, instant quotes & coupon privileges.\n\n💬 Need KYC support? Chat now: https://wa.me/917777939842',
     wa_footer: DEFAULT_WA_FOOTER,
-    sub_headings: pickSubHeadingsForPurpose([
-      'epc_onboarding_kyc',
-      'franchise_store_partner',
-      'transactional_order_dispatch'
-    ]),
+    sub_headings: pickSubHeadingsForPurpose(['epc_onboarding_kyc', 'franchise_store_partner', 'transactional_order_dispatch']),
+    is_system_default: true,
     sort_order: 5
   },
   {
     purpose_id: 'store_visits',
     label: 'Franchisee Store Visits',
     description: 'Drive local EPC & buyer footfall to regional SolarKits franchise stores & depots',
+    applicable_panels: ['epc_marketing', 'lead_marketing'],
+    applicable_lead_segments: ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads'],
     default_cta: 'get_quote',
     default_sub_heading: 'Franchise Store & Territory Partner',
     hero_banner_url: BANNER_ASSETS.epc_franchise,
@@ -361,23 +711,78 @@ const DEFAULT_PURPOSE_CONFIGS = [
       'Collect instant printed catalogs, datasheets & dealer rate cards',
       'Book same-day pickup or local delivery directly at the counter'
     ],
-    cta_text: 'Find Nearest Store / Franchise Hub →',
+    cta_text: 'Book Depot / Store Walk-in Visit',
     destination_url: 'https://franchise.solarkits.in/?utm_source=solarkits_store_visit',
+    cta_buttons: [
+      {
+        button_key: 'book_store_visit',
+        label: 'Book Depot / Store Walk-in Visit',
+        button_type: 'primary',
+        target_url: 'https://franchise.solarkits.in/?utm_source=solarkits_store_visit',
+        link_source: 'platform_link',
+        open_in_new_tab: true,
+        is_default: true
+      },
+      {
+        button_key: 'call_store_desk',
+        label: 'Call Franchise / Store Desk',
+        button_type: 'call',
+        target_url: `tel:+${DEFAULT_WA_NUMBER}`,
+        link_source: 'platform_link',
+        open_in_new_tab: false,
+        is_default: false
+      }
+    ],
+    step3_widgets: [
+      {
+        widget_key: 'store_walkin_voucher',
+        widget_type: 'incentive_voucher_fields',
+        title: 'Franchise Store Footfall & Walk-in Pickup Voucher',
+        subtitle: 'Offer a walk-in pickup credit voucher redeemable at regional stores',
+        badge_text: 'Depot Pickup Incentive',
+        data_source: 'manual_voucher',
+        config: {
+          code_label: 'Store Walk-in Voucher Code *',
+          discount_label: 'Counter Pickup Credit (₹) *',
+          show_expiry: true,
+          default_code: 'STOREVISIT2000',
+          default_discount: 2000
+        },
+        is_enabled: true,
+        sort_order: 1
+      },
+      {
+        widget_key: 'participating_depots',
+        widget_type: 'depot_showcase',
+        title: 'Participating Regional Warehouses & Franchise Depots',
+        subtitle: 'Auto-resolved from live Company Warehouses serving the selected area',
+        badge_text: 'Live Warehouses DB',
+        data_source: 'serving_warehouses',
+        config: {},
+        is_enabled: true,
+        sort_order: 2
+      }
+    ],
+    step5_goal_config: {
+      conversion_unit: 'store_visits',
+      target_label: 'Target Store / Depot Walk-ins',
+      require_kit_target: false
+    },
     primary_color: '#1e40af',
     accent_color: '#d97706',
     wa_header_text: '🏬 Visit Your Regional SolarKits Depot / Store',
     wa_body: 'Hello {{name}},\n\nVisit your nearby SolarKits franchise depot in *{{state_name}}* to inspect live hardware & book stock directly.\n\n📍 Call/WhatsApp +91 77779 39842 for directions & store timings.',
     wa_footer: DEFAULT_WA_FOOTER,
-    sub_headings: pickSubHeadingsForPurpose([
-      'franchise_store_partner',
-      'marketing_promotional'
-    ]),
+    sub_headings: pickSubHeadingsForPurpose(['franchise_store_partner', 'marketing_promotional']),
+    is_system_default: true,
     sort_order: 6
   },
   {
     purpose_id: 'product_promotion',
     label: 'Product Promotion & Awareness',
     description: 'Highlight new TOPCon bifacial modules, hybrid inverters, and turnkey combo systems',
+    applicable_panels: ['epc_marketing', 'lead_marketing'],
+    applicable_lead_segments: ['epc_sales_leads', 'epc_signup_leads', 'franchisee_leads'],
     default_cta: 'view_kit',
     default_sub_heading: 'Marketing & Promotional',
     hero_banner_url: BANNER_ASSETS.three_systems,
@@ -391,24 +796,72 @@ const DEFAULT_PURPOSE_CONFIGS = [
       'Download complete technical datasheets & warranty schedules',
       'Available across multiple kW slabs in {{state_name}}'
     ],
-    cta_text: 'View All Configured Kits →',
+    cta_text: 'Explore SolarKits Innovations & Datasheets',
     destination_url: 'https://store.solarkits.in/preconfigured-combo-kit?utm_source=solarkits_product_promo',
+    cta_buttons: [
+      {
+        button_key: 'explore_datasheets',
+        label: 'Explore SolarKits Innovations & Datasheets',
+        button_type: 'primary',
+        target_url: 'https://store.solarkits.in/preconfigured-combo-kit?utm_source=solarkits_product_promo',
+        link_source: 'kit_page',
+        open_in_new_tab: true,
+        is_default: true
+      },
+      {
+        button_key: 'download_brochure',
+        label: 'Download Technical Brochure PDF',
+        button_type: 'brochure',
+        target_url: 'https://store.solarkits.in/preconfigured-combo-kit?view=datasheet',
+        link_source: 'brochure',
+        open_in_new_tab: true,
+        is_default: false
+      }
+    ],
+    step3_widgets: [
+      {
+        widget_key: 'tech_datasheet',
+        widget_type: 'datasheet_brochure_picker',
+        title: 'Product Showcase & Technical Datasheet Attachment',
+        subtitle: 'Attach product specs PDF / brochure download URL for promotional campaign CTA',
+        badge_text: 'Tech Showcase',
+        data_source: 'marketing_templates_assets',
+        config: { show_form_mappings: false },
+        is_enabled: true,
+        sort_order: 1
+      },
+      {
+        widget_key: 'showcase_kits',
+        widget_type: 'kits_selector',
+        title: 'Spotlight Solar Kits Lineup',
+        subtitle: 'Select featured combo kits to embed inside campaign templates',
+        badge_text: 'Catalog Kits',
+        data_source: 'all_kits',
+        config: { allow_moq_selection: false, show_wholesale_terms: false },
+        is_enabled: true,
+        sort_order: 2
+      }
+    ],
+    step5_goal_config: {
+      conversion_unit: 'kits_sold',
+      target_label: 'Target Product Inquiries / Orders',
+      require_kit_target: true
+    },
     primary_color: '#1E3A8A',
     accent_color: '#ea580c',
     wa_header_text: '🌟 SolarKits Product Spotlight',
     wa_body: 'Hello {{name}},\n\nExplore our latest *{{kit_name}}* — factory-matched Tier-1 modules + inverter + complete BOS for rapid installation.\n\nView specs & pricing 👇\n💬 https://wa.me/917777939842',
     wa_footer: DEFAULT_WA_FOOTER,
-    sub_headings: pickSubHeadingsForPurpose([
-      'marketing_promotional',
-      'pm_surya_ghar_yojana',
-      'commercial_bulk_sales'
-    ]),
+    sub_headings: pickSubHeadingsForPurpose(['marketing_promotional', 'pm_surya_ghar_yojana', 'commercial_bulk_sales']),
+    is_system_default: true,
     sort_order: 7
   },
   {
     purpose_id: 'add_to_cart',
     label: 'Add to Cart & Quotation Push',
     description: 'Follow up with ready buyers to lock cart reservations & confirm quotes',
+    applicable_panels: ['epc_marketing', 'lead_marketing'],
+    applicable_lead_segments: ['epc_sales_leads'],
     default_cta: 'order_now',
     default_sub_heading: 'Transactional / Order & Dispatch Update',
     hero_banner_url: BANNER_ASSETS.commercial_kits,
@@ -422,24 +875,69 @@ const DEFAULT_PURPOSE_CONFIGS = [
       'Apply available EPC discount coupon codes at checkout',
       'Need invoice changes? Speak with +91 77779 39842'
     ],
-    cta_text: 'Complete Kit Checkout →',
-    destination_url: 'https://store.solarkits.in/preconfigured-combo-kit?utm_source=solarkits_cart_push',
+    cta_text: 'Complete Cart & Checkout',
+    destination_url: 'https://store.solarkits.in/cart?utm_source=solarkits_cart_push',
+    cta_buttons: [
+      {
+        button_key: 'complete_cart_checkout',
+        label: 'Complete Cart & Checkout',
+        button_type: 'primary',
+        target_url: 'https://store.solarkits.in/cart?utm_source=solarkits_cart_push',
+        link_source: 'platform_link',
+        open_in_new_tab: true,
+        is_default: true
+      }
+    ],
+    step3_widgets: [
+      {
+        widget_key: 'cart_recovery_incentive',
+        widget_type: 'incentive_voucher_fields',
+        title: 'Abandoned Cart Recovery & Direct Quotation Push',
+        subtitle: 'Offer checkout recovery code & discount to convert pending carts/quotations',
+        badge_text: 'Cart Push',
+        data_source: 'manual_voucher',
+        config: {
+          code_label: 'Cart Recovery Code *',
+          discount_label: 'Cart Checkout Discount Value (₹) *',
+          show_expiry: true,
+          default_code: 'CARTBOOST2500',
+          default_discount: 2500
+        },
+        is_enabled: true,
+        sort_order: 1
+      },
+      {
+        widget_key: 'cart_kits',
+        widget_type: 'kits_selector',
+        title: 'Recommended / Carted Solar Combo Kits',
+        subtitle: 'Optionally select combo kits to pre-fill checkout recovery templates',
+        badge_text: 'Warehouse Kits',
+        data_source: 'warehouse_combo_kits',
+        config: { allow_moq_selection: true, show_wholesale_terms: false },
+        is_enabled: true,
+        sort_order: 2
+      }
+    ],
+    step5_goal_config: {
+      conversion_unit: 'cart_checkouts',
+      target_label: 'Target Cart & Quote Recoveries',
+      require_kit_target: true
+    },
     primary_color: '#0f172a',
     accent_color: '#e11d48',
     wa_header_text: '🛒 Complete Your Pending SolarKits Order',
     wa_body: 'Hi {{name}},\n\nYour selected *{{kit_name}}* is ready for reservation at *{{price}}*.\n\nComplete checkout today or reply on WhatsApp (+91 77779 39842) for fast PO processing.',
     wa_footer: DEFAULT_WA_FOOTER,
-    sub_headings: pickSubHeadingsForPurpose([
-      'transactional_order_dispatch',
-      'commercial_bulk_sales',
-      'marketing_promotional'
-    ]),
+    sub_headings: pickSubHeadingsForPurpose(['transactional_order_dispatch', 'commercial_bulk_sales', 'marketing_promotional']),
+    is_system_default: true,
     sort_order: 8
   },
   {
     purpose_id: 'epc_activation',
     label: 'Inactive EPC Reactivation',
     description: 'Re-engage dormant EPC contractors with fresh stock updates & incentive offers',
+    applicable_panels: ['epc_marketing', 'lead_marketing'],
+    applicable_lead_segments: ['epc_signup_leads', 'epc_sales_leads'],
     default_cta: 'apply_coupon',
     default_sub_heading: 'Marketing & Promotional',
     hero_banner_url: BANNER_ASSETS.epc_franchise,
@@ -453,33 +951,197 @@ const DEFAULT_PURPOSE_CONFIGS = [
       'Updated PM Surya Ghar DCR kits + C&I commercial bundles',
       'Dedicated reactivation support at +91 77779 39842'
     ],
-    cta_text: 'Claim Partner Comeback Offer →',
+    cta_text: 'Claim Win-Back Wallet Credit',
     destination_url: 'https://store.solarkits.in/preconfigured-combo-kit?utm_source=solarkits_reactivation',
+    cta_buttons: [
+      {
+        button_key: 'claim_winback',
+        label: 'Claim Win-Back Wallet Credit',
+        button_type: 'primary',
+        target_url: 'https://store.solarkits.in/preconfigured-combo-kit?utm_source=solarkits_reactivation',
+        link_source: 'kit_page',
+        open_in_new_tab: true,
+        is_default: true
+      },
+      {
+        button_key: 'whatsapp_reactivate',
+        label: 'Connect with Account Manager',
+        button_type: 'whatsapp',
+        target_url: `${DEFAULT_WA_URL}?text=Hi%20SolarKits%2C%20I%20want%20to%20claim%20our%20EPC%20comeback%20credit`,
+        link_source: 'whatsapp_desk',
+        open_in_new_tab: true,
+        is_default: false
+      }
+    ],
+    step3_widgets: [
+      {
+        widget_key: 'winback_voucher',
+        widget_type: 'incentive_voucher_fields',
+        title: 'Inactive EPC Contractor Reactivation & Win-Back Drive',
+        subtitle: 'Assign comeback wallet credits / win-back coupon codes to dormant partners',
+        badge_text: 'Win-Back',
+        data_source: 'manual_voucher',
+        config: {
+          code_label: 'Win-Back Voucher Code *',
+          discount_label: 'Special Comeback Credit (₹) *',
+          show_expiry: true,
+          default_code: 'COMEBACK5000',
+          default_discount: 5000
+        },
+        is_enabled: true,
+        sort_order: 1
+      },
+      {
+        widget_key: 'winback_kits',
+        widget_type: 'kits_selector',
+        title: 'New Arrivals to Reactivate Orders',
+        subtitle: 'Optionally select new stock kits for dormant partners',
+        badge_text: 'Optional Kits',
+        data_source: 'all_kits',
+        config: { allow_moq_selection: true, show_wholesale_terms: false },
+        is_enabled: true,
+        sort_order: 2
+      }
+    ],
+    step5_goal_config: {
+      conversion_unit: 'kits_sold',
+      target_label: 'Target Reactivated Orders',
+      require_kit_target: true
+    },
     primary_color: '#4338ca',
     accent_color: '#f59e0b',
     wa_header_text: '👋 We Miss Working With {{company}}!',
     wa_body: 'Hello {{name}},\n\nNew DCR & commercial *{{kit_name}}* stock has arrived near {{state_name}}! Enjoy comeback partner support on your next order.\n\n🎟️ Code: *{{coupon_code}}*\n💬 Connect: https://wa.me/917777939842',
     wa_footer: DEFAULT_WA_FOOTER,
-    sub_headings: pickSubHeadingsForPurpose([
-      'marketing_promotional',
-      'pm_surya_ghar_yojana',
-      'epc_onboarding_kyc'
-    ]),
+    sub_headings: pickSubHeadingsForPurpose(['marketing_promotional', 'pm_surya_ghar_yojana', 'epc_onboarding_kyc']),
+    is_system_default: true,
     sort_order: 9
   }
 ];
 
 let seededDefaultsOnce = false;
+let seededPlatformOnce = false;
+
+const ensureDefaultPlatformConfig = async () => {
+  if (seededPlatformOnce) return;
+  try {
+    const existing = await MarketingPlatformConfig.findOne({ config_key: 'global' }).lean();
+    if (!existing) {
+      await MarketingPlatformConfig.create({
+        config_key: 'global',
+        brand_name: 'SolarKits India',
+        brand_email: 'marketing@solarkits.in',
+        contact_phone: DEFAULT_PHONE_DISPLAY,
+        whatsapp_number: DEFAULT_WA_NUMBER,
+        website_url: 'https://solarkits.in',
+        store_url: 'https://store.solarkits.in/preconfigured-combo-kit',
+        franchise_url: 'https://franchise.solarkits.in',
+        platform_links: STARTER_PLATFORM_LINKS,
+        banner_assets: STARTER_BANNER_ASSETS,
+        trust_metrics: [],
+        automation_rules: [
+          {
+            rule_id: 'auto_cart_recovery',
+            title: 'Abandoned Kit Cart Recovery',
+            description: 'Trigger reminder when an EPC adds a solar kit to cart without completing order.',
+            trigger_event: 'Cart Abandoned for 24 Hours',
+            channel: 'WhatsApp Business API',
+            action: 'Send cart recovery checkout link + incentive voucher',
+            delay: '24 Hours',
+            is_active: false
+          },
+          {
+            rule_id: 'auto_form_lead_route',
+            title: 'Website Form Auto-Responder & BDE Routing',
+            description: 'Instant auto-acknowledgement and cluster BDE assignment on website form submission.',
+            trigger_event: 'Form Submission Received',
+            channel: 'Email + WhatsApp',
+            action: 'Send instant brochure & route lead to cluster BDE',
+            delay: 'Instant (0 mins)',
+            is_active: true
+          }
+        ],
+        notification_configs: [
+          {
+            notif_id: 'notif_launch',
+            title: 'Campaign Launch & Activation Confirmation',
+            description: 'Real-time alert when any marketing campaign is launched or scheduled.',
+            severity: 'Info',
+            in_app: true,
+            email: true,
+            whatsapp: false,
+            recipients: 'Super Admin, Campaign Manager',
+            enabled: true
+          },
+          {
+            notif_id: 'notif_api_health',
+            title: 'WhatsApp / Email Sender Disconnect Alert',
+            description: 'Critical alert when Meta Cloud API token expires or SMTP delivery fails.',
+            severity: 'Critical',
+            in_app: true,
+            email: true,
+            whatsapp: true,
+            recipients: 'Super Admin, Tech Ops',
+            enabled: true
+          },
+          {
+            notif_id: 'notif_bounce_threshold',
+            title: 'High Bounce Rate Warning (>5.0%)',
+            description: 'Notifies campaign owners when email or WhatsApp failure exceeds 5%.',
+            severity: 'Warning',
+            in_app: true,
+            email: true,
+            whatsapp: false,
+            recipients: 'Super Admin, Campaign Manager',
+            enabled: true
+          }
+        ]
+      });
+    }
+    seededPlatformOnce = true;
+  } catch (err) {
+    console.warn('[PlatformConfig] Default ensure warning:', err.message);
+  }
+};
 
 const ensureDefaultPurposeConfigs = async () => {
   if (seededDefaultsOnce) return;
   try {
-    const existingIds = new Set(
-      (await MarketingPurposeConfig.find({}).select('purpose_id').lean()).map((d) => d.purpose_id)
-    );
-    const missing = DEFAULT_PURPOSE_CONFIGS.filter((cfg) => !existingIds.has(cfg.purpose_id));
-    if (missing.length > 0) {
-      await MarketingPurposeConfig.insertMany(missing, { ordered: false }).catch(() => {});
+    const existingDocs = await MarketingPurposeConfig.find({}).lean();
+    if (existingDocs.length === 0) {
+      await MarketingPurposeConfig.insertMany(DEFAULT_PURPOSE_CONFIGS, { ordered: false }).catch(() => { });
+    } else {
+      // Non-destructively upgrade legacy DB docs lacking Step-3 widget or multi-CTA config
+      const defById = new Map(DEFAULT_PURPOSE_CONFIGS.map((d) => [d.purpose_id, d]));
+      const bulkOps = [];
+      for (const doc of existingDocs) {
+        const def = defById.get(doc.purpose_id);
+        if (!def) continue;
+        const patch = {};
+        if (!Array.isArray(doc.cta_buttons) || doc.cta_buttons.length === 0) {
+          patch.cta_buttons = def.cta_buttons;
+        }
+        if (!Array.isArray(doc.step3_widgets) || doc.step3_widgets.length === 0) {
+          patch.step3_widgets = def.step3_widgets;
+        }
+        if (!doc.step5_goal_config || !doc.step5_goal_config.conversion_unit) {
+          patch.step5_goal_config = def.step5_goal_config;
+        }
+        if (!Array.isArray(doc.applicable_panels) || doc.applicable_panels.length === 0) {
+          patch.applicable_panels = def.applicable_panels;
+        }
+        if (!Array.isArray(doc.applicable_lead_segments) || doc.applicable_lead_segments.length === 0) {
+          patch.applicable_lead_segments = def.applicable_lead_segments;
+        }
+        if (Object.keys(patch).length > 0) {
+          bulkOps.push({
+            updateOne: { filter: { _id: doc._id }, update: { $set: patch } }
+          });
+        }
+      }
+      if (bulkOps.length > 0) {
+        await MarketingPurposeConfig.bulkWrite(bulkOps).catch(() => { });
+      }
     }
     seededDefaultsOnce = true;
   } catch (err) {
@@ -487,11 +1149,17 @@ const ensureDefaultPurposeConfigs = async () => {
   }
 };
 
-const getPurposeConfigs = async ({ activeOnly = false } = {}) => {
+const getPurposeConfigs = async ({ activeOnly = false, panel = '', segment = '' } = {}) => {
   await ensureDefaultPurposeConfigs();
-  const query = activeOnly ? { is_active: true } : {};
-  const docs = await MarketingPurposeConfig.find(query).sort({ sort_order: 1, label: 1 }).lean();
-  return docs;
+  const query = {};
+  if (activeOnly) query.is_active = true;
+  if (panel && ['epc_marketing', 'lead_marketing'].includes(panel)) {
+    query.applicable_panels = panel;
+  }
+  if (segment) {
+    query.applicable_lead_segments = segment;
+  }
+  return MarketingPurposeConfig.find(query).sort({ sort_order: 1, label: 1 }).lean();
 };
 
 const getSubHeadingCatalog = async () => {
@@ -517,11 +1185,43 @@ const upsertPurposeConfig = async (payload = {}) => {
     throw new Error('purpose_id and label are required.');
   }
 
+  const normalizedCtaButtons = Array.isArray(payload.cta_buttons)
+    ? payload.cta_buttons
+      .filter((b) => b && b.label)
+      .map((b, idx) => ({
+        button_key:
+          String(b.button_key || b.label || `cta_${idx + 1}`)
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '_')
+            .replace(/^_+|_+$/g, '') || `cta_${idx + 1}`,
+        label: String(b.label).trim(),
+        button_type: ['primary', 'secondary', 'whatsapp', 'call', 'brochure'].includes(b.button_type)
+          ? b.button_type
+          : 'primary',
+        target_url: String(b.target_url || payload.destination_url || '').trim(),
+        link_source: ['platform_link', 'website_form', 'kit_page', 'brochure', 'whatsapp_desk', 'custom'].includes(b.link_source)
+          ? b.link_source
+          : 'custom',
+        open_in_new_tab: b.open_in_new_tab !== false,
+        is_default: idx === 0 ? (b.is_default !== false) : Boolean(b.is_default)
+      }))
+    : undefined;
+
+  const primaryBtn =
+    normalizedCtaButtons?.find((b) => b.is_default) || normalizedCtaButtons?.[0] || null;
+
   const updateFields = {
     purpose_id: purposeId,
     label: String(payload.label).trim(),
     description: String(payload.description || '').trim(),
-    default_cta: String(payload.default_cta || 'view_kit').trim(),
+    applicable_panels:
+      Array.isArray(payload.applicable_panels) && payload.applicable_panels.length > 0
+        ? payload.applicable_panels.filter((p) => ['epc_marketing', 'lead_marketing'].includes(p))
+        : ['epc_marketing', 'lead_marketing'],
+    applicable_lead_segments: Array.isArray(payload.applicable_lead_segments)
+      ? payload.applicable_lead_segments.filter(Boolean)
+      : ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads'],
+    default_cta: String(payload.default_cta || primaryBtn?.button_key || 'view_kit').trim(),
     default_sub_heading: String(payload.default_sub_heading || 'Marketing & Promotional').trim(),
     hero_banner_url: String(payload.hero_banner_url || BANNER_ASSETS.three_systems).trim(),
     subject_prefix: String(payload.subject_prefix || '').trim(),
@@ -530,8 +1230,8 @@ const upsertPurposeConfig = async (payload = {}) => {
     promo_badge: String(payload.promo_badge || '').trim(),
     body_intro: String(payload.body_intro || '').trim(),
     highlight_points: Array.isArray(payload.highlight_points) ? payload.highlight_points.filter(Boolean) : [],
-    cta_text: String(payload.cta_text || 'Explore SolarKits').trim(),
-    destination_url: String(payload.destination_url || 'https://store.solarkits.in/preconfigured-combo-kit').trim(),
+    cta_text: String(payload.cta_text || primaryBtn?.label || 'Explore SolarKits').trim(),
+    destination_url: String(payload.destination_url || primaryBtn?.target_url || 'https://store.solarkits.in/preconfigured-combo-kit').trim(),
     primary_color: String(payload.primary_color || '#1E3A8A').trim(),
     accent_color: String(payload.accent_color || '#ea580c').trim(),
     wa_header_text: String(payload.wa_header_text || '').trim(),
@@ -540,6 +1240,48 @@ const upsertPurposeConfig = async (payload = {}) => {
     is_active: payload.is_active !== undefined ? Boolean(payload.is_active) : true,
     sort_order: Number(payload.sort_order) || 10
   };
+
+  if (normalizedCtaButtons) {
+    updateFields.cta_buttons = normalizedCtaButtons;
+  }
+
+  if (Array.isArray(payload.allowed_links)) {
+    updateFields.allowed_links = payload.allowed_links
+      .filter((l) => l && l.label && l.url)
+      .map((l) => ({
+        label: String(l.label).trim(),
+        url: String(l.url).trim(),
+        category: String(l.category || 'General').trim()
+      }));
+  }
+
+  if (Array.isArray(payload.step3_widgets)) {
+    updateFields.step3_widgets = payload.step3_widgets
+      .filter((w) => w && w.widget_type)
+      .map((w, idx) => ({
+        widget_key:
+          String(w.widget_key || `${w.widget_type}_${idx + 1}`)
+            .toLowerCase()
+            .replace(/[^a-z0-9_]+/g, '_') || `widget_${idx + 1}`,
+        widget_type: w.widget_type,
+        title: String(w.title || '').trim(),
+        subtitle: String(w.subtitle || '').trim(),
+        badge_text: String(w.badge_text || '').trim(),
+        data_source: String(w.data_source || 'warehouse_combo_kits').trim(),
+        filters: w.filters && typeof w.filters === 'object' ? w.filters : {},
+        config: w.config && typeof w.config === 'object' ? w.config : {},
+        is_enabled: w.is_enabled !== false,
+        sort_order: Number(w.sort_order ?? idx + 1)
+      }));
+  }
+
+  if (payload.step5_goal_config && typeof payload.step5_goal_config === 'object') {
+    updateFields.step5_goal_config = {
+      conversion_unit: payload.step5_goal_config.conversion_unit || 'kits_sold',
+      target_label: String(payload.step5_goal_config.target_label || 'Target Conversion Volume').trim(),
+      require_kit_target: payload.step5_goal_config.require_kit_target !== false
+    };
+  }
 
   if (Array.isArray(payload.sub_headings)) {
     updateFields.sub_headings = payload.sub_headings
@@ -565,12 +1307,133 @@ const upsertPurposeConfig = async (payload = {}) => {
   return doc;
 };
 
+const deletePurposeConfig = async (purposeId) => {
+  const cleanId = String(purposeId || '').trim();
+  if (!cleanId) throw new Error('purposeId is required.');
+  const deleted = await MarketingPurposeConfig.findOneAndDelete({ purpose_id: cleanId }).lean();
+  if (!deleted) throw new Error(`Purpose "${cleanId}" not found.`);
+  return deleted;
+};
+
+const getPlatformConfig = async () => {
+  await ensureDefaultPlatformConfig();
+  return MarketingPlatformConfig.findOne({ config_key: 'global' }).lean();
+};
+
+const upsertPlatformConfig = async (payload = {}, userId = null) => {
+  await ensureDefaultPlatformConfig();
+  const patch = {};
+  const scalarFields = [
+    'brand_name',
+    'brand_email',
+    'contact_phone',
+    'whatsapp_number',
+    'logo_url',
+    'website_url',
+    'store_url',
+    'franchise_url',
+    'footer_address',
+    'default_intelligence_heading',
+    'default_intelligence_text'
+  ];
+  for (const field of scalarFields) {
+    if (payload[field] !== undefined) patch[field] = String(payload[field] || '').trim();
+  }
+  if (Array.isArray(payload.platform_links)) {
+    patch.platform_links = payload.platform_links
+      .filter((l) => l && l.label && l.url)
+      .map((l, idx) => ({
+        link_key:
+          String(l.link_key || l.label || `link_${idx + 1}`)
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '_')
+            .replace(/^_+|_+$/g, '') || `link_${idx + 1}`,
+        group_name: String(l.group_name || 'SolarKits Platform').trim(),
+        label: String(l.label).trim(),
+        url: String(l.url).trim(),
+        description: String(l.description || '').trim(),
+        applicable_panels:
+          Array.isArray(l.applicable_panels) && l.applicable_panels.length > 0
+            ? l.applicable_panels
+            : ['epc_marketing', 'lead_marketing'],
+        is_active: l.is_active !== false,
+        sort_order: Number(l.sort_order ?? idx + 1)
+      }));
+  }
+  if (Array.isArray(payload.banner_assets)) {
+    patch.banner_assets = payload.banner_assets
+      .filter((b) => b && b.label && b.url)
+      .map((b, idx) => ({
+        asset_key:
+          String(b.asset_key || `banner_${idx + 1}`)
+            .toLowerCase()
+            .replace(/[^a-z0-9_]+/g, '_') || `banner_${idx + 1}`,
+        label: String(b.label).trim(),
+        url: String(b.url).trim()
+      }));
+  }
+  if (Array.isArray(payload.trust_metrics)) {
+    patch.trust_metrics = payload.trust_metrics
+      .filter((m) => m && m.value && m.label)
+      .map((m) => ({ value: String(m.value).trim(), label: String(m.label).trim() }));
+  }
+  if (Array.isArray(payload.automation_rules)) {
+    patch.automation_rules = payload.automation_rules;
+  }
+  if (Array.isArray(payload.notification_configs)) {
+    patch.notification_configs = payload.notification_configs;
+  }
+  if (userId) patch.updated_by = userId;
+
+  return MarketingPlatformConfig.findOneAndUpdate(
+    { config_key: 'global' },
+    { $set: patch },
+    { upsert: true, new: true }
+  ).lean();
+};
+
+const getStep3DataSourceCounts = async () => {
+  const [
+    warehouseComboKits,
+    govtTenderKits,
+    coreSolarKits,
+    offerMasters,
+    servingWarehouses,
+    websiteFormMappings,
+    templates
+  ] = await Promise.all([
+    WarehouseComboKit ? WarehouseComboKit.countDocuments({ deleted_at: null, is_active: true }).catch(() => 0) : 0,
+    GovtTenderKit ? GovtTenderKit.countDocuments({ deleted_at: null, is_active: true }).catch(() => 0) : 0,
+    CoreWarehouseComboKit
+      ? CoreWarehouseComboKit.countDocuments({ deleted_at: null, is_active: true }).catch(() => 0)
+      : SolarKit
+        ? SolarKit.countDocuments({ deleted_at: null }).catch(() => 0)
+        : 0,
+    OfferMaster ? OfferMaster.countDocuments({ deleted_at: null, is_active: true }).catch(() => 0) : 0,
+    CompanyWarehouse ? CompanyWarehouse.countDocuments({ deleted_at: null, status_code: { $ne: 'inactive' } }).catch(() => 0) : 0,
+    WebsiteFormMapping ? WebsiteFormMapping.countDocuments({}).catch(() => 0) : 0,
+    MarketingTemplate ? MarketingTemplate.countDocuments({ is_active: true }).catch(() => 0) : 0
+  ]);
+
+  return {
+    warehouse_combo_kits: warehouseComboKits,
+    govt_tender_configs: govtTenderKits,
+    core_solar_kits: coreSolarKits,
+    all_kits: Math.max(warehouseComboKits, coreSolarKits),
+    offer_masters: offerMasters,
+    serving_warehouses: servingWarehouses,
+    website_form_mappings: websiteFormMappings,
+    marketing_templates_assets: templates
+  };
+};
+
 /**
- * Fetches dynamic platform KPIs, contact phone, WhatsApp number, and Cloudinary assets
- * straight from MongoDB — eliminating static hardcoded business metrics/numbers in templates.
+ * Fetches dynamic platform KPIs, contact phone, WhatsApp number, and DB-configured assets.
  */
 const getPlatformMarketingProfile = async () => {
+  await ensureDefaultPlatformConfig();
   const [
+    platformDoc,
     totalEpcs,
     verifiedEpcs,
     websiteLeads,
@@ -583,6 +1446,7 @@ const getPlatformMarketingProfile = async () => {
     activeEmailSender,
     mainSiteContent
   ] = await Promise.all([
+    MarketingPlatformConfig.findOne({ config_key: 'global' }).lean().catch(() => null),
     EpcAccount.countDocuments({ deleted_at: null }).catch(() => 0),
     EpcAccount.countDocuments({ deleted_at: null, gst_verification_status: 'verified' }).catch(() => 0),
     WebsiteEpcLead.countDocuments({ deleted_at: null }).catch(() => 0),
@@ -597,6 +1461,7 @@ const getPlatformMarketingProfile = async () => {
   ]);
 
   const rawWaNumber =
+    platformDoc?.whatsapp_number ||
     activeWaSender?.wa_number ||
     mainSiteContent?.floating_whatsapp?.number ||
     mainSiteContent?.contact?.phone ||
@@ -610,6 +1475,7 @@ const getPlatformMarketingProfile = async () => {
         : DEFAULT_PHONE_DISPLAY;
 
   const phoneDisplay =
+    platformDoc?.contact_phone ||
     activeWaSender?.wa_number ||
     mainSiteContent?.contact?.phone ||
     formattedWa ||
@@ -618,17 +1484,36 @@ const getPlatformMarketingProfile = async () => {
   const kitsTotal = Math.max(indiaKits || 0, coreKits || 0);
   const combinedPartners = (totalEpcs || 0) + (websiteLeads || 0);
 
+  const bannerMap = { ...BANNER_ASSETS };
+  (platformDoc?.banner_assets || []).forEach((b) => {
+    if (b.asset_key && b.url) bannerMap[b.asset_key] = b.url;
+  });
+
+  const liveMetrics = [
+    { value: `${combinedPartners.toLocaleString('en-IN')}+`, label: 'EPCs & Leads' },
+    { value: `${kitsTotal || 0}`, label: 'Active Combo Kits' },
+    { value: `${activeWarehouses || 0} Depots`, label: `${activeStatesCount || 0} States Covered` },
+    { value: `${activeClusters || 0}`, label: 'Franchise Clusters' }
+  ];
+
   return {
-    brandName: 'SolarKits India',
-    brandEmail: activeEmailSender?.sender_email || 'marketing@solarkits.in',
+    brandName: platformDoc?.brand_name || 'SolarKits India',
+    brandEmail: platformDoc?.brand_email || activeEmailSender?.sender_email || 'marketing@solarkits.in',
     contactPhone: phoneDisplay,
     whatsappNumber: cleanWaDigits,
     whatsappUrl: `https://wa.me/${cleanWaDigits}`,
-    storeUrl: 'https://store.solarkits.in/preconfigured-combo-kit',
-    franchiseUrl: 'https://franchise.solarkits.in',
-    websiteUrl: 'https://solarkits.in',
-    footerAddress: '© 2026 SolarKits (India) Pvt. Ltd. • Pan-India Clean Energy Supply',
-    bannerAssets: BANNER_ASSETS,
+    logoUrl:
+      platformDoc?.logo_url ||
+      'https://res.cloudinary.com/dggmbagax/image/upload/v1795252066/solarkits/branding/solarkits_official_logo.png',
+    storeUrl: platformDoc?.store_url || 'https://store.solarkits.in/preconfigured-combo-kit',
+    franchiseUrl: platformDoc?.franchise_url || 'https://franchise.solarkits.in',
+    websiteUrl: platformDoc?.website_url || 'https://solarkits.in',
+    footerAddress: platformDoc?.footer_address || 'SolarKits (India) Pvt. Ltd. • Pan-India Clean Energy Supply',
+    intelligenceHeading: platformDoc?.default_intelligence_heading || 'Smart Solar Procurement. Zero Headaches.',
+    intelligenceText:
+      platformDoc?.default_intelligence_text ||
+      'Generate professional branded client proposals in seconds, verify real-time cluster warehouse inventory, and track GST dispatch status from your phone or EPC portal.',
+    bannerAssets: bannerMap,
     liveCounts: {
       totalEpcs,
       verifiedEpcs,
@@ -639,12 +1524,10 @@ const getPlatformMarketingProfile = async () => {
       kitsTotal,
       activeStatesCount
     },
-    trustMetrics: [
-      { value: `${combinedPartners.toLocaleString('en-IN')}+`, label: 'EPCs & Leads' },
-      { value: `${kitsTotal || 0}`, label: 'Active Combo Kits' },
-      { value: `${activeWarehouses || 0} Depots`, label: `${activeStatesCount || 0} States Covered` },
-      { value: `${activeClusters || 0}`, label: 'Franchise Clusters' }
-    ]
+    trustMetrics:
+      Array.isArray(platformDoc?.trust_metrics) && platformDoc.trust_metrics.length > 0
+        ? platformDoc.trust_metrics
+        : liveMetrics
   };
 };
 
@@ -652,12 +1535,18 @@ module.exports = {
   BANNER_ASSETS,
   SUB_HEADING_CATALOG,
   DEFAULT_PURPOSE_CONFIGS,
+  STARTER_PLATFORM_LINKS,
   DEFAULT_PHONE_DISPLAY,
   DEFAULT_WA_NUMBER,
   DEFAULT_WA_URL,
   ensureDefaultPurposeConfigs,
+  ensureDefaultPlatformConfig,
   getPurposeConfigs,
   getSubHeadingCatalog,
   upsertPurposeConfig,
+  deletePurposeConfig,
+  getPlatformConfig,
+  upsertPlatformConfig,
+  getStep3DataSourceCounts,
   getPlatformMarketingProfile
 };

@@ -1,5 +1,7 @@
 const mongoose = require('mongoose');
 const { EpcAccount, WebsiteEpcLead, EpcOrder, FranchiseeCluster } = require('../../models/india_solarshop_db');
+const { EpcCompany } = require('../../models/india_core_db');
+const { LeadMaster } = require('../../lead-marketing/models');
 const { GeoLevel1, GeoLevel2 } = require('../../models/geolocation_db');
 const EpcPreference = require('../../../solarshop-india/models/india_solarshop_db/epc_preferences.schema');
 const EpcMarketingConsent = require('../../../solarshop-india/models/india_solarshop_db/epc_marketing_consents.schema');
@@ -10,15 +12,73 @@ const {
   MarketingSegmentContact,
   MarketingAudienceSegment
 } = require('../models');
+
+const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]/i;
+
+const CONVERTED_EPC_LEAD_MATCH = {
+  deleted_at: null,
+  is_unsubscribed: { $ne: true },
+  $or: [
+    { 'milestones.epc_registered.is_registered': true },
+    { 'milestones.epc_sales_converted.has_order': true },
+    { 'milestones.epc_registered.epc_account_id': { $ne: null } },
+    { gst_number: { $regex: GSTIN_REGEX } }
+  ]
+};
+
+const normalizeGroupTokenSet = (groupIds = [], groupNames = []) => {
+  const tokens = new Set();
+  for (const gid of Array.isArray(groupIds) ? groupIds : []) {
+    const s = String(gid || '').trim().toLowerCase();
+    if (s) tokens.add(s);
+  }
+  for (const gname of Array.isArray(groupNames) ? groupNames : []) {
+    const s = String(gname || '').trim().toLowerCase();
+    if (s) tokens.add(s);
+  }
+  return tokens;
+};
+
+const matchesGroupTokens = (doc = {}, groupTokens = new Set()) => {
+  if (!groupTokens || groupTokens.size === 0) return true;
+  const docTokens = new Set();
+  for (const gid of Array.isArray(doc.group_ids) ? doc.group_ids : []) {
+    const s = String(gid || '').trim().toLowerCase();
+    if (s) docTokens.add(s);
+  }
+  for (const gname of Array.isArray(doc.group_names) ? doc.group_names : []) {
+    const s = String(gname || '').trim().toLowerCase();
+    if (s) docTokens.add(s);
+  }
+  for (const sgname of Array.isArray(doc.subgroup_names) ? doc.subgroup_names : []) {
+    const s = String(sgname || '').trim().toLowerCase();
+    if (s) docTokens.add(s);
+  }
+  if (doc.group) docTokens.add(String(doc.group).trim().toLowerCase());
+  if (doc.dynamic_fields?.group_name) docTokens.add(String(doc.dynamic_fields.group_name).trim().toLowerCase());
+  if (doc.dynamic_fields?.group) docTokens.add(String(doc.dynamic_fields.group).trim().toLowerCase());
+  if (Array.isArray(doc.dynamic_fields?.group_names)) {
+    doc.dynamic_fields.group_names.forEach((n) => n && docTokens.add(String(n).trim().toLowerCase()));
+  }
+  if (doc.kit_capacity_kw !== null && doc.kit_capacity_kw !== undefined && doc.kit_capacity_kw !== '') {
+    const kwNum = Number(doc.kit_capacity_kw);
+    if (Number.isFinite(kwNum) && kwNum > 0) docTokens.add(`${kwNum} kw group`);
+  }
+  for (const tok of groupTokens) {
+    if (docTokens.has(tok)) return true;
+  }
+  return false;
+};
 const {
   normalizeEmail,
   normalizePhone10,
   reconcileSegmentLeadsWithVerifiedEpcs
 } = require('./segmentPromotion.service');
 const { cleanGeoToken, cleanStateToken } = require('./segmentGeo.service');
+const { isValidLeadEmail } = require('../../../../utils/leadValidation');
 
 const escapeRegex = (val) => String(val || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const isValidEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || '').trim());
+const isValidEmail = (email) => isValidLeadEmail(email);
 
 const matchesCaseInsensitive = (actual, expected) => {
   const target = String(expected || '').trim().toLowerCase();
@@ -255,10 +315,14 @@ const resolveAudience = async (inputConfig = {}) => {
     subcategory_ids = [],
     include_imported_leads = true,
     lead_sources = [],
+    group_ids = [],
+    group_names = [],
     import_batch_id = null,
     require_consent = true,
     selected_recipient_emails = []
   } = filterConfig;
+
+  const groupTokens = normalizeGroupTokenSet(group_ids, group_names);
 
   const cleanLeadSources = Array.isArray(lead_sources)
     ? lead_sources.map((s) => String(s || '').trim()).filter(Boolean)
@@ -395,7 +459,7 @@ const resolveAudience = async (inputConfig = {}) => {
       }
 
       const allCandidates = await EpcAccount.find(epcQuery)
-        .select('name company_name email whatsapp phone states districts state_name district_name gstin gst_verification_status is_gstin_active epc_type epc_type_id created_at')
+        .select('name company_name email whatsapp phone states districts state_name district_name gstin gst_verification_status is_gstin_active epc_type epc_type_id group_ids group_names kit_capacity_kw created_at')
         .lean()
         .catch(() => []);
 
@@ -525,6 +589,11 @@ const resolveAudience = async (inputConfig = {}) => {
           }
         }
 
+        if (!matchesGroupTokens(epc, groupTokens)) {
+          excludedCount++;
+          continue;
+        }
+
         const hasValidEmail = isValidEmail(cleanEmail);
         const hasValidPhone = cleanPhone10.length >= 10;
         if (channel === 'email' && !hasValidEmail) {
@@ -609,94 +678,128 @@ const resolveAudience = async (inputConfig = {}) => {
       }
     }
 
-    // 2. Include deduplicated website / CSV-imported EPC leads when enabled
+    // 2. Include deduplicated website / BDE / CSV EPC leads, Admin-uploaded EPC companies, and EPC-converted Lead Marketing leads
     if (include_imported_leads) {
+      const leadSourceRegexes = cleanLeadSources.map((s) => new RegExp(`^${escapeRegex(s)}$`, 'i'));
       const leadQuery = { deleted_at: null };
       if (import_batch_id) {
         leadQuery.import_batch_id = String(import_batch_id).trim();
       }
-      if (cleanLeadSources.length > 0) {
+      if (leadSourceRegexes.length > 0) {
         leadQuery.$or = [
-          { lead_source: { $in: cleanLeadSources } },
-          { source: { $in: cleanLeadSources } }
+          { lead_source: { $in: leadSourceRegexes } },
+          { source: { $in: leadSourceRegexes } }
         ];
       }
 
-      const leads = await WebsiteEpcLead.find(leadQuery)
-        .select('name company_name contact_person phone mobile_number email state_id state_name district_id district_name cluster_name cluster_code gst_number gst_verification_status lead_source import_batch_id lifetime_orders marketing_consent created_at')
-        .lean()
-        .catch(() => []);
+      const companyQuery = { deleted_at: null };
+      if (import_batch_id) {
+        companyQuery['custom_attributes.import_batch_id'] = String(import_batch_id).trim();
+      }
+      if (leadSourceRegexes.length > 0) {
+        companyQuery.source = { $in: leadSourceRegexes };
+      }
 
-      for (const lead of leads) {
-        if (!area.isAllIndia) {
-          const territoryOk = matchesTerritoryFields(area, {
-            stateIds: lead.state_id ? [lead.state_id] : [],
-            stateName: lead.state_name || '',
-            districtIds: lead.district_id ? [lead.district_id] : [],
-            districtName: lead.district_name || '',
-            clusterName: lead.cluster_name || '',
-            clusterCode: lead.cluster_code || ''
-          });
-          if (!territoryOk) continue;
+      const [leads, adminEpcCompanies, convertedMarketingLeads, geoStatesAll] = await Promise.all([
+        WebsiteEpcLead.find(leadQuery)
+          .select('name company_name contact_person phone mobile_number email state_id state_name district_id district_name cluster_name cluster_code gst_number gst_verification_status lead_source import_batch_id lifetime_orders marketing_consent group_ids group_names kit_capacity_kw created_at')
+          .lean()
+          .catch(() => []),
+        EpcCompany
+          ? EpcCompany.find(companyQuery)
+            .select('name contact_person mobile_number email state_name working_states district_id district_name cluster_id cluster_name cluster_code gst_number epc_type epc_type_code epc_type_id source group_ids group_names kit_capacity_kw custom_attributes created_at')
+            .lean()
+            .catch(() => [])
+          : [],
+        LeadMaster && !import_batch_id
+          ? LeadMaster.find(CONVERTED_EPC_LEAD_MATCH)
+            .select('lead_id company_name contact_person mobile_number email state_id state_name district_id district_name cluster_name cluster_code gst_number primary_segment_key lead_source group_ids group_names subgroup_names kit_capacity_kw milestones created_at')
+            .lean()
+            .catch(() => [])
+          : [],
+        GeoLevel1
+          ? GeoLevel1.find({ deleted_at: null }).select('_id name').lean().catch(() => [])
+          : []
+      ]);
+
+      const geoStateByIdMap = new Map(geoStatesAll.map((s) => [String(s._id), s.name]));
+
+      const ingestEpcCandidate = (candidate) => {
+        if (!matchesGroupTokens(candidate, groupTokens)) {
+          excludedCount++;
+          return;
         }
 
-        const cleanEmail = normalizeEmail(lead.email);
-        const rawPhone = lead.phone || lead.mobile_number || '';
+        if (!area.isAllIndia) {
+          const territoryOk = matchesTerritoryFields(area, {
+            stateIds: candidate.stateIds || [],
+            stateName: candidate.state_name || '',
+            districtIds: candidate.districtIds || [],
+            districtName: candidate.district_name || '',
+            clusterName: candidate.cluster_name || '',
+            clusterCode: candidate.cluster_code || ''
+          });
+          if (!territoryOk) return;
+        }
+
+        const cleanEmail = normalizeEmail(candidate.email);
+        const rawPhone = candidate.phone || '';
         const cleanPhone10 = normalizePhone10(rawPhone);
 
         if (selectedEmailSet.size > 0 && (!isValidEmail(cleanEmail) || !selectedEmailSet.has(cleanEmail))) {
           excludedCount++;
-          continue;
+          return;
         }
 
         if ((cleanEmail && dedupContactSet.has(`e:${cleanEmail}`)) || (cleanPhone10 && dedupContactSet.has(`p:${cleanPhone10}`))) {
-          continue; // Already included from primary EpcAccount
+          return;
         }
 
         if ((cleanEmail && unsubscribedEmailSet.has(cleanEmail)) || (cleanPhone10 && unsubscribedPhoneSet.has(cleanPhone10))) {
           excludedCount++;
           unsubscribedSkipped++;
-          continue;
+          return;
         }
 
-        if (lead.marketing_consent === false) {
+        if (candidate.marketing_consent === false) {
           excludedCount++;
           consentSkipped++;
-          continue;
+          return;
         }
 
-        const ordersCount = Number(lead.lifetime_orders || 0);
-        const isBuyer = ordersCount > 0 || (cleanPhone10 && buyerPhoneSet.has(cleanPhone10));
+        const ordersCount = Number(candidate.lifetime_orders || 0);
+        const isBuyer = Boolean(candidate.force_buyer) || ordersCount > 0 || (cleanPhone10 && buyerPhoneSet.has(cleanPhone10));
         const hasVerifiedFlag =
-          ['verified_automatic', 'verified_admin'].includes(lead.gst_verification_status) ||
-          Boolean(lead.gst_number && String(lead.gst_number).trim().length >= 10);
+          Boolean(candidate.force_verified) ||
+          ['verified_automatic', 'verified_admin'].includes(candidate.gst_verification_status) ||
+          Boolean(candidate.gst_number && String(candidate.gst_number).trim().length >= 10);
         const isVerified = !isBuyer && hasVerifiedFlag;
         const isRegistered = !isBuyer && !isVerified;
 
-        if (exclude_groups.includes('buyer_epc') && isBuyer) { excludedCount++; continue; }
-        if (exclude_groups.includes('verified_epc') && isVerified) { excludedCount++; continue; }
-        if (exclude_groups.includes('registered_epc') && isRegistered) { excludedCount++; continue; }
+        if (exclude_groups.includes('buyer_epc') && isBuyer) { excludedCount++; return; }
+        if (exclude_groups.includes('verified_epc') && isVerified) { excludedCount++; return; }
+        if (exclude_groups.includes('registered_epc') && isRegistered) { excludedCount++; return; }
 
         if (!import_batch_id && (hasAnyEpcGroup || isLegacySegmentOnlyMode)) {
           let isIncluded = false;
           if (epc_groups.buyer_epc && isBuyer) isIncluded = true;
           if (epc_groups.verified_epc && isVerified) isIncluded = true;
           if (epc_groups.registered_epc && isRegistered) isIncluded = true;
-          if (!isIncluded) continue;
+          if (!isIncluded) return;
         }
 
         const lastOrd = cleanPhone10 ? buyerLastOrderMap.get(cleanPhone10) : null;
-        if (purchase_activity === 'never_purchased' && isBuyer) { excludedCount++; continue; }
-        if (purchase_activity === 'active_buyer' && (!isBuyer || (lastOrd && lastOrd < cutoffDate))) { excludedCount++; continue; }
-        if (purchase_activity === 'inactive_buyer' && (!isBuyer || (lastOrd && lastOrd >= cutoffDate))) { excludedCount++; continue; }
-        if (last_order_days_condition === 'within' && (!isBuyer || (lastOrd && lastOrd < cutoffDate))) { excludedCount++; continue; }
-        if (last_order_days_condition === 'more_than' && (!isBuyer || (lastOrd && lastOrd >= cutoffDate))) { excludedCount++; continue; }
+        if (purchase_activity === 'never_purchased' && isBuyer) { excludedCount++; return; }
+        if (purchase_activity === 'active_buyer' && (!isBuyer || (lastOrd && lastOrd < cutoffDate))) { excludedCount++; return; }
+        if (purchase_activity === 'inactive_buyer' && (!isBuyer || (lastOrd && lastOrd >= cutoffDate))) { excludedCount++; return; }
+        if (last_order_days_condition === 'within' && (!isBuyer || (lastOrd && lastOrd < cutoffDate))) { excludedCount++; return; }
+        if (last_order_days_condition === 'more_than' && (!isBuyer || (lastOrd && lastOrd >= cutoffDate))) { excludedCount++; return; }
 
         const hasValidEmail = isValidEmail(cleanEmail);
         const hasValidPhone = cleanPhone10.length >= 10;
-        if (channel === 'email' && !hasValidEmail) { excludedCount++; continue; }
-        if (channel === 'whatsapp' && !hasValidPhone) { excludedCount++; continue; }
-        if (!hasValidEmail && !hasValidPhone) { excludedCount++; continue; }
+        if (channel === 'email' && !hasValidEmail) { excludedCount++; return; }
+        if (channel === 'whatsapp' && !hasValidPhone) { excludedCount++; return; }
+        if (!hasValidEmail && !hasValidPhone) { excludedCount++; return; }
 
         if (hasValidEmail) {
           dedupContactSet.add(`e:${cleanEmail}`);
@@ -715,24 +818,119 @@ const resolveAudience = async (inputConfig = {}) => {
         else if (isVerified) tierBreakdown.verified_epc++;
         else tierBreakdown.registered_epc++;
 
-        eligibleMap.set(`lead_${String(lead._id)}`, {
-          epc_id: null,
-          lead_id: lead._id,
+        eligibleMap.set(candidate.key, {
+          epc_id: candidate.epc_id || null,
+          lead_id: candidate.lead_id || null,
           segment_id: null,
           segment_contact_id: null,
-          custom_fields: {},
-          source_type: lead.lead_source === 'csv_dynamic_import' || lead.import_batch_id ? 'csv_import' : 'website_lead',
+          custom_fields: candidate.custom_fields || {},
+          source_type: candidate.source_type,
           epc_tier: epcTier,
-          name: lead.company_name || lead.name || lead.contact_person || 'Solar Lead Partner',
+          name: candidate.name || 'Solar EPC Partner',
           phone: rawPhone,
           email: cleanEmail,
-          state_name: lead.state_name || '',
-          district_name: lead.district_name || '',
+          state_name: candidate.state_name || '',
+          district_name: candidate.district_name || '',
           is_verified: isVerified,
           is_buyer: isBuyer,
           has_email_consent: hasValidEmail,
           has_whatsapp_consent: hasValidPhone,
           status: 'queued'
+        });
+      };
+
+      for (const lead of leads) {
+        ingestEpcCandidate({
+          key: `lead_${String(lead._id)}`,
+          epc_id: null,
+          lead_id: lead._id,
+          source_type: lead.lead_source === 'csv_dynamic_import' || lead.import_batch_id
+            ? 'csv_import'
+            : String(lead.lead_source || '').toLowerCase().includes('bde')
+              ? 'bde_epc_lead'
+              : 'website_lead',
+          name: lead.company_name || lead.name || lead.contact_person || 'Solar Lead Partner',
+          phone: lead.phone || lead.mobile_number || '',
+          email: lead.email,
+          stateIds: lead.state_id ? [lead.state_id] : [],
+          state_name: lead.state_name || '',
+          districtIds: lead.district_id ? [lead.district_id] : [],
+          district_name: lead.district_name || '',
+          cluster_name: lead.cluster_name || '',
+          cluster_code: lead.cluster_code || '',
+          gst_number: lead.gst_number,
+          gst_verification_status: lead.gst_verification_status,
+          lifetime_orders: lead.lifetime_orders,
+          marketing_consent: lead.marketing_consent,
+          group_ids: lead.group_ids,
+          group_names: lead.group_names,
+          kit_capacity_kw: lead.kit_capacity_kw
+        });
+      }
+
+      for (const comp of adminEpcCompanies) {
+        const resolvedStateName =
+          comp.state_name ||
+          (Array.isArray(comp.working_states) && comp.working_states[0]
+            ? geoStateByIdMap.get(String(comp.working_states[0])) || ''
+            : '');
+        ingestEpcCandidate({
+          key: `epc_comp_${String(comp._id)}`,
+          epc_id: comp._id,
+          lead_id: null,
+          source_type: 'epc_company',
+          name: comp.name || comp.contact_person || 'Uploaded EPC Partner',
+          phone: comp.mobile_number || '',
+          email: comp.email,
+          stateIds: comp.working_states || [],
+          state_name: resolvedStateName,
+          districtIds: comp.district_id ? [comp.district_id] : [],
+          district_name: comp.district_name || '',
+          cluster_name: comp.cluster_name || '',
+          cluster_code: comp.cluster_code || '',
+          gst_number: comp.gst_number,
+          force_buyer: comp.epc_type_code === 'buyer',
+          force_verified: comp.epc_type_code === 'verified_epc' || comp.source === 'verified' || /verified/i.test(String(comp.epc_type || '')),
+          marketing_consent: true,
+          group_ids: comp.group_ids,
+          group_names: comp.group_names,
+          kit_capacity_kw: comp.kit_capacity_kw,
+          custom_fields: { upload_source: comp.source || 'admin_upload' }
+        });
+      }
+
+      for (const lm of convertedMarketingLeads) {
+        if (cleanLeadSources.length > 0) {
+          const lmSrc = String(lm.lead_source || '').toLowerCase();
+          const hasMatch = cleanLeadSources.some((s) => {
+            const sl = s.toLowerCase();
+            return sl === 'lead_marketing_converted_epc' || sl === lmSrc;
+          });
+          if (!hasMatch) continue;
+        }
+        ingestEpcCandidate({
+          key: `lm_epc_${String(lm._id)}`,
+          epc_id: lm.milestones?.epc_registered?.epc_account_id || null,
+          lead_id: lm._id,
+          source_type: 'converted_lead',
+          name: lm.company_name || lm.contact_person || 'Converted EPC Partner',
+          phone: lm.mobile_number || '',
+          email: lm.email,
+          stateIds: lm.state_id ? [lm.state_id] : [],
+          state_name: lm.state_name || '',
+          districtIds: lm.district_id ? [lm.district_id] : [],
+          district_name: lm.district_name || '',
+          cluster_name: lm.cluster_name || '',
+          cluster_code: lm.cluster_code || '',
+          gst_number: lm.gst_number,
+          force_buyer: Boolean(lm.milestones?.epc_sales_converted?.has_order),
+          force_verified: Boolean(lm.gst_number && GSTIN_REGEX.test(String(lm.gst_number).trim())),
+          lifetime_orders: lm.milestones?.epc_sales_converted?.total_orders || 0,
+          marketing_consent: true,
+          group_ids: lm.group_ids,
+          group_names: lm.group_names,
+          subgroup_names: lm.subgroup_names,
+          kit_capacity_kw: lm.kit_capacity_kw
         });
       }
     }
@@ -770,6 +968,11 @@ const resolveAudience = async (inputConfig = {}) => {
         continue;
       }
       if (cleanDistrictFilter && !matchesCaseInsensitive(cDistrict, cleanDistrictFilter)) {
+        excludedCount++;
+        continue;
+      }
+
+      if (!matchesGroupTokens(contact, groupTokens)) {
         excludedCount++;
         continue;
       }
@@ -868,5 +1071,8 @@ const resolveAudience = async (inputConfig = {}) => {
 
 module.exports = {
   resolveAudience,
-  escapeRegex
+  escapeRegex,
+  CONVERTED_EPC_LEAD_MATCH,
+  normalizeGroupTokenSet,
+  matchesGroupTokens
 };

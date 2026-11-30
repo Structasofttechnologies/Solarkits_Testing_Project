@@ -81,6 +81,8 @@ export default function AudienceManagementPage() {
   const [activeTab, setActiveTab] = useState('contacts'); // 'contacts' | 'unsubscribed'
   const [search, setSearch] = useState('');
   const [selectedGroup, setSelectedGroup] = useState('ALL'); // ALL | Buyer EPC | Verified EPC | Registered EPC
+  const [selectedKitGroup, setSelectedKitGroup] = useState('ALL');
+  const [groupsCatalog, setGroupsCatalog] = useState([]);
   const [selectedState, setSelectedState] = useState('ALL');
   const [selectedCluster, setSelectedCluster] = useState('ALL');
   const [selectedWarehouse, setSelectedWarehouse] = useState('ALL');
@@ -115,18 +117,20 @@ export default function AudienceManagementPage() {
   const [suppressSubmitting, setSuppressSubmitting] = useState(false);
   const [importErrorMessage, setImportErrorMessage] = useState(null);
 
-  // Fetch live active states, clusters, and warehouses from central services
+  // Fetch live active states, clusters, warehouses & kit/custom groups from central services
   useEffect(() => {
     let isMounted = true;
     Promise.all([
       fetchLiveActiveStates(),
       fetchLiveClusters(),
-      fetchLiveWarehouses()
-    ]).then(([sList, cList, wList]) => {
+      fetchLiveWarehouses(),
+      marketingHttp.get('/groups').then((r) => r.data?.data || []).catch(() => [])
+    ]).then(([sList, cList, wList, gList]) => {
       if (!isMounted) return;
       if (Array.isArray(sList) && sList.length > 0) setLiveStates(sList);
       if (Array.isArray(cList) && cList.length > 0) setLiveClusters(cList);
       if (Array.isArray(wList) && wList.length > 0) setLiveWarehouses(wList);
+      if (Array.isArray(gList)) setGroupsCatalog(gList);
     }).catch(err => {
       console.warn('Live filter metadata notice:', err.message);
     });
@@ -157,6 +161,7 @@ export default function AudienceManagementPage() {
       const params = new URLSearchParams();
       if (search.trim()) params.append('search', search.trim());
       if (selectedGroup !== 'ALL') params.append('epc_type', selectedGroup);
+      if (selectedKitGroup !== 'ALL') params.append('group', selectedKitGroup);
       if (selectedState !== 'ALL') params.append('state', selectedState);
       if (selectedCluster !== 'ALL') params.append('cluster', selectedCluster);
       if (selectedWarehouse !== 'ALL') params.append('warehouse', selectedWarehouse);
@@ -175,7 +180,7 @@ export default function AudienceManagementPage() {
     } finally {
       setLoading(false);
     }
-  }, [search, selectedGroup, selectedState, selectedCluster, selectedWarehouse]);
+  }, [search, selectedGroup, selectedKitGroup, selectedState, selectedCluster, selectedWarehouse]);
 
   const fetchSegmentsAndSuppression = useCallback(async () => {
     try {
@@ -517,6 +522,7 @@ export default function AudienceManagementPage() {
       pincode: row.pincode || '',
       address_line: row.address_line || '',
       epc_type: row.epc_type || batchDefaults?.default_epc_type || '',
+      group: row.group || '',
       lead_source: row.lead_source || batchDefaults?.default_lead_source || 'audience_dynamic_import',
       interested_products: row.interested_products || '',
       follow_up_date: row.follow_up_date || '',
@@ -964,7 +970,7 @@ export default function AudienceManagementPage() {
             </div>
 
             {/* Filter Dropdowns Grid */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 text-xs">
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-2.5 text-xs">
               
               {/* Buyer / EPC Type Filter */}
               <div>
@@ -1030,13 +1036,14 @@ export default function AudienceManagementPage() {
           </div>
 
           {/* Active Area / Cluster Focus Notification */}
-          {(selectedState !== 'ALL' || selectedCluster !== 'ALL' || selectedGroup !== 'ALL') && (
+          {(selectedState !== 'ALL' || selectedCluster !== 'ALL' || selectedGroup !== 'ALL' || selectedKitGroup !== 'ALL') && (
             <div className="flex items-center justify-between bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-2xl px-4 py-2.5 text-xs shadow-xs">
               <div className="flex items-center gap-2 text-indigo-700 dark:text-indigo-300 font-semibold">
                 <FiMapPin className="text-indigo-600 dark:text-indigo-400" />
                 <span>
-                  Active Area Filter: <strong>{selectedCluster !== 'ALL' ? selectedCluster : selectedState}</strong>
+                  Active Filter: <strong>{selectedCluster !== 'ALL' ? selectedCluster : selectedState !== 'ALL' ? selectedState : 'All India'}</strong>
                   {selectedGroup !== 'ALL' && ` • Category: ${selectedGroup}`}
+                  {selectedKitGroup !== 'ALL' && ` • Group: ${selectedKitGroup}`}
                 </span>
                 <span className="text-[11px] bg-indigo-200 dark:bg-indigo-900/60 text-indigo-900 dark:text-indigo-200 px-2 py-0.5 rounded-full font-bold">
                   {filteredAudiences.length} EPC{filteredAudiences.length === 1 ? '' : 's'}
@@ -1047,6 +1054,7 @@ export default function AudienceManagementPage() {
                   setSelectedState('ALL');
                   setSelectedCluster('ALL');
                   setSelectedGroup('ALL');
+                  setSelectedKitGroup('ALL');
                   setSelectedWarehouse('ALL');
                 }}
                 className="text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 text-xs font-bold underline cursor-pointer"
@@ -1176,6 +1184,15 @@ export default function AudienceManagementPage() {
                             <div className="font-bold text-slate-800 dark:text-slate-100">{item.name}</div>
                             <div className="text-[11px] text-slate-500">{item.contactPerson} • {item.phone}</div>
                             <div className="text-[10px] text-slate-400">{item.email}</div>
+                            {Array.isArray(item.group_names) && item.group_names.length > 0 && (
+                              <div className="flex flex-wrap gap-1 mt-1">
+                                {item.group_names.map((gn) => (
+                                  <span key={gn} className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[9px] font-bold">
+                                    {gn}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
                           </td>
                           <td className="p-3">
                             <div className="font-semibold text-slate-700 dark:text-slate-200">{item.cluster}</div>

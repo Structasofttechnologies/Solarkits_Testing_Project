@@ -3,8 +3,15 @@ const { GeoLevel0, GeoLevel1, GeoLevel2 } = require('../../models/geolocation_db
 const { FranchiseeCluster, BDEProfile } = require('../../models/india_solarshop_db');
 const { LeadMaster } = require('../models');
 
-const normalizeEmail = (val) => String(val || '').trim().toLowerCase();
-const isValidEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizeEmail(email));
+const {
+  normalizeEmailInput,
+  validateLeadEmail,
+  isValidLeadEmail,
+  validateLeadPhone
+} = require('../../../../utils/leadValidation');
+
+const normalizeEmail = (val) => normalizeEmailInput(val);
+const isValidEmail = (email) => isValidLeadEmail(email);
 
 const normalizeDigits = (val) => String(val || '').replace(/\D/g, '');
 const normalizePhone10 = (val) => {
@@ -314,6 +321,8 @@ const reserveLeadCodeSequence = async (count = 1) => {
 module.exports = {
   normalizeEmail,
   isValidEmail,
+  validateLeadEmail,
+  validateLeadPhone,
   normalizeDigits,
   normalizePhone10,
   cleanToken,
