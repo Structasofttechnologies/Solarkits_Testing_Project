@@ -14,6 +14,7 @@ const { verify_bde_auth } = require('../../middlewares/verify_bde_auth');
 const handler = require('../../controller/bde.portal.handler');
 const employeeHandler = require('../../../admin-panel/controller/store.setup.employee.handler');
 const epcTypesHandler = require('../../../admin-panel/controller/epc.types.handler');
+const groupCatalogCtrl = require('../../../admin-panel/marketing/controllers/groupCatalog.controller');
 const { upload_any_files } = require('../../../admin-panel/utils/upload.files');
 
 const proofUpload = upload_any_files('public/uploads/store_setup', 10);
@@ -65,8 +66,11 @@ router.get('/pipeline', verify_bde_auth, handler.get_bde_pipeline);
 
 // ── 1 & 2. EPC Leads Management & Master Classification Types ────────────────
 router.get('/epc-types/active', epcTypesHandler.list_active_epc_types);
+router.get('/epc-leads/groups', verify_bde_auth, groupCatalogCtrl.getGroups);
+router.post('/epc-leads/groups', verify_bde_auth, groupCatalogCtrl.createGroup);
 router.post('/epc-leads/create', verify_bde_auth, handler.create_epc_lead);
 router.post('/epc-leads/bulk-create', verify_bde_auth, handler.bulk_create_epc_leads);
+router.get('/epc-leads/clusters', verify_bde_auth, handler.get_epc_lead_clusters);
 router.get('/epc-leads/list', verify_bde_auth, handler.list_epc_leads);
 router.get('/epc-leads/detail/:id', verify_bde_auth, handler.get_epc_lead_detail);
 router.put('/epc-leads/update/:id', verify_bde_auth, handler.update_epc_lead);
@@ -76,6 +80,7 @@ router.put('/epc-leads/status/:id', verify_bde_auth, handler.update_epc_lead_sta
 // ── 3 & 4. GST-Based EPC Onboarding & Franchisee Assignment ───────────────────
 router.post('/epc/verify-gst', verify_bde_auth, handler.verify_epc_gstin);
 router.post('/epc/onboard-with-gst', verify_bde_auth, handler.onboard_epc_with_gst);
+router.post('/epc/share-credentials', verify_bde_auth, handler.share_epc_credentials);
 router.get('/epc/eligible-franchisees', verify_bde_auth, handler.get_eligible_franchisees_for_epc);
 router.post('/epc/assign-franchisee', verify_bde_auth, handler.assign_epc_to_franchisee);
 

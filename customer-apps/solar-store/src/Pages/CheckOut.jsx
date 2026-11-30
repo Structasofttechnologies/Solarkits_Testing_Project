@@ -99,7 +99,7 @@ export default function CheckOut() {
               const das = q.delivery_address_snapshot;
               setDeliveryAddress({
                 line: das.shipping_address_line1 || das.address_line || das.address || "",
-                pincode: das.pincode || "395001",
+                pincode: das.pincode || "",
                 district_name: das.district_name || q.territory?.district_name || "",
                 state_name: das.state_name || q.territory?.state_name || "",
                 contact_name: das.contact_person || q.epc_snapshot?.contact_person || "EPC Contractor",
@@ -390,7 +390,7 @@ export default function CheckOut() {
       const pinFromCart = cart.find((k) => k.delivery_pincode)?.delivery_pincode;
       setDeliveryAddress((prev) => ({
         line: prev.line || user?.address || "",
-        pincode: pinFromCart || prev.pincode || user?.pincode || "380001",
+        pincode: pinFromCart || prev.pincode || user?.pincode || "",
         district_name: prev.district_name || selectedDistrict?.name || user?.district_name || "",
         state_name: prev.state_name || selectedState?.name || user?.state_name || "",
         contact_name: prev.contact_name || user?.name || "EPC Contractor",

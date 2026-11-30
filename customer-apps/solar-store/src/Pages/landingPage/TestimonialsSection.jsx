@@ -118,8 +118,8 @@ function StarRating({ rating, size = "text-sm" }) {
         <FiStar
           key={index}
           className={`${size} ${index < rating
-              ? "fill-orange-400 text-orange-400"
-              : "fill-gray-100 text-gray-200"
+            ? "fill-orange-400 text-orange-400"
+            : "fill-gray-100 text-gray-200"
             }`}
         />
       ))}
@@ -135,7 +135,7 @@ function TestimonialCard({ testimonial }) {
       viewport={{ once: true, amount: 0.2 }}
       whileHover={{ y: -8 }}
       transition={{ duration: 0.35 }}
-      className="group relative flex h-full min-h-[440px] flex-col overflow-hidden rounded-3xl border border-gray-100 bg-white p-6 shadow-md transition-shadow duration-300 hover:shadow-2xl md:p-7"
+      className="group relative flex h-full min-h-[340px] sm:min-h-[410px] flex-col overflow-hidden rounded-3xl border border-gray-100 bg-white p-5 sm:p-6 shadow-md transition-shadow duration-300 hover:shadow-2xl md:p-7"
     >
       {/* Decorative quote icon */}
       <RiDoubleQuotesL className="absolute right-5 top-4 text-7xl text-primary-50 transition-transform duration-300 group-hover:rotate-6 group-hover:scale-110" />
@@ -180,11 +180,23 @@ function TestimonialCard({ testimonial }) {
 
       {/* Customer information */}
       <div className="flex items-center gap-3 border-t border-gray-100 pt-5">
-        <div
-          className={`grid h-12 w-12 flex-shrink-0 place-items-center rounded-full bg-gradient-to-br text-sm font-extrabold text-white shadow-md ${testimonial.color}`}
-        >
-          {testimonial.initials}
-        </div>
+        {testimonial.image ? (
+          <img
+            src={
+              testimonial.image.startsWith("http") || testimonial.image.startsWith("data:")
+                ? testimonial.image
+                : `${import.meta.env.VITE_API_URL?.replace(/\/api\/?$/, "") || import.meta.env.VITE_BACKEND_URL || "http://localhost:5000"}${testimonial.image.startsWith("/") ? "" : "/"}${testimonial.image}`
+            }
+            alt={testimonial.name || "Customer"}
+            className="h-12 w-12 flex-shrink-0 rounded-full object-cover border border-primary-100 shadow-md"
+          />
+        ) : (
+          <div
+            className={`grid h-12 w-12 flex-shrink-0 place-items-center rounded-full bg-gradient-to-br text-sm font-extrabold text-white shadow-md ${testimonial.color || "from-blue-500 to-indigo-600"}`}
+          >
+            {testimonial.initials || (testimonial.name ? testimonial.name.split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase() : "SK")}
+          </div>
+        )}
 
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
@@ -305,7 +317,7 @@ export default function TestimonialsSection({ testimonialsConfig }) {
 
         {/* Testimonials slider */}
         <Swiper
-          key={items.map((t, i) => `${t.id || i}-${t.name}`).join('_')}
+          key={items.map((t, i) => `${t.id || i}-${t.name}-${t.image || ""}`).join('_')}
           modules={[Autoplay, Pagination]}
           loop={items.length > 2}
           grabCursor

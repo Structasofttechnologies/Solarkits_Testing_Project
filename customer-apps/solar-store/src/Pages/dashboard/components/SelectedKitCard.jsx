@@ -31,18 +31,9 @@ const resolveImageUrl = (url) => {
   return url;
 };
 
-const FALLBACK_COMPONENT_IMAGES = {
-  Panel: "https://res.cloudinary.com/dggmbagax/image/upload/v1788257426/solarkits/public/uploads/products/tps_mod_540w_mono.jpg",
-  Inverter: "https://res.cloudinary.com/dggmbagax/image/upload/v1788257570/solarkits/public/uploads/products/hav_inv_3kw_1p.jpg",
-  "BOS Kit": "https://res.cloudinary.com/dggmbagax/image/upload/v1788328065/solarkits/solarkits-admin-panel-backend/public/uploads/combo_kits/BOS_1788328062998_421348048.jpg",
-  panel: "https://res.cloudinary.com/dggmbagax/image/upload/v1788257426/solarkits/public/uploads/products/tps_mod_540w_mono.jpg",
-  inverter: "https://res.cloudinary.com/dggmbagax/image/upload/v1788257570/solarkits/public/uploads/products/hav_inv_3kw_1p.jpg",
-  bos: "https://res.cloudinary.com/dggmbagax/image/upload/v1788328065/solarkits/solarkits-admin-panel-backend/public/uploads/combo_kits/BOS_1788328062998_421348048.jpg",
-};
-
-const resolveComponentImageUrl = (url, typeOrTitle) => {
+const resolveComponentImageUrl = (url) => {
   if (!url || typeof url !== 'string' || url.trim() === "" || url.includes("default")) {
-    return FALLBACK_COMPONENT_IMAGES[typeOrTitle] || null;
+    return null;
   }
   if (url.includes("localhost:3001")) {
     return url.replace("localhost:3001", "localhost:5000");
@@ -55,8 +46,8 @@ const resolveComponentImageUrl = (url, typeOrTitle) => {
 
 const ImageWithPlaceholder = ({ src, alt }) => {
   const getInitial = useCallback(() => {
-    return resolveComponentImageUrl(src, alt) || FALLBACK_COMPONENT_IMAGES[alt] || null;
-  }, [src, alt]);
+    return resolveComponentImageUrl(src) || null;
+  }, [src]);
 
   const [imgSrc, setImgSrc] = useState(getInitial);
   const [hasError, setHasError] = useState(false);
@@ -68,13 +59,7 @@ const ImageWithPlaceholder = ({ src, alt }) => {
   }, [getInitial]);
 
   const handleImgError = () => {
-    const fallback = FALLBACK_COMPONENT_IMAGES[alt];
-    if (fallback && imgSrc !== fallback) {
-      setImgSrc(fallback);
-      setHasError(false);
-    } else {
-      setHasError(true);
-    }
+    setHasError(true);
   };
 
   if (hasError || !imgSrc) {
@@ -97,70 +82,6 @@ const ImageWithPlaceholder = ({ src, alt }) => {
       loading="lazy"
       onError={handleImgError}
     />
-  );
-};
-
-const ComponentImage = ({ src, type }) => {
-  const [error, setError] = useState(!src);
-
-  if (error) {
-    const iconClass = "text-text-secondary opacity-60 text-base";
-    return (
-      <div className="w-10 h-10 bg-slate-100 dark:bg-slate-800 rounded-lg flex items-center justify-center shrink-0 border border-border/40">
-        {type === "panel" && <FaSolarPanel className={iconClass} />}
-        {type === "inverter" && <FaBolt className={iconClass} />}
-        {type === "bos" && <FaCogs className={iconClass} />}
-      </div>
-    );
-  }
-
-  return (
-    <img
-      src={src}
-      alt={type}
-      className="w-10 h-10 object-contain drop-shadow-xs"
-      onError={() => setError(true)}
-    />
-  );
-};
-
-const KitComponentsRow = ({ kit }) => {
-  const components = [];
-  if (kit.includedComponents && kit.includedComponents.length > 0) {
-    components.push(...kit.includedComponents);
-  } else {
-    if (kit.panel) components.push({ ...kit.panel, actualType: "panel", name: kit.panel.technologyType, image: kit.panel.panelImage });
-    if (kit.inverter) components.push({ ...kit.inverter, actualType: "inverter", name: kit.inverter.category, image: kit.inverter.inverterImage });
-  }
-
-  const bosItems = kit.BOSKit?.components || kit.bosComponents || [];
-
-  return (
-    <div className="flex items-center justify-center gap-1.5 bg-slate-50 dark:bg-slate-900/30 p-2.5 rounded-xl border border-border/80 mb-6 max-w-md mx-auto overflow-x-auto scrollbar-none select-none">
-      {components.map((comp, idx) => (
-        <div key={`base-${idx}`} className="flex items-center gap-1 shrink-0">
-          {idx > 0 && <span className="text-sm font-black text-text-muted select-none shrink-0">+</span>}
-          <div className="flex flex-col items-center justify-center text-center shrink-0 w-[68px]">
-            <ComponentImage src={comp.image || comp.panelImage || comp.inverterImage} type={comp.actualType || comp.type || (/panel|module|bifacial|topcon|mono/i.test(comp.name) ? 'panel' : /inverter/i.test(comp.name) ? 'inverter' : 'other')} />
-            <span className="text-[9px] font-black text-text-primary dark:text-info mt-1 truncate max-w-[68px]" title={comp.name}>
-              {comp.quantity} {(comp.actualType === "panel" || /panel|module|bifacial|topcon|mono/i.test(comp.name)) ? "panels" : (comp.actualType === "inverter" || /inverter/i.test(comp.name)) ? "inverter" : comp.name.split(" ")[0]}
-            </span>
-          </div>
-        </div>
-      ))}
-
-      {bosItems.map((bc, idx) => (
-        <div key={`bos-${idx}`} className="flex items-center gap-1 shrink-0">
-          <span className="text-sm font-black text-text-muted select-none shrink-0">+</span>
-          <div className="flex flex-col items-center justify-center text-center shrink-0 w-[68px]">
-            <ComponentImage src={bc.image} type="bos" />
-            <span className="text-[9px] font-black text-text-primary dark:text-info mt-1 truncate max-w-[68px]" title={bc.name}>
-              {bc.quantity} {bc.name.split(" ")[0]}
-            </span>
-          </div>
-        </div>
-      ))}
-    </div>
   );
 };
 
@@ -841,7 +762,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
             </button>
 
             {showVariants && (
-              <div className="absolute top-full left-0 mt-1.5 bg-surface rounded-xl border border-border shadow-xl z-20 min-w-[320px] overflow-hidden">
+              <div className="absolute top-full left-0 mt-1.5 bg-surface rounded-xl border border-border shadow-xl z-20 w-full sm:min-w-[320px] max-w-full overflow-hidden">
                 {kit.variants.map((variant, index) => {
                   const variantTierConfig = getTierConfig(variant.productTier, variant.tierColor);
                   const variantDiscount = variant.marketPrice > variant.ourPrice
@@ -950,8 +871,6 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
           </button>
         </div>
       )}
-
-      <KitComponentsRow kit={kit} />
 
       {/* Specs */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-6">

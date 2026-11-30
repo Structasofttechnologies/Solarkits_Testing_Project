@@ -16,17 +16,6 @@ import {
   FiAward
 } from "react-icons/fi";
 
-const POPULAR_LOCATIONS = [
-  { pincode: "360001", district: "Rajkot", state: "Gujarat" },
-  { pincode: "380001", district: "Ahmedabad", state: "Gujarat" },
-  { pincode: "395001", district: "Surat", state: "Gujarat" },
-  { pincode: "411001", district: "Pune", state: "Maharashtra" },
-  { pincode: "400001", district: "Mumbai", state: "Maharashtra" },
-  { pincode: "302001", district: "Jaipur", state: "Rajasthan" },
-  { pincode: "110001", district: "New Delhi", state: "Delhi" },
-  { pincode: "560001", district: "Bengaluru", state: "Karnataka" },
-];
-
 export default function PincodeLocationModal({ isOpen, onClose }) {
   const dispatch = useDispatch();
   const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
@@ -54,7 +43,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
     if (!isOpen) return;
     const fetchStates = async () => {
       try {
-        const res = await axios.get(`${apiBase}/india/v1/geo/states`);
+        const res = await axios.get(`${apiBase}/india/v1/geo/states`, { withCredentials: true });
         if (res.data?.states) {
           setStatesList(res.data.states);
         }
@@ -73,7 +62,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
     }
     const fetchDistricts = async () => {
       try {
-        const res = await axios.get(`${apiBase}/india/v1/geo/districts?state_id=${manualState}`);
+        const res = await axios.get(`${apiBase}/india/v1/geo/districts?state_id=${manualState}`, { withCredentials: true });
         if (res.data?.districts) {
           setDistrictsList(res.data.districts);
         }
@@ -102,6 +91,21 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
       });
 
       if (res.data?.success && res.data?.district) {
+        if (isEpcUser) {
+          const epcStates = (user?.registeredStates && user.registeredStates.length > 0)
+            ? user.registeredStates
+            : (user?.primaryLocation?.state ? [user.primaryLocation.state] : []);
+          const resStateId = (res.data.state?.id || res.data.state?._id || "").toString();
+          const resStateName = (res.data.state?.name || "").toLowerCase();
+          const isAllowedState = epcStates.length === 0 || epcStates.some(
+            (s) => (s.id || s._id || "").toString() === resStateId || (s.name || "").toLowerCase() === resStateName
+          );
+          if (!isAllowedState) {
+            const allowedNames = epcStates.map((s) => s.name).filter(Boolean).join(", ");
+            setPincodeError(`PIN ${pin} belongs to ${res.data.state?.name || "another state"}. EPC orders are restricted to your GST-registered state(s): ${allowedNames || "Registered State"}.`);
+            return;
+          }
+        }
         setPincodeResult(res.data);
       } else {
         setPincodeError(res.data?.message || `Pincode ${pin} not found in database.`);
@@ -145,6 +149,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
       state_id: stateObj.id,
     };
 
+    localStorage.setItem("userLocationConfigured", "true");
     dispatch(
       setSelectedLocation({
         selectedState: stateObj,
@@ -153,9 +158,9 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
       })
     );
 
-    // Refresh kits & inventory for new district
+    // Refresh kits & inventory for new district & state
     if (distObj.id) {
-      dispatch(getAvailableKitData({ districtId: distObj.id }));
+      dispatch(getAvailableKitData({ districtId: distObj.id, stateId: stateObj.id }));
       dispatch(fetchLiveInventory({ districtId: distObj.id }));
     }
 
@@ -183,6 +188,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
       return;
     }
 
+    localStorage.setItem("userLocationConfigured", "true");
     dispatch(
       setSelectedLocation({
         selectedState: foundState,
@@ -193,7 +199,8 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
 
     if (foundDist.id || foundDist._id) {
       const distId = foundDist.id || foundDist._id;
-      dispatch(getAvailableKitData({ districtId: distId }));
+      const stId = foundState.id || foundState._id;
+      dispatch(getAvailableKitData({ districtId: distId, stateId: stId }));
       dispatch(fetchLiveInventory({ districtId: distId }));
     }
 
@@ -205,23 +212,6 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
     );
 
     if (onClose) onClose();
-  };
-
-  // Quick Preset Click
-  const handleQuickSelect = (loc) => {
-    setPincodeInput(loc.pincode);
-    handleCheckPincode(loc.pincode).then(() => {
-      // Auto apply if exact match
-      const stateObj = { id: `state_${loc.state.toLowerCase()}`, name: loc.state };
-      const distObj = { id: `dist_${loc.district.toLowerCase()}`, name: loc.district };
-      dispatch(
-        setSelectedLocation({
-          selectedState: stateObj,
-          selectedDistrict: distObj,
-          selectedPincode: loc.pincode,
-        })
-      );
-    });
   };
 
   return (
@@ -279,7 +269,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
                   <input
                     type="text"
                     inputMode="numeric"
-                    placeholder="Enter 6-digit PIN (e.g. 360001)"
+                    placeholder="Enter 6-digit Pincode"
                     value={pincodeInput}
                     onChange={handlePincodeChange}
                     onKeyDown={(e) => {
@@ -355,24 +345,6 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
               </div>
             )}
 
-            {/* Quick Suggestions / Popular Centers */}
-            <div className="pt-2">
-              <span className="text-[11px] font-bold text-text-secondary uppercase tracking-wider block mb-2">
-                Popular Solar Hubs:
-              </span>
-              <div className="flex flex-wrap gap-1.5">
-                {POPULAR_LOCATIONS.map((loc) => (
-                  <button
-                    key={loc.pincode}
-                    type="button"
-                    onClick={() => handleQuickSelect(loc)}
-                    className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-surface border border-border hover:border-primary-500 hover:text-primary transition-colors cursor-pointer"
-                  >
-                    📍 {loc.district} ({loc.pincode})
-                  </button>
-                ))}
-              </div>
-            </div>
           </div>
         )}
 

@@ -921,7 +921,7 @@ export default function PreConfiguredKitOrderCart() {
                                     )}
                                 </div>
                             ) : viewMode === "grid" ? (
-                                <div className="grid grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4 sm:gap-5">
                                     {finalKits.map((kit) => (
                                         <KitCard
                                             key={kit.cartItemId || kit.id}

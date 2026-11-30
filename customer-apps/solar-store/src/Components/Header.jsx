@@ -44,9 +44,34 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
   const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
 
-  const isEpcUser = Boolean(user && (user.gstin || user.primaryLocation || user.registeredStates));
-  const epcRegisteredState = user?.primaryLocation?.state || (user?.registeredStates && user.registeredStates[0]) || null;
-  const epcRegisteredDistrict = user?.primaryLocation?.district || (user?.registeredDistricts && user.registeredDistricts[0]) || null;
+  const isEpcUser = Boolean(user && (user.gstin || user.primaryLocation || (user.registeredStates && user.registeredStates.length > 0) || (user.gstNumbers && user.gstNumbers.length > 0)));
+  const activeSelStateId = (selectedState?.id || selectedState?._id || "").toString();
+  const activeSelDistId = (selectedDistrict?.id || selectedDistrict?._id || "").toString();
+
+  const epcStatePool = (user?.registeredStates && user.registeredStates.length > 0)
+    ? user.registeredStates
+    : (user?.primaryLocation?.state ? [user.primaryLocation.state] : []);
+
+  const matchedSelectedStateInEpc = epcStatePool.find(
+    (s) => (s.id || s._id || "").toString() === activeSelStateId
+  );
+  const epcRegisteredState = matchedSelectedStateInEpc || user?.primaryLocation?.state || epcStatePool[0] || null;
+  const activeEpcStateId = (epcRegisteredState?.id || epcRegisteredState?._id || "").toString();
+
+  const epcDistrictPool = (user?.registeredDistricts && user.registeredDistricts.length > 0)
+    ? user.registeredDistricts.filter((d) => !d.state_id || !activeEpcStateId || String(d.state_id) === activeEpcStateId)
+    : (user?.primaryLocation?.district ? [user.primaryLocation.district] : []);
+
+  const matchedSelectedDistInEpc = epcDistrictPool.find(
+    (d) => (d.id || d._id || "").toString() === activeSelDistId
+  );
+  const epcRegisteredDistrict =
+    matchedSelectedDistInEpc ||
+    (epcDistrictPool.length > 0
+      ? epcDistrictPool[0]
+      : (selectedDistrict && (!selectedDistrict.state_id || String(selectedDistrict.state_id) === activeEpcStateId)
+        ? selectedDistrict
+        : user?.primaryLocation?.district || null));
 
   // 🔒 Lock EPC contractor location strictly to their registered GSTIN location
   useEffect(() => {
@@ -66,6 +91,23 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
       }
     }
   }, [isEpcUser, epcRegisteredState, epcRegisteredDistrict, user, selectedState, selectedDistrict, dispatch]);
+
+  // Auto-open region/pincode selector for visitors without a configured location
+  const hasPromptedRef = useRef(false);
+  useEffect(() => {
+    if (loading || selectedDistrict || selectedPincode) {
+      hasPromptedRef.current = false;
+      return;
+    }
+    if (isEpcUser && epcRegisteredDistrict) return;
+    if (user?.primaryLocation?.district) return;
+    if (hasPromptedRef.current) return;
+    const timer = setTimeout(() => {
+      hasPromptedRef.current = true;
+      setPincodeModalOpen(true);
+    }, 450);
+    return () => clearTimeout(timer);
+  }, [loading, selectedDistrict, selectedPincode, isEpcUser, epcRegisteredDistrict, user]);
 
   // Fetch or set states list
   useEffect(() => {
@@ -93,23 +135,26 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
 
   // Fetch or set districts list
   useEffect(() => {
-    // If EPC is logged in, restrict districts strictly to their registered GST district
-    if (isEpcUser && epcRegisteredDistrict) {
-      const userDistricts = (user.registeredDistricts && user.registeredDistricts.length > 0)
-        ? user.registeredDistricts
-        : [epcRegisteredDistrict];
-      setDistrictsList(userDistricts);
-      return;
+    const activeStateId = (selectedState?.id || selectedState?._id || "").toString();
+
+    // If EPC is logged in and has registered district(s) mapped specifically to this selected state, scope strictly to them
+    if (isEpcUser) {
+      const stateDistricts = (user?.registeredDistricts || []).filter(
+        (d) => !d.state_id || !activeStateId || String(d.state_id) === activeStateId
+      );
+      if (stateDistricts.length > 0) {
+        setDistrictsList(stateDistricts);
+        return;
+      }
     }
 
     const fetchDistricts = async () => {
-      if (!selectedState?.id && !selectedState?._id) {
+      if (!activeStateId) {
         setDistrictsList([]);
         return;
       }
       try {
-        const stateId = selectedState.id || selectedState._id;
-        const response = await axios.get(`${apiBase}/india/v1/geo/districts?state_id=${stateId}`);
+        const response = await axios.get(`${apiBase}/india/v1/geo/districts?state_id=${activeStateId}`, { withCredentials: true });
         if (response.data?.districts) {
           setDistrictsList(response.data.districts);
           if (!selectedDistrict && response.data.districts.length > 0) {
@@ -124,9 +169,13 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
   }, [isEpcUser, epcRegisteredDistrict, user?.registeredDistricts, selectedState?.id, selectedState?._id, apiBase, dispatch, selectedDistrict]);
 
   const handleLocationChange = (newSelectedState, newSelectedDistrict) => {
-    // For registered EPCs, forbid switching away from registered state/district
+    // For registered EPCs, allow switching within their GST-registered states & districts, and forbid unregistered locations
     if (isEpcUser) {
-      return;
+      const targetStateId = (newSelectedState?.id || newSelectedState?._id || "").toString();
+      const stateAllowed = !targetStateId || epcStatePool.length === 0 || epcStatePool.some((s) => (s.id || s._id || "").toString() === targetStateId);
+      if (!stateAllowed) {
+        return;
+      }
     }
     if (cart && cart.length > 0 && selectedState && newSelectedState) {
       const currentId = (selectedState.id || selectedState._id || '').toString();
@@ -149,9 +198,11 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
       localStorage.removeItem("user");
       localStorage.removeItem("access_token");
       localStorage.removeItem("refresh_token");
+      localStorage.removeItem("userLocationConfigured");
       sessionStorage.removeItem("user");
       sessionStorage.removeItem("access_token");
       sessionStorage.removeItem("refresh_token");
+      dispatch(setSelectedLocation({ selectedState: null, selectedDistrict: null, selectedPincode: null }));
       dispatch(setAlert({ type: "success", message: "Logged out successfully" }));
       navigate("/auth/login");
     } catch (err) {
@@ -191,12 +242,15 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
     );
   }
 
-  const stateOptions = statesList.map(s => ({ text: s.name, value: s.id || s._id }));
-  const districtOptions = districtsList.map(d => ({ text: d.name, value: d.id || d._id }));
+  const stateOptions = (isEpcUser && epcStatePool.length > 0 ? epcStatePool : statesList).map(s => ({ text: s.name, value: s.id || s._id }));
+  const filteredDistrictsForState = isEpcUser && epcDistrictPool.length > 0
+    ? epcDistrictPool
+    : districtsList.filter(d => !d.state_id || !activeSelStateId || String(d.state_id) === activeSelStateId);
+  const districtOptions = filteredDistrictsForState.map(d => ({ text: d.name, value: d.id || d._id }));
 
   return (
     <>
-      <header className="flex items-center justify-between px-6 py-3 bg-surface border-b border-border shadow-sm relative z-30 transition-colors duration-200">
+      <header className="flex items-center justify-between gap-2 px-3 sm:px-6 py-2.5 sm:py-3 bg-surface border-b border-border shadow-sm relative z-30 transition-colors duration-200">
         {/* Left side - Mobile Menu Toggle */}
         {isMobile ? (
           <IconButton
@@ -212,78 +266,98 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
         )}
 
         {/* Middle - Geolocation Selector */}
-        <div className="flex items-center space-x-2.5 bg-surface-hover px-4 py-1.5 rounded-full border border-border shadow-inner">
+        <div className="flex items-center gap-1.5 md:space-x-2.5 bg-surface-hover px-2.5 md:px-4 py-1 md:py-1.5 rounded-full border border-border shadow-inner min-w-0">
           <div
             onClick={() => !isEpcUser && setPincodeModalOpen(true)}
-            className="flex items-center space-x-1.5 text-text-secondary cursor-pointer hover:opacity-80"
+            className="flex items-center space-x-1 md:space-x-1.5 text-text-secondary cursor-pointer hover:opacity-80 min-w-0"
             title="Click to enter Pincode"
           >
-            <FiMapPin size={13} className="text-primary dark:text-info" />
-            <span className="text-xs font-semibold uppercase tracking-wider opacity-90">
+            <FiMapPin size={13} className="text-primary dark:text-info shrink-0" />
+            <span className="hidden md:inline text-xs font-semibold uppercase tracking-wider opacity-90 shrink-0">
               {selectedPincode ? `PIN ${selectedPincode}:` : "Location:"}
+            </span>
+            <span className="md:hidden text-[11px] font-semibold truncate max-w-[95px]">
+              {selectedPincode ? `PIN ${selectedPincode}` : (selectedDistrict?.name || selectedState?.name || "Enter PIN")}
             </span>
           </div>
 
-          {/* State Dropdown */}
-          <DropdownWithSearchInput
-            value={selectedState?.id || selectedState?._id || ""}
-            onChange={(val) => {
-              if (isEpcUser) return;
-              const found = statesList.find(s => (s.id || s._id) === val);
-              if (found) {
-                handleLocationChange(found, null);
-              } else {
-                handleLocationChange(null, null);
-              }
-            }}
-            options={stateOptions}
-            disabled={isEpcUser && stateOptions.length <= 1}
-            placeholder="Select State"
-            searchPlaceholder="Search State..."
-            className="w-40 text-xs text-text-primary dark:text-info !"
-            forceDown={true}
-          />
+          <div className="hidden md:flex items-center space-x-2.5">
+            {/* State Dropdown */}
+            <DropdownWithSearchInput
+              value={selectedState?.id || selectedState?._id || ""}
+              onChange={(val) => {
+                if (isEpcUser) return;
+                const found = statesList.find(s => (s.id || s._id) === val);
+                if (found) {
+                  handleLocationChange(found, null);
+                } else {
+                  handleLocationChange(null, null);
+                }
+              }}
+              options={stateOptions}
+              disabled={isEpcUser && stateOptions.length <= 1}
+              placeholder="Select State"
+              searchPlaceholder="Search State..."
+              className="w-40 text-xs text-text-primary dark:text-info !"
+              forceDown={true}
+            />
 
-          <span className="text-text-muted/30 text-xs">|</span>
+            <span className="text-text-muted/30 text-xs">|</span>
 
-          {/* District Dropdown */}
-          <DropdownWithSearchInput
-            value={selectedDistrict?.id || selectedDistrict?._id || ""}
-            onChange={(val) => {
-              if (isEpcUser) return;
-              const found = districtsList.find(d => (d.id || d._id) === val);
-              if (found) {
-                handleLocationChange(selectedState, found);
-              } else {
-                handleLocationChange(selectedState, null);
-              }
-            }}
-            options={districtOptions}
-            disabled={(isEpcUser && districtOptions.length <= 1) || !selectedState}
-            placeholder="Select District"
-            searchPlaceholder="Search District..."
-            className="w-40 text-xs text-text-primary dark:text-info !"
-            forceDown={true}
-          />
+            {/* District Dropdown */}
+            <DropdownWithSearchInput
+              value={selectedDistrict?.id || selectedDistrict?._id || ""}
+              onChange={(val) => {
+                if (isEpcUser) return;
+                const found = districtsList.find(d => (d.id || d._id) === val);
+                if (found) {
+                  handleLocationChange(selectedState, found);
+                } else {
+                  handleLocationChange(selectedState, null);
+                }
+              }}
+              options={districtOptions}
+              disabled={(isEpcUser && districtOptions.length <= 1) || !selectedState}
+              placeholder="Select District"
+              searchPlaceholder="Search District..."
+              className="w-40 text-xs text-text-primary dark:text-info !"
+              forceDown={true}
+            />
+          </div>
           {!isEpcUser && (
             <button
               type="button"
               onClick={() => setPincodeModalOpen(true)}
-              className="text-[10px] font-bold px-2 py-1 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25 border border-amber-500/30 cursor-pointer shrink-0 transition-colors"
+              className="hidden md:inline-block text-[10px] font-bold px-2 py-1 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25 border border-amber-500/30 cursor-pointer shrink-0 transition-colors"
               title="Enter 6-digit Pincode"
             >
               {selectedPincode ? `PIN: ${selectedPincode}` : "Enter PIN"}
             </button>
           )}
 
-          {isEpcUser && (
-            <span
-              className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30"
-              title={`Registered GST Location: ${user.gstin ? `GSTIN ${user.gstin}` : 'Verified Contractor'}`}
-            >
-              GST Registered
-            </span>
-          )}
+          {isEpcUser && (() => {
+            const gstList = (Array.isArray(user?.gstNumbers) && user.gstNumbers.length > 0)
+              ? user.gstNumbers
+              : (user?.gstin ? [{ gstin: user.gstin, state_name: user?.state_name || epcRegisteredState?.name || "", is_verified: true }] : []);
+            const gstCount = Number.isFinite(user?.gstCount) ? user.gstCount : gstList.length;
+            const gstSummaryTitle = gstList.length > 0
+              ? `Verified GSTINs (${gstCount}): ${gstList.map(g => `${g.gstin}${g.state_name ? ` (${g.state_name})` : ''}`).join(', ')}`
+              : 'Registered GST Contractor';
+            return (
+              <button
+                type="button"
+                onClick={() => navigate("/profile")}
+                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                title={`${gstSummaryTitle} — Click to view or manage GSTINs`}
+              >
+                <span className="hidden sm:inline">GST Registered</span>
+                <span className="sm:hidden">GST</span>
+                <span className="px-1.5 py-0.2 rounded-full bg-emerald-600 text-white text-[9px] font-black leading-tight">
+                  {gstCount}
+                </span>
+              </button>
+            );
+          })()}
         </div>
 
         {/* Franchisee Partner Badge */}
@@ -348,7 +422,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
 
             {/* Cart Dropdown Panel */}
             {showCartDropdown && isAuthenticated && (
-              <div className="absolute right-0 top-[calc(100%+10px)] w-80 bg-surface border border-border rounded-2xl shadow-2xl z-50 animate-in fade-in slide-in-from-top-2 duration-200 overflow-hidden">
+              <div className="fixed sm:absolute right-3 sm:right-0 top-14 sm:top-[calc(100%+10px)] w-[min(20rem,calc(100vw-1.5rem))] bg-surface border border-border rounded-2xl shadow-2xl z-50 animate-in fade-in slide-in-from-top-2 duration-200 overflow-hidden">
                 {/* Dropdown Header */}
                 <div className="flex items-center justify-between px-4 py-3 border-b border-border bg-gradient-to-r from-primary/5 to-primary/10 dark:from-info/5 dark:to-info/10">
                   <div className="flex items-center gap-2">
@@ -568,6 +642,10 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
         </AnimatePresence>,
         document.body
       )}
+      <PincodeLocationModal
+        isOpen={pincodeModalOpen}
+        onClose={() => setPincodeModalOpen(false)}
+      />
     </>
   );
 }

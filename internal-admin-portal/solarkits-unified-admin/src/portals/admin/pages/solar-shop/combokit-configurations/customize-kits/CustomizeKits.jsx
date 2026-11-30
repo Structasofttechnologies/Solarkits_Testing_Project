@@ -20,7 +20,7 @@ import {
   FaPlus, FaLayerGroup,
   FaTrash, FaEdit, FaShoppingBag,
   FaEye, FaImage, FaCheckCircle,
-   FaChevronRight
+  FaChevronRight
 } from "react-icons/fa";
 
 const API_URL = import.meta.env.VITE_API_URL;
@@ -431,10 +431,10 @@ export default function CustomizeKits({ moduleUniqueId = "ADM_CUSTOMIZE_KITS" })
             brand_ids: []
           }));
           updated.bos_kits = (selectedMaster.bos_kits || []).map(bk => {
-            const allSubtypeIds = (bk.items || []).flatMap(item => 
+            const allSubtypeIds = (bk.items || []).flatMap(item =>
               (item.subtype_ids || []).map(st => st?._id || st?.id || st)
             ).filter(Boolean);
-            
+
             return {
               name: bk.name,
               brand_ids: [],
@@ -550,10 +550,6 @@ export default function CustomizeKits({ moduleUniqueId = "ADM_CUSTOMIZE_KITS" })
       if (kitImageFile) {
         payload.append("kit_image", kitImageFile);
       }
-
-      Object.keys(bosImageFiles).forEach(index => {
-        payload.append(`bos_kit_image_${index}`, bosImageFiles[index]);
-      });
 
       const url = editingKit ? `${endpoints.update}?unique_id=${moduleUniqueId}&req_for=edit` : `${endpoints.create}?unique_id=${moduleUniqueId}&req_for=add`;
       const method = editingKit ? 'put' : 'post';
@@ -965,7 +961,7 @@ export default function CustomizeKits({ moduleUniqueId = "ADM_CUSTOMIZE_KITS" })
                           <span className="text-xs font-black text-text-primary uppercase tracking-wider">{bk.name}</span>
                           <span className="text-[9px] bg-amber-500/10 text-amber-700 px-2 py-0.5 rounded-full border border-amber-500/20 font-bold uppercase tracking-wider">BOS Kit Bundle</span>
                         </div>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <div className="grid grid-cols-1 gap-6">
                           <div className="space-y-1.5">
                             <label className="text-[11px] font-bold text-text-secondary uppercase tracking-wider ml-1">Brand Manufacturer</label>
                             <MultiSelectDropdownWithSearchInput
@@ -976,28 +972,6 @@ export default function CustomizeKits({ moduleUniqueId = "ADM_CUSTOMIZE_KITS" })
                               disabled={!bk.subtype_ids || bk.subtype_ids.length === 0}
                               className="w-full"
                             />
-                          </div>
-                          <div className="space-y-3">
-                            <CustomFilePicker
-                              label="Upload BOS Kit Image"
-                              accept="image/*"
-                              onChange={(e) => {
-                                const file = e.target.files?.[0];
-                                if (file) {
-                                  setBosImageFiles(prev => ({ ...prev, [idx]: file }));
-                                }
-                              }}
-                            />
-                            {bosImageFiles[idx] ? (
-                              <div className="text-[10px] font-bold text-emerald-600 flex items-center gap-1.5">
-                                <FaCheckCircle /> Selected: {bosImageFiles[idx].name}
-                              </div>
-                            ) : bk.image ? (
-                              <div className="space-y-1">
-                                <p className="text-[9px] font-bold text-text-muted uppercase tracking-wider">Current BOS Image:</p>
-                                <img src={bk.image} alt="Current BOS" className="h-12 w-auto rounded border border-border object-cover" />
-                              </div>
-                            ) : null}
                           </div>
                         </div>
                       </div>

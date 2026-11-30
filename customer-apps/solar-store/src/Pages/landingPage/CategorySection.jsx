@@ -216,14 +216,12 @@ export default function CategorySection({ categoriesConfig }) {
   const heading = categoriesConfig?.heading || "Find the Right Solar";
   const highlightHeading = categoriesConfig?.highlight_heading || "Kit Solution";
   const subtitle = categoriesConfig?.subtitle || "Explore our certified range of complete solar kits engineered for Residential, Commercial, Agriculture, EV and Industrial power needs.";
-  
-  // Use configured items or master industry categories
-  let items = categoriesConfig?.items && categoriesConfig.items.length > 0 ? categoriesConfig.items : MASTER_INDUSTRY_CATEGORIES;
-  
-  // Fallback to master industry categories if items contain only legacy generic names
-  if (items.some(i => i.name === "On-Grid Solar Kits" && !items.some(x => x.name?.includes("Solar PV")))) {
-    items = MASTER_INDUSTRY_CATEGORIES;
-  }
+
+  // Respect CMS-configured items directly when CMS config is loaded (including edits/deletions)
+  const items =
+    categoriesConfig && Array.isArray(categoriesConfig.items)
+      ? categoriesConfig.items
+      : MASTER_INDUSTRY_CATEGORIES;
 
   const note1 = categoriesConfig?.quality_note_1 || "All products are quality verified & ALMM certified";
   const note2 = categoriesConfig?.quality_note_2 || "Pan-India delivery, DISCOM approvals & installation support";

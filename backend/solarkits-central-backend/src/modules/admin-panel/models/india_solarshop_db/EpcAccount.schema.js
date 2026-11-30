@@ -19,6 +19,9 @@ const schema = new mongoose.Schema({
   // --- EPC Classification Type ---
   epc_type:                 { type: String, default: null, trim: true },
   epc_type_id:              { type: mongoose.Schema.Types.ObjectId, ref: 'epc_types', default: null },
+  group_ids:                [{ type: mongoose.Schema.Types.ObjectId }],
+  group_names:              [{ type: String, trim: true }],
+  kit_capacity_kw:          { type: Number, default: null },
 
   // --- Phase 5: Reseller Onboarding Pipeline (backward-compatible) ---
   onboarded_by_reseller_id: { type: mongoose.Schema.Types.ObjectId, ref: 'resellers', default: null },
@@ -52,6 +55,8 @@ const schema = new mongoose.Schema({
   credit_limit_inr:         { type: Number, default: 0 },
   behavior_notes:           { type: String, default: '' },
   last_activity_at:         { type: Date, default: null },
+  is_marketing_unsubscribed:{ type: Boolean, default: false },
+  marketing_unsubscribed_at:{ type: Date, default: null },
 
   deleted_at: { type: Date, default: null }
 }, { 

@@ -275,7 +275,7 @@ export default function MyTerritories() {
                 <FiDollarSign className="text-emerald-600" />
                 Cluster Setup Fee Breakdown — {activeCluster.cluster_name}
               </h3>
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 pt-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4 pt-4">
                 <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100">
                   <div className="text-[11px] font-bold text-slate-500">Franchisee Setup Fee</div>
                   <div className="text-base font-black text-slate-900 mt-1">₹{activeCluster.fee_structure.franchisee_setup_fee?.toLocaleString('en-IN') || 0}</div>

@@ -10,7 +10,6 @@ import {
   FaHome,
   FaBullhorn,
   FaEnvelope,
-  FaWhatsapp,
   FaUsers,
   FaMousePointer,
   FaGlobe,
@@ -23,35 +22,37 @@ import {
   FaPlus,
   FaChartLine,
   FaMapMarkedAlt,
-  FaGift
+  FaGift,
+  FaCoins,
+  FaDatabase
 } from "react-icons/fa";
 
-/* ===================== Marketing Module Pages ===================== */
+/* ===================== EPC Marketing Module Pages ===================== */
 const MarketingDashboard = lazy(() => import("../../admin/pages/marketing/MarketingDashboard"));
 const IndiaCampaignMap = lazy(() => import("../../admin/pages/marketing/IndiaCampaignMap"));
 const CampaignsListPage = lazy(() => import("../../admin/pages/marketing/CampaignsListPage"));
 const CreateCampaignWizard = lazy(() => import("../../admin/pages/marketing/CreateCampaignWizard"));
 const SeasonalCouponsPage = lazy(() => import("../../admin/pages/marketing/SeasonalCouponsPage"));
-const EmailSettingsPage = lazy(() => import("../../admin/pages/marketing/EmailSettingsPage"));
 const EmailTemplatesPage = lazy(() => import("../../admin/pages/marketing/EmailTemplatesPage"));
-const WhatsAppSettingsPage = lazy(() => import("../../admin/pages/marketing/WhatsAppSettingsPage"));
 const WhatsAppTemplatesPage = lazy(() => import("../../admin/pages/marketing/WhatsAppTemplatesPage"));
 const AudienceManagementPage = lazy(() => import("../../admin/pages/marketing/AudienceManagementPage"));
+const CentralLeadDatabasePage = lazy(() => import("../../lead-marketing/pages/CentralLeadDatabasePage"));
 const WebsiteFormMappingPage = lazy(() => import("../../admin/pages/marketing/WebsiteFormMappingPage"));
 const UtmTrackingPage = lazy(() => import("../../admin/pages/marketing/UtmTrackingPage"));
 const AutomationsPage = lazy(() => import("../../admin/pages/marketing/AutomationsPage"));
 const CampaignNotificationsPage = lazy(() => import("../../admin/pages/marketing/CampaignNotificationsPage"));
 const MarketingReportsPage = lazy(() => import("../../admin/pages/marketing/MarketingReportsPage"));
 const ActivityLogsPage = lazy(() => import("../../admin/pages/marketing/ActivityLogsPage"));
+const EmailQuotaOverviewPage = lazy(() => import("../../admin/pages/email-management/EmailQuotaOverviewPage"));
 
 /* ===================== BOSS PRD SECTION 10: MARKETING MENU ===================== */
 const menus = [
   [
     {
-      name: "Marketing Dashboard",
+      name: "EPC Marketing Dashboard",
       icon: <FaChartLine />,
       path: "/marketing-panel/dashboard",
-      unique_id: "MKT_DASH"
+      unique_id: "MKT_DASH_OVERVIEW"
     },
     {
       name: "Live Territory Campaign Map",
@@ -80,22 +81,16 @@ const menus = [
   ],
   [
     {
-      name: "Email Account Settings",
-      icon: <FaEnvelope />,
-      path: "/marketing-panel/email-settings",
-      unique_id: "MKT_EML_SET"
-    },
-    {
       name: "Email Templates",
       icon: <FaFileAlt />,
       path: "/marketing-panel/email-templates",
       unique_id: "MKT_EML_TPL"
     },
     {
-      name: "WhatsApp Account Settings",
-      icon: <FaWhatsapp />,
-      path: "/marketing-panel/whatsapp-settings",
-      unique_id: "MKT_WA_SET"
+      name: "Email Quota & Usage",
+      icon: <FaCoins />,
+      path: "/marketing-panel/email-quota",
+      unique_id: "MKT_EMAIL_QUOTA"
     },
     {
       name: "WhatsApp Templates",
@@ -110,6 +105,12 @@ const menus = [
       icon: <FaUsers />,
       path: "/marketing-panel/audience",
       unique_id: "MKT_AUDIENCE"
+    },
+    {
+      name: "Central Lead Database",
+      icon: <FaDatabase />,
+      path: "/marketing-panel/central-lead-database",
+      unique_id: "MKT_CENTRAL_LEADS"
     },
     {
       name: "Website Form Mapping",
@@ -206,16 +207,16 @@ export default function MarketingDashboardPortal() {
               >
                 <Routes>
                   <Route path="/" element={<Navigate to="/marketing-panel/dashboard" replace />} />
-                  <Route path="/dashboard" element={<Suspense fallback={<Loader text="Loading Marketing Dashboard..." />}><MarketingDashboard /></Suspense>} />
+                  <Route path="/dashboard" element={<Suspense fallback={<Loader text="Loading EPC Marketing Dashboard..." />}><MarketingDashboard /></Suspense>} />
                   <Route path="/campaign-map" element={<Suspense fallback={<Loader text="Loading Live India Campaign Map..." />}><IndiaCampaignMap /></Suspense>} />
                   <Route path="/campaigns" element={<Suspense fallback={<Loader text="Loading Campaigns..." />}><CampaignsListPage /></Suspense>} />
                   <Route path="/seasonal-coupons" element={<Suspense fallback={<Loader text="Loading Seasonal Coupons..." />}><SeasonalCouponsPage /></Suspense>} />
                   <Route path="/create-campaign" element={<Suspense fallback={<Loader text="Loading Campaign Setup..." />}><CreateCampaignWizard /></Suspense>} />
-                  <Route path="/email-settings" element={<Suspense fallback={<Loader text="Loading Email Settings..." />}><EmailSettingsPage /></Suspense>} />
                   <Route path="/email-templates" element={<Suspense fallback={<Loader text="Loading Email Templates..." />}><EmailTemplatesPage /></Suspense>} />
-                  <Route path="/whatsapp-settings" element={<Suspense fallback={<Loader text="Loading WhatsApp Settings..." />}><WhatsAppSettingsPage /></Suspense>} />
+                  <Route path="/email-quota" element={<Suspense fallback={<Loader text="Loading Email Quota Overview..." />}><EmailQuotaOverviewPage panelLabel="EPC Marketing" /></Suspense>} />
                   <Route path="/whatsapp-templates" element={<Suspense fallback={<Loader text="Loading WhatsApp Templates..." />}><WhatsAppTemplatesPage /></Suspense>} />
                   <Route path="/audience" element={<Suspense fallback={<Loader text="Loading Audience Management..." />}><AudienceManagementPage /></Suspense>} />
+                  <Route path="/central-lead-database" element={<Suspense fallback={<Loader text="Loading Central Lead Database..." />}><CentralLeadDatabasePage /></Suspense>} />
                   <Route path="/form-mapping" element={<Suspense fallback={<Loader text="Loading Website Form Mappings..." />}><WebsiteFormMappingPage /></Suspense>} />
                   <Route path="/utm-tracking" element={<Suspense fallback={<Loader text="Loading UTM Tracking..." />}><UtmTrackingPage /></Suspense>} />
                   <Route path="/automations" element={<Suspense fallback={<Loader text="Loading Automation Rules..." />}><AutomationsPage /></Suspense>} />

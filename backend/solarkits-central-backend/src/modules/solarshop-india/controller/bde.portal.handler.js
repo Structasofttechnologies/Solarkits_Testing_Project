@@ -17,6 +17,7 @@
 
 const bcrypt = require('bcrypt');
 const mongoose = require('mongoose');
+const { validateLeadEmail, validateLeadPhone } = require('../../../utils/leadValidation');
 const {
   BDEProfile,
   BDEKYC,
@@ -52,7 +53,10 @@ const {
   FranchiseeAlert,
   EpcSignupRequest,
   TrialKitOrder,
+  FranchiseeCluster,
 } = require('../../admin-panel/models/india_solarshop_db');
+const { buildGeoAndClusterResolver } = require('../../admin-panel/marketing/services/segmentGeo.service');
+const { resolveGroupAssignments } = require('../../admin-panel/marketing/services/groupCatalog.service');
 const {
   createPoDraft,
   submitPo,
@@ -67,11 +71,36 @@ const { GeoLevel0, GeoLevel1, GeoLevel2 } = require('../../admin-panel/models/ge
 const { generate_token } = require('../utils/jsonwebtoken');
 const {
   createLead,
+  validateLeadDuplicates,
   startFranchiseeSignup,
   getBdeDashboardMetrics,
 } = require('../../admin-panel/services/bde.lead.service');
 const { performGstVerification } = require('../../admin-panel/services/gst.verification.service');
 const { resolveEffectiveTarget } = require('../../admin-panel/services/franchisee.goal.service');
+const { send_mail } = require('../utils/nodemailer');
+const { sendWhatsAppOTP } = require('../utils/whatsapp');
+
+function _resolveSolarStoreLoginUrl(req) {
+  if (process.env.SOLAR_STORE_URL && process.env.SOLAR_STORE_URL.trim()) {
+    return `${process.env.SOLAR_STORE_URL.trim().replace(/\/+$/, '')}/auth/login`;
+  }
+  const reqOrigin = req?.get?.('origin') || '';
+  const urls = (process.env.FRONTEND_URLS || '')
+    .split(',')
+    .map((u) => u.trim())
+    .filter(Boolean);
+  const isLocalReq = reqOrigin.includes('localhost') || reqOrigin.includes('127.0.0.1');
+  if (isLocalReq) {
+    const localStore = urls.find((u) => u.includes('localhost:5173')) || 'http://localhost:5173';
+    return `${localStore.replace(/\/+$/, '')}/auth/login`;
+  }
+  const prodStore =
+    urls.find((u) => u.includes('store.solarkits.in')) ||
+    urls.find((u) => u.includes('solar-store')) ||
+    urls.find((u) => u.includes('solarkits.in')) ||
+    'https://store.solarkits.in';
+  return `${prodStore.replace(/\/+$/, '')}/auth/login`;
+}
 
 // Helper to mask sensitive KYC fields
 function maskAadhaar(val) {
@@ -973,7 +1002,7 @@ exports.create_epc_lead = async (req, res) => {
     }
 
     // Strict validation for Indian 10-digit mobile number starting with 6, 7, 8, or 9
-    const cleanMobile = String(mobile_number || '').trim().replace(/\D/g, '');
+    const cleanMobile = String(mobile_number || '').trim().replace(/\D/g, '').slice(-10);
     if (!/^[6-9]\d{9}$/.test(cleanMobile)) {
       return res.status(400).json({
         status: 'error',
@@ -1035,15 +1064,21 @@ exports.create_epc_lead = async (req, res) => {
       });
     }
 
-    // Check duplicate in EPC accounts
-    if (cleanGst) {
-      const existingAccount = await EpcAccount.findOne({ gstin: cleanGst, deleted_at: null }).lean();
-      if (existingAccount) {
-        return res.status(409).json({
-          status: 'error',
-          message: `An onboarded EPC account with GSTIN ${cleanGst} already exists in the system.`,
-        });
-      }
+    // Check duplicate in EPC accounts (email, mobile, whatsapp, or GSTIN)
+    const acctDupOr = [
+      { email: cleanEmail },
+      { mobile: cleanMobile },
+      { whatsapp: cleanMobile },
+      { registered_whatsapp: cleanMobile },
+    ];
+    if (cleanGst) acctDupOr.push({ gstin: cleanGst });
+
+    const existingAccount = await EpcAccount.findOne({ deleted_at: null, $or: acctDupOr }).lean();
+    if (existingAccount) {
+      return res.status(409).json({
+        status: 'error',
+        message: `An onboarded EPC account (${existingAccount.company_name || existingAccount.name || existingAccount.email}) already exists with this email, mobile number, or GSTIN.`,
+      });
     }
 
     const leadId = await _generateNextEpcLeadId();
@@ -1144,8 +1179,13 @@ exports.bulk_create_epc_leads = async (req, res) => {
     // Fallback defaults from territory if not provided in default_settings
     const defaultState = default_settings.state_name || activeTerritories?.[0]?.state_name || '';
     const defaultDistrict = default_settings.district_name || activeTerritories?.[0]?.district_names?.[0] || '';
+    const defaultCluster = default_settings.cluster_name || '';
     const defaultSource = default_settings.lead_source || 'direct_visit';
-    const resolvedBulkType = await _resolveActiveEpcType(default_settings.epc_type, default_settings.epc_type_id);
+    const rawDefaultType = String(default_settings.epc_type || '').trim();
+    const isAutoCategoryMode = !rawDefaultType || rawDefaultType.toLowerCase() === 'auto';
+    const resolvedBulkType = !isAutoCategoryMode
+      ? await _resolveActiveEpcType(rawDefaultType, default_settings.epc_type_id)
+      : { name: null, id: null };
     const defaultEpcType = resolvedBulkType.name;
     const defaultEpcTypeId = resolvedBulkType.id;
     const defaultProducts = Array.isArray(default_settings.interested_products) && default_settings.interested_products.length > 0
@@ -1154,13 +1194,20 @@ exports.bulk_create_epc_leads = async (req, res) => {
     const defaultFollowUp = default_settings.follow_up_date ? new Date(default_settings.follow_up_date) : null;
     const defaultRemarks = default_settings.remarks ? String(default_settings.remarks).trim() : null;
 
-    // 2. Pre-extract identifiers to query existing DB duplicates in one batch
+    const requiredFieldsArr = Array.isArray(default_settings.required_fields) && default_settings.required_fields.length > 0
+      ? default_settings.required_fields
+      : ['company_name', 'mobile_number', 'state_name', 'district_name'];
+    const requiredSet = new Set(requiredFieldsArr);
+
+    const geoResolver = await buildGeoAndClusterResolver().catch(() => null);
+
+    // 2. Pre-extract identifiers to query existing DB duplicates & EPC categories in one batch
     const candidateMobiles = [];
     const candidateEmails = [];
     const candidateGsts = [];
 
     leads.forEach((l) => {
-      const m = String(l.mobile_number || '').trim().replace(/\D/g, '');
+      const m = String(l.mobile_number || '').trim().replace(/\D/g, '').slice(-10);
       if (/^[6-9]\d{9}$/.test(m)) candidateMobiles.push(m);
 
       const e = String(l.email || '').trim().toLowerCase();
@@ -1169,6 +1216,11 @@ exports.bulk_create_epc_leads = async (req, res) => {
       const g = l.gst_number ? String(l.gst_number).trim().toUpperCase() : null;
       if (g && /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(g)) candidateGsts.push(g);
     });
+
+    const acctOrConds = [];
+    if (candidateGsts.length) acctOrConds.push({ gstin: { $in: candidateGsts } });
+    if (candidateEmails.length) acctOrConds.push({ email: { $in: candidateEmails } });
+    if (candidateMobiles.length) acctOrConds.push({ whatsapp: { $in: candidateMobiles } }, { registered_whatsapp: { $in: candidateMobiles } });
 
     const [existingLeads, existingAccounts] = await Promise.all([
       EPCLead.find({
@@ -1181,8 +1233,10 @@ exports.bulk_create_epc_leads = async (req, res) => {
       })
         .select('mobile_number email gst_number company_name lead_id')
         .lean(),
-      candidateGsts.length
-        ? EpcAccount.find({ deleted_at: null, gstin: { $in: candidateGsts } }).select('gstin company_name').lean()
+      acctOrConds.length
+        ? EpcAccount.find({ deleted_at: null, $or: acctOrConds })
+          .select('_id gstin email whatsapp registered_whatsapp status gst_verification_status company_name')
+          .lean()
         : [],
     ]);
 
@@ -1197,9 +1251,68 @@ exports.bulk_create_epc_leads = async (req, res) => {
     });
 
     const existingAccountGstMap = new Map();
+    const acctByEmail = new Map();
+    const acctByPhone = new Map();
+    const acctByGst = new Map();
+    const acctIds = [];
+
     existingAccounts.forEach((ea) => {
-      if (ea.gstin) existingAccountGstMap.set(ea.gstin.toUpperCase(), ea);
+      acctIds.push(ea._id);
+      if (ea.gstin) {
+        existingAccountGstMap.set(ea.gstin.toUpperCase(), ea);
+        acctByGst.set(ea.gstin.toUpperCase(), ea);
+      }
+      if (ea.email) acctByEmail.set(String(ea.email).toLowerCase(), ea);
+      if (ea.whatsapp) {
+        const ph = String(ea.whatsapp).replace(/\D/g, '').slice(-10);
+        if (ph.length === 10) acctByPhone.set(ph, ea);
+      }
+      if (ea.registered_whatsapp) {
+        const ph = String(ea.registered_whatsapp).replace(/\D/g, '').slice(-10);
+        if (ph.length === 10 && !acctByPhone.has(ph)) acctByPhone.set(ph, ea);
+      }
     });
+
+    // Fetch EpcOrders for matched accounts to identify Buyers
+    const buyerAccountIds = new Set();
+    if (acctIds.length > 0) {
+      const buyerOrders = await EpcOrder.find({ epc_id: { $in: acctIds }, deleted_at: null })
+        .select('epc_id')
+        .lean();
+      for (const ord of buyerOrders) {
+        if (ord.epc_id) buyerAccountIds.add(String(ord.epc_id));
+      }
+    }
+
+    // Fetch/upsert live EpcType docs for Buyer / Verified / Registered
+    const CATEGORY_DEFAULTS = {
+      buyer: { name: 'Buyer EPC', badge_color: 'emerald', display_order: 1, is_active: true },
+      verified_epc: { name: 'Verified EPC', badge_color: 'blue', display_order: 2, is_active: true },
+      registered_epc: { name: 'Registered EPC', badge_color: 'amber', display_order: 3, is_active: true },
+    };
+    const epcTypeDocs = {};
+    for (const code of ['buyer', 'verified_epc', 'registered_epc']) {
+      epcTypeDocs[code] = await EpcType.findOneAndUpdate(
+        { code, deleted_at: null },
+        { $setOnInsert: { code, ...CATEGORY_DEFAULTS[code] } },
+        { upsert: true, new: true, lean: true }
+      );
+    }
+
+    const resolveEpcCategory = (email, phone, gst) => {
+      const acct = (email ? acctByEmail.get(email) : null)
+        || (phone ? acctByPhone.get(phone) : null)
+        || (gst ? acctByGst.get(gst) : null);
+      if (!acct) return epcTypeDocs['registered_epc'];
+      const isBuyer = buyerAccountIds.has(String(acct._id));
+      const hasGstin = Boolean((acct.gstin && String(acct.gstin).trim()) || gst);
+      const isVerified = hasGstin
+        && acct.status === 'approved'
+        && ['verified_automatic', 'verified_admin'].includes(acct.gst_verification_status);
+      if (isBuyer) return epcTypeDocs['buyer'];
+      if (isVerified) return epcTypeDocs['verified_epc'];
+      return epcTypeDocs['registered_epc'];
+    };
 
     // 3. Sequential Lead ID generator setup
     const currentYear = new Date().getFullYear();
@@ -1228,23 +1341,59 @@ exports.bulk_create_epc_leads = async (req, res) => {
 
     const validDocs = [];
     const skipped = [];
+    const clusterSummary = {};
+    const stateSummary = {};
 
     for (let i = 0; i < leads.length; i++) {
       const raw = leads[i] || {};
       const rowNum = i + 1;
 
-      const company_name = String(raw.company_name || '').trim();
+      const company_name = String(raw.company_name || raw.name || '').trim();
       const contact_person = String(raw.contact_person || company_name || '').trim();
-      const cleanMobile = String(raw.mobile_number || '').trim().replace(/\D/g, '');
+      const cleanMobile = String(raw.mobile_number || '').trim().replace(/\D/g, '').slice(-10);
       const cleanEmail = String(raw.email || '').trim().toLowerCase();
-      const state_name = String(raw.state_name || defaultState || '').trim();
-      const district_name = String(raw.district_name || defaultDistrict || '').trim();
+      const rawStateName = String(raw.state_name || defaultState || '').trim();
+      const rawDistrictName = String(raw.district_name || defaultDistrict || '').trim();
+      const rawClusterName = String(raw.cluster_name || defaultCluster || '').trim();
+
+      const resolvedGeo = geoResolver
+        ? geoResolver.resolve({
+          stateName: rawStateName,
+          districtName: rawDistrictName,
+          clusterName: rawClusterName,
+        })
+        : null;
+
+      const state_name = resolvedGeo?.state || rawStateName;
+      const district_name = resolvedGeo?.district || rawDistrictName;
+      const cluster_id = raw.cluster_id || resolvedGeo?.cluster_id || null;
+      const cluster_name = raw.cluster_name || resolvedGeo?.cluster_name || rawClusterName || null;
+      const cluster_code = raw.cluster_code || resolvedGeo?.cluster_code || null;
+      const state_id = resolvedGeo?.state_id || null;
+      const district_id = resolvedGeo?.district_id || null;
+
       const cleanGst = raw.gst_number ? String(raw.gst_number).trim().toUpperCase() : null;
       const cleanPincode = raw.pincode ? String(raw.pincode).trim().replace(/\D/g, '') : null;
       const address_line = raw.address_line ? String(raw.address_line).trim() : null;
       const lead_source = raw.lead_source || defaultSource;
-      const epc_type = raw.epc_type ? String(raw.epc_type).trim() : defaultEpcType;
-      const epc_type_id = raw.epc_type_id || defaultEpcTypeId;
+
+      // Auto-resolve EPC Category (Buyer > Verified > Registered) unless explicitly overridden
+      const csvEpcType = raw.epc_type ? String(raw.epc_type).trim() : null;
+      const autoCat = resolveEpcCategory(cleanEmail, cleanMobile, cleanGst);
+      const epc_type = csvEpcType || (!isAutoCategoryMode && defaultEpcType) || (autoCat ? autoCat.name : 'Registered EPC');
+      const epc_type_code = (!csvEpcType && (isAutoCategoryMode || !defaultEpcType) && autoCat) ? autoCat.code : null;
+      const epc_type_id = raw.epc_type_id
+        || (!csvEpcType && !isAutoCategoryMode ? defaultEpcTypeId : null)
+        || (autoCat ? autoCat._id : null);
+
+      const cleanCustomAttrs = {};
+      if (raw.custom_attributes && typeof raw.custom_attributes === 'object' && !Array.isArray(raw.custom_attributes)) {
+        for (const [ck, cv] of Object.entries(raw.custom_attributes)) {
+          const safeCk = String(ck || '').trim().replace(/[.$]/g, '_').replace(/^_+/, '');
+          const safeCv = cv !== undefined && cv !== null ? String(cv).trim() : '';
+          if (safeCk && safeCv) cleanCustomAttrs[safeCk] = safeCv;
+        }
+      }
 
       let interested_products = defaultProducts;
       if (Array.isArray(raw.interested_products) && raw.interested_products.length > 0) {
@@ -1256,29 +1405,43 @@ exports.bulk_create_epc_leads = async (req, res) => {
       const follow_up_date = raw.follow_up_date ? new Date(raw.follow_up_date) : defaultFollowUp;
       const remarks = raw.remarks ? String(raw.remarks).trim() : defaultRemarks;
 
-      // Validation
-      if (!company_name) {
+      // Dynamic Required & Format Validation
+      const emailCheck = validateLeadEmail(cleanEmail);
+      const phoneCheck = validateLeadPhone(raw.mobile_number, { country: 'india' });
+      if (requiredSet.has('company_name') && !company_name) {
         skipped.push({ row: rowNum, company_name: 'Unnamed', mobile_number: cleanMobile, reason: 'Company Name is required' });
         continue;
       }
-      if (!contact_person) {
-        skipped.push({ row: rowNum, company_name, mobile_number: cleanMobile, reason: 'Contact Person is required' });
+      if (requiredSet.has('contact_person') && !contact_person) {
+        skipped.push({ row: rowNum, company_name: company_name || 'Unnamed', mobile_number: cleanMobile, reason: 'Contact Person is required' });
         continue;
       }
-      if (!/^[6-9]\d{9}$/.test(cleanMobile)) {
-        skipped.push({ row: rowNum, company_name, mobile_number: cleanMobile || 'Empty', reason: 'Invalid Indian 10-digit mobile number' });
+      if ((requiredSet.has('mobile_number') && !phoneCheck.valid) || (!phoneCheck.isEmpty && !phoneCheck.valid)) {
+        skipped.push({ row: rowNum, company_name: company_name || 'Unnamed', mobile_number: cleanMobile || 'Empty', reason: phoneCheck.reason || 'Invalid Indian 10-digit mobile number' });
         continue;
       }
-      if (cleanEmail && !/^\S+@\S+\.\S+$/.test(cleanEmail)) {
-        skipped.push({ row: rowNum, company_name, mobile_number: cleanMobile, reason: 'Invalid email address format' });
+      if (requiredSet.has('email') && !emailCheck.valid) {
+        skipped.push({ row: rowNum, company_name, mobile_number: cleanMobile, reason: emailCheck.reason || 'Email Address is required' });
         continue;
       }
-      if (!state_name || !district_name) {
-        skipped.push({ row: rowNum, company_name, mobile_number: cleanMobile, reason: 'State and District are required' });
+      if (!emailCheck.isEmpty && !emailCheck.valid) {
+        skipped.push({ row: rowNum, company_name, mobile_number: cleanMobile, reason: emailCheck.reason || 'Invalid / fake email address' });
         continue;
       }
-      if (allowedStates.length > 0 && !allowedStates.includes(state_name.toLowerCase())) {
+      if (requiredSet.has('state_name') && !state_name) {
+        skipped.push({ row: rowNum, company_name, mobile_number: cleanMobile, reason: 'State is required' });
+        continue;
+      }
+      if (requiredSet.has('district_name') && !district_name) {
+        skipped.push({ row: rowNum, company_name, mobile_number: cleanMobile, reason: 'District is required' });
+        continue;
+      }
+      if (state_name && allowedStates.length > 0 && !allowedStates.includes(state_name.toLowerCase())) {
         skipped.push({ row: rowNum, company_name, mobile_number: cleanMobile, reason: `State "${state_name}" is outside BDE territory` });
+        continue;
+      }
+      if (requiredSet.has('gst_number') && !cleanGst) {
+        skipped.push({ row: rowNum, company_name, mobile_number: cleanMobile, reason: 'GSTIN is required' });
         continue;
       }
       if (cleanGst && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(cleanGst)) {
@@ -1291,7 +1454,7 @@ exports.bulk_create_epc_leads = async (req, res) => {
       }
 
       // Check within uploaded batch duplicates
-      if (seenBatchMobiles.has(cleanMobile)) {
+      if (cleanMobile && seenBatchMobiles.has(cleanMobile)) {
         skipped.push({ row: rowNum, company_name, mobile_number: cleanMobile, reason: 'Duplicate mobile number in this batch' });
         continue;
       }
@@ -1305,7 +1468,7 @@ exports.bulk_create_epc_leads = async (req, res) => {
       }
 
       // Check database duplicates
-      if (existingMobileMap.has(cleanMobile)) {
+      if (cleanMobile && existingMobileMap.has(cleanMobile)) {
         const dup = existingMobileMap.get(cleanMobile);
         skipped.push({ row: rowNum, company_name, mobile_number: cleanMobile, reason: `Mobile already exists (${dup.lead_id} - ${dup.company_name})` });
         continue;
@@ -1324,8 +1487,18 @@ exports.bulk_create_epc_leads = async (req, res) => {
         skipped.push({ row: rowNum, company_name, mobile_number: cleanMobile, reason: 'GSTIN already onboarded as an EPC account' });
         continue;
       }
+      if (cleanEmail && acctByEmail.has(cleanEmail)) {
+        const acct = acctByEmail.get(cleanEmail);
+        skipped.push({ row: rowNum, company_name, mobile_number: cleanMobile, reason: `Email already onboarded as an EPC account (${acct.company_name || acct.email})` });
+        continue;
+      }
+      if (cleanMobile && acctByPhone.has(cleanMobile)) {
+        const acct = acctByPhone.get(cleanMobile);
+        skipped.push({ row: rowNum, company_name, mobile_number: cleanMobile, reason: `Mobile number already onboarded as an EPC account (${acct.company_name || cleanMobile})` });
+        continue;
+      }
 
-      seenBatchMobiles.add(cleanMobile);
+      if (cleanMobile) seenBatchMobiles.add(cleanMobile);
       if (cleanEmail) seenBatchEmails.add(cleanEmail);
       if (cleanGst) seenBatchGsts.add(cleanGst);
 
@@ -1333,22 +1506,42 @@ exports.bulk_create_epc_leads = async (req, res) => {
       const generatedLeadId = `${prefix}${String(nextNum).padStart(4, '0')}`;
       nextNum++;
 
+      if (state_name) stateSummary[state_name] = (stateSummary[state_name] || 0) + 1;
+      if (cluster_name) clusterSummary[cluster_name] = (clusterSummary[cluster_name] || 0) + 1;
+
+      const rowGroupText = String(raw.group || raw.group_name || raw.kit_group || raw.groups || '').trim();
+      const groupMeta = await resolveGroupAssignments({
+        defaultGroupIds: default_settings.default_group_ids || (default_settings.default_group_id ? [default_settings.default_group_id] : []),
+        defaultGroupNames: default_settings.default_group_names || (default_settings.default_group_name ? [default_settings.default_group_name] : []),
+        rowGroupText
+      });
+
       validDocs.push({
         lead_id: generatedLeadId,
-        company_name,
-        contact_person,
+        company_name: company_name || cleanMobile || cleanEmail,
+        contact_person: contact_person || company_name || cleanMobile,
         mobile_number: cleanMobile,
         email: cleanEmail || null,
         gst_number: cleanGst,
         gst_verified: false,
+        state_id,
         state_name,
+        district_id,
         district_name,
+        cluster_id,
+        cluster_name,
+        cluster_code,
         pincode: cleanPincode,
         address_line,
         lead_source,
         interested_products,
         epc_type,
+        epc_type_code,
         epc_type_id,
+        group_ids: groupMeta.group_ids,
+        group_names: groupMeta.group_names,
+        kit_capacity_kw: groupMeta.kit_capacity_kw,
+        custom_attributes: cleanCustomAttrs,
         created_by_bde_id: bdeId,
         current_bde_id: bdeId,
         lead_status: 'New',
@@ -1409,6 +1602,8 @@ exports.bulk_create_epc_leads = async (req, res) => {
         created_count: insertedLeads.length,
         skipped_count: skipped.length,
         skipped_leads: skipped,
+        cluster_summary: clusterSummary,
+        state_summary: stateSummary,
         created_leads: insertedLeads.map(l => ({
           _id: l._id,
           lead_id: l.lead_id,
@@ -1417,12 +1612,31 @@ exports.bulk_create_epc_leads = async (req, res) => {
           mobile_number: l.mobile_number,
           district_name: l.district_name,
           state_name: l.state_name,
+          cluster_name: l.cluster_name,
+          epc_type: l.epc_type,
         })),
       },
     });
   } catch (err) {
     console.error('[bulk_create_epc_leads Error]', err);
     return res.status(500).json({ status: 'error', message: 'Failed to bulk create EPC leads', error: err.message });
+  }
+};
+
+/**
+ * GET /epc-leads/clusters
+ * Returns active Franchisee Clusters for client-side auto-cluster preview during BDE bulk upload.
+ */
+exports.get_epc_lead_clusters = async (req, res) => {
+  try {
+    const clusters = await FranchiseeCluster.find({ deleted_at: null, status: { $ne: 'inactive' } })
+      .select('_id cluster_name cluster_code state_id state_name district_names district_ids color_code status is_active')
+      .sort({ state_name: 1, cluster_name: 1 })
+      .lean();
+    return res.status(200).json({ status: 'success', data: clusters });
+  } catch (err) {
+    console.error('[get_epc_lead_clusters Error]', err);
+    return res.status(500).json({ status: 'error', message: 'Failed to fetch clusters' });
   }
 };
 
@@ -1439,7 +1653,7 @@ async function _syncOnboardedEpcAccountsToLeads(bdeId, territory) {
 exports.list_epc_leads = async (req, res) => {
   try {
     const bdeId = req.user.id;
-    const { search = '', status = '', district = '', state = '', franchisee = '', epc_type = '', page = 1, limit = 50 } = req.query;
+    const { search = '', status = '', district = '', state = '', cluster_name = '', franchisee = '', epc_type = '', group = '', page = 1, limit = 50 } = req.query;
 
     const territories = await _getBdeTerritories(bdeId);
     const territory = territories[0] || null;
@@ -1497,6 +1711,8 @@ exports.list_epc_leads = async (req, res) => {
             { email: { $regex: s, $options: 'i' } },
             { gst_number: { $regex: s, $options: 'i' } },
             { lead_id: { $regex: s, $options: 'i' } },
+            { district_name: { $regex: s, $options: 'i' } },
+            { cluster_name: { $regex: s, $options: 'i' } },
           ],
         },
       ];
@@ -1508,11 +1724,26 @@ exports.list_epc_leads = async (req, res) => {
     if (state && state !== 'all') {
       baseQuery.state_name = new RegExp(`^${state}$`, 'i');
     }
+    if (cluster_name && cluster_name !== 'all') {
+      if (cluster_name === 'unassigned') {
+        baseQuery.$and = [...(baseQuery.$and || []), { $or: [{ cluster_name: null }, { cluster_name: '' }] }];
+      } else {
+        baseQuery.cluster_name = new RegExp(`^${cluster_name}$`, 'i');
+      }
+    }
     if (franchisee && franchisee !== 'all') {
       baseQuery.assigned_franchisee_id = franchisee;
     }
     if (epc_type && epc_type !== 'all') {
       baseQuery.epc_type = new RegExp(`^${epc_type}$`, 'i');
+    }
+    if (group && group !== 'all' && group !== 'ALL') {
+      const gStr = String(group).trim();
+      const gOr = [{ group_names: new RegExp(`^${gStr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') }];
+      if (mongoose.Types.ObjectId.isValid(gStr)) {
+        gOr.push({ group_ids: new mongoose.Types.ObjectId(gStr) });
+      }
+      baseQuery.$and = [...(baseQuery.$and || []), { $or: gOr }];
     }
 
     const query = { ...baseQuery };
@@ -1552,18 +1783,41 @@ exports.list_epc_leads = async (req, res) => {
     }
 
     // EPC Type aggregation counts for BDE leads
-    const typeAgg = await EPCLead.aggregate([
-      { $match: { ...baseQuery, epc_type: { $ne: null } } },
-      { $group: { _id: '$epc_type', count: { $sum: 1 } } }
+    const [typeAgg, clusterAgg] = await Promise.all([
+      EPCLead.aggregate([
+        { $match: { ...baseQuery, epc_type: { $ne: null } } },
+        { $group: { _id: '$epc_type', count: { $sum: 1 } } }
+      ]),
+      EPCLead.aggregate([
+        { $match: { deleted_at: null, $or: [{ current_bde_id: bdeId }, { created_by_bde_id: bdeId }] } },
+        {
+          $group: {
+            _id: { cluster_name: { $ifNull: ['$cluster_name', ''] }, state_name: { $ifNull: ['$state_name', ''] } },
+            cluster_code: { $first: '$cluster_code' },
+            count: { $sum: 1 },
+          },
+        },
+        { $sort: { count: -1 } },
+      ]),
     ]);
     const epcTypeCounts = {};
     typeAgg.forEach(t => { if (t._id) epcTypeCounts[t._id] = t.count; });
+
+    const clusterSummary = clusterAgg
+      .filter(c => c._id?.cluster_name)
+      .map(c => ({
+        cluster_name: c._id.cluster_name,
+        state_name: c._id.state_name || '',
+        cluster_code: c.cluster_code || '',
+        count: c.count,
+      }));
 
     return res.status(200).json({
       status: 'success',
       data: leads,
       stage_counts: stageCounts,
       epc_type_counts: epcTypeCounts,
+      cluster_summary: clusterSummary,
       total_all_leads: totalAll,
       pagination: {
         total: totalAll,
@@ -1614,7 +1868,7 @@ exports.update_epc_lead = async (req, res) => {
     delete updateData.created_by_bde_id;
 
     if (updateData.mobile_number !== undefined) {
-      const cleanMobile = String(updateData.mobile_number || '').trim().replace(/\D/g, '');
+      const cleanMobile = String(updateData.mobile_number || '').trim().replace(/\D/g, '').slice(-10);
       if (!/^[6-9]\d{9}$/.test(cleanMobile)) {
         return res.status(400).json({
           status: 'error',
@@ -1667,6 +1921,42 @@ exports.update_epc_lead = async (req, res) => {
             message: `State "${updateData.state_name}" is outside your assigned territories (${activeTerritories.map(t => t.state_name).join(', ')}).`,
           });
         }
+      }
+    }
+
+    // Prevent updating mobile, email, or GST to a duplicate of another EPCLead or EpcAccount
+    const dupLeadOr = [];
+    const dupAcctOr = [];
+    if (updateData.mobile_number) {
+      dupLeadOr.push({ mobile_number: updateData.mobile_number });
+      dupAcctOr.push(
+        { mobile: updateData.mobile_number },
+        { whatsapp: updateData.mobile_number },
+        { registered_whatsapp: updateData.mobile_number }
+      );
+    }
+    if (updateData.email) {
+      dupLeadOr.push({ email: updateData.email });
+      dupAcctOr.push({ email: updateData.email });
+    }
+    if (updateData.gst_number) {
+      dupLeadOr.push({ gst_number: updateData.gst_number });
+      dupAcctOr.push({ gstin: updateData.gst_number });
+    }
+    if (dupLeadOr.length > 0) {
+      const existingLead = await EPCLead.findOne({ _id: { $ne: id }, deleted_at: null, $or: dupLeadOr }).lean();
+      if (existingLead) {
+        return res.status(409).json({
+          status: 'error',
+          message: `Duplicate EPC lead detected (${existingLead.lead_id} - ${existingLead.company_name}). Email, mobile number, or GSTIN already exists.`,
+        });
+      }
+      const existingAcct = await EpcAccount.findOne({ deleted_at: null, $or: dupAcctOr }).lean();
+      if (existingAcct) {
+        return res.status(409).json({
+          status: 'error',
+          message: `An onboarded EPC account (${existingAcct.company_name || existingAcct.name || existingAcct.email}) already exists with this email, mobile number, or GSTIN.`,
+        });
       }
     }
 
@@ -1899,11 +2189,19 @@ exports.verify_epc_gstin = async (req, res) => {
     if (existingAccount) {
       return res.status(409).json({
         status: 'error',
-        message: `An EPC with GST number ${cleanGst} is already registered under "${existingAccount.name}" (Account: ${existingAccount.email}).`,
+        code: 'DUPLICATE_GSTIN',
+        message: `An EPC with GST number ${cleanGst} is already registered under "${existingAccount.company_name || existingAccount.name}" (Account: ${existingAccount.email}). You cannot onboard this GSTIN again.`,
         existing_account: {
           id: existingAccount._id,
+          gstin: existingAccount.gstin || cleanGst,
           name: existingAccount.name,
+          company_name: existingAccount.company_name || existingAccount.name,
           email: existingAccount.email,
+          mobile: existingAccount.mobile || existingAccount.whatsapp || existingAccount.registered_whatsapp || null,
+          state_name: existingAccount.state_name || null,
+          district_name: existingAccount.district_name || null,
+          status: existingAccount.status || 'approved',
+          onboarded_at: existingAccount.createdAt || null,
           franchisee: existingAccount.onboarded_by_reseller_id?.business_name || null,
         },
       });
@@ -2023,15 +2321,28 @@ exports.onboard_epc_with_gst = async (req, res) => {
 
     const cleanGst = gstin ? gstin.trim().toUpperCase() : null;
     const cleanEmail = email.trim().toLowerCase();
-    const cleanMobile = epcMobile.trim();
+    const cleanMobileRaw = epcMobile.trim();
+    const cleanMobile10 = cleanMobileRaw.replace(/\D/g, '').slice(-10);
+    const cleanMobile = cleanMobile10.length === 10 ? cleanMobile10 : cleanMobileRaw;
     const cleanName = epcCompanyName.trim();
 
-    // Duplicate Check
+    // Duplicate Check across GSTIN, Email, and Mobile/WhatsApp
+    const dupOr = [{ email: cleanEmail }];
+    if (cleanMobileRaw) {
+      dupOr.push({ mobile: cleanMobileRaw }, { whatsapp: cleanMobileRaw }, { registered_whatsapp: cleanMobileRaw });
+    }
+    if (cleanMobile10 && cleanMobile10.length === 10) {
+      dupOr.push({ mobile: cleanMobile10 }, { whatsapp: cleanMobile10 }, { registered_whatsapp: cleanMobile10 });
+    }
     if (cleanGst) {
-      const existing = await EpcAccount.findOne({ gstin: cleanGst, deleted_at: null }).lean();
-      if (existing) {
-        return res.status(409).json({ status: 'error', message: `An EPC account with GSTIN ${cleanGst} already exists.` });
-      }
+      dupOr.push({ gstin: cleanGst });
+    }
+    const existingAccount = await EpcAccount.findOne({ deleted_at: null, $or: dupOr }).lean();
+    if (existingAccount) {
+      return res.status(409).json({
+        status: 'error',
+        message: `An EPC account (${existingAccount.company_name || existingAccount.name || existingAccount.email}) already exists with this email, mobile number, or GSTIN.`,
+      });
     }
 
     const gstPrefix = cleanGst ? cleanGst.substring(0, 2) : null;
@@ -2285,10 +2596,20 @@ exports.onboard_epc_with_gst = async (req, res) => {
         signup_request_id: signupRequest._id,
         company_id: epcCompany._id,
         name: epcAccount.name,
+        company_name: epcAccount.company_name || epcAccount.name,
+        contact_person: epcAccount.contact_person,
         email: epcAccount.email,
+        mobile: epcAccount.mobile || epcAccount.whatsapp,
         gstin: epcAccount.gstin,
+        epc_type: epcAccount.epc_type,
         state_name: finalStateName,
         district_name: finalDistrictName,
+        store_login_url: _resolveSolarStoreLoginUrl(req),
+        credentials: {
+          email: cleanEmail,
+          mobile: cleanMobile,
+          password: initialPassword,
+        },
         assigned_reseller_name: assignedResellerName,
         assigned_reseller_id: assignedResellerId,
         matched_franchisee: targetFranchisee ? {
@@ -2307,6 +2628,161 @@ exports.onboard_epc_with_gst = async (req, res) => {
   } catch (err) {
     console.error('[onboard_epc_with_gst Error]', err);
     return res.status(500).json({ status: 'error', message: 'Failed to onboard EPC', error: err.message });
+  }
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 5b. SHARE EPC LOGIN CREDENTIALS TEMPLATE (WHATSAPP / EMAIL)
+// ─────────────────────────────────────────────────────────────────────────────
+exports.share_epc_credentials = async (req, res) => {
+  try {
+    const bdeId = req.user?.id || req.user?._id;
+    const {
+      epc_account_id,
+      channel = 'both', // 'whatsapp' | 'email' | 'both'
+      email,
+      mobile,
+      company_name,
+      contact_person,
+      gstin,
+      password,
+      login_url,
+    } = req.body || {};
+
+    const selectedChannel = String(channel || '').toLowerCase();
+    if (!['whatsapp', 'email', 'both'].includes(selectedChannel)) {
+      return res.status(400).json({ status: 'error', message: 'Invalid share channel. Use whatsapp, email, or both.' });
+    }
+
+    let epcDoc = null;
+    if (epc_account_id && mongoose.Types.ObjectId.isValid(epc_account_id)) {
+      epcDoc = await EpcAccount.findById(epc_account_id).lean();
+    }
+
+    const targetCompany = (company_name || epcDoc?.company_name || epcDoc?.name || '').trim();
+    const targetContact = (contact_person || epcDoc?.contact_person || targetCompany || 'Partner').trim();
+    const targetEmail = (email || epcDoc?.email || '').trim().toLowerCase();
+    const targetMobileRaw = (mobile || epcDoc?.whatsapp || epcDoc?.mobile || '').trim();
+    const targetMobile10 = targetMobileRaw.replace(/\D/g, '').slice(-10);
+    const targetGstin = (gstin || epcDoc?.gstin || '').trim().toUpperCase();
+    const storeLoginUrl = (login_url || _resolveSolarStoreLoginUrl(req)).trim();
+    const effectivePassword = (password || '').trim();
+
+    if (!effectivePassword) {
+      return res.status(400).json({ status: 'error', message: 'Login password is required to share credentials.' });
+    }
+
+    const wantEmail = selectedChannel === 'email' || selectedChannel === 'both';
+    const wantWhatsapp = selectedChannel === 'whatsapp' || selectedChannel === 'both';
+
+    if (wantEmail && !targetEmail) {
+      return res.status(400).json({ status: 'error', message: 'EPC email address is required to send via Email.' });
+    }
+    if (wantWhatsapp && targetMobile10.length !== 10) {
+      return res.status(400).json({ status: 'error', message: 'Valid 10-digit WhatsApp/Mobile number is required to send via WhatsApp.' });
+    }
+
+    const results = {
+      email: wantEmail ? { attempted: true, sent: false, recipient: targetEmail, error: null } : { attempted: false },
+      whatsapp: wantWhatsapp ? { attempted: true, sent: false, recipient: targetMobile10, error: null } : { attempted: false },
+    };
+
+    if (wantEmail) {
+      try {
+        const subject = `Welcome to SolarKits Store — Login Credentials for ${targetCompany || 'Your EPC Account'}`;
+        const htmlBody = `
+          <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f1f5f9; padding: 32px 16px; color: #0f172a;">
+            <div style="max-width: 580px; margin: 0 auto; background: #ffffff; border-radius: 18px; overflow: hidden; border: 1px solid #e2e8f0; box-shadow: 0 12px 30px rgba(15, 23, 42, 0.08);">
+              <div style="background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); padding: 26px 28px; text-align: center; border-bottom: 4px solid #f97316;">
+                <div style="display: inline-block; background: #ffffff; color: #0f172a; font-weight: 900; font-size: 20px; letter-spacing: 0.5px; padding: 8px 18px; border-radius: 10px; margin-bottom: 10px;">
+                  SOLAR<span style="color: #f97316;">KITS</span>
+                </div>
+                <p style="color: #cbd5e1; margin: 4px 0 0 0; font-size: 13px;">Direct Solar Store • EPC Partner Onboarding</p>
+              </div>
+              <div style="padding: 28px;">
+                <p style="margin: 0 0 12px 0; font-size: 15px;">Dear <strong>${targetContact}</strong>,</p>
+                <p style="margin: 0 0 20px 0; font-size: 14px; color: #475569; line-height: 1.6;">
+                  Congratulations! Your EPC contractor account for <strong>${targetCompany}</strong>${targetGstin ? ` (GSTIN: <code>${targetGstin}</code>)` : ''} is now active with Direct Solar Store procurement access.
+                </p>
+                <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 14px; padding: 18px 20px; margin-bottom: 22px;">
+                  <div style="font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: #2563eb; margin-bottom: 12px;">Your Solar Store Login Credentials</div>
+                  <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
+                    <tr><td style="padding: 6px 0; color: #64748b;">Login Portal:</td><td style="padding: 6px 0; font-weight: 700;"><a href="${storeLoginUrl}" style="color: #2563eb; text-decoration: none;">${storeLoginUrl}</a></td></tr>
+                    <tr><td style="padding: 6px 0; color: #64748b;">Login Email:</td><td style="padding: 6px 0; font-family: monospace; font-weight: 700;">${targetEmail}</td></tr>
+                    ${targetMobile10 ? `<tr><td style="padding: 6px 0; color: #64748b;">Login Mobile:</td><td style="padding: 6px 0; font-family: monospace; font-weight: 700;">${targetMobile10}</td></tr>` : ''}
+                    <tr><td style="padding: 6px 0; color: #64748b;">Password:</td><td style="padding: 6px 0; font-family: monospace; font-weight: 800; color: #1d4ed8;">${effectivePassword}</td></tr>
+                  </table>
+                </div>
+                <div style="text-align: center; margin: 24px 0 8px 0;">
+                  <a href="${storeLoginUrl}" style="display: inline-block; background: #2563eb; color: #ffffff; font-weight: 700; font-size: 14px; padding: 13px 28px; border-radius: 12px; text-decoration: none;">
+                    Login to SolarKits Store →
+                  </a>
+                </div>
+              </div>
+              <div style="background: #f8fafc; padding: 16px 24px; text-align: center; border-top: 1px solid #e2e8f0; font-size: 11px; color: #94a3b8;">
+                Sent by ${req.user?.full_name || 'SolarKits BDE Team'} • &copy; ${new Date().getFullYear()} SolarKits
+              </div>
+            </div>
+          </div>
+        `;
+        await send_mail(targetEmail, subject, htmlBody);
+        results.email.sent = true;
+      } catch (emailErr) {
+        results.email.error = emailErr.message || 'Email delivery failed';
+      }
+    }
+
+    if (wantWhatsapp) {
+      try {
+        const waMessage = [
+          `*SOLARKITS — EPC Store Access Activated*`,
+          ``,
+          `Hello *${targetContact}*,`,
+          `Your EPC account for *${targetCompany}*${targetGstin ? ` (GSTIN: ${targetGstin})` : ''} is now active on the SolarKits Store!`,
+          ``,
+          `*Login Credentials:*`,
+          `• Portal Link: ${storeLoginUrl}`,
+          `• Email: ${targetEmail || 'N/A'}`,
+          `• Mobile: ${targetMobile10}`,
+          `• Password: ${effectivePassword}`,
+          ``,
+          `Click the link above to log in and start ordering solar kits.`,
+        ].join('\n');
+        await sendWhatsAppOTP(targetMobile10, waMessage);
+        results.whatsapp.sent = true;
+      } catch (waErr) {
+        results.whatsapp.error = waErr.message || 'WhatsApp delivery failed';
+      }
+    }
+
+    const anySent = results.email.sent || results.whatsapp.sent;
+
+    await BDEActivityLog.create({
+      bde_id: bdeId,
+      actor_type: 'bde',
+      actor_id: bdeId,
+      actor_name: req.user?.full_name || 'BDE Representative',
+      action: 'EPC_CREDENTIALS_SHARED',
+      notes: `Shared EPC credentials for "${targetCompany}" via ${selectedChannel} (Email sent: ${Boolean(results.email.sent)}, WhatsApp sent: ${Boolean(results.whatsapp.sent)}).`,
+    });
+
+    if (!anySent) {
+      return res.status(502).json({
+        status: 'error',
+        message: 'Failed to send credentials on selected channel(s). Please check delivery settings or use manual share.',
+        results,
+      });
+    }
+
+    return res.status(200).json({
+      status: 'success',
+      message: 'EPC login credentials shared successfully.',
+      results,
+      store_login_url: storeLoginUrl,
+    });
+  } catch (err) {
+    console.error('[share_epc_credentials Error]', err);
+    return res.status(500).json({ status: 'error', message: 'Failed to share EPC credentials', error: err.message });
   }
 };
 
@@ -3346,6 +3822,18 @@ exports.get_bde_lead_detail = async (req, res) => {
 
 exports.update_bde_lead = async (req, res) => {
   try {
+    const body = req.body || {};
+    if (body.mobile_number !== undefined || body.email !== undefined || body.gst_number !== undefined) {
+      const dupCheck = await validateLeadDuplicates({
+        mobile_number: body.mobile_number,
+        email: body.email,
+        gst_number: body.gst_number,
+        excludeLeadId: req.params.id,
+      });
+      if (dupCheck.isDuplicate) {
+        return res.status(409).json({ status: 'error', message: dupCheck.message });
+      }
+    }
     const lead = await BDELead.findOneAndUpdate(
       {
         _id: req.params.id,
@@ -3354,7 +3842,7 @@ exports.update_bde_lead = async (req, res) => {
           { created_by_bde_id: req.user.id },
         ],
       },
-      { $set: req.body },
+      { $set: body },
       { new: true }
     );
     return res.status(200).json({ status: 'success', message: 'Lead updated', data: lead });

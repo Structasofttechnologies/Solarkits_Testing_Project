@@ -8,6 +8,7 @@ import { useEffect } from "react"
 import { checkAuth } from "./features/auth.slice"
 import { fetchCart } from "./features/slice"
 import WebsiteTelemetryTracker from "./Components/WebsiteTelemetryTracker"
+import CookieConsentBanner from "./Components/CookieConsentBanner"
 
 // Landing page (solar-store's own landing)
 import LandingPage from "./Pages/LandingPage.jsx"
@@ -48,6 +49,7 @@ function AppContent() {
   return (
     <>
       <WebsiteTelemetryTracker />
+      <CookieConsentBanner privacyHref="/privacy-policy" />
       <Alert />
       <Toaster position="top-right" />
       <AuthDialog />

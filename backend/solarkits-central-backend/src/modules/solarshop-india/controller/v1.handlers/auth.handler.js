@@ -1,5 +1,26 @@
 const india_core_db = require("../../config/databases").india_core_db;
 const india_solarshop_db = require("../../config/databases").india_solarshop_db;
+const { buildCookieOptions, buildClearCookieOptions, setKnownUserCookie, clearKnownUserCookie } = require("../../../../utils/cookieConfig.util");
+
+const setEpcAuthCookies = (req, res, accessToken, refreshToken, includeAliases = false, accountMeta = null) => {
+    const accessOpts = buildCookieOptions(req, 15 * 60 * 1000);
+    const refreshOpts = buildCookieOptions(req, 7 * 24 * 60 * 60 * 1000);
+    res.cookie("access_token", accessToken, accessOpts);
+    res.cookie("refresh_token", refreshToken, refreshOpts);
+    if (includeAliases) {
+        res.cookie("token", accessToken, accessOpts);
+        res.cookie("refreshToken", refreshToken, refreshOpts);
+    }
+    if (accountMeta) {
+        setKnownUserCookie(req, res, {
+            email: accountMeta.email,
+            phone: accountMeta.whatsapp,
+            name: accountMeta.name,
+            epc_id: accountMeta._id,
+            source: "auth_session"
+        });
+    }
+};
 
 // Models - India Core DB
 const EpcCompany = require("../../models/india_core_db/epc_companies.schema");
@@ -24,6 +45,9 @@ const { sendWhatsAppOTP } = require("../../utils/whatsapp");
 const yourbulksms = require("../../../admin-panel/utils/yourbulksms");
 const { sign_token, decode_token } = require("../../utils/jsonwebtoken");
 const { performGstVerification } = require("../../../admin-panel/services/gst.verification.service");
+const GstVerificationLog = require("../../../admin-panel/models/india_solarshop_db/gst_verification_logs.schema");
+const { promoteMatchingSegmentLeads } = require("../../../admin-panel/marketing/services/segmentPromotion.service");
+const { resolveEpcRegisteredGeoAndGst } = require("../../utils/epcGeoScope.util");
 const bcrypt = require("bcrypt");
 const mongoose = require("mongoose");
 
@@ -459,18 +483,30 @@ const create_account = async (req, res) => {
             });
         }
 
-        // 🔥 Duplicate check
+        // 🔥 Duplicate check across email, mobile/whatsapp, registered_whatsapp, and GSTIN
+        const cleanGstinDup = gstin ? String(gstin).trim().toUpperCase() : null;
+        const dupOr = [
+            { email: email },
+            { whatsapp: finalWhatsapp },
+            { whatsapp: cleanMobile },
+            { mobile: finalWhatsapp },
+            { mobile: cleanMobile },
+            { registered_whatsapp: finalWhatsapp },
+            { registered_whatsapp: cleanMobile }
+        ];
+        if (cleanGstinDup) dupOr.push({ gstin: cleanGstinDup });
+
         const existing = await EpcAccount.findOne({
-            $or: [{ email: email }, { whatsapp: finalWhatsapp }],
+            $or: dupOr,
             status: { $in: ['approved', 'pending'] },
             deleted_at: null
         });
 
         if (existing) {
             await session.abortTransaction();
-            return res.status(400).json({
+            return res.status(409).json({
                 success: false,
-                message: "Account already exists"
+                message: "Account already exists with this email, mobile number, or GSTIN"
             });
         }
 
@@ -577,6 +613,9 @@ const create_account = async (req, res) => {
         await EpcMarketingConsent.create([
             {
                 epc_id: account._id,
+                company_name: name,
+                registered_email: email,
+                registered_mobile: finalWhatsapp,
                 email_consent: emailConsent,
                 whatsapp_consent: whatsappConsent,
                 consent_source: 'signup',
@@ -587,6 +626,31 @@ const create_account = async (req, res) => {
         ], { session });
 
         await session.commitTransaction();
+
+        try {
+            const candidateGst = finalGstin || cleanGstin;
+            let verifiedLog = null;
+            let shouldPromote = Boolean(is_gstin_active && candidateGst);
+            if (!shouldPromote && candidateGst) {
+                verifiedLog = await GstVerificationLog.findOne({ gstin: candidateGst, is_valid: true }).lean();
+                if (verifiedLog) shouldPromote = true;
+            }
+            if (shouldPromote) {
+                await promoteMatchingSegmentLeads({
+                    email,
+                    phone: finalWhatsapp,
+                    gstin: candidateGst,
+                    epcAccount: account,
+                    legalName: verifiedLog?.legal_name || company_name || name,
+                    tradeName: verifiedLog?.trade_name || company_name || name,
+                    stateId: state,
+                    districtId: district,
+                    verificationStatus: 'verified_automatic'
+                });
+            }
+        } catch (promoErr) {
+            console.warn('[create_account] Segment promotion notice:', promoErr.message);
+        }
 
         return res.json({
             success: true,
@@ -690,37 +754,18 @@ const login = async (req, res) => {
                 { expiresIn: "7d" }
             );
 
-            res.cookie("access_token", accessToken, {
-                httpOnly: true,
-                secure: process.env.NODE_ENV === "production",
-                sameSite: "strict",
-                maxAge: 15 * 60 * 1000
-            });
-            res.cookie("token", accessToken, {
-                httpOnly: true,
-                secure: process.env.NODE_ENV === "production",
-                sameSite: "strict",
-                maxAge: 15 * 60 * 1000
-            });
+            setEpcAuthCookies(req, res, accessToken, refreshToken, true, account);
 
-            res.cookie("refresh_token", refreshToken, {
-                httpOnly: true,
-                secure: process.env.NODE_ENV === "production",
-                sameSite: "strict",
-                maxAge: 7 * 24 * 60 * 60 * 1000
-            });
-            res.cookie("refreshToken", refreshToken, {
-                httpOnly: true,
-                secure: process.env.NODE_ENV === "production",
-                sameSite: "strict",
-                maxAge: 7 * 24 * 60 * 60 * 1000
-            });
-
-            const primaryLoc = await EpcAccountLocation.findOne({
-                account_id: account._id,
-                is_primary: true,
-                deleted_at: null
-            }).populate(["state_id", "district_id"]).lean();
+            const {
+                primaryLocation,
+                registeredStates,
+                registeredDistricts,
+                gstNumbers,
+                gstCount,
+                gstin: resolvedGstin,
+                stateDoc,
+                districtDoc
+            } = await resolveEpcRegisteredGeoAndGst(account);
 
             return res.json({
                 success: true,
@@ -736,10 +781,15 @@ const login = async (req, res) => {
                     role: account.role || "owner",
                     status: account.status,
                     company_id: account.company_id,
-                    primaryLocation: primaryLoc ? {
-                        state: primaryLoc.state_id,
-                        district: primaryLoc.district_id
-                    } : null
+                    gstin: resolvedGstin,
+                    gstNumbers,
+                    gstCount,
+                    state_name: stateDoc ? stateDoc.name : account.state_name,
+                    district_name: districtDoc ? districtDoc.name : account.district_name,
+                    onboarding_source: account.onboarding_source || 'direct',
+                    primaryLocation,
+                    registeredStates,
+                    registeredDistricts
                 }
             });
         }
@@ -934,87 +984,18 @@ const login = async (req, res) => {
         }
 
         // 🍪 Cookies & Helper
-        const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production';
-        res.cookie("access_token", accessToken, {
-            httpOnly: true,
-            secure: isHttps,
-            sameSite: isHttps ? "none" : "lax",
-            maxAge: 15 * 60 * 1000
-        });
+        setEpcAuthCookies(req, res, accessToken, refreshToken, false, account);
 
-        res.cookie("refresh_token", refreshToken, {
-            httpOnly: true,
-            secure: isHttps,
-            sameSite: isHttps ? "none" : "lax",
-            maxAge: 7 * 24 * 60 * 60 * 1000
-        });
-
-        const _resolveEpcPrimaryLocation = async (accountDoc) => {
-            let location = await EpcAccountLocation.findOne({
-                account_id: accountDoc._id,
-                is_primary: true,
-                deleted_at: null
-            }).lean();
-
-            let stateDoc = null;
-            let districtDoc = null;
-
-            if (location && location.state_id && location.district_id) {
-                [stateDoc, districtDoc] = await Promise.all([
-                    GeoLevel1.findById(location.state_id).select('name').lean(),
-                    GeoLevel2.findById(location.district_id).select('name').lean()
-                ]);
-            }
-
-            // Fallback: check accountDoc.states and accountDoc.districts
-            if (!stateDoc && accountDoc.states && accountDoc.states.length > 0) {
-                stateDoc = await GeoLevel1.findById(accountDoc.states[0]).select('name').lean();
-            }
-            if (!stateDoc && accountDoc.state_name) {
-                stateDoc = await GeoLevel1.findOne({ name: new RegExp(`^${accountDoc.state_name.trim()}$`, 'i') }).select('name').lean();
-            }
-
-            if (!districtDoc && accountDoc.districts && accountDoc.districts.length > 0) {
-                districtDoc = await GeoLevel2.findById(accountDoc.districts[0]).select('name').lean();
-            }
-            if (!districtDoc && accountDoc.district_name && stateDoc) {
-                districtDoc = await GeoLevel2.findOne({
-                    level_1: stateDoc._id,
-                    name: new RegExp(`^${accountDoc.district_name.trim()}$`, 'i')
-                }).select('name').lean();
-            }
-
-            // Auto-create/repair EpcAccountLocation if docs exist
-            if (stateDoc && districtDoc && (!location || !location.state_id || !location.district_id)) {
-                try {
-                    await EpcAccountLocation.findOneAndUpdate(
-                        { account_id: accountDoc._id, is_primary: true },
-                        {
-                            account_id: accountDoc._id,
-                            state_id: stateDoc._id,
-                            district_id: districtDoc._id,
-                            is_primary: true,
-                            deleted_at: null
-                        },
-                        { upsert: true }
-                    );
-                } catch (locErr) {
-                    console.warn("EpcAccountLocation auto-repair error:", locErr.message);
-                }
-            }
-
-            const primaryLocation = (stateDoc && districtDoc) ? {
-                state: { id: stateDoc._id.toString(), name: stateDoc.name },
-                district: { id: districtDoc._id.toString(), name: districtDoc.name }
-            } : null;
-
-            const registeredStates = stateDoc ? [{ id: stateDoc._id.toString(), name: stateDoc.name }] : [];
-            const registeredDistricts = districtDoc ? [{ id: districtDoc._id.toString(), name: districtDoc.name }] : [];
-
-            return { primaryLocation, registeredStates, registeredDistricts, stateDoc, districtDoc };
-        };
-
-        const { primaryLocation, registeredStates, registeredDistricts, stateDoc, districtDoc } = await _resolveEpcPrimaryLocation(account);
+        const {
+            primaryLocation,
+            registeredStates,
+            registeredDistricts,
+            gstNumbers,
+            gstCount,
+            gstin: resolvedGstin,
+            stateDoc,
+            districtDoc
+        } = await resolveEpcRegisteredGeoAndGst(account);
 
         let resellerData = null;
         const resId = account.onboarded_by_reseller_id || account.primary_reseller_id;
@@ -1047,7 +1028,9 @@ const login = async (req, res) => {
                 email: account.email,
                 status: account.status || "approved",
                 company_id: account.company_id,
-                gstin: account.gstin || null,
+                gstin: resolvedGstin,
+                gstNumbers,
+                gstCount,
                 state_name: stateDoc ? stateDoc.name : account.state_name,
                 district_name: districtDoc ? districtDoc.name : account.district_name,
                 onboarding_source: account.onboarding_source || 'direct',
@@ -1125,20 +1108,7 @@ const refresh_token = async (req, res) => {
             { expiresIn: "15m" }
         );
 
-        const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production';
-        res.cookie("access_token", newAccessToken, {
-            httpOnly: true,
-            secure: isHttps,
-            sameSite: isHttps ? "none" : "lax",
-            maxAge: 15 * 60 * 1000
-        });
-
-        res.cookie("refresh_token", newRefreshToken, {
-            httpOnly: true,
-            secure: isHttps,
-            sameSite: isHttps ? "none" : "lax",
-            maxAge: 7 * 24 * 60 * 60 * 1000
-        });
+        setEpcAuthCookies(req, res, newAccessToken, newRefreshToken, false);
 
         return res.json({
             success: true,
@@ -1167,8 +1137,12 @@ const logout = async (req, res) => {
             );
         }
 
-        res.clearCookie("access_token");
-        res.clearCookie("refresh_token");
+        const clearOpts = buildClearCookieOptions(req);
+        res.clearCookie("access_token", clearOpts);
+        res.clearCookie("token", clearOpts);
+        res.clearCookie("refresh_token", clearOpts);
+        res.clearCookie("refreshToken", clearOpts);
+        clearKnownUserCookie(req, res);
 
         return res.json({
             success: true,
@@ -1320,12 +1294,7 @@ const verify_forgot_password_otp = async (req, res) => {
             { expiresIn: "10m" }
         );
 
-        res.cookie("forgot_password_token", resetToken, {
-            httpOnly: true,
-            secure: process.env.NODE_ENV === "production",
-            sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
-            maxAge: 10 * 60 * 1000
-        });
+        res.cookie("forgot_password_token", resetToken, buildCookieOptions(req, 10 * 60 * 1000));
 
         return res.json({
             success: true,
@@ -1380,7 +1349,7 @@ const reset_password = async (req, res) => {
             { password_hash: hash }
         );
 
-        res.clearCookie("forgot_password_token");
+        res.clearCookie("forgot_password_token", buildClearCookieOptions(req));
 
         return res.json({
             success: true,
@@ -1446,66 +1415,16 @@ const get_me = async (req, res) => {
             });
         }
 
-        let location = await EpcAccountLocation.findOne({
-            account_id: user._id,
-            is_primary: true,
-            deleted_at: null
-        }).lean();
-
-        let stateDoc = null;
-        let districtDoc = null;
-
-        if (location && location.state_id && location.district_id) {
-            [stateDoc, districtDoc] = await Promise.all([
-                GeoLevel1.findById(location.state_id).select('name').lean(),
-                GeoLevel2.findById(location.district_id).select('name').lean()
-            ]);
-        }
-
-        // Fallback: check user.states and user.districts or state_name / district_name
-        if (!stateDoc && user.states && user.states.length > 0) {
-            stateDoc = await GeoLevel1.findById(user.states[0]).select('name').lean();
-        }
-        if (!stateDoc && user.state_name) {
-            stateDoc = await GeoLevel1.findOne({ name: new RegExp(`^${user.state_name.trim()}$`, 'i') }).select('name').lean();
-        }
-
-        if (!districtDoc && user.districts && user.districts.length > 0) {
-            districtDoc = await GeoLevel2.findById(user.districts[0]).select('name').lean();
-        }
-        if (!districtDoc && user.district_name && stateDoc) {
-            districtDoc = await GeoLevel2.findOne({
-                level_1: stateDoc._id,
-                name: new RegExp(`^${user.district_name.trim()}$`, 'i')
-            }).select('name').lean();
-        }
-
-        // Auto-create/repair EpcAccountLocation if docs exist
-        if (stateDoc && districtDoc && (!location || !location.state_id || !location.district_id)) {
-            try {
-                await EpcAccountLocation.findOneAndUpdate(
-                    { account_id: user._id, is_primary: true },
-                    {
-                        account_id: user._id,
-                        state_id: stateDoc._id,
-                        district_id: districtDoc._id,
-                        is_primary: true,
-                        deleted_at: null
-                    },
-                    { upsert: true }
-                );
-            } catch (locErr) {
-                console.warn("EpcAccountLocation auto-repair error:", locErr.message);
-            }
-        }
-
-        const primaryLocation = (stateDoc && districtDoc) ? {
-            state: { id: stateDoc._id.toString(), name: stateDoc.name },
-            district: { id: districtDoc._id.toString(), name: districtDoc.name }
-        } : null;
-
-        const registeredStates = stateDoc ? [{ id: stateDoc._id.toString(), name: stateDoc.name }] : [];
-        const registeredDistricts = districtDoc ? [{ id: districtDoc._id.toString(), name: districtDoc.name }] : [];
+        const {
+            primaryLocation,
+            registeredStates,
+            registeredDistricts,
+            gstNumbers,
+            gstCount,
+            gstin: resolvedGstin,
+            stateDoc,
+            districtDoc
+        } = await resolveEpcRegisteredGeoAndGst(user);
 
         let resellerData = null;
         if (user.onboarded_by_reseller_id) {
@@ -1536,7 +1455,9 @@ const get_me = async (req, res) => {
                 status: user.status || 'approved',
                 whatsapp: user.whatsapp,
                 company_id: user.company_id,
-                gstin: user.gstin || null,
+                gstin: resolvedGstin,
+                gstNumbers,
+                gstCount,
                 state_name: stateDoc ? stateDoc.name : user.state_name,
                 district_name: districtDoc ? districtDoc.name : user.district_name,
                 onboarding_source: user.onboarding_source || 'direct',

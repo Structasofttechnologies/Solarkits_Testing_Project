@@ -24,9 +24,14 @@ import {
   ExternalLink,
   ShoppingBag,
   Zap,
+  X,
+  Send,
+  MessageCircle,
+  Share2,
 } from 'lucide-react';
 import api from '../services/api';
 import { useBdeAuth } from '../context/BdeAuthContext';
+import logoImg from '../assets/logo.png';
 
 const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
 
@@ -36,13 +41,17 @@ export default function BdeEpcOnboardingWizard() {
   const navigate = useNavigate();
   const initialLead = location.state?.lead || null;
 
-  const [step, setStep] = useState(1); // 1 = GST Verify, 2 = EPC Details, 3 = Store Access Confirmation, 4 = Success
+  const [step, setStep] = useState(1); // 1 = GST Verify, 2 = EPC Details, 3 = Store Access, 4 = Success, 5 = Share Credentials
 
   // Step 1: GST Verification State
   const [gstInput, setGstInput] = useState(initialLead?.gst_number || '');
   const [verifyingGst, setVerifyingGst] = useState(false);
   const [gstError, setGstError] = useState('');
   const [gstResult, setGstResult] = useState(null);
+
+  // Duplicate GSTIN Popup State
+  const [showDuplicateModal, setShowDuplicateModal] = useState(false);
+  const [duplicateAccount, setDuplicateAccount] = useState(null);
 
   // Step 2: EPC Account Details
   const [formData, setFormData] = useState({
@@ -53,8 +62,8 @@ export default function BdeEpcOnboardingWizard() {
     email: initialLead?.email || '',
     password: '',
     address: initialLead?.address_line || '',
-    state_name: initialLead?.state_name || 'Maharashtra',
-    district_name: initialLead?.district_name || 'Pune',
+    state_name: initialLead?.state_name || '',
+    district_name: initialLead?.district_name || '',
     pincode: initialLead?.pincode || '',
     epc_type: initialLead?.epc_type || '',
   });
@@ -62,6 +71,13 @@ export default function BdeEpcOnboardingWizard() {
   const [onboardingLoading, setOnboardingLoading] = useState(false);
   const [createdEpcAccount, setCreatedEpcAccount] = useState(null);
   const [copiedCredentials, setCopiedCredentials] = useState(false);
+
+  // Step 5: Share Credentials State
+  const [shareChannel, setShareChannel] = useState('both'); // 'whatsapp' | 'email' | 'both'
+  const [shareEmail, setShareEmail] = useState('');
+  const [shareMobile, setShareMobile] = useState('');
+  const [shareSending, setShareSending] = useState(false);
+  const [shareResult, setShareResult] = useState(null);
 
   // Fetch Dynamic Active EPC Classification Types from Admin Master
   useEffect(() => {
@@ -84,6 +100,8 @@ export default function BdeEpcOnboardingWizard() {
     if (e) e.preventDefault();
     const cleanGst = gstInput.trim().toUpperCase();
     setGstError('');
+    setShowDuplicateModal(false);
+    setDuplicateAccount(null);
 
     if (!cleanGst) {
       setGstError('Please enter a valid GST number');
@@ -118,7 +136,13 @@ export default function BdeEpcOnboardingWizard() {
         setGstError(res.data?.message || 'GST verification failed');
       }
     } catch (err) {
-      setGstError(err.response?.data?.message || 'Could not verify GSTIN. Duplicate registration or invalid credentials.');
+      // Handle Duplicate GSTIN with Popup
+      if (err.response?.status === 409 && err.response?.data?.existing_account) {
+        setDuplicateAccount(err.response.data.existing_account);
+        setShowDuplicateModal(true);
+      } else {
+        setGstError(err.response?.data?.message || 'Could not verify GSTIN. Please try again.');
+      }
     } finally {
       setVerifyingGst(false);
     }
@@ -141,6 +165,9 @@ export default function BdeEpcOnboardingWizard() {
 
       if (res.data?.status === 'success') {
         setCreatedEpcAccount(res.data.data);
+        // Pre-fill share fields from onboard response
+        setShareEmail(res.data.data?.credentials?.email || formData.email || '');
+        setShareMobile(res.data.data?.credentials?.mobile || formData.mobile || '');
         setStep(4);
 
         // Notify Admin Panel & other listening tabs
@@ -161,12 +188,38 @@ export default function BdeEpcOnboardingWizard() {
     }
   };
 
+  const defaultPassword = formData.password?.trim() || createdEpcAccount?.credentials?.password || 'SolarEPC@2026';
+  const storeLoginUrl = createdEpcAccount?.store_login_url || '';
+
   const handleCopyCredentials = () => {
-    const defaultPass = formData.password || 'SolarEPC@2026';
-    const text = `SolarKits Store Access Credentials:\nURL: https://solarkits.in\nEmail: ${formData.email}\nPassword: ${defaultPass}\nCompany: ${formData.company_name}\nGSTIN: ${gstResult?.gstin || gstInput}`;
+    const text = `SolarKits Store Access Credentials:\nURL: ${storeLoginUrl || 'https://store.solarkits.in/auth/login'}\nEmail: ${formData.email}\nMobile: ${formData.mobile}\nPassword: ${defaultPassword}\nCompany: ${formData.company_name}\nGSTIN: ${gstResult?.gstin || gstInput}`;
     navigator.clipboard.writeText(text);
     setCopiedCredentials(true);
     setTimeout(() => setCopiedCredentials(false), 2500);
+  };
+
+  // ── Step 5: Share Credentials via API ──
+  const handleShareCredentials = async () => {
+    setShareSending(true);
+    setShareResult(null);
+    try {
+      const res = await api.post('/epc/share-credentials', {
+        epc_account_id: createdEpcAccount?.epc_account_id || createdEpcAccount?.epc_id,
+        channel: shareChannel,
+        email: shareEmail,
+        mobile: shareMobile,
+        company_name: formData.company_name,
+        contact_person: formData.contact_person,
+        gstin: gstResult?.gstin || gstInput.trim().toUpperCase(),
+        password: defaultPassword,
+        login_url: storeLoginUrl,
+      });
+      setShareResult({ success: true, message: res.data?.message || 'Credentials shared successfully!', results: res.data?.results });
+    } catch (err) {
+      setShareResult({ success: false, message: err.response?.data?.message || 'Failed to share credentials. Use manual copy instead.' });
+    } finally {
+      setShareSending(false);
+    }
   };
 
   const handleResetWizard = () => {
@@ -174,6 +227,10 @@ export default function BdeEpcOnboardingWizard() {
     setGstInput('');
     setGstResult(null);
     setCreatedEpcAccount(null);
+    setShareResult(null);
+    setShareChannel('both');
+    setShareEmail('');
+    setShareMobile('');
     setFormData({
       lead_id: '',
       company_name: '',
@@ -182,14 +239,12 @@ export default function BdeEpcOnboardingWizard() {
       email: '',
       password: '',
       address: '',
-      state_name: 'Gujarat',
-      district_name: 'Ahmedabad',
+      state_name: '',
+      district_name: '',
       pincode: '',
-      epc_type: 'New EPC',
+      epc_type: epcTypes.length > 0 ? epcTypes[0].name : '',
     });
   };
-
-  const defaultPassword = formData.password?.trim() || 'SolarEPC@2026';
 
   if (canOnboardEpc === false) {
     return (
@@ -211,8 +266,114 @@ export default function BdeEpcOnboardingWizard() {
     );
   }
 
+  // ── 5-Step Labels ──
+  const stepLabels = [
+    { num: 1, title: 'GST Verification', sub: 'Validate & Duplicate check' },
+    { num: 2, title: 'Company Confirmation', sub: 'Contact & account setup' },
+    { num: 3, title: 'Solar Store Access', sub: 'Setup & permissions' },
+    { num: 4, title: 'Onboarded', sub: 'Account activated' },
+    { num: 5, title: 'Share Credentials', sub: 'Send via WhatsApp/Email' },
+  ];
+
   return (
     <div className="max-w-4xl mx-auto space-y-6">
+      {/* ── DUPLICATE GSTIN MODAL ── */}
+      {showDuplicateModal && duplicateAccount && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-3xl border border-rose-200 shadow-2xl max-w-lg w-full p-0 overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+            {/* Modal Header */}
+            <div className="bg-gradient-to-r from-rose-50 to-rose-100 p-5 flex items-start justify-between border-b border-rose-200">
+              <div className="flex items-center gap-3">
+                <div className="w-12 h-12 rounded-2xl bg-rose-600 text-white flex items-center justify-center shadow-md shadow-rose-600/20">
+                  <AlertTriangle className="w-6 h-6" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-rose-900">Duplicate GSTIN Detected</h3>
+                  <p className="text-[11px] text-rose-700 mt-0.5">This GSTIN is already registered in the system</p>
+                </div>
+              </div>
+              <button
+                onClick={() => { setShowDuplicateModal(false); setDuplicateAccount(null); }}
+                className="p-1.5 hover:bg-rose-200 rounded-lg transition"
+              >
+                <X className="w-4 h-4 text-rose-600" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-5 space-y-4">
+              <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl text-xs text-rose-800 leading-relaxed">
+                <strong>You cannot onboard this GSTIN again.</strong> An EPC contractor account with the same GSTIN already exists. Each GSTIN can only be registered once in the SolarKits system.
+              </div>
+
+              <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl space-y-2.5 text-xs">
+                <div className="flex justify-between items-center pb-2 border-b border-slate-200/80">
+                  <strong className="text-slate-800 font-bold flex items-center gap-1.5">
+                    <Building2 className="w-4 h-4 text-slate-600" /> Existing EPC Account
+                  </strong>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${duplicateAccount.status === 'approved' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                    }`}>
+                    {duplicateAccount.status || 'Registered'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div>
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Company</span>
+                    <span className="font-bold text-slate-900">{duplicateAccount.company_name || duplicateAccount.name}</span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">GSTIN</span>
+                    <span className="font-mono font-bold text-slate-900">{duplicateAccount.gstin}</span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Email</span>
+                    <span className="font-mono text-slate-800">{duplicateAccount.email}</span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Mobile</span>
+                    <span className="font-mono text-slate-800">{duplicateAccount.mobile || 'N/A'}</span>
+                  </div>
+                  {(duplicateAccount.state_name || duplicateAccount.district_name) && (
+                    <div className="col-span-2">
+                      <span className="text-[10px] uppercase font-bold text-slate-400 block">Territory</span>
+                      <span className="font-semibold text-slate-800">
+                        {[duplicateAccount.district_name, duplicateAccount.state_name].filter(Boolean).join(', ')}
+                      </span>
+                    </div>
+                  )}
+                  {duplicateAccount.franchisee && (
+                    <div className="col-span-2">
+                      <span className="text-[10px] uppercase font-bold text-slate-400 block">Assigned Franchisee</span>
+                      <span className="font-semibold text-blue-700">{duplicateAccount.franchisee}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Modal Footer */}
+            <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3">
+              <button
+                onClick={() => navigate('/epc-leads')}
+                className="px-4 py-2 bg-white border border-slate-200 text-slate-700 font-bold rounded-xl text-xs hover:bg-slate-100 transition"
+              >
+                View EPC Leads
+              </button>
+              <button
+                onClick={() => {
+                  setShowDuplicateModal(false);
+                  setDuplicateAccount(null);
+                  setGstInput('');
+                }}
+                className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs transition shadow-md shadow-blue-600/20"
+              >
+                Enter Another GSTIN
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Header Banner */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -245,70 +406,47 @@ export default function BdeEpcOnboardingWizard() {
         </button>
       </div>
 
-      {/* 4-Step Progress Indicator */}
+      {/* 5-Step Progress Indicator */}
       <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs">
         <div className="flex items-center justify-between">
-          {/* Step 1 */}
-          <div className="flex items-center gap-3">
-            <div
-              className={`w-9 h-9 rounded-2xl flex items-center justify-center font-black text-xs transition ${step >= 1 ? 'bg-blue-600 text-white shadow-md shadow-blue-600/20' : 'bg-slate-100 text-slate-400'
-                }`}
-            >
-              1
-            </div>
-            <div className="hidden sm:block">
-              <span className="text-xs font-bold text-slate-800 block">GST Verification</span>
-              <span className="text-[10px] text-slate-400">Validate & Duplicate check</span>
-            </div>
-          </div>
-
-          <div className={`flex-1 h-0.5 mx-3 ${step >= 2 ? 'bg-blue-600' : 'bg-slate-200'}`} />
-
-          {/* Step 2 */}
-          <div className="flex items-center gap-3">
-            <div
-              className={`w-9 h-9 rounded-2xl flex items-center justify-center font-black text-xs transition ${step >= 2 ? 'bg-blue-600 text-white shadow-md shadow-blue-600/20' : 'bg-slate-100 text-slate-400'
-                }`}
-            >
-              2
-            </div>
-            <div className="hidden sm:block">
-              <span className="text-xs font-bold text-slate-800 block">Company Confirmation</span>
-              <span className="text-[10px] text-slate-400">Contact & account setup</span>
-            </div>
-          </div>
-
-          <div className={`flex-1 h-0.5 mx-3 ${step >= 3 ? 'bg-blue-600' : 'bg-slate-200'}`} />
-
-          {/* Step 3 */}
-          <div className="flex items-center gap-3">
-            <div
-              className={`w-9 h-9 rounded-2xl flex items-center justify-center font-black text-xs transition ${step >= 3 ? 'bg-blue-600 text-white shadow-md shadow-blue-600/20' : 'bg-slate-100 text-slate-400'
-                }`}
-            >
-              3
-            </div>
-            <div className="hidden sm:block">
-              <span className="text-xs font-bold text-slate-800 block">Solar Store Access</span>
-              <span className="text-[10px] text-slate-400">Setup & permissions</span>
-            </div>
-          </div>
-
-          <div className={`flex-1 h-0.5 mx-3 ${step >= 4 ? 'bg-emerald-600' : 'bg-slate-200'}`} />
-
-          {/* Step 4 */}
-          <div className="flex items-center gap-3">
-            <div
-              className={`w-9 h-9 rounded-2xl flex items-center justify-center font-black text-xs transition ${step >= 4 ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/20' : 'bg-slate-100 text-slate-400'
-                }`}
-            >
-              <Check className="w-4 h-4" />
-            </div>
-            <div className="hidden sm:block">
-              <span className="text-xs font-bold text-slate-800 block">Onboarded</span>
-              <span className="text-[10px] text-slate-400">Store Access Active</span>
-            </div>
-          </div>
+          {stepLabels.map((s, i) => (
+            <React.Fragment key={s.num}>
+              <div className="flex items-center gap-3">
+                <div
+                  className={`w-9 h-9 rounded-2xl flex items-center justify-center font-black text-xs transition ${s.num === 5
+                      ? step >= 5
+                        ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
+                        : 'bg-slate-100 text-slate-400'
+                      : s.num === 4
+                        ? step >= 4
+                          ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/20'
+                          : 'bg-slate-100 text-slate-400'
+                        : step >= s.num
+                          ? 'bg-blue-600 text-white shadow-md shadow-blue-600/20'
+                          : 'bg-slate-100 text-slate-400'
+                    }`}
+                >
+                  {s.num === 4 ? <Check className="w-4 h-4" /> : s.num === 5 ? <Share2 className="w-4 h-4" /> : s.num}
+                </div>
+                <div className="hidden sm:block">
+                  <span className="text-xs font-bold text-slate-800 block">{s.title}</span>
+                  <span className="text-[10px] text-slate-400">{s.sub}</span>
+                </div>
+              </div>
+              {i < stepLabels.length - 1 && (
+                <div className={`flex-1 h-0.5 mx-3 ${s.num === 4
+                    ? step >= 5
+                      ? 'bg-indigo-600'
+                      : 'bg-slate-200'
+                    : step > s.num
+                      ? s.num >= 3
+                        ? 'bg-emerald-600'
+                        : 'bg-blue-600'
+                      : 'bg-slate-200'
+                  }`} />
+              )}
+            </React.Fragment>
+          ))}
         </div>
       </div>
 
@@ -413,7 +551,9 @@ export default function BdeEpcOnboardingWizard() {
             </div>
             <div>
               <span className="text-[10px] uppercase font-bold text-emerald-800 block">State & District Jurisdiction</span>
-              <span className="font-bold text-slate-900">{formData.state_name} ({formData.district_name})</span>
+              <span className="font-bold text-slate-900">
+                {formData.state_name || 'Not Resolved'} ({formData.district_name || 'Not Resolved'})
+              </span>
             </div>
           </div>
 
@@ -614,11 +754,11 @@ export default function BdeEpcOnboardingWizard() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-blue-200/60 text-xs">
               <div>
                 <span className="text-[10px] uppercase font-bold text-slate-500 block">Territory Jurisdiction</span>
-                <span className="font-semibold text-slate-800">{formData.district_name}, {formData.state_name}</span>
+                <span className="font-semibold text-slate-800">{formData.district_name || '—'}, {formData.state_name || '—'}</span>
               </div>
               <div>
                 <span className="text-[10px] uppercase font-bold text-slate-500 block">EPC Tier</span>
-                <span className="font-semibold text-slate-800">{formData.epc_type}</span>
+                <span className="font-semibold text-slate-800">{formData.epc_type || '—'}</span>
               </div>
               <div>
                 <span className="text-[10px] uppercase font-bold text-slate-500 block">Procurement Channel</span>
@@ -644,7 +784,7 @@ export default function BdeEpcOnboardingWizard() {
               </div>
               <div className="p-2.5 bg-white rounded-xl border border-slate-200">
                 <span className="text-[10px] uppercase font-bold text-slate-400 block">Initial Password</span>
-                <span className="font-mono font-bold text-blue-700">{defaultPassword}</span>
+                <span className="font-mono font-bold text-blue-700">{formData.password?.trim() || 'SolarEPC@2026'}</span>
                 <span className="text-[10px] text-slate-500 block mt-0.5">Can be changed after login</span>
               </div>
             </div>
@@ -709,7 +849,7 @@ export default function BdeEpcOnboardingWizard() {
         </div>
       )}
 
-      {/* STEP 4: ONBOARDING SUCCESS WITH STORE ACCESS */}
+      {/* STEP 4: ONBOARDING SUCCESS */}
       {step === 4 && (
         <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-8 text-center space-y-6">
           <div className="w-16 h-16 rounded-3xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto shadow-md shadow-emerald-600/10">
@@ -763,9 +903,17 @@ export default function BdeEpcOnboardingWizard() {
               <span className="text-slate-400 font-bold uppercase text-[10px]">Store Password:</span>
               <span className="font-mono font-bold text-blue-600">{defaultPassword}</span>
             </div>
+            {storeLoginUrl && (
+              <div className="flex justify-between items-center py-1 border-b border-slate-200">
+                <span className="text-slate-400 font-bold uppercase text-[10px]">Store Login:</span>
+                <a href={storeLoginUrl} target="_blank" rel="noopener noreferrer" className="font-mono font-bold text-blue-600 hover:underline text-[11px] flex items-center gap-1">
+                  {storeLoginUrl} <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+            )}
             <div className="flex justify-between items-center py-1 border-b border-slate-200">
               <span className="text-slate-400 font-bold uppercase text-[10px]">Territory:</span>
-              <span className="font-semibold text-slate-900">{formData.district_name}, {formData.state_name}</span>
+              <span className="font-semibold text-slate-900">{formData.district_name || '—'}, {formData.state_name || '—'}</span>
             </div>
             <div className="flex justify-between items-center py-1">
               <span className="text-slate-400 font-bold uppercase text-[10px]">Store Access Status:</span>
@@ -777,10 +925,16 @@ export default function BdeEpcOnboardingWizard() {
 
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
             <button
+              onClick={() => setStep(5)}
+              className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs transition flex items-center gap-1.5 shadow-md shadow-indigo-600/20"
+            >
+              <Share2 className="w-4 h-4" /> Share Credentials with EPC <ArrowRight className="w-4 h-4" />
+            </button>
+            <button
               onClick={() => navigate('/epc-leads')}
               className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs transition flex items-center gap-1.5 shadow-md shadow-blue-600/20"
             >
-              <Store className="w-4 h-4" /> View in BDE Leads & Assign Franchisee
+              <Store className="w-4 h-4" /> View in BDE Leads
             </button>
             <button
               onClick={handleResetWizard}
@@ -788,6 +942,242 @@ export default function BdeEpcOnboardingWizard() {
             >
               Onboard Another EPC
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* STEP 5: SHARE CREDENTIALS TEMPLATE WITH SOLARKITS LOGO */}
+      {step === 5 && (
+        <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 sm:p-8 space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="space-y-1">
+              <span className="text-[11px] font-bold text-indigo-600 uppercase flex items-center gap-1">
+                <Share2 className="w-3.5 h-3.5 text-indigo-600" /> Share Credentials
+              </span>
+              <h2 className="text-lg font-black text-slate-900">
+                Send Login Credentials to EPC
+              </h2>
+              <p className="text-xs text-slate-500">
+                Share the branded SolarKits Welcome Template with login credentials via WhatsApp, Email, or both.
+              </p>
+            </div>
+            <button
+              onClick={() => setStep(4)}
+              className="text-xs font-bold text-slate-500 hover:text-slate-800 flex items-center gap-1 self-start sm:self-auto"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" /> Back to Summary
+            </button>
+          </div>
+
+          {/* ── Branded SolarKits Welcome Template / Pamphlet Preview ── */}
+          <div className="max-w-xl mx-auto">
+            <div className="rounded-2xl border border-slate-200 overflow-hidden shadow-lg shadow-slate-200/60">
+              {/* Template Header with Logo */}
+              <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 p-6 text-center border-b-4 border-orange-500">
+                <img
+                  src={logoImg}
+                  alt="SolarKits"
+                  className="h-10 w-auto mx-auto mb-2 object-contain"
+                />
+                <p className="text-slate-400 text-[11px] font-semibold tracking-wider uppercase">
+                  Direct Solar Store • EPC Partner Onboarding
+                </p>
+              </div>
+
+              {/* Template Body */}
+              <div className="p-6 space-y-4 bg-white">
+                <div className="text-center space-y-1">
+                  <span className="inline-block px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-black uppercase tracking-wider">
+                    <Zap className="w-3 h-3 inline text-emerald-600 mr-1" /> Welcome to SolarKits
+                  </span>
+                  <h3 className="text-base font-black text-slate-900">
+                    Your EPC Account is Active!
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Dear <strong className="text-slate-800">{formData.contact_person || formData.company_name}</strong>, your EPC contractor account is now live.
+                  </p>
+                </div>
+
+                {/* Company Info */}
+                <div className="p-3 bg-blue-50/60 border border-blue-200/80 rounded-xl grid grid-cols-2 gap-2 text-[11px]">
+                  <div>
+                    <span className="text-[9px] uppercase font-bold text-blue-800/70 block">Company</span>
+                    <span className="font-bold text-slate-900">{formData.company_name}</span>
+                  </div>
+                  <div>
+                    <span className="text-[9px] uppercase font-bold text-blue-800/70 block">GSTIN</span>
+                    <span className="font-mono font-bold text-slate-900">{gstResult?.gstin || gstInput}</span>
+                  </div>
+                </div>
+
+                {/* Credentials Box */}
+                <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+                  <div className="text-[10px] font-black text-blue-700 uppercase tracking-wider pb-1 border-b border-slate-200 flex items-center gap-1.5">
+                    <Lock className="w-3.5 h-3.5" /> Your Solar Store Login Credentials
+                  </div>
+                  <div className="space-y-1.5 text-xs">
+                    {storeLoginUrl && (
+                      <div className="flex justify-between items-center">
+                        <span className="text-slate-500">Login Portal:</span>
+                        <span className="font-mono font-bold text-blue-600 text-[11px]">{storeLoginUrl}</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between items-center">
+                      <span className="text-slate-500">Email:</span>
+                      <span className="font-mono font-bold text-slate-900">{formData.email}</span>
+                    </div>
+                    <div className="flex justify-between items-center">
+                      <span className="text-slate-500">Mobile:</span>
+                      <span className="font-mono font-bold text-slate-900">{formData.mobile}</span>
+                    </div>
+                    <div className="flex justify-between items-center">
+                      <span className="text-slate-500">Password:</span>
+                      <span className="font-mono font-black text-blue-700">{defaultPassword}</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* CTA Button in Template */}
+                <div className="text-center pt-1">
+                  <div className="inline-block bg-blue-600 text-white font-bold text-xs px-6 py-2.5 rounded-xl">
+                    Login to SolarKits Store →
+                  </div>
+                </div>
+              </div>
+
+              {/* Template Footer */}
+              <div className="bg-slate-50 border-t border-slate-200 px-6 py-3 text-center text-[10px] text-slate-400">
+                © {new Date().getFullYear()} SolarKits Solar Ecosystem • Direct Solar Store
+              </div>
+            </div>
+          </div>
+
+          {/* ── Channel Selection & Recipient ── */}
+          <div className="max-w-xl mx-auto space-y-4">
+            <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl space-y-4">
+              <div className="text-xs font-black text-slate-800 flex items-center gap-1.5">
+                <Send className="w-4 h-4 text-indigo-600" /> Select Sharing Channel
+              </div>
+
+              {/* Channel Toggle */}
+              <div className="flex gap-2">
+                {[
+                  { key: 'whatsapp', label: 'WhatsApp', icon: MessageCircle, color: 'emerald' },
+                  { key: 'email', label: 'Email', icon: Mail, color: 'blue' },
+                  { key: 'both', label: 'Both', icon: Send, color: 'indigo' },
+                ].map((ch) => (
+                  <button
+                    key={ch.key}
+                    onClick={() => setShareChannel(ch.key)}
+                    className={`flex-1 px-3 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition border ${shareChannel === ch.key
+                        ? ch.color === 'emerald'
+                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-md shadow-emerald-600/20'
+                          : ch.color === 'blue'
+                            ? 'bg-blue-600 text-white border-blue-600 shadow-md shadow-blue-600/20'
+                            : 'bg-indigo-600 text-white border-indigo-600 shadow-md shadow-indigo-600/20'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                      }`}
+                  >
+                    <ch.icon className="w-4 h-4" /> {ch.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Recipient Fields */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {(shareChannel === 'whatsapp' || shareChannel === 'both') && (
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">WhatsApp / Mobile Number</label>
+                    <input
+                      type="tel"
+                      value={shareMobile}
+                      onChange={(e) => setShareMobile(e.target.value)}
+                      placeholder="10-digit mobile number"
+                      className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2.5 text-xs text-slate-800 font-mono focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                )}
+                {(shareChannel === 'email' || shareChannel === 'both') && (
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Email Address</label>
+                    <input
+                      type="email"
+                      value={shareEmail}
+                      onChange={(e) => setShareEmail(e.target.value)}
+                      placeholder="contractor@email.com"
+                      className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2.5 text-xs text-slate-800 font-mono focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Send Button */}
+              <button
+                onClick={handleShareCredentials}
+                disabled={shareSending}
+                className="w-full px-5 py-3 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold rounded-xl text-xs transition shadow-md shadow-indigo-600/20 flex items-center justify-center gap-2"
+              >
+                {shareSending ? (
+                  <>
+                    <RotateCw className="w-4 h-4 animate-spin" /> Sending Credentials...
+                  </>
+                ) : (
+                  <>
+                    <Send className="w-4 h-4" /> Send Credentials Now
+                  </>
+                )}
+              </button>
+
+              {/* Share Result */}
+              {shareResult && (
+                <div className={`p-3.5 rounded-2xl text-xs flex items-start gap-2.5 ${shareResult.success
+                    ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                    : 'bg-rose-50 border border-rose-200 text-rose-700'
+                  }`}>
+                  {shareResult.success ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                  )}
+                  <div>
+                    <strong className="block font-bold">{shareResult.success ? 'Sent Successfully!' : 'Delivery Issue'}</strong>
+                    <span>{shareResult.message}</span>
+                    {shareResult.results && (
+                      <div className="mt-1.5 space-y-0.5 text-[10px]">
+                        {shareResult.results.email?.attempted && (
+                          <div>Email: {shareResult.results.email.sent ? '✅ Delivered' : `❌ Failed${shareResult.results.email.error ? ` — ${shareResult.results.email.error}` : ''}`}</div>
+                        )}
+                        {shareResult.results.whatsapp?.attempted && (
+                          <div>WhatsApp: {shareResult.results.whatsapp.sent ? '✅ Delivered' : `❌ Failed${shareResult.results.whatsapp.error ? ` — ${shareResult.results.whatsapp.error}` : ''}`}</div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Manual Fallback */}
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <button
+                onClick={handleCopyCredentials}
+                className="px-4 py-2 bg-white border border-slate-200 text-slate-700 font-bold rounded-xl text-xs hover:bg-slate-50 transition flex items-center gap-1.5"
+              >
+                {copiedCredentials ? <><Check className="w-3.5 h-3.5 text-emerald-600" /> Copied!</> : <><Copy className="w-3.5 h-3.5" /> Copy Credentials</>}
+              </button>
+              <button
+                onClick={() => navigate('/epc-leads')}
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs transition shadow-md shadow-blue-600/20 flex items-center gap-1.5"
+              >
+                <Store className="w-4 h-4" /> View in BDE Leads
+              </button>
+              <button
+                onClick={handleResetWizard}
+                className="px-4 py-2 bg-white border border-slate-200 text-slate-700 font-bold rounded-xl text-xs hover:bg-slate-50 transition"
+              >
+                Onboard Another EPC
+              </button>
+            </div>
           </div>
         </div>
       )}

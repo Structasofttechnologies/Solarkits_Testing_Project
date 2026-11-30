@@ -146,6 +146,18 @@ const DEFAULT_FRANCHISE_CONTENT = {
 const DEFAULT_SOLAR_STORE_CONTENT = {
   website_key: 'solar-store',
   sections: {
+    header: {
+      announcement_enabled: true,
+      announcement_items: [
+        "⚡ India's #1 Solar Kits & EPC Marketplace",
+        "🎁 Free Pan-India Delivery on Orders Above ₹5,000",
+        "📋 GST Input Tax Invoicing on Every Order",
+        "☀️ PM Surya Ghar Muft Bijli Yojana Subsidy Ready Kits",
+        "🛡️ 25-Year Performance Warranty on Solar Panels",
+        "📞 Solar Helpline: 1800-XXX-XXXX (Mon–Sat, 9AM–6PM)",
+        "🤝 Become a Franchise Partner — High ROI & Territory Exclusivity",
+      ],
+    },
     hero: {
       enabled: true,
       slides: [
@@ -996,33 +1008,11 @@ exports.get_content = async (req, res) => {
       }
     }
 
-    // Auto-migrate legacy dummy items in solar-store to real industry types & national best sellers
+    // Only backfill completely missing top-level sections without overwriting admin edits/deletions
     if (website_key === 'solar-store' && doc && doc.sections) {
       let needsSave = false;
-      const prods = doc.sections.featured_products?.items || [];
-      const hasDummyProducts = prods.some(p => (p.name || '').includes('Smart On-Grid') || p.price === 48000);
-      if (hasDummyProducts || prods.length === 0) {
-        if (!doc.sections.featured_products) doc.sections.featured_products = {};
-        doc.sections.featured_products.items = DEFAULT_SOLAR_STORE_CONTENT.sections.featured_products.items;
-        needsSave = true;
-      }
-      const cats = doc.sections.categories?.items || [];
-      const hasDummyCats = cats.some(c => c.name === 'On-Grid Solar Kits' && !cats.some(x => x.name?.includes('Solar PV')));
-      const isMissingRural = !cats.some(x => (x.name || '').toLowerCase().includes('rural'));
-      if (hasDummyCats || cats.length < 7 || isMissingRural) {
-        if (!doc.sections.categories) doc.sections.categories = {};
-        doc.sections.categories.items = DEFAULT_SOLAR_STORE_CONTENT.sections.categories.items;
-        needsSave = true;
-      }
-            const footerBox = doc.sections.footer?.consultation_box;
-      if (!footerBox || !footerBox.heading || (footerBox.heading && footerBox.heading.includes('switch to solar'))) {
-        if (!doc.sections.footer) doc.sections.footer = {};
-        doc.sections.footer.consultation_box = {
-          badge: 'BULK ORDER & EPC INQUIRY',
-          heading: 'Want to Order Bulk Solar Kits? Send Query to Us',
-          subtitle: 'Direct wholesale B2B pricing, pan-India fast dispatch & dedicated BDE engineer assigned to your account.',
-          button_text: 'Send Bulk Query',
-        };
+      if (!doc.sections.header) {
+        doc.sections.header = DEFAULT_SOLAR_STORE_CONTENT.sections.header;
         needsSave = true;
       }
       if (!doc.sections.policies || !doc.sections.policies.privacy_policy) {
@@ -1172,22 +1162,8 @@ exports.get_public_solar_store_content = async (req, res) => {
     }
 
     const sections = JSON.parse(JSON.stringify(doc.sections || DEFAULT_SOLAR_STORE_CONTENT.sections));
-    if (sections && sections.hero && Array.isArray(sections.hero.slides)) {
-      sections.hero.slides = sections.hero.slides.map((s) => {
-        const slide = { ...s };
-        if (slide.cta1) {
-          slide.cta1 = { ...slide.cta1, href: '/shop' };
-        }
-        if (slide.cta2 && slide.cta2.label && /buy\s*now|calculate\s*savings/i.test(slide.cta2.label)) {
-          delete slide.cta2;
-        }
-        return slide;
-      });
-    }
-    if (sections && sections.footer) {
-      if (!sections.footer.floating_whatsapp) sections.footer.floating_whatsapp = {};
-      sections.footer.floating_whatsapp.number = '917777939842';
-      sections.footer.phone = '+91 77779 39842';
+    if (!sections.header) {
+      sections.header = DEFAULT_SOLAR_STORE_CONTENT.sections.header;
     }
 
     return res.status(200).json({

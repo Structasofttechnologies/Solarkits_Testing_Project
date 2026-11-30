@@ -1646,7 +1646,7 @@ export default function ComboKitFormDrawer({
                                                                 </button>
                                                                 {isSectionOpen(bosGroupKey) && (
                                                                     <div className="space-y-6 p-5">
-                                                                        <div className="grid grid-cols-1 gap-6 rounded-xl border border-border/60 bg-surface-hover/30 p-4 md:grid-cols-2">
+                                                                        <div className="grid grid-cols-1 gap-6 rounded-xl border border-border/60 bg-surface-hover/30 p-4">
                                                                             <div className="space-y-1.5">
                                                                                 <label className="ml-1 text-[10px] font-bold uppercase tracking-wider text-text-secondary">
                                                                                     Standard Brand for {bk.name}
@@ -1665,40 +1665,8 @@ export default function ComboKitFormDrawer({
                                                                                 />
                                                                                 <p className="ml-1 mt-0.5 text-[9px] italic text-text-muted">
                                                                                     Applied to all items unless custom brand
-                                                                                    is selected.
+                                                                                    is selected. Component images are automatically loaded from SKU Master.
                                                                                 </p>
-                                                                            </div>
-                                                                            <div className="space-y-3">
-                                                                                <CustomFilePicker
-                                                                                    label={`Upload Image for ${bk.name} *`}
-                                                                                    accept="image/*"
-                                                                                    onChange={(e) => {
-                                                                                        const file = e.target.files?.[0];
-                                                                                        if (file) {
-                                                                                            setBosImageFiles((prev) => ({
-                                                                                                ...prev,
-                                                                                                [groupIdx]: file,
-                                                                                            }));
-                                                                                        }
-                                                                                    }}
-                                                                                />
-                                                                                {bosImageFiles[groupIdx] ? (
-                                                                                    <div className="flex items-center gap-1.5 text-[10px] font-bold text-emerald-600">
-                                                                                        <FaCheckCircle /> Selected:{" "}
-                                                                                        {bosImageFiles[groupIdx].name}
-                                                                                    </div>
-                                                                                ) : bk.image ? (
-                                                                                    <div className="space-y-1">
-                                                                                        <p className="text-[9px] font-bold uppercase tracking-wider text-text-muted">
-                                                                                            Current BOS Image:
-                                                                                        </p>
-                                                                                        <img
-                                                                                            src={bk.image}
-                                                                                            alt="Current BOS"
-                                                                                            className="h-12 w-auto rounded border border-border object-cover"
-                                                                                        />
-                                                                                    </div>
-                                                                                ) : null}
                                                                             </div>
                                                                         </div>
                                                                         <div className="space-y-4">
@@ -1927,18 +1895,39 @@ export default function ComboKitFormDrawer({
                                                                                                         )}
                                                                                                 </div>
                                                                                             </div>
-                                                                                            <SkuSpecsLink
-                                                                                                skuId={item.sku_id}
-                                                                                                skuDetailsCache={
-                                                                                                    skuDetailsCache
-                                                                                                }
-                                                                                                fetchSkuDetails={
-                                                                                                    fetchSkuDetails
-                                                                                                }
-                                                                                                setActiveViewingSku={
-                                                                                                    setActiveViewingSku
-                                                                                                }
-                                                                                            />
+                                                                                            <div className="flex flex-wrap items-center justify-between gap-3">
+                                                                                                <SkuSpecsLink
+                                                                                                    skuId={item.sku_id}
+                                                                                                    skuDetailsCache={
+                                                                                                        skuDetailsCache
+                                                                                                    }
+                                                                                                    fetchSkuDetails={
+                                                                                                        fetchSkuDetails
+                                                                                                    }
+                                                                                                    setActiveViewingSku={
+                                                                                                        setActiveViewingSku
+                                                                                                    }
+                                                                                                />
+                                                                                                {(() => {
+                                                                                                    const selectedOption = (bosComponentSkus[cacheKey] || []).find(o => o.value === item.sku_id);
+                                                                                                    const skuDetail = item.sku_id ? skuDetailsCache[item.sku_id] : null;
+                                                                                                    const rawImg = skuDetail?.sku_image || skuDetail?.product_image || selectedOption?.image || "";
+                                                                                                    if (!item.sku_id || !rawImg) return null;
+                                                                                                    const resolvedImg = rawImg.startsWith("/") ? `${API_URL.replace(/\/admin-api.*$|\/api.*$/, "")}${rawImg}` : rawImg;
+                                                                                                    return (
+                                                                                                        <div className="flex items-center gap-2 rounded-lg border border-border/60 bg-surface px-2.5 py-1.5">
+                                                                                                            <img
+                                                                                                                src={resolvedImg}
+                                                                                                                alt={item.name || "SKU"}
+                                                                                                                className="h-9 w-9 rounded border border-border object-contain bg-white"
+                                                                                                            />
+                                                                                                            <span className="text-[9px] font-bold uppercase tracking-wider text-text-muted">
+                                                                                                                SKU Master Image
+                                                                                                            </span>
+                                                                                                        </div>
+                                                                                                    );
+                                                                                                })()}
+                                                                                            </div>
                                                                                         </div>
                                                                                     );
                                                                                 })}

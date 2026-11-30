@@ -38,6 +38,8 @@ export default function Footer({ footerConfig }) {
   const address = footerConfig?.address || "1 Tirupati Ind area, 150 Feet Ring Rd, behind patidar auto consultant, near Umiya chowk, Rajkot, Gujarat 360004";
 
   const shopLinks = footerConfig?.shop_links && footerConfig.shop_links.length > 0 ? footerConfig.shop_links : SHOP_LINKS;
+  const newsletterHeading = footerConfig?.newsletter_heading || "Solar tips, once a week";
+  const newsletterSubtitle = footerConfig?.newsletter_subtitle || "Useful tips, subsidy updates and offers. No spam.";
   const copyright = footerConfig?.copyright_text || `© ${new Date().getFullYear()} SolarKits™ Pvt. Ltd. All Rights Reserved.`;
 
   // Bulk Lead Form State
@@ -152,7 +154,7 @@ export default function Footer({ footerConfig }) {
     <footer className="relative overflow-hidden bg-navy text-white">
       <div className="pointer-events-none absolute -right-28 top-24 h-72 w-72 rounded-full bg-primary-500/10 blur-3xl" />
 
-      <div className="mx-auto max-w-7xl px-4 pt-8 sm:px-6 lg:px-8">
+      <div className="w-full px-4 pt-8 sm:px-6 lg:px-8">
         {/* Bulk Solar Kits EPC Inquiry Banner */}
         <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-primary-600 via-primary-500 to-navy-800 px-6 py-8 shadow-2xl shadow-black/20 md:px-10">
           <div className="absolute -right-16 -top-20 h-64 w-64 rounded-full border-[40px] border-white/10 pointer-events-none" />
@@ -176,7 +178,7 @@ export default function Footer({ footerConfig }) {
             </div>
 
             {/* Right: Dynamic Bulk Lead Form */}
-            <div className="w-full lg:max-w-xl">
+            <div className="w-full lg:max-w-2xl">
               <AnimatePresence mode="wait">
                 {successData ? (
                   <motion.div
@@ -283,7 +285,7 @@ export default function Footer({ footerConfig }) {
 
                       {/* GSTIN Field (Encouraged for Tax Invoices & Verification, not strictly mandatory) */}
                       <div>
-                        <div className="flex items-center justify-between mb-1">
+                        <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
                           <label className="block text-[11px] font-semibold uppercase tracking-wider text-white/90">
                             GSTIN (15-Digit GST Number)
                           </label>
@@ -419,9 +421,9 @@ export default function Footer({ footerConfig }) {
           </div>
 
           <div className="md:col-span-2 lg:col-span-3">
-            <h4 className="text-xs font-bold uppercase tracking-[0.18em] text-white">Solar tips, once a week</h4>
+            <h4 className="text-xs font-bold uppercase tracking-[0.18em] text-white">{newsletterHeading}</h4>
             <p className="mt-3 text-sm leading-6 text-white/55">
-              Useful tips, subsidy updates and offers. No spam.
+              {newsletterSubtitle}
             </p>
             <form className="mt-5 flex overflow-hidden rounded-xl border border-white/15 bg-white/5 focus-within:border-accent/70">
               <input
@@ -440,7 +442,7 @@ export default function Footer({ footerConfig }) {
 
       {/* Slim copyright & payment bar */}
       <div className="border-t border-white/10 bg-black/10">
-        <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-5 text-xs text-white/45 sm:px-6 lg:flex-row lg:items-center lg:justify-between lg:px-8">
+        <div className="flex w-full flex-col gap-4 px-4 py-5 text-xs text-white/45 sm:px-6 lg:flex-row lg:items-center lg:justify-between lg:px-8">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
             <span>{copyright}</span>
             <span className="hidden sm:inline text-white/20">•</span>
