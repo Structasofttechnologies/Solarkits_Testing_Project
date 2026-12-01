@@ -278,6 +278,25 @@ const leadMasterSchema = new mongoose.Schema(
       ref: 'cms_users',
       default: null
     },
+    is_archived: {
+      type: Boolean,
+      default: false,
+      index: true
+    },
+    archived_at: {
+      type: Date,
+      default: null
+    },
+    archived_by_name: {
+      type: String,
+      default: null,
+      trim: true
+    },
+    archive_reason: {
+      type: String,
+      default: null,
+      trim: true
+    },
     deleted_at: {
       type: Date,
       default: null,

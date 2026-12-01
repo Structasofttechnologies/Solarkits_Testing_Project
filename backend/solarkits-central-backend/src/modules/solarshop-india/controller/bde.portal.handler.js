@@ -54,6 +54,8 @@ const {
   EpcSignupRequest,
   TrialKitOrder,
   FranchiseeCluster,
+  EpcQuote,
+  EpcQuoteFollowup,
 } = require('../../admin-panel/models/india_solarshop_db');
 const { buildGeoAndClusterResolver } = require('../../admin-panel/marketing/services/segmentGeo.service');
 const { resolveGroupAssignments } = require('../../admin-panel/marketing/services/groupCatalog.service');
@@ -266,6 +268,13 @@ exports.login_bde = async (req, res) => {
       return res.status(401).json({
         status: 'error',
         message: 'Invalid 4-digit PIN. Please verify or contact administrator.',
+      });
+    }
+
+    if (bde.is_archived) {
+      return res.status(403).json({
+        status: 'error',
+        message: 'Your BDE account has been archived. Please contact administrator.',
       });
     }
 
@@ -1670,7 +1679,7 @@ exports.list_epc_leads = async (req, res) => {
         {
           deleted_at: null,
           $or: [{ current_bde_id: bdeId }, { assigned_bde_id: bdeId }],
-          state_name: { $nin: statePatterns, $ne: null },
+          state_name: { $nin: [...statePatterns, null, ''] },
         },
         {
           $set: {
@@ -1688,16 +1697,17 @@ exports.list_epc_leads = async (req, res) => {
     // Strictly scoped to leads belonging to this BDE
     const baseQuery = {
       deleted_at: null,
+      is_archived: { $ne: true },
       $or: [
         { current_bde_id: bdeId },
         { created_by_bde_id: bdeId },
       ],
     };
 
-    // Strictly restrict leads to BDE's assigned territory state(s)
+    // Restrict leads to BDE's assigned territory state(s), while still showing leads created/assigned with empty/missing state
     if (bdeStates.length > 0) {
       const statePatterns = bdeStates.map((s) => new RegExp(`^${s}$`, 'i'));
-      baseQuery.state_name = { $in: statePatterns };
+      baseQuery.state_name = { $in: [...statePatterns, null, ''] };
     }
 
     if (search && search.trim()) {
@@ -3007,6 +3017,7 @@ exports.get_my_franchisees = async (req, res) => {
 
     const query = {
       deleted_at: null,
+      is_archived: { $ne: true },
       $or: [{ bde_id: bdeId }, { original_bde_id: bdeId }],
     };
     if (stateName) {
@@ -3028,7 +3039,7 @@ exports.get_franchisee_performance = async (req, res) => {
     const territory = await _getBdeTerritoryScope(bdeId);
     const stateName = territory?.state_name;
 
-    const query = { deleted_at: null };
+    const query = { deleted_at: null, is_archived: { $ne: true } };
     if (stateName) {
       query.$or = [{ bde_id: bdeId }, { 'address.state_name': new RegExp(`^${stateName}$`, 'i') }];
     } else {
@@ -3301,6 +3312,7 @@ exports.get_territory_order_history = async (req, res) => {
     }
     const territoryEpcs = await EpcAccount.find({
       deleted_at: null,
+      is_archived: { $ne: true },
       $or: [
         { bde_id: bdeId },
         ...(stateName ? [{ 'primaryLocation.state': new RegExp('^' + stateName + '$', 'i') }, { working_states: new RegExp('^' + stateName + '$', 'i') }] : [])
@@ -3605,7 +3617,7 @@ exports.get_franchisee_ranking = async (req, res) => {
     const territory = await _getBdeTerritoryScope(bdeId);
     const stateName = territory?.state_name;
 
-    const query = { deleted_at: null };
+    const query = { deleted_at: null, is_archived: { $ne: true } };
     if (stateName) {
       query.$or = [{ bde_id: bdeId }, { 'address.state_name': new RegExp(`^${stateName}$`, 'i') }];
     } else {
@@ -3769,6 +3781,7 @@ exports.list_bde_leads = async (req, res) => {
         { created_by_bde_id: bdeId },
       ],
       deleted_at: null,
+      is_archived: { $ne: true },
     };
 
     if (stage && stage.trim()) {
@@ -4179,6 +4192,7 @@ exports.get_bde_onboarded_epcs = async (req, res) => {
 
     const query = {
       deleted_at: null,
+      is_archived: { $ne: true },
       $or: orConditions,
     };
 
@@ -4747,6 +4761,7 @@ exports.get_franchisee_epc_buyers = async (req, res) => {
     // 2. Also fetch active EPC accounts assigned to this franchisee or onboarded by this BDE
     const epcQuery = {
       deleted_at: null,
+      is_archived: { $ne: true },
       $or: [
         { primary_reseller_id: franchiseeId },
         { onboarded_by_reseller_id: franchiseeId },
@@ -5241,36 +5256,169 @@ exports.get_bde_po_detail = async (req, res) => {
  */
 exports.get_sidebar_counts = async (req, res) => {
   try {
-    const bdeId = req.bde?._id;
+    const bdeId = req.bde?._id || req.user?.id;
     if (!bdeId) {
       return res.status(401).json({ success: false, message: 'BDE unauthorized' });
     }
 
-    const [unreadNotifs, epcLeadsCount, franchiseeLeadsCount] = await Promise.all([
-      BDENotification.countDocuments({
-        bde_id: bdeId,
-        is_read: false,
-      }).catch(() => 0),
+    const territories = await _getBdeTerritories(bdeId).catch(() => []);
+    const territory = territories[0] || (await _getBdeTerritoryScope(bdeId).catch(() => null));
+    const stateName = territory?.state_name;
+    const bdeStates = [...new Set(territories.map((t) => t.state_name?.trim()).filter(Boolean))];
+    const statePatterns = bdeStates.map((s) => new RegExp(`^${s}$`, 'i'));
+    const fQuery = { deleted_at: null };
+    const fOr = [{ bde_id: bdeId }, { original_bde_id: bdeId }];
+    if (stateName) fOr.push({ 'address.state_name': new RegExp(`^${stateName}$`, 'i') });
+    fQuery.$or = fOr;
 
-      EPCLead.countDocuments({
-        $or: [{ assigned_bde_id: bdeId }, { current_bde_id: bdeId }],
-        deleted_at: null,
-        status: { $nin: ['onboarded', 'converted'] },
-      }).catch(() => 0),
+    const franchisees = await Reseller.find(fQuery).select('_id').lean().catch(() => []);
+    const fIds = franchisees.map((f) => f._id);
 
-      BDELead.countDocuments({
-        bde_id: bdeId,
-        stage: { $nin: ['converted_won', 'lost'] },
-        deleted_at: null,
-      }).catch(() => 0),
+    const endOfToday = new Date();
+    endOfToday.setHours(23, 59, 59, 999);
+    const last7Days = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+
+    const epcLeadScope = {
+      $or: [{ current_bde_id: bdeId }, { created_by_bde_id: bdeId }],
+      deleted_at: null,
+      is_archived: { $ne: true },
+      ...(statePatterns.length > 0 ? { state_name: { $in: [...statePatterns, null, ''] } } : {}),
+    };
+    const bdeLeadScope = {
+      $or: [{ current_bde_id: bdeId }, { created_by_bde_id: bdeId }],
+      deleted_at: null,
+      is_archived: { $ne: true },
+    };
+    const epcAccountScope = {
+      deleted_at: null,
+      is_archived: { $ne: true },
+      $or: [{ onboarded_by_bde_id: bdeId }, { assigned_bde_id: bdeId }],
+    };
+    const trialKitScope = {
+      order_status: { $ne: 'cancelled' },
+      'cancellation.is_cancelled': { $ne: true },
+      $or: [
+        { bde_id: bdeId },
+        ...(stateName ? [{ 'delivery_details.shipping_address.state': new RegExp(`^${stateName}$`, 'i') }] : []),
+      ],
+    };
+    const quoteScope = {
+      deleted_at: null,
+      $or: [{ bde_id: bdeId }, ...(fIds.length > 0 ? [{ franchisee_id: { $in: fIds } }] : [])],
+    };
+    const followupScope = {
+      $or: [{ bde_id: bdeId }, ...(fIds.length > 0 ? [{ franchisee_id: { $in: fIds } }] : [])],
+    };
+    const poScope = {
+      deleted_at: null,
+      order_type: { $in: ['po_order', 'bulk_po'] },
+      $or: [
+        { created_by_role: 'BDE', 'status_history.changed_by': bdeId },
+        ...(fIds.length > 0 ? [{ franchisee_id: { $in: fIds } }, { reseller_id: { $in: fIds } }] : []),
+      ],
+    };
+    const orderScope = {
+      deleted_at: null,
+      $or: [
+        { created_by: bdeId },
+        ...(fIds.length > 0 ? [{ reseller_id: { $in: fIds } }, { franchisee_id: { $in: fIds } }] : []),
+      ],
+    };
+    const storeSetupScope = {
+      $or: [
+        { current_bde_id: bdeId },
+        { original_bde_id: bdeId },
+        ...(fIds.length > 0 ? [{ franchisee_id: { $in: fIds } }] : []),
+      ],
+    };
+
+    const [
+      notificationsTotal,
+      unreadNotifs,
+      goalsTotal,
+      goalsActive,
+      franchiseeTotal,
+      franchiseePending,
+      epcLeadsTotal,
+      epcLeadsPending,
+      epcOnboardedTotal,
+      epcOnboardingPending,
+      trialKitTotal,
+      trialKitPending,
+      quotesTotal,
+      quotesPending,
+      followupsTotal,
+      followupsDue,
+      poTotal,
+      poPending,
+      epcAnalyticsNew,
+      ordersTotal,
+      ordersPending,
+      storeSetupTotal,
+      storeSetupPending,
+    ] = await Promise.all([
+      BDENotification.countDocuments({ bde_id: bdeId }).catch(() => 0),
+      BDENotification.countDocuments({ bde_id: bdeId, is_read: false }).catch(() => 0),
+      BDEGoal.countDocuments({ bde_id: bdeId }).catch(() => 0),
+      BDEGoal.countDocuments({ bde_id: bdeId, status: 'active' }).catch(() => 0),
+      BDELead.countDocuments(bdeLeadScope).catch(() => 0),
+      BDELead.countDocuments({ ...bdeLeadScope, lead_status: { $nin: ['completed', 'converted', 'onboarded', 'rejected', 'lost'] } }).catch(() => 0),
+      EPCLead.countDocuments(epcLeadScope).catch(() => 0),
+      EPCLead.countDocuments({ ...epcLeadScope, lead_status: { $nin: ['Onboarded', 'Assigned to Franchisee', 'Closed', 'Not Interested'] } }).catch(() => 0),
+      EpcAccount.countDocuments(epcAccountScope).catch(() => 0),
+      EpcAccount.countDocuments({ ...epcAccountScope, status: 'pending' }).catch(() => 0),
+      TrialKitOrder.countDocuments(trialKitScope).catch(() => 0),
+      TrialKitOrder.countDocuments({ ...trialKitScope, order_status: { $in: ['pending', 'placed', 'processing', 'confirmed'] } }).catch(() => 0),
+      EpcQuote.countDocuments(quoteScope).catch(() => 0),
+      EpcQuote.countDocuments({ ...quoteScope, status: { $in: ['draft', 'pending', 'sent'] } }).catch(() => 0),
+      EpcQuoteFollowup.countDocuments(followupScope).catch(() => 0),
+      EpcQuoteFollowup.countDocuments({ ...followupScope, status: { $in: ['scheduled', 'rescheduled'] }, next_follow_up_date: { $lte: endOfToday } }).catch(() => 0),
+      FpoOrder.countDocuments(poScope).catch(() => 0),
+      FpoOrder.countDocuments({ ...poScope, status: { $in: ['DRAFT', 'PENDING', 'SUBMITTED', 'PAYMENT_PENDING'] } }).catch(() => 0),
+      EpcAccount.countDocuments({ ...epcAccountScope, created_at: { $gte: last7Days } }).catch(() => 0),
+      FpoOrder.countDocuments(orderScope).catch(() => 0),
+      FpoOrder.countDocuments({ ...orderScope, status: { $in: ['PENDING', 'PROCESSING', 'CONFIRMED'] } }).catch(() => 0),
+      StoreSetup.countDocuments(storeSetupScope).catch(() => 0),
+      StoreSetup.countDocuments({ ...storeSetupScope, status: { $in: ['not_started', 'employee_assigned', 'in_progress', 'due_soon', 'delayed', 'delay_approval_pending'] } }).catch(() => 0),
     ]);
+
+    const tabs = {
+      '/': { total: goalsTotal, pending: goalsActive, label: goalsActive > 0 ? `${goalsActive} active goal${goalsActive > 1 ? 's' : ''}` : 'All goals' },
+      '/leads': { total: franchiseeTotal, pending: franchiseePending, label: franchiseePending > 0 ? `${franchiseePending} active franchisee lead${franchiseePending > 1 ? 's' : ''} pending` : 'All leads settled' },
+      '/epc-leads': { total: epcLeadsTotal, pending: epcLeadsPending, label: epcLeadsPending > 0 ? `${epcLeadsPending} EPC lead${epcLeadsPending > 1 ? 's' : ''} pending onboarding` : 'All EPC leads settled' },
+      '/epc-onboarding': { total: epcOnboardedTotal, pending: epcOnboardingPending, label: epcOnboardingPending > 0 ? `${epcOnboardingPending} EPC approval${epcOnboardingPending > 1 ? 's' : ''} pending` : 'All EPCs verified' },
+      '/trial-kit-funnel': { total: trialKitTotal, pending: trialKitPending, label: trialKitPending > 0 ? `${trialKitPending} trial kit${trialKitPending > 1 ? 's' : ''} in progress` : 'No pending trial kits' },
+      '/epc-quotes': { total: quotesTotal, pending: quotesPending, label: quotesPending > 0 ? `${quotesPending} quote${quotesPending > 1 ? 's' : ''} pending action` : 'All quotes closed' },
+      '/epc-quote-followups': { total: followupsTotal, pending: followupsDue, label: followupsDue > 0 ? `${followupsDue} follow-up${followupsDue > 1 ? 's' : ''} due today` : 'No due follow-ups' },
+      '/purchase-orders': { total: poTotal, pending: poPending, label: poPending > 0 ? `${poPending} PO${poPending > 1 ? 's' : ''} pending` : 'No pending POs' },
+      '/epc-analytics': { total: epcOnboardedTotal, pending: epcAnalyticsNew, label: epcAnalyticsNew > 0 ? `${epcAnalyticsNew} new EPC${epcAnalyticsNew > 1 ? 's' : ''} in last 7d` : 'Tracked EPCs' },
+      '/order-history': { total: ordersTotal, pending: ordersPending, label: ordersPending > 0 ? `${ordersPending} active order${ordersPending > 1 ? 's' : ''}` : 'All orders completed' },
+      '/ranking': { total: fIds.length, pending: 0, label: `${fIds.length} territory franchisees` },
+      '/store-setup': { total: storeSetupTotal, pending: storeSetupPending, label: storeSetupPending > 0 ? `${storeSetupPending} store setup${storeSetupPending > 1 ? 's' : ''} pending` : 'All setups completed' },
+      '/notifications': { total: notificationsTotal, pending: unreadNotifs, label: unreadNotifs > 0 ? `${unreadNotifs} unread notification${unreadNotifs > 1 ? 's' : ''}` : 'All caught up' },
+    };
+
+    const tab_alerts = [
+      { path: '/epc-leads', tab: 'EPC Leads', count: epcLeadsPending, message: `${epcLeadsPending} EPC lead${epcLeadsPending > 1 ? 's' : ''} pending follow-up / onboarding`, severity: 'amber' },
+      { path: '/leads', tab: 'Franchisee Leads', count: franchiseePending, message: `${franchiseePending} franchisee lead${franchiseePending > 1 ? 's' : ''} in pipeline`, severity: 'blue' },
+      { path: '/epc-onboarding', tab: 'EPC Onboarding', count: epcOnboardingPending, message: `${epcOnboardingPending} EPC onboarding${epcOnboardingPending > 1 ? 's' : ''} pending verification`, severity: 'amber' },
+      { path: '/epc-quote-followups', tab: 'Quote Follow-ups', count: followupsDue, message: `${followupsDue} quote follow-up${followupsDue > 1 ? 's' : ''} due today or overdue`, severity: 'red' },
+      { path: '/epc-quotes', tab: 'EPC Quotes', count: quotesPending, message: `${quotesPending} EPC quote${quotesPending > 1 ? 's' : ''} awaiting response`, severity: 'blue' },
+      { path: '/trial-kit-funnel', tab: 'Trial Kit Funnel', count: trialKitPending, message: `${trialKitPending} trial kit order${trialKitPending > 1 ? 's' : ''} in progress`, severity: 'amber' },
+      { path: '/purchase-orders', tab: 'Purchase Orders (PO)', count: poPending, message: `${poPending} purchase order${poPending > 1 ? 's' : ''} pending completion`, severity: 'amber' },
+      { path: '/store-setup', tab: 'Store Setup', count: storeSetupPending, message: `${storeSetupPending} store setup${storeSetupPending > 1 ? 's' : ''} pending / in progress`, severity: 'blue' },
+      { path: '/epc-analytics', tab: 'EPC Analytics', count: epcAnalyticsNew, message: `${epcAnalyticsNew} new EPC${epcAnalyticsNew > 1 ? 's' : ''} onboarded in the last 7 days`, severity: 'emerald' },
+      { path: '/order-history', tab: 'Order History & Kits', count: ordersPending, message: `${ordersPending} active order${ordersPending > 1 ? 's' : ''} in progress`, severity: 'blue' },
+    ].filter((a) => a.count > 0);
 
     return res.status(200).json({
       success: true,
       counts: {
         unread_notifications: unreadNotifs,
-        epc_leads: epcLeadsCount,
-        franchisee_leads: franchiseeLeadsCount,
+        epc_leads: epcLeadsPending,
+        franchisee_leads: franchiseePending,
+        tabs,
+        tab_alerts,
       },
     });
   } catch (error) {
@@ -5280,5 +5428,92 @@ exports.get_sidebar_counts = async (req, res) => {
       message: 'Failed to retrieve BDE sidebar counts',
       error: error.message,
     });
+  }
+};
+
+const { createArchiveRequestForEntity } = require('../../admin-panel/controller/archive.management.handler');
+
+const _submitBdeArchiveRequest = async ({ req, res, entityType, id, defaultReason }) => {
+  const bdeId = req.bde?._id;
+  if (!bdeId) {
+    return res.status(401).json({ success: false, message: 'BDE unauthorized' });
+  }
+  const { reason } = req.body || {};
+  const result = await createArchiveRequestForEntity({
+    entityType,
+    id,
+    requestedById: bdeId,
+    requestedByRole: 'bde',
+    requestedByName: req.bde.full_name || req.bde.email || 'BDE',
+    reason: reason ? String(reason).trim() : defaultReason,
+  });
+
+  return res.status(200).json({
+    success: true,
+    pending_approval: true,
+    already_pending: result.alreadyPending,
+    message: result.alreadyPending
+      ? 'Archive request is already pending Admin approval.'
+      : 'Archive request submitted for Admin approval. Record stays active until Admin approves.',
+  });
+};
+
+exports.archive_epc_by_bde = async (req, res) => {
+  try {
+    return await _submitBdeArchiveRequest({
+      req,
+      res,
+      entityType: 'epc_account',
+      id: req.params.id,
+      defaultReason: 'Archived by BDE',
+    });
+  } catch (error) {
+    console.error('[archive_epc_by_bde Error]', error);
+    return res.status(error.statusCode || 500).json({ success: false, message: error.message || 'Failed to submit EPC archive request' });
+  }
+};
+
+exports.archive_franchisee_by_bde = async (req, res) => {
+  try {
+    return await _submitBdeArchiveRequest({
+      req,
+      res,
+      entityType: 'reseller',
+      id: req.params.id,
+      defaultReason: 'Archived by BDE',
+    });
+  } catch (error) {
+    console.error('[archive_franchisee_by_bde Error]', error);
+    return res.status(error.statusCode || 500).json({ success: false, message: error.message || 'Failed to submit Franchisee archive request' });
+  }
+};
+
+exports.archive_bde_lead = async (req, res) => {
+  try {
+    return await _submitBdeArchiveRequest({
+      req,
+      res,
+      entityType: 'bde_lead',
+      id: req.params.id,
+      defaultReason: 'Archived by BDE',
+    });
+  } catch (error) {
+    console.error('[archive_bde_lead Error]', error);
+    return res.status(error.statusCode || 500).json({ success: false, message: error.message || 'Failed to submit Franchisee Lead archive request' });
+  }
+};
+
+exports.archive_epc_lead = async (req, res) => {
+  try {
+    return await _submitBdeArchiveRequest({
+      req,
+      res,
+      entityType: 'epc_lead',
+      id: req.params.id,
+      defaultReason: 'Archived by BDE',
+    });
+  } catch (error) {
+    console.error('[archive_epc_lead Error]', error);
+    return res.status(error.statusCode || 500).json({ success: false, message: error.message || 'Failed to submit EPC Lead archive request' });
   }
 };

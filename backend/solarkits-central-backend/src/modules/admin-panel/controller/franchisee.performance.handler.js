@@ -363,6 +363,7 @@ const get_performance_dashboard = async (req, res) => {
           ],
           status: 'approved',
           deleted_at: null,
+          is_archived: { $ne: true },
         }).lean();
 
         epcActual = approvedEpcs.length;

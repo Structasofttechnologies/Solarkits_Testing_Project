@@ -778,7 +778,7 @@ const get_epcs = async (req, res) => {
         const skip = (pageNum - 1) * limitNum;
 
         // ðŸ—ï¸ Building Match Stage
-        const matchStage = { deleted_at: null };
+        const matchStage = { deleted_at: null, is_archived: { $ne: true } };
         if (search) {
             matchStage.$or = [
                 { name: { $regex: search, $options: 'i' } },
@@ -868,7 +868,7 @@ const get_epcs = async (req, res) => {
                 return epcDirectoryGroupsCache;
             }
             const buckets = await EpcCompany.aggregate([
-                { $match: { deleted_at: null } },
+                { $match: { deleted_at: null, is_archived: { $ne: true } } },
                 {
                     $group: {
                         _id: {

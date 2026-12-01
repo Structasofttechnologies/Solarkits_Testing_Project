@@ -41,9 +41,23 @@ export default function BdeDashboard() {
   const { user, canOnboardEpc, canOnboardFranchise } = useBdeAuth();
   const navigate = useNavigate();
 
-  const [dashboardData, setDashboardData] = useState(null);
-  const [clusterData, setClusterData] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [dashboardData, setDashboardData] = useState(() => {
+    try {
+      const cached = sessionStorage.getItem('bde_dashboard_cache');
+      return cached ? JSON.parse(cached) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [clusterData, setClusterData] = useState(() => {
+    try {
+      const cached = sessionStorage.getItem('bde_cluster_cache');
+      return cached ? JSON.parse(cached) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [loading, setLoading] = useState(() => !sessionStorage.getItem('bde_dashboard_cache'));
   const [error, setError] = useState(null);
 
   useEffect(() => {
@@ -58,7 +72,7 @@ export default function BdeDashboard() {
 
   const fetchDashboardData = async () => {
     try {
-      setLoading(true);
+      if (!dashboardData) setLoading(true);
       setError(null);
       const [res, clusterRes] = await Promise.allSettled([
         api.get('/dashboard'),
@@ -67,9 +81,21 @@ export default function BdeDashboard() {
 
       if (res.status === 'fulfilled' && res.value.data?.status === 'success') {
         setDashboardData(res.value.data.data);
+        try {
+          sessionStorage.setItem('bde_dashboard_cache', JSON.stringify(res.value.data.data));
+        } catch {
+          // ignore storage quota
+        }
+      } else if (res.status === 'rejected' && !dashboardData) {
+        setError(res.reason?.response?.data?.message || res.reason?.message || 'Failed to load dashboard');
       }
       if (clusterRes.status === 'fulfilled' && clusterRes.value.data?.status === 'success') {
         setClusterData(clusterRes.value.data.data);
+        try {
+          sessionStorage.setItem('bde_cluster_cache', JSON.stringify(clusterRes.value.data.data));
+        } catch {
+          // ignore storage quota
+        }
       }
     } catch (err) {
       console.error('Failed to load BDE dashboard data', err);
@@ -340,8 +366,8 @@ export default function BdeDashboard() {
                       if (el) el.scrollIntoView({ behavior: 'smooth' });
                     }}
                     className={`p-4 rounded-2xl bg-white border-2 shadow-xs flex flex-col justify-between space-y-2.5 transition-all cursor-pointer ${isSelectedCluster
-                        ? 'border-indigo-600 ring-2 ring-indigo-500/20'
-                        : 'border-slate-200 hover:border-indigo-300'
+                      ? 'border-indigo-600 ring-2 ring-indigo-500/20'
+                      : 'border-slate-200 hover:border-indigo-300'
                       }`}
                   >
                     <div className="flex items-start justify-between">

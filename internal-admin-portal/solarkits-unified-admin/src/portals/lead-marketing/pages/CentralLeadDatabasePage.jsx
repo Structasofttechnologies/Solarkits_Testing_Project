@@ -115,6 +115,7 @@ export default function CentralLeadDatabasePage() {
       if (res.data?.success) {
         setLeads(res.data.data.leads || []);
         setPagination(res.data.data.pagination || { page: 1, total: 0, totalPages: 1 });
+        window.dispatchEvent(new CustomEvent('lead-marketing-counts-refresh'));
       }
     } catch (err) {
       setBanner({ type: 'error', text: extractError(err, 'Failed to fetch central lead database') });
@@ -139,6 +140,39 @@ export default function CentralLeadDatabasePage() {
     () => meta.subgroups.filter((sg) => sg.primary_segment_key === newLead.primary_segment_key),
     [meta.subgroups, newLead.primary_segment_key]
   );
+
+  const newLeadClusters = useMemo(() => {
+    if (!newLead.state_name) return meta.clusters || [];
+    const stObj = (meta.states || []).find(
+      (s) => s.name?.toLowerCase() === newLead.state_name.toLowerCase()
+    );
+    return (meta.clusters || []).filter((cl) => {
+      if (cl.state_name && cl.state_name.toLowerCase() === newLead.state_name.toLowerCase()) {
+        return true;
+      }
+      if (stObj && cl.state_id && String(cl.state_id) === String(stObj._id)) {
+        return true;
+      }
+      return false;
+    });
+  }, [meta.clusters, meta.states, newLead.state_name]);
+
+  const newLeadDistricts = useMemo(() => {
+    if (newLead.cluster_name) {
+      const clObj = newLeadClusters.find(
+        (cl) => cl.cluster_name?.toLowerCase() === newLead.cluster_name.toLowerCase()
+      );
+      if (clObj && Array.isArray(clObj.district_names) && clObj.district_names.length > 0) {
+        return clObj.district_names.map((name) => ({ _id: name, name }));
+      }
+    }
+    if (!newLead.state_name) return meta.districts || [];
+    const stObj = (meta.states || []).find(
+      (s) => s.name?.toLowerCase() === newLead.state_name.toLowerCase()
+    );
+    if (!stObj) return [];
+    return (meta.districts || []).filter((d) => String(d.state_id) === String(stObj._id));
+  }, [newLead.cluster_name, newLead.state_name, newLeadClusters, meta.states, meta.districts]);
 
   const openLeadDetail = async (id) => {
     setDetailLoading(true);
@@ -373,7 +407,17 @@ export default function CentralLeadDatabasePage() {
               <option value="enable">Enable Leads</option>
               <option value="disable">Disable Leads</option>
               <option value="unsubscribe">Unsubscribe / Suppress</option>
+              <option value="archive">Archive Leads</option>
             </select>
+            {bulkAction === 'archive' && (
+              <input
+                type="text"
+                value={bulkValue}
+                onChange={(e) => setBulkValue(e.target.value)}
+                placeholder="Reason (optional)"
+                className="px-2.5 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-white placeholder-slate-400"
+              />
+            )}
             {bulkAction === 'assign_bde' && (
               <select value={bulkValue} onChange={(e) => setBulkValue(e.target.value)} className="px-2.5 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-white">
                 <option value="">-- Choose BDE --</option>
@@ -482,13 +526,36 @@ export default function CentralLeadDatabasePage() {
                     {lead.is_unsubscribed && <div className="text-rose-600 font-bold">Suppressed</div>}
                   </td>
                   <td className="py-2.5 px-3 text-right">
-                    <button
-                      type="button"
-                      onClick={() => openLeadDetail(lead._id)}
-                      className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-teal-600 hover:text-white text-[11px] font-bold cursor-pointer"
-                    >
-                      Inspect
-                    </button>
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openLeadDetail(lead._id)}
+                        className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-teal-600 hover:text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        Inspect
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const reason = window.prompt(`Archive "${lead.company_name}"? Enter reason (optional):`, 'Not interested');
+                          if (reason === null) return;
+                          try {
+                            await leadMarketingHttp.post('/leads/bulk-action', {
+                              lead_ids: [lead._id],
+                              action: 'archive',
+                              value: reason || 'Archived from Lead Management',
+                            });
+                            loadLeads(pagination.page);
+                          } catch (err) {
+                            setBanner({ type: 'error', text: extractError(err, 'Failed to archive lead') });
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-600 hover:text-white text-[11px] font-bold cursor-pointer"
+                        title="Archive lead (removes from active pipeline; Admin can restore)"
+                      >
+                        Archive
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -529,7 +596,7 @@ export default function CentralLeadDatabasePage() {
       {/* Add Lead Modal */}
       {showAddModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <form onSubmit={handleCreateLead} className="bg-white dark:bg-slate-800 rounded-3xl max-w-2xl w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-700 max-h-[90vh] overflow-y-auto space-y-4 text-xs">
+          <form onSubmit={handleCreateLead} autoComplete="off" className="bg-white dark:bg-slate-800 rounded-3xl max-w-2xl w-full p-6 shadow-2xl border border-slate-200 dark:border-slate-700 max-h-[90vh] overflow-y-auto space-y-4 text-xs">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-700">
               <h3 className="text-base font-black">Add Marketing Lead (Unique Lead ID Auto-Generated)</h3>
               <button type="button" onClick={() => setShowAddModal(false)} className="cursor-pointer"><FaTimes /></button>
@@ -577,20 +644,66 @@ export default function CentralLeadDatabasePage() {
               </div>
               <div>
                 <label className="font-bold block mb-1">State</label>
-                <select value={newLead.state_name} onChange={(e) => setNewLead((p) => ({ ...p, state_name: e.target.value }))} className="w-full p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                <select
+                  value={newLead.state_name}
+                  onChange={(e) =>
+                    setNewLead((p) => ({
+                      ...p,
+                      state_name: e.target.value,
+                      cluster_name: '',
+                      district_name: '',
+                    }))
+                  }
+                  className="w-full p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
+                >
                   <option value="">Select State</option>
                   {meta.states.map((s) => <option key={s._id} value={s.name}>{s.name}</option>)}
                 </select>
               </div>
               <div>
-                <label className="font-bold block mb-1">District</label>
-                <input value={newLead.district_name} onChange={(e) => setNewLead((p) => ({ ...p, district_name: e.target.value }))} placeholder="District name" className="w-full p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900" />
+                <label className="font-bold block mb-1">Solarkits Cluster</label>
+                <select
+                  value={newLead.cluster_name}
+                  onChange={(e) =>
+                    setNewLead((p) => ({
+                      ...p,
+                      cluster_name: e.target.value,
+                      district_name: '',
+                    }))
+                  }
+                  disabled={!newLead.state_name}
+                  className="w-full p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 disabled:opacity-50"
+                >
+                  <option value="">
+                    {!newLead.state_name
+                      ? 'Select State first'
+                      : newLeadClusters.length > 0
+                        ? 'Select Cluster (optional)'
+                        : 'No clusters in this state'}
+                  </option>
+                  {newLeadClusters.map((cl) => (
+                    <option key={cl._id} value={cl.cluster_name}>
+                      {cl.cluster_name}
+                    </option>
+                  ))}
+                </select>
               </div>
               <div>
-                <label className="font-bold block mb-1">Solarkits Cluster</label>
-                <select value={newLead.cluster_name} onChange={(e) => setNewLead((p) => ({ ...p, cluster_name: e.target.value }))} className="w-full p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
-                  <option value="">Auto-resolve from district</option>
-                  {meta.clusters.map((cl) => <option key={cl._id} value={cl.cluster_name}>{cl.cluster_name}</option>)}
+                <label className="font-bold block mb-1">District</label>
+                <select
+                  value={newLead.district_name}
+                  onChange={(e) => setNewLead((p) => ({ ...p, district_name: e.target.value }))}
+                  disabled={!newLead.state_name}
+                  className="w-full p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 disabled:opacity-50"
+                >
+                  <option value="">
+                    {!newLead.state_name ? 'Select State first' : 'Select District'}
+                  </option>
+                  {newLeadDistricts.map((d) => (
+                    <option key={d._id || d.name} value={d.name}>
+                      {d.name}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div>

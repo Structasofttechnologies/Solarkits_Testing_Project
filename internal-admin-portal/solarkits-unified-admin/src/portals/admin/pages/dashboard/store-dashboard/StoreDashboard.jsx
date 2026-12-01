@@ -176,6 +176,10 @@ export default function StoreDashboard() {
       <FranchiseeStoreAnalytics
         franchiseeData={franchiseeAnalytics}
         onSelectFranchisee={(f) => handleOpenDrawer('Franchisee Store Profile', f, `Store: ${f.name}`)}
+        onArchived={() => {
+          refetch();
+          window.dispatchEvent(new CustomEvent('sidebar-counts-refresh'));
+        }}
       />
 
       {/* Section G: Solar EPC Analytics */}
@@ -191,6 +195,10 @@ export default function StoreDashboard() {
             { epcList: epcList || solarEpcAnalytics?.epcPerformance || [] }
           )
         }
+        onArchived={() => {
+          refetch();
+          window.dispatchEvent(new CustomEvent('sidebar-counts-refresh'));
+        }}
       />
 
       {/* Section H: EPC Quotes, PO Raised & Conversion Ratio */}

@@ -34,11 +34,11 @@ const get_executive_dashboard = async (req, res) => {
       epcStats,
       walletTotals,
     ] = await Promise.all([
-      Reseller.countDocuments({ deleted_at: null }),
-      Reseller.countDocuments({ activation_status: 'active', deleted_at: null }),
+      Reseller.countDocuments({ deleted_at: null, is_archived: { $ne: true } }),
+      Reseller.countDocuments({ activation_status: 'active', deleted_at: null, is_archived: { $ne: true } }),
       ResellerKyc.countDocuments({ status: 'submitted' }),
       Reseller.aggregate([
-        { $match: { deleted_at: null } },
+        { $match: { deleted_at: null, is_archived: { $ne: true } } },
         { $group: { _id: '$reseller_type_id', count: { $sum: 1 } } },
       ]),
       ResellerTerritory.countDocuments({ status: 'active' }),

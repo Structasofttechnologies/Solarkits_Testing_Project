@@ -69,6 +69,7 @@ const getBdeOnboardedEpcIds = async (bdeId) => {
   // 1. Direct EPC accounts where onboarded_by_bde_id or assigned_bde_id matches
   const directEpcs = await EpcAccount.find({
     deleted_at: null,
+    is_archived: { $ne: true },
     $or: [
       { onboarded_by_bde_id: bdeObjId },
       { assigned_bde_id: bdeObjId },
@@ -93,6 +94,7 @@ const getBdeOnboardedEpcIds = async (bdeId) => {
     if (leadGsts.length > 0 || leadMobiles.length > 0) {
       const matchedByGstOrMobile = await EpcAccount.find({
         deleted_at: null,
+        is_archived: { $ne: true },
         $or: [
           ...(leadGsts.length > 0 ? [{ gstin: { $in: leadGsts } }] : []),
           ...(leadMobiles.length > 0 ? [{ mobile: { $in: leadMobiles } }, { registered_whatsapp: { $in: leadMobiles } }] : []),
@@ -203,6 +205,7 @@ exports.get_epc_behavior_analytics = async (req, res) => {
     // ── 1. Fetch EPC Accounts in Scope ───────────────────────────────────────
     const epcQuery = {
       deleted_at: null,
+      is_archived: { $ne: true },
       email: { $not: /(demo|customer@solarkits\.com|\.test$)/i },
       name: { $not: /\(demo\)|customer account|demo account/i },
     };
@@ -294,7 +297,7 @@ exports.get_epc_behavior_analytics = async (req, res) => {
       mongoose.connection.collection('epc_quote_activities').find(downloadQuery).toArray(),
       isBde
         ? Promise.resolve([])
-        : (BDEProfile ? BDEProfile.find({ is_active: true }).select('name email employee_code').lean() : Promise.resolve([])),
+        : (BDEProfile ? BDEProfile.find({ is_active: true, is_archived: { $ne: true }, deleted_at: null }).select('name email employee_code').lean() : Promise.resolve([])),
     ]);
 
     const allOrders = allOrdersRaw;

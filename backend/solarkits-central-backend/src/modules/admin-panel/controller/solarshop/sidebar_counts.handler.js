@@ -27,8 +27,15 @@ const {
   FranchiseLead,
   WebsiteEpcLead,
   GovtTenderKit,
+  EpcAccount,
+  BDEProfile,
+  BDELead,
+  EPCLead,
+  EpcType,
+  ArchiveRequest,
 } = require('../../models/india_solarshop_db');
-const { CompanyMargin: CoreCompanyMargin } = require('../../models/core_db');
+const { CompanyMargin: CoreCompanyMargin, Brand: CoreBrand } = require('../../models/core_db');
+const LeadMaster = require('../../lead-marketing/models/LeadMaster.schema');
 const WarehouseKitActivation = require('../../../solarshop-india/models/india_core_db/warehouse_kit_activations.schema');
 const { PurchaseIndent } = require('../../../account-panel/models/company_warehouse_db');
 
@@ -177,6 +184,8 @@ const get_sidebar_counts = async (req, res) => {
     const franchiseeMgmtPromise = Promise.all([
       Reseller.countDocuments({
         status: { $in: ['pending', 'under_review', 'kyc_submitted'] },
+        is_archived: { $ne: true },
+        deleted_at: null,
       }).catch(() => 0),
       ResellerPayoutRequest.countDocuments({ status: 'pending' }).catch(() => 0),
     ]).then(([resellers, payouts]) => resellers + payouts).catch(() => 0);
@@ -228,11 +237,11 @@ const get_sidebar_counts = async (req, res) => {
     const offersPromise = OfferMaster.countDocuments({ is_active: true, deleted_at: null }).catch(() => 0);
 
     // Franchisee Management sub-pages
-    const storeOnboardingPromise = Reseller.countDocuments({ status: { $in: ['pending', 'under_review', 'kyc_submitted'] }, deleted_at: null }).catch(() => 0);
+    const storeOnboardingPromise = Reseller.countDocuments({ status: { $in: ['pending', 'under_review', 'kyc_submitted'] }, deleted_at: null, is_archived: { $ne: true } }).catch(() => 0);
     const franchiseLeadsPromise = FranchiseLead.countDocuments({ status: { $in: ['NEW', 'GST_VERIFIED', 'CONTACTED', 'IN_REVIEW'] }, deleted_at: null }).catch(() => 0);
     const franchiseeOrdersPromise = FpoOrder.countDocuments({ status: { $in: ['PENDING_APPROVAL', 'SUBMITTED', 'CONFIRMED'] } }).catch(() => 0);
     const franchiseePayoutsPromise = ResellerPayoutRequest.countDocuments({ status: { $in: ['pending', 'processing'] } }).catch(() => 0);
-    const activeStoresPromise = Reseller.countDocuments({ status: 'active', deleted_at: null }).catch(() => 0);
+    const activeStoresPromise = Reseller.countDocuments({ status: 'active', deleted_at: null, is_archived: { $ne: true } }).catch(() => 0);
 
     // Order Management Settings sub-pages
     const overdueOrdersPromise = FpoOrder.countDocuments({
@@ -438,6 +447,77 @@ const get_sidebar_counts = async (req, res) => {
 
       // Sub-menu granular breakdown counts
       sub_counts,
+    };
+
+    // Extended per-tab { total, pending, label } for all Admin Panel sidebar tabs
+    const last7Days = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+    const [
+      totalFpoOrders,
+      totalEpcOrders,
+      totalDeliveries,
+      totalResellers,
+      totalEpcAccounts,
+      pendingEpcAccounts,
+      newEpcAccounts7d,
+      totalBdes,
+      pendingBdes,
+      totalBdeLeads,
+      pendingBdeLeads,
+      totalEpcLeads,
+      pendingEpcLeads,
+      bdeAttributedResellers,
+      totalBrands,
+      totalEpcTypes,
+      totalPurchaseIndents,
+      pendingPurchaseIndents,
+      archivedCount,
+      pendingArchiveRequests,
+    ] = await Promise.all([
+      FpoOrder.countDocuments({ deleted_at: null }).catch(() => 0),
+      EpcOrder.countDocuments({ deleted_at: null }).catch(() => 0),
+      DeliveryOrder.countDocuments({ deleted_at: null }).catch(() => 0),
+      Reseller.countDocuments({ deleted_at: null, is_archived: { $ne: true } }).catch(() => 0),
+      EpcAccount.countDocuments({ deleted_at: null, is_archived: { $ne: true } }).catch(() => 0),
+      EpcAccount.countDocuments({ deleted_at: null, is_archived: { $ne: true }, status: 'pending' }).catch(() => 0),
+      EpcAccount.countDocuments({ deleted_at: null, is_archived: { $ne: true }, created_at: { $gte: last7Days } }).catch(() => 0),
+      BDEProfile.countDocuments({ deleted_at: null }).catch(() => 0),
+      BDEProfile.countDocuments({ deleted_at: null, status: { $in: ['pending', 'inactive'] } }).catch(() => 0),
+      BDELead.countDocuments({ deleted_at: null, is_archived: { $ne: true } }).catch(() => 0),
+      BDELead.countDocuments({ deleted_at: null, is_archived: { $ne: true }, lead_status: { $nin: ['completed', 'converted', 'onboarded', 'rejected', 'lost'] } }).catch(() => 0),
+      EPCLead.countDocuments({ deleted_at: null, is_archived: { $ne: true } }).catch(() => 0),
+      EPCLead.countDocuments({ deleted_at: null, is_archived: { $ne: true }, lead_status: { $nin: ['Onboarded', 'Assigned to Franchisee', 'Closed', 'Not Interested'] } }).catch(() => 0),
+      Reseller.countDocuments({ deleted_at: null, is_archived: { $ne: true }, bde_id: { $ne: null } }).catch(() => 0),
+      CoreBrand.countDocuments({ deleted_at: null }).catch(() => 0),
+      EpcType.countDocuments({ deleted_at: null }).catch(() => 0),
+      PurchaseIndent.countDocuments({}).catch(() => 0),
+      PurchaseIndent.countDocuments({ 'po_approval.status': 'pending' }).catch(() => 0),
+      Promise.all([
+        EpcAccount.countDocuments({ is_archived: true, deleted_at: null }).catch(() => 0),
+        BDELead.countDocuments({ is_archived: true, deleted_at: null }).catch(() => 0),
+        EPCLead.countDocuments({ is_archived: true, deleted_at: null }).catch(() => 0),
+        Reseller.countDocuments({ is_archived: true, deleted_at: null }).catch(() => 0),
+        LeadMaster.countDocuments({ is_archived: true, deleted_at: null }).catch(() => 0),
+      ]).then((arr) => arr.reduce((a, b) => a + b, 0)).catch(() => 0),
+      ArchiveRequest.countDocuments({ status: 'pending' }).catch(() => 0),
+    ]);
+
+    counts.tabs = {
+      '/admin-panel/executive-finance': { total: totalFpoOrders + totalEpcOrders, pending: poOrders + epcOrders, label: 'All orders & pending approvals' },
+      '/admin-panel/delivery-management/dashboard': { total: totalDeliveries, pending: deliveryMgmt, label: 'Deliveries & pending dispatch' },
+      '/admin-panel/configuration-dashboard': { total: kitConfigs, pending: pipeline.marginCount, label: 'Active kits & margin pending' },
+      '/admin-panel/franchisee-performance': { total: totalResellers, pending: franchiseeMgmt, label: 'Franchisees & pending actions' },
+      '/admin-panel/operations-dashboard': { total: totalPurchaseIndents + totalDeliveries, pending: pendingPurchaseIndents, label: 'Operations & pending indents' },
+      '/admin-panel/store-dashboard': { total: totalEpcOrders, pending: epcOrders, label: 'EPC store orders' },
+      '/admin-panel/epc-analytics': { total: totalEpcAccounts, pending: newEpcAccounts7d, label: `${newEpcAccounts7d} new EPCs (7d)` },
+      '/admin-panel/bde-management/dashboard': { total: totalBdes, pending: pendingBdes, label: 'BDE officers' },
+      '/admin-panel/order-journey-dashboard': { total: totalFpoOrders + totalEpcOrders, pending: stageApprovals, label: 'Order journey & stage approvals' },
+      '/admin-panel/bde-management/all': { total: totalBdes, pending: pendingBdes, label: 'All BDEs' },
+      '/admin-panel/bde-management/leads': { total: totalBdeLeads + totalEpcLeads, pending: pendingBdeLeads + pendingEpcLeads, label: 'BDE & EPC leads' },
+      '/admin-panel/bde-management/franchisees': { total: bdeAttributedResellers, pending: 0, label: 'BDE attributed franchisees' },
+      '/admin-panel/operations/manufacturing-brands': { total: totalBrands, pending: 0, label: 'Manufacturing brands' },
+      '/admin-panel/settings/epc-types': { total: totalEpcTypes, pending: 0, label: 'EPC types' },
+      '/admin-panel/manage-users/epcs': { total: totalEpcAccounts, pending: pendingEpcAccounts, label: 'EPC accounts' },
+      '/admin-panel/manage-users/archived': { total: archivedCount, pending: pendingArchiveRequests, label: pendingArchiveRequests > 0 ? `${pendingArchiveRequests} archive approval(s) pending` : 'Archived entities in recovery vault' },
     };
 
     return res.status(200).json({

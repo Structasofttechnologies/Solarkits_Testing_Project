@@ -1,4 +1,4 @@
-﻿import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import axios from "axios";
 import { authHeaderObj } from "@/app/authHeader";
 import { useDispatch, useSelector } from "react-redux";
@@ -39,6 +39,8 @@ import ConfirmationPopup from "@/components/ConfirmationPopup";
 import ToggleButton from "@/components/ToggleButton";
 import { useLoadScript } from "@react-google-maps/api";
 import UniversalMap from "@/components/UniversalMap";
+import ArchiveEntityModal from "../components/ArchiveEntityModal";
+import { Archive } from "lucide-react";
 
 const INDIAN_STATES = [
     "Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar", "Chhattisgarh", "Delhi NCR",
@@ -131,6 +133,7 @@ export default function CreateUsers() {
     const [provisioningRoles, setProvisioningRoles] = useState([]);
     const [provisioningParentUsers, setProvisioningParentUsers] = useState([]);
     const [confirmingStatus, setConfirmingStatus] = useState(null); // { id, currentStatus }
+    const [archiveTarget, setArchiveTarget] = useState(null);
     const [isUniversalCountryRole, setIsUniversalCountryRole] = useState(true);
     const [allPanels, setAllPanels] = useState([]);
     const [selectedPanels, setSelectedPanels] = useState([]);
@@ -2047,6 +2050,16 @@ export default function CreateUsers() {
                                                                     >
                                                                         {isSelf ? <HiBan size={14} /> : (u.is_active ? <HiLockOpen size={14} /> : <HiLockClosed size={14} />)}
                                                                     </button>
+                                                                    {!isSelf && (
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => setArchiveTarget(u)}
+                                                                            className="p-2 rounded-lg border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 transition-all"
+                                                                            title="Archive User"
+                                                                        >
+                                                                            <Archive className="w-3.5 h-3.5" />
+                                                                        </button>
+                                                                    )}
                                                                 </div>
                                                             </td>
                                                         </tr>
@@ -3216,6 +3229,16 @@ export default function CreateUsers() {
                     variant={confirmingStatus?.currentStatus ? "danger" : "success"}
                     confirmText={confirmingStatus?.currentStatus ? "Confirm Suspension" : "Confirm Activation"}
                     cancelText="Cancel"
+                />
+
+                <ArchiveEntityModal
+                    open={!!archiveTarget}
+                    onClose={() => setArchiveTarget(null)}
+                    entityType="cms_user"
+                    entityId={archiveTarget?.id || archiveTarget?._id}
+                    entityName={archiveTarget?.name || archiveTarget?.email}
+                    entityLabel="Staff User"
+                    onArchived={fetchAllSubordinates}
                 />
             </div>
         </div>

@@ -37,7 +37,7 @@ function KitsSelectorWidget({
     widget.config?.kit_source === 'govt_tender_configs' ||
     widget.widget_key === 'govt_tender_kits';
 
-  const sourceList = isTenderSource && tenderKits.length > 0 ? tenderKits : kits;
+  const sourceList = isTenderSource ? tenderKits : kits;
   const maxSelect = Number(widget.config?.max_select || 0);
 
   return (
@@ -89,13 +89,12 @@ function KitsSelectorWidget({
               <div
                 key={`${kitId}-${kit.target_state || 'all'}`}
                 onClick={() => !disabledAdd && onToggleKit?.(kitId, kit)}
-                className={`p-3.5 rounded-xl border-2 transition-all flex flex-col justify-between ${
-                  disabledAdd
+                className={`p-3.5 rounded-xl border-2 transition-all flex flex-col justify-between ${disabledAdd
                     ? 'opacity-50 cursor-not-allowed border-slate-200 dark:border-slate-700'
                     : isSelected
                       ? 'border-indigo-600 bg-indigo-50/40 dark:bg-indigo-950/30 shadow-xs cursor-pointer'
                       : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-slate-300 cursor-pointer'
-                }`}
+                  }`}
               >
                 <div>
                   <div className="flex items-start justify-between gap-2">
@@ -138,11 +137,10 @@ function KitsSelectorWidget({
 
                     <button
                       type="button"
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold shrink-0 ${
-                        isSelected
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold shrink-0 ${isSelected
                           ? 'bg-indigo-600 text-white'
                           : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
-                      }`}
+                        }`}
                     >
                       {isSelected ? '✓ Included' : '+ Add'}
                     </button>
@@ -174,11 +172,10 @@ function KitsSelectorWidget({
                             key={qty}
                             type="button"
                             onClick={() => onChangeKitMoq(kitId, qty)}
-                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
-                              kitMoqVal === qty
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer ${kitMoqVal === qty
                                 ? 'bg-indigo-600 text-white'
                                 : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
-                            }`}
+                              }`}
                           >
                             {qty}
                           </button>
@@ -332,11 +329,10 @@ function OfferCouponSelectorWidget({
               if (kId && onChangeKitMoq) onChangeKitMoq(kId, val);
               onUpdateCouponFields({ minOrderQty: val });
             }}
-            className={`w-full px-3 py-2 rounded-xl border text-xs font-bold ${
-              isMoqInvalid
+            className={`w-full px-3 py-2 rounded-xl border text-xs font-bold ${isMoqInvalid
                 ? 'border-red-500 bg-red-50/50 dark:bg-red-950/20 text-red-900 dark:text-red-200'
                 : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900'
-            }`}
+              }`}
           />
         </div>
       </div>
@@ -523,11 +519,10 @@ function DepotShowcaseWidget({ widget, warehouses = [], step3Payload = {}, onUpd
                 key={wId}
                 type="button"
                 onClick={() => toggleWh(wId)}
-                className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
-                  checked
+                className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${checked
                     ? 'border-emerald-500 bg-white dark:bg-slate-800 shadow-2xs'
                     : 'border-slate-200 dark:border-slate-700 bg-white/50 dark:bg-slate-800/50 opacity-70'
-                }`}
+                  }`}
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
@@ -636,11 +631,10 @@ function DatasheetBrochureWidget({
               key={doc.url}
               type="button"
               onClick={() => updateDoc({ title: doc.label || doc.title, url: doc.url })}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
-                brochureUrl === doc.url
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${brochureUrl === doc.url
                   ? 'border-blue-500 bg-blue-600 text-white'
                   : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200'
-              }`}
+                }`}
             >
               {doc.label || doc.title}
             </button>
@@ -776,8 +770,8 @@ export default function DynamicStep3PurposeRenderer({
 }) {
   const widgets = Array.isArray(purposeConfig?.step3_widgets)
     ? [...purposeConfig.step3_widgets]
-        .filter((w) => w && w.is_enabled !== false)
-        .sort((a, b) => Number(a.sort_order ?? 0) - Number(b.sort_order ?? 0))
+      .filter((w) => w && w.is_enabled !== false)
+      .sort((a, b) => Number(a.sort_order ?? 0) - Number(b.sort_order ?? 0))
     : [];
 
   if (!purposeConfig) {

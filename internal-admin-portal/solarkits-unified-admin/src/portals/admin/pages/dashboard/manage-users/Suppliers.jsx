@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useCallback } from "react";
+import ArchiveEntityModal from "../../../components/ArchiveEntityModal";
+import { Archive } from "lucide-react";
 import PageHeader from "@/components/PageHeader";
 import CustomTable from "@/components/CustomTable";
 import Button from "@/components/Button";
@@ -58,6 +60,7 @@ export default function Suppliers({ moduleUniqueId }) {
 
     // District Assignment State
     const [isDistrictModalOpen, setIsDistrictModalOpen] = useState(false);
+    const [archiveTarget, setArchiveTarget] = useState(null);
     const [activeWh, setActiveWh] = useState(null);
     const [districtsList, setDistrictsList] = useState([]);
     const [districtsLoading, setDistrictsLoading] = useState(false);
@@ -510,6 +513,14 @@ export default function Suppliers({ moduleUniqueId }) {
                                                 </IconButton>
                                             </>
                                         )}
+                                        <IconButton
+                                            variant="outline-warning"
+                                            size="sm"
+                                            tooltip="Archive Supplier"
+                                            onClick={() => setArchiveTarget(s)}
+                                        >
+                                            <Archive className="w-3.5 h-3.5" />
+                                        </IconButton>
                                     </div>
                                 </td>
                             </>
@@ -1000,6 +1011,16 @@ export default function Suppliers({ moduleUniqueId }) {
                     </div>
                 )}
             </Dialog>
+
+            <ArchiveEntityModal
+                open={!!archiveTarget}
+                onClose={() => setArchiveTarget(null)}
+                entityType="supplier"
+                entityId={archiveTarget?._id}
+                entityName={archiveTarget?.company_name || archiveTarget?.contact_person}
+                entityLabel="Supplier"
+                onArchived={fetch_suppliers}
+            />
         </div>
     );
 }

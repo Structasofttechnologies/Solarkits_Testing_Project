@@ -21,6 +21,7 @@ import {
   FiActivity,
 } from "react-icons/fi";
 import axios from "axios";
+import SidebarCountBadge from "../../../components/SidebarCountBadge";
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
@@ -126,11 +127,23 @@ export default function BoskitAdminLayout() {
                         <Icon size={15} />
                         <span>{item.name}</span>
                       </div>
-                      {item.badge && !isActive && (
-                        <span className="text-[9px] bg-emerald-500/10 text-emerald-600 border border-emerald-500/20 px-1.5 py-0.5 rounded font-bold">
+                      {item.path === "/boskit-admin/applications" && (stats?.pending_reviews > 0 || stats?.total_applications > 0) ? (
+                        <SidebarCountBadge
+                          total={stats?.total_applications ?? null}
+                          pending={stats?.pending_reviews || 0}
+                        />
+                      ) : item.path === "/boskit-admin/orders" && (stats?.total_orders > 0 || stats?.pending_orders > 0) ? (
+                        <SidebarCountBadge
+                          total={stats?.total_orders ?? null}
+                          pending={stats?.pending_orders || 0}
+                        />
+                      ) : item.path === "/boskit-admin/distributors" && stats?.total_distributors > 0 ? (
+                        <SidebarCountBadge total={stats.total_distributors} pending={0} />
+                      ) : item.badge && !isActive ? (
+                        <span className="text-[9px] bg-orange-500 text-white px-1.5 py-0.5 rounded-full font-black">
                           {stats?.pending_reviews ? `${stats.pending_reviews} New` : item.badge}
                         </span>
-                      )}
+                      ) : null}
                     </Link>
                   );
                 })}

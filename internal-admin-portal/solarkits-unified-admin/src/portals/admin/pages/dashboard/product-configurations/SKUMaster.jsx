@@ -94,21 +94,25 @@ export default function SKUMaster({ moduleUniqueId }) {
   const fetchTemplates = useCallback(async () => {
     setLoading(true);
     try {
-      const [tmplRes, brandRes] = await Promise.all([
+      const [tmplRes, brandRes, prodRes] = await Promise.all([
         productTemplateApi.getTemplates(moduleUniqueId),
-        productTemplateApi.getBrandsBySubtype(undefined, moduleUniqueId)
+        productTemplateApi.getBrandsBySubtype(undefined, moduleUniqueId),
+        skuMasterApi.getProducts(undefined, undefined, moduleUniqueId)
       ]);
-      if (tmplRes.status === "success") {
+      if (tmplRes?.status === "success") {
         setTemplates(tmplRes.data || []);
       }
       if (brandRes?.status === "success") {
         setBrands(brandRes.data || []);
       }
-      // Fetch all products initially so the page is never blank
-      fetchProducts(null, null);
+      if (prodRes?.status === "success") {
+        setProducts(prodRes.data || []);
+        setSelectedProduct(null);
+        setProductSkus([]);
+      }
     } catch (error) { console.error(error); }
     finally { setLoading(false); }
-  }, [moduleUniqueId, fetchProducts]);
+  }, [moduleUniqueId]);
 
   const fetchSkusForProduct = useCallback(async (productId) => {
     const cleanId = productId?._id || productId?.id || productId;

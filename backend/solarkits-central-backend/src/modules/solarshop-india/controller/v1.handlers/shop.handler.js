@@ -620,6 +620,7 @@ const get_combo_kits_by_district = async (req, res) => {
     }
 
     // Filter out kits deauthorized/hidden under Kit Cluster Authorizations
+    let deauthorizedKitIdSet = new Set();
     try {
       const { KitClusterAuthorization, FranchiseeCluster } = require('../../../admin-panel/models/india_solarshop_db');
       if (KitClusterAuthorization && (clusterId || targetDistrictId || stateId)) {
@@ -651,7 +652,7 @@ const get_combo_kits_by_district = async (req, res) => {
           }).select('combo_kit_id').lean();
 
           if (deauthorizedDocs.length > 0) {
-            const deauthorizedKitIdSet = new Set(deauthorizedDocs.map(d => d.combo_kit_id?.toString()));
+            deauthorizedKitIdSet = new Set(deauthorizedDocs.map(d => d.combo_kit_id?.toString()));
             kits = kits.filter(k => !deauthorizedKitIdSet.has(k._id.toString()) || govtTenderMap.has(k._id.toString()));
           }
         }
@@ -2179,6 +2180,7 @@ const get_combo_kits_by_district = async (req, res) => {
 
       const gtInfo = govtTenderMap.get(kit._id.toString()) || null;
       mappedKit.is_govt_tender = !!gtInfo;
+      mappedKit.is_regular_kit = !deauthorizedKitIdSet.has(kit._id.toString());
       mappedKit.govt_tender_badge = gtInfo ? gtInfo.display_tag : null;
       mappedKit.govt_tender_secondary_badge = gtInfo ? gtInfo.secondary_tag : null;
       mappedKit.govt_tender_name = gtInfo ? gtInfo.display_name : null;
@@ -2542,6 +2544,7 @@ const get_active_offers = async (req, res) => {
     }
 
     const activeOffers = await OfferMaster.find(filter).lean();
+    const viewerEpcId = req.user?.account_id || req.user?.id || req.query?.epc_id || null;
 
     return res.status(200).json({
       success: true,
@@ -2558,7 +2561,14 @@ const get_active_offers = async (req, res) => {
         priority: o.priority,
         stackable: o.stackable,
         coupon_code: o.coupon_code,
-        max_qty: o.max_qty
+        max_qty: o.max_qty,
+        min_order_qty: o.min_order_qty || 1,
+        single_use_per_epc: Boolean(o.single_use_per_epc),
+        already_used_by_me: Boolean(
+          viewerEpcId &&
+          Array.isArray(o.redeemed_epc_ids) &&
+          o.redeemed_epc_ids.some((id) => String(id) === String(viewerEpcId))
+        )
       }))
     });
   } catch (error) {
@@ -4259,6 +4269,28 @@ const create_epc_offline_checkout = async (req, res) => {
       offline_payment_data.sender_bank_name = body.sender_bank_name;
     }
 
+    // Validate single-use coupon per EPC before placing order
+    const appliedCouponCode = String(body.coupon_code || '').trim().toUpperCase();
+    const appliedCouponOfferId = body.coupon_offer_id || null;
+    let redeemedOfferDoc = null;
+    if (appliedCouponCode || appliedCouponOfferId) {
+      const couponQuery = appliedCouponOfferId && mongoose.Types.ObjectId.isValid(String(appliedCouponOfferId))
+        ? { _id: appliedCouponOfferId, deleted_at: null }
+        : { coupon_code: appliedCouponCode, offer_type: 'coupon', deleted_at: null };
+      redeemedOfferDoc = await OfferMaster.findOne(couponQuery);
+      if (redeemedOfferDoc && redeemedOfferDoc.single_use_per_epc) {
+        const alreadyRedeemed = (redeemedOfferDoc.redeemed_epc_ids || []).some(
+          (id) => String(id) === String(epc_id)
+        );
+        if (alreadyRedeemed) {
+          return res.status(400).json({
+            success: false,
+            message: `Coupon "${redeemedOfferDoc.coupon_code}" is single-use per EPC and has already been redeemed.`
+          });
+        }
+      }
+    }
+
     let fulfillment_mode = body.fulfillment_mode || 'direct_site';
     let order_load_metrics = body.order_load_metrics;
     if (typeof order_load_metrics === 'string') {
@@ -4305,6 +4337,13 @@ const create_epc_offline_checkout = async (req, res) => {
       }).catch(err => console.warn('[Order Notification Warning]:', err.message));
     } catch (notifErr) {
       console.warn('[Admin Notification Error]:', notifErr.message);
+    }
+
+    if (redeemedOfferDoc) {
+      await OfferMaster.updateOne(
+        { _id: redeemedOfferDoc._id },
+        { $addToSet: { redeemed_epc_ids: epc_id } }
+      ).catch((e) => console.warn('[Coupon Redemption Track Warning]:', e.message));
     }
 
     return res.status(201).json({

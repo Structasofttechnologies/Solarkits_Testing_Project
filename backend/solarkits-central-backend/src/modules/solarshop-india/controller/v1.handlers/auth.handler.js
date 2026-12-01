@@ -712,6 +712,13 @@ const login = async (req, res) => {
                 });
             }
 
+            if (account.is_archived) {
+                return res.status(403).json({
+                    success: false,
+                    message: "Your EPC account has been archived. Please contact administrator."
+                });
+            }
+
             if (account.status !== "approved") {
                 const demoList = [
                     'customer@solarkits.com',
@@ -864,7 +871,8 @@ const login = async (req, res) => {
             const cleanEmail = email.trim().toLowerCase();
             const epcCompany = await EpcCompany.findOne({
                 email: cleanEmail,
-                deleted_at: null
+                deleted_at: null,
+                is_archived: { $ne: true }
             }).lean();
 
             if (epcCompany) {
@@ -901,6 +909,13 @@ const login = async (req, res) => {
             return res.status(401).json({
                 success: false,
                 message: `Invalid ${email ? "Email" : "WhatsApp"} or account rejected`
+            });
+        }
+
+        if (account.is_archived) {
+            return res.status(403).json({
+                success: false,
+                message: "Your EPC account has been archived. Please contact administrator."
             });
         }
 

@@ -295,19 +295,44 @@ const get_products = async (req, res) => {
       .sort({ created_at: -1 })
       .lean();
 
-    const data = [];
+    if (products.length === 0) {
+      return res.json({ status: "success", data: [] });
+    }
 
-    for (const p of products) {
-      const sku_count = await ProductSku.countDocuments({ product_id: p._id, deleted_at: null });
+    const productIds = products.map(p => p._id);
 
-      const attrs = await ProductAttributeValue.find({ product_id: p._id, sku_id: null })
+    // Bulk-fetch SKU counts and product-level attributes in parallel to avoid N+1 queries
+    const [skuCounts, allAttrs] = await Promise.all([
+      ProductSku.aggregate([
+        { $match: { product_id: { $in: productIds }, deleted_at: null } },
+        { $group: { _id: "$product_id", count: { $sum: 1 } } }
+      ]),
+      ProductAttributeValue.find({ product_id: { $in: productIds }, sku_id: null })
         .populate({
           path: 'attribute_id',
           populate: { path: 'group_id', select: 'name' }
         })
         .populate('unit_id', 'symbol')
         .populate('value_option_id', 'value')
-        .lean();
+        .lean()
+    ]);
+
+    const skuCountMap = {};
+    for (const row of skuCounts) {
+      skuCountMap[String(row._id)] = row.count;
+    }
+
+    const attrsByProduct = {};
+    for (const a of allAttrs) {
+      const pid = String(a.product_id);
+      if (!attrsByProduct[pid]) attrsByProduct[pid] = [];
+      attrsByProduct[pid].push(a);
+    }
+
+    const data = products.map((p) => {
+      const pid = String(p._id);
+      const sku_count = skuCountMap[pid] || 0;
+      const attrs = attrsByProduct[pid] || [];
 
       const grouped = {};
       for (const a of attrs) {
@@ -329,7 +354,7 @@ const get_products = async (req, res) => {
         });
       }
 
-      data.push({
+      return {
         id: p._id,
         name: p.name,
         image: p.image,
@@ -349,8 +374,8 @@ const get_products = async (req, res) => {
         specifications: p.specifications || [],
         attributes: Object.keys(grouped).map(g => ({ group_name: g, attributes: grouped[g] })),
         created_at: p.created_at
-      });
-    }
+      };
+    });
 
     return res.json({ status: "success", data });
   } catch (err) {
@@ -551,43 +576,62 @@ const get_skus_by_product = async (req, res) => {
   try {
     const { product_id } = req.query;
     const skus = await ProductSku.find({ product_id, deleted_at: null }).sort({ created_at: -1 }).lean();
-    const result = [];
-    for (const sku of skus) {
-      const attrs = await ProductAttributeValue.find({
-        $or: [
-          { sku_id: sku._id },
-          { product_id: product_id, sku_id: null }
-        ],
-        deleted_at: null
-      })
-        .populate({
-          path: 'attribute_id',
-          populate: { path: 'group_id', select: 'name' }
-        })
-        .populate('unit_id', 'symbol')
-        .populate('value_option_id', 'value')
-        .lean();
-
-      result.push({
-        id: sku._id,
-        sku_code: sku.sku_code,
-        attributes: attrs
-          .filter(a => a.attribute_id)
-          .map(a => ({
-            attribute_id: a.attribute_id?._id,
-            attribute_name: a.attribute_id?.name,
-            group_name: a.attribute_id?.group_id?.name || "Variant Specifications",
-            data_type: a.attribute_id?.data_type,
-            value_text: a.value_option_id ? a.value_option_id.value : a.value_text,
-            value_number: a.value_number,
-            value_boolean: a.value_boolean,
-            value_option_id: a.value_option_id?._id,
-            unit_id: a.unit_id?._id,
-            option_value: a.value_option_id?.value,
-            unit_symbol: a.unit_id?.symbol
-          }))
-      });
+    if (skus.length === 0) {
+      return res.json({ status: "success", data: [] });
     }
+
+    const skuIds = skus.map(s => s._id);
+    const allAttrs = await ProductAttributeValue.find({
+      $or: [
+        { sku_id: { $in: skuIds } },
+        { product_id: product_id, sku_id: null }
+      ],
+      deleted_at: null
+    })
+      .populate({
+        path: 'attribute_id',
+        populate: { path: 'group_id', select: 'name' }
+      })
+      .populate('unit_id', 'symbol')
+      .populate('value_option_id', 'value')
+      .lean();
+
+    const productLevelAttrs = [];
+    const attrsBySku = {};
+    for (const a of allAttrs) {
+      if (!a.attribute_id) continue;
+      if (!a.sku_id) {
+        productLevelAttrs.push(a);
+      } else {
+        const sid = String(a.sku_id);
+        if (!attrsBySku[sid]) attrsBySku[sid] = [];
+        attrsBySku[sid].push(a);
+      }
+    }
+
+    const mapAttr = (a) => ({
+      attribute_id: a.attribute_id?._id,
+      attribute_name: a.attribute_id?.name,
+      group_name: a.attribute_id?.group_id?.name || "Variant Specifications",
+      data_type: a.attribute_id?.data_type,
+      value_text: a.value_option_id ? a.value_option_id.value : a.value_text,
+      value_number: a.value_number,
+      value_boolean: a.value_boolean,
+      value_option_id: a.value_option_id?._id,
+      unit_id: a.unit_id?._id,
+      option_value: a.value_option_id?.value,
+      unit_symbol: a.unit_id?.symbol
+    });
+
+    const mappedProductAttrs = productLevelAttrs.map(mapAttr);
+    const result = skus.map(sku => ({
+      id: sku._id,
+      sku_code: sku.sku_code,
+      attributes: [
+        ...(attrsBySku[String(sku._id)] || []).map(mapAttr),
+        ...mappedProductAttrs
+      ]
+    }));
     return res.json({ status: "success", data: result });
   } catch (err) {
     return res.status(500).json({ status: "error", message: err.message });

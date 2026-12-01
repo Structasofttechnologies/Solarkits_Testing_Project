@@ -104,6 +104,10 @@ const schema = new mongoose.Schema(
       type: [{ type: String, enum: ['epc_marketing', 'lead_marketing'] }],
       default: ['epc_marketing', 'lead_marketing']
     },
+    applicable_epc_groups: {
+      type: [{ type: String, enum: ['registered', 'verified', 'buyer'] }],
+      default: ['registered', 'verified', 'buyer']
+    },
     applicable_lead_segments: {
       type: [String],
       default: ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads']

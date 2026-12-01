@@ -547,9 +547,9 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
   const GridView = () => (
     <div
       className={`relative bg-surface rounded-2xl border flex flex-col transition-all duration-300 cursor-pointer overflow-hidden h-full group ${isSelected
-          ? "border-primary ring-2 ring-primary/20 bg-gradient-to-b from-primary/[0.01] to-primary/[0.02] shadow-lg"
-          : "border-border hover:border-primary/30 hover:shadow-xl hover:-translate-y-1.5"
-        } ${compact ? 'p-3' : 'p-5'}`}
+        ? "border-primary ring-2 ring-primary/20 bg-gradient-to-b from-primary/[0.01] to-primary/[0.02] shadow-lg"
+        : "border-border hover:border-primary/30 hover:shadow-xl hover:-translate-y-1.5"
+        } ${compact ? 'p-3' : 'p-3.5 sm:p-4'}`}
       onClick={handleSelect}
       onKeyDown={handleKeyPress}
       tabIndex={0}
@@ -563,7 +563,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
       )}
 
       {/* Header Row */}
-      <div className="flex justify-between items-center mb-4 gap-2">
+      <div className="flex justify-between items-center mb-2.5 gap-2">
         {!kit.hasNoAssignedVariants && kit.variants && kit.variants.length > 0 ? (
           <div
             className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition-all duration-200 group-hover:scale-105 ${!currentVariant?.tierColor ? `${tierConfig.border} ${tierConfig.bg}` : ""}`}
@@ -610,7 +610,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
       </div>
 
       {/* Image container with gradient and hover zoom */}
-      <div className={`relative z-[2] mb-4 flex justify-center items-center bg-gradient-to-tr from-gray-50/50 to-slate-100/50 rounded-xl overflow-hidden border border-border w-full ${compact ? 'h-36' : 'h-64'}`}>
+      <div className={`relative z-[2] mb-2.5 flex justify-center items-center bg-gradient-to-tr from-gray-50/50 to-slate-100/50 rounded-xl overflow-hidden border border-border w-full ${compact ? 'h-32' : 'h-44'}`}>
         {/* Badges Overlay */}
         <div className="absolute top-2 left-2 flex flex-col gap-1.5 z-10">
           {kit.is_govt_tender && (
@@ -656,8 +656,8 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
               onToggleCompare(kit);
             }}
             className={`absolute top-2 right-2 z-10 px-2.5 py-1 rounded-lg text-[10px] font-black flex items-center gap-1.5 transition-all shadow-md cursor-pointer ${isCompared
-                ? "bg-primary text-white ring-2 ring-primary/40"
-                : "bg-white/95 dark:bg-slate-900/95 text-text-primary hover:bg-white border border-border"
+              ? "bg-primary text-white ring-2 ring-primary/40"
+              : "bg-white/95 dark:bg-slate-900/95 text-text-primary hover:bg-white border border-border"
               }`}
             title={isCompared ? "Remove from comparison" : "Add to comparison"}
           >
@@ -681,33 +681,15 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
 
       {/* Text Details */}
       <div className="flex-1 flex flex-col">
-        <h3 className={`font-bold text-text-primary mb-1.5 line-clamp-1 leading-tight group-hover:text-primary dark:group-hover:text-info transition-colors ${compact ? 'text-base' : 'text-lg'}`}>
+        <h3 className={`font-bold text-text-primary mb-1 line-clamp-1 leading-tight group-hover:text-primary dark:group-hover:text-info transition-colors ${compact ? 'text-base' : 'text-base sm:text-lg'}`}>
           {displayKitName}
         </h3>
-        {kit?.is_govt_tender && kit?.govt_tender_tagline && (
-          <p className="text-xs font-semibold text-amber-600 dark:text-amber-400 italic mb-1.5 flex items-center gap-1.5 line-clamp-1">
-            <span>🏛️</span> {kit.govt_tender_tagline}
-          </p>
-        )}
-        <p className="text-text-secondary text-xs line-clamp-2 leading-relaxed mb-3">
+        <p className="text-text-secondary text-xs line-clamp-1 leading-relaxed mb-2.5">
           {displayDescription}
         </p>
 
-        {/* Dedicated Tender Specifications & Eligibility Box */}
-        {kit?.is_govt_tender && kit?.govt_tender_description && (
-          <div className="mb-4 p-2.5 rounded-xl bg-blue-50/80 dark:bg-slate-800/80 border border-blue-200 dark:border-blue-700/60 text-xs shadow-2xs">
-            <div className="flex items-center gap-1.5 font-bold text-blue-900 dark:text-blue-300 mb-1">
-              <FaLandmark className="text-amber-500 text-[10px]" />
-              <span className="text-[11px] uppercase tracking-wider">Tender Specifications & Eligibility</span>
-            </div>
-            <p className="text-text-secondary text-[11px] leading-relaxed line-clamp-3">
-              {kit.govt_tender_description}
-            </p>
-          </div>
-        )}
-
         {/* Dynamic Capacity Badge & Warranty Info Row */}
-        <div className="flex items-center gap-2 mb-4">
+        <div className="flex items-center gap-2 mb-2.5">
           <div className="flex items-center gap-1.5 bg-primary/5 dark:bg-primary/10 dark:bg-primary/15 text-primary dark:text-info border border-primary/10 dark:border-info/10 text-xs font-bold px-2.5 py-1 rounded-lg">
             <FaBolt className="text-[10px]" />
             <span>{displayCapacity}</span>
@@ -734,11 +716,9 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
           )}
         </div>
 
-        <KitComponentsRow kit={kit} />
-
         {/* Milestone Policy Progress Indicator */}
         {kit.payment_milestones && (
-          <div className="mb-4 p-2.5 rounded-xl bg-surface-hover/70 border border-border/80 text-[11px] space-y-1.5 shadow-2xs">
+          <div className="mb-2.5 p-2 rounded-xl bg-surface-hover/70 border border-border/80 text-[11px] space-y-1 shadow-2xs">
             <div className="flex items-center justify-between font-bold">
               <span className="text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-amber-500 inline-block shadow-2xs"></span>
@@ -823,14 +803,14 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
         )}
 
         {/* Pricing Info */}
-        <div className="flex items-end justify-between mb-4 border-t border-border pt-4">
+        <div className="flex items-end justify-between mb-2.5 border-t border-border pt-2.5">
           <div className="text-left">
             <div className="flex items-center gap-1.5 mb-1">
               <span className="text-[10px] text-text-muted font-bold uppercase tracking-wider block">Special Price</span>
               {activeTierPricing && (
                 <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${activeTierPricing.type === 'po'
-                    ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20'
-                    : 'bg-primary/10 text-primary dark:text-info border border-primary/20'
+                  ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20'
+                  : 'bg-primary/10 text-primary dark:text-info border border-primary/20'
                   }`}>
                   {activeTierPricing.type === 'po' ? 'PO Bulk Tier' : 'Loose Tier'}
                 </span>
@@ -955,8 +935,8 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                     type="button"
                     onClick={(e) => { e.stopPropagation(); setActiveTierType("loose"); }}
                     className={`flex-1 py-1 px-1.5 rounded-md transition-all text-center ${activeTierType === "loose"
-                        ? "bg-surface text-primary shadow-xs font-black"
-                        : "text-text-secondary hover:text-text-primary"
+                      ? "bg-surface text-primary shadow-xs font-black"
+                      : "text-text-secondary hover:text-text-primary"
                       }`}
                   >
                     Loose ({looseOrderQuantities[0] || 5}-{looseOrderQuantities[looseOrderQuantities.length - 1] || 25})
@@ -965,8 +945,8 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                     type="button"
                     onClick={(e) => { e.stopPropagation(); setActiveTierType("po"); }}
                     className={`flex-1 py-1 px-1.5 rounded-md transition-all text-center ${activeTierType === "po"
-                        ? "bg-surface text-amber-600 dark:text-amber-400 shadow-xs font-black"
-                        : "text-text-secondary hover:text-text-primary"
+                      ? "bg-surface text-amber-600 dark:text-amber-400 shadow-xs font-black"
+                      : "text-text-secondary hover:text-text-primary"
                       }`}
                   >
                     Bulk PO ({poOrderQuantities[0] || 100}+)
@@ -1141,8 +1121,8 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
               setShowDatasheetModal(true);
             }}
             className={`w-full mt-2 py-2 px-3 rounded-xl text-xs font-black flex items-center justify-center gap-2 shadow-xs transition-all duration-200 cursor-pointer group/datasheet hover:scale-[1.01] ${hasDatasheets
-                ? "bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/30"
-                : "bg-surface-hover hover:bg-surface-hover/80 text-text-secondary border border-border"
+              ? "bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/30"
+              : "bg-surface-hover hover:bg-surface-hover/80 text-text-secondary border border-border"
               }`}
           >
             <FaFilePdf className={`${hasDatasheets ? "text-red-500" : "text-text-muted"} group-hover/datasheet:scale-110 transition-transform`} size={13} />
@@ -1176,8 +1156,8 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
   const ListView = () => (
     <div
       className={`relative bg-surface rounded-2xl border flex transition-all duration-300 cursor-pointer overflow-hidden group w-full ${isSelected
-          ? "border-primary ring-2 ring-primary/20 bg-gradient-to-r from-primary/[0.01] to-primary/[0.02] shadow-lg"
-          : "border-border hover:border-primary/30 hover:shadow-xl hover:-translate-y-1"
+        ? "border-primary ring-2 ring-primary/20 bg-gradient-to-r from-primary/[0.01] to-primary/[0.02] shadow-lg"
+        : "border-border hover:border-primary/30 hover:shadow-xl hover:-translate-y-1"
         } ${compact ? 'p-3' : 'p-5'}`}
       onClick={handleSelect}
       onKeyDown={handleKeyPress}
@@ -1233,8 +1213,8 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                 onToggleCompare(kit);
               }}
               className={`absolute top-1 right-1 z-10 px-1.5 py-0.5 rounded text-[8px] font-bold flex items-center gap-1 transition-all shadow cursor-pointer ${isCompared
-                  ? "bg-primary text-white"
-                  : "bg-white/95 dark:bg-slate-900/95 text-text-primary hover:bg-white border border-border"
+                ? "bg-primary text-white"
+                : "bg-white/95 dark:bg-slate-900/95 text-text-primary hover:bg-white border border-border"
                 }`}
               title={isCompared ? "Remove from comparison" : "Add to comparison"}
             >
@@ -1307,28 +1287,10 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
               <h3 className={`font-bold text-text-primary mb-1 line-clamp-1 leading-tight group-hover:text-primary dark:group-hover:text-info transition-colors ${compact ? 'text-base' : 'text-lg'}`}>
                 {displayKitName}
               </h3>
-              {kit?.is_govt_tender && kit?.govt_tender_tagline && (
-                <p className="text-xs font-semibold text-amber-600 dark:text-amber-400 italic mb-1 flex items-center gap-1.5 line-clamp-1">
-                  <span>🏛️</span> {kit.govt_tender_tagline}
-                </p>
-              )}
               <p className="text-text-secondary text-xs line-clamp-2 leading-relaxed mb-3">
                 {displayDescription}
               </p>
-              {kit?.is_govt_tender && kit?.govt_tender_description && (
-                <div className="mb-3 p-2.5 rounded-xl bg-blue-50/80 dark:bg-slate-800/80 border border-blue-200 dark:border-blue-700/60 text-xs shadow-2xs">
-                  <div className="flex items-center gap-1.5 font-bold text-blue-900 dark:text-blue-300 mb-0.5">
-                    <FaLandmark className="text-amber-500 text-[10px]" />
-                    <span className="text-[11px] uppercase tracking-wider">Tender Specifications & Eligibility</span>
-                  </div>
-                  <p className="text-text-secondary text-[11px] leading-relaxed line-clamp-2">
-                    {kit.govt_tender_description}
-                  </p>
-                </div>
-              )}
             </div>
-
-            <KitComponentsRow kit={kit} />
 
             {/* Milestone Policy Progress Indicator */}
             {kit.payment_milestones && (
@@ -1413,8 +1375,8 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                 <span className="text-[10px] text-text-muted font-bold uppercase tracking-wider block">Special Price</span>
                 {activeTierPricing && (
                   <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${activeTierPricing.type === 'po'
-                      ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20'
-                      : 'bg-primary/10 text-primary dark:text-info border border-primary/20'
+                    ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20'
+                    : 'bg-primary/10 text-primary dark:text-info border border-primary/20'
                     }`}>
                     {activeTierPricing.type === 'po' ? 'PO Tier' : 'Loose Tier'}
                   </span>
@@ -1517,8 +1479,8 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                         type="button"
                         onClick={(e) => { e.stopPropagation(); setActiveTierType("loose"); }}
                         className={`flex-1 py-0.5 px-1 rounded transition-all text-center ${activeTierType === "loose"
-                            ? "bg-surface text-primary shadow-xs font-black"
-                            : "text-text-secondary hover:text-text-primary"
+                          ? "bg-surface text-primary shadow-xs font-black"
+                          : "text-text-secondary hover:text-text-primary"
                           }`}
                       >
                         Loose
@@ -1527,8 +1489,8 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                         type="button"
                         onClick={(e) => { e.stopPropagation(); setActiveTierType("po"); }}
                         className={`flex-1 py-0.5 px-1 rounded transition-all text-center ${activeTierType === "po"
-                            ? "bg-surface text-amber-600 dark:text-amber-400 shadow-xs font-black"
-                            : "text-text-secondary hover:text-text-primary"
+                          ? "bg-surface text-amber-600 dark:text-amber-400 shadow-xs font-black"
+                          : "text-text-secondary hover:text-text-primary"
                           }`}
                       >
                         Bulk PO
@@ -1703,8 +1665,8 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                   setShowDatasheetModal(true);
                 }}
                 className={`w-full mt-2 py-2 px-3 rounded-xl text-xs font-black flex items-center justify-center gap-2 shadow-xs transition-all duration-200 cursor-pointer group/datasheet hover:scale-[1.01] ${hasDatasheets
-                    ? "bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/30"
-                    : "bg-surface-hover hover:bg-surface-hover/80 text-text-secondary border border-border"
+                  ? "bg-red-500/10 hover:bg-red-500/20 text-red-600 dark:text-red-400 border border-red-500/30"
+                  : "bg-surface-hover hover:bg-surface-hover/80 text-text-secondary border border-border"
                   }`}
               >
                 <FaFilePdf className={`${hasDatasheets ? "text-red-500" : "text-text-muted"} group-hover/datasheet:scale-110 transition-transform`} size={13} />

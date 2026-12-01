@@ -2,7 +2,8 @@ import { useState } from "react";
 import { useLocation, useNavigate, Link } from "react-router-dom";
 import { MdExpandMore, MdExpandLess } from "react-icons/md";
 import { motion, AnimatePresence } from "framer-motion";
-import logo from "@/assets/images/logo.png"
+import logo from "@/assets/images/logo.png";
+import SidebarCountBadge from "../../../components/SidebarCountBadge";
 
 const MotionLink = motion.create(Link);
 
@@ -97,12 +98,8 @@ export default function Drawer({ isOpen, setIsOpen, isMobile, menuItems }) {
                       {item.name}
                     </span>
                   </div>
-                  {item.badge !== undefined && item.badge !== null && Number(item.badge) > 0 && (
-                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-black shrink-0 ${
-                      isActive ? "bg-white text-primary shadow-xs" : "bg-primary/15 text-primary border border-primary/25"
-                    }`}>
-                      {item.badge}
-                    </span>
+                  {(Number(item.badge) > 0 || Number(item.pendingBadge) > 0) && (
+                    <SidebarCountBadge total={item.badge ?? null} pending={item.pendingBadge || 0} />
                   )}
                 </MotionLink>
               )}

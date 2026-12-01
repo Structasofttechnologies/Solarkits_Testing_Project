@@ -32,10 +32,23 @@ export default function BdeLayout() {
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [bellMenuOpen, setBellMenuOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
-  const [sidebarCounts, setSidebarCounts] = useState({ unread_notifications: 0, epc_leads: 0, franchisee_leads: 0 });
+  const [recentNotifs, setRecentNotifs] = useState([]);
+  const [sidebarCounts, setSidebarCounts] = useState({
+    unread_notifications: 0,
+    epc_leads: 0,
+    franchisee_leads: 0,
+    tabs: {},
+    tab_alerts: [],
+  });
 
-  const fetchCounts = async () => {
+  const lastFetchedRef = React.useRef(0);
+
+  const fetchCounts = async (force = false) => {
+    const now = Date.now();
+    if (!force && now - lastFetchedRef.current < 15000) return;
+    lastFetchedRef.current = now;
     try {
       const [notifRes, countsRes] = await Promise.all([
         api.get('/notifications').catch(() => null),
@@ -43,6 +56,9 @@ export default function BdeLayout() {
       ]);
       const notifs = notifRes?.data?.unread_count || countsRes?.data?.counts?.unread_notifications || 0;
       setUnreadCount(notifs);
+      if (Array.isArray(notifRes?.data?.data)) {
+        setRecentNotifs(notifRes.data.data.slice(0, 5));
+      }
       if (countsRes?.data?.counts) {
         setSidebarCounts(countsRes.data.counts);
       }
@@ -52,19 +68,22 @@ export default function BdeLayout() {
   };
 
   useEffect(() => {
-    fetchCounts();
+    fetchCounts(true);
 
     const handleUpdate = () => {
-      fetchCounts();
+      fetchCounts(true);
+    };
+    const handleFocus = () => {
+      fetchCounts(false);
     };
 
     window.addEventListener('bde_notifications_updated', handleUpdate);
-    window.addEventListener('focus', handleUpdate);
-    const interval = setInterval(fetchCounts, 30000);
+    window.addEventListener('focus', handleFocus);
+    const interval = setInterval(() => fetchCounts(true), 30000);
 
     return () => {
       window.removeEventListener('bde_notifications_updated', handleUpdate);
-      window.removeEventListener('focus', handleUpdate);
+      window.removeEventListener('focus', handleFocus);
       clearInterval(interval);
     };
   }, []);
@@ -160,18 +179,109 @@ export default function BdeLayout() {
             </div>
 
             {/* Notification Bell */}
-            <button
-              onClick={() => navigate('/notifications')}
-              className="p-2 text-slate-600 hover:text-blue-700 hover:bg-slate-100 rounded-xl transition relative"
-              title="Notifications"
-            >
-              <Bell className="w-5 h-5" />
-              {unreadCount > 0 && (
-                <span className="absolute -top-1 -right-1 px-1.5 py-0.5 min-w-[18px] text-[10px] font-black leading-none text-white bg-blue-600 rounded-full ring-2 ring-white flex items-center justify-center shadow-xs">
-                  {unreadCount > 9 ? '9+' : unreadCount}
-                </span>
+            <div className="relative">
+              <button
+                onClick={() => {
+                  setBellMenuOpen((prev) => !prev);
+                  setUserMenuOpen(false);
+                }}
+                className="p-2 text-slate-600 hover:text-blue-700 hover:bg-slate-100 rounded-xl transition relative"
+                title="Notifications & Pending Work"
+              >
+                <Bell className="w-5 h-5" />
+                {(unreadCount > 0 || (sidebarCounts.tab_alerts?.length || 0) > 0) && (
+                  <span className="absolute -top-1 -right-1 px-1.5 py-0.5 min-w-[18px] text-[10px] font-black leading-none text-white bg-blue-600 rounded-full ring-2 ring-white flex items-center justify-center shadow-xs">
+                    {(() => {
+                      const totalBadge = unreadCount + (sidebarCounts.tab_alerts?.length || 0);
+                      return totalBadge > 99 ? '99+' : totalBadge;
+                    })()}
+                  </span>
+                )}
+              </button>
+
+              {bellMenuOpen && (
+                <div className="absolute right-0 mt-2 w-[min(22rem,calc(100vw-1.5rem))] bg-white border border-slate-200 rounded-2xl shadow-xl z-50 overflow-hidden">
+                  <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+                    <span className="text-xs font-bold text-slate-800">Pending Work & Notifications</span>
+                    <button
+                      onClick={() => {
+                        setBellMenuOpen(false);
+                        navigate('/notifications');
+                      }}
+                      className="text-[11px] font-semibold text-blue-600 hover:text-blue-800"
+                    >
+                      View All
+                    </button>
+                  </div>
+
+                  <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+                    {sidebarCounts.tab_alerts?.length > 0 && (
+                      <div className="p-3 space-y-1.5">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-1">
+                          Action Needed Across Tabs
+                        </p>
+                        {sidebarCounts.tab_alerts.map((alert) => (
+                          <button
+                            key={alert.path}
+                            onClick={() => {
+                              setBellMenuOpen(false);
+                              navigate(alert.path);
+                            }}
+                            className="w-full text-left px-2.5 py-2 rounded-xl hover:bg-slate-50 transition flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-slate-800 truncate">{alert.tab}</p>
+                              <p className="text-[11px] text-slate-500 truncate">{alert.message}</p>
+                            </div>
+                            <span
+                              className={`shrink-0 px-2 py-0.5 text-[10px] font-bold rounded-full ${alert.severity === 'red'
+                                  ? 'bg-red-100 text-red-700'
+                                  : alert.severity === 'amber'
+                                    ? 'bg-amber-100 text-amber-700'
+                                    : alert.severity === 'emerald'
+                                      ? 'bg-emerald-100 text-emerald-700'
+                                      : 'bg-blue-100 text-blue-700'
+                                }`}
+                            >
+                              {alert.count}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {recentNotifs.length > 0 && (
+                      <div className="p-3 space-y-1.5">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-1">
+                          Recent Notifications
+                        </p>
+                        {recentNotifs.map((n) => (
+                          <button
+                            key={n._id}
+                            onClick={() => {
+                              setBellMenuOpen(false);
+                              navigate(n.link || '/notifications');
+                            }}
+                            className={`w-full text-left px-2.5 py-2 rounded-xl hover:bg-slate-50 transition ${!n.is_read ? 'bg-blue-50/50' : ''
+                              }`}
+                          >
+                            <p className="text-xs font-semibold text-slate-800 truncate">{n.title}</p>
+                            <p className="text-[11px] text-slate-500 line-clamp-2">{n.message}</p>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {(!sidebarCounts.tab_alerts || sidebarCounts.tab_alerts.length === 0) &&
+                      recentNotifs.length === 0 && (
+                        <div className="p-6 text-center text-xs text-slate-400">
+                          All caught up — no pending actions or unread notifications.
+                        </div>
+                      )}
+                  </div>
+                </div>
               )}
-            </button>
+            </div>
 
             {/* User Dropdown */}
             <div className="relative">
@@ -241,37 +351,64 @@ export default function BdeLayout() {
                   end={item.path === '/'}
                   onClick={() => setSidebarOpen(false)}
                   className={({ isActive }) =>
-                    `flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition ${isActive
+                    `flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold transition ${isActive
                       ? 'bg-blue-50 text-blue-700 border border-blue-200/60 shadow-sm'
                       : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
                     }`
                   }
                 >
-                  <div className="flex items-center gap-3">
-                    <Icon className="w-4 h-4" />
-                    <span>{item.name}</span>
+                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{item.name}</span>
                   </div>
                   {(() => {
-                    let badgeCount = 0;
-                    let badgeColor = "bg-blue-600 text-white";
-                    if (item.path === '/notifications' && unreadCount > 0) {
-                      badgeCount = unreadCount;
-                    } else if (item.path === '/epc-leads' && sidebarCounts.epc_leads > 0) {
-                      badgeCount = sidebarCounts.epc_leads;
-                      badgeColor = "bg-amber-500 text-white font-bold";
-                    } else if (item.path === '/leads' && sidebarCounts.franchisee_leads > 0) {
-                      badgeCount = sidebarCounts.franchisee_leads;
-                      badgeColor = "bg-blue-600 text-white";
+                    const tabInfo = sidebarCounts.tabs?.[item.path];
+                    const totalCount = tabInfo?.total ?? null;
+                    let pendingCount = tabInfo?.pending ?? 0;
+
+                    if (tabInfo == null) {
+                      if (item.path === '/notifications') pendingCount = unreadCount;
+                      else if (item.path === '/epc-leads') pendingCount = sidebarCounts.epc_leads || 0;
+                      else if (item.path === '/leads') pendingCount = sidebarCounts.franchisee_leads || 0;
                     }
 
-                    if (badgeCount > 0) {
+                    if (totalCount === null && pendingCount === 0) {
+                      return <ChevronRight className="w-3.5 h-3.5 opacity-40 shrink-0" />;
+                    }
+
+                    if (pendingCount > 0 && totalCount !== null) {
                       return (
-                        <span className={`px-2 py-0.5 text-[10px] font-black rounded-full leading-none shadow-xs ${badgeColor}`}>
-                          {badgeCount}
+                        <div
+                          className="inline-flex items-center rounded-full border border-blue-200 bg-blue-50 overflow-hidden shrink-0 text-[10px] leading-none shadow-2xs"
+                          title={`${totalCount} total • ${tabInfo?.label || `${pendingCount} New`}`}
+                        >
+                          <span className="px-1.5 py-1 font-bold text-blue-700">{totalCount}</span>
+                          <span className="px-1.5 py-1 font-black bg-orange-500 text-white whitespace-nowrap">
+                            {pendingCount} New
+                          </span>
+                        </div>
+                      );
+                    }
+
+                    if (pendingCount > 0) {
+                      return (
+                        <span
+                          className="px-2 py-1 text-[10px] font-black rounded-full leading-none shrink-0 shadow-2xs bg-orange-500 text-white whitespace-nowrap"
+                          title={tabInfo?.label || `${pendingCount} New`}
+                        >
+                          {pendingCount} New
                         </span>
                       );
                     }
-                    return <ChevronRight className="w-3.5 h-3.5 opacity-40" />;
+
+                    return (
+                      <span
+                        className="px-2 py-1 min-w-[24px] text-center text-[10px] font-bold rounded-full bg-blue-100 text-blue-700 leading-none shrink-0"
+                        title={tabInfo?.label || `${totalCount} total`}
+                      >
+                        {totalCount}
+                      </span>
+                    );
                   })()}
                 </NavLink>
               );
@@ -299,7 +436,7 @@ export default function BdeLayout() {
         )}
 
         {/* Main Content Area */}
-        <main className="flex-1 min-w-0 p-3 sm:p-4 md:p-8 max-w-7xl mx-auto w-full">
+        <main className="flex-1 min-w-0 p-3 sm:p-4 md:p-6 w-full">
           <Outlet />
         </main>
       </div>

@@ -1584,6 +1584,70 @@ const getCampaignById = async (req, res) => {
   }
 };
 
+const syncCampaignCouponToOfferMaster = async (data) => {
+  if (!OfferMaster) return null;
+  const rawCode = String(data.coupon_code || '').trim().toUpperCase();
+  if (!rawCode) return null;
+
+  const dType =
+    data.discount_type === 'percent' || data.discount_type === 'percentage'
+      ? 'percent'
+      : data.discount_type === 'per_kit'
+        ? 'per_kit'
+        : 'flat';
+  const dVal = Math.max(0, Number(data.discount_value || 0));
+  const minQty = Math.max(1, Number(data.min_order_qty || 1));
+  const singleUse = Boolean(data.single_use_per_epc);
+  const endDate = data.coupon_expiry
+    ? new Date(data.coupon_expiry)
+    : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+  const applicableProducts = Array.isArray(data.selected_kits)
+    ? data.selected_kits.filter((id) => mongoose.Types.ObjectId.isValid(String(id)))
+    : [];
+
+  let offer = null;
+  if (data.coupon_offer_id && mongoose.Types.ObjectId.isValid(String(data.coupon_offer_id))) {
+    offer = await OfferMaster.findOne({ _id: data.coupon_offer_id, deleted_at: null });
+  }
+  if (!offer) {
+    offer = await OfferMaster.findOne({ coupon_code: rawCode, deleted_at: null });
+  }
+
+  if (offer) {
+    offer.single_use_per_epc = singleUse;
+    offer.min_order_qty = minQty;
+    if (data.coupon_expiry) offer.end_date = endDate;
+    if (dVal > 0 && !data.coupon_offer_id) {
+      offer.discount_type = dType;
+      offer.discount_value = dVal;
+    }
+    offer.is_active = true;
+    await offer.save().catch(() => { });
+    return offer._id;
+  }
+
+  const created = await OfferMaster.create({
+    offer_name: String(data.name || `Campaign Coupon ${rawCode}`).trim(),
+    offer_type: 'coupon',
+    discount_type: dType,
+    discount_value: dVal,
+    start_date: new Date(),
+    end_date: endDate,
+    products_applicable: applicableProducts,
+    customer_category: 'all',
+    coupon_code: rawCode,
+    cluster_id: null,
+    priority: 3,
+    stackable: false,
+    is_active: true,
+    max_qty: null,
+    min_order_qty: minQty,
+    single_use_per_epc: singleUse,
+    redeemed_epc_ids: []
+  });
+  return created._id;
+};
+
 const createCampaign = async (req, res) => {
   try {
     const { launch_immediately, ...data } = req.body;
@@ -1657,6 +1721,17 @@ const createCampaign = async (req, res) => {
       channel: data.campaign_type || 'both',
       status: 'queued'
     }));
+
+    // Auto-sync any custom coupon / voucher code into OfferMaster so EPCs can redeem it at Store Checkout
+    if (data.coupon_code && String(data.coupon_code).trim()) {
+      data.coupon_code = String(data.coupon_code).trim().toUpperCase();
+      data.has_coupon = true;
+      const syncedOfferId = await syncCampaignCouponToOfferMaster(data).catch((e) => {
+        console.warn('[CouponSync] Warning:', e.message);
+        return null;
+      });
+      if (syncedOfferId) data.coupon_offer_id = syncedOfferId;
+    }
 
     const campaign = await MarketingCampaign.create(data);
 
@@ -2378,8 +2453,12 @@ const upsertPurposeConfig = async (req, res) => {
 
 const deletePurposeConfig = async (req, res) => {
   try {
-    const deleted = await purposeConfigService.deletePurposeConfig(req.params.purposeId);
-    res.json({ success: true, data: deleted, message: `Purpose "${deleted.label}" deleted.` });
+    const panel = String(req.query.panel || '').trim();
+    const result = await purposeConfigService.deletePurposeConfig(req.params.purposeId, { panel });
+    const msg = result?.removedPanelOnly
+      ? `Removed "${result.doc?.label}" from ${panel === 'epc_marketing' ? 'EPC Marketing' : 'Lead Marketing'} panel (kept in other panel).`
+      : `Purpose "${result?.doc?.label || result?.label}" deleted permanently.`;
+    res.json({ success: true, data: result?.doc || result, removedPanelOnly: Boolean(result?.removedPanelOnly), message: msg });
   } catch (error) {
     res.status(400).json({ success: false, message: error.message });
   }

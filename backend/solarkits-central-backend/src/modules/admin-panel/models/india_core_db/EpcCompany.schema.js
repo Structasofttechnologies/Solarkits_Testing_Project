@@ -26,6 +26,12 @@ const schema = new mongoose.Schema({
   custom_attributes: { type: mongoose.Schema.Types.Mixed, default: {} },
   source:         { type: String, trim: true, default: 'government' },
   working_states: [{ type: mongoose.Schema.Types.ObjectId, ref: 'geolocation_level_1' }],
+  is_archived:    { type: Boolean, default: false, index: true },
+  archived_at:    { type: Date, default: null },
+  archived_by:    { type: mongoose.Schema.Types.ObjectId, default: null },
+  archived_by_type: { type: String, enum: ['cms_user', 'bde', 'reseller', null], default: null },
+  archived_by_name: { type: String, default: null, trim: true },
+  archive_reason: { type: String, default: null, trim: true },
   deleted_at:     { type: Date, default: null },
 }, { collection: 'epc_companies', timestamps: { createdAt: 'created_at', updatedAt: false }, toJSON: { virtuals: true }, toObject: { virtuals: true } });
 

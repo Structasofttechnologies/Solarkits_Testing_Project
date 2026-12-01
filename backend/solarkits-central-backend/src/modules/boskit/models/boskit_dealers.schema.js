@@ -100,6 +100,12 @@ const schema = new mongoose.Schema({
   last_login_at:         { type: Date, default: null },
 
   // ── Soft Delete & Audit ──────────────────────────────────────────────────
+  is_archived:      { type: Boolean, default: false, index: true },
+  archived_at:      { type: Date, default: null },
+  archived_by:      { type: mongoose.Schema.Types.ObjectId, default: null },
+  archived_by_type: { type: String, enum: ['cms_user', 'bde', 'reseller', null], default: null },
+  archived_by_name: { type: String, default: null, trim: true },
+  archive_reason:   { type: String, default: null, trim: true },
   deleted_at:  { type: Date, default: null },
   created_by:  { type: mongoose.Schema.Types.ObjectId, default: null }, // cms_user or distributor
   updated_by:  { type: mongoose.Schema.Types.ObjectId, default: null },
