@@ -91,6 +91,15 @@ const authenticateBoskitDistributor = async (req, res, next) => {
     }
 
     // Account status check
+    if (distributor.is_archived) {
+      return res.status(403).json({
+        status: 'error',
+        success: false,
+        message: 'Your distributor account has been archived.',
+        auth: false,
+      });
+    }
+
     if (distributor.activation_status === 'suspended') {
       return res.status(403).json({
         status: 'error',
@@ -199,6 +208,15 @@ const authenticateBoskitDealer = async (req, res, next) => {
         status: 'error',
         success: false,
         message: 'Session invalidated. Please sign in again.',
+        auth: false,
+      });
+    }
+
+    if (dealer.is_archived) {
+      return res.status(403).json({
+        status: 'error',
+        success: false,
+        message: 'Your dealer account has been archived.',
         auth: false,
       });
     }

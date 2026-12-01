@@ -58,6 +58,14 @@ const schema = new mongoose.Schema({
   is_marketing_unsubscribed:{ type: Boolean, default: false },
   marketing_unsubscribed_at:{ type: Date, default: null },
 
+  is_active:                 { type: Boolean, default: true },
+  is_archived:               { type: Boolean, default: false, index: true },
+  archived_at:               { type: Date, default: null },
+  archived_by:               { type: mongoose.Schema.Types.ObjectId, default: null },
+  archived_by_type:          { type: String, enum: ['cms_user', 'bde', 'reseller', null], default: null },
+  archived_by_name:          { type: String, default: null, trim: true },
+  archive_reason:            { type: String, default: null, trim: true },
+
   deleted_at: { type: Date, default: null }
 }, { 
   collection: 'epc_accounts', 

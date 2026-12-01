@@ -1,5 +1,6 @@
 import { Route, Routes, useLocation, useNavigate, Navigate } from "react-router-dom";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState, useMemo } from "react";
+import { leadMarketingHttp } from "../../lead-marketing/services/leadMarketingApi";
 import { motion, AnimatePresence } from "framer-motion";
 
 import Header from "../../admin/components/Header";
@@ -175,6 +176,38 @@ export default function MarketingDashboardPortal() {
     return () => window.removeEventListener("resize", handleResize);
   }, []);
 
+  const [centralLeadCount, setCentralLeadCount] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadCount = () => {
+      leadMarketingHttp
+        .get('/leads?limit=1')
+        .then((res) => {
+          if (!cancelled && res.data?.success) {
+            setCentralLeadCount(res.data.data?.pagination?.total || 0);
+          }
+        })
+        .catch(() => {});
+    };
+    loadCount();
+    window.addEventListener('lead-marketing-counts-refresh', loadCount);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('lead-marketing-counts-refresh', loadCount);
+    };
+  }, [location.pathname]);
+
+  const enrichedMenus = useMemo(() => {
+    return menus.map((group) =>
+      group.map((item) =>
+        item.path === "/marketing-panel/central-lead-database"
+          ? { ...item, badge: centralLeadCount }
+          : item
+      )
+    );
+  }, [centralLeadCount]);
+
   return (
     <div className="flex h-screen bg-bg-primary text-text-primary overflow-hidden font-sans antialiased">
       {/* Dedicated Marketing Sidebar with only Boss's Tabs */}
@@ -182,8 +215,8 @@ export default function MarketingDashboardPortal() {
         isOpen={isOpen}
         setIsOpen={setIsOpen}
         isMobile={isMobile}
-        menuItems={menus}
-        menus={menus}
+        menuItems={enrichedMenus}
+        menus={enrichedMenus}
       />
 
       {/* Main Content Area */}

@@ -3,9 +3,10 @@ import {
   FiUsers, FiPlus, FiCheckCircle, FiClock, FiXCircle,
   FiLoader, FiMail, FiPhone, FiShield, FiBriefcase,
   FiUser, FiLock, FiMapPin, FiArrowRight, FiRefreshCw, FiAlertCircle, FiX,
-  FiShoppingCart, FiDollarSign
+  FiShoppingCart, FiDollarSign, FiArchive
 } from "react-icons/fi";
 import api from "../services/api";
+import ArchiveBuyerModal from "../components/ArchiveBuyerModal";
 
 const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
 
@@ -28,6 +29,7 @@ export default function MyEpcBuyers() {
   const [plan, setPlan] = useState(null);
   const [loading, setLoading] = useState(true);
   const [modal, setModal] = useState(false);
+  const [archiveTarget, setArchiveTarget] = useState(null);
   const [tabFilter, setTabFilter] = useState("all"); // 'all' | 'assigned_bde' | 'self'
   const [typeFilter, setTypeFilter] = useState("all");
   const [epcTypes, setEpcTypes] = useState([
@@ -405,6 +407,7 @@ export default function MyEpcBuyers() {
                   <th className="text-center text-slate-700 font-extrabold px-5 py-4 uppercase text-xs tracking-wider">Orders / Value</th>
                   <th className="text-center text-slate-700 font-extrabold px-5 py-4 uppercase text-xs tracking-wider">Commission</th>
                   <th className="text-center text-slate-700 font-extrabold px-5 py-4 uppercase text-xs tracking-wider">Status</th>
+                  <th className="text-right text-slate-700 font-extrabold px-5 py-4 uppercase text-xs tracking-wider">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
@@ -496,6 +499,17 @@ export default function MyEpcBuyers() {
                         )}
                         {b.status || 'Active'}
                       </span>
+                    </td>
+                    <td className="px-5 py-4 text-right">
+                      <button
+                        type="button"
+                        onClick={() => setArchiveTarget(b)}
+                        title="Archive EPC Buyer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 text-xs font-bold transition-colors cursor-pointer"
+                      >
+                        <FiArchive size={13} />
+                        Archive
+                      </button>
                     </td>
                   </tr>
                 ))}
@@ -877,6 +891,12 @@ export default function MyEpcBuyers() {
           </div>
         </div>
       )}
+
+      <ArchiveBuyerModal
+        buyer={archiveTarget}
+        onClose={() => setArchiveTarget(null)}
+        onArchived={fetchBuyers}
+      />
     </div>
   );
 }

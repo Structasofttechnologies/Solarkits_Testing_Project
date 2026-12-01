@@ -30,6 +30,12 @@ const {
   StoreSetup,
   StoreSetupChecklist,
   StoreSetupDelay,
+  ResellerListing,
+  EpcQuote,
+  EpcQuoteFollowup,
+  EpcResellerRelationship,
+  FranchiseeAlert,
+  SolarKitsServiceTicket,
 } = require('../../admin-panel/models/india_solarshop_db');
 const { WarehouseComboKit, WarehouseKitActivation } = require('../../admin-panel/models/core_db');
 const { GeoLevel0, GeoLevel1, GeoLevel2 } = require('../../admin-panel/models/geolocation_db');
@@ -1972,6 +1978,7 @@ const list_my_epc_buyers = async (req, res) => {
         { primary_reseller_id: req.reseller._id },
       ],
       deleted_at: null,
+      is_archived: { $ne: true },
     })
       .populate('states', 'name state_code')
       .populate('districts', 'name')
@@ -2131,6 +2138,7 @@ const list_my_epc_orders = async (req, res) => {
         { primary_reseller_id: resellerId },
       ],
       deleted_at: null,
+      is_archived: { $ne: true },
     }).select('_id name email whatsapp gstin company_name address district_name state_name pincode').lean();
 
     const epcIds = myEpcs.map((e) => e._id);
@@ -5002,6 +5010,145 @@ module.exports = {
   get_master_store_setup_checklist,
   get_reseller_commission_rates,
   get_my_subscription,
+  archive_epc_buyer_by_reseller: async (req, res) => {
+    try {
+      const resellerId = req.reseller?._id;
+      const { id } = req.params;
+      const { reason } = req.body || {};
+
+      if (!resellerId) {
+        return res.status(401).json({ success: false, message: 'Reseller unauthorized' });
+      }
+      if (!mongoose.Types.ObjectId.isValid(id)) {
+        return res.status(400).json({ success: false, message: 'Invalid EPC buyer ID' });
+      }
+
+      const epc = await EpcAccount.findOne({
+        _id: id,
+        deleted_at: null,
+        $or: [{ primary_reseller_id: resellerId }, { onboarded_by_reseller_id: resellerId }],
+      }).lean();
+
+      if (!epc) {
+        return res.status(404).json({ success: false, message: 'EPC buyer not found under your account' });
+      }
+
+      const { createArchiveRequestForEntity } = require('../../admin-panel/controller/archive.management.handler');
+      const result = await createArchiveRequestForEntity({
+        entityType: 'epc_account',
+        id,
+        requestedById: resellerId,
+        requestedByRole: 'reseller',
+        requestedByName: req.reseller.business_name || req.reseller.email || 'Franchisee',
+        reason: reason ? String(reason).trim() : 'Archived by Franchisee',
+      });
+
+      return res.status(200).json({
+        success: true,
+        pending_approval: true,
+        already_pending: result.alreadyPending,
+        message: result.alreadyPending
+          ? 'Archive request is already pending Admin approval.'
+          : 'Archive request submitted for Admin approval. EPC buyer stays active until Admin approves.',
+      });
+    } catch (error) {
+      console.error('[archive_epc_buyer_by_reseller Error]', error);
+      return res.status(500).json({ success: false, message: 'Failed to archive EPC buyer' });
+    }
+  },
+
+  async get_reseller_sidebar_counts(req, res) {
+    try {
+      const resellerId = req.reseller?._id || req.user?.id;
+      if (!resellerId) {
+        return res.status(401).json({ success: false, message: 'Reseller unauthorized' });
+      }
+
+      const endOfToday = new Date();
+      endOfToday.setHours(23, 59, 59, 999);
+      const last7Days = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+
+      const fpoBase = { deleted_at: null, $or: [{ reseller_id: resellerId }, { franchisee_id: resellerId }] };
+      const epcQuoteScope = { deleted_at: null, franchisee_id: resellerId, is_trial_kit: { $ne: true } };
+      const trialQuoteScope = { deleted_at: null, franchisee_id: resellerId, is_trial_kit: true };
+
+      const [
+        listingsTotal,
+        listingsPending,
+        epcQuotesTotal,
+        epcQuotesPending,
+        epcFollowupsTotal,
+        epcFollowupsDue,
+        trialQuotesTotal,
+        trialQuotesPending,
+        poTotal,
+        poPending,
+        looseTotal,
+        loosePending,
+        buyersTotal,
+        buyersNew,
+        ordersTotal,
+        ordersPending,
+        ticketsTotal,
+        ticketsPending,
+        unreadAlerts,
+      ] = await Promise.all([
+        ResellerListing.countDocuments({ reseller_id: resellerId, deleted_at: null }).catch(() => 0),
+        ResellerListing.countDocuments({ reseller_id: resellerId, deleted_at: null, is_active: false }).catch(() => 0),
+        EpcQuote.countDocuments(epcQuoteScope).catch(() => 0),
+        EpcQuote.countDocuments({ ...epcQuoteScope, status: { $in: ['draft', 'pending', 'sent'] } }).catch(() => 0),
+        EpcQuoteFollowup.countDocuments({ franchisee_id: resellerId }).catch(() => 0),
+        EpcQuoteFollowup.countDocuments({ franchisee_id: resellerId, status: { $in: ['scheduled', 'rescheduled'] }, next_follow_up_date: { $lte: endOfToday } }).catch(() => 0),
+        EpcQuote.countDocuments(trialQuoteScope).catch(() => 0),
+        EpcQuote.countDocuments({ ...trialQuoteScope, status: { $in: ['draft', 'pending', 'sent'] } }).catch(() => 0),
+        FpoOrder.countDocuments({ ...fpoBase, order_type: { $in: ['po_order', 'bulk_po', 'combine_po_order'] } }).catch(() => 0),
+        FpoOrder.countDocuments({ ...fpoBase, order_type: { $in: ['po_order', 'bulk_po', 'combine_po_order'] }, status: { $in: ['DRAFT', 'PENDING', 'SUBMITTED', 'PAYMENT_PENDING'] } }).catch(() => 0),
+        FpoOrder.countDocuments({ ...fpoBase, order_type: 'loose_order' }).catch(() => 0),
+        FpoOrder.countDocuments({ ...fpoBase, order_type: 'loose_order', status: { $in: ['DRAFT', 'PENDING', 'SUBMITTED', 'PAYMENT_PENDING'] } }).catch(() => 0),
+        EpcResellerRelationship.countDocuments({ reseller_id: resellerId, deleted_at: null }).catch(() => 0),
+        EpcResellerRelationship.countDocuments({ reseller_id: resellerId, deleted_at: null, created_at: { $gte: last7Days } }).catch(() => 0),
+        FpoOrder.countDocuments(fpoBase).catch(() => 0),
+        FpoOrder.countDocuments({ ...fpoBase, status: { $in: ['PENDING', 'PROCESSING', 'CONFIRMED'] } }).catch(() => 0),
+        SolarKitsServiceTicket.countDocuments({ raised_by_id: resellerId, deleted_at: null }).catch(() => 0),
+        SolarKitsServiceTicket.countDocuments({ raised_by_id: resellerId, deleted_at: null, status: { $in: ['open', 'in_progress', 'pending_verification'] } }).catch(() => 0),
+        FranchiseeAlert.countDocuments({ franchisee_id: resellerId, is_read: false }).catch(() => 0),
+      ]);
+
+      const tabs = {
+        '/storefront-listings': { total: listingsTotal, pending: listingsPending, label: `${listingsTotal} listings` },
+        '/epc-quotes': { total: epcQuotesTotal, pending: epcQuotesPending, label: `${epcQuotesPending} pending EPC quotes` },
+        '/epc-quote-followups': { total: epcFollowupsTotal, pending: epcFollowupsDue, label: `${epcFollowupsDue} follow-ups due` },
+        '/trial-kit-quotes': { total: trialQuotesTotal, pending: trialQuotesPending, label: `${trialQuotesPending} pending trial kit quotes` },
+        '/po-order': { total: poTotal, pending: poPending, label: `${poPending} pending PO orders` },
+        '/loose-order': { total: looseTotal, pending: loosePending, label: `${loosePending} pending loose orders` },
+        '/epc-buyers': { total: buyersTotal, pending: buyersNew, label: `${buyersNew} new EPC buyers (7d)` },
+        '/orders': { total: ordersTotal, pending: ordersPending, label: `${ordersPending} active orders` },
+        '/service-tickets': { total: ticketsTotal, pending: ticketsPending, label: `${ticketsPending} open tickets` },
+      };
+
+      const tab_alerts = [
+        { path: '/epc-quote-followups', tab: 'Quote Follow-ups', count: epcFollowupsDue, message: `${epcFollowupsDue} quote follow-up(s) due` },
+        { path: '/epc-quotes', tab: 'EPC Quotes', count: epcQuotesPending, message: `${epcQuotesPending} EPC quote(s) pending` },
+        { path: '/trial-kit-quotes', tab: 'Trial Kit Quotes', count: trialQuotesPending, message: `${trialQuotesPending} trial kit quote(s) pending` },
+        { path: '/po-order', tab: 'PO Orders', count: poPending, message: `${poPending} PO order(s) pending` },
+        { path: '/loose-order', tab: 'Loose Orders', count: loosePending, message: `${loosePending} loose order(s) pending` },
+        { path: '/service-tickets', tab: 'Service Tickets', count: ticketsPending, message: `${ticketsPending} open service ticket(s)` },
+        { path: '/epc-buyers', tab: 'My Buyers', count: buyersNew, message: `${buyersNew} new EPC buyer(s) in last 7d` },
+      ].filter((a) => a.count > 0);
+
+      return res.status(200).json({
+        success: true,
+        counts: {
+          unread_notifications: unreadAlerts,
+          tabs,
+          tab_alerts,
+        },
+      });
+    } catch (error) {
+      console.error('[get_reseller_sidebar_counts Error]', error);
+      return res.status(500).json({ success: false, message: 'Failed to load reseller sidebar counts' });
+    }
+  },
 };
 
 

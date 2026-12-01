@@ -76,6 +76,7 @@ router.get('/store-setup/master-checklist', handler.get_master_store_setup_check
 
 router.post('/epc-buyers/register', verify_reseller_auth, handler.register_epc_buyer);
 router.get('/epc-buyers/list', verify_reseller_auth, handler.list_my_epc_buyers);
+router.post('/epc-buyers/:id/archive', verify_reseller_auth, handler.archive_epc_buyer_by_reseller);
 router.get('/epc-orders/list', verify_reseller_auth, handler.list_my_epc_orders);
 router.get('/epc-orders/:id/tracking', verify_reseller_auth, handler.get_epc_order_live_tracking);
 router.post('/checkout/validate', verify_reseller_auth, require('../../../admin-panel/controller/reseller.checkout.handler').validate_checkout);
@@ -162,6 +163,7 @@ router.get('/epc/service-tickets/:id',                 verify_auth, serviceTicke
 router.post('/epc/service-tickets/:id/confirm-delivery', verify_auth, serviceTicketHandler.confirm_epc_replacement);
 
 // ── EPC Quotation & Follow-up Module ──────────────────────────────────────
+router.get('/sidebar-counts', verify_reseller_auth, handler.get_reseller_sidebar_counts);
 router.use('/quotes', require('./reseller.quotes.route'));
 
 module.exports = router;

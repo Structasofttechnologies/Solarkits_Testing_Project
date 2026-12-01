@@ -4,6 +4,7 @@ import CustomInput from "../components/CustomInput";
 import { Link, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { setAlert } from "../features/alert.slice";
+import { fetchCountries } from "../features/countries.slice";
 import axios from "axios";
 import OTPInput from "../components/OTPInput";
 import ReactCountryFlag from "react-country-flag";
@@ -186,7 +187,7 @@ export default function ForgotPassword() {
         email: form.verification_type === "email" ? form.email : undefined,
         phone: form.verification_type === "phone" ? form.phone : undefined,
         phone_code: form.phone_code,
-      });
+      }, { timeout: 20000 });
 
       const { message, status, expire_time, token } = res.data;
       setExpireTime(new Date(expire_time).getTime());

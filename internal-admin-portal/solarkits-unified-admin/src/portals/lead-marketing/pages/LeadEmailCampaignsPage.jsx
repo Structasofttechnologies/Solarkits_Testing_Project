@@ -934,20 +934,11 @@ export default function LeadEmailCampaignsPage() {
                           <optgroup key={grp.group} label={grp.group}>
                             {grp.items.map((item) => (
                               <option key={item.url} value={item.url}>
-                                {item.label}
+                                {item.label} — {item.url}
                               </option>
                             ))}
                           </optgroup>
                         ))}
-                        {(meta.website_forms || []).length > 0 && (
-                          <optgroup label="Website Forms">
-                            {meta.website_forms.map((wf) => (
-                              <option key={wf.slug || wf.url} value={wf.url || wf.slug}>
-                                {wf.name || wf.title || wf.slug}
-                              </option>
-                            ))}
-                          </optgroup>
-                        )}
                         <option value="__CUSTOM__">Custom URL (edit below)</option>
                       </select>
                       <div className="relative">

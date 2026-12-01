@@ -51,6 +51,10 @@ const verify_bde_auth = async (req, res, next) => {
     }
 
     // Check account status
+    if (bde.is_archived) {
+      return res.status(403).json({ status: 'error', message: 'Your BDE account has been archived. Please contact administrator.', auth: false });
+    }
+
     if (bde.status === 'suspended') {
       return res.status(403).json({ status: 'error', message: 'Your BDE account has been suspended. Please contact administrator.', auth: false });
     }

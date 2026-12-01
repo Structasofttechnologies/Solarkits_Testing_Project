@@ -856,13 +856,13 @@ const get_cms_users = async (req, res) => {
 
         let users = [];
         if (level.name === 'global') {
-            users = await CmsUser.find({ role_id: { $exists: true }, deleted_at: null })
+            users = await CmsUser.find({ role_id: { $exists: true }, deleted_at: null, is_archived: { $ne: true } })
                 .populate({ path: 'role_id', match: { level_id: level_id }, populate: { path: 'department_id' } })
                 .populate('parent_user_id')
                 .lean();
             users = users.filter(u => u.role_id);
         } else if (level.name === 'country') {
-            let query = { role_id: { $exists: true }, deleted_at: null };
+            let query = { role_id: { $exists: true }, deleted_at: null, is_archived: { $ne: true } };
             if (!isSuperAdmin) {
                 query._id = { $in: dUserIds };
                 query.role_id = { $in: dRoleIds };
@@ -1130,7 +1130,7 @@ const get_all_subordinates = async (req, res) => {
         }
         const isSuperAdmin = currentUserRole.level_id.name === 'global';
 
-        let query = { deleted_at: null };
+        let query = { deleted_at: null, is_archived: { $ne: true } };
         if (!isSuperAdmin) {
             const subordinateUserIds = await getDescendantUserIds(req.user.id);
             query._id = { $in: [req.user.id, ...subordinateUserIds] };
@@ -1437,7 +1437,7 @@ const get_coverage_report = async (req, res) => {
         const districts = await GeoLevel2.find({ is_active: true, deleted_at: null }).lean();
 
         // 2. Fetch all active users and their scopes
-        const activeUsers = await CmsUser.find({ is_active: true, deleted_at: null }).populate({
+        const activeUsers = await CmsUser.find({ is_active: true, deleted_at: null, is_archived: { $ne: true } }).populate({
             path: 'role_id',
             populate: { path: 'level_id' }
         }).lean();

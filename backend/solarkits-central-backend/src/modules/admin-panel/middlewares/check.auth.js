@@ -33,9 +33,9 @@ const check_auth = async (req, res, next) => {
       return res.status(401).json({ status: "error", message: "Session expired or password changed. Please log in again.", auth: false });
     }
 
-    // 2. Validate user active and not deleted
-    if (!user.is_active || user.is_deleted) {
-      return res.status(403).json({ status: "error", message: "User account is inactive or deleted.", auth: false });
+    // 2. Validate user active, not archived, and not deleted
+    if (!user.is_active || user.is_deleted || user.is_archived) {
+      return res.status(403).json({ status: "error", message: user.is_archived ? "User account has been archived." : "User account is inactive or deleted.", auth: false });
     }
 
     const role = user.role_id;

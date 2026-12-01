@@ -95,6 +95,7 @@ adminRouter.use('/roles', require('./modules/admin-panel/routes/roles.route'));
 adminRouter.use('/modules', require('./modules/admin-panel/routes/modules.route'));
 adminRouter.use('/tasks', require('./modules/admin-panel/routes/task.route'));
 adminRouter.use('/cms/users', require('./modules/admin-panel/routes/cms.users.route'));
+adminRouter.use('/manage-users/archived', require('./modules/admin-panel/routes/archive.management.route'));
 adminRouter.use('/epcs', require('./modules/admin-panel/routes/epcs.route'));
 adminRouter.use('/project-types', require('./modules/admin-panel/routes/project.types.route'));
 adminRouter.use('/product-templates', require('./modules/admin-panel/routes/product.templates.route'));

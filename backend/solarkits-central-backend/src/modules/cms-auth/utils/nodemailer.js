@@ -2,15 +2,20 @@ const nodemailer = require('nodemailer');
 
 const transporter = nodemailer.createTransport({
   service: 'gmail',
+  pool: true,
+  maxConnections: 5,
+  connectionTimeout: 8000,
+  greetingTimeout: 8000,
+  socketTimeout: 10000,
   auth: {
     user: process.env.EMAIL_USER,
     pass: process.env.EMAIL_PASS,
   },
 });
 
-const sendOTP = async (to, title = "Your Verification Code", message = "Use this OTP to verify your account:") => {
+const sendOTP = async (to, title = "Your Verification Code", message = "Use this OTP to verify your account:", customOtp = null) => {
   try {
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const otp = customOtp || Math.floor(100000 + Math.random() * 900000).toString();
 
     await transporter.sendMail({
       from: `"No Reply" <${process.env.EMAIL_USER}>`,

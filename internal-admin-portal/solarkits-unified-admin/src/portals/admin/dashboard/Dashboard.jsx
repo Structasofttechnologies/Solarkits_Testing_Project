@@ -395,6 +395,12 @@ const menus = [
           path: "/admin-panel/manage-users/suppliers",
           unique_id: "ADM_SUPPLIERS"
         },
+        {
+          name: "Archived Users",
+          icon: <FaUsers />,
+          path: "/admin-panel/manage-users/archived",
+          unique_id: "ADM_USERS"
+        },
       ]
     },
     {

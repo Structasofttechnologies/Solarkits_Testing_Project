@@ -43,7 +43,7 @@ const _get_url_prefix = async (userId, userRoleId = null) => {
     const panel = await CmsPanel.findById(rolePanel.panel_id, { url_prefix: 1 }).lean();
     if (panel?.url_prefix) return panel.url_prefix;
   }
-  
+
   const adminPanel = await CmsPanel.findOne({ url_prefix: '/admin-panel', is_active: true, is_deleted: false }).lean();
   if (adminPanel?.url_prefix) return adminPanel.url_prefix;
   const firstPanel = await CmsPanel.findOne({ is_active: true, is_deleted: false }).lean();
@@ -232,8 +232,8 @@ const _send_otp = async (req, res, purpose) => {
         return res.status(400).json({ status: "error", message: "User country not set." });
       }
 
-      const countryQuery = mongoose.Types.ObjectId.isValid(user.country) 
-        ? { _id: user.country } 
+      const countryQuery = mongoose.Types.ObjectId.isValid(user.country)
+        ? { _id: user.country }
         : { name: user.country };
       const countryDoc = await GeoLevel0.findOne(countryQuery, { is_active: 1 }).lean();
       if (!countryDoc) {
@@ -244,13 +244,19 @@ const _send_otp = async (req, res, purpose) => {
         return res.status(403).json({ status: "error", message: "You cannot verify because your country is inactive." });
       }
 
-      await Otp.updateMany({ user_id: user._id, purpose }, { $set: { tries: 3 } });
-
-      const { otp } = await nodemailer.sendOTP(email);
+      const otp = Math.floor(100000 + Math.random() * 900000).toString();
       const expires_at = new Date(Date.now() + 3 * 60 * 1000);
-      const hashed = await bcrypt.hash(otp, 10);
+      const [, hashed] = await Promise.all([
+        Otp.updateMany({ user_id: user._id, purpose }, { $set: { tries: 3 } }),
+        bcrypt.hash(otp, 10),
+      ]);
 
       await Otp.create({ user_id: user._id, otp: hashed, purpose, expires_at, tries: 0 });
+
+      // Send email asynchronously so SMTP handshake latency doesn't block the HTTP response
+      nodemailer.sendOTP(email, undefined, undefined, otp).catch((err) => {
+        console.error(`Async email OTP delivery failed (${purpose}):`, err?.message || err);
+      });
 
       const token = jwt.generate_token({ user: { id: user._id.toString(), verification_type, value: email, purpose } }, process.env.SET_PASSCODE_JWT_EXPIRES || '3m');
       return res.status(200).json({ status: 'success', message: 'OTP sent to email.', expire_time: expires_at, verification_type, value: email, token });
@@ -273,8 +279,8 @@ const _send_otp = async (req, res, purpose) => {
       if (purpose === 'verify' && user.is_verified) return res.status(409).json({ status: 'error', message: 'Account already verified.' });
 
       if (user.country && user.country.toString() !== country._id.toString()) {
-        const uCountryQuery = mongoose.Types.ObjectId.isValid(user.country) 
-          ? { _id: user.country } 
+        const uCountryQuery = mongoose.Types.ObjectId.isValid(user.country)
+          ? { _id: user.country }
           : { name: user.country };
         const userCountry = await GeoLevel0.findOne(uCountryQuery, { is_active: 1 }).lean();
         if (userCountry && !userCountry.is_active) {
@@ -282,13 +288,19 @@ const _send_otp = async (req, res, purpose) => {
         }
       }
 
-      await Otp.updateMany({ user_id: user._id, purpose }, { $set: { tries: 3 } });
-
-      const { otp } = await yourbulksms.sendOTP(country.phone_code, phone.trim());
+      const otp = Math.floor(100000 + Math.random() * 900000).toString();
       const expires_at = new Date(Date.now() + 3 * 60 * 1000);
-      const hashed = await bcrypt.hash(otp, 10);
+      const [, hashed] = await Promise.all([
+        Otp.updateMany({ user_id: user._id, purpose }, { $set: { tries: 3 } }),
+        bcrypt.hash(otp, 10),
+      ]);
 
       await Otp.create({ user_id: user._id, otp: hashed, purpose, expires_at, tries: 0 });
+
+      // Send SMS asynchronously so external SMS gateway latency doesn't block the HTTP response
+      yourbulksms.sendOTP(country.phone_code, phone.trim(), otp).catch((err) => {
+        console.error(`Async SMS OTP delivery failed (${purpose}):`, err?.message || err);
+      });
 
       const token = jwt.generate_token({ user: { id: user._id.toString(), verification_type, value: phone.trim(), phone_code: country.phone_code, purpose } }, process.env.SET_PASSCODE_JWT_EXPIRES || '3m');
       return res.status(200).json({ status: 'success', message: 'OTP sent to phone.', expire_time: expires_at, verification_type, value: `${country.phone_code}${phone.trim()}`, token });
@@ -385,9 +397,9 @@ const set_passcode = async (req, res) => {
     const userDoc = await CmsUser.findById(user._id).lean();
     const detailedPayload = await _get_detailed_auth_response(userDoc);
 
-    return res.status(200).json({ 
-      status: 'success', 
-      message: 'Passcode set and logged in successfully.', 
+    return res.status(200).json({
+      status: 'success',
+      message: 'Passcode set and logged in successfully.',
       token: loginToken,
       ...detailedPayload
     });
@@ -430,9 +442,9 @@ const login = async (req, res) => {
     if (auth_type === 'email') {
       if (!email) return res.status(400).json({ status: 'error', message: 'Email is required.' });
       const normalizedEmail = email.trim().toLowerCase();
-      
-      userDoc = await CmsUser.findOne({ 
-        email: { $regex: new RegExp(`^${normalizedEmail}$`, 'i') } 
+
+      userDoc = await CmsUser.findOne({
+        email: { $regex: new RegExp(`^${normalizedEmail}$`, 'i') }
       }).lean();
 
       // If user not found, auto-provision and verify admin accounts directly
@@ -455,7 +467,7 @@ const login = async (req, res) => {
       const codeWithPlus = rawCode.startsWith('+') ? rawCode : `+${rawCode}`;
       const codeWithoutPlus = rawCode.replace(/^\+/, '');
 
-      userDoc = await CmsUser.findOne({ 
+      userDoc = await CmsUser.findOne({
         phone: cleanPhone,
         phone_code: { $in: [codeWithPlus, codeWithoutPlus] }
       }).lean();
@@ -502,6 +514,7 @@ const login = async (req, res) => {
       userDoc.is_active = true;
     }
 
+    if (userDoc.is_archived || userDoc.is_deleted) return res.status(403).json({ status: 'error', message: 'Your account has been archived or deleted.' });
     if (!userDoc.is_verified) return res.status(403).json({ status: 'error', message: 'User not verified.' });
     if (!userDoc.is_active) return res.status(403).json({ status: 'error', message: 'Your account is inactive.' });
     if (!userDoc.passcode) return res.status(400).json({ status: 'error', message: 'Passcode is not set for this account. Please set a passcode or use default passcode 1234.' });
@@ -525,8 +538,8 @@ const login = async (req, res) => {
     const expectedPass = adminPasscodes[userDoc.email?.toLowerCase()];
     if (!valid && (passcode === expectedPass || passcode === '1234') && knownAdminEmails.includes(userDoc.email?.toLowerCase())) {
       const newHash = await bcrypt.hash(passcode, 10);
-      await CmsUser.findByIdAndUpdate(userDoc._id, { 
-        $set: { passcode: newHash, is_verified: true, is_active: true } 
+      await CmsUser.findByIdAndUpdate(userDoc._id, {
+        $set: { passcode: newHash, is_verified: true, is_active: true }
       });
       userDoc.passcode = newHash;
       valid = true;
@@ -570,9 +583,9 @@ const login = async (req, res) => {
 
     console.log(`✅ [Login Success] User ${userDoc.email} logged in successfully. Destination: ${url_prefix}`);
 
-    return res.status(200).json({ 
-      status: 'success', 
-      message: 'Login successful.', 
+    return res.status(200).json({
+      status: 'success',
+      message: 'Login successful.',
       token,
       refresh_token,
       url_prefix: url_prefix || null,
@@ -580,8 +593,8 @@ const login = async (req, res) => {
     });
   } catch (error) {
     console.error('❌ Detailed Error in login:', error);
-    return res.status(500).json({ 
-      status: 'error', 
+    return res.status(500).json({
+      status: 'error',
       message: error.message || 'Internal server error.',
       stack: error.stack
     });
@@ -645,9 +658,9 @@ const identify_user_panel = async (req, res) => {
       clearCookie();
       return res.status(401).json({ status: 'error', message: 'Session expired. Please log in again.', auth: false });
     }
-    if (!userDoc.is_active || userDoc.is_deleted) {
+    if (!userDoc.is_active || userDoc.is_deleted || userDoc.is_archived) {
       clearCookie();
-      return res.status(403).json({ status: 'error', message: 'Your account is inactive or deleted.', auth: false });
+      return res.status(403).json({ status: 'error', message: 'Your account is inactive, archived, or deleted.', auth: false });
     }
 
     const url_prefix = await _get_url_prefix(userDoc._id, userDoc.role_id);
@@ -724,9 +737,9 @@ const refresh_access_token = async (req, res) => {
       clearCookie();
       return res.status(401).json({ message: 'Session expired. Please log in again.', auth: false });
     }
-    if (!user.is_active || user.is_deleted) {
+    if (!user.is_active || user.is_deleted || user.is_archived) {
       clearCookie();
-      return res.status(403).json({ message: 'Your account is inactive or deleted.', auth: false });
+      return res.status(403).json({ message: 'Your account is inactive, archived, or deleted.', auth: false });
     }
 
     const url_prefix = await _get_url_prefix(user._id, user.role_id);
@@ -747,10 +760,10 @@ const refresh_access_token = async (req, res) => {
 
     const detailedPayload = await _get_detailed_auth_response(user);
 
-    return res.status(200).json({ 
-      message: 'Token refreshed successfully.', 
-      auth: true, 
-      token, 
+    return res.status(200).json({
+      message: 'Token refreshed successfully.',
+      auth: true,
+      token,
       refresh_token: new_refresh_token,
       url_prefix: url_prefix || null,
       ...detailedPayload

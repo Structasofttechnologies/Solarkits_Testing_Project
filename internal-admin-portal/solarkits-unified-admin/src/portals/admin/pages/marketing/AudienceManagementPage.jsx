@@ -1365,7 +1365,7 @@ export default function AudienceManagementPage() {
         fieldOptions={EPC_LEAD_FIELD_OPTIONS}
         presets={EPC_LEAD_PRESETS}
         defaultSelectedKeys={['company_name', 'mobile_number', 'gst_number', 'email', 'contact_person', 'district_name', 'state_name']}
-        enableDefaultFields={{ state: true, district: true, cluster: true, epcType: true, leadSource: true, remarks: true }}
+        enableDefaultFields={{ state: true, district: true, cluster: true, epcType: true, groups: true, leadSource: true, remarks: true }}
         allowCustomColumns={true}
         customColumnsDefaultOn={true}
         sampleFileName="audience_leads_template.csv"

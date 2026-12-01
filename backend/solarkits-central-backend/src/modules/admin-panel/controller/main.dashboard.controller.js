@@ -16,6 +16,7 @@ const {
   FranchiseeCluster,
   FranchiseeClusterGoal,
 } = require('../models/india_solarshop_db');
+const { getArchivedIds } = require('../../../utils/archiveFilter');
 
 const {
   sendDeduplicatedAdminAlert,
@@ -349,7 +350,7 @@ exports.get_dashboard_bootstrap = async (req, res) => {
     const [states, epcTypes, bdes, configuredKits, campaigns] = await Promise.all([
       GeoLevel1.find({ is_active: { $ne: false } }).sort({ name: 1 }).lean().catch(() => []),
       EpcType.find({ is_active: { $ne: false } }, 'type_name name description _id').lean().catch(() => []),
-      BDEProfile.find({}, 'bde_id full_name mobile email status _id').lean().catch(() => []),
+      BDEProfile.find({ is_archived: { $ne: true }, deleted_at: null }, 'bde_id full_name mobile email status _id').lean().catch(() => []),
       getConfiguredComboKits(),
       MarketingCampaign.find({}, 'campaign_name campaign_type status _id').lean().catch(() => []),
     ]);
@@ -362,7 +363,7 @@ exports.get_dashboard_bootstrap = async (req, res) => {
 
     // Get distinct state names from actual database records (EPCs, Leads, Orders)
     const [epcStates, leadStates, orderStates] = await Promise.all([
-      EpcAccount.distinct('state_name').catch(() => []),
+      EpcAccount.distinct('state_name', { is_archived: { $ne: true }, deleted_at: null }).catch(() => []),
       EpcLead.distinct('state_name').catch(() => []),
       EpcOrder.distinct('delivery_address.state_name').catch(() => []),
     ]);
@@ -523,7 +524,7 @@ exports.get_overview_kpis = async (req, res) => {
       EpcLead.find(applyGeo(buildDateMatch('created_at', prevStart, prevEnd))).lean().catch(() => []),
 
       // EPC Accounts (Registered, Verified, Active)
-      EpcAccount.find(applyGeo({ deleted_at: null }, 'state_name', 'district_name')).lean().catch(() => []),
+      EpcAccount.find(applyGeo({ deleted_at: null, is_archived: { $ne: true } }, 'state_name', 'district_name')).lean().catch(() => []),
 
       // CRM Sales Leads
       BDELead.find(applyGeo(buildDateMatch('created_at', currentStart, currentEnd))).lean().catch(() => []),
@@ -1015,13 +1016,14 @@ exports.get_enquiry_funnel = async (req, res) => {
 exports.get_epc_network = async (req, res) => {
   try {
     const { state, district } = req.query;
-    const query = { deleted_at: null };
+    const query = { deleted_at: null, is_archived: { $ne: true } };
     if (state && state !== 'all') query.state_name = state;
     if (district && district !== 'all') query.district_name = district;
 
+    const archivedEpcIds = await getArchivedIds(EpcAccount);
     const [allEpcs, allOrders] = await Promise.all([
       EpcAccount.find(query).lean().catch(() => []),
-      EpcOrder.find({ order_status: { $ne: 'cancelled' } }, 'epc_id grand_total_paise items').lean().catch(() => []),
+      EpcOrder.find({ order_status: { $ne: 'cancelled' }, epc_id: { $nin: archivedEpcIds } }, 'epc_id grand_total_paise items').lean().catch(() => []),
     ]);
 
     const totalEpcs = allEpcs.length;
@@ -1422,11 +1424,12 @@ exports.get_geography_analytics = async (req, res) => {
   try {
     const { metric = 'revenue' } = req.query;
 
+    const archivedEpcIds = await getArchivedIds(EpcAccount);
     const [states, epcs, leads, orders, quotes] = await Promise.all([
       GeoLevel1.find({ is_active: { $ne: false } }).lean().catch(() => []),
-      EpcAccount.find({ deleted_at: null }, 'state_name district_name gstin gst_verification_status is_gstin_active').lean().catch(() => []),
+      EpcAccount.find({ deleted_at: null, is_archived: { $ne: true } }, 'state_name district_name gstin gst_verification_status is_gstin_active').lean().catch(() => []),
       EpcLead.find({}, 'state_name district_name lead_status').lean().catch(() => []),
-      EpcOrder.find({ order_status: { $ne: 'cancelled' } }, 'delivery_address grand_total_paise order_load_metrics items').lean().catch(() => []),
+      EpcOrder.find({ order_status: { $ne: 'cancelled' }, epc_id: { $nin: archivedEpcIds } }, 'delivery_address grand_total_paise order_load_metrics items').lean().catch(() => []),
       EpcQuote.find({}, 'territory total_kw kit_capacity_kw quantity').lean().catch(() => []),
     ]);
 
@@ -1576,7 +1579,7 @@ exports.get_cluster_geography_analytics = async (req, res) => {
         .populate('primary_bde_id', 'full_name name employee_id mobile_number')
         .lean()
         .catch(() => []),
-      EpcAccount.find({ deleted_at: null }, 'state_name district_name gstin gst_verification_status is_gstin_active created_at').lean().catch(() => []),
+      EpcAccount.find({ deleted_at: null, is_archived: { $ne: true } }, 'state_name district_name gstin gst_verification_status is_gstin_active created_at').lean().catch(() => []),
       EpcLead.find({}, 'state_name district_name cluster_id lead_status required_capacity created_at').lean().catch(() => []),
       EpcOrder.find({ order_status: { $ne: 'cancelled' } }, 'delivery_address grand_total_paise order_load_metrics items created_at').lean().catch(() => []),
     ]);
@@ -2004,7 +2007,7 @@ exports.get_drill_down_records = async (req, res) => {
         .limit(Number(limit))
         .lean();
     } else if (section === 'epcs') {
-      const q = { deleted_at: null };
+      const q = { deleted_at: null, is_archived: { $ne: true } };
       if (state && state !== 'all') q.state_name = new RegExp(`^${state.trim()}$`, 'i');
       if (district && district !== 'all') q.district_name = new RegExp(`^${district.trim()}$`, 'i');
 
@@ -2182,7 +2185,7 @@ exports.get_insights_ai = async (req, res) => {
         .populate('primary_bde_id', 'full_name name employee_id mobile_number')
         .lean()
         .catch(() => []),
-      EpcAccount.find({ deleted_at: null }, 'state_name district_name gstin gst_verification_status is_gstin_active last_activity_at created_at company_name name status onboarded_by_reseller_id primary_reseller_id').lean().catch(() => []),
+      EpcAccount.find({ deleted_at: null, is_archived: { $ne: true } }, 'state_name district_name gstin gst_verification_status is_gstin_active last_activity_at created_at company_name name status onboarded_by_reseller_id primary_reseller_id').lean().catch(() => []),
       FranchiseeClusterGoal.find({ deleted_at: null }).lean().catch(() => []),
       EpcOrder.find({ order_status: { $ne: 'cancelled' } }, 'delivery_address grand_total_paise order_load_metrics items created_at epc_id order_number').lean().catch(() => []),
       EpcQuote.find({ status: { $nin: ['cancelled', 'lost', 'expired', 'converted'] } }, 'territory kit_capacity_kw total_kw quantity total_amount_paise combo_kit_id created_at status combo_kit_snapshot quote_number items').lean().catch(() => []),

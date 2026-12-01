@@ -1,4 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
+import ArchiveEntityModal from "../../../components/ArchiveEntityModal";
+import { Archive } from "lucide-react";
 import { useDispatch } from "react-redux";
 import { motion, AnimatePresence } from "framer-motion";
 import axios from "axios";
@@ -43,6 +45,7 @@ export default function ResellerEpcBuyers({ moduleUniqueId }) {
   const dispatch = useDispatch();
   const [buyers, setBuyers] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [archiveTarget, setArchiveTarget] = useState(null);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
@@ -219,22 +222,33 @@ export default function ResellerEpcBuyers({ moduleUniqueId }) {
                         <StatusBadge status={b.status} />
                       </td>
                       <td className="px-5 py-3.5 text-right">
-                        {b.status === "pending" && (
-                          <div className="flex items-center justify-end gap-2">
-                            <button
-                              onClick={() => handleReview(b.signup_request_id || b.id, "approved")}
-                              className="px-3 py-1.5 rounded-xl bg-success text-white text-xs font-semibold hover:bg-success-hover transition-all shadow-sm"
-                            >
-                              Approve
-                            </button>
-                            <button
-                              onClick={() => handleReview(b.signup_request_id || b.id, "rejected")}
-                              className="px-3 py-1.5 rounded-xl bg-danger-soft text-danger text-xs font-semibold hover:bg-danger hover:text-white transition-all"
-                            >
-                              Reject
-                            </button>
-                          </div>
-                        )}
+                        <div className="flex items-center justify-end gap-2">
+                          {b.status === "pending" && (
+                            <>
+                              <button
+                                onClick={() => handleReview(b.signup_request_id || b.id, "approved")}
+                                className="px-3 py-1.5 rounded-xl bg-success text-white text-xs font-semibold hover:bg-success-hover transition-all shadow-sm"
+                              >
+                                Approve
+                              </button>
+                              <button
+                                onClick={() => handleReview(b.signup_request_id || b.id, "rejected")}
+                                className="px-3 py-1.5 rounded-xl bg-danger-soft text-danger text-xs font-semibold hover:bg-danger hover:text-white transition-all"
+                              >
+                                Reject
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setArchiveTarget(b)}
+                            title="Archive EPC Buyer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 text-xs font-semibold transition-all"
+                          >
+                            <Archive className="w-3.5 h-3.5" />
+                            Archive
+                          </button>
+                        </div>
                       </td>
                     </motion.tr>
                   ))}
@@ -244,6 +258,16 @@ export default function ResellerEpcBuyers({ moduleUniqueId }) {
           </div>
         )}
       </div>
+
+      <ArchiveEntityModal
+        open={!!archiveTarget}
+        onClose={() => setArchiveTarget(null)}
+        entityType="epc_account"
+        entityId={archiveTarget?.account_id || archiveTarget?.epc_id || archiveTarget?.id || archiveTarget?._id}
+        entityName={archiveTarget?.name || archiveTarget?.company_name}
+        entityLabel="EPC Buyer"
+        onArchived={fetchBuyers}
+      />
     </div>
   );
 }

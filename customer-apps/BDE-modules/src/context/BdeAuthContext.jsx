@@ -13,27 +13,37 @@ export function BdeAuthProvider({ children }) {
       return null;
     }
   });
-  const [profile, setProfile] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [profile, setProfile] = useState(() => {
+    try {
+      const saved = localStorage.getItem('bde_profile');
+      return (saved && saved !== 'undefined') ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+  // Only block rendering if we have a token but no cached user yet
+  const [loading, setLoading] = useState(() => Boolean(localStorage.getItem('bde_token')) && !localStorage.getItem('bde_user'));
 
   useEffect(() => {
     if (token) {
-      fetchProfile();
+      fetchProfile({ background: Boolean(user) });
     } else {
       setLoading(false);
     }
   }, [token]);
 
-  const fetchProfile = async () => {
+  const fetchProfile = async ({ background = false } = {}) => {
     try {
-      setLoading(true);
+      if (!background) setLoading(true);
       const res = await api.get('/profile/me');
-      setProfile(res.data.data);
-      if (res.data.data) {
+      const profileData = res.data.data;
+      setProfile(profileData);
+      if (profileData) {
+        localStorage.setItem('bde_profile', JSON.stringify(profileData));
         setUser(prev => {
           const updated = {
             ...prev,
-            ...res.data.data,
+            ...profileData,
           };
           localStorage.setItem('bde_user', JSON.stringify(updated));
           return updated;
@@ -77,6 +87,9 @@ export function BdeAuthProvider({ children }) {
       setProfile(null);
       localStorage.removeItem('bde_token');
       localStorage.removeItem('bde_user');
+      localStorage.removeItem('bde_profile');
+      sessionStorage.removeItem('bde_dashboard_cache');
+      sessionStorage.removeItem('bde_cluster_cache');
     }
   };
 

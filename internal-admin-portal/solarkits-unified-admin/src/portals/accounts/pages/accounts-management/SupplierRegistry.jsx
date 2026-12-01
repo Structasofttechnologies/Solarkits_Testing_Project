@@ -14,6 +14,7 @@ import CustomTable from "../../components/CustomTable";
 import Dialog from "../../components/Dialog";
 import CustomInput from "../../components/CustomInput";
 import DropdownWithSearchInput from "../../components/DropdownWithSearchInput";
+import { archiveApi } from "../../../admin/api/archiveApi";
 
 const STATUS_BADGE = {
   pending: "bg-warning/10 text-warning border-warning/20",
@@ -475,6 +476,7 @@ export default function SupplierRegistry() {
               { key: "gst_pan", label: "GSTIN / PAN" },
               { key: "activation", label: "Passcode & Verification" },
               { key: "status", label: "Approval Status" },
+              { key: "actions", label: "Actions" },
             ]}
             data={filteredSuppliers}
             loading={loading}
@@ -530,6 +532,26 @@ export default function SupplierRegistry() {
                   <span className={`px-3 py-1 rounded-lg text-[10px] font-black border uppercase tracking-widest ${STATUS_BADGE[s.status] || ""}`}>
                     {s.status}
                   </span>
+                </td>
+                <td className="px-6 py-4">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const reason = window.prompt(`Request archive for supplier "${s.company_name}"? Enter reason (optional):`, "Archived from Account Panel");
+                      if (reason === null) return;
+                      try {
+                        const res = await archiveApi.requestArchive("supplier", s._id || s.id, reason || "Archived from Account Panel", "accounts");
+                        alert(res?.message || "Archive request sent for Admin approval.");
+                        fetchSuppliers();
+                      } catch (err) {
+                        setError(err?.response?.data?.message || "Failed to submit supplier archive request.");
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-600 hover:text-white text-[11px] font-bold transition cursor-pointer"
+                    title="Archive supplier (moves to Admin Recovery Vault)"
+                  >
+                    Archive
+                  </button>
                 </td>
               </>
             )}

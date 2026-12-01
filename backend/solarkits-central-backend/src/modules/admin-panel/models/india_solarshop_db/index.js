@@ -268,6 +268,7 @@ module.exports = {
 
   // --- Website EPC Bulk Leads Module ---
   WebsiteEpcLead: require('./website_epc_leads.schema'),
+  ArchiveRequest: require('./archive_requests.schema'),
 
   // --- EPC Buying Analytics Module ---
   EpcCartActivityLog,

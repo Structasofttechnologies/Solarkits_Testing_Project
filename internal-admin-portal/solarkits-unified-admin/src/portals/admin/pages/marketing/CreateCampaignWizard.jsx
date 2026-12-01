@@ -616,15 +616,23 @@ export default function CreateCampaignWizard() {
   }, [govtTenderConfigsList, formData.selectedStates, dynamicAreaKits, liveKitsCatalog]);
 
   const epcPurposes = useMemo(() => {
-    const filtered = purposeConfigs.filter(
-      (p) => !Array.isArray(p.applicable_panels) || p.applicable_panels.length === 0 || p.applicable_panels.includes('epc_marketing')
-    );
+    const selectedEpcTiers = ['registered', 'verified', 'buyer'].filter((k) => Boolean(formData.audienceGroups?.[k]));
+    const filtered = purposeConfigs.filter((p) => {
+      const panelOk =
+        !Array.isArray(p.applicable_panels) ||
+        p.applicable_panels.length === 0 ||
+        p.applicable_panels.includes('epc_marketing');
+      if (!panelOk) return false;
+      if (selectedEpcTiers.length === 0) return true;
+      const epcGroups = Array.isArray(p.applicable_epc_groups) ? p.applicable_epc_groups : [];
+      return epcGroups.length === 0 || epcGroups.some((g) => selectedEpcTiers.includes(g));
+    });
     if (formData.objective && !filtered.some((p) => p.purpose_id === formData.objective)) {
       const curr = purposeConfigs.find((p) => p.purpose_id === formData.objective);
       if (curr) return [curr, ...filtered];
     }
     return filtered;
-  }, [purposeConfigs, formData.objective]);
+  }, [purposeConfigs, formData.objective, formData.audienceGroups]);
 
   const activePurposeConfig = useMemo(() => {
     return purposeConfigs.find((p) => p.purpose_id === formData.objective) || null;
@@ -1807,6 +1815,56 @@ export default function CreateCampaignWizard() {
                   )}
                 </div>
 
+                {/* Kit-wise & Custom Group Filter (shared with Lead Marketing & Bulk Upload) */}
+                <div className="pt-2 border-t border-slate-100 dark:border-slate-700/60 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider block">
+                        Filter by Kit-wise / Custom Group(s)
+                      </label>
+                      <p className="text-[11px] text-slate-500">
+                        Optional: Target EPCs / Uploaded Leads tagged with specific Kit or Custom Groups.
+                      </p>
+                    </div>
+                    {(formData.selectedGroupNames || []).length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setFormData((prev) => ({ ...prev, selectedGroupNames: [] }))}
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200 cursor-pointer shrink-0"
+                      >
+                        Clear Groups ({formData.selectedGroupNames.length})
+                      </button>
+                    )}
+                  </div>
+                  {groupsCatalogList.length === 0 ? (
+                    <p className="text-[11px] text-slate-400">No groups created yet. Create groups during Bulk Upload or in Lead Marketing.</p>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      {groupsCatalogList.map((grp) => {
+                        const isSelected = (formData.selectedGroupNames || []).includes(grp.name);
+                        return (
+                          <button
+                            key={grp._id || grp.name}
+                            type="button"
+                            onClick={() => handleToggleGroupName(grp.name)}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer inline-flex items-center gap-1.5 ${isSelected
+                              ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                              : 'bg-slate-50 dark:bg-slate-900/40 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                              }`}
+                          >
+                            <span>{grp.name}</span>
+                            {grp.group_type === 'kit' && (
+                              <span className={`px-1.5 py-0.2 rounded text-[9px] font-black uppercase ${isSelected ? 'bg-white/20 text-white' : 'bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300'}`}>
+                                KIT
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
                 {/* Live Industry Preference Filter (DB Industries) */}
                 <div className="pt-2 border-t border-slate-100 dark:border-slate-700/60">
                   <div className="flex items-center justify-between mb-2">
@@ -2171,7 +2229,7 @@ export default function CreateCampaignWizard() {
                   <optgroup key={grp.group} label={grp.group}>
                     {grp.items.map((item) => (
                       <option key={item.url} value={item.url}>
-                        {item.label}
+                        {item.label} — {item.url}
                       </option>
                     ))}
                   </optgroup>

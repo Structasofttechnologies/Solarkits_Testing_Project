@@ -271,8 +271,49 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
 
   const matchesGovtTender = (kit, value) => {
     if (value === "govt_tender_only") return Boolean(kit.is_govt_tender);
-    if (value === "regular_only") return !kit.is_govt_tender;
+    if (value === "regular_only") return kit.is_regular_kit !== false;
     return true;
+  };
+
+  // Shared Quick-Filter matching helpers (used for both option counts and kit filtering)
+  const matchesIndustryType = (kit, value, id) => {
+    const kitInd = (kit.industryType || kit.industry_type_name || "").toLowerCase();
+    const selInd = String(value || "").toLowerCase();
+    if (kitInd && kitInd === selInd) return true;
+    if (kit.industry_type_id && (String(kit.industry_type_id) === String(value) || (id && String(kit.industry_type_id) === String(id)))) return true;
+    return Boolean(kitInd && selInd && (kitInd.includes(selInd) || selInd.includes(kitInd)));
+  };
+
+  const matchesCategory = (kit, value, id) => {
+    const kitCat = (kit.category || "").toLowerCase();
+    const selCat = String(value || "").toLowerCase();
+    if (kitCat && kitCat === selCat) return true;
+    if (kit.category_id && (String(kit.category_id) === String(value) || (id && String(kit.category_id) === String(id)))) return true;
+    return Boolean(kitCat && selCat && (kitCat.includes(selCat) || selCat.includes(kitCat)));
+  };
+
+  const matchesSubCategory = (kit, value, id) => {
+    const kitSub = (kit.subCategory || kit.usageType || "").toLowerCase();
+    const selSub = String(value || "").toLowerCase();
+    if (kitSub && kitSub === selSub) return true;
+    if (kit.subcategory_id && (String(kit.subcategory_id) === String(value) || (id && String(kit.subcategory_id) === String(id)))) return true;
+    return Boolean(kitSub && selSub && (kitSub.includes(selSub) || selSub.includes(kitSub)));
+  };
+
+  const matchesSystemType = (kit, value) => {
+    const kitType = (kit.projectType || kit.inverter?.type || kit.systemType || "").toLowerCase();
+    const selType = String(value || "").toLowerCase();
+    if (kitType && kitType === selType) return true;
+    return Boolean(kitType && selType && (kitType.includes(selType) || selType.includes(kitType)));
+  };
+
+  const matchesProjectRange = (kit, value) => {
+    if (!kit.projectRange) return false;
+    return (
+      String(kit.projectRange.id) === String(value) ||
+      String(kit.projectRange.text) === String(value) ||
+      String(kit.project_range_id) === String(value)
+    );
   };
 
   // Base pool for Details Filters (respects active Quick Filters)
@@ -317,26 +358,30 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
 
   const pricePerKwOptions = useMemo(
     () =>
-      (options.pricePerKw || []).map((opt) => ({
-        ...opt,
-        count:
-          opt.value === "all"
-            ? detailsBaseKits.length
-            : detailsBaseKits.filter((k) => matchesPricePerKw(k, opt.value)).length,
-      })),
-    [detailsBaseKits]
+      (options.pricePerKw || [])
+        .map((opt) => ({
+          ...opt,
+          count:
+            opt.value === "all"
+              ? detailsBaseKits.length
+              : detailsBaseKits.filter((k) => matchesPricePerKw(k, opt.value)).length,
+        }))
+        .filter((opt) => opt.value === "all" || opt.count > 0 || filters.pricePerKw === opt.value),
+    [detailsBaseKits, filters.pricePerKw]
   );
 
   const popularKitsOptions = useMemo(
     () =>
-      (options.popularKits || []).map((opt) => ({
-        ...opt,
-        count:
-          opt.value === "all"
-            ? detailsBaseKits.length
-            : detailsBaseKits.filter((k) => matchesPopularKits(k, opt.value)).length,
-      })),
-    [detailsBaseKits]
+      (options.popularKits || [])
+        .map((opt) => ({
+          ...opt,
+          count:
+            opt.value === "all"
+              ? detailsBaseKits.length
+              : detailsBaseKits.filter((k) => matchesPopularKits(k, opt.value)).length,
+        }))
+        .filter((opt) => opt.value === "all" || opt.count > 0 || filters.popularKits === opt.value),
+    [detailsBaseKits, filters.popularKits]
   );
 
   const govtTenderOptions = useMemo(
@@ -350,47 +395,6 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
       })),
     [detailsBaseKits]
   );
-
-  // Shared Quick-Filter matching helpers (used for both option counts and kit filtering)
-  const matchesIndustryType = (kit, value, id) => {
-    const kitInd = (kit.industryType || kit.industry_type_name || "").toLowerCase();
-    const selInd = String(value || "").toLowerCase();
-    if (kitInd && kitInd === selInd) return true;
-    if (kit.industry_type_id && (String(kit.industry_type_id) === String(value) || (id && String(kit.industry_type_id) === String(id)))) return true;
-    return Boolean(kitInd && selInd && (kitInd.includes(selInd) || selInd.includes(kitInd)));
-  };
-
-  const matchesCategory = (kit, value, id) => {
-    const kitCat = (kit.category || "").toLowerCase();
-    const selCat = String(value || "").toLowerCase();
-    if (kitCat && kitCat === selCat) return true;
-    if (kit.category_id && (String(kit.category_id) === String(value) || (id && String(kit.category_id) === String(id)))) return true;
-    return Boolean(kitCat && selCat && (kitCat.includes(selCat) || selCat.includes(kitCat)));
-  };
-
-  const matchesSubCategory = (kit, value, id) => {
-    const kitSub = (kit.subCategory || kit.usageType || "").toLowerCase();
-    const selSub = String(value || "").toLowerCase();
-    if (kitSub && kitSub === selSub) return true;
-    if (kit.subcategory_id && (String(kit.subcategory_id) === String(value) || (id && String(kit.subcategory_id) === String(id)))) return true;
-    return Boolean(kitSub && selSub && (kitSub.includes(selSub) || selSub.includes(kitSub)));
-  };
-
-  const matchesSystemType = (kit, value) => {
-    const kitType = (kit.projectType || kit.inverter?.type || kit.systemType || "").toLowerCase();
-    const selType = String(value || "").toLowerCase();
-    if (kitType && kitType === selType) return true;
-    return Boolean(kitType && selType && (kitType.includes(selType) || selType.includes(kitType)));
-  };
-
-  const matchesProjectRange = (kit, value) => {
-    if (!kit.projectRange) return false;
-    return (
-      String(kit.projectRange.id) === String(value) ||
-      String(kit.projectRange.text) === String(value) ||
-      String(kit.project_range_id) === String(value)
-    );
-  };
 
   const industryTypeOptions = useMemo(() => {
     const list = [];
@@ -659,6 +663,32 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
       ...uniqueRanges.map(r => ({ value: r.value, text: r.text, count: r.count }))
     ];
   }, [shopHierarchy, validKits, filters.industryType, filters.category, filters.subCategory, filters.systemType]);
+
+  // Filter System Capacity quick pills to match the active Project Range / available kit limits
+  const visibleSystemCapacities = useMemo(() => {
+    let minKW = 0;
+    let maxKW = Infinity;
+
+    if (filters.projectRange && filters.projectRange !== "all") {
+      const activeRangeObj = projectRangeOptions.find(r => String(r.value) === String(filters.projectRange));
+      const rangeText = activeRangeObj?.text || String(filters.projectRange);
+      const nums = rangeText.match(/[\d.]+/g)?.map(Number).filter(n => !isNaN(n)) || [];
+      if (nums.length >= 2) {
+        minKW = nums[0];
+        maxKW = nums[1];
+      } else if (nums.length === 1) {
+        minKW = nums[0];
+        maxKW = rangeText.includes("+") ? Infinity : nums[0];
+      }
+    } else if (detailsBaseKits.length > 0) {
+      const kitMax = Math.max(...detailsBaseKits.map(k => Number(k.capacityKW) || 0));
+      if (kitMax > 0) maxKW = kitMax;
+    }
+
+    return SYSTEM_CAPACITIES.filter(
+      (cap) => (cap.kw >= minKW && cap.kw <= maxKW) || selectedCapacity === cap.kw || String(filters.capacityKW) === String(cap.kw)
+    );
+  }, [filters.projectRange, filters.capacityKW, projectRangeOptions, detailsBaseKits, selectedCapacity]);
 
   const getDropdownOptions = (key) => {
     switch (key) {
@@ -1835,7 +1865,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
                 >
                   All Capacities
                 </button>
-                {SYSTEM_CAPACITIES.map((cap) => {
+                {visibleSystemCapacities.map((cap) => {
                   const isSelected = selectedCapacity === cap.kw || String(filters.capacityKW) === String(cap.kw);
                   return (
                     <button

@@ -42,6 +42,8 @@ import { authHeaderObj } from "@/app/authHeader";
 import DynamicBulkUploadModal from "../../../../components/bulk-upload/DynamicBulkUploadModal";
 import { EPC_DIRECTORY_FIELD_OPTIONS, EPC_DIRECTORY_PRESETS } from "../../../../components/bulk-upload/bulkUploadSchemas";
 import { fetchBulkUploadGroups } from "../../../../components/bulk-upload/fetchBulkUploadMetadata";
+import ArchiveEntityModal from "../../../../components/ArchiveEntityModal";
+import { Archive } from "lucide-react";
 
 // Custom debounce hook
 function useDebounce(value, delay) {
@@ -89,6 +91,7 @@ export default function EPCsIndia({ moduleUniqueId }) {
 
     // ============ SINGLE EPC FORM STATES ============
     const [showSingleEPCForm, setShowSingleEPCForm] = useState(false);
+    const [archiveTarget, setArchiveTarget] = useState(null);
     const [singleEPCFormData, setSingleEPCFormData] = useState({
         epc_name: "",
         email: "",
@@ -1244,6 +1247,9 @@ export default function EPCsIndia({ moduleUniqueId }) {
                                                     {getSortIcon("created_at")}
                                                 </div>
                                             </th>
+                                            <th className="py-3 px-4 text-right font-medium text-text-primary">
+                                                Actions
+                                            </th>
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-border">
@@ -1317,6 +1323,17 @@ export default function EPCsIndia({ moduleUniqueId }) {
                                                 </td>
                                                 <td className="py-3 px-4 text-text-secondary text-xs">
                                                     {formatDate(epc.created_at)}
+                                                </td>
+                                                <td className="py-3 px-4 text-right">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setArchiveTarget(epc)}
+                                                        title="Archive EPC"
+                                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 text-xs font-semibold transition-colors"
+                                                    >
+                                                        <Archive className="w-3.5 h-3.5" />
+                                                        Archive
+                                                    </button>
                                                 </td>
                                             </tr>
                                         ))}
@@ -1573,6 +1590,16 @@ export default function EPCsIndia({ moduleUniqueId }) {
                         </form>
                     </div>
                 </Dialog>
+
+                <ArchiveEntityModal
+                    open={!!archiveTarget}
+                    onClose={() => setArchiveTarget(null)}
+                    entityType="epc_company"
+                    entityId={archiveTarget?.id || archiveTarget?._id}
+                    entityName={archiveTarget?.name}
+                    entityLabel="EPC"
+                    onArchived={() => fetchEPCs()}
+                />
         </div>
     );
 }

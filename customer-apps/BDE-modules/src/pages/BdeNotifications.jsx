@@ -21,6 +21,7 @@ import {
 export default function BdeNotifications() {
   const navigate = useNavigate();
   const [notifications, setNotifications] = useState([]);
+  const [tabAlerts, setTabAlerts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('ALL'); // 'ALL' | 'UNREAD' | 'LEADS' | 'GOALS'
   const [markingAll, setMarkingAll] = useState(false);
@@ -32,9 +33,13 @@ export default function BdeNotifications() {
   const fetchNotifications = async () => {
     try {
       setLoading(true);
-      const res = await api.get('/notifications');
-      const list = res.data.data || [];
+      const [notifRes, countsRes] = await Promise.all([
+        api.get('/notifications'),
+        api.get('/sidebar-counts').catch(() => null),
+      ]);
+      const list = notifRes.data.data || [];
       setNotifications(list);
+      setTabAlerts(countsRes?.data?.counts?.tab_alerts || []);
     } catch (err) {
       console.error('Failed to load notifications', err);
     } finally {
@@ -185,7 +190,7 @@ export default function BdeNotifications() {
   });
 
   return (
-    <div className="space-y-6 max-w-4xl mx-auto">
+    <div className="space-y-6 w-full">
       {/* Header with Title & Mark All as Read */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -215,6 +220,45 @@ export default function BdeNotifications() {
           </button>
         )}
       </div>
+
+      {/* Live Pending & New Work Across Tabs */}
+      {tabAlerts.length > 0 && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-black uppercase tracking-wider text-slate-600">
+              Pending & New Work Across Tabs ({tabAlerts.length})
+            </h2>
+            <span className="text-[11px] text-slate-400">Live from portal database</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {tabAlerts.map((alert) => (
+              <button
+                key={alert.path}
+                onClick={() => navigate(alert.path)}
+                className="text-left p-3 rounded-xl border border-slate-200 hover:border-blue-300 hover:bg-blue-50/40 transition flex items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-slate-800 truncate">{alert.tab}</p>
+                  <p className="text-[11px] text-slate-500 truncate">{alert.message}</p>
+                </div>
+                <span
+                  className={`shrink-0 px-2 py-0.5 text-[11px] font-black rounded-full ${
+                    alert.severity === 'red'
+                      ? 'bg-red-100 text-red-700'
+                      : alert.severity === 'amber'
+                      ? 'bg-amber-100 text-amber-700'
+                      : alert.severity === 'emerald'
+                      ? 'bg-emerald-100 text-emerald-700'
+                      : 'bg-blue-100 text-blue-700'
+                  }`}
+                >
+                  {alert.count}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Filter Tabs */}
       <div className="flex items-center gap-2 overflow-x-auto pb-1 border-b border-slate-200/80">

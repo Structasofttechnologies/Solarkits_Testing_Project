@@ -185,7 +185,10 @@ const getLeadMarketingMeta = async (req, res) => {
  * Build reusable Mongo filter from query/body parameters (shared across leads list, campaigns & exports)
  */
 const buildLeadFilterQuery = (params = {}) => {
-  const q = { deleted_at: null };
+  const q = {
+    deleted_at: null,
+    ...(params.include_archived === 'true' ? {} : { is_archived: { $ne: true } }),
+  };
   if (params.primary_segment_key && VALID_PRIMARY_SEGMENTS.includes(params.primary_segment_key)) {
     q.primary_segment_key = params.primary_segment_key;
   }
@@ -276,7 +279,7 @@ const listLeads = async (req, res) => {
         .lean(),
       LeadMaster.countDocuments(filter),
       LeadMaster.aggregate([
-        { $match: { deleted_at: null } },
+        { $match: { deleted_at: null, is_archived: { $ne: true } } },
         {
           $group: {
             _id: '$primary_segment_key',
@@ -664,6 +667,20 @@ const bulkUpdateLeads = async (req, res) => {
         { $set: { is_unsubscribed: true, unsubscribed_at: new Date(), lead_status: 'Unsubscribed' } }
       );
       modified = r.modifiedCount;
+    } else if (action === 'archive') {
+      const { createArchiveRequestForEntity } = require('../../controller/archive.management.handler');
+      const reason = value ? String(value).trim() : 'Archived from Lead / EPC Marketing';
+      for (const lid of validIds) {
+        await createArchiveRequestForEntity({
+          entityType: 'marketing_lead',
+          id: lid,
+          requestedById: req.user?.id || null,
+          requestedByRole: 'lead_marketing',
+          requestedByName: actorName,
+          reason,
+        }).catch(() => null);
+        modified += 1;
+      }
     } else if (action === 'add_subgroups' && Array.isArray(value)) {
       const docs = await LeadMaster.find({ _id: { $in: validIds }, deleted_at: null });
       for (const d of docs) {
