@@ -27,6 +27,8 @@ const schema = new mongoose.Schema({
   toObject: { virtuals: true },
 });
 
+schema.index({ 'metadata.alert_type': 1, 'metadata.cluster_id': 1, is_read: 1, deleted_at: 1 });
+
 schema.virtual('id').get(function () {
   return this._id;
 });

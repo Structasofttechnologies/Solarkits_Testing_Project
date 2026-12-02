@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import * as d3Geo from 'd3-geo';
+import { loadIndiaDistrictsGeo } from './indiaGeoCache';
 import {
   FiLayers,
   FiZoomIn,
@@ -44,6 +45,7 @@ const STATE_INFO = {
 };
 
 const clean = (s) => (s || '').toLowerCase().replace(/bhoomi/g, 'bhumi').replace(/[^a-z0-9]/g, '');
+const EMPTY_ARR = [];
 
 // Safely calculate geometric centroid for a GeoJSON feature
 const getFeatureCentroid = (feat, pathGen, proj) => {
@@ -122,7 +124,7 @@ export default function DashboardClusterMapSection({ data = {}, onDrillDown }) {
   const [tooltipPos, setTooltipPos] = useState({ x: 0, y: 0 });
 
   // GeoJSON & D3 State
-  const [geoData, setGeoData] = useState(null);
+  const [geoBundle, setGeoBundle] = useState(null);
   const [loadingGeo, setLoadingGeo] = useState(true);
 
   // Pan & Zoom
@@ -135,18 +137,28 @@ export default function DashboardClusterMapSection({ data = {}, onDrillDown }) {
   const width = 800;
   const height = 900;
 
-  // Load GeoJSON on mount
+  // Load shared cached GeoJSON bundle (single 4MB fetch + precomputed SVG paths)
   useEffect(() => {
-    fetch('/geojson/india_districts.json')
-      .then((res) => res.json())
-      .then((json) => {
-        setGeoData(json);
-        setLoadingGeo(false);
-      })
-      .catch((err) => {
-        console.warn('Cluster Map GeoJSON load error:', err);
-        setLoadingGeo(false);
-      });
+    let active = true;
+    const triggerLoad = () => {
+      loadIndiaDistrictsGeo()
+        .then((bundle) => {
+          if (active) {
+            setGeoBundle(bundle);
+            setLoadingGeo(false);
+          }
+        })
+        .catch((err) => {
+          console.warn('Cluster Map GeoJSON load error:', err);
+          if (active) setLoadingGeo(false);
+        });
+    };
+
+    const timerId = setTimeout(triggerLoad, 160);
+    return () => {
+      active = false;
+      clearTimeout(timerId);
+    };
   }, []);
 
   // Filtered clusters for the overview table
@@ -188,25 +200,12 @@ export default function DashboardClusterMapSection({ data = {}, onDrillDown }) {
     return clusters.find((c) => c.id === selectedClusterId) || null;
   }, [clusters, selectedClusterId]);
 
-  // D3 Mercator Projection
-  const { projection, pathGenerator } = useMemo(() => {
-    if (!geoData) return { projection: null, pathGenerator: null };
-    const proj = d3Geo.geoMercator().center([82.5, 22.5]).scale(1200).translate([width / 2, height / 2]);
-    const pathGen = d3Geo.geoPath().projection(proj);
-    return { projection: proj, pathGenerator: pathGen };
-  }, [geoData]);
-
-  // District & State features separation
-  const { districtFeatures, stateBoundaries } = useMemo(() => {
-    if (!geoData?.features) return { districtFeatures: [], stateBoundaries: [] };
-    const dists = [];
-    const states = [];
-    geoData.features.forEach((f) => {
-      if (f.properties?.district && f.properties.district.trim()) dists.push(f);
-      else states.push(f);
-    });
-    return { districtFeatures: dists, stateBoundaries: states };
-  }, [geoData]);
+  const projection = geoBundle?.projection || null;
+  const pathGenerator = geoBundle?.pathGenerator || null;
+  const districtFeatures = geoBundle?.districtFeatures || EMPTY_ARR;
+  const stateBoundaries = geoBundle?.stateBoundaries || EMPTY_ARR;
+  const districtPaths = geoBundle?.districtPaths || EMPTY_ARR;
+  const stateBoundaryPaths = geoBundle?.stateBoundaryPaths || EMPTY_ARR;
 
   // Compute Cluster Regional EPC Badges
   const clusterEpcBadges = useMemo(() => {
@@ -668,7 +667,7 @@ export default function DashboardClusterMapSection({ data = {}, onDrillDown }) {
                     return (
                       <path
                         key={`clu-dist-${idx}-${distName}`}
-                        d={pathGenerator(feat)}
+                        d={districtPaths[idx]}
                         fill={fill}
                         stroke={stroke}
                         strokeWidth={strokeWidth}
@@ -697,7 +696,7 @@ export default function DashboardClusterMapSection({ data = {}, onDrillDown }) {
                   {stateBoundaries.map((feat, idx) => (
                     <path
                       key={`clu-st-bound-${idx}`}
-                      d={pathGenerator(feat)}
+                      d={stateBoundaryPaths[idx]}
                       fill="none"
                       stroke="#475569"
                       strokeWidth={1.2 / zoom}
