@@ -1,17 +1,13 @@
 import axios from 'axios';
 import { getAuthToken } from '../../admin/app/authHeader';
+import { getAdminApiBaseUrl } from '../../admin/utils/resolveApiUrl';
 
-const rawAdminBase =
-  import.meta.env.VITE_ADMIN_API_URL ||
-  import.meta.env.VITE_API_URL ||
-  'http://localhost:5000/admin-api';
-
-export const ADMIN_API_BASE = String(rawAdminBase).replace(/\/+$/, '');
+export const ADMIN_API_BASE = getAdminApiBaseUrl();
 export const LEAD_MARKETING_API_BASE = `${ADMIN_API_BASE}/lead-marketing`;
 
 export const leadMarketingHttp = axios.create({
   baseURL: LEAD_MARKETING_API_BASE,
-  timeout: 60000
+  timeout: 1800000
 });
 
 leadMarketingHttp.interceptors.request.use((config) => {
