@@ -720,7 +720,8 @@ exports.update_lead = async (req, res) => {
               const defaultPassword = cleanPhone.slice(-4) || '1234';
               const passwordHash = await bcrypt.hash(defaultPassword, 10);
               const leadGst = lead.gst_number ? String(lead.gst_number).trim().toUpperCase() : null;
-              lead.gst_verification_status = leadGst ? 'verified_admin' : 'unverified';
+              const hasValidGst = Boolean(leadGst && leadGst.length >= 10 && leadGst !== 'PENDING');
+              lead.gst_verification_status = hasValidGst ? 'verified_admin' : 'unverified';
               const createdAcc = await EpcAccount.create({
                 name: lead.name,
                 company_name: lead.company_name || lead.name,
@@ -728,10 +729,11 @@ exports.update_lead = async (req, res) => {
                 whatsapp: cleanPhone,
                 password_hash: passwordHash,
                 status: 'approved',
+                epc_type: hasValidGst ? 'Verified EPC' : 'Registered EPC',
                 onboarding_source: 'website',
                 gstin: leadGst,
-                is_gstin_active: Boolean(leadGst),
-                gst_verification_status: leadGst ? 'verified_admin' : 'unverified',
+                is_gstin_active: hasValidGst,
+                gst_verification_status: hasValidGst ? 'verified_admin' : 'unverified',
                 state_name: lead.state_name,
                 district_name: lead.district_name,
                 pincode: lead.pincode,
