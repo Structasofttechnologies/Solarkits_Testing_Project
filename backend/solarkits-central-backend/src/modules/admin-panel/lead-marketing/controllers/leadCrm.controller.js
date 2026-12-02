@@ -30,7 +30,6 @@ const {
 const { WarehouseComboKit: CoreWarehouseComboKit } = require('../../models/core_db');
 const CompanyWarehouse = require('../../models/company_warehouse_db/company_warehouses.schema');
 const purposeConfigService = require('../../marketing/services/purposeConfig.service');
-const { ensureLeadMarketingSeeded } = require('../services/seedLeadMarketing.service');
 const {
   normalizeEmail,
   isValidEmail,
@@ -107,7 +106,6 @@ const syncLeadSubgroupMappings = async (leadDoc, subgroupIds = [], actorName = '
  */
 const getLeadMarketingMeta = async (req, res) => {
   try {
-    await ensureLeadMarketingSeeded();
     const [
       primarySegments,
       subgroups,
@@ -269,7 +267,6 @@ const buildLeadFilterQuery = (params = {}) => {
  */
 const listLeads = async (req, res) => {
   try {
-    await ensureLeadMarketingSeeded();
     const page = Math.max(1, parseInt(req.query.page || '1', 10));
     const limit = Math.min(200, Math.max(1, parseInt(req.query.limit || '50', 10)));
     const filter = buildLeadFilterQuery(req.query);
@@ -312,7 +309,6 @@ const listLeads = async (req, res) => {
  */
 const createLead = async (req, res) => {
   try {
-    await ensureLeadMarketingSeeded();
     const body = req.body || {};
     if (!body.company_name || !String(body.company_name).trim()) {
       return res.status(400).json({ success: false, message: 'Company Name is mandatory.' });
@@ -818,7 +814,6 @@ const addLeadActivity = async (req, res) => {
 
 const getBdeTracking = async (req, res) => {
   try {
-    await ensureLeadMarketingSeeded();
     if (req.query.sync === 'true') {
       await syncLiveConversions().catch(() => { });
     }
@@ -991,7 +986,6 @@ const previewLeadImport = async (req, res) => {
 
 const executeLeadImport = async (req, res) => {
   try {
-    await ensureLeadMarketingSeeded();
     const {
       rows = [],
       file_name = 'upload.xlsx',
@@ -1421,7 +1415,6 @@ const deleteCustomField = async (req, res) => {
 
 const updateSettings = async (req, res) => {
   try {
-    await ensureLeadMarketingSeeded();
     const doc = await LeadMarketingSettings.findOne({ key: 'global' });
     const body = req.body || {};
     if (Array.isArray(body.lead_statuses)) doc.lead_statuses = body.lead_statuses;

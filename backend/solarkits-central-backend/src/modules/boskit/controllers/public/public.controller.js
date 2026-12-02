@@ -4,104 +4,6 @@ const mongoose = require('mongoose');
 require('../../models'); // Ensure all boskit schemas are registered
 
 /**
- * Default fallback plans with clean distributor terminology
- */
-const DEFAULT_PLANS = [
-  {
-    name: 'District Distributor Tier (Starter)',
-    plan_code: 'BK-DIST-STARTER',
-    short_description: 'Designed for single-district distributor operations with core solar equipment catalogue access.',
-    description: 'Designed for single-district distributor operations with core solar equipment catalogue access.',
-    validity_value: 12,
-    validity_unit: 'months',
-    joining_fee_paise: 2500000, // ₹25,000
-    renewal_fee_paise: 1000000, // ₹10,000
-    tax_rate_percent: 18,
-    territory_type: 'district',
-    allowed_territories_count: 1,
-    is_territory_exclusive: true,
-    max_dealers: 15,
-    dealer_allowed: true,
-    can_see_mrp: true,
-    status: 'published',
-    is_active: true,
-    sort_order: 0,
-    benefits: [
-      '1 Dedicated Revenue District Exclusivity',
-      'Up to 15 Registered Local Dealers',
-      'Full BOS Component Whitelist',
-      'Direct Manufacturer Warranty Dispatch',
-      'Real-time Inventory Reservations',
-      'Standard Technical & Logistics Support',
-    ],
-    is_popular: false,
-    badge_text: 'District Scale',
-  },
-  {
-    name: 'Multi-District Growth Tier (Professional)',
-    plan_code: 'BK-DIST-GROWTH',
-    short_description: 'Optimal for expanding solar distribution businesses across high-volume industrial and commercial districts.',
-    description: 'Optimal for expanding solar distribution businesses across high-volume industrial and commercial districts.',
-    validity_value: 12,
-    validity_unit: 'months',
-    joining_fee_paise: 5000000, // ₹50,000
-    renewal_fee_paise: 2000000, // ₹20,000
-    tax_rate_percent: 18,
-    territory_type: 'multiple_districts',
-    allowed_territories_count: 3,
-    is_territory_exclusive: true,
-    max_dealers: 50,
-    dealer_allowed: true,
-    can_see_mrp: true,
-    status: 'published',
-    is_active: true,
-    sort_order: 1,
-    benefits: [
-      '3 Exclusive Revenue Districts',
-      'Up to 50 Registered Local Dealers',
-      'Priority Warehouse Inventory Allocation',
-      'Full BOS Component Whitelist',
-      'Direct Manufacturer Warranty Dispatch',
-      'Dedicated Regional Account Manager',
-      'Co-branded Marketing & Lead Referral',
-    ],
-    is_popular: true,
-    badge_text: 'Most Popular Distributor Plan',
-  },
-  {
-    name: 'State Enterprise Distributor (Apex)',
-    plan_code: 'BK-DIST-APEX',
-    short_description: 'State-wide master distribution hub with highest tier commercial margin slabs and direct factory dispatch lines.',
-    description: 'State-wide master distribution hub with highest tier commercial margin slabs and direct factory dispatch lines.',
-    validity_value: 24,
-    validity_unit: 'months',
-    joining_fee_paise: 15000000, // ₹1,50,000
-    renewal_fee_paise: 5000000,  // ₹50,000
-    tax_rate_percent: 18,
-    territory_type: 'state',
-    allowed_territories_count: 1,
-    is_territory_exclusive: true,
-    max_dealers: 200,
-    dealer_allowed: true,
-    can_see_mrp: true,
-    status: 'published',
-    is_active: true,
-    sort_order: 2,
-    benefits: [
-      'Entire State Territory Exclusivity',
-      'Up to 200 Registered Local Dealers',
-      'Full BOS Component Whitelist',
-      'Direct Manufacturer Warranty Dispatch',
-      'Direct Factory Dispatch & Bulk Container Rates',
-      '24/7 Dedicated Tier-1 Escalation Desk',
-      'Full ERP & API Inventory Integration',
-    ],
-    is_popular: false,
-    badge_text: 'State Master Tier',
-  },
-];
-
-/**
  * 1. Get Public Product Catalogue (combining Products & BOS Kits)
  */
 const get_products = async (req, res) => {
@@ -324,25 +226,11 @@ const get_product_detail = async (req, res) => {
 const get_plans = async (req, res) => {
   try {
     const BoskitDistributorPlan = mongoose.model('boskit_distributor_plans');
-    let plans = await BoskitDistributorPlan.find({
+    const plans = await BoskitDistributorPlan.find({
       status: 'published',
       is_active: true,
       deleted_at: null,
     }).sort({ sort_order: 1, created_at: -1 }).lean();
-
-    if (!plans || plans.length === 0) {
-      // Seed default clean distributor plans if DB is empty
-      try {
-        await BoskitDistributorPlan.insertMany(DEFAULT_PLANS);
-        plans = await BoskitDistributorPlan.find({
-          status: 'published',
-          is_active: true,
-          deleted_at: null,
-        }).sort({ sort_order: 1 }).lean();
-      } catch (seedErr) {
-        plans = DEFAULT_PLANS;
-      }
-    }
 
     const formatted = plans.map((p) => {
       const joiningFeeInr = Math.round((p.joining_fee_paise || 0) / 100);

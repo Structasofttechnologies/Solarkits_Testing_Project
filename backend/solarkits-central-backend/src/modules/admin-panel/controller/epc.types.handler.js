@@ -7,7 +7,6 @@
 
 const mongoose = require('mongoose');
 const { EpcType, EpcAccount, EpcSignupRequest, EPCLead } = require('../models/india_solarshop_db');
-const { seedEpcTypesIfNeeded, DEFAULT_EPC_TYPES } = require('../../../utils/autoSeedEpcTypes');
 
 const slugify = (str) =>
   (str || '')
@@ -20,9 +19,6 @@ const slugify = (str) =>
 // ─── 1. LIST EPC TYPES (Admin View with Live Usage Counts) ────────────────────
 const list_epc_types = async (req, res) => {
   try {
-    // Ensure defaults exist
-    await seedEpcTypesIfNeeded();
-
     const { state_id, district_id, reseller_id } = req.query;
 
     // Resolve state/district names for multi-field geographic matching
@@ -273,8 +269,6 @@ const list_epc_types = async (req, res) => {
 // ─── 2. LIST ACTIVE EPC TYPES (For Dropdowns) ─────────────────────────────────
 const list_active_epc_types = async (req, res) => {
   try {
-    await seedEpcTypesIfNeeded();
-
     const types = await EpcType.find({ is_active: true, deleted_at: null })
       .sort({ display_order: 1, created_at: 1 })
       .select('name code description badge_color display_order')
@@ -292,8 +286,7 @@ const list_active_epc_types = async (req, res) => {
     return res.json({ status: 'success', data });
   } catch (error) {
     console.error('[epc.types.handler] list_active_epc_types error:', error);
-    // Graceful fallback to default types so dropdowns never fail
-    return res.json({ status: 'success', data: DEFAULT_EPC_TYPES });
+    return res.status(500).json({ status: 'error', message: 'Failed to fetch active EPC types' });
   }
 };
 

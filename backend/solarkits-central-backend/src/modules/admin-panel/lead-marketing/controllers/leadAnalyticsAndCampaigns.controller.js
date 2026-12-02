@@ -26,7 +26,6 @@ const {
   ResellerAgreement
 } = require('../../models/india_solarshop_db');
 const emailService = require('../../marketing/services/email.service');
-const { ensureLeadMarketingSeeded } = require('../services/seedLeadMarketing.service');
 const { buildDateRangeFilter, generateUniqueCode, normalizeEmail } = require('../services/leadGeoResolver.service');
 const { syncLiveConversions, recalculateCampaignStats } = require('../services/leadAttribution.service');
 const { buildLeadFilterQuery, logAudit, VALID_PRIMARY_SEGMENTS } = require('./leadCrm.controller');
@@ -45,7 +44,6 @@ const pct = (num, den) => (den > 0 ? Number(((num / den) * 100).toFixed(2)) : 0)
  */
 const getOverviewDashboard = async (req, res) => {
   try {
-    await ensureLeadMarketingSeeded();
     if (req.query.sync === 'true') await syncLiveConversions().catch(() => { });
 
     const dateRange = buildDateRangeFilter(req.query.date_preset, req.query.start_date, req.query.end_date);
@@ -276,7 +274,6 @@ const getOverviewDashboard = async (req, res) => {
 
 const getSegmentDashboard = async (req, res) => {
   try {
-    await ensureLeadMarketingSeeded();
     const { segmentKey } = req.params;
     if (!VALID_PRIMARY_SEGMENTS.includes(segmentKey)) {
       return res.status(400).json({ success: false, message: 'Invalid primary segment key.' });
@@ -387,7 +384,6 @@ const getSegmentDashboard = async (req, res) => {
  */
 const getGeoLeadMap = async (req, res) => {
   try {
-    await ensureLeadMarketingSeeded();
     const filter = buildLeadFilterQuery(req.query);
     const [leads, clusters] = await Promise.all([
       LeadMaster.find(filter)
@@ -767,7 +763,6 @@ const executeLeadCampaignDispatch = async (campaignId) => {
 
 const createLeadCampaign = async (req, res) => {
   try {
-    await ensureLeadMarketingSeeded();
     const b = req.body || {};
     if (!b.campaign_name || !b.subject) {
       return res.status(400).json({ success: false, message: 'Campaign Name and Email Subject are required.' });
@@ -851,7 +846,6 @@ const createLeadCampaign = async (req, res) => {
 
 const updateLeadCampaign = async (req, res) => {
   try {
-    await ensureLeadMarketingSeeded();
     const existing = await LeadCampaign.findById(req.params.id);
     if (!existing || existing.deleted_at) return res.status(404).json({ success: false, message: 'Campaign not found' });
     if (existing.status === 'running') {
@@ -1198,7 +1192,6 @@ const recordManualOrWebhookEvent = async (req, res) => {
  */
 const getIndividualCampaignAnalytics = async (req, res) => {
   try {
-    await ensureLeadMarketingSeeded();
     if (req.query.sync === 'true') await syncLiveConversions().catch(() => { });
 
     const campaignId = req.params.id;
@@ -1333,7 +1326,6 @@ const getIndividualCampaignAnalytics = async (req, res) => {
  */
 const getOverallConversionDashboard = async (req, res) => {
   try {
-    await ensureLeadMarketingSeeded();
     if (req.query.sync === 'true') await syncLiveConversions().catch(() => { });
 
     const settings = await LeadMarketingSettings.findOne({ key: 'global' }).lean();
@@ -1605,7 +1597,6 @@ const buildReportDataset = async (reportType, query = {}) => {
 
 const previewReport = async (req, res) => {
   try {
-    await ensureLeadMarketingSeeded();
     const reportType = req.query.type || 'lead_master';
     const ds = await buildReportDataset(reportType, req.query);
     res.json({ success: true, data: { title: ds.title, columns: ds.columns, rows: ds.rows.slice(0, 200), total_rows: ds.rows.length } });
@@ -1616,7 +1607,6 @@ const previewReport = async (req, res) => {
 
 const exportReport = async (req, res) => {
   try {
-    await ensureLeadMarketingSeeded();
     const reportType = req.query.type || 'lead_master';
     const format = String(req.query.format || 'xlsx').toLowerCase();
     const ds = await buildReportDataset(reportType, req.query);

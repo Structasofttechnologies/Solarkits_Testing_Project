@@ -614,14 +614,7 @@ const get_plans = async (req, res) => {
       query.status = status;
     }
 
-    const { cleanAndSeedPlans } = require('../../services/plan_seeder.service');
-    let plans = await BoskitDistributorPlan.find(query).sort({ sort_order: 1, created_at: -1 }).lean();
-
-    const hasLegacyFranchise = plans.some(p => /franchise/i.test(p.name) || /Apex Multi-District/i.test(p.name));
-    if (plans.length === 0 || hasLegacyFranchise) {
-      await cleanAndSeedPlans();
-      plans = await BoskitDistributorPlan.find(query).sort({ sort_order: 1, created_at: -1 }).lean();
-    }
+    const plans = await BoskitDistributorPlan.find(query).sort({ sort_order: 1, created_at: -1 }).lean();
     // Fetch subscriber counts per plan
     const counts = await BoskitDistributorPlanAssignment.aggregate([
       { $match: { status: 'active' } },

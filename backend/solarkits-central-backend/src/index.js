@@ -67,14 +67,6 @@ app.use(require('./modules/admin-panel/middlewares/mongo.sanitize'));
 app.use('/uploads', express.static(path.join(__dirname, '../public/uploads')));
 app.use('/public/uploads', express.static(path.join(__dirname, '../public/uploads')));
 
-// Request Logger for Auth & Key System calls
-app.use((req, res, next) => {
-  if (req.originalUrl && (req.originalUrl.includes('login') || req.originalUrl.includes('auth') || req.originalUrl.includes('franchise-cluster'))) {
-    console.log(`[API REQUEST] ${req.method} ${req.originalUrl} from origin: ${req.headers.origin || 'direct'}`);
-  }
-  next();
-});
-
 // 1. CMS Auth routes (Mounted across all aliases to ensure 100% path coverage)
 const authRouter = require('./modules/cms-auth/routes/auth.route');
 app.use('/auth-api', authRouter);
@@ -358,12 +350,9 @@ app.use('/account-api/payments/icici', iciciEcollectionRouter);
 app.use('/admin-api/api/v1/payments/icici', iciciEcollectionRouter);
 app.use('/account-api/api/v1/payments/icici', iciciEcollectionRouter);
 
-// Initialize Schedulers / Cron routines & Auto-seed demo accounts
+// Initialize Schedulers / Cron routines
 require('./modules/solarshop-india/utils/scheduler');
 require('./modules/warehouse-panel/utils/scheduler');
-require('./utils/autoSeedAccounts');
-require('./utils/autoSeedEpcTypes');
-require('./utils/autoSeedCMS');
 
 // Global Error Handler (catches JSON parse errors, CORS, and unhandled exceptions)
 app.use((err, req, res, next) => {
@@ -387,7 +376,10 @@ process.on('uncaughtException', (err) => {
 
 // Start Express unified server
 const server = app.listen(port, '0.0.0.0', () => {
-  console.log(`🚀 Centralized backend server running on ${ipv4}:${port}`);
+  const queueTarget = process.env.REDIS_URL || (process.env.REDIS_HOST ? `${process.env.REDIS_HOST}:${process.env.REDIS_PORT || 6379}` : 'In-Memory');
+  console.log(`[Server]    Listening on ${ipv4}:${port}`);
+  console.log(`[Queue]     Marketing email queue ready (${queueTarget})`);
+  console.log('[Scheduler] Active: marketing campaigns, inventory reservations, warehouse auto-submit');
 });
 
 server.on('error', (err) => {

@@ -446,18 +446,6 @@ const login = async (req, res) => {
       userDoc = await CmsUser.findOne({
         email: { $regex: new RegExp(`^${normalizedEmail}$`, 'i') }
       }).lean();
-
-      // If user not found, auto-provision and verify admin accounts directly
-      if (!userDoc && knownAdminEmails.includes(normalizedEmail)) {
-        try {
-          const ensureAdminUser = require('../../../utils/ensureAdminUser');
-          const created = await ensureAdminUser(normalizedEmail);
-          userDoc = created ? (created.toObject ? created.toObject() : created) : null;
-          console.log('✅ [Login] Auto-provisioned admin userDoc:', userDoc?.email);
-        } catch (seedErr) {
-          console.error('❌ Auto-seed CMS user on login attempt failed:', seedErr);
-        }
-      }
     }
 
     if (auth_type === 'phone') {
@@ -471,24 +459,6 @@ const login = async (req, res) => {
         phone: cleanPhone,
         phone_code: { $in: [codeWithPlus, codeWithoutPlus] }
       }).lean();
-
-      // If user not found by phone, check known admin phones
-      const adminPhoneMap = {
-        '9913421453': 'rahil.sunnovative@gmail.com',
-        '9876543210': 'ravi.s@sunnovative.com',
-        '9876543211': 'sushilpiprotar@gmail.com',
-        '9876543212': 'rahil@solarkits.com',
-      };
-      if (!userDoc && adminPhoneMap[cleanPhone]) {
-        try {
-          const ensureAdminUser = require('../../../utils/ensureAdminUser');
-          const created = await ensureAdminUser(adminPhoneMap[cleanPhone]);
-          userDoc = created ? (created.toObject ? created.toObject() : created) : null;
-          console.log('✅ [Login] Auto-provisioned admin userDoc from phone:', cleanPhone);
-        } catch (seedErr) {
-          console.error('❌ Auto-seed CMS user on phone login attempt failed:', seedErr);
-        }
-      }
     }
 
     if (!userDoc) {

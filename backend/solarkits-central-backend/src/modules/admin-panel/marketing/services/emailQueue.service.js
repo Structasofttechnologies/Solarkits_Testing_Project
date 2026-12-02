@@ -20,11 +20,6 @@ class EmailQueueService {
     };
 
     this.redisConfigured = !!(process.env.REDIS_URL || process.env.REDIS_HOST);
-    if (this.redisConfigured) {
-      console.log(`📡 [QUEUE_INIT] Redis Target configured: ${process.env.REDIS_URL || `${process.env.REDIS_HOST}:${process.env.REDIS_PORT || 6379}`}`);
-    } else {
-      console.log(`ℹ️ [QUEUE_INIT] Using Sequential In-Memory Marketing Queue (Rate-limit delay: ${this.rateLimitDelayMs}ms).`);
-    }
   }
 
   _recordHistory(entry) {
