@@ -12,7 +12,10 @@ import {
   FaPowerOff,
   FaCodeBranch,
   FaPhoneAlt,
-  FaEnvelope
+  FaEnvelope,
+  FaMapMarkedAlt,
+  FaLayerGroup,
+  FaMapMarkerAlt
 } from 'react-icons/fa';
 import {
   leadMarketingHttp,
@@ -23,8 +26,11 @@ import {
   ADMIN_API_BASE
 } from '../services/leadMarketingApi';
 import LeadMarketingBulkUploadModal from '../components/LeadMarketingBulkUploadModal';
+import IndiaChoroplethMap from '../../admin/pages/solar-shop/franchisee-clusters/components/IndiaChoroplethMap';
 
 export default function CentralLeadDatabasePage() {
+  const isEpcMarketingPanel =
+    typeof window !== 'undefined' && window.location.pathname.startsWith('/marketing-panel');
   const [meta, setMeta] = useState({
     primary_segments: [],
     subgroups: [],
@@ -44,6 +50,22 @@ export default function CentralLeadDatabasePage() {
   const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState(null);
   const [selectedIds, setSelectedIds] = useState([]);
+
+  // Territory Map & Drill-Down State
+  const [showTerritoryMap, setShowTerritoryMap] = useState(true);
+  const [geoTab, setGeoTab] = useState('states'); // 'states' | 'clusters' | 'districts'
+  const [geoLoading, setGeoLoading] = useState(false);
+  const [epcDetailsModalOpen, setEpcDetailsModalOpen] = useState(false);
+  const [epcDetailsTitle, setEpcDetailsTitle] = useState('');
+  const [epcDetailsRows, setEpcDetailsRows] = useState([]);
+  const [epcDetailsLoading, setEpcDetailsLoading] = useState(false);
+  const [geoSummary, setGeoSummary] = useState({
+    total_unique_leads: 0,
+    states: [],
+    clusters: [],
+    districts: [],
+    cluster_masters: []
+  });
 
   // Filters
   const [filters, setFilters] = useState({
@@ -116,6 +138,7 @@ export default function CentralLeadDatabasePage() {
     setLoading(true);
     try {
       const qs = new URLSearchParams({ page: String(page), limit: '50' });
+      if (isEpcMarketingPanel) qs.append('scope', 'epc_marketing');
       Object.entries(filters).forEach(([k, v]) => {
         if (v && v !== 'ALL') qs.append(k, v);
       });
@@ -130,12 +153,86 @@ export default function CentralLeadDatabasePage() {
     } finally {
       setLoading(false);
     }
-  }, [filters]);
+  }, [filters, isEpcMarketingPanel]);
+
+  const loadGeoSummary = useCallback(async () => {
+    setGeoLoading(true);
+    try {
+      const qs = new URLSearchParams();
+      if (isEpcMarketingPanel) qs.append('scope', 'epc_marketing');
+      Object.entries(filters).forEach(([k, v]) => {
+        if (v && v !== 'ALL' && !['state_name', 'cluster_name', 'district_name'].includes(k)) {
+          qs.append(k, v);
+        }
+      });
+      const res = await leadMarketingHttp.get(`/geo-map?${qs.toString()}`);
+      if (res.data?.success && res.data?.data) {
+        setGeoSummary({
+          total_unique_leads: res.data.data.total_unique_leads || 0,
+          states: res.data.data.states || [],
+          clusters: res.data.data.clusters || [],
+          districts: res.data.data.districts || [],
+          cluster_masters: res.data.data.cluster_masters || []
+        });
+      }
+    } catch {
+      // keep silent so table continues working
+    } finally {
+      setGeoLoading(false);
+    }
+  }, [
+    isEpcMarketingPanel,
+    filters.search,
+    filters.primary_segment_key,
+    filters.subgroup_id,
+    filters.group,
+    filters.country_name,
+    filters.lead_status,
+    filters.epc_type,
+    filters.assigned_bde_id,
+    filters.is_active
+  ]);
 
   useEffect(() => {
     const t = setTimeout(() => loadLeads(1), 200);
     return () => clearTimeout(t);
   }, [loadLeads]);
+
+  useEffect(() => {
+    const t = setTimeout(() => loadGeoSummary(), 250);
+    return () => clearTimeout(t);
+  }, [loadGeoSummary]);
+
+  const openTerritoryDetailsModal = async ({ stateName = 'ALL', clusterName = 'ALL', districtName = 'ALL', label = 'All India' }) => {
+    setFilters((p) => ({
+      ...p,
+      state_name: stateName,
+      cluster_name: clusterName,
+      district_name: districtName
+    }));
+    setEpcDetailsTitle(label);
+    setEpcDetailsModalOpen(true);
+    setEpcDetailsLoading(true);
+    try {
+      const qs = new URLSearchParams({ page: '1', limit: '200' });
+      if (isEpcMarketingPanel) qs.append('scope', 'epc_marketing');
+      const merged = {
+        ...filters,
+        state_name: stateName,
+        cluster_name: clusterName,
+        district_name: districtName
+      };
+      Object.entries(merged).forEach(([k, v]) => {
+        if (v && v !== 'ALL') qs.append(k, v);
+      });
+      const res = await leadMarketingHttp.get(`/leads?${qs.toString()}`);
+      setEpcDetailsRows(res.data?.data?.leads || []);
+    } catch {
+      setEpcDetailsRows([]);
+    } finally {
+      setEpcDetailsLoading(false);
+    }
+  };
 
   const filteredDistricts = useMemo(() => {
     if (!filters.state_name || filters.state_name === 'ALL') return meta.districts;
@@ -263,13 +360,26 @@ export default function CentralLeadDatabasePage() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs">
         <div>
           <h1 className="text-2xl font-black text-slate-900 dark:text-white flex items-center gap-2">
-            <FaDatabase className="text-teal-600" /> Central Lead Database
+            <FaDatabase className="text-teal-600" />
+            {isEpcMarketingPanel ? 'Central EPC Database (All Platform EPCs)' : 'Central Lead Database'}
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Unified master repository with unique Lead IDs, multi-segment tagging, BDE assignment, duplicate merge history &amp; suppression controls.
+            {isEpcMarketingPanel
+              ? 'All EPCs across Admin Panel, BDE, Store Signups, Website & Lead Marketing with State -> Cluster -> District Territory Map.'
+              : 'Unified Lead Marketing repository with State -> Cluster -> District Territory Map, BDE assignment & suppression controls.'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowTerritoryMap((p) => !p)}
+            className={`px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer ${showTerritoryMap
+                ? 'bg-teal-600 text-white border-teal-600'
+                : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700'
+              }`}
+          >
+            <FaMapMarkedAlt /> {showTerritoryMap ? 'Hide Territory Map' : 'Show Territory Map'}
+          </button>
           <button
             type="button"
             onClick={() => downloadLeadMarketingReport('lead_master', 'xlsx', filters)}
@@ -457,6 +567,385 @@ export default function CentralLeadDatabasePage() {
             <button type="button" onClick={handleBulkAction} className="px-3.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 font-bold cursor-pointer">
               Apply
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Territory Map & State -> Cluster -> District Drill-Down */}
+      {showTerritoryMap && (() => {
+        const visibleClusters = filters.state_name && filters.state_name !== 'ALL'
+          ? geoSummary.clusters.filter((c) => String(c.state_name || '').trim().toLowerCase() === filters.state_name.trim().toLowerCase())
+          : geoSummary.clusters;
+
+        const visibleDistricts = geoSummary.districts.filter((d) => {
+          const matchState = !filters.state_name || filters.state_name === 'ALL'
+            || String(d.state_name || '').trim().toLowerCase() === filters.state_name.trim().toLowerCase();
+          const matchCluster = !filters.cluster_name || filters.cluster_name === 'ALL'
+            || String(d.cluster_name || '').trim().toLowerCase() === filters.cluster_name.trim().toLowerCase();
+          return matchState && matchCluster;
+        });
+
+        const mapDistrictsData = visibleDistricts.map((d) => ({
+          name: d.name,
+          district_name: d.name,
+          state_name: d.state_name,
+          cluster_name: d.cluster_name,
+          cluster_code: d.cluster_code,
+          status: 'available',
+          epc_count: d.unique_leads || 0
+        }));
+
+        return (
+          <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 p-4 shadow-xs space-y-3">
+            {/* Breadcrumb & Tab Controls */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-700 pb-3">
+              <div className="flex items-center flex-wrap gap-1.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilters((p) => ({ ...p, state_name: 'ALL', cluster_name: 'ALL', district_name: 'ALL' }));
+                    setGeoTab('states');
+                  }}
+                  className={`font-bold px-2 py-1 rounded-lg cursor-pointer ${filters.state_name === 'ALL' ? 'bg-teal-50 text-teal-700 dark:bg-teal-950/40 dark:text-teal-300' : 'text-slate-500 hover:bg-slate-100'
+                    }`}
+                >
+                  All India ({geoSummary.total_unique_leads.toLocaleString('en-IN')})
+                </button>
+                {filters.state_name !== 'ALL' && (
+                  <>
+                    <span className="text-slate-400">/</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFilters((p) => ({ ...p, cluster_name: 'ALL', district_name: 'ALL' }));
+                        setGeoTab('clusters');
+                      }}
+                      className="font-bold px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300 cursor-pointer"
+                    >
+                      {filters.state_name}
+                    </button>
+                  </>
+                )}
+                {filters.cluster_name !== 'ALL' && (
+                  <>
+                    <span className="text-slate-400">/</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFilters((p) => ({ ...p, district_name: 'ALL' }));
+                        setGeoTab('districts');
+                      }}
+                      className="font-bold px-2 py-1 rounded-lg bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 cursor-pointer"
+                    >
+                      {filters.cluster_name}
+                    </button>
+                  </>
+                )}
+                {filters.district_name !== 'ALL' && (
+                  <>
+                    <span className="text-slate-400">/</span>
+                    <span className="font-bold px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
+                      {filters.district_name}
+                    </span>
+                  </>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => openTerritoryDetailsModal({
+                    stateName: filters.state_name,
+                    clusterName: filters.cluster_name,
+                    districtName: filters.district_name,
+                    label: [
+                      filters.state_name !== 'ALL' ? filters.state_name : null,
+                      filters.cluster_name !== 'ALL' ? filters.cluster_name : null,
+                      filters.district_name !== 'ALL' ? filters.district_name : null
+                    ].filter(Boolean).join(' / ') || 'All India'
+                  })}
+                  className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold cursor-pointer shadow-2xs"
+                >
+                  View All {isEpcMarketingPanel ? 'EPC' : 'Lead'} Details
+                </button>
+                <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl text-xs">
+                <button
+                  type="button"
+                  onClick={() => setGeoTab('states')}
+                  className={`px-3 py-1 rounded-lg font-bold cursor-pointer ${geoTab === 'states' ? 'bg-white dark:bg-slate-700 text-teal-600 shadow-2xs' : 'text-slate-500'}`}
+                >
+                  States ({geoSummary.states.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGeoTab('clusters')}
+                  className={`px-3 py-1 rounded-lg font-bold cursor-pointer ${geoTab === 'clusters' ? 'bg-white dark:bg-slate-700 text-teal-600 shadow-2xs' : 'text-slate-500'}`}
+                >
+                  Clusters ({visibleClusters.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGeoTab('districts')}
+                  className={`px-3 py-1 rounded-lg font-bold cursor-pointer ${geoTab === 'districts' ? 'bg-white dark:bg-slate-700 text-teal-600 shadow-2xs' : 'text-slate-500'}`}
+                >
+                  Districts ({visibleDistricts.length})
+                </button>
+              </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+              {/* Left: State -> Cluster -> District Drilldown List */}
+              <div className="lg:col-span-5 border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden max-h-[420px] overflow-y-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 dark:bg-slate-900 text-[10px] uppercase font-bold text-slate-500 sticky top-0">
+                    <tr>
+                      <th className="px-3 py-2">
+                        {geoTab === 'states' ? 'State (Click for Clusters)' : geoTab === 'clusters' ? 'Cluster (Click for Districts)' : 'District (Click to Filter)'}
+                      </th>
+                      <th className="px-3 py-2 text-right">{isEpcMarketingPanel ? 'EPCs' : 'Leads'}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
+                    {geoLoading ? (
+                      <tr><td colSpan="2" className="px-3 py-8 text-center text-slate-400">Loading territory counts...</td></tr>
+                    ) : geoTab === 'states' ? (
+                      geoSummary.states.length === 0 ? (
+                        <tr><td colSpan="2" className="px-3 py-8 text-center text-slate-400">No state data found</td></tr>
+                      ) : geoSummary.states.map((st) => (
+                        <tr
+                          key={st.name}
+                          onClick={() => {
+                            setFilters((p) => ({ ...p, state_name: st.name, cluster_name: 'ALL', district_name: 'ALL' }));
+                            setGeoTab('clusters');
+                          }}
+                          className={`cursor-pointer hover:bg-teal-50/60 dark:hover:bg-slate-700/50 ${filters.state_name === st.name ? 'bg-teal-50 dark:bg-teal-950/30 font-bold' : ''
+                            }`}
+                        >
+                          <td className="px-3 py-2 flex items-center gap-1.5 text-slate-800 dark:text-slate-100">
+                            <FaMapMarkerAlt className="text-teal-600 shrink-0" /> {st.name}
+                          </td>
+                          <td className="px-3 py-2 text-right font-bold text-teal-700 dark:text-teal-300">
+                            <div className="flex items-center justify-end gap-2">
+                              <span>{(st.unique_leads || 0).toLocaleString('en-IN')}</span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openTerritoryDetailsModal({ stateName: st.name, label: st.name });
+                                }}
+                                className="px-2 py-0.5 rounded bg-teal-600 text-white text-[10px] font-bold hover:bg-teal-700 cursor-pointer"
+                              >
+                                View
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    ) : geoTab === 'clusters' ? (
+                      visibleClusters.length === 0 ? (
+                        <tr><td colSpan="2" className="px-3 py-8 text-center text-slate-400">No clusters found for selection</td></tr>
+                      ) : visibleClusters.map((cl) => (
+                        <tr
+                          key={`${cl.state_name}-${cl.name}`}
+                          onClick={() => {
+                            setFilters((p) => ({
+                              ...p,
+                              state_name: cl.state_name || p.state_name,
+                              cluster_name: cl.name,
+                              district_name: 'ALL'
+                            }));
+                            setGeoTab('districts');
+                          }}
+                          className={`cursor-pointer hover:bg-teal-50/60 dark:hover:bg-slate-700/50 ${filters.cluster_name === cl.name ? 'bg-teal-50 dark:bg-teal-950/30 font-bold' : ''
+                            }`}
+                        >
+                          <td className="px-3 py-2">
+                            <div className="font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                              <FaLayerGroup className="text-indigo-500 shrink-0" /> {cl.name}
+                            </div>
+                            <div className="text-[10px] text-slate-400">{cl.state_name}</div>
+                          </td>
+                          <td className="px-3 py-2 text-right font-bold text-indigo-600 dark:text-indigo-300">
+                            <div className="flex items-center justify-end gap-2">
+                              <span>{(cl.unique_leads || 0).toLocaleString('en-IN')}</span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openTerritoryDetailsModal({
+                                    stateName: cl.state_name || filters.state_name,
+                                    clusterName: cl.name,
+                                    label: `${cl.state_name || filters.state_name} / ${cl.name}`
+                                  });
+                                }}
+                                className="px-2 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-bold hover:bg-indigo-700 cursor-pointer"
+                              >
+                                View
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    ) : (
+                      visibleDistricts.length === 0 ? (
+                        <tr><td colSpan="2" className="px-3 py-8 text-center text-slate-400">No districts found for selection</td></tr>
+                      ) : visibleDistricts.map((dist) => (
+                        <tr
+                          key={`${dist.state_name}-${dist.name}`}
+                          onClick={() => {
+                            setFilters((p) => ({
+                              ...p,
+                              state_name: dist.state_name || p.state_name,
+                              cluster_name: dist.cluster_name || p.cluster_name,
+                              district_name: dist.name
+                            }));
+                          }}
+                          className={`cursor-pointer hover:bg-teal-50/60 dark:hover:bg-slate-700/50 ${filters.district_name === dist.name ? 'bg-teal-50 dark:bg-teal-950/30 font-bold' : ''
+                            }`}
+                        >
+                          <td className="px-3 py-2">
+                            <div className="font-semibold text-slate-800 dark:text-slate-100">{dist.name}</div>
+                            <div className="text-[10px] text-slate-400">{dist.cluster_name ? `${dist.cluster_name} • ` : ''}{dist.state_name}</div>
+                          </td>
+                          <td className="px-3 py-2 text-right font-bold text-emerald-600 dark:text-emerald-300">
+                            <div className="flex items-center justify-end gap-2">
+                              <span>{(dist.unique_leads || 0).toLocaleString('en-IN')}</span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openTerritoryDetailsModal({
+                                    stateName: dist.state_name || filters.state_name,
+                                    clusterName: dist.cluster_name || filters.cluster_name,
+                                    districtName: dist.name,
+                                    label: `${dist.state_name || ''} / ${dist.name}`
+                                  });
+                                }}
+                                className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold hover:bg-emerald-700 cursor-pointer"
+                              >
+                                View
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Right: Interactive India Choropleth Map */}
+              <div className="lg:col-span-7 border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden h-[420px] bg-slate-50 dark:bg-slate-900">
+                <IndiaChoroplethMap
+                  districtsData={mapDistrictsData}
+                  clustersList={
+                    filters.state_name !== 'ALL'
+                      ? geoSummary.cluster_masters.filter((c) => String(c.state_name || '').trim().toLowerCase() === filters.state_name.trim().toLowerCase())
+                      : geoSummary.cluster_masters
+                  }
+                  mapViewMode="clusters"
+                  selectedState={filters.state_name !== 'ALL' ? filters.state_name : ''}
+                  selectedCluster={filters.cluster_name !== 'ALL' ? filters.cluster_name : ''}
+                  searchDistrict={filters.district_name !== 'ALL' ? filters.district_name : ''}
+                  onDistrictClick={(distInfo) => {
+                    const stName = distInfo?.state_name || '';
+                    const dName = distInfo?.district_name || distInfo?.name || '';
+                    const clName = distInfo?.cluster_name || '';
+                    if (dName) {
+                      setFilters((p) => ({
+                        ...p,
+                        state_name: stName || p.state_name,
+                        cluster_name: clName || p.cluster_name,
+                        district_name: dName
+                      }));
+                      setGeoTab('districts');
+                    } else if (stName) {
+                      setFilters((p) => ({ ...p, state_name: stName, cluster_name: 'ALL', district_name: 'ALL' }));
+                      setGeoTab('clusters');
+                    }
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Territory EPC / Lead Details Modal */}
+      {epcDetailsModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl w-full max-w-5xl max-h-[85vh] flex flex-col overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-black text-slate-900 dark:text-white">
+                  {isEpcMarketingPanel ? 'EPC Details' : 'Lead Details'} — {epcDetailsTitle}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Showing {epcDetailsRows.length} matching records
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEpcDetailsModalOpen(false)}
+                className="p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 cursor-pointer"
+              >
+                <FaTimes />
+              </button>
+            </div>
+            <div className="flex-1 overflow-auto p-4">
+              {epcDetailsLoading ? (
+                <div className="py-12 text-center text-xs text-slate-400">Loading details...</div>
+              ) : epcDetailsRows.length === 0 ? (
+                <div className="py-12 text-center text-xs text-slate-400">No records found for this territory.</div>
+              ) : (
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead className="bg-slate-50 dark:bg-slate-900 text-[10px] uppercase font-bold text-slate-500 sticky top-0">
+                    <tr>
+                      <th className="p-2.5 border-b">ID / Source</th>
+                      <th className="p-2.5 border-b">Company / Contact</th>
+                      <th className="p-2.5 border-b">Email &amp; Phone</th>
+                      <th className="p-2.5 border-b">GST / Type</th>
+                      <th className="p-2.5 border-b">State / Cluster / District</th>
+                      <th className="p-2.5 border-b">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
+                    {epcDetailsRows.map((row) => (
+                      <tr key={row._id || row.lead_id} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
+                        <td className="p-2.5 font-mono">
+                          <div className="font-bold text-slate-800 dark:text-slate-100">{row.lead_id}</div>
+                          <div className="text-[10px] text-teal-600 font-sans font-bold">{row.source_label || 'Lead Marketing'}</div>
+                        </td>
+                        <td className="p-2.5">
+                          <div className="font-bold text-slate-900 dark:text-white">{row.company_name}</div>
+                          <div className="text-[11px] text-slate-500">{row.contact_person || '—'}</div>
+                        </td>
+                        <td className="p-2.5">
+                          <div>{row.email || '—'}</div>
+                          <div className="text-[11px] text-slate-500">{row.mobile_number || '—'}</div>
+                        </td>
+                        <td className="p-2.5">
+                          <div className="font-mono">{row.gst_number || '—'}</div>
+                          <div className="text-[10px] text-slate-500">{row.epc_type || 'Standard'}</div>
+                        </td>
+                        <td className="p-2.5">
+                          <div className="font-semibold">{row.state_name || '—'}</div>
+                          <div className="text-[11px] text-slate-500">
+                            {[row.cluster_name, row.district_name].filter(Boolean).join(' • ') || '—'}
+                          </div>
+                        </td>
+                        <td className="p-2.5">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            {row.lead_status || 'Active'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
           </div>
         </div>
       )}

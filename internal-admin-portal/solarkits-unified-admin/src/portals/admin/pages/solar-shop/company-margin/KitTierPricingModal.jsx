@@ -20,9 +20,10 @@ import Dialog from "@/components/Dialog";
 import Button from "@/components/Button";
 import { setAlert } from "@/features/alert.slice";
 import { authHeaderObj } from "@/app/authHeader";
+import { getAdminApiBaseUrl } from "@/utils/resolveApiUrl";
 import { computeKitFinancials } from "./KitProductPriceBreakdown";
 
-const API_URL = import.meta.env.VITE_API_URL;
+const API_URL = getAdminApiBaseUrl();
 
 /**
  * KitTierPricingModal

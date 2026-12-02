@@ -1700,7 +1700,8 @@ const createCampaign = async (req, res) => {
       group_names: Array.isArray(data.group_names) ? data.group_names : [],
       import_batch_id: data.import_batch_id || null,
       require_consent: data.require_consent !== false,
-      selected_recipient_emails: data.selected_recipient_emails || []
+      selected_recipient_emails: data.selected_recipient_emails || [],
+      recipient_limit: data.recipient_limit || null
     });
 
     if (Array.isArray(data.selected_recipient_emails) && data.selected_recipient_emails.length > 0) {
