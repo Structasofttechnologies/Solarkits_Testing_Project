@@ -417,7 +417,9 @@ const create_account = async (req, res) => {
             district,
             company_id,
             company_name,
-            gstin
+            gstin,
+            epc_type,
+            epc_type_id
         } = req.body;
 
         // Sync with frontend names
@@ -562,6 +564,8 @@ const create_account = async (req, res) => {
                 districts: [district],
                 is_email_verified: true,
                 is_whatsapp_verified: true,
+                epc_type: epc_type || "New EPC",
+                epc_type_id: (epc_type_id && mongoose.Types.ObjectId.isValid(epc_type_id)) ? epc_type_id : null,
                 status, onboarding_source, gst_verification_status, gstin: finalGstin, is_gstin_active
             }
         ], { session });

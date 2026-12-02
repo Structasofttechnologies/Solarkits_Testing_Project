@@ -29,14 +29,7 @@ const QUICK_LINKS = [
     color: "text-primary",
     bg: "bg-info-soft",
   },
-  {
-    label: "Kit Cluster Authorizations",
-    description: "Manage state & franchise cluster kit visibility in Solar Store",
-    icon: FiPackage,
-    path: "/admin-panel/solar-shop/reseller-management/product-auth",
-    color: "text-success",
-    bg: "bg-success-soft",
-  },
+  // Moved to Order Management Settings -> Cluster Warehouse Routing
   {
     label: "Franchisee Settings",
     description: "Manage product MOQ rules, PO parameters, PO Contracts & Plan settings",

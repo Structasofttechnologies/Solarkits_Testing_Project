@@ -12,6 +12,79 @@ const { resolveWebsiteInfo, extractHostFromValue } = require('../constants/websi
 const { KNOWN_USER_COOKIE_NAME, verifyCookieJson } = require('../../../../utils/cookieConfig.util');
 const { verifyToken } = require('../../../../utils/jwtKeyProvider');
 
+const ipGeoCache = new Map();
+
+function isPrivateIp(ip) {
+  if (!ip) return true;
+  const s = String(ip).trim().replace(/^::ffff:/, '');
+  return (
+    s === '127.0.0.1' ||
+    s === '::1' ||
+    s === 'localhost' ||
+    s.startsWith('10.') ||
+    s.startsWith('192.168.') ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(s)
+  );
+}
+
+async function resolveIpGeoLocation(rawIp) {
+  const cleanIp = String(rawIp || '').split(',')[0].trim().replace(/^::ffff:/, '');
+  if (!cleanIp || isPrivateIp(cleanIp)) return null;
+  if (ipGeoCache.has(cleanIp)) return ipGeoCache.get(cleanIp);
+
+  try {
+    const resp = await axios.get(
+      `http://ip-api.com/json/${encodeURIComponent(cleanIp)}?fields=status,country,regionName,city`,
+      { timeout: 1800 }
+    );
+    const data = resp?.data;
+    if (data?.status !== 'success') return null;
+
+    let stateName = data.regionName || null;
+    let districtName = data.city || null;
+    let clusterName = null;
+
+    try {
+      const { GeoLevel1, GeoLevel2, Cluster } = require('../../models/geolocation_db');
+      if (stateName && GeoLevel1) {
+        const stDoc = await GeoLevel1.findOne({
+          name: new RegExp(`^${String(stateName).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'),
+          deleted_at: null
+        }).select('_id name').lean();
+        if (stDoc) stateName = stDoc.name;
+      }
+      if (districtName && GeoLevel2) {
+        const dtDoc = await GeoLevel2.findOne({
+          name: new RegExp(`^${String(districtName).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'),
+          deleted_at: null
+        }).select('name cluster').lean();
+        if (dtDoc) {
+          districtName = dtDoc.name;
+          if (dtDoc.cluster && Cluster) {
+            const clDoc = await Cluster.findById(dtDoc.cluster).select('name cluster_name').lean();
+            if (clDoc) clusterName = clDoc.cluster_name || clDoc.name || null;
+          }
+        }
+      }
+    } catch (_) {
+      // Non-fatal: keep IP-API resolved names
+    }
+
+    const result = {
+      country_name: data.country || null,
+      state_name: stateName,
+      district_name: districtName,
+      cluster_name: clusterName,
+      city_name: data.city || null,
+    };
+    if (ipGeoCache.size > 5000) ipGeoCache.clear();
+    ipGeoCache.set(cleanIp, result);
+    return result;
+  } catch (_) {
+    return null;
+  }
+}
+
 const VALID_VISITOR_ID_REGEX = /^[a-zA-Z0-9_-]{6,80}$/;
 const sanitizeVisitorId = (raw) => {
   const s = cleanString(raw, 80);
@@ -276,6 +349,7 @@ const recordVisitEvent = async (rawPayload, req = {}) => {
     const initialPageViews = Math.max(1, Math.round(Number(payload.page_views) || 1));
     const isFormEvent = eventType === 'form_submit';
     const isEngaged = initialPageViews > 1 || initialDuration >= 10 || isFormEvent;
+    const ipGeo = await resolveIpGeoLocation(clientIp);
 
     const createDoc = {
       website_key: websiteInfo.website_key,
@@ -297,6 +371,11 @@ const recordVisitEvent = async (rawPayload, req = {}) => {
       is_bounce: !isEngaged,
       referrer,
       ip_address: clientIp,
+      country_name: ipGeo?.country_name || null,
+      state_name: ipGeo?.state_name || cleanString(payload.state_name, 100) || null,
+      cluster_name: ipGeo?.cluster_name || cleanString(payload.cluster_name, 100) || null,
+      district_name: ipGeo?.district_name || cleanString(payload.district_name, 100) || null,
+      city_name: ipGeo?.city_name || cleanString(payload.district_name, 100) || null,
       user_agent: userAgent,
       device_type: deviceType,
       browser_language: cleanString(payload.browser_language, 32),

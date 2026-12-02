@@ -25,7 +25,7 @@ import {
   FaInfoCircle
 } from 'react-icons/fa';
 import { FiZoomIn, FiZoomOut, FiRefreshCw, FiMapPin, FiCheck, FiSliders } from 'react-icons/fi';
-import { marketingHttp, extractApiError } from './services/marketingApi';
+import { marketingHttp, extractApiError, ADMIN_API_BASE } from './services/marketingApi';
 import {
   fetchLiveActiveStates,
   fetchLiveClusters,
@@ -81,6 +81,8 @@ export default function AudienceManagementPage() {
   const [activeTab, setActiveTab] = useState('contacts'); // 'contacts' | 'unsubscribed'
   const [search, setSearch] = useState('');
   const [selectedGroup, setSelectedGroup] = useState('ALL'); // ALL | Buyer EPC | Verified EPC | Registered EPC
+  const [selectedEpcSubtype, setSelectedEpcSubtype] = useState('ALL'); // Dynamic EPC Types from Settings
+  const [epcTypesCatalog, setEpcTypesCatalog] = useState([]);
   const [selectedKitGroup, setSelectedKitGroup] = useState('ALL');
   const [groupsCatalog, setGroupsCatalog] = useState([]);
   const [selectedState, setSelectedState] = useState('ALL');
@@ -124,13 +126,15 @@ export default function AudienceManagementPage() {
       fetchLiveActiveStates(),
       fetchLiveClusters(),
       fetchLiveWarehouses(),
-      marketingHttp.get('/groups').then((r) => r.data?.data || []).catch(() => [])
-    ]).then(([sList, cList, wList, gList]) => {
+      marketingHttp.get('/groups').then((r) => r.data?.data || []).catch(() => []),
+      marketingHttp.get(`${ADMIN_API_BASE}/epc-types/active`).then((r) => r.data?.data || r.data?.types || []).catch(() => [])
+    ]).then(([sList, cList, wList, gList, etList]) => {
       if (!isMounted) return;
       if (Array.isArray(sList) && sList.length > 0) setLiveStates(sList);
       if (Array.isArray(cList) && cList.length > 0) setLiveClusters(cList);
       if (Array.isArray(wList) && wList.length > 0) setLiveWarehouses(wList);
       if (Array.isArray(gList)) setGroupsCatalog(gList);
+      if (Array.isArray(etList)) setEpcTypesCatalog(etList);
     }).catch(err => {
       console.warn('Live filter metadata notice:', err.message);
     });
@@ -161,6 +165,7 @@ export default function AudienceManagementPage() {
       const params = new URLSearchParams();
       if (search.trim()) params.append('search', search.trim());
       if (selectedGroup !== 'ALL') params.append('epc_type', selectedGroup);
+      if (selectedEpcSubtype !== 'ALL') params.append('epc_subtype', selectedEpcSubtype);
       if (selectedKitGroup !== 'ALL') params.append('group', selectedKitGroup);
       if (selectedState !== 'ALL') params.append('state', selectedState);
       if (selectedCluster !== 'ALL') params.append('cluster', selectedCluster);
@@ -180,7 +185,7 @@ export default function AudienceManagementPage() {
     } finally {
       setLoading(false);
     }
-  }, [search, selectedGroup, selectedKitGroup, selectedState, selectedCluster, selectedWarehouse]);
+  }, [search, selectedGroup, selectedEpcSubtype, selectedKitGroup, selectedState, selectedCluster, selectedWarehouse]);
 
   const fetchSegmentsAndSuppression = useCallback(async () => {
     try {
@@ -353,6 +358,10 @@ export default function AudienceManagementPage() {
         (selectedGroup === 'Verified EPC' && computedType === 'Verified EPC') ||
         (selectedGroup === 'Registered EPC' && computedType === 'Registered EPC');
 
+      const matchesSubtype =
+        selectedEpcSubtype === 'ALL' ||
+        (item.epc_subtype || '').toLowerCase().trim() === selectedEpcSubtype.toLowerCase().trim();
+
       // Intelligent location matching based on user clicks
       let matchesLocation = true;
       if (selectedCluster !== 'ALL') {
@@ -367,9 +376,9 @@ export default function AudienceManagementPage() {
 
       const matchesWarehouse = selectedWarehouse === 'ALL' || (item.warehouse || '').toLowerCase().includes(selectedWarehouse.toLowerCase());
 
-      return matchesSearch && matchesGroup && matchesLocation && matchesWarehouse;
+      return matchesSearch && matchesGroup && matchesSubtype && matchesLocation && matchesWarehouse;
     });
-  }, [audiences, search, selectedGroup, selectedState, selectedCluster, selectedWarehouse]);
+  }, [audiences, search, selectedGroup, selectedEpcSubtype, selectedState, selectedCluster, selectedWarehouse]);
 
   // Aggregated Cluster Map Metrics
   const clusterMapPoints = useMemo(() => {
@@ -550,7 +559,7 @@ export default function AudienceManagementPage() {
 
   return (
     <div className="space-y-6 text-slate-800 dark:text-slate-100 w-full">
-      
+
       {/* ── Top Header ── */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
@@ -666,7 +675,7 @@ export default function AudienceManagementPage() {
 
       {/* ── MAIN CONTENT: LEFT SIDE INTERACTIVE MAP + RIGHT SIDE AUDIENCE CRM ── */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        
+
         {/* ===================== LEFT SIDE: INTERACTIVE MAP ===================== */}
         <div className="lg:col-span-5 bg-white dark:bg-slate-800 p-4 rounded-3xl border border-slate-200 dark:border-slate-700/60 shadow-xs flex flex-col space-y-4">
           <div className="flex items-center justify-between">
@@ -677,7 +686,7 @@ export default function AudienceManagementPage() {
               </h3>
               <p className="text-[11px] text-slate-500">Live geographic distribution of EPCs & order density</p>
             </div>
-            
+
             {/* Color Legend */}
             <div className="flex items-center gap-2 text-[10px] font-bold">
               <span className="flex items-center gap-1 text-emerald-600">
@@ -925,11 +934,10 @@ export default function AudienceManagementPage() {
                 setSelectedCluster('ALL');
                 setSelectedState('ALL');
               }}
-              className={`px-2.5 py-1 rounded-lg font-bold shrink-0 transition-colors ${
-                selectedCluster === 'ALL'
-                  ? 'bg-indigo-600 text-white'
-                  : 'bg-slate-100 dark:bg-slate-700 text-slate-600 hover:bg-slate-200'
-              }`}
+              className={`px-2.5 py-1 rounded-lg font-bold shrink-0 transition-colors ${selectedCluster === 'ALL'
+                ? 'bg-indigo-600 text-white'
+                : 'bg-slate-100 dark:bg-slate-700 text-slate-600 hover:bg-slate-200'
+                }`}
             >
               All Clusters ({clusterMapPoints.length})
             </button>
@@ -937,15 +945,13 @@ export default function AudienceManagementPage() {
               <button
                 key={c.name}
                 onClick={() => handleClusterClick(c.name, c.state)}
-                className={`px-2.5 py-1 rounded-lg font-bold shrink-0 transition-colors flex items-center gap-1.5 ${
-                  selectedCluster.toLowerCase() === c.name.toLowerCase()
-                    ? 'bg-indigo-600 text-white shadow-xs'
-                    : 'bg-slate-100 dark:bg-slate-700 text-slate-600 hover:bg-slate-200'
-                }`}
+                className={`px-2.5 py-1 rounded-lg font-bold shrink-0 transition-colors flex items-center gap-1.5 ${selectedCluster.toLowerCase() === c.name.toLowerCase()
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'bg-slate-100 dark:bg-slate-700 text-slate-600 hover:bg-slate-200'
+                  }`}
               >
-                <span className={`w-2 h-2 rounded-full ${
-                  c.dominant_type === 'Buyer EPC' ? 'bg-emerald-500' : (c.dominant_type === 'Verified EPC' ? 'bg-blue-500' : 'bg-amber-500')
-                }`}></span>
+                <span className={`w-2 h-2 rounded-full ${c.dominant_type === 'Buyer EPC' ? 'bg-emerald-500' : (c.dominant_type === 'Verified EPC' ? 'bg-blue-500' : 'bg-amber-500')
+                  }`}></span>
                 <span>{c.name}</span>
                 <span className="opacity-70 text-[10px]">({c.total_epcs})</span>
               </button>
@@ -955,7 +961,7 @@ export default function AudienceManagementPage() {
 
         {/* ===================== RIGHT SIDE: FILTERS & AUDIENCE TABLE ===================== */}
         <div className="lg:col-span-7 space-y-4">
-          
+
           {/* Filter and Search Bar */}
           <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700/60 shadow-xs space-y-3">
             <div className="relative w-full">
@@ -971,7 +977,7 @@ export default function AudienceManagementPage() {
 
             {/* Filter Dropdowns Grid */}
             <div className="grid grid-cols-2 md:grid-cols-5 gap-2.5 text-xs">
-              
+
               {/* Buyer / EPC Type Filter */}
               <div>
                 <label className="block text-[10px] font-bold text-slate-400 mb-1">EPC Category</label>
@@ -984,6 +990,23 @@ export default function AudienceManagementPage() {
                   <option value="Buyer EPC">🟢 Buyer EPCs (Ordered)</option>
                   <option value="Verified EPC">🔵 Verified EPCs (GSTIN OK)</option>
                   <option value="Registered EPC">🟠 Registered EPCs (Awaiting GST)</option>
+                </select>
+              </div>
+
+              {/* Dynamic EPC Type Sub-Filter */}
+              <div>
+                <label className="block text-[10px] font-bold text-slate-400 mb-1">EPC Type (Sub-Filter)</label>
+                <select
+                  value={selectedEpcSubtype}
+                  onChange={(e) => setSelectedEpcSubtype(e.target.value)}
+                  className="w-full px-2.5 py-2 bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 rounded-xl font-medium focus:outline-hidden"
+                >
+                  <option value="ALL">All EPC Types</option>
+                  {epcTypesCatalog.map((et) => (
+                    <option key={et._id || et.id || et.name} value={et.name}>
+                      {et.name}
+                    </option>
+                  ))}
                 </select>
               </div>
 
@@ -1083,11 +1106,10 @@ export default function AudienceManagementPage() {
             <button
               type="button"
               onClick={() => setActiveTab('contacts')}
-              className={`px-3.5 py-2 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 ${
-                activeTab === 'contacts'
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
-              }`}
+              className={`px-3.5 py-2 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 ${activeTab === 'contacts'
+                ? 'bg-blue-600 text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                }`}
             >
               <FaUsers />
               <span>Active Contacts ({filteredAudiences.length})</span>
@@ -1095,11 +1117,10 @@ export default function AudienceManagementPage() {
             <button
               type="button"
               onClick={() => setActiveTab('unsubscribed')}
-              className={`px-3.5 py-2 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 ${
-                activeTab === 'unsubscribed'
-                  ? 'bg-rose-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
-              }`}
+              className={`px-3.5 py-2 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 ${activeTab === 'unsubscribed'
+                ? 'bg-rose-600 text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                }`}
             >
               <FaShieldAlt />
               <span>Unsubscribed / Suppressed ({unsubscribedList.length})</span>
@@ -1108,155 +1129,153 @@ export default function AudienceManagementPage() {
 
           {/* Audience Table */}
           {activeTab === 'contacts' && (
-          <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700/60 shadow-xs overflow-hidden">
-            <div className="p-3.5 border-b border-slate-100 dark:border-slate-700 flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                Displaying <strong>{filteredAudiences.length}</strong> matching EPC partners
-              </span>
-              <button
-                onClick={fetchAudience}
-                className="text-xs text-blue-600 dark:text-blue-400 font-semibold flex items-center gap-1 hover:underline cursor-pointer"
-              >
-                <FaSyncAlt className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} /> Refresh Database
-              </button>
-            </div>
+            <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700/60 shadow-xs overflow-hidden">
+              <div className="p-3.5 border-b border-slate-100 dark:border-slate-700 flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                  Displaying <strong>{filteredAudiences.length}</strong> matching EPC partners
+                </span>
+                <button
+                  onClick={fetchAudience}
+                  className="text-xs text-blue-600 dark:text-blue-400 font-semibold flex items-center gap-1 hover:underline cursor-pointer"
+                >
+                  <FaSyncAlt className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} /> Refresh Database
+                </button>
+              </div>
 
-            <div className="overflow-x-auto max-h-[500px]">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-700 text-slate-500 uppercase tracking-wider font-bold sticky top-0 z-10 backdrop-blur-xs">
-                  <tr>
-                    <th className="p-3 pl-4">EPC Company & Contact</th>
-                    <th className="p-3">Cluster & State</th>
-                    <th className="p-3">Category</th>
-                    <th className="p-3">GSTIN</th>
-                    <th className="p-3">Lifetime Orders</th>
-                    <th className="p-3">Channels</th>
-                    <th className="p-3">Last Active</th>
-                    <th className="p-3 pr-4 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-700/50 font-medium">
-                  {filteredAudiences.length === 0 ? (
+              <div className="overflow-x-auto max-h-[500px]">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-700 text-slate-500 uppercase tracking-wider font-bold sticky top-0 z-10 backdrop-blur-xs">
                     <tr>
-                      <td colSpan={8} className="p-10 text-center">
-                        <div className="flex flex-col items-center justify-center gap-2">
-                          <div className="w-12 h-12 rounded-2xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 flex items-center justify-center text-xl">
-                            <FiMapPin />
-                          </div>
-                          <div className="font-bold text-sm text-slate-800 dark:text-slate-200">
-                            {selectedCluster !== 'ALL'
-                              ? `No EPC Partners in ${selectedCluster}`
-                              : (selectedState !== 'ALL'
-                                ? `No EPC Partners in ${selectedState}`
-                                : 'No EPC Partners matching your search / filters')}
-                          </div>
-                          <p className="text-xs text-slate-400 max-w-sm">
-                            {selectedCluster !== 'ALL' || selectedState !== 'ALL'
-                              ? 'There are currently no active EPC contractors registered in this specific area in the database.'
-                              : 'Try adjusting your search query, or clear your filters to view all partners.'}
-                          </p>
-                          {(selectedCluster !== 'ALL' || selectedState !== 'ALL' || selectedGroup !== 'ALL' || search) && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedCluster('ALL');
-                                setSelectedState('ALL');
-                                setSelectedGroup('ALL');
-                                setSelectedWarehouse('ALL');
-                                setSearch('');
-                              }}
-                              className="mt-2 px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 cursor-pointer shadow-xs inline-flex items-center gap-1.5"
-                            >
-                              <FiRefreshCw className="text-xs" />
-                              <span>Show All Areas & Reset Filters</span>
-                            </button>
-                          )}
-                        </div>
-                      </td>
+                      <th className="p-3 pl-4">EPC Company & Contact</th>
+                      <th className="p-3">Cluster & State</th>
+                      <th className="p-3">Category</th>
+                      <th className="p-3">GSTIN</th>
+                      <th className="p-3">Lifetime Orders</th>
+                      <th className="p-3">Channels</th>
+                      <th className="p-3">Last Active</th>
+                      <th className="p-3 pr-4 text-right">Action</th>
                     </tr>
-                  ) : (
-                    filteredAudiences.map((item) => {
-                      const computedType = item.type || classifyEpc(item);
-
-                      return (
-                        <tr key={item._id} className="hover:bg-slate-50/80 dark:hover:bg-slate-700/20 transition-colors">
-                          <td className="p-3 pl-4">
-                            <div className="font-bold text-slate-800 dark:text-slate-100">{item.name}</div>
-                            <div className="text-[11px] text-slate-500">{item.contactPerson} • {item.phone}</div>
-                            <div className="text-[10px] text-slate-400">{item.email}</div>
-                            {Array.isArray(item.group_names) && item.group_names.length > 0 && (
-                              <div className="flex flex-wrap gap-1 mt-1">
-                                {item.group_names.map((gn) => (
-                                  <span key={gn} className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[9px] font-bold">
-                                    {gn}
-                                  </span>
-                                ))}
-                              </div>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-700/50 font-medium">
+                    {filteredAudiences.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} className="p-10 text-center">
+                          <div className="flex flex-col items-center justify-center gap-2">
+                            <div className="w-12 h-12 rounded-2xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 flex items-center justify-center text-xl">
+                              <FiMapPin />
+                            </div>
+                            <div className="font-bold text-sm text-slate-800 dark:text-slate-200">
+                              {selectedCluster !== 'ALL'
+                                ? `No EPC Partners in ${selectedCluster}`
+                                : (selectedState !== 'ALL'
+                                  ? `No EPC Partners in ${selectedState}`
+                                  : 'No EPC Partners matching your search / filters')}
+                            </div>
+                            <p className="text-xs text-slate-400 max-w-sm">
+                              {selectedCluster !== 'ALL' || selectedState !== 'ALL'
+                                ? 'There are currently no active EPC contractors registered in this specific area in the database.'
+                                : 'Try adjusting your search query, or clear your filters to view all partners.'}
+                            </p>
+                            {(selectedCluster !== 'ALL' || selectedState !== 'ALL' || selectedGroup !== 'ALL' || search) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedCluster('ALL');
+                                  setSelectedState('ALL');
+                                  setSelectedGroup('ALL');
+                                  setSelectedWarehouse('ALL');
+                                  setSearch('');
+                                }}
+                                className="mt-2 px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 cursor-pointer shadow-xs inline-flex items-center gap-1.5"
+                              >
+                                <FiRefreshCw className="text-xs" />
+                                <span>Show All Areas & Reset Filters</span>
+                              </button>
                             )}
-                          </td>
-                          <td className="p-3">
-                            <div className="font-semibold text-slate-700 dark:text-slate-200">{item.cluster}</div>
-                            <div className="text-[11px] text-slate-400">{item.state}</div>
-                          </td>
-                          <td className="p-3">
-                            <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold inline-flex items-center gap-1 ${
-                              computedType === 'Buyer EPC'
+                          </div>
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredAudiences.map((item) => {
+                        const computedType = item.type || classifyEpc(item);
+
+                        return (
+                          <tr key={item._id} className="hover:bg-slate-50/80 dark:hover:bg-slate-700/20 transition-colors">
+                            <td className="p-3 pl-4">
+                              <div className="font-bold text-slate-800 dark:text-slate-100">{item.name}</div>
+                              <div className="text-[11px] text-slate-500">{item.contactPerson} • {item.phone}</div>
+                              <div className="text-[10px] text-slate-400">{item.email}</div>
+                              {Array.isArray(item.group_names) && item.group_names.length > 0 && (
+                                <div className="flex flex-wrap gap-1 mt-1">
+                                  {item.group_names.map((gn) => (
+                                    <span key={gn} className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[9px] font-bold">
+                                      {gn}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </td>
+                            <td className="p-3">
+                              <div className="font-semibold text-slate-700 dark:text-slate-200">{item.cluster}</div>
+                              <div className="text-[11px] text-slate-400">{item.state}</div>
+                            </td>
+                            <td className="p-3">
+                              <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold inline-flex items-center gap-1 ${computedType === 'Buyer EPC'
                                 ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30'
                                 : computedType === 'Verified EPC'
                                   ? 'bg-blue-500/15 text-blue-700 dark:text-blue-400 border border-blue-500/30'
                                   : 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30'
-                            }`}>
-                              <span className={`w-1.5 h-1.5 rounded-full ${
-                                computedType === 'Buyer EPC' ? 'bg-emerald-500' : (computedType === 'Verified EPC' ? 'bg-blue-500' : 'bg-amber-500')
-                              }`} />
-                              {computedType}
-                            </span>
-                          </td>
-                          <td className="p-3 font-mono text-[11px]">
-                            {item.gstin ? (
-                              <span className="text-slate-700 dark:text-slate-300 font-semibold">{item.gstin}</span>
-                            ) : (
-                              <span className="text-amber-600 bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 rounded text-[10px] font-bold">
-                                Awaiting GSTIN
+                                }`}>
+                                <span className={`w-1.5 h-1.5 rounded-full ${computedType === 'Buyer EPC' ? 'bg-emerald-500' : (computedType === 'Verified EPC' ? 'bg-blue-500' : 'bg-amber-500')
+                                  }`} />
+                                {computedType}
                               </span>
-                            )}
-                          </td>
-                          <td className="p-3">
-                            <span className="font-extrabold text-slate-900 dark:text-white">
-                              {item.lifetimeOrders || 0} Kits
-                            </span>
-                          </td>
-                          <td className="p-3">
-                            <div className="flex items-center gap-1.5">
-                              <span className={`p-1 rounded-full ${item.whatsappOptIn ? 'bg-emerald-500/10 text-emerald-600' : 'bg-slate-200 text-slate-400'}`} title="WhatsApp Opted In">
-                                <FaWhatsapp className="w-3 h-3" />
+                            </td>
+                            <td className="p-3 font-mono text-[11px]">
+                              {item.gstin ? (
+                                <span className="text-slate-700 dark:text-slate-300 font-semibold">{item.gstin}</span>
+                              ) : (
+                                <span className="text-amber-600 bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 rounded text-[10px] font-bold">
+                                  Awaiting GSTIN
+                                </span>
+                              )}
+                            </td>
+                            <td className="p-3">
+                              <span className="font-extrabold text-slate-900 dark:text-white">
+                                {item.lifetimeOrders || 0} Kits
                               </span>
-                              <span className={`p-1 rounded-full ${item.emailVerified ? 'bg-blue-500/10 text-blue-600' : 'bg-slate-200 text-slate-400'}`} title="Email Verified">
-                                <FaEnvelope className="w-3 h-3" />
-                              </span>
-                            </div>
-                          </td>
-                          <td className="p-3 text-[11px] text-slate-500">
-                            {item.lastActive || 'Recent'}
-                          </td>
-                          <td className="p-3 pr-4 text-right">
-                            <button
-                              type="button"
-                              onClick={() => handleSuppressContact({ email: item.email, phone: item.phone, channel: 'all', reason: `Manual suppression for ${item.name}` })}
-                              className="px-3 py-1 rounded-lg bg-rose-50 dark:bg-rose-900/30 text-rose-600 dark:text-rose-400 hover:bg-rose-100 text-[11px] font-bold cursor-pointer transition-colors"
-                              title="Add contact to Do-Not-Contact suppression list"
-                            >
-                              Suppress
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
+                            </td>
+                            <td className="p-3">
+                              <div className="flex items-center gap-1.5">
+                                <span className={`p-1 rounded-full ${item.whatsappOptIn ? 'bg-emerald-500/10 text-emerald-600' : 'bg-slate-200 text-slate-400'}`} title="WhatsApp Opted In">
+                                  <FaWhatsapp className="w-3 h-3" />
+                                </span>
+                                <span className={`p-1 rounded-full ${item.emailVerified ? 'bg-blue-500/10 text-blue-600' : 'bg-slate-200 text-slate-400'}`} title="Email Verified">
+                                  <FaEnvelope className="w-3 h-3" />
+                                </span>
+                              </div>
+                            </td>
+                            <td className="p-3 text-[11px] text-slate-500">
+                              {item.lastActive || 'Recent'}
+                            </td>
+                            <td className="p-3 pr-4 text-right">
+                              <button
+                                type="button"
+                                onClick={() => handleSuppressContact({ email: item.email, phone: item.phone, channel: 'all', reason: `Manual suppression for ${item.name}` })}
+                                className="px-3 py-1 rounded-lg bg-rose-50 dark:bg-rose-900/30 text-rose-600 dark:text-rose-400 hover:bg-rose-100 text-[11px] font-bold cursor-pointer transition-colors"
+                                title="Add contact to Do-Not-Contact suppression list"
+                              >
+                                Suppress
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
-          </div>
           )}
 
           {activeTab === 'unsubscribed' && (

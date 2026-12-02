@@ -105,10 +105,8 @@ const PRODUCTS = [
 
 function ProductCard({ product, fieldVisibility = {}, onCtaClick }) {
   const navigate = useNavigate();
-  const [wished, setWished] = useState(false);
   const price = Number(product.price) || 0;
   const mrp = Number(product.mrp) || price;
-  const discount = product.discount || (mrp > price ? Math.round(((mrp - price) / mrp) * 100) : 0);
   const savings = mrp > price ? mrp - price : 0;
 
   // Field visibility checks (per-product setting takes priority over global settings, fallback to true)
@@ -117,10 +115,6 @@ function ProductCard({ product, fieldVisibility = {}, onCtaClick }) {
   const showBrandCategory = product.show_brand_category ?? fieldVisibility.show_brand_category ?? true;
   const showPrice = product.show_price ?? fieldVisibility.show_price ?? true;
   const showMrp = product.show_mrp ?? fieldVisibility.show_mrp ?? true;
-  const showDiscount = product.show_discount ?? fieldVisibility.show_discount ?? true;
-  const showRating = product.show_rating ?? fieldVisibility.show_rating ?? true;
-  const showReviews = product.show_reviews ?? fieldVisibility.show_reviews ?? true;
-  const showStock = product.show_stock_status ?? fieldVisibility.show_stock_status ?? true;
   const showCta = product.show_cta ?? fieldVisibility.show_cta ?? true;
   const showQuickView = product.show_quick_view ?? fieldVisibility.show_quick_view ?? true;
 
@@ -135,28 +129,6 @@ function ProductCard({ product, fieldVisibility = {}, onCtaClick }) {
             {product.badge}
           </span>
         )}
-
-        {showDiscount && discount > 0 && (
-          <span className="absolute right-16 top-4 z-20 rounded-full bg-red-50 px-3 py-1.5 text-xs font-bold text-red-500">
-            {discount}% OFF
-          </span>
-        )}
-
-        <button
-          type="button"
-          onClick={() => setWished((current) => !current)}
-          aria-label={
-            wished ? "Remove from wishlist" : "Add product to wishlist"
-          }
-          className="absolute right-4 top-4 z-20 grid h-10 w-10 place-items-center rounded-full bg-white shadow-md transition-transform hover:scale-110"
-        >
-          <FiHeart
-            className={`text-lg ${wished
-              ? "fill-red-500 text-red-500"
-              : "text-gray-500"
-              }`}
-          />
-        </button>
 
         <img
           src={product.img || imgKit}
@@ -190,34 +162,11 @@ function ProductCard({ product, fieldVisibility = {}, onCtaClick }) {
           {product.name}
         </h3>
 
-        {(showWatt || showRating) && (
+        {showWatt && (
           <div className="mb-4 flex items-center justify-between">
-            {showWatt ? (
-              <span className="rounded-full bg-primary-50 px-3 py-1 text-xs font-bold text-primary-600">
-                {product.watt || "Complete Kit"}
-              </span>
-            ) : <span />}
-
-            {showRating && (
-              <div className="flex items-center gap-1.5">
-                <FiStar className="fill-orange-400 text-orange-400" />
-                <span className="text-sm font-bold text-gray-700">
-                  {product.rating || 4.8}
-                </span>
-                {showReviews && (
-                  <span className="text-xs text-gray-400">
-                    ({product.reviews || 120})
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
-        {showStock && product.stock_status && (
-          <div className="mb-3 flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-            <span>{product.stock_status}</span>
+            <span className="rounded-full bg-primary-50 px-3 py-1 text-xs font-bold text-primary-600">
+              {product.watt || "Complete Kit"}
+            </span>
           </div>
         )}
 

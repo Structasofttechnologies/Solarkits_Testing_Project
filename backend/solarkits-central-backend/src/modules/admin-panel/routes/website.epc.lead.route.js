@@ -30,6 +30,7 @@ const admin_lead_auth = async (req, res, next) => {
 // Public endpoints (used by customer Solar Storefront banner)
 router.post('/submit', handler.submit_website_lead);
 router.get('/active-states', handler.get_active_states);
+router.get('/kit-options', handler.get_kit_options);
 
 // Admin endpoints (used by Admin Portal "Website EPC Leads" tab)
 router.get('/bdes', admin_lead_auth, handler.get_active_bdes);

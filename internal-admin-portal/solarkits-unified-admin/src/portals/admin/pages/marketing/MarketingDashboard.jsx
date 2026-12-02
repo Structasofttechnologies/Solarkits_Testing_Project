@@ -43,7 +43,7 @@ import {
   fetchLiveQueueStatus,
   toggleLiveCoupon
 } from './services/marketingDataService';
-import { marketingHttp, extractApiError } from './services/marketingApi';
+import { marketingHttp, extractApiError, ADMIN_API_BASE } from './services/marketingApi';
 
 const EMPTY_DASHBOARD_DATA = {
   summary: {
@@ -109,14 +109,21 @@ export default function MarketingDashboard() {
   // Live dynamic states & clusters from MongoDB
   const [liveStates, setLiveStates] = useState([]);
   const [liveClusters, setLiveClusters] = useState([]);
+  const [epcTypesCatalog, setEpcTypesCatalog] = useState([]);
 
   useEffect(() => {
     let isMounted = true;
-    Promise.all([fetchLiveActiveStates(), fetchLiveClusters(), fetchLiveQueueStatus()]).then(([sList, cList, qStat]) => {
+    Promise.all([
+      fetchLiveActiveStates(),
+      fetchLiveClusters(),
+      fetchLiveQueueStatus(),
+      marketingHttp.get(`${ADMIN_API_BASE}/epc-types/active`).then((r) => r.data?.data || r.data?.types || []).catch(() => [])
+    ]).then(([sList, cList, qStat, etList]) => {
       if (!isMounted) return;
       if (Array.isArray(sList)) setLiveStates(sList);
       if (Array.isArray(cList)) setLiveClusters(cList);
       if (qStat) setQueueStatus(qStat);
+      if (Array.isArray(etList)) setEpcTypesCatalog(etList);
     }).catch((err) => console.warn('Dashboard metadata notice:', err.message));
     return () => { isMounted = false; };
   }, []);
@@ -125,6 +132,7 @@ export default function MarketingDashboard() {
   const [filterState, setFilterState] = useState('ALL');
   const [filterCluster, setFilterCluster] = useState('ALL');
   const [filterEpcType, setFilterEpcType] = useState('ALL');
+  const [filterEpcSubtype, setFilterEpcSubtype] = useState('ALL');
   const [filterChannel, setFilterChannel] = useState('ALL');
   const [filterCampStatus, setFilterCampStatus] = useState('ALL');
   const [campBanner, setCampBanner] = useState(null);
@@ -248,7 +256,7 @@ export default function MarketingDashboard() {
 
   return (
     <div className="space-y-6 text-slate-800 dark:text-slate-100">
-      
+
       {/* ── Top Header & Fast Actions ── */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-6">
         <div>
@@ -277,22 +285,20 @@ export default function MarketingDashboard() {
           <div className="flex items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 flex-wrap">
             <button
               onClick={() => setDashboardTab('analytics')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                dashboardTab === 'analytics'
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${dashboardTab === 'analytics'
                   ? 'bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-400 shadow-xs'
                   : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-              }`}
+                }`}
             >
               <FaChartLine />
               <span>Performance Analytics</span>
             </button>
             <button
               onClick={() => setDashboardTab('map')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                dashboardTab === 'map'
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${dashboardTab === 'map'
                   ? 'bg-white dark:bg-slate-700 text-emerald-600 dark:text-emerald-400 shadow-xs'
                   : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-              }`}
+                }`}
             >
               <FaMapMarkedAlt />
               <span>Live India Campaign Map</span>
@@ -323,7 +329,7 @@ export default function MarketingDashboard() {
         <>
           {/* ── Executive Numbers Cards (100% Dynamic Live DB Metrics) ── */}
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
-            
+
             {/* 1. Active Campaigns */}
             <div className="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700 shadow-xs hover:border-indigo-500/50 transition-all">
               <div className="flex items-center justify-between text-slate-400 mb-2">
@@ -348,8 +354,8 @@ export default function MarketingDashboard() {
                 {(s.totalEpcs ?? 0).toLocaleString('en-IN')}
               </div>
               <div className="text-[10px] text-slate-500 mt-1 flex items-center gap-1">
-                <span className="text-emerald-600 font-bold">{(s.buyerEpcs ?? 0).toLocaleString('en-IN')} B</span> • 
-                <span className="text-blue-600 font-bold">{(s.verifiedEpcs ?? 0).toLocaleString('en-IN')} V</span> • 
+                <span className="text-emerald-600 font-bold">{(s.buyerEpcs ?? 0).toLocaleString('en-IN')} B</span> •
+                <span className="text-blue-600 font-bold">{(s.verifiedEpcs ?? 0).toLocaleString('en-IN')} V</span> •
                 <span className="text-amber-500 font-bold">{(s.registeredEpcs ?? 0).toLocaleString('en-IN')} R</span>
               </div>
             </div>
@@ -457,10 +463,24 @@ export default function MarketingDashboard() {
                 onChange={(e) => setFilterEpcType(e.target.value)}
                 className="px-3 py-1.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-medium focus:outline-hidden"
               >
-                <option value="ALL">All EPC Types</option>
+                <option value="ALL">All EPC Categories</option>
                 <option value="Buyer EPC">🟢 Buyer EPCs (Ordered)</option>
                 <option value="Verified EPC">🔵 Verified EPCs (GSTIN OK)</option>
                 <option value="Registered EPC">🟠 Registered EPCs (Awaiting GST)</option>
+              </select>
+
+              {/* EPC Type Sub-Filter */}
+              <select
+                value={filterEpcSubtype}
+                onChange={(e) => setFilterEpcSubtype(e.target.value)}
+                className="px-3 py-1.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-medium focus:outline-hidden"
+              >
+                <option value="ALL">All EPC Types (Sub-Filter)</option>
+                {epcTypesCatalog.map((et) => (
+                  <option key={et._id || et.id || et.name} value={et.name}>
+                    {et.name}
+                  </option>
+                ))}
               </select>
 
               {/* Channel Filter */}
@@ -475,12 +495,13 @@ export default function MarketingDashboard() {
                 <option value="both">Omnichannel (Both)</option>
               </select>
 
-              {(filterState !== 'ALL' || filterCluster !== 'ALL' || filterEpcType !== 'ALL' || filterChannel !== 'ALL') && (
+              {(filterState !== 'ALL' || filterCluster !== 'ALL' || filterEpcType !== 'ALL' || filterEpcSubtype !== 'ALL' || filterChannel !== 'ALL') && (
                 <button
                   onClick={() => {
                     setFilterState('ALL');
                     setFilterCluster('ALL');
                     setFilterEpcType('ALL');
+                    setFilterEpcSubtype('ALL');
                     setFilterChannel('ALL');
                   }}
                   className="text-xs text-red-500 hover:text-red-700 font-bold flex items-center gap-1 cursor-pointer"
@@ -545,11 +566,10 @@ export default function MarketingDashboard() {
 
             {campBanner && (
               <div
-                className={`p-3 rounded-xl text-xs font-bold border ${
-                  campBanner.type === 'error'
+                className={`p-3 rounded-xl text-xs font-bold border ${campBanner.type === 'error'
                     ? 'bg-rose-50 border-rose-200 text-rose-700'
                     : 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                }`}
+                  }`}
               >
                 {campBanner.text}
               </div>
@@ -570,11 +590,10 @@ export default function MarketingDashboard() {
                   key={st.id}
                   type="button"
                   onClick={() => setFilterCampStatus(st.id)}
-                  className={`px-3 py-1.5 rounded-full border cursor-pointer transition ${
-                    filterCampStatus === st.id
+                  className={`px-3 py-1.5 rounded-full border cursor-pointer transition ${filterCampStatus === st.id
                       ? 'bg-indigo-600 text-white border-indigo-600'
                       : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                  }`}
+                    }`}
                 >
                   {st.label}
                 </button>
@@ -636,13 +655,12 @@ export default function MarketingDashboard() {
                         </td>
 
                         <td className="py-3 px-3">
-                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1 ${
-                            camp.channel === 'whatsapp'
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1 ${camp.channel === 'whatsapp'
                               ? 'bg-emerald-500/10 text-emerald-600'
                               : camp.channel === 'email'
                                 ? 'bg-blue-500/10 text-blue-600'
                                 : 'bg-purple-500/10 text-purple-600'
-                          }`}>
+                            }`}>
                             {camp.channel === 'whatsapp' ? <FaWhatsapp /> : camp.channel === 'email' ? <FaEnvelope /> : <FaBullhorn />}
                             {camp.channel === 'whatsapp' ? 'WhatsApp' : camp.channel === 'email' ? 'Email' : 'Omnichannel'}
                           </span>
@@ -692,8 +710,7 @@ export default function MarketingDashboard() {
                         </td>
 
                         <td className="py-3 px-3">
-                          <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase ${
-                            camp.status === 'running'
+                          <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase ${camp.status === 'running'
                               ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
                               : camp.status === 'completed'
                                 ? 'bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30'
@@ -704,7 +721,7 @@ export default function MarketingDashboard() {
                                     : camp.status === 'draft'
                                       ? 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300'
                                       : 'bg-sky-500/15 text-sky-700 border border-sky-500/30'
-                          }`}>
+                            }`}>
                             {camp.status === 'cancelled' ? 'Stopped / Cancelled' : camp.status}
                           </span>
                         </td>
@@ -847,11 +864,10 @@ export default function MarketingDashboard() {
                               </button>
                             </td>
                             <td className="py-2 px-3">
-                              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                                ev.is_pdf
+                              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${ev.is_pdf
                                   ? 'bg-rose-50 text-rose-700 border-rose-200'
                                   : 'bg-blue-50 text-blue-700 border-blue-200'
-                              }`}>
+                                }`}>
                                 {ev.is_pdf && <FaFilePdf className="w-2.5 h-2.5" />}
                                 <span>{ev.cta_label}</span>
                               </span>
@@ -924,11 +940,10 @@ export default function MarketingDashboard() {
                           <button
                             type="button"
                             onClick={() => coupon._id && handleCouponToggle(coupon._id)}
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold cursor-pointer ${
-                              coupon.status === 'Active'
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold cursor-pointer ${coupon.status === 'Active'
                                 ? 'bg-emerald-500/10 text-emerald-600 border border-emerald-500/20'
                                 : 'bg-slate-200 text-slate-600'
-                            }`}
+                              }`}
                           >
                             {coupon.status}
                           </button>
@@ -1011,9 +1026,8 @@ export default function MarketingDashboard() {
                       <tr key={idx} className="hover:bg-slate-50/80 dark:hover:bg-slate-700/20 transition-colors">
                         <td className="py-3 px-3 pl-4">
                           <div className="font-extrabold text-slate-900 dark:text-white text-xs flex items-center gap-1.5">
-                            <span className={`w-2 h-2 rounded-full ${
-                              item.dominantType === 'Buyer EPC' ? 'bg-emerald-500' : (item.dominantType === 'Verified EPC' ? 'bg-blue-500' : 'bg-amber-500')
-                            }`}></span>
+                            <span className={`w-2 h-2 rounded-full ${item.dominantType === 'Buyer EPC' ? 'bg-emerald-500' : (item.dominantType === 'Verified EPC' ? 'bg-blue-500' : 'bg-amber-500')
+                              }`}></span>
                             <span>{item.cluster}</span>
                           </div>
                         </td>

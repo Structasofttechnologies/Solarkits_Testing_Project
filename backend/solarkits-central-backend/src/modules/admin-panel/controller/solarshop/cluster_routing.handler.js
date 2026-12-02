@@ -34,23 +34,31 @@ exports.get_clusters = async (req, res) => {
 
     const clusters = await RegionalCluster.find(filter).sort({ created_at: -1 }).lean();
 
-    // Attach count of mapped warehouses
-    const clusterIds = clusters.map(c => c._id);
-    const mappingCounts = await WarehouseClusterMapping.aggregate([
-      { $match: { cluster_id: { $in: clusterIds }, deleted_at: null } },
-      { $group: { _id: '$cluster_id', count: { $sum: 1 } } }
-    ]);
+    // Attach count of mapped warehouses (match either cluster_id OR overlapping states)
+    const activeMappings = await WarehouseClusterMapping.find({ deleted_at: null, status: 'Active' })
+      .select('cluster_id warehouse_code warehouse_id states')
+      .lean();
 
-    const countMap = {};
-    mappingCounts.forEach(m => {
-      countMap[m._id.toString()] = m.count;
+    const result = clusters.map(c => {
+      const cIdStr = c._id.toString();
+      const clusterStateSet = new Set((c.states || []).map(s => String(s).trim().toLowerCase()).filter(Boolean));
+      const uniqueWhKeys = new Set();
+
+      activeMappings.forEach(m => {
+        const matchesClusterId = m.cluster_id && m.cluster_id.toString() === cIdStr;
+        const matchesState = (m.states || []).some(s => clusterStateSet.has(String(s).trim().toLowerCase()));
+        if (matchesClusterId || matchesState) {
+          const whKey = m.warehouse_code || m.warehouse_id?.toString() || m._id.toString();
+          uniqueWhKeys.add(whKey);
+        }
+      });
+
+      return {
+        ...c,
+        id: cIdStr,
+        warehouses_count: uniqueWhKeys.size
+      };
     });
-
-    const result = clusters.map(c => ({
-      ...c,
-      id: c._id.toString(),
-      warehouses_count: countMap[c._id.toString()] || 0
-    }));
 
     return res.status(200).json({
       status: 'success',
@@ -217,8 +225,10 @@ exports.get_coverage_options = async (req, res) => {
   try {
     // 1. Get all active states (GeoLevel1)
     const states = await GeoLevel1.find({
-      $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }],
-      $or: [{ is_active: true }, { is_active: { $exists: false } }]
+      $and: [
+        { $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }] },
+        { $or: [{ is_active: true }, { is_active: { $exists: false } }] }
+      ]
     }).sort({ name: 1 }).lean();
 
     // 2. Get all active Franchisee Clusters
@@ -319,29 +329,43 @@ exports.get_mappings = async (req, res) => {
       .sort({ created_at: -1 })
       .lean();
 
-    // Map company warehouses to ensure clean canonical warehouse_name
+    // Map company warehouses to ensure clean canonical warehouse_name & physical_location
     let whMap = {};
+    let whLocMap = {};
     try {
       const companyWarehouses = await CompanyWarehouse.find({ deleted_at: null })
-        .select('warehouse_code warehouse_name name address')
+        .select('warehouse_code warehouse_name name address city level_1 level_2')
+        .populate('level_1', 'name')
+        .populate('level_2', 'name')
         .lean();
       (companyWarehouses || []).forEach(w => {
         const cName = (w.warehouse_name || w.name || '').trim();
+        const cityOrDist = (w.level_2?.name || w.city || '').trim();
+        const stateName = (w.level_1?.name || '').trim();
+        const physLoc = [cityOrDist, stateName].filter(Boolean).join(', ') || (w.address || '').trim() || '';
+
         if (cName) {
           if (w.warehouse_code) whMap[w.warehouse_code] = cName;
           if (w._id) whMap[w._id.toString()] = cName;
         }
+        if (physLoc) {
+          if (w.warehouse_code) whLocMap[w.warehouse_code] = physLoc;
+          if (w._id) whLocMap[w._id.toString()] = physLoc;
+        }
       });
     } catch (e) {
       whMap = {};
+      whLocMap = {};
     }
 
     const result = mappings.map(m => {
       const canonicalName = whMap[m.warehouse_code] || (m.warehouse_id ? whMap[m.warehouse_id.toString()] : null);
+      const physicalLocation = whLocMap[m.warehouse_code] || (m.warehouse_id ? whLocMap[m.warehouse_id.toString()] : null) || '—';
       return {
         ...m,
         id: m._id.toString(),
         warehouse_name: canonicalName || m.warehouse_name,
+        physical_location: physicalLocation,
         cluster_id: m.cluster_id ? m.cluster_id.toString() : null,
         cluster_name: m.cluster_name || (m.states && m.states.length > 0 ? m.states.join(', ') : 'Unassigned'),
         states: m.states || [],
@@ -359,6 +383,77 @@ exports.get_mappings = async (req, res) => {
     console.error('Error fetching mappings:', err);
     return res.status(500).json({ status: 'error', message: err.message });
   }
+};
+
+/**
+ * Validate 1-to-1 exclusive mapping:
+ * A state or franchise cluster can only be mapped to ONE active warehouse.
+ */
+const validateExclusiveWarehouseMapping = async ({
+  excludeMappingId = null,
+  warehouseId = null,
+  warehouseCode = null,
+  states = [],
+  franchiseClusterIds = []
+}) => {
+  const existingQuery = { deleted_at: null, status: 'Active' };
+  if (excludeMappingId && mongoose.Types.ObjectId.isValid(excludeMappingId)) {
+    existingQuery._id = { $ne: new mongoose.Types.ObjectId(excludeMappingId) };
+  }
+
+  const existingMappings = await WarehouseClusterMapping.find(existingQuery)
+    .select('warehouse_id warehouse_code warehouse_name states franchise_cluster_ids franchise_clusters')
+    .lean();
+
+  const normalizedIncomingStates = new Map();
+  (states || []).forEach(s => {
+    const clean = String(s || '').trim();
+    if (clean) normalizedIncomingStates.set(clean.toLowerCase(), clean);
+  });
+
+  const incomingFcIdSet = new Set((franchiseClusterIds || []).map(id => id.toString()));
+
+  for (const m of existingMappings) {
+    // Allow updating/re-saving for the same warehouse
+    const sameWhId = warehouseId && m.warehouse_id && m.warehouse_id.toString() === warehouseId.toString();
+    const sameWhCode = warehouseCode && m.warehouse_code && m.warehouse_code.trim().toLowerCase() === warehouseCode.trim().toLowerCase();
+    if (sameWhId || sameWhCode) continue;
+
+    const otherWhName = m.warehouse_name || m.warehouse_code || 'another warehouse';
+
+    // Check cluster conflict
+    const existingFcIds = new Set([
+      ...(m.franchise_cluster_ids || []).map(id => id.toString()),
+      ...(m.franchise_clusters || []).map(fc => (fc.cluster_id || fc._id || fc.id)?.toString()).filter(Boolean)
+    ]);
+
+    const conflictingClusters = [];
+    for (const fcId of incomingFcIdSet) {
+      if (existingFcIds.has(fcId)) {
+        const fcMeta = (m.franchise_clusters || []).find(
+          fc => (fc.cluster_id || fc._id || fc.id)?.toString() === fcId
+        );
+        conflictingClusters.push(fcMeta?.cluster_name || fcMeta?.cluster_code || fcId);
+      }
+    }
+    if (conflictingClusters.length > 0) {
+      return `Cluster(s) [${conflictingClusters.join(', ')}] already mapped to "${otherWhName}". One cluster can only be mapped to one warehouse.`;
+    }
+
+    // Check state conflict
+    const conflictingStates = [];
+    (m.states || []).forEach(st => {
+      const key = String(st || '').trim().toLowerCase();
+      if (key && normalizedIncomingStates.has(key)) {
+        conflictingStates.push(normalizedIncomingStates.get(key));
+      }
+    });
+    if (conflictingStates.length > 0) {
+      return `State(s) [${conflictingStates.join(', ')}] already mapped to "${otherWhName}". One state can only be mapped to one warehouse.`;
+    }
+  }
+
+  return null;
 };
 
 /**
@@ -450,6 +545,22 @@ exports.create_mapping = async (req, res) => {
     }
 
     const cleanedStates = states.map(s => String(s).trim()).filter(Boolean);
+
+    if ((status || 'Active') === 'Active') {
+      const conflictMessage = await validateExclusiveWarehouseMapping({
+        warehouseId: resolvedWarehouseId,
+        warehouseCode: code,
+        states: cleanedStates,
+        franchiseClusterIds: processedFcIds
+      });
+      if (conflictMessage) {
+        return res.status(409).json({
+          status: 'error',
+          code: 'MAPPING_CONFLICT',
+          message: conflictMessage
+        });
+      }
+    }
 
     const mapping = await WarehouseClusterMapping.create({
       warehouse_id: resolvedWarehouseId,
@@ -589,6 +700,23 @@ exports.update_mapping = async (req, res) => {
     if (effective_from) mapping.effective_from = new Date(effective_from);
     if (status) mapping.status = status;
 
+    if (mapping.status === 'Active') {
+      const conflictMessage = await validateExclusiveWarehouseMapping({
+        excludeMappingId: mapping._id,
+        warehouseId: mapping.warehouse_id,
+        warehouseCode: mapping.warehouse_code,
+        states: mapping.states,
+        franchiseClusterIds: mapping.franchise_cluster_ids
+      });
+      if (conflictMessage) {
+        return res.status(409).json({
+          status: 'error',
+          code: 'MAPPING_CONFLICT',
+          message: conflictMessage
+        });
+      }
+    }
+
     await mapping.save();
 
     return res.status(200).json({
@@ -658,11 +786,10 @@ exports.get_capabilities = async (req, res) => {
     const existingCapabilities = await WarehouseKitCapability.find({ warehouse_code: { $in: realWhCodes } }).lean();
     const existingMap = new Map(existingCapabilities.map((c) => [c.warehouse_code, c]));
 
-    const result = [];
+    const missingDocs = [];
     for (const rw of realWarehouses) {
-      let cap = existingMap.get(rw.warehouse_code);
-      if (!cap) {
-        const newCap = await WarehouseKitCapability.create({
+      if (!existingMap.has(rw.warehouse_code)) {
+        missingDocs.push({
           warehouse_id: rw.warehouse_code,
           warehouse_code: rw.warehouse_code,
           warehouse_name: rw.warehouse_name || rw.name || (rw.address ? `${rw.warehouse_code} (${(rw.warehouse_type || 'wh').toUpperCase()})` : rw.warehouse_code),
@@ -676,14 +803,25 @@ exports.get_capabilities = async (req, res) => {
           cutoff_time: "17:00",
           status: "Active",
         });
-        cap = newCap.toObject();
       }
-      result.push({
+    }
+
+    if (missingDocs.length > 0) {
+      const inserted = await WarehouseKitCapability.insertMany(missingDocs, { ordered: false });
+      inserted.forEach((doc) => {
+        const obj = doc.toObject();
+        existingMap.set(obj.warehouse_code, obj);
+      });
+    }
+
+    const result = realWarehouses.map((rw) => {
+      const cap = existingMap.get(rw.warehouse_code);
+      return {
         ...cap,
         id: cap._id.toString(),
         warehouse_name: rw.warehouse_name || rw.name || cap.warehouse_name || rw.warehouse_code,
-      });
-    }
+      };
+    });
 
     return res.status(200).json({
       status: 'success',
@@ -765,7 +903,7 @@ exports.get_available_warehouses = async (req, res) => {
     let mappings = [];
     try {
       mappings = await WarehouseClusterMapping.find({ deleted_at: null }).lean();
-    } catch (mErr) {}
+    } catch (mErr) { }
 
     const clusterMapByWh = {};
     const clusterObjectsByWh = {};
@@ -870,11 +1008,11 @@ exports.get_available_warehouses = async (req, res) => {
         fulfillment_states: mappedStates,
         mapped_clusters_count: mappedClusters.length || uniqueFcObjs.length,
         assigned_staff: {
-          manager_id: w.assigned_staff?.manager_id 
-            ? String(w.assigned_staff.manager_id._id || w.assigned_staff.manager_id) 
+          manager_id: w.assigned_staff?.manager_id
+            ? String(w.assigned_staff.manager_id._id || w.assigned_staff.manager_id)
             : (w.manager?.user_id ? String(w.manager.user_id._id || w.manager.user_id) : null),
-          accountant_id: w.assigned_staff?.accountant_id 
-            ? String(w.assigned_staff.accountant_id._id || w.assigned_staff.accountant_id) 
+          accountant_id: w.assigned_staff?.accountant_id
+            ? String(w.assigned_staff.accountant_id._id || w.assigned_staff.accountant_id)
             : null
         },
         assigned_staff_users: w.assigned_staff_users || [],
@@ -1045,9 +1183,7 @@ exports.resolve_route = async (req, res) => {
         },
         warehouse: {
           code: selected.mapping.warehouse_code,
-          name: selected.mapping.warehouse_name,
-          daily_capacity: selected.capability?.daily_capacity || 30,
-          cutoff_time: selected.capability?.cutoff_time || '17:00'
+          name: selected.mapping.warehouse_name
         }
       }
     });

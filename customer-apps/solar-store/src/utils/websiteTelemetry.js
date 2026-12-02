@@ -237,9 +237,26 @@ export const submitGoogleOneTapToken = async (credential) => {
   }
 };
 
+const getStoredLocationFallback = () => {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return {};
+    const raw = window.localStorage.getItem('persist:root');
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    const slice = parsed?.slice ? JSON.parse(parsed.slice) : null;
+    return {
+      state_name: slice?.selectedState?.name || null,
+      district_name: slice?.selectedDistrict?.name || null,
+    };
+  } catch {
+    return {};
+  }
+};
+
 const buildBasePayload = (eventType, pathOverride = null) => {
   const s = ensureSessionState();
   const consent = getCookieConsent();
+  const loc = getStoredLocationFallback();
   const currentPath = pathOverride || (typeof window !== 'undefined' ? window.location.pathname : '/');
   return {
     ...SITE_CONFIG,
@@ -253,6 +270,8 @@ const buildBasePayload = (eventType, pathOverride = null) => {
     duration_seconds: s.duration_seconds,
     page_views: s.page_views,
     cookie_consent: consent,
+    state_name: loc.state_name || undefined,
+    district_name: loc.district_name || undefined,
     device_type: detectDeviceType(),
     browser_language: typeof navigator !== 'undefined' ? navigator.language : null,
     screen_resolution:

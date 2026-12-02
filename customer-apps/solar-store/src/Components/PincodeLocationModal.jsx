@@ -38,9 +38,18 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
   const [manualState, setManualState] = useState(selectedState?.id || selectedState?._id || "");
   const [manualDistrict, setManualDistrict] = useState(selectedDistrict?.id || selectedDistrict?._id || "");
 
-  // Load States for manual tab
+  // Load States for manual tab (scoped to GST-registered states for EPC users)
   useEffect(() => {
     if (!isOpen) return;
+    if (isEpcUser) {
+      const epcStates = (user?.registeredStates && user.registeredStates.length > 0)
+        ? user.registeredStates
+        : (user?.primaryLocation?.state ? [user.primaryLocation.state] : []);
+      if (epcStates.length > 0) {
+        setStatesList(epcStates);
+        return;
+      }
+    }
     const fetchStates = async () => {
       try {
         const res = await axios.get(`${apiBase}/india/v1/geo/states`, { withCredentials: true });
@@ -52,7 +61,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
       }
     };
     fetchStates();
-  }, [isOpen, apiBase]);
+  }, [isOpen, apiBase, isEpcUser, user]);
 
   // Load Districts when manualState changes
   useEffect(() => {
@@ -62,7 +71,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
     }
     const fetchDistricts = async () => {
       try {
-        const res = await axios.get(`${apiBase}/india/v1/geo/districts?state_id=${manualState}`, { withCredentials: true });
+        const res = await axios.get(`${apiBase}/india/v1/geo/districts?state_id=${manualState}&scope=all`, { withCredentials: true });
         if (res.data?.districts) {
           setDistrictsList(res.data.districts);
         }

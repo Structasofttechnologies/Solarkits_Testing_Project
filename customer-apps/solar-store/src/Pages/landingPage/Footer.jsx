@@ -49,30 +49,38 @@ export default function Footer({ footerConfig }) {
     state_name: "",
     gstin: "",
     pincode: "",
+    kit_name: "",
+    quantity: "",
   });
   const [statesList, setStatesList] = useState([]);
+  const [kitsList, setKitsList] = useState([]);
   const [loading, setLoading] = useState(false);
   const [successData, setSuccessData] = useState(null);
   const [errorMsg, setErrorMsg] = useState("");
 
-  // Fetch states live from Setup Location API
+  // Fetch states & live configured combo kits from API
   useEffect(() => {
     let isMounted = true;
-    const fetchStates = async () => {
+    const fetchFormOptions = async () => {
       try {
-        // Try active-states endpoint first, fallback to geo/states
-        const res = await axios.get(`${apiBase}/india/v1/website-leads/active-states`).catch(() => {
-          return axios.get(`${apiBase}/india/v1/geo/states`);
-        });
-        if (isMounted && res.data) {
-          const list = res.data.states || [];
-          setStatesList(list);
+        const [statesRes, kitsRes] = await Promise.all([
+          axios.get(`${apiBase}/india/v1/website-leads/active-states`).catch(() =>
+            axios.get(`${apiBase}/india/v1/geo/states`)
+          ),
+          axios.get(`${apiBase}/india/v1/website-leads/kit-options`).catch(() => null),
+        ]);
+        if (isMounted && statesRes?.data) {
+          setStatesList(statesRes.data.states || []);
+        }
+        if (isMounted && kitsRes?.data) {
+          const rawKits = kitsRes.data.kits || kitsRes.data.data || [];
+          setKitsList(Array.isArray(rawKits) ? rawKits : []);
         }
       } catch (err) {
-        console.warn("Could not load states for bulk form:", err.message);
+        console.warn("Could not load options for bulk form:", err.message);
       }
     };
-    fetchStates();
+    fetchFormOptions();
     return () => {
       isMounted = false;
     };
@@ -111,6 +119,12 @@ export default function Footer({ footerConfig }) {
 
     setLoading(true);
     try {
+      const qtyNum = Number(formData.quantity);
+      const selectedKitObj = kitsList.find((k) => (k.name || k.kitName) === formData.kit_name);
+      const formattedQty = qtyNum > 0
+        ? `${qtyNum} ${qtyNum === 1 ? "Kit" : "Kits"}${formData.kit_name ? ` (${formData.kit_name})` : ""}`
+        : (formData.kit_name ? `Bulk Inquiry (${formData.kit_name})` : "Bulk Order (5+ Kits)");
+
       const payload = {
         name: formData.name.trim(),
         company_name: formData.name.trim(),
@@ -119,8 +133,11 @@ export default function Footer({ footerConfig }) {
         gst_number: cleanGst || undefined,
         gstin: cleanGst || undefined,
         pincode: formData.pincode.trim() || undefined,
-        estimated_quantity: formData.pincode.trim() || "Bulk Order (5+ Kits)",
-        project_type: "Bulk Solar Combo Kits",
+        kit_id: selectedKitObj?.id || selectedKitObj?._id || undefined,
+        kit_name: formData.kit_name || undefined,
+        kit_quantity: qtyNum > 0 ? qtyNum : undefined,
+        estimated_quantity: formattedQty,
+        project_type: formData.kit_name || "Bulk Solar Combo Kits",
         source: "solar-store-bulk-banner",
         website_key: "solar_store",
         tracking: getTelemetryContext("store_bulk_banner"),
@@ -137,7 +154,7 @@ export default function Footer({ footerConfig }) {
       if (res.data?.success) {
         trackFormSubmission("store_bulk_banner");
         setSuccessData(res.data.data);
-        setFormData({ name: "", phone: "", state_name: "", gstin: "", pincode: "" });
+        setFormData({ name: "", phone: "", state_name: "", gstin: "", pincode: "", kit_name: "", quantity: "" });
       } else {
         setErrorMsg(res.data?.message || "Failed to submit inquiry.");
       }
@@ -307,21 +324,51 @@ export default function Footer({ footerConfig }) {
                         </p>
                       </div>
 
-                      {/* Pincode or Quantity (Optional) */}
-
-                      {/* <div className="sm:col-span-2">
+                      {/* Live Configured Kit Selector */}
+                      <div>
                         <label className="block text-[11px] font-semibold uppercase tracking-wider text-white/70 mb-1">
-                          Pincode / Bulk Quantity (Optional)
+                          Select Solar Kit
+                        </label>
+                        <select
+                          name="kit_name"
+                          value={formData.kit_name}
+                          onChange={handleInputChange}
+                          className="w-full rounded-xl border border-white/25 bg-white px-3 py-2.5 text-xs text-navy outline-none focus:ring-2 focus:ring-accent cursor-pointer"
+                        >
+                          <option value="">-- Choose Solar Kit --</option>
+                          {Array.from(new Set(kitsList.map((k) => k.kit_type || "Combo Kits"))).map((groupType) => (
+                            <optgroup key={groupType} label={groupType}>
+                              {kitsList
+                                .filter((k) => (k.kit_type || "Combo Kits") === groupType)
+                                .map((kit) => {
+                                  const kName = kit.name || kit.kitName || "";
+                                  const kId = kit.id || kit._id || kName;
+                                  return (
+                                    <option key={`${groupType}-${kId}`} value={kName}>
+                                      {kName}{kit.capacity ? ` (${kit.capacity} kW)` : ""}
+                                    </option>
+                                  );
+                                })}
+                            </optgroup>
+                          ))}
+                        </select>
+                      </div>
+
+                      {/* Quantity of Kits Required */}
+                      <div>
+                        <label className="block text-[11px] font-semibold uppercase tracking-wider text-white/70 mb-1">
+                          Quantity Required (Kits)
                         </label>
                         <input
-                          type="text"
-                          name="pincode"
-                          value={formData.pincode}
+                          type="number"
+                          name="quantity"
+                          min="1"
+                          value={formData.quantity}
                           onChange={handleInputChange}
-                          placeholder="e.g. 360001 or 5x 3kW Kits"
+                          placeholder="e.g. 5, 10, 25..."
                           className="w-full rounded-xl border border-white/25 bg-white px-3.5 py-2.5 text-xs text-navy outline-none placeholder:text-slate-400 focus:ring-2 focus:ring-accent"
                         />
-                      </div> */}
+                      </div>
 
                     </div>
 

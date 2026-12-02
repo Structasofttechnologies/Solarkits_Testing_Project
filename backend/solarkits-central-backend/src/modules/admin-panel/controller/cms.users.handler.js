@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const bcrypt = require('bcrypt');
 const { CmsUser, CmsRole, CmsLevel, CmsDepartment, CmsUserScope, UserPanel, CmsPanel, PanelSaaSProduct, RolePanel, SaaSProduct, CountrySaaSProduct } = require("../models/user_db");
 const { GeoLevel0, GeoLevel1, GeoLevel2, GeoLevel3, GeoLevel4, Cluster } = require("../models/geolocation_db");
 const { user_db, geolocation_db } = require("../config/databases");
@@ -921,7 +922,7 @@ const get_cms_users = async (req, res) => {
 const add_cms_user = async (req, res) => {
     try {
         let { name, email, phone_code, phone, department_id, role_id, scope_ids, parent_user_id, country_id, panels, warehouse_id, warehouse_name, cluster_id, cluster_name, state_name, department_name } = req.body;
-        
+
         if (!name || !email || !phone) {
             return res.status(400).json({ status: "error", message: 'Name, email, and contact number are required' });
         }
@@ -948,7 +949,7 @@ const add_cms_user = async (req, res) => {
                         deleted_at: null
                     }).lean();
                     if (stateDoc) finalScopeIds.push(stateDoc._id);
-                } catch (sErr) {}
+                } catch (sErr) { }
             }
             if (finalScopeIds.length === 0 && (warehouse_id || country_id)) {
                 finalScopeIds = [warehouse_id || country_id].filter(Boolean);
@@ -957,7 +958,7 @@ const add_cms_user = async (req, res) => {
                 try {
                     const defaultCountry = await GeoLevel0.findOne({ deleted_at: null }).lean();
                     if (defaultCountry) finalScopeIds.push(defaultCountry._id);
-                } catch (cErr) {}
+                } catch (cErr) { }
             }
         }
 
@@ -1086,15 +1087,15 @@ const add_cms_user = async (req, res) => {
         if (Array.isArray(scope_ids) && scope_ids.length > 0) {
             for (const sId of scope_ids) {
                 if (mongoose.Types.ObjectId.isValid(sId)) {
-                    await new CmsUserScope({ user_id: newUser._id, scope_id: sId }).save().catch(() => {});
+                    await new CmsUserScope({ user_id: newUser._id, scope_id: sId }).save().catch(() => { });
                 }
             }
         } else if (finalClusterId) {
-            await new CmsUserScope({ user_id: newUser._id, scope_id: finalClusterId }).save().catch(() => {});
+            await new CmsUserScope({ user_id: newUser._id, scope_id: finalClusterId }).save().catch(() => { });
         } else if (finalWarehouseId) {
-            await new CmsUserScope({ user_id: newUser._id, scope_id: finalWarehouseId }).save().catch(() => {});
+            await new CmsUserScope({ user_id: newUser._id, scope_id: finalWarehouseId }).save().catch(() => { });
         } else if (finalCountryId) {
-            await new CmsUserScope({ user_id: newUser._id, scope_id: finalCountryId }).save().catch(() => {});
+            await new CmsUserScope({ user_id: newUser._id, scope_id: finalCountryId }).save().catch(() => { });
         }
 
         if (panels && Array.isArray(panels)) {
@@ -1107,7 +1108,7 @@ const add_cms_user = async (req, res) => {
                         saas_product_ids: Array.isArray(p.saas_product_ids)
                             ? p.saas_product_ids.filter(id => mongoose.Types.ObjectId.isValid(id))
                             : []
-                    }).catch(() => {});
+                    }).catch(() => { });
                 }
             }
         }
@@ -1212,13 +1213,20 @@ const get_all_subordinates = async (req, res) => {
     }
 };
 
+const isProtectedPrimaryAdmin = (user) =>
+    Boolean(user && String(user.email || '').toLowerCase() === 'ravi@sunnovative.com');
+
 const update_cms_user = async (req, res) => {
     try {
         const { id } = req.params;
-        const { name, email, phone_code, phone, department_id, role_id, scope_ids, parent_user_id, country_id, panels, warehouse_id, warehouse_name, cluster_id, cluster_name, state_name, department_name } = req.body;
+        const { name, email, phone_code, phone, password, department_id, role_id, scope_ids, parent_user_id, country_id, panels, warehouse_id, warehouse_name, cluster_id, cluster_name, state_name, department_name } = req.body;
 
         const user = await CmsUser.findById(id);
         if (!user) return res.status(404).json({ status: "error", message: 'User not found' });
+
+        if (isProtectedPrimaryAdmin(user)) {
+            return res.status(403).json({ status: "error", message: 'Protected Primary Super Admin (Ravi Harsoda) cannot be edited.' });
+        }
 
         if (id.toString() === req.user.id.toString()) {
             return res.status(403).json({ status: "error", message: 'You cannot modify your own administrative details' });
@@ -1263,14 +1271,20 @@ const update_cms_user = async (req, res) => {
         }
 
         // Update fields
+        if (user.is_protected) user.is_protected = false;
+        if (user.is_system) user.is_system = false;
         if (name) user.name = name;
-        if (email) user.email = email;
+        if (email) user.email = String(email).trim().toLowerCase();
         if (phone_code) user.phone_code = phone_code;
         if (phone) user.phone = phone;
+        if (password && String(password).trim() && isSuperAdmin) {
+            user.password_hash = await bcrypt.hash(String(password).trim(), 10);
+        }
         // Automatic Parent Re-resolution if role/scope changed and no manual parent provided
         if ((role_id || (scope_ids && scope_ids.length > 0)) && !parent_user_id) {
             const finalRoleId = role_id || user.role_id;
-            const finalScopeIds = (scope_ids && scope_ids.length > 0) ? scope_ids : await CmsUserScope.find({ user_id: id }).map(s => s.scope_id);
+            const existingScopes = await CmsUserScope.find({ user_id: id }).lean();
+            const finalScopeIds = (scope_ids && scope_ids.length > 0) ? scope_ids : existingScopes.map(s => s.scope_id);
 
             const subIds = isSuperAdmin ? [] : await getDescendantUserIds(req.user.id);
             const resolvedId = await resolve_parent_user_internal(finalRoleId, finalScopeIds, req.user, isSuperAdmin, subIds);
@@ -1279,6 +1293,7 @@ const update_cms_user = async (req, res) => {
             user.parent_user_id = parent_user_id;
         }
 
+        if (department_id) user.department_id = department_id;
         if (role_id) user.role_id = role_id;
         if (country_id) user.country_id = country_id;
         if (warehouse_id !== undefined) user.warehouse_id = warehouse_id;
@@ -1292,7 +1307,7 @@ const update_cms_user = async (req, res) => {
                         $addToSet: { assigned_staff_users: user._id },
                         $set: { staffing_status: 'staffed' }
                     });
-                } catch (cErr) {}
+                } catch (cErr) { }
             }
         }
         if (cluster_name !== undefined) user.cluster_name = cluster_name;
@@ -1335,6 +1350,10 @@ const toggle_cms_user_status = async (req, res) => {
         const { id } = req.params;
         const user = await CmsUser.findById(id);
         if (!user) return res.status(404).json({ status: "error", message: 'User not found' });
+
+        if (isProtectedPrimaryAdmin(user)) {
+            return res.status(403).json({ status: "error", message: 'Protected Primary Super Admin cannot be deactivated.' });
+        }
 
         if (id.toString() === req.user.id.toString()) {
             return res.status(403).json({ status: "error", message: 'You cannot deactivate your own account' });

@@ -233,6 +233,9 @@ const buildLeadFilterQuery = (params = {}) => {
   if (params.lead_source && params.lead_source !== 'ALL') {
     q.lead_source = params.lead_source;
   }
+  if (params.epc_type && params.epc_type !== 'ALL') {
+    q.epc_type = new RegExp(`^${String(params.epc_type).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+  }
   if (params.assigned_bde_id && params.assigned_bde_id !== 'ALL') {
     if (params.assigned_bde_id === 'UNASSIGNED') {
       q.assigned_bde_id = null;

@@ -28,7 +28,7 @@ router.get('/scope-hierarchy/:level_id/:scope_id', check_auth, cms_users_handler
 router.get('/:level_id/:scope_id', check_auth, cms_users_handler.get_cms_users)
 
 router.post('/', check_auth, cms_users_handler.add_cms_user)
-router.put('/:id', check_auth, check_protected(CmsUser), cms_users_handler.update_cms_user)
-router.patch('/:id/status', check_auth, check_protected(CmsUser), cms_users_handler.toggle_cms_user_status)
+router.put('/:id', check_auth, cms_users_handler.update_cms_user)
+router.patch('/:id/status', check_auth, cms_users_handler.toggle_cms_user_status)
 
 module.exports = router

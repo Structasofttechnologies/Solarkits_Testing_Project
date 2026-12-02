@@ -155,6 +155,8 @@ const leadMasterSchema = new mongoose.Schema(
     group_ids: [{ type: mongoose.Schema.Types.ObjectId, ref: 'marketing_groups' }],
     group_names: [{ type: String, trim: true }],
     kit_capacity_kw: { type: Number, default: null },
+    epc_type: { type: String, trim: true, default: null, index: true },
+    epc_type_id: { type: mongoose.Schema.Types.ObjectId, ref: 'epc_types', default: null },
     lead_source: {
       type: String,
       trim: true,

@@ -35,6 +35,7 @@ const {
   ArchiveRequest,
 } = require('../../models/india_solarshop_db');
 const { CompanyMargin: CoreCompanyMargin, Brand: CoreBrand } = require('../../models/core_db');
+const { CmsUser } = require('../../models/user_db');
 const LeadMaster = require('../../lead-marketing/models/LeadMaster.schema');
 const WarehouseKitActivation = require('../../../solarshop-india/models/india_core_db/warehouse_kit_activations.schema');
 const { PurchaseIndent } = require('../../../account-panel/models/company_warehouse_db');
@@ -497,6 +498,7 @@ const get_sidebar_counts = async (req, res) => {
         EPCLead.countDocuments({ is_archived: true, deleted_at: null }).catch(() => 0),
         Reseller.countDocuments({ is_archived: true, deleted_at: null }).catch(() => 0),
         LeadMaster.countDocuments({ is_archived: true, deleted_at: null }).catch(() => 0),
+        CmsUser.countDocuments({ is_archived: true, deleted_at: null }).catch(() => 0),
       ]).then((arr) => arr.reduce((a, b) => a + b, 0)).catch(() => 0),
       ArchiveRequest.countDocuments({ status: 'pending' }).catch(() => 0),
     ]);

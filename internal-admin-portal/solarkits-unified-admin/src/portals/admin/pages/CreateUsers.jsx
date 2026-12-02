@@ -54,7 +54,7 @@ const findWarehouseForCluster = (clu, warehouses = []) => {
     if (!clu) return null;
     const cluId = String(clu._id || clu.id || '');
     const cluState = (clu.state_name || '').trim().toLowerCase();
-    return warehouses.find(w => 
+    return warehouses.find(w =>
         (w.serviced_cluster_ids && w.serviced_cluster_ids.some(cid => String(cid) === cluId)) ||
         (w.cluster_ids && w.cluster_ids.some(cid => String(cid) === cluId)) ||
         (w.cluster_id && String(w.cluster_id) === cluId) ||
@@ -63,7 +63,7 @@ const findWarehouseForCluster = (clu, warehouses = []) => {
         (w.state_name && w.state_name.trim().toLowerCase() === cluState) ||
         (w.state && w.state.trim().toLowerCase() === cluState) ||
         (w.location && w.location.toLowerCase().includes(cluState))
-    ) || warehouses.find(w => 
+    ) || warehouses.find(w =>
         cluState && (w.warehouse_name || w.name || '').toLowerCase().includes(cluState)
     ) || null;
 };
@@ -434,7 +434,7 @@ export default function CreateUsers() {
             }
         };
         hydrateHierarchy();
-    // Re-run whenever: editId is set, level changes, editScopeIds become populated, or levels load
+        // Re-run whenever: editId is set, level changes, editScopeIds become populated, or levels load
     }, [editId, provisioningLevel, editScopeIds.length, levels.length]);
 
     // --- EFFECTS ---
@@ -825,7 +825,10 @@ export default function CreateUsers() {
     };
 
     const handleEdit = useCallback((user) => {
-        if (user.id === currentUserId) return;
+        const isProtected = Boolean(
+            String(user.email || "").toLowerCase() === "ravi@sunnovative.com"
+        );
+        if (user.id === currentUserId || isProtected) return;
 
         setSelectedCountries([]);
         setSelectedStates([]);
@@ -1249,7 +1252,7 @@ export default function CreateUsers() {
             }
         } else if (Array.isArray(usersList) && usersList.length > 0) {
             // Check if any user in live directory is assigned to this warehouse specifically as manager
-            const explicitWhMgr = usersList.find(u => 
+            const explicitWhMgr = usersList.find(u =>
                 u.warehouse_id && String(u.warehouse_id) === whId &&
                 (u.role_name && (u.role_name.toLowerCase().includes("manager") || u.role_name.toLowerCase().includes("incharge")))
             );
@@ -1265,7 +1268,7 @@ export default function CreateUsers() {
             accountantId = String(rawAccId);
         } else if (Array.isArray(usersList) && usersList.length > 0) {
             // Check if any user in live directory is assigned to this warehouse specifically as accountant
-            const explicitWhAcc = usersList.find(u => 
+            const explicitWhAcc = usersList.find(u =>
                 u.warehouse_id && String(u.warehouse_id) === whId &&
                 (u.role_name && (u.role_name.toLowerCase().includes("account") || u.role_name.toLowerCase().includes("billing") || u.role_name.toLowerCase().includes("finance")))
             );
@@ -1289,7 +1292,7 @@ export default function CreateUsers() {
         }
 
         // 2. Check live dynamic mappings from Warehouse Cluster Routing (/solarshop/cluster-routing/mappings)
-        const foundMapping = (warehouseMappings || []).find(m => 
+        const foundMapping = (warehouseMappings || []).find(m =>
             (m.warehouse_id && String(m.warehouse_id) === whId) ||
             (m.warehouse_code && m.warehouse_code.trim().toLowerCase() === whCode) ||
             (m.warehouse_name && m.warehouse_name.trim().toLowerCase() === whName)
@@ -1939,6 +1942,10 @@ export default function CreateUsers() {
                                                     const activeUid = currentUserId || localStorage.getItem("cms_user_id");
                                                     const uid = String(u.id || u._id);
                                                     const isSelf = uid === String(activeUid);
+                                                    const isProtectedPrimary = Boolean(
+                                                        String(u.email || "").toLowerCase() === "ravi@sunnovative.com"
+                                                    );
+                                                    const isLocked = isSelf || isProtectedPrimary;
                                                     const assignedWhs = userWarehouseAssignmentsMap.get(uid) || [];
                                                     const initials = (u.name || "U").split(" ").map(p => p[0]).slice(0, 2).join("").toUpperCase();
 
@@ -1958,6 +1965,9 @@ export default function CreateUsers() {
                                                                             <span className="font-bold text-text-primary text-sm truncate">{u.name}</span>
                                                                             {isSelf && (
                                                                                 <span className="px-1.5 py-0.5 bg-primary text-white text-[9px] font-black uppercase rounded">You</span>
+                                                                            )}
+                                                                            {isProtectedPrimary && (
+                                                                                <span className="px-1.5 py-0.5 bg-amber-100 text-amber-800 border border-amber-200 text-[9px] font-black uppercase rounded">Protected</span>
                                                                             )}
                                                                         </div>
                                                                         <div className="text-[11px] text-text-secondary truncate">{u.email}</div>
@@ -2034,23 +2044,23 @@ export default function CreateUsers() {
                                                                 <div className="inline-flex items-center gap-1.5">
                                                                     <button
                                                                         type="button"
-                                                                        onClick={() => !isSelf && handleEdit(u)}
-                                                                        disabled={isSelf}
-                                                                        className={`p-2 rounded-lg border transition-all ${isSelf ? "bg-danger/5 border-danger/10 text-danger/30 cursor-not-allowed" : "bg-surface border-border text-text-muted hover:text-primary hover:border-primary"}`}
-                                                                        title={isSelf ? "Protected Record" : "Edit Identity"}
+                                                                        onClick={() => !isLocked && handleEdit(u)}
+                                                                        disabled={isLocked}
+                                                                        className={`p-2 rounded-lg border transition-all ${isLocked ? "bg-danger/5 border-danger/10 text-danger/30 cursor-not-allowed" : "bg-surface border-border text-text-muted hover:text-primary hover:border-primary"}`}
+                                                                        title={isLocked ? "Protected Record" : "Edit Identity"}
                                                                     >
-                                                                        {isSelf ? <HiBan size={14} /> : <HiPencil size={14} />}
+                                                                        {isLocked ? <HiBan size={14} /> : <HiPencil size={14} />}
                                                                     </button>
                                                                     <button
                                                                         type="button"
-                                                                        onClick={() => !isSelf && handleToggleStatus(uid, !!u.is_active)}
-                                                                        disabled={isSelf}
-                                                                        className={`p-2 rounded-lg border transition-all ${isSelf ? "bg-danger/5 border-danger/10 text-danger/30 cursor-not-allowed" : u.is_active ? "bg-surface border-border text-text-muted hover:text-danger hover:border-danger" : "bg-surface border-border text-text-muted hover:text-success hover:border-success"}`}
-                                                                        title={isSelf ? "Protected Record" : (u.is_active ? "Deactivate User" : "Activate User")}
+                                                                        onClick={() => !isLocked && handleToggleStatus(uid, !!u.is_active)}
+                                                                        disabled={isLocked}
+                                                                        className={`p-2 rounded-lg border transition-all ${isLocked ? "bg-danger/5 border-danger/10 text-danger/30 cursor-not-allowed" : u.is_active ? "bg-surface border-border text-text-muted hover:text-danger hover:border-danger" : "bg-surface border-border text-text-muted hover:text-success hover:border-success"}`}
+                                                                        title={isLocked ? "Protected Record" : (u.is_active ? "Deactivate User" : "Activate User")}
                                                                     >
-                                                                        {isSelf ? <HiBan size={14} /> : (u.is_active ? <HiLockOpen size={14} /> : <HiLockClosed size={14} />)}
+                                                                        {isLocked ? <HiBan size={14} /> : (u.is_active ? <HiLockOpen size={14} /> : <HiLockClosed size={14} />)}
                                                                     </button>
-                                                                    {!isSelf && (
+                                                                    {!isLocked && (
                                                                         <button
                                                                             type="button"
                                                                             onClick={() => setArchiveTarget(u)}
@@ -2325,11 +2335,10 @@ export default function CreateUsers() {
                                             setProvisioningMode("new");
                                             setSelectedExistingUserId("");
                                         }}
-                                        className={`px-4 py-2 rounded-lg text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all ${
-                                            provisioningMode === "new"
-                                                ? "bg-primary text-white shadow-md shadow-primary/20"
-                                                : "text-text-muted hover:text-text-primary"
-                                        }`}
+                                        className={`px-4 py-2 rounded-lg text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all ${provisioningMode === "new"
+                                            ? "bg-primary text-white shadow-md shadow-primary/20"
+                                            : "text-text-muted hover:text-text-primary"
+                                            }`}
                                     >
                                         <HiUsers size={16} /> + Create New User
                                     </button>
@@ -2338,11 +2347,10 @@ export default function CreateUsers() {
                                         onClick={() => {
                                             setProvisioningMode("existing");
                                         }}
-                                        className={`px-4 py-2 rounded-lg text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all ${
-                                            provisioningMode === "existing"
-                                                ? "bg-primary text-white shadow-md shadow-primary/20"
-                                                : "text-text-muted hover:text-text-primary"
-                                        }`}
+                                        className={`px-4 py-2 rounded-lg text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all ${provisioningMode === "existing"
+                                            ? "bg-primary text-white shadow-md shadow-primary/20"
+                                            : "text-text-muted hover:text-text-primary"
+                                            }`}
                                     >
                                         <FaWarehouse size={15} /> 🏢 Assign Staff to Warehouse
                                     </button>
@@ -2878,30 +2886,30 @@ export default function CreateUsers() {
                                     </div>
                                 )}
 
-                                    {/* Primary Action Button directly inside Identity Credentials Form */}
-                                    <div className="pt-6 border-t border-border flex flex-col sm:flex-row items-center justify-between gap-4 bg-primary/5 p-4 rounded-xl border border-primary/20 shadow-xs">
-                                        <div>
-                                            <p className="font-black text-text-primary uppercase tracking-wider text-xs">
-                                                {editId ? "Ready to Update Identity" : provisioningMode === "existing" ? "Ready to Assign Staff to Warehouse" : "Ready to Authorize & Add User"}
-                                            </p>
-                                            <p className="text-text-muted text-[11px] mt-0.5">
-                                                {provisioningMode === "existing"
-                                                    ? "Click the button to link the designated manager and accountant to the warehouse. Serviced clusters will automatically inherit this staff."
-                                                    : "Click the button to save and authorize this user with the selected role."}
-                                            </p>
-                                        </div>
-                                        <Button
-                                            variant="primary"
-                                            size="lg"
-                                            className="rounded-xl font-black uppercase tracking-widest text-xs px-6 py-3 shadow-lg shadow-primary/20 shrink-0 w-full sm:w-auto"
-                                            loading={provisioningAdding}
-                                            disabled={isProvisioningDisabled}
-                                            onClick={handleProvisionIdentity}
-                                        >
-                                            {editId ? "✓ Update Identity" : provisioningMode === "existing" ? "✓ Assign Staff to Warehouse" : "✓ Authorize & Add User"}
-                                        </Button>
+                                {/* Primary Action Button directly inside Identity Credentials Form */}
+                                <div className="pt-6 border-t border-border flex flex-col sm:flex-row items-center justify-between gap-4 bg-primary/5 p-4 rounded-xl border border-primary/20 shadow-xs">
+                                    <div>
+                                        <p className="font-black text-text-primary uppercase tracking-wider text-xs">
+                                            {editId ? "Ready to Update Identity" : provisioningMode === "existing" ? "Ready to Assign Staff to Warehouse" : "Ready to Authorize & Add User"}
+                                        </p>
+                                        <p className="text-text-muted text-[11px] mt-0.5">
+                                            {provisioningMode === "existing"
+                                                ? "Click the button to link the designated manager and accountant to the warehouse. Serviced clusters will automatically inherit this staff."
+                                                : "Click the button to save and authorize this user with the selected role."}
+                                        </p>
                                     </div>
+                                    <Button
+                                        variant="primary"
+                                        size="lg"
+                                        className="rounded-xl font-black uppercase tracking-widest text-xs px-6 py-3 shadow-lg shadow-primary/20 shrink-0 w-full sm:w-auto"
+                                        loading={provisioningAdding}
+                                        disabled={isProvisioningDisabled}
+                                        onClick={handleProvisionIdentity}
+                                    >
+                                        {editId ? "✓ Update Identity" : provisioningMode === "existing" ? "✓ Assign Staff to Warehouse" : "✓ Authorize & Add User"}
+                                    </Button>
                                 </div>
+                            </div>
 
                             {(() => {
                                 const selectedRoleObj = provisioningRoles.find(r => (r.id || r._id)?.toString() === provisioningFormData.role_id?.toString());
@@ -2978,8 +2986,8 @@ export default function CreateUsers() {
                                 <div className="space-y-5">
                                     <div className="flex items-center gap-4">
                                         <div className={`w-9 h-9 rounded-xl flex items-center justify-center transition-all duration-500 border ${provisioningFormData.name && provisioningFormData.email
-                                                ? "bg-success/10 border-success text-success shadow-sm shadow-success/20"
-                                                : "bg-surface-hover border-border text-text-muted"
+                                            ? "bg-success/10 border-success text-success shadow-sm shadow-success/20"
+                                            : "bg-surface-hover border-border text-text-muted"
                                             }`}>
                                             <HiCheckCircle size={20} />
                                         </div>
@@ -2991,8 +2999,8 @@ export default function CreateUsers() {
 
                                     <div className="flex items-center gap-4">
                                         <div className={`w-9 h-9 rounded-xl flex items-center justify-center transition-all duration-500 border ${provisioningFormData.role_id
-                                                ? "bg-primary/10 border-primary text-primary shadow-sm shadow-primary/20"
-                                                : "bg-surface-hover border-border text-text-muted"
+                                            ? "bg-primary/10 border-primary text-primary shadow-sm shadow-primary/20"
+                                            : "bg-surface-hover border-border text-text-muted"
                                             }`}>
                                             <HiShieldCheck size={20} />
                                         </div>
@@ -3006,8 +3014,8 @@ export default function CreateUsers() {
 
                                     <div className="flex items-center gap-4">
                                         <div className={`w-9 h-9 rounded-xl flex items-center justify-center transition-all duration-500 border ${(levels.find(l => l.id === provisioningLevel)?.name?.toLowerCase() === "global" || provisioningFormData.scope_ids.length > 0)
-                                                ? "bg-secondary/10 border-secondary text-secondary shadow-sm shadow-secondary/20"
-                                                : "bg-surface-hover border-border text-text-muted"
+                                            ? "bg-secondary/10 border-secondary text-secondary shadow-sm shadow-secondary/20"
+                                            : "bg-surface-hover border-border text-text-muted"
                                             }`}>
                                             <HiGlobeAlt size={20} />
                                         </div>
@@ -3023,8 +3031,8 @@ export default function CreateUsers() {
 
                                     <div className="flex items-center gap-4">
                                         <div className={`w-9 h-9 rounded-xl flex items-center justify-center transition-all duration-500 border ${assignedWarehouseId
-                                                ? "bg-emerald-500/10 border-emerald-500 text-emerald-500 shadow-sm shadow-emerald-500/20"
-                                                : "bg-surface-hover border-border text-text-muted"
+                                            ? "bg-emerald-500/10 border-emerald-500 text-emerald-500 shadow-sm shadow-emerald-500/20"
+                                            : "bg-surface-hover border-border text-text-muted"
                                             }`}>
                                             <FaWarehouse size={16} />
                                         </div>
@@ -3270,8 +3278,8 @@ const UserNode = ({ node, level = 0, currentUserId, search, onEdit, onToggleStat
     return (
         <div className="flex flex-col">
             <div className={`group flex items-center gap-4 p-3 rounded-2xl transition-all border relative overflow-hidden min-w-[400px] ${node.id === currentUserId
-                    ? "bg-primary/5 border-primary/30 shadow-md ring-1 ring-primary/10"
-                    : "bg-surface hover:bg-surface-hover border-border hover:border-primary/30 hover:shadow-lg"
+                ? "bg-primary/5 border-primary/30 shadow-md ring-1 ring-primary/10"
+                : "bg-surface hover:bg-surface-hover border-border hover:border-primary/30 hover:shadow-lg"
                 }`}>
                 <div className="flex items-center gap-2 min-w-[32px] z-10">
                     {hasChildren ? (
@@ -3378,8 +3386,8 @@ const UserNode = ({ node, level = 0, currentUserId, search, onEdit, onToggleStat
                                 onClick={() => node.id !== currentUserId && onEdit(node)}
                                 disabled={node.id === currentUserId}
                                 className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-all ${node.id === currentUserId
-                                        ? "bg-danger/5 border-danger/10 text-danger/30 cursor-not-allowed"
-                                        : "bg-surface/80 backdrop-blur-md border-border text-text-muted hover:text-primary hover:border-primary hover:shadow-lg active:scale-90"
+                                    ? "bg-danger/5 border-danger/10 text-danger/30 cursor-not-allowed"
+                                    : "bg-surface/80 backdrop-blur-md border-border text-text-muted hover:text-primary hover:border-primary hover:shadow-lg active:scale-90"
                                     }`}
                                 title={node.id === currentUserId ? "Protected Record" : "Edit Identity"}
                             >
@@ -3390,10 +3398,10 @@ const UserNode = ({ node, level = 0, currentUserId, search, onEdit, onToggleStat
                                 onClick={() => node.id !== currentUserId && onToggleStatus(node.id, !!node.is_active)}
                                 disabled={node.id === currentUserId}
                                 className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-all ${node.id === currentUserId
-                                        ? "bg-danger/5 border-danger/10 text-danger/30 cursor-not-allowed"
-                                        : node.is_active
-                                            ? "bg-surface/80 backdrop-blur-md border-border text-text-muted hover:text-danger hover:border-danger hover:shadow-lg active:scale-90"
-                                            : "bg-surface/80 backdrop-blur-md border-border text-text-muted hover:text-success hover:border-success hover:shadow-lg active:scale-90"
+                                    ? "bg-danger/5 border-danger/10 text-danger/30 cursor-not-allowed"
+                                    : node.is_active
+                                        ? "bg-surface/80 backdrop-blur-md border-border text-text-muted hover:text-danger hover:border-danger hover:shadow-lg active:scale-90"
+                                        : "bg-surface/80 backdrop-blur-md border-border text-text-muted hover:text-success hover:border-success hover:shadow-lg active:scale-90"
                                     }`}
                                 title={node.id === currentUserId ? "Protected Record" : (node.is_active ? "Deactivate Identity" : "Activate Identity")}
                             >

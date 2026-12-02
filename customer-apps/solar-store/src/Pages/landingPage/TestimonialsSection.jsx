@@ -140,9 +140,7 @@ function TestimonialCard({ testimonial }) {
       {/* Decorative quote icon */}
       <RiDoubleQuotesL className="absolute right-5 top-4 text-7xl text-primary-50 transition-transform duration-300 group-hover:rotate-6 group-hover:scale-110" />
 
-      <div className="relative z-10 mb-6 flex items-center justify-between">
-        <StarRating rating={testimonial.rating} size="text-base" />
-
+      <div className="relative z-10 mb-6 flex items-center justify-end">
         <span className="flex items-center gap-1 rounded-full bg-green-50 px-3 py-1.5 text-[11px] font-bold text-green-600">
           <FiCheckCircle />
           Verified
@@ -163,17 +161,6 @@ function TestimonialCard({ testimonial }) {
 
           <span className="text-right text-xs font-bold text-primary-600">
             {testimonial.system}
-          </span>
-        </div>
-
-        <div className="flex items-center justify-between gap-3 rounded-xl bg-green-50 px-3.5 py-2.5">
-          <span className="flex items-center gap-1.5 text-xs font-semibold text-gray-500">
-            <FiTrendingDown className="text-green-600" />
-            Monthly savings
-          </span>
-
-          <span className="text-xs font-extrabold text-green-600">
-            {testimonial.savings}
           </span>
         </div>
       </div>
@@ -259,60 +246,6 @@ export default function TestimonialsSection({ testimonialsConfig }) {
           <p className="mx-auto mt-4 max-w-xl text-sm leading-relaxed text-gray-500 md:text-base">
             {subtitle}
           </p>
-        </motion.div>
-
-        {/* Overall ratings */}
-        <motion.div
-          initial={{ opacity: 0, y: 25 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true, amount: 0.2 }}
-          transition={{ duration: 0.6 }}
-          className="mb-12 rounded-3xl border border-white bg-white/80 p-6 shadow-lg backdrop-blur-sm md:p-8"
-        >
-          <div className="flex flex-col items-center gap-8 lg:flex-row">
-            <div className="flex-shrink-0 text-center lg:w-52">
-              <div className="font-heading text-6xl font-extrabold leading-none text-navy">
-                {overallRating}
-              </div>
-
-              <div className="my-2 flex justify-center">
-                <StarRating rating={5} size="text-xl" />
-              </div>
-
-              <p className="text-xs font-medium text-gray-400">
-                {reviewCount}
-              </p>
-            </div>
-
-            <div className="hidden h-24 w-px bg-gray-200 lg:block" />
-
-            <div className="grid w-full grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {platforms.map((item, idx) => (
-                <div
-                  key={item.platform || idx}
-                  className="rounded-2xl border border-gray-100 bg-white p-4 text-center transition-all duration-300 hover:-translate-y-1 hover:shadow-md"
-                >
-                  <p
-                    className={`mx-auto mb-2 w-fit rounded-full px-3 py-1 text-xs font-bold ${item.color || "bg-blue-50 text-blue-600"}`}
-                  >
-                    {item.platform}
-                  </p>
-
-                  <div className="flex items-center justify-center gap-1">
-                    <span className="text-xl font-extrabold text-navy">
-                      {item.rating}
-                    </span>
-
-                    <FiStar className="fill-orange-400 text-orange-400" />
-                  </div>
-
-                  <p className="mt-1 text-[11px] text-gray-400">
-                    {item.reviews}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </div>
         </motion.div>
 
         {/* Testimonials slider */}

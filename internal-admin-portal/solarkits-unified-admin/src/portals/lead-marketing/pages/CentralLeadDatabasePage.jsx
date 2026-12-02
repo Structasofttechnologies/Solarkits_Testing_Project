@@ -19,7 +19,8 @@ import {
   extractError,
   SEGMENT_LABELS,
   SEGMENT_BADGE_COLORS,
-  downloadLeadMarketingReport
+  downloadLeadMarketingReport,
+  ADMIN_API_BASE
 } from '../services/leadMarketingApi';
 import LeadMarketingBulkUploadModal from '../components/LeadMarketingBulkUploadModal';
 
@@ -38,6 +39,7 @@ export default function CentralLeadDatabasePage() {
   });
 
   const [leads, setLeads] = useState([]);
+  const [epcTypesCatalog, setEpcTypesCatalog] = useState([]);
   const [pagination, setPagination] = useState({ page: 1, total: 0, totalPages: 1 });
   const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState(null);
@@ -54,6 +56,7 @@ export default function CentralLeadDatabasePage() {
     district_name: 'ALL',
     cluster_name: 'ALL',
     lead_status: 'ALL',
+    epc_type: 'ALL',
     assigned_bde_id: 'ALL',
     is_active: ''
   });
@@ -81,6 +84,7 @@ export default function CentralLeadDatabasePage() {
     gst_number: '',
     assigned_bde_id: '',
     lead_status: 'New',
+    epc_type: '',
     remarks: '',
     custom_fields: {}
   });
@@ -101,6 +105,10 @@ export default function CentralLeadDatabasePage() {
   useEffect(() => {
     leadMarketingHttp.get('/meta').then((r) => {
       if (r.data?.success && r.data?.data) setMeta(r.data.data);
+    }).catch(() => { });
+    leadMarketingHttp.get(`${ADMIN_API_BASE}/epc-types/active`).then((r) => {
+      const list = r.data?.data || r.data?.types || [];
+      if (Array.isArray(list)) setEpcTypesCatalog(list);
     }).catch(() => { });
   }, []);
 
@@ -331,6 +339,16 @@ export default function CentralLeadDatabasePage() {
           >
             <option value="ALL">All Lead Statuses</option>
             {(meta.settings?.lead_statuses || []).map((st) => <option key={st.name} value={st.name}>{st.name}</option>)}
+          </select>
+          <select
+            value={filters.epc_type || 'ALL'}
+            onChange={(e) => setFilters((p) => ({ ...p, epc_type: e.target.value }))}
+            className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-semibold"
+          >
+            <option value="ALL">All EPC Types (Sub-Filter)</option>
+            {epcTypesCatalog.map((et) => (
+              <option key={et._id || et.id || et.name} value={et.name}>{et.name}</option>
+            ))}
           </select>
         </div>
 
@@ -634,6 +652,15 @@ export default function CentralLeadDatabasePage() {
                 <label className="font-bold block mb-1">Lead Source</label>
                 <select value={newLead.lead_source} onChange={(e) => setNewLead((p) => ({ ...p, lead_source: e.target.value }))} className="w-full p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
                   {(meta.settings?.lead_sources || []).map((ls) => <option key={ls.key} value={ls.key}>{ls.label}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="font-bold block mb-1">EPC Type</label>
+                <select value={newLead.epc_type} onChange={(e) => setNewLead((p) => ({ ...p, epc_type: e.target.value }))} className="w-full p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+                  <option value="">-- Select EPC Type --</option>
+                  {epcTypesCatalog.map((et) => (
+                    <option key={et._id || et.id || et.name} value={et.name}>{et.name}</option>
+                  ))}
                 </select>
               </div>
               <div>
