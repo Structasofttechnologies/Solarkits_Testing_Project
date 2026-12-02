@@ -3063,7 +3063,7 @@ const getReports = async (req, res) => {
 // ── 9. Live EPC Audience Hub List (100% Real DB — Zero Mock/Offsets) ──────
 const getAudienceList = async (req, res) => {
   try {
-    const { search, epc_type, state, cluster, district, group, warehouse, include_unsubscribed } = req.query;
+    const { search, epc_type, epc_subtype, state, cluster, district, group, warehouse, include_unsubscribed } = req.query;
     const groupTokens =
       group && group !== 'ALL' && group !== 'all'
         ? normalizeGroupTokenSet([], [group])
@@ -3171,6 +3171,7 @@ const getAudienceList = async (req, res) => {
         emailVerified: Boolean((consent?.email_consent || consent?.email_marketing_consent || pref?.email_marketing_consent) && !isUnsub),
         isUnsubscribed: isUnsub,
         isVerifiedFlag: ['verified_automatic', 'verified_admin'].includes(acc.gst_verification_status) || acc.is_gstin_active === true,
+        epc_subtype: acc.epc_type || '',
         group_ids: acc.group_ids || [],
         group_names: acc.group_names || [],
         kit_capacity_kw: acc.kit_capacity_kw || null
@@ -3209,6 +3210,7 @@ const getAudienceList = async (req, res) => {
         whatsappOptIn: Boolean(ph.length >= 10 && !isUnsub),
         emailVerified: Boolean(em && !isUnsub),
         isUnsubscribed: isUnsub,
+        epc_subtype: lead.epc_type || lead.custom_attributes?.epc_type || '',
         customFields: lead.custom_attributes || {},
         group_ids: lead.group_ids || [],
         group_names: lead.group_names || [],
@@ -3253,6 +3255,7 @@ const getAudienceList = async (req, res) => {
         emailVerified: Boolean(em && !isUnsub),
         isUnsubscribed: isUnsub,
         isVerifiedFlag: comp.epc_type_code === 'verified_epc' || comp.source === 'verified' || /verified/i.test(String(comp.epc_type || '')),
+        epc_subtype: comp.epc_type || '',
         customFields: comp.custom_attributes || {},
         group_ids: comp.group_ids || [],
         group_names: comp.group_names || [],
@@ -3294,6 +3297,7 @@ const getAudienceList = async (req, res) => {
         emailVerified: Boolean(em && !isUnsub),
         isUnsubscribed: isUnsub,
         isVerifiedFlag: Boolean(lm.gst_number),
+        epc_subtype: lm.epc_type || '',
         group_ids: lm.group_ids || [],
         group_names: lm.group_names || lm.subgroup_names || [],
         subgroup_names: lm.subgroup_names || [],
@@ -3334,6 +3338,10 @@ const getAudienceList = async (req, res) => {
 
     if (epc_type && epc_type !== 'ALL') {
       filteredList = filteredList.filter((item) => item.type === epc_type);
+    }
+    if (epc_subtype && epc_subtype !== 'ALL') {
+      const subTarget = String(epc_subtype).toLowerCase().trim();
+      filteredList = filteredList.filter((item) => (item.epc_subtype || '').toLowerCase().trim() === subTarget);
     }
     if (state && state !== 'ALL') {
       const stTok = cleanStateToken(state);

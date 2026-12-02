@@ -1955,6 +1955,7 @@ exports.get_drill_down_records = async (req, res) => {
       page = 1,
       limit = 20,
       state,
+      cluster,
       district,
       website,
       dateRange = 'last_30_days',
@@ -1970,6 +1971,15 @@ exports.get_drill_down_records = async (req, res) => {
 
     if (section === 'website') {
       const q = buildVisitFilter(buildDateMatch('created_at', currentStart, currentEnd), website);
+      if (state && state !== 'all' && state !== 'ALL') {
+        q.state_name = new RegExp(`^${String(state).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+      }
+      if (cluster && cluster !== 'all' && cluster !== 'ALL') {
+        q.cluster_name = new RegExp(String(cluster).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      }
+      if (district && district !== 'all' && district !== 'ALL') {
+        q.district_name = new RegExp(`^${String(district).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+      }
       totalCount = await UtmVisit.countDocuments(q);
       const rawVisits = await UtmVisit.find(q)
         .sort({ created_at: -1 })
@@ -1983,6 +1993,9 @@ exports.get_drill_down_records = async (req, res) => {
           website_key: r.website_key || siteInfo.website_key,
           site_domain: r.site_domain || siteInfo.site_domain,
           site_label: siteInfo.label,
+          state_name: r.state_name || null,
+          cluster_name: r.cluster_name || null,
+          district_name: r.district_name || r.city_name || null,
           traffic_source_label: classifyTrafficSource(r),
           duration_seconds: getSessionDurationSeconds(r),
           page_views: r.page_views || r.visit_count || 1,

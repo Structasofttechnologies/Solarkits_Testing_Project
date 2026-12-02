@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { getUserData } from "@/features/user.slice";
+import { refreshAccessToken } from "@/features/auth.slice";
 import Loader from "@/components/Loader";
 import { getAuthPortalUrl } from "@/utils/resolveApiUrl";
 
@@ -41,7 +42,10 @@ export default function ProtectedRoutes({ basePath } = {}) {
         const isServerDown = err === 'SERVER_DOWN' || err?.message === 'Network Error';
         if (!mounted) return;
         if (isServerDown) {
-          setServerError(true);
+          // Only block the entire screen if we don't already have a valid cached session
+          if (!auth || !user) {
+            setServerError(true);
+          }
           // start retry loop if not already started
           if (!retryInterval.current) {
             retryInterval.current = setInterval(async () => {
@@ -73,6 +77,32 @@ export default function ProtectedRoutes({ basePath } = {}) {
         retryInterval.current = null;
       }
     };
+  }, [dispatch]);
+
+  // Proactive silent token refresh before JWT expiry (prevents unexpected 10-17 min logouts)
+  useEffect(() => {
+    const checkAndRefresh = () => {
+      try {
+        const raw = localStorage.getItem("login");
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        const token = parsed?.token || (typeof parsed === "string" ? parsed : null);
+        if (!token) return;
+        const parts = token.replace(/^Bearer\s+/i, "").split(".");
+        if (parts.length !== 3) return;
+        const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
+        if (!payload?.exp) return;
+        const msLeft = payload.exp * 1000 - Date.now();
+        if (msLeft > 0 && msLeft < 5 * 60 * 1000) {
+          dispatch(refreshAccessToken());
+        }
+      } catch {
+        // ignore decode errors
+      }
+    };
+
+    const timer = setInterval(checkAndRefresh, 60 * 1000);
+    return () => clearInterval(timer);
   }, [dispatch]);
 
   useEffect(() => {

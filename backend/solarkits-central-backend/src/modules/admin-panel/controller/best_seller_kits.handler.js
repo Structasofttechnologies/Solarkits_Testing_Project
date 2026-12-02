@@ -183,10 +183,12 @@ const get_best_sellers = async (req, res) => {
     const bsQuery = { deleted_at: null };
     if (validStateId) {
       bsQuery.state_id = validStateId;
+    } else {
+      bsQuery.state_id = null;
     }
     if (validDistrictId) {
       bsQuery.district_id = validDistrictId;
-    } else if (district_id === 'state_wide' || district_id === 'null') {
+    } else if (!validStateId || district_id === 'state_wide' || district_id === 'null') {
       bsQuery.district_id = null;
     }
 
@@ -195,15 +197,14 @@ const get_best_sellers = async (req, res) => {
     existingConfigs.forEach(cfg => {
       if (cfg.combo_kit_id) {
         const kId = cfg.combo_kit_id.toString();
-        // If national view (no validStateId), prefer national configs (state_id == null)
         if (!bsMapByKitId.has(kId) || !cfg.state_id) {
           bsMapByKitId.set(kId, cfg);
         }
       }
     });
 
-    // 4. Query live bookings / sales from epc_orders
-    const orderQuery = { deleted_at: null };
+    // 4. Query live bookings / real sales from epc_orders (excluding cancelled)
+    const orderQuery = { deleted_at: null, order_status: { $ne: 'cancelled' } };
     if (trimmedPincode) {
       orderQuery['delivery_address.pincode'] = trimmedPincode;
     } else {
@@ -236,24 +237,15 @@ const get_best_sellers = async (req, res) => {
       });
     });
 
-    // 5. Merge every catalog kit with its configured tag and computed sales metrics
+    // 5. Merge every catalog kit with its configured tag and real sales metrics
     let unifiedKits = allCatalogKits.map(kit => {
       const kId = kit._id.toString();
       const cfg = bsMapByKitId.get(kId);
 
-      const baseline = getKitRegionalSales(
-        kit,
-        Boolean(validStateId),
-        Boolean(validDistrictId),
-        stateName,
-        districtName
-      );
-
       const act = actualSalesMap[kId] || { units: 0, orders: 0, revenue: 0 };
-      const totalUnits = baseline.units + act.units;
-      const totalOrders = baseline.orders + act.orders;
-      const unitPrice = kit.base_price_cached || kit.selling_price_cached || kit.price || 35000;
-      const totalRevenue = (baseline.units * unitPrice) + act.revenue;
+      const totalUnits = act.units;
+      const totalOrders = act.orders;
+      const totalRevenue = act.revenue;
 
       const defaultBadge = 'Our Best Seller';
 
@@ -351,23 +343,19 @@ const get_best_sellers = async (req, res) => {
       });
     }
 
-    // 9. Pure Sales-Driven Ranking Algorithm:
+    // 9. Pure Sales-Driven Auto-Ranking Algorithm:
     // Highest Sales Volume (Units Booked) > Orders Count > Revenue!
-    // If admin explicitly clicked "Make #1" (priority: 1 & is_manual_override), manual priority is respected.
     unifiedKits.sort((a, b) => {
-      const aManual = a.is_configured && a.priority === 1 && a.is_manual_override;
-      const bManual = b.is_configured && b.priority === 1 && b.is_manual_override;
-      if (aManual && !bManual) return -1;
-      if (!aManual && bManual) return 1;
-
-      // Primary: Actual sales volume from system database
       if (b.sales_volume !== a.sales_volume) {
         return b.sales_volume - a.sales_volume;
       }
       if (b.orders_count !== a.orders_count) {
         return b.orders_count - a.orders_count;
       }
-      return b.revenue - a.revenue;
+      if (b.revenue !== a.revenue) {
+        return b.revenue - a.revenue;
+      }
+      return (a.combo_kit_id?.name || '').localeCompare(b.combo_kit_id?.name || '');
     });
 
     // 10. Assign dynamic Rank (#1, #2, #3, ...)
@@ -651,7 +639,7 @@ const toggle_best_seller_status = async (req, res) => {
     const { state_id, district_id, combo_kit_id } = req.body || {};
     const targetKitId = combo_kit_id || id;
 
-    // 1. Search existing record by _id or by combo_kit_id in this scope
+    // 1. Search existing record by _id or by combo_kit_id in this scope (defaulting to National scope)
     let query = { deleted_at: null };
     if (mongoose.Types.ObjectId.isValid(id)) {
       query.$or = [{ _id: new mongoose.Types.ObjectId(id) }, { combo_kit_id: new mongoose.Types.ObjectId(id) }];
@@ -661,13 +649,21 @@ const toggle_best_seller_status = async (req, res) => {
 
     if (state_id && mongoose.Types.ObjectId.isValid(state_id)) {
       query.state_id = new mongoose.Types.ObjectId(state_id);
+    } else {
+      query.state_id = null;
+      query.district_id = null;
     }
 
     let item = await BestSellerKit.findOne(query);
 
-    // Fallback: search by combo_kit_id directly
+    // Fallback: search by combo_kit_id at national scope directly
     if (!item && mongoose.Types.ObjectId.isValid(targetKitId)) {
-      item = await BestSellerKit.findOne({ combo_kit_id: new mongoose.Types.ObjectId(targetKitId), deleted_at: null });
+      item = await BestSellerKit.findOne({
+        combo_kit_id: new mongoose.Types.ObjectId(targetKitId),
+        state_id: (state_id && mongoose.Types.ObjectId.isValid(state_id)) ? new mongoose.Types.ObjectId(state_id) : null,
+        district_id: (district_id && district_id !== 'all' && district_id !== 'state_wide' && mongoose.Types.ObjectId.isValid(district_id)) ? new mongoose.Types.ObjectId(district_id) : null,
+        deleted_at: null
+      });
     }
 
     if (!item) {

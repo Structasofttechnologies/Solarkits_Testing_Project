@@ -332,12 +332,6 @@ const menus = [
           unique_id: "ADM_LOC",
           subMenu: [
             {
-              name: "Location Overview",
-              icon: <FaMagnifyingGlassLocation />,
-              path: "/admin-panel/settings/location-setting/location-overview",
-              unique_id: "ADM_LOC_OVERVIEW"
-            },
-            {
               name: "Setup Location",
               icon: <FaMapLocationDot />,
               path: "/admin-panel/settings/location-setting/setup-location",

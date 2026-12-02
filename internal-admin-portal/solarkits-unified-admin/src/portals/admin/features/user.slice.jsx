@@ -58,8 +58,25 @@ export const getUserData = createAsyncThunk(
       const resp = error.response?.data;
       const msg = resp?.message || "Failed to fetch user data";
 
-      // If backend explicitly says auth:false or returns 401, treat as unauthenticated
+      // If backend explicitly says auth:false or returns 401, attempt silent refresh before logging out
       if (status === 401 || resp?.auth === false || /Unauthorized/i.test(msg)) {
+        try {
+          const refreshed = await dispatch(refreshAccessToken()).unwrap();
+          if (refreshed?.token) {
+            const retryAuthHeader = refreshed.token.startsWith('Bearer ')
+              ? refreshed.token
+              : `Bearer ${refreshed.token}`;
+            const retryRes = await axios.get(`${getAdminApiBaseUrl()}/user-data`, {
+              headers: { Authorization: retryAuthHeader },
+              timeout: 30000,
+            });
+            dispatch(fetchUserModules());
+            return retryRes.data.data;
+          }
+        } catch (refreshErr) {
+          console.warn('Silent refresh on 401 failed:', refreshErr);
+        }
+
         try {
           await axios.post(`${getAuthApiBaseUrl()}/logout`, {}, { withCredentials: true, timeout: 4000 });
         } catch (logoutErr) {

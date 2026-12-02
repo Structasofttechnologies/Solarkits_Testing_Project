@@ -428,20 +428,13 @@ const resolveWarehousesForLocation = async ({ targetDistrictId, clusterId, state
     }
   }
 
-  // 5. Ultimate fallback to all active warehouses
-  if (warehouses.length === 0) {
-    warehouses = await CompanyWarehouse.find({
-      is_active: true,
-      deleted_at: null
-    }).lean();
-  }
-
+  // Strict cluster/warehouse isolation: do NOT fall back to all warehouses across India
   return { warehouses, stateName, isClusterRouted: false, clusterMappings: [] };
 };
 
 const get_combo_kits_by_district = async (req, res) => {
   try {
-    const { district_id, pincode } = req.query;
+    const { district_id, pincode, state_id: queryStateId, cluster_id: queryClusterId } = req.query;
 
     const shopSettings = await SolarShopSettings.findOne({}).lean() || {};
 
@@ -477,18 +470,25 @@ const get_combo_kits_by_district = async (req, res) => {
       }
     }
 
-    if (!targetDistrictId) {
-      return res.status(200).json({ success: true, source: "db", data: getFallbackKits() });
+    if (!targetDistrictId && !queryStateId && !queryClusterId) {
+      return res.status(200).json({
+        success: true,
+        source: "db",
+        data: [],
+        empty_reason: "no_location_selected"
+      });
     }
 
     // Find district to get cluster_id for pricing and warehouse check
-    const districtDoc = await GeoLevel2.findById(targetDistrictId).lean();
-    const clusterId = districtDoc?.cluster || null;
+    const districtDoc = targetDistrictId && mongoose.Types.ObjectId.isValid(targetDistrictId)
+      ? await GeoLevel2.findById(targetDistrictId).lean()
+      : null;
+    const clusterId = districtDoc?.cluster || (queryClusterId && mongoose.Types.ObjectId.isValid(queryClusterId) ? queryClusterId : null);
 
     // Best Seller lookup for this district and state
     const BestSellerKit = require("../../../admin-panel/models/india_solarshop_db").BestSellerKit;
     const GovtTenderKit = require("../../../admin-panel/models/india_solarshop_db").GovtTenderKit;
-    const stateId = districtDoc?.level_1 || null;
+    const stateId = districtDoc?.level_1 || (queryStateId && mongoose.Types.ObjectId.isValid(queryStateId) ? queryStateId : null);
     let bestSellerMap = new Map();
     try {
       const bsQuery = { deleted_at: null, is_active: true };
@@ -571,6 +571,16 @@ const get_combo_kits_by_district = async (req, res) => {
       stateId
     });
 
+    if (!warehouses || warehouses.length === 0) {
+      return res.status(200).json({
+        success: true,
+        source: "db",
+        data: [],
+        empty_reason: "no_warehouse_mapped",
+        location: { state_name: resolvedStateName || null }
+      });
+    }
+
     let warehouseIds = warehouses.map(w => w._id);
 
     // Fetch warehouse kit activations for resolved warehouses
@@ -582,7 +592,13 @@ const get_combo_kits_by_district = async (req, res) => {
     }).lean();
 
     if (!activations || activations.length === 0) {
-      return res.status(200).json({ success: true, source: "db", data: [] });
+      return res.status(200).json({
+        success: true,
+        source: "db",
+        data: [],
+        empty_reason: "no_kits_activated",
+        location: { state_name: resolvedStateName || null }
+      });
     }
 
     const CoreComboKit = require("../../models/india_core_db/combo_kits.schema");
@@ -2290,25 +2306,80 @@ const get_best_seller_kits = async (req, res) => {
       }
     }
 
-    // Filter kits marked as best seller (explicitly configured and active)
-    let bestSellers = resolvedKits
-      .filter(k => k.is_best_seller)
-      .sort((a, b) => (a.best_seller_priority || 999) - (b.best_seller_priority || 999));
+    // National Best Seller auto-ranking by real India sales + Admin ON/OFF toggle
+    const BestSellerKit = require("../../../admin-panel/models/india_solarshop_db").BestSellerKit;
+    const nationalConfigs = await BestSellerKit.find({
+      state_id: null,
+      district_id: null,
+      deleted_at: null
+    }).lean().catch(() => []);
 
-    // Dynamic Fallback: If no kits are explicitly tagged yet, showcase top catalog kits with dynamic ranking
-    if (bestSellers.length === 0 && resolvedKits.length > 0) {
-      const locLabel = locationMeta.district_name && locationMeta.district_name !== 'All Districts'
-        ? locationMeta.district_name
-        : locationMeta.state_name;
-      bestSellers = resolvedKits.slice(0, 4).map((k, idx) => ({
-        ...k,
-        is_best_seller: true,
-        best_seller_priority: idx + 1,
-        best_seller_badge: idx === 0 ? `🔥 #1 Best Seller in ${locLabel}` : (idx === 1 ? `⚡ High Demand in ${locLabel}` : '⭐ Top Rated'),
-        best_seller_state: locationMeta.state_name,
-        best_seller_district: locationMeta.district_name
-      }));
-    }
+    const nationalConfigMap = new Map();
+    nationalConfigs.forEach(cfg => {
+      if (cfg.combo_kit_id) {
+        nationalConfigMap.set(cfg.combo_kit_id.toString(), cfg);
+      }
+    });
+
+    const nationalOrders = await mongoose.connection.db
+      .collection('epc_orders')
+      .find({ deleted_at: null, order_status: { $ne: 'cancelled' } })
+      .toArray()
+      .catch(() => []);
+
+    const nationalSalesMap = {};
+    nationalOrders.forEach(o => {
+      (o.items || []).forEach(it => {
+        const kId = (it.kit_id || '').toString();
+        if (kId) {
+          if (!nationalSalesMap[kId]) nationalSalesMap[kId] = { units: 0, orders: 0, revenue: 0 };
+          nationalSalesMap[kId].units += Number(it.quantity) || 1;
+          nationalSalesMap[kId].orders += 1;
+          const rev = it.total_price_paise
+            ? it.total_price_paise / 100
+            : ((it.unit_price_paise || 0) * (it.quantity || 1)) / 100;
+          nationalSalesMap[kId].revenue += rev;
+        }
+      });
+    });
+
+    // Exclude kits toggled OFF by Admin (is_active === false), then auto-rank by national sales
+    const bestSellers = resolvedKits
+      .filter(k => {
+        const kId = (k.id || k._id || '').toString();
+        const cfg = nationalConfigMap.get(kId);
+        return cfg ? cfg.is_active !== false : true;
+      })
+      .map(k => {
+        const kId = (k.id || k._id || '').toString();
+        const cfg = nationalConfigMap.get(kId);
+        const sales = nationalSalesMap[kId] || { units: 0, orders: 0, revenue: 0 };
+        return {
+          ...k,
+          _sales_units: sales.units,
+          _sales_orders: sales.orders,
+          _sales_revenue: sales.revenue,
+          _cfg_badge: cfg?.badge_text || null,
+        };
+      })
+      .sort((a, b) => {
+        if (b._sales_units !== a._sales_units) return b._sales_units - a._sales_units;
+        if (b._sales_orders !== a._sales_orders) return b._sales_orders - a._sales_orders;
+        return b._sales_revenue - a._sales_revenue;
+      })
+      .map((k, idx) => {
+        const { _sales_units, _sales_orders, _sales_revenue, _cfg_badge, ...rest } = k;
+        return {
+          ...rest,
+          is_best_seller: true,
+          best_seller_priority: idx + 1,
+          sales_volume: _sales_units,
+          orders_count: _sales_orders,
+          best_seller_badge: _cfg_badge || (idx === 0 ? '🔥 #1 Best Seller in India' : 'Our Best Seller'),
+          best_seller_state: 'All India',
+          best_seller_district: 'National Level',
+        };
+      });
 
     return res.status(200).json({
       success: true,
@@ -4045,88 +4116,201 @@ const calculate_pincode_delivery_cost = async (req, res) => {
       kitDoc = await ComboKit.findById(targetKitId).lean();
     }
 
-    // 1. Look for specific kit rate for this pincode
-    let rateRule = null;
-    if (targetKitId) {
-      rateRule = await PincodeDeliveryCost.findOne({
-        pincode: cleanPincode,
-        combo_kit_id: targetKitId,
-        is_active: true,
+    // 0. Resolve geolocation & strictly mapped 1 warehouse (no fallback)
+    const geoDistrict = await GeoLevel2.findOne({
+      'pincodes.pincode': cleanPincode,
+      is_active: true,
+      $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }],
+    }).populate('level_1', 'name').lean();
+
+    const { warehouses: mappedWarehouses, stateName: resolvedStateName } = geoDistrict
+      ? await resolveWarehousesForLocation({
+          targetDistrictId: geoDistrict._id.toString(),
+          clusterId: geoDistrict.cluster || null,
+          stateId: geoDistrict.level_1?._id || geoDistrict.level_1 || null
+        })
+      : { warehouses: [], stateName: null };
+
+    const selectedWarehouse = (mappedWarehouses && mappedWarehouses.length > 0) ? mappedWarehouses[0] : null;
+
+    // Validate Warehouse Eligibility (Capability + Activation + Order Type; Stock ONLY for Trial)
+    let eligibilityError = null;
+    if (!selectedWarehouse) {
+      eligibilityError = `No active warehouse is mapped for PIN ${cleanPincode}.`;
+    } else if (targetKitId) {
+      const { WarehouseKitCapability } = require("../../../admin-panel/models/core_db");
+      const capDoc = await WarehouseKitCapability.findOne({
+        $or: [
+          { warehouse_code: selectedWarehouse.warehouse_code },
+          { warehouse_id: selectedWarehouse._id.toString() }
+        ],
+        status: 'Active'
       }).lean();
-    }
 
-    // 2. Fallback to general pincode rate (combo_kit_id: null)
-    if (!rateRule) {
-      rateRule = await PincodeDeliveryCost.findOne({
-        pincode: cleanPincode,
-        combo_kit_id: null,
-        is_active: true,
-      }).lean();
-    }
-
-    // 3. Fallback: check if pincode has any active rate rule (to get state/district)
-    let locationFallback = null;
-    if (!rateRule) {
-      locationFallback = await PincodeDeliveryCost.findOne({
-        pincode: cleanPincode,
-        is_active: true,
-      }).lean();
-    }
-
-    // 4. District Master Fallback: Look up district of this pincode from Geolocation master
-    let geoDistrict = null;
-    if (!rateRule) {
-      try {
-        geoDistrict = await GeoLevel2.findOne({
-          'pincodes.pincode': cleanPincode,
-          is_active: true,
-          $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }],
-        }).populate('level_1', 'name').lean();
-
-        if (geoDistrict) {
-          if (targetKitId) {
-            rateRule = await PincodeDeliveryCost.findOne({
-              district_id: geoDistrict._id,
-              combo_kit_id: targetKitId,
-              is_active: true,
-            }).lean();
-          }
-
-          if (!rateRule) {
-            rateRule = await PincodeDeliveryCost.findOne({
-              district_id: geoDistrict._id,
-              combo_kit_id: null,
-              is_active: true,
-            }).lean();
-          }
+      const kitCategoryType = String(kitDoc?.kit_type || 'combo').toLowerCase();
+      if (capDoc?.capabilities) {
+        if (kitCategoryType.includes('custom') && capDoc.capabilities.customize_kit === false) {
+          eligibilityError = 'Customize Kits are currently disabled for this warehouse.';
+        } else if (kitCategoryType.includes('bulk') && capDoc.capabilities.bulk_kit === false) {
+          eligibilityError = 'Bulk Kits are currently disabled for this warehouse.';
+        } else if (!kitCategoryType.includes('custom') && !kitCategoryType.includes('bulk') && capDoc.capabilities.combo_kit === false) {
+          eligibilityError = 'Combo Kits are currently disabled for this warehouse.';
         }
-      } catch (geoErr) {
-        console.warn('Geolocation fallback lookup warning:', geoErr.message);
       }
+
+      if (!eligibilityError) {
+        const activationDoc = await WarehouseKitActivation.findOne({
+          warehouse_id: selectedWarehouse._id,
+          combo_kit_id: targetKitId,
+          is_combokit_active: true,
+          is_active: true,
+          deleted_at: null
+        }).lean();
+
+        const requiredOrderTypeKey = normalizedOrderType === 'trial'
+          ? 'trial_order'
+          : (normalizedOrderType === 'po' ? 'po_order' : 'loose_order');
+
+        if (!activationDoc) {
+          eligibilityError = 'Selected kit is not activated in the mapped warehouse.';
+        } else if (
+          Array.isArray(selectedWarehouse.order_fulfillment_types) &&
+          selectedWarehouse.order_fulfillment_types.length > 0 &&
+          !selectedWarehouse.order_fulfillment_types.includes(requiredOrderTypeKey)
+        ) {
+          eligibilityError = `${normalizedOrderType.toUpperCase()} orders are not enabled for this warehouse.`;
+        }
+      }
+
+      // Stock check applies ONLY to Trial Kits (Loose & PO do NOT check stock)
+      if (!eligibilityError && normalizedOrderType === 'trial') {
+        const { TrialKitInventory } = require('../../../admin-panel/models/india_solarshop_db');
+        const trialInvDocs = await TrialKitInventory.find({
+          combo_kit_id: targetKitId,
+          status: 'active',
+          $or: [
+            { warehouse_id: selectedWarehouse._id },
+            { warehouse_id: null },
+            { warehouse_id: { $exists: false } }
+          ]
+        }).lean();
+
+        const totalTrialStock = (trialInvDocs || []).reduce(
+          (sum, inv) => sum + Math.max(0, Number(inv.available_stock || 0)),
+          0
+        );
+        if (totalTrialStock <= 0) {
+          eligibilityError = 'Trial kit stock is currently unavailable at the mapped warehouse.';
+        }
+      }
+    }
+
+    if (eligibilityError) {
+      return res.status(200).json({
+        success: true,
+        data: {
+          pincode: cleanPincode,
+          order_type: normalizedOrderType,
+          is_serviceable: false,
+          manual_quote: true,
+          availability_status: 'unavailable',
+          state_name: resolvedStateName || geoDistrict?.level_1?.name || null,
+          district_name: geoDistrict?.name || null,
+          warehouse: selectedWarehouse ? {
+            id: selectedWarehouse._id.toString(),
+            code: selectedWarehouse.warehouse_code,
+            name: selectedWarehouse.warehouse_name || selectedWarehouse.name,
+            type: selectedWarehouse.warehouse_type || 'master',
+          } : null,
+          delivery_cost: 0,
+          formatted_delivery_cost: 'Unavailable / Manual Quote',
+          message: eligibilityError,
+        },
+      });
+    }
+
+    // Helper: lookup delivery rule preferring the mapped warehouse first
+    const findDeliveryRule = async (whFilter = {}) => {
+      const base = { pincode: cleanPincode, is_active: true, ...whFilter };
+      if (targetKitId) {
+        const byKit = await PincodeDeliveryCost.findOne({ ...base, combo_kit_id: targetKitId }).lean();
+        if (byKit) return byKit;
+      }
+      const byPin = await PincodeDeliveryCost.findOne({ ...base, combo_kit_id: null }).lean();
+      if (byPin) return byPin;
+
+      if (geoDistrict) {
+        const distBase = { district_id: geoDistrict._id, is_active: true, ...whFilter };
+        if (targetKitId) {
+          const byDistKit = await PincodeDeliveryCost.findOne({ ...distBase, combo_kit_id: targetKitId }).lean();
+          if (byDistKit) return byDistKit;
+        }
+        const byDist = await PincodeDeliveryCost.findOne({ ...distBase, combo_kit_id: null }).lean();
+        if (byDist) return byDist;
+      }
+      return null;
+    };
+
+    const whScopeFilter = selectedWarehouse ? {
+      $or: [
+        { warehouse_id: selectedWarehouse._id },
+        { warehouse_code: selectedWarehouse.warehouse_code }
+      ]
+    } : {};
+
+    // 1. Warehouse-scoped rate rule first; for Loose/PO also allow general pincode rule if warehouse-specific not set
+    let rateRule = await findDeliveryRule(whScopeFilter);
+    let warehouseSpecificRateFound = Boolean(rateRule);
+    if (!rateRule && normalizedOrderType !== 'trial') {
+      rateRule = await findDeliveryRule({});
     }
 
     // Resolve order-type specific delivery cost
     let resolvedDeliveryCost = 0;
-    if (rateRule) {
-      if (normalizedOrderType === 'trial') {
-        resolvedDeliveryCost = rateRule.trial_delivery_cost !== undefined && rateRule.trial_delivery_cost !== null && rateRule.trial_delivery_cost > 0
-          ? Number(rateRule.trial_delivery_cost)
-          : Number(rateRule.delivery_cost || 0);
-      } else if (normalizedOrderType === 'po') {
-        resolvedDeliveryCost = rateRule.po_delivery_cost !== undefined && rateRule.po_delivery_cost !== null && rateRule.po_delivery_cost > 0
-          ? Number(rateRule.po_delivery_cost)
-          : Number(rateRule.delivery_cost || 0);
+    let resolvedPricingMode = 'fixed';
+    let isFreeDelivery = false;
+    let isServiceable = false;
+    let manualQuote = false;
+
+    if (normalizedOrderType === 'trial') {
+      // Trial Kit: Fixed PIN rate for mapped warehouse; if not set -> Free Delivery (₹0)
+      isServiceable = true;
+      if (warehouseSpecificRateFound && rateRule) {
+        const tCost = Number(rateRule.trial_delivery_cost || 0);
+        const fCost = Number(rateRule.delivery_cost || 0);
+        resolvedDeliveryCost = tCost > 0 ? tCost : fCost;
       } else {
-        resolvedDeliveryCost = rateRule.loose_delivery_cost !== undefined && rateRule.loose_delivery_cost !== null && rateRule.loose_delivery_cost > 0
-          ? Number(rateRule.loose_delivery_cost)
-          : Number(rateRule.delivery_cost || 0);
+        resolvedDeliveryCost = 0;
+      }
+      isFreeDelivery = resolvedDeliveryCost === 0;
+    } else {
+      // Loose / PO: Road-distance rate from mapped warehouse first, else configured fixed cost, else Manual Quote
+      if (rateRule) {
+        isServiceable = true;
+        const distKm = Number(rateRule.distance_km || 0);
+        const perKmRate = normalizedOrderType === 'po'
+          ? Number(rateRule.rate_per_km_po || 0)
+          : Number(rateRule.rate_per_km_loose || 0);
+        const baseCost = Number(rateRule.base_delivery_cost || 0);
+
+        if (distKm > 0 && perKmRate > 0) {
+          resolvedPricingMode = 'per_km';
+          resolvedDeliveryCost = Math.round(baseCost + distKm * perKmRate);
+        } else {
+          const orderSpecificCost = normalizedOrderType === 'po'
+            ? Number(rateRule.po_delivery_cost || 0)
+            : Number(rateRule.loose_delivery_cost || 0);
+          resolvedDeliveryCost = orderSpecificCost > 0 ? orderSpecificCost : Number(rateRule.delivery_cost || 0);
+        }
+      } else {
+        isServiceable = false;
+        manualQuote = true;
       }
     }
 
-    const isServiceable = Boolean(rateRule);
     const deliveryCost = resolvedDeliveryCost;
-    const stateName = rateRule?.state_name || locationFallback?.state_name || geoDistrict?.level_1?.name || null;
-    const districtName = rateRule?.district_name || locationFallback?.district_name || geoDistrict?.name || null;
+    const stateName = rateRule?.state_name || resolvedStateName || geoDistrict?.level_1?.name || null;
+    const districtName = rateRule?.district_name || geoDistrict?.name || null;
     const estMin = rateRule?.estimated_days_min || 3;
     const estMax = rateRule?.estimated_days_max || 7;
 
@@ -4169,22 +4353,32 @@ const calculate_pincode_delivery_cost = async (req, res) => {
         pincode: cleanPincode,
         order_type: normalizedOrderType,
         is_serviceable: isServiceable,
+        is_free_delivery: isFreeDelivery,
+        manual_quote: manualQuote,
+        availability_status: isServiceable ? 'available' : 'manual_quote',
         state_name: stateName,
         district_name: districtName,
-        warehouse: rateRule?.warehouse_name ? {
+        warehouse: selectedWarehouse ? {
+          id: selectedWarehouse._id.toString(),
+          code: selectedWarehouse.warehouse_code,
+          name: selectedWarehouse.warehouse_name || selectedWarehouse.name,
+          type: selectedWarehouse.warehouse_type || 'master',
+        } : (rateRule?.warehouse_name ? {
           code: rateRule.warehouse_code,
           name: rateRule.warehouse_name,
           type: rateRule.warehouse_type || 'master',
-        } : null,
-        pricing_mode: rateRule?.pricing_mode || 'fixed',
+        } : null),
+        pricing_mode: resolvedPricingMode,
         distance_km: rateRule?.distance_km || 0,
         delivery_cost: deliveryCost,
         rates_breakdown: {
           loose: rateRule ? Number(rateRule.loose_delivery_cost ?? rateRule.delivery_cost ?? 0) : 0,
           po: rateRule ? Number(rateRule.po_delivery_cost ?? rateRule.delivery_cost ?? 0) : 0,
-          trial: rateRule ? Number(rateRule.trial_delivery_cost ?? rateRule.delivery_cost ?? 0) : 0,
+          trial: normalizedOrderType === 'trial' ? deliveryCost : (rateRule ? Number(rateRule.trial_delivery_cost ?? rateRule.delivery_cost ?? 0) : 0),
         },
-        formatted_delivery_cost: `₹${deliveryCost.toLocaleString("en-IN")}`,
+        formatted_delivery_cost: isFreeDelivery
+          ? 'FREE (₹0)'
+          : (manualQuote ? 'Manual Quote Required' : `₹${deliveryCost.toLocaleString("en-IN")}`),
         estimated_days_min: estMin,
         estimated_days_max: estMax,
         estimated_timeline: `${estMin} - ${estMax} Business Days`,
@@ -4197,9 +4391,11 @@ const calculate_pincode_delivery_cost = async (req, res) => {
           gst_rate: gstRate,
           gst_amount: gstAmount,
         },
-        message: isServiceable
-          ? `Delivery available to ${districtName ? districtName + ', ' : ''}${stateName || ''} (${cleanPincode}) for ${normalizedOrderType.toUpperCase()} order`
-          : `Delivery charge not configured for PIN ${cleanPincode}. Standard rates may apply.`,
+        message: isFreeDelivery
+          ? `Free Trial delivery from ${selectedWarehouse?.warehouse_name || selectedWarehouse?.warehouse_code} to ${districtName ? districtName + ', ' : ''}${stateName || ''} (${cleanPincode})`
+          : isServiceable
+            ? `Delivery available from ${selectedWarehouse?.warehouse_name || selectedWarehouse?.warehouse_code} to ${districtName ? districtName + ', ' : ''}${stateName || ''} (${cleanPincode}) for ${normalizedOrderType.toUpperCase()} order`
+            : `Manual quote required or delivery unavailable for PIN ${cleanPincode}.`,
       },
     });
   } catch (error) {

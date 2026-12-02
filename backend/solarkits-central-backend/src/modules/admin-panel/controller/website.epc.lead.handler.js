@@ -247,6 +247,70 @@ exports.get_active_states = async (req, res) => {
 };
 
 /**
+ * 2b. PUBLIC: Get Live Configured Kits by Type (Combo Kits, Govt Tender Kits, Customize Kits)
+ * GET /api/india/v1/website-leads/kit-options
+ */
+exports.get_kit_options = async (req, res) => {
+  try {
+    const db = mongoose.connection.db;
+    const { GovtTenderKit } = require('../models/india_solarshop_db');
+
+    const [k1, k2, customKits, govtKits] = await Promise.all([
+      db.collection('pc_comobo_kit').find({ deleted_at: null, is_active: { $ne: false } }).toArray().catch(() => []),
+      db.collection('pc_combo_kits').find({ deleted_at: null, is_active: { $ne: false } }).toArray().catch(() => []),
+      db.collection('pc_customize_kits').find({ deleted_at: null, is_active: { $ne: false } }).toArray().catch(() => []),
+      GovtTenderKit ? GovtTenderKit.find({ deleted_at: null, is_active: { $ne: false } }).lean().catch(() => []) : [],
+    ]);
+
+    const comboMap = new Map();
+    [...k1, ...k2].forEach((k) => {
+      if (k && k._id) comboMap.set(k._id.toString(), k);
+    });
+
+    const kits = [];
+    comboMap.forEach((k) => {
+      kits.push({
+        id: k._id.toString(),
+        name: k.name || k.kit_name || 'Solar Combo Kit',
+        capacity: k.capacity || '',
+        kit_type: 'Combo Kits',
+      });
+    });
+
+    (customKits || []).forEach((k) => {
+      if (!k || !k._id) return;
+      kits.push({
+        id: k._id.toString(),
+        name: k.name || k.kit_name || 'Customize Solar Kit',
+        capacity: k.capacity || '',
+        kit_type: 'Customize Kits',
+      });
+    });
+
+    (govtKits || []).forEach((g) => {
+      const baseKit = g.combo_kit_id ? comboMap.get(g.combo_kit_id.toString()) : null;
+      const gName = g.display_name || baseKit?.name || 'Govt Tender Kit';
+      kits.push({
+        id: g._id.toString(),
+        name: g.state_name ? `${gName} (${g.state_name})` : gName,
+        capacity: baseKit?.capacity || '',
+        kit_type: 'Government Tender Kits',
+      });
+    });
+
+    const kitTypes = Array.from(new Set(kits.map((k) => k.kit_type)));
+    return res.json({
+      success: true,
+      kit_types: kitTypes,
+      kits,
+    });
+  } catch (error) {
+    console.error('Error fetching live kit options:', error);
+    return res.status(500).json({ success: false, message: 'Failed to load kit options' });
+  }
+};
+
+/**
  * 3. ADMIN: Get Live BDE List for Assignment Dropdown
  * GET /admin-api/website-leads/bdes
  */

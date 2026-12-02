@@ -56,7 +56,6 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
     inverter: false,
     battery: false
   });
-  const [showInStockOnly, setShowInStockOnly] = useState(false);
   const [selectedTiers, setSelectedTiers] = useState([]);
 
   const [searchParams] = useSearchParams();
@@ -750,7 +749,6 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
     });
     setSearchTerm("");
     setSelectedCapacity(null);
-    setShowInStockOnly(false);
     setSelectedTiers([]);
   };
 
@@ -845,13 +843,6 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
         k.variants?.some(v =>
           selectedTiers.includes(v.productTier?.toLowerCase())
         )
-      );
-    }
-
-    // Stock filter
-    if (showInStockOnly) {
-      result = result.filter((k) =>
-        k.variants?.some(v => v.inStock === true)
       );
     }
 
@@ -1062,19 +1053,13 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
     });
 
     return result;
-  }, [availableKits, searchTerm, filters, showInStockOnly, selectedTiers, selectedCapacity]);
+  }, [availableKits, searchTerm, filters, selectedTiers, selectedCapacity]);
 
   const activeFiltersCount = useMemo(
     () => Object.values(filters).filter((v) => v !== "all").length +
-      (showInStockOnly ? 1 : 0) +
       selectedTiers.length +
       (selectedCapacity !== null ? 1 : 0),
-    [filters, showInStockOnly, selectedTiers, selectedCapacity]
-  );
-
-  const inStockKitsCount = useMemo(() =>
-    availableKits.filter(kit => kit.variants?.some(v => v.inStock)).length,
-    [availableKits]
+    [filters, selectedTiers, selectedCapacity]
   );
 
 
@@ -1196,32 +1181,6 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
                     <FiX size={16} />
                   </IconButton>
                 )}
-              </div>
-
-              {/* In Stock Filter */}
-              <div className="p-4 border border-border rounded-xl bg-surface-hover">
-                <label className="flex items-center gap-3 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={showInStockOnly}
-                    onChange={(e) => setShowInStockOnly(e.target.checked)}
-                    className="hidden"
-                  />
-                  <div className={`flex items-center justify-center w-5 h-5 border rounded-md transition-all ${showInStockOnly
-                    ? "bg-gradient-to-r from-primary to-primary-end border-primary text-white"
-                    : "border-border text-transparent"
-                    }`}>
-                    {showInStockOnly && <FiCheckSquare size={14} />}
-                  </div>
-                  <div className="flex-1">
-                    <span className={`font-medium ${showInStockOnly ? 'text-primary dark:text-info ' : 'text-text-primary dark:text-info '}`}>
-                      Show In Stock Only
-                    </span>
-                    <p className="text-xs text-text-secondary mt-1">
-                      {inStockKitsCount} of {availableKits.length} kits available
-                    </p>
-                  </div>
-                </label>
               </div>
 
               {/* Quick Filters */}
@@ -1401,7 +1360,6 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
             <div className="bg-white/10 backdrop-blur-sm px-4 py-2 rounded-xl border border-white/20">
               <span className="text-white font-semibold text-sm lg:text-base">
                 {finalKits.length} of {availableKits.length} kits
-                {showInStockOnly && ` (${inStockKitsCount} in stock)`}
               </span>
             </div>
           </div>
@@ -1611,23 +1569,6 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
                 <span>⭐ Our Best Sellers</span>
               </button>
 
-              {/* In Stock Toggle */}
-              <Button
-                onClick={() => setShowInStockOnly(!showInStockOnly)}
-                variant={showInStockOnly ? "success" : "secondary"}
-                size="md"
-                leftIcon={showInStockOnly ? <FiCheckSquare size={18} /> : <FiSquare size={18} />}
-                className={showInStockOnly ? "bg-green-50 border-green-200 text-green-700" : ""}
-              >
-                <span className="flex">In Stock Only
-                  {showInStockOnly && (
-                    <span className="ml-2 bg-surface text-green-700 rounded-full w-5 h-5 text-xs flex items-center justify-center font-bold">
-                      {inStockKitsCount}
-                    </span>
-                  )}
-                </span>
-              </Button>
-
               {/* Reset */}
               {(activeFiltersCount > 0 || searchTerm) && (
                 <Button onClick={clearAllFilters} variant="primary" size="md" leftIcon={<FiRefreshCw size={16} />}>
@@ -1656,16 +1597,6 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
                   <FiList size={16} />
                 </IconButton>
               </div>
-
-              <Button
-                onClick={() => setShowInStockOnly(!showInStockOnly)}
-                variant={showInStockOnly ? "success" : "secondary"}
-                size="md"
-                leftIcon={showInStockOnly ? <FiCheckSquare size={16} /> : <FiSquare size={16} />}
-                className={`flex-1 min-w-[110px] ${showInStockOnly ? "bg-green-50 border-green-200 text-green-700" : ""}`}
-              >
-                In Stock
-              </Button>
 
               <Button
                 onClick={() => setIsCompareDrawerOpen(true)}
@@ -1896,22 +1827,29 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
             {finalKits.length === 0 ? (
               <div className="bg-surface rounded-xl p-12 text-center border border-border shadow-sm">
                 <div className="w-20 h-20 bg-primary/10 rounded-full flex items-center justify-center mx-auto mb-4">
-                  <FiSearch size={32} className="text-primary dark:text-info" />
+                  {availableKits.length === 0 ? (
+                    <FiPackage size={32} className="text-primary dark:text-info" />
+                  ) : (
+                    <FiSearch size={32} className="text-primary dark:text-info" />
+                  )}
                 </div>
-                <h3 className="text-2xl font-semibold text-text-primary dark:text-info mb-2">No kits found</h3>
+                <h3 className="text-2xl font-semibold text-text-primary dark:text-info mb-2">
+                  {availableKits.length === 0 ? "Kits are coming soon" : "No kits found"}
+                </h3>
                 <p className="text-text-secondary mb-6 max-w-md mx-auto">
-                  {showInStockOnly
-                    ? "No in-stock kits match your search criteria. Try adjusting your filters or showing all items."
+                  {availableKits.length === 0
+                    ? "Yet there are no kits available for this cluster or warehouse. Please check back soon or change your delivery location."
                     : "Try adjusting your search criteria or filters to find more options."
                   }
                 </p>
                 <div className="flex flex-wrap gap-3 justify-center">
-                  <Button onClick={clearAllFilters} variant="primary" size="lg">
-                    Clear All Filters
-                  </Button>
-                  {showInStockOnly && (
-                    <Button onClick={() => setShowInStockOnly(false)} variant="secondary" size="lg">
-                      Show All Items
+                  {availableKits.length === 0 ? (
+                    <Button onClick={() => setLocationModalOpen(true)} variant="primary" size="lg">
+                      Change Location
+                    </Button>
+                  ) : (
+                    <Button onClick={clearAllFilters} variant="primary" size="lg">
+                      Clear All Filters
                     </Button>
                   )}
                 </div>

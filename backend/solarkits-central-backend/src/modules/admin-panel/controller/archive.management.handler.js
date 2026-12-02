@@ -393,7 +393,7 @@ exports.archive_entity = async (req, res) => {
     if (!doc) {
       return res.status(404).json({ status: 'error', message: `${cfg.label} not found` });
     }
-    if (entityType === 'cms_user' && (doc.is_system || doc.is_protected)) {
+    if (entityType === 'cms_user' && String(doc.email || '').toLowerCase() === 'ravi@sunnovative.com') {
       return res.status(403).json({ status: 'error', message: 'System or protected admin accounts cannot be archived.' });
     }
     if (entityType === 'cms_user' && String(doc._id) === String(req.user?.id)) {
@@ -496,7 +496,7 @@ exports.permanent_delete_entity = async (req, res) => {
     if (!doc.is_archived) {
       return res.status(400).json({ status: 'error', message: 'Only archived records can be permanently deleted. Please archive it first.' });
     }
-    if (entityType === 'cms_user' && (doc.is_system || doc.is_protected)) {
+    if (entityType === 'cms_user' && String(doc.email || '').toLowerCase() === 'ravi@sunnovative.com') {
       return res.status(403).json({ status: 'error', message: 'System or protected admin accounts cannot be deleted.' });
     }
 

@@ -8,11 +8,12 @@ import { MdOutlineSecurity, MdOutlineDisplaySettings } from "react-icons/md";
 import Button from "../components/Button";
 import CustomInput from "../components/CustomInput";
 import PageHeader from "../components/PageHeader";
-
+import SelfPasswordResetModal from "../../../components/SelfPasswordResetModal";
 
 export default function AccountSettings() {
     const { user } = useSelector((state) => state.user_slice);
     const [activeTab, setActiveTab] = useState('profile');
+    const [resetModalOpen, setResetModalOpen] = useState(false);
 
     const tabs = [
         { id: 'profile', name: 'Profile', icon: HiUser },
@@ -127,10 +128,10 @@ export default function AccountSettings() {
                                             </div>
                                             <div>
                                                 <h4 className="font-bold text-text-primary">Change Password</h4>
-                                                <p className="text-xs text-text-secondary mt-1">Last changed 3 months ago.</p>
+                                                <p className="text-xs text-text-secondary mt-1">Reset your own password via Email or SMS OTP.</p>
                                             </div>
                                         </div>
-                                        <Button variant="ghost" className="rounded-xl border border-border">Update</Button>
+                                        <Button variant="ghost" onClick={() => setResetModalOpen(true)} className="rounded-xl border border-border">Update</Button>
                                     </div>
                                 </div>
                             </div>
@@ -149,6 +150,12 @@ export default function AccountSettings() {
                     </div>
                 </div>
             </div>
+
+            <SelfPasswordResetModal
+                open={resetModalOpen}
+                onClose={() => setResetModalOpen(false)}
+                user={user}
+            />
         </div>
     );
 }

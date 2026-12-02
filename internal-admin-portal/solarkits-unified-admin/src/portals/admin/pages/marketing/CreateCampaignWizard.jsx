@@ -46,7 +46,7 @@ import IndiaTargetingMap from './components/IndiaTargetingMap';
 import WhatsAppStudio from './components/WhatsAppStudio';
 import EmailStudio from './components/EmailStudio';
 import DynamicStep3PurposeRenderer from './components/DynamicStep3PurposeRenderer';
-import { marketingHttp, extractApiError } from './services/marketingApi';
+import { marketingHttp, extractApiError, ADMIN_API_BASE } from './services/marketingApi';
 import {
   DEFAULT_EXECUTIVE_CREATIVE,
   groupPlatformLinks,
@@ -98,6 +98,7 @@ export default function CreateCampaignWizard() {
   const [marketingStates, setMarketingStates] = useState([]);
   const [leadSourcesList, setLeadSourcesList] = useState([]);
   const [groupsCatalogList, setGroupsCatalogList] = useState([]);
+  const [epcTypesCatalogList, setEpcTypesCatalogList] = useState([]);
   const [govtTenderConfigsList, setGovtTenderConfigsList] = useState([]);
   const [queueStatus, setQueueStatus] = useState(null);
   const [loadingData, setLoadingData] = useState(true);
@@ -144,6 +145,7 @@ export default function CreateCampaignWizard() {
     include_imported_leads: true,
     selectedLeadSources: [],
     selectedGroupNames: [],
+    selectedEpcTypes: [],
     audienceGroups: {
       registered: true,
       verified: true,
@@ -207,18 +209,21 @@ export default function CreateCampaignWizard() {
     async function loadResources() {
       setLoadingData(true);
       try {
-        const [resources, sendersRes, templatesRes, leadSrcRes, groupsRes, qStatus, mktStatesRes, tList] = await Promise.all([
+        const [resources, sendersRes, templatesRes, leadSrcRes, groupsRes, epcTypesRes, qStatus, mktStatesRes, tList] = await Promise.all([
           fetchMarketingMasterResources(true),
           marketingHttp.get('/senders').catch(() => null),
           marketingHttp.get('/templates').catch(() => null),
           fetchMarketingLeadSources().catch(() => []),
           marketingHttp.get('/groups').catch(() => null),
+          marketingHttp.get(`${ADMIN_API_BASE}/epc-types/active`).catch(() => null),
           fetchLiveQueueStatus(),
           fetchMarketingStates().catch(() => []),
           fetchLiveGovtTenderConfigs().catch(() => [])
         ]);
         if (!mounted) return;
         setGroupsCatalogList(Array.isArray(groupsRes?.data?.data) ? groupsRes.data.data : []);
+        const rawEpcTypes = epcTypesRes?.data?.data || epcTypesRes?.data?.types || [];
+        setEpcTypesCatalogList(Array.isArray(rawEpcTypes) ? rawEpcTypes : []);
 
         const normClusters = (resources.clusters || []).map((c) => ({
           ...c,
@@ -406,6 +411,7 @@ export default function CreateCampaignWizard() {
                 include_imported_leads: cmp.include_imported_leads !== false,
                 selectedLeadSources: Array.isArray(cmp.lead_sources) ? cmp.lead_sources : [],
                 selectedGroupNames: Array.isArray(cmp.group_names) ? cmp.group_names : [],
+                selectedEpcTypes: Array.isArray(cmp.epc_types) ? cmp.epc_types.map(String) : [],
                 audienceGroups: {
                   registered: cmp.epc_groups?.registered_epc ?? true,
                   verified: cmp.epc_groups?.verified_epc ?? false,
@@ -740,6 +746,7 @@ export default function CreateCampaignWizard() {
       group_ids: groupsCatalogList
         .filter((g) => (formData.selectedGroupNames || []).includes(g.name) && g._id)
         .map((g) => g._id),
+      epc_types: Array.isArray(formData.selectedEpcTypes) ? formData.selectedEpcTypes : [],
       require_consent: Boolean(formData.require_consent)
     };
   }, [
@@ -759,8 +766,22 @@ export default function CreateCampaignWizard() {
     formData.include_imported_leads,
     formData.selectedLeadSources,
     formData.selectedGroupNames,
+    formData.selectedEpcTypes,
     formData.require_consent
   ]);
+
+  const handleToggleEpcType = (typeId) => {
+    if (!typeId) return;
+    const idStr = String(typeId);
+    setFormData((prev) => {
+      const current = prev.selectedEpcTypes || [];
+      const exists = current.includes(idStr);
+      return {
+        ...prev,
+        selectedEpcTypes: exists ? current.filter((id) => id !== idStr) : [...current, idStr]
+      };
+    });
+  };
 
   const handleToggleGroupName = (groupName) => {
     if (!groupName) return;
@@ -1723,6 +1744,51 @@ export default function CreateCampaignWizard() {
                     </label>
                   ))}
                 </div>
+
+                {/* EPC Type Sub-Filter (from Settings -> EPC Types) */}
+                {epcTypesCatalogList.length > 0 && (
+                  <div className="pt-3 border-t border-slate-100 dark:border-slate-700/60 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider block">
+                          Filter by EPC Type (Sub-Type)
+                        </label>
+                        <p className="text-[11px] text-slate-500">
+                          Optional: Narrow down Registered / Verified / Buyer EPCs by their specific EPC Type.
+                        </p>
+                      </div>
+                      {(formData.selectedEpcTypes || []).length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setFormData((prev) => ({ ...prev, selectedEpcTypes: [] }))}
+                          className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200 cursor-pointer shrink-0"
+                        >
+                          All EPC Types
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {epcTypesCatalogList.map((et) => {
+                        const etId = String(et._id || et.id);
+                        const isSelected = (formData.selectedEpcTypes || []).includes(etId);
+                        return (
+                          <button
+                            key={etId}
+                            type="button"
+                            onClick={() => handleToggleEpcType(etId)}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer inline-flex items-center gap-1.5 ${
+                              isSelected
+                                ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                                : 'bg-slate-50 dark:bg-slate-900/40 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                            }`}
+                          >
+                            <span>{et.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {/* Consent & Uploaded / Website EPC Lead Source Inclusion */}
                 <div className="pt-3 border-t border-slate-100 dark:border-slate-700/60 space-y-3 text-xs">

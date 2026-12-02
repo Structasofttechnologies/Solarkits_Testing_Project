@@ -504,8 +504,8 @@ export default function BestSellerConfiguration({ moduleUniqueId = MODULE_UID })
       const res = await axios.patch(
         `${API_URL}/best-seller-configs/${item._id || item.id}/toggle-status?unique_id=${moduleUniqueId}&req_for=edit`,
         {
-          state_id: item.state_id,
-          district_id: item.district_id,
+          state_id: filterState ? item.state_id : null,
+          district_id: filterDistrict ? item.district_id : null,
           combo_kit_id: item.combo_kit_id?._id || item.combo_kit_id?.id || item.combo_kit_id
         },
         { headers: authHeaderObj() }
@@ -903,7 +903,7 @@ export default function BestSellerConfiguration({ moduleUniqueId = MODULE_UID })
               </span>
             </p>
             <p className="text-[11px] text-text-secondary mt-0.5">
-              Kits are ranked by live EPC bookings and demand volume in this area. Changing State or District updates regional rankings automatically.
+              Kits are auto-ranked by live India national sales volume. Use the Status toggle to turn any kit ON or OFF as a Best Seller.
             </p>
           </div>
         </div>
@@ -1103,17 +1103,6 @@ export default function BestSellerConfiguration({ moduleUniqueId = MODULE_UID })
                       {/* Actions */}
                       <td className="px-6 py-4 text-right whitespace-nowrap">
                         <div className="flex items-center justify-end gap-1.5">
-                          {!isTopOne && (
-                            <button
-                              type="button"
-                              onClick={() => handlePromoteToTop(item)}
-                              title="Promote to #1 Best Seller in this scope"
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 text-[11px] font-bold transition-all shadow-2xs hover:scale-105 cursor-pointer"
-                            >
-                              <FaCrown size={11} className="text-amber-500" />
-                              <span>Make #1</span>
-                            </button>
-                          )}
                           <button
                             type="button"
                             onClick={() => handleOpenEdit(item)}

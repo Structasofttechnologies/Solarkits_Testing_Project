@@ -25,8 +25,9 @@ import Dropdown from "@/components/Dropdown";
 import Loader from "@/components/Loader";
 import Dialog from "@/components/Dialog";
 import { authHeaderObj } from "@/app/authHeader";
+import { getAdminApiBaseUrl } from "@/utils/resolveApiUrl";
 
-const API_URL = import.meta.env.VITE_API_URL;
+const API_URL = getAdminApiBaseUrl();
 
 export default function WarehouseKitActivations({ moduleUniqueId = "ADM_WH_KIT_ACT" }) {
   const { countryName } = useParams();
@@ -111,20 +112,30 @@ export default function WarehouseKitActivations({ moduleUniqueId = "ADM_WH_KIT_A
       );
 
       if (currentCountryObj) {
-        // 2. Fetch states for active country
-        const statesRes = await axios.post(
-          `${API_URL}/geolocation/active-states?unique_id=${moduleUniqueId}&req_for=view`,
-          { country_id: currentCountryObj.id },
-          { headers: authHeaderObj() }
-        );
-        setStates(statesRes.data?.states || []);
+        const headers = authHeaderObj();
+        const [statesRes, warehousesRes, activationRes, clusterRes] = await Promise.allSettled([
+          axios.post(
+            `${API_URL}/geolocation/active-states?unique_id=${moduleUniqueId}&req_for=view`,
+            { country_id: currentCountryObj.id },
+            { headers }
+          ),
+          axios.get(
+            `${API_URL}/warehouses?unique_id=${moduleUniqueId}&req_for=view`,
+            { headers }
+          ),
+          axios.get(
+            `${API_URL}/solarshop/warehouse-kit-activations?unique_id=${moduleUniqueId}&req_for=view&country_id=${currentCountryObj.id}`,
+            { headers }
+          ),
+          axios.get(
+            `${API_URL}/solarshop/cluster-routing/clusters`,
+            { headers }
+          )
+        ]);
 
-        // 3. Fetch warehouses
-        const warehousesRes = await axios.get(
-          `${API_URL}/warehouses?unique_id=${moduleUniqueId}&req_for=view`,
-          { headers: authHeaderObj() }
-        );
-        const allWarehouses = warehousesRes.data?.warehouses || [];
+        setStates(statesRes.status === "fulfilled" ? (statesRes.value.data?.states || []) : []);
+
+        const allWarehouses = warehousesRes.status === "fulfilled" ? (warehousesRes.value.data?.warehouses || []) : [];
         const countryWarehouses = currentCountryObj
           ? allWarehouses.filter(
             (w) =>
@@ -134,29 +145,8 @@ export default function WarehouseKitActivations({ moduleUniqueId = "ADM_WH_KIT_A
           : allWarehouses;
         setWarehouses(countryWarehouses);
 
-        // 4. Fetch warehouse kit activations for this country
-        try {
-          const activationRes = await axios.get(
-            `${API_URL}/solarshop/warehouse-kit-activations?unique_id=${moduleUniqueId}&req_for=view&country_id=${currentCountryObj.id}`,
-            { headers: authHeaderObj() }
-          );
-          setActivations(activationRes.data?.data || []);
-        } catch (activationErr) {
-          console.error("Error fetching warehouse kit activations:", activationErr);
-          setActivations([]);
-        }
-
-        // 5. Fetch regional clusters (State-wise Cluster & Warehouse Routing)
-        try {
-          const clusterRes = await axios.get(
-            `${API_URL}/solarshop/cluster-routing/clusters`,
-            { headers: authHeaderObj() }
-          );
-          setClusters(clusterRes.data?.data || []);
-        } catch (clusterErr) {
-          console.warn("Error fetching regional clusters:", clusterErr);
-          setClusters([]);
-        }
+        setActivations(activationRes.status === "fulfilled" ? (activationRes.value.data?.data || []) : []);
+        setClusters(clusterRes.status === "fulfilled" ? (clusterRes.value.data?.data || []) : []);
       }
     } catch (error) {
       console.error("Error fetching warehouse kit activation data:", error);
@@ -777,8 +767,8 @@ export default function WarehouseKitActivations({ moduleUniqueId = "ADM_WH_KIT_A
                         }
                       }}
                       className={`flex items-start gap-3 p-4 rounded-xl border-2 cursor-pointer transition-all ${isChecked
-                          ? "border-primary bg-primary/5 shadow-xs"
-                          : "border-border hover:border-border-hover bg-surface"
+                        ? "border-primary bg-primary/5 shadow-xs"
+                        : "border-border hover:border-border-hover bg-surface"
                         }`}
                     >
                       <input
