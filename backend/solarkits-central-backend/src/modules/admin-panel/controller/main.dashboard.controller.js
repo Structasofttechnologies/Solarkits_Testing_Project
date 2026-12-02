@@ -191,10 +191,10 @@ const matchesGeoFields = (stateVal, districtVal, filterState, filterDistrict) =>
 const applyGeoQuery = (q, state, district, stateField = 'state_name', distField = 'district_name') => {
   const filter = { ...q };
   if (state && state !== 'all') {
-    filter[stateField] = { $regex: new RegExp(`^${escapeRegex(state)}$`, 'i') };
+    filter[stateField] = { $regex: new RegExp(`^${escapeRegex(state.trim())}$`, 'i') };
   }
   if (district && district !== 'all') {
-    filter[distField] = { $regex: new RegExp(`^${escapeRegex(district)}$`, 'i') };
+    filter[distField] = { $regex: new RegExp(`^${escapeRegex(district.trim())}$`, 'i') };
   }
   return filter;
 };
@@ -259,13 +259,43 @@ const resolveVisitSite = (visit = {}) =>
     landing_url: visit.landing_url,
   });
 
+/**
+ * Shared EPC classification helpers matching Approved Active Rule:
+ * - Registered EPC: Non-deleted, non-archived EpcAccount
+ * - Verified EPC: GST active, valid GSTIN (>=10 chars & not Pending), or gst_verification_status contains 'verified'
+ * - Active EPC: Verified EPC with activity within 30 days OR behavior_status active/loyal_repeat OR at least 1 non-cancelled order
+ */
 const isEpcVerified = (e = {}, includeApprovedStatus = false) =>
   Boolean(
     (includeApprovedStatus && (e.status === 'approved' || e.status === 'active')) ||
     e.is_gstin_active ||
     (e.gstin && e.gstin.length >= 10 && e.gstin !== 'Pending') ||
-    (e.gst_verification_status && e.gst_verification_status !== 'unverified' && e.gst_verification_status.includes('verified'))
+    (e.gst_verification_status &&
+      e.gst_verification_status !== 'unverified' &&
+      String(e.gst_verification_status).toLowerCase().includes('verified'))
   );
+
+const isEpcActive = (e = {}, epcOrderIds = null, thirtyDaysAgo = new Date(Date.now() - 30 * 86400000)) => {
+  if (!isEpcVerified(e)) return false;
+  const isRecent = Boolean(e.last_activity_at && new Date(e.last_activity_at) >= thirtyDaysAgo);
+  const hasBehaviorActive = e.behavior_status === 'active' || e.behavior_status === 'loyal_repeat';
+  const hasOrder = epcOrderIds ? epcOrderIds.has(String(e._id)) : false;
+  return isRecent || hasBehaviorActive || hasOrder;
+};
+
+const filterEpcsByStatus = (epcs = [], epcStatus = 'all', epcOrderIds = null) => {
+  const status = String(epcStatus || 'all').toLowerCase();
+  if (!status || status === 'all' || status === 'registered') return epcs;
+  const thirtyDaysAgo = new Date(Date.now() - 30 * 86400000);
+  if (status === 'verified') return epcs.filter((e) => isEpcVerified(e));
+  if (status === 'active') return epcs.filter((e) => isEpcActive(e, epcOrderIds, thirtyDaysAgo));
+  return epcs;
+};
+
+const getActiveEpcOrderIdSet = async () => {
+  const ids = await EpcOrder.distinct('epc_id', { order_status: { $ne: 'cancelled' }, epc_id: { $ne: null } }).catch(() => []);
+  return new Set((ids || []).map((id) => String(id)));
+};
 
 const classifyTrafficSource = (v = {}) => {
   const utmSource = (v.utm_source || '').trim().toLowerCase();
@@ -489,6 +519,8 @@ const computeOverviewKpis = ({
   currLeads,
   prevLeads,
   allEpcs,
+  epcOrderIds = null,
+  epcStatus = 'all',
   currBdeLeads,
   prevBdeLeads,
   currQuotes,
@@ -518,15 +550,12 @@ const computeOverviewKpis = ({
     (l) => ['Interested', 'Follow-up', 'Onboarding Started', 'Onboarded'].includes(l.lead_status) || l.gst_verified
   ).length;
 
-  const registeredEpcsCount = allEpcs.length;
-  const verifiedEpcsCount = allEpcs.filter((e) => isEpcVerified(e)).length;
+  const filteredEpcs = filterEpcsByStatus(allEpcs, epcStatus, epcOrderIds);
+  const registeredEpcsCount = filteredEpcs.length;
+  const verifiedEpcsCount = filteredEpcs.filter((e) => isEpcVerified(e)).length;
 
   const thirtyDaysAgo = new Date(Date.now() - 30 * 86400000);
-  const activeEpcsCount = allEpcs.filter((e) => {
-    const verified = isEpcVerified(e);
-    const isRecent = e.last_activity_at && new Date(e.last_activity_at) >= thirtyDaysAgo;
-    return verified && (isRecent || e.behavior_status === 'active' || e.behavior_status === 'loyal_repeat');
-  }).length;
+  const activeEpcsCount = filteredEpcs.filter((e) => isEpcActive(e, epcOrderIds, thirtyDaysAgo)).length;
 
   const currSalesLeads = currBdeLeads.length + currEnquiries;
   const prevSalesLeads = prevBdeLeads.length + prevEnquiries;
@@ -917,20 +946,13 @@ const computeEnquiryFunnel = (leads) => {
   };
 };
 
-const computeEpcNetwork = (allEpcs, allOrders) => {
-  const totalEpcs = allEpcs.length;
-  const verifiedEpcs = allEpcs.filter((e) => isEpcVerified(e)).length;
-  const pendingVerification = allEpcs.filter(
-    (e) => e.gst_verification_status === 'pending_admin' || (!e.gst_verification_status && !e.gstin)
-  ).length;
-  const rejectedEpcs = allEpcs.filter(
-    (e) => e.status === 'rejected' || (!isEpcVerified(e) && e.gst_verification_status === 'unverified')
-  ).length;
-
+const computeEpcNetwork = (rawEpcs, allOrders, epcStatus = 'all') => {
   const epcOrdersMap = new Map();
+  const epcOrderIds = new Set();
   allOrders.forEach((o) => {
     const eid = o.epc_id?.toString();
     if (!eid) return;
+    epcOrderIds.add(eid);
     let entry = epcOrdersMap.get(eid);
     if (!entry) {
       entry = { count: 0, orderValuePaise: 0 };
@@ -940,15 +962,21 @@ const computeEpcNetwork = (allEpcs, allOrders) => {
     entry.orderValuePaise += o.grand_total_paise || 0;
   });
 
+  const allEpcs = filterEpcsByStatus(rawEpcs, epcStatus, epcOrderIds);
+  const totalEpcs = allEpcs.length;
+  const verifiedEpcs = allEpcs.filter((e) => isEpcVerified(e)).length;
+  const pendingVerification = allEpcs.filter(
+    (e) => e.gst_verification_status === 'pending_admin' || (!e.gst_verification_status && !e.gstin)
+  ).length;
+  const rejectedEpcs = allEpcs.filter(
+    (e) => e.status === 'rejected' || (!isEpcVerified(e) && e.gst_verification_status === 'unverified')
+  ).length;
+
   const epcsWithOrders = allEpcs.filter((e) => epcOrdersMap.has(e._id.toString())).length;
   const epcsWithoutOrders = Math.max(0, totalEpcs - epcsWithOrders);
 
   const thirtyDaysAgo = new Date(Date.now() - 30 * 86400000);
-  const activeEpcs = allEpcs.filter((e) => {
-    const isRecent = e.last_activity_at && new Date(e.last_activity_at) >= thirtyDaysAgo;
-    return isEpcVerified(e) && (isRecent || epcOrdersMap.has(e._id.toString()));
-  }).length;
-
+  const activeEpcs = allEpcs.filter((e) => isEpcActive(e, epcOrderIds, thirtyDaysAgo)).length;
   const inactiveEpcs = Math.max(0, totalEpcs - activeEpcs);
 
   const topEpcs = allEpcs
@@ -1236,7 +1264,21 @@ const computeKitDemand = (quotes, orders, configuredKits) => {
   };
 };
 
-const computeGeographyAnalytics = ({ states, epcs, leads, orders, metric = 'revenue' }) => {
+const computeGeographyAnalytics = ({
+  states,
+  rawEpcs,
+  leads,
+  orders,
+  visits = [],
+  visitGroups = null,
+  epcStatus = 'all',
+  state = null,
+  metric = 'revenue',
+}) => {
+  const epcOrderIds = new Set(orders.map((o) => o.epc_id && String(o.epc_id)).filter(Boolean));
+  const thirtyDaysAgo = new Date(Date.now() - 30 * 86400000);
+  const epcs = filterEpcsByStatus(rawEpcs, epcStatus, epcOrderIds);
+
   const stateMap = {};
   const createStateBucket = (name, code) => ({
     state: name,
@@ -1250,9 +1292,10 @@ const computeGeographyAnalytics = ({ states, epcs, leads, orders, metric = 'reve
     revenue: 0,
     districts: {},
   });
-  const ensureDistrictBucket = (stateBucket, distName) => {
-    if (!stateBucket.districts[distName]) {
-      stateBucket.districts[distName] = {
+  const ensureDistrict = (stName, distName) => {
+    if (!stateMap[stName]) stateMap[stName] = createStateBucket(stName);
+    if (!stateMap[stName].districts[distName]) {
+      stateMap[stName].districts[distName] = {
         district: distName,
         visitors: 0,
         enquiries: 0,
@@ -1263,7 +1306,7 @@ const computeGeographyAnalytics = ({ states, epcs, leads, orders, metric = 'reve
         revenue: 0,
       };
     }
-    return stateBucket.districts[distName];
+    return stateMap[stName].districts[distName];
   };
 
   INDIA_STANDARD_STATES.forEach((nm) => {
@@ -1271,7 +1314,7 @@ const computeGeographyAnalytics = ({ states, epcs, leads, orders, metric = 'reve
   });
 
   (states || []).forEach((s) => {
-    const name = (s.name || s.state_name || '').trim();
+    const name = normalizeStateName(s.name || s.state_name);
     if (name && !stateMap[name]) {
       stateMap[name] = createStateBucket(name, s.code);
     }
@@ -1280,22 +1323,44 @@ const computeGeographyAnalytics = ({ states, epcs, leads, orders, metric = 'reve
   epcs.forEach((e) => {
     const s = normalizeStateName(e.state_name) || 'Other';
     const d = (e.district_name || 'Other').trim();
-    if (!stateMap[s]) stateMap[s] = createStateBucket(s);
-    const verified = isEpcVerified(e);
+    const dist = ensureDistrict(s, d);
     stateMap[s].registeredEpcs += 1;
-    if (verified) stateMap[s].activeEpcs += 1;
-
-    const dist = ensureDistrictBucket(stateMap[s], d);
     dist.registeredEpcs += 1;
-    if (verified) dist.activeEpcs += 1;
+
+    if (isEpcActive(e, epcOrderIds, thirtyDaysAgo)) {
+      stateMap[s].activeEpcs += 1;
+      dist.activeEpcs += 1;
+    }
   });
+
+  if (Array.isArray(visitGroups)) {
+    visitGroups.forEach((g) => {
+      const id = g._id || {};
+      if (!id.state_name && !id.district_name && !id.city_name) return;
+      const s = normalizeStateName(id.state_name) || 'Other';
+      const d = (id.district_name || id.city_name || 'Other').trim();
+      const cnt = Number(g.count) || 0;
+      const dist = ensureDistrict(s, d);
+      stateMap[s].visitors += cnt;
+      dist.visitors += cnt;
+    });
+  } else {
+    visits.forEach((v) => {
+      if (!v.state_name && !v.district_name && !v.city_name) return;
+      const s = normalizeStateName(v.state_name) || 'Other';
+      const d = (v.district_name || v.city_name || 'Other').trim();
+      const dist = ensureDistrict(s, d);
+      stateMap[s].visitors += 1;
+      dist.visitors += 1;
+    });
+  }
 
   leads.forEach((l) => {
     const s = normalizeStateName(l.state_name) || 'Other';
     const d = (l.district_name || 'Other').trim();
-    if (!stateMap[s]) stateMap[s] = createStateBucket(s);
+    const dist = ensureDistrict(s, d);
     stateMap[s].enquiries += 1;
-    ensureDistrictBucket(stateMap[s], d).enquiries += 1;
+    dist.enquiries += 1;
   });
 
   orders.forEach((o) => {
@@ -1307,23 +1372,25 @@ const computeGeographyAnalytics = ({ states, epcs, leads, orders, metric = 'reve
       (o.items || []).reduce((acc, it) => acc + (it.kit_capacity_kw || it.capacity_kw || 1) * (it.quantity || 1), 0) ||
       0;
 
-    if (!stateMap[s]) stateMap[s] = createStateBucket(s);
+    const dist = ensureDistrict(s, d);
     stateMap[s].confirmedOrders += 1;
     stateMap[s].revenue += rev;
     stateMap[s].estimatedDemandKw += kw;
 
-    const dist = ensureDistrictBucket(stateMap[s], d);
     dist.confirmedOrders += 1;
     dist.revenue += rev;
     dist.estimatedDemandKw += kw;
   });
 
-  const data = Object.values(stateMap).map((st) => ({
-    ...st,
-    isHighDemandLowCoverage: st.estimatedDemandKw >= 25 && st.activeEpcs < 2,
-    districtsCount: Object.keys(st.districts).length,
-    districtsList: Object.values(st.districts),
-  }));
+  const normalizedFilterState = state && state !== 'all' ? normalizeStateName(state).toLowerCase() : null;
+  const data = Object.values(stateMap)
+    .filter((st) => !normalizedFilterState || st.state.toLowerCase() === normalizedFilterState)
+    .map((st) => ({
+      ...st,
+      isHighDemandLowCoverage: st.estimatedDemandKw >= 25 && st.activeEpcs < 2,
+      districtsCount: Object.keys(st.districts).length,
+      districtsList: Object.values(st.districts),
+    }));
 
   return {
     success: true,
@@ -1338,10 +1405,6 @@ const CLUSTER_COLORS = [
   '#e11d48', '#0284c7',
 ];
 
-/**
- * Indexes records by clean(state)::clean(district) and empty-state::clean(district)
- * so per-cluster territory matching runs in O(districts) instead of O(clusters * records).
- */
 const buildTerritoryIndex = (records, getState, getDistrict) => {
   const byStateDist = new Map();
   const noStateByDist = new Map();
@@ -1400,7 +1463,18 @@ const buildTerritoryIndex = (records, getState, getDistrict) => {
   };
 };
 
-const computeClusterGeographyAnalytics = ({ clusters, epcs, leads, orders, metric = 'revenue' }) => {
+const computeClusterGeographyAnalytics = ({
+  clusters,
+  rawEpcs,
+  leads,
+  orders,
+  epcStatus = 'all',
+  metric = 'revenue',
+}) => {
+  const epcOrderIds = new Set(orders.map((o) => o.epc_id && String(o.epc_id)).filter(Boolean));
+  const thirtyDaysAgo = new Date(Date.now() - 30 * 86400000);
+  const epcs = filterEpcsByStatus(rawEpcs, epcStatus, epcOrderIds);
+
   const ordersIdx = buildTerritoryIndex(
     orders,
     (o) => o.delivery_address?.state_name,
@@ -1496,13 +1570,13 @@ const computeClusterGeographyAnalytics = ({ clusters, epcs, leads, orders, metri
 
     epcsIdx.getForCluster(clusterStateClean, assignedDistricts).forEach((e) => {
       clusterRegisteredEpcs += 1;
-      const verified = isEpcVerified(e);
-      if (verified) clusterActiveEpcs += 1;
+      const epcActive = isEpcActive(e, epcOrderIds, thirtyDaysAgo);
+      if (epcActive) clusterActiveEpcs += 1;
 
       const matchedDistrict = cleanToOrigDistrict.get(cleanGeoKey(e.district_name));
       if (matchedDistrict && districtMetrics[matchedDistrict]) {
         districtMetrics[matchedDistrict].registeredEpcs += 1;
-        if (verified) districtMetrics[matchedDistrict].activeEpcs += 1;
+        if (epcActive) districtMetrics[matchedDistrict].activeEpcs += 1;
       }
     });
 
@@ -1559,6 +1633,7 @@ const computeClusterGeographyAnalytics = ({ clusters, epcs, leads, orders, metri
         clusterOrders,
         clusterEnquiries,
         clusterActiveEpcs,
+        clusterRegisteredEpcs,
       };
     });
   });
@@ -1573,6 +1648,7 @@ const computeClusterGeographyAnalytics = ({ clusters, epcs, leads, orders, metri
     totalOrders: clusterSummaries.reduce((sum, c) => sum + c.confirmedOrders, 0),
     totalEnquiries: clusterSummaries.reduce((sum, c) => sum + c.enquiries, 0),
     totalActiveEpcs: clusterSummaries.reduce((sum, c) => sum + c.activeEpcs, 0),
+    totalRegisteredEpcs: clusterSummaries.reduce((sum, c) => sum + c.registeredEpcs, 0),
     totalDistrictsCovered: Object.keys(districtClusterMap).length,
   };
 
@@ -1763,7 +1839,6 @@ const computeInsightsAi = ({
     if (g.cluster_id) goalsByCluster.set(g.cluster_id.toString(), g);
   });
 
-  // Pre-index EPCs, Leads, WebsiteLeads, and Cluster location lookup to eliminate O(N*M) nested loops
   const epcTerritoryIdx = buildTerritoryIndex(allEpcs, (e) => e.state_name, (e) => e.district_name);
   const leadTerritoryIdx = buildTerritoryIndex(leads, (l) => l.state_name, (l) => l.district_name);
   const webLeadTerritoryIdx = buildTerritoryIndex(websiteLeads, (w) => w.state_name, (w) => w.district_name);
@@ -2468,6 +2543,7 @@ exports.get_dashboard_summary = async (req, res) => {
       endDate = '',
       state = 'all',
       district = 'all',
+      epcStatus = 'all',
       website = 'all',
       metric = 'revenue',
       status = 'all',
@@ -2478,7 +2554,7 @@ exports.get_dashboard_summary = async (req, res) => {
 
     const force = isForceRefresh(req.query);
     const benchmarkThreshold = Math.max(1, Number(minEpcs || epcBenchmark) || 50);
-    const cacheKey = `summary:${dateRange}:${startDate}:${endDate}:${state}:${district}:${website}:${metric}:${status}:${bde_id}:${benchmarkThreshold}`;
+    const cacheKey = `summary:${dateRange}:${startDate}:${endDate}:${state}:${district}:${epcStatus}:${website}:${metric}:${status}:${bde_id}:${benchmarkThreshold}`;
 
     const payload = await cachedRun(
       dashboardCache,
@@ -2492,9 +2568,25 @@ exports.get_dashboard_summary = async (req, res) => {
         if (status && status !== 'all') clusterQuery.status = status;
         if (bde_id && bde_id !== 'all') clusterQuery.primary_bde_id = bde_id;
 
+        const visitGeoMatch = applyGeoQuery(
+          buildVisitFilter(
+            {
+              $or: [
+                { state_name: { $nin: [null, ''] } },
+                { district_name: { $nin: [null, ''] } },
+                { city_name: { $nin: [null, ''] } },
+              ],
+            },
+            website
+          ),
+          state,
+          district
+        );
+
         // Fetch every required collection ONCE in parallel with tight field projections
         const [
           windowVisits,
+          geoVisitGroups,
           allEpcs,
           archivedEpcIds,
           allEpcLeads,
@@ -2509,6 +2601,15 @@ exports.get_dashboard_summary = async (req, res) => {
           clusterGoals,
         ] = await Promise.all([
           UtmVisit.find(buildDateMatch('created_at', prevStart, currentEnd), UTM_VISIT_SELECT).lean().catch(() => []),
+          UtmVisit.aggregate([
+            { $match: visitGeoMatch },
+            {
+              $group: {
+                _id: { state_name: '$state_name', district_name: '$district_name', city_name: '$city_name' },
+                count: { $sum: 1 },
+              },
+            },
+          ]).catch(() => []),
           EpcAccount.find({ deleted_at: null, is_archived: { $ne: true } }, EPC_ACCOUNT_SELECT).lean().catch(() => []),
           getCachedArchivedEpcIds(force),
           EpcLead.find({}, EPC_LEAD_SELECT).lean().catch(() => []),
@@ -2547,7 +2648,12 @@ exports.get_dashboard_summary = async (req, res) => {
         );
 
         const geoEpcs = allEpcs.filter((e) => matchesGeoFields(e.state_name, e.district_name, state, district));
+        const geoClusterEpcs =
+          district && district !== 'all'
+            ? allEpcs.filter((e) => eqIgnoreCase(e.district_name, district))
+            : allEpcs;
 
+        const geoLeadsAllTime = allEpcLeads.filter((l) => matchesGeoFields(l.state_name, l.district_name, state, district));
         const currLeadsAllGeo = allEpcLeads.filter((l) => inDateWindow(l.created_at, currentStart, currentEnd));
         const currLeadsGeo = currLeadsAllGeo.filter((l) => matchesGeoFields(l.state_name, l.district_name, state, district));
         const prevLeadsGeo = allEpcLeads.filter(
@@ -2582,8 +2688,12 @@ exports.get_dashboard_summary = async (req, res) => {
         );
 
         const nonCancelledOrders = allRelevantOrders.filter((o) => o.order_status !== 'cancelled');
+        const epcOrderIdsAll = new Set(nonCancelledOrders.map((o) => o.epc_id && String(o.epc_id)).filter(Boolean));
         const nonCancelledNonArchivedOrders = nonCancelledOrders.filter(
           (o) => !o.epc_id || !archivedEpcSet.has(String(o.epc_id))
+        );
+        const geoOrdersNonArchived = nonCancelledNonArchivedOrders.filter((o) =>
+          matchesGeoFields(o.delivery_address?.state_name, o.delivery_address?.district_name, state, district)
         );
         const activeQuotesForInsights = allQuotes.filter(
           (q) => !['cancelled', 'lost', 'expired', 'converted'].includes(q.status)
@@ -2595,6 +2705,8 @@ exports.get_dashboard_summary = async (req, res) => {
           currLeads: currLeadsGeo,
           prevLeads: prevLeadsGeo,
           allEpcs: geoEpcs,
+          epcOrderIds: epcOrderIdsAll,
+          epcStatus,
           currBdeLeads: currBdeLeadsGeo,
           prevBdeLeads: prevBdeLeadsGeo,
           currQuotes: currQuotesGeo,
@@ -2607,7 +2719,7 @@ exports.get_dashboard_summary = async (req, res) => {
 
         const websitePerformance = computeWebsitePerformance(currVisitsAllSites, website);
         const enquiryFunnel = computeEnquiryFunnel(currLeadsGeo);
-        const epcNetwork = computeEpcNetwork(geoEpcs, nonCancelledNonArchivedOrders);
+        const epcNetwork = computeEpcNetwork(geoEpcs, nonCancelledNonArchivedOrders, epcStatus);
         const salesPipeline = computeSalesPipeline(currBdeLeadsGeo, currLeadsGeo, currQuotesAllGeo, currOrdersAllGeo);
         const conversions = computeConversionAnalytics({
           visits: currVisitsWeb,
@@ -2625,16 +2737,20 @@ exports.get_dashboard_summary = async (req, res) => {
         );
         const geography = computeGeographyAnalytics({
           states: geoStates,
-          epcs: allEpcs,
-          leads: allEpcLeads,
-          orders: nonCancelledNonArchivedOrders,
+          rawEpcs: geoEpcs,
+          leads: geoLeadsAllTime,
+          orders: geoOrdersNonArchived,
+          visitGroups: geoVisitGroups,
+          epcStatus,
+          state,
           metric,
         });
         const clusterGeography = computeClusterGeographyAnalytics({
           clusters,
-          epcs: allEpcs,
+          rawEpcs: geoClusterEpcs,
           leads: allEpcLeads,
           orders: nonCancelledOrders,
+          epcStatus,
           metric,
         });
         const revenueMargin = computeRevenueMargin(currOrdersGeo, configuredKits);
@@ -2690,7 +2806,7 @@ exports.get_dashboard_summary = async (req, res) => {
 
 exports.get_overview_kpis = async (req, res) => {
   try {
-    const { dateRange, startDate, endDate, state, district, website } = req.query;
+    const { dateRange, startDate, endDate, state, district, website, epcStatus } = req.query;
     const { currentStart, currentEnd, prevStart, prevEnd } = getDateRanges(dateRange, startDate, endDate);
 
     const [
@@ -2699,6 +2815,7 @@ exports.get_overview_kpis = async (req, res) => {
       currLeads,
       prevLeads,
       allEpcs,
+      epcOrderIds,
       currBdeLeads,
       prevBdeLeads,
       currQuotes,
@@ -2724,6 +2841,7 @@ exports.get_overview_kpis = async (req, res) => {
       )
         .lean()
         .catch(() => []),
+      getActiveEpcOrderIdSet(),
       BDELead.find(applyGeoQuery(buildDateMatch('created_at', currentStart, currentEnd), state, district), BDE_LEAD_SELECT)
         .lean()
         .catch(() => []),
@@ -2763,6 +2881,8 @@ exports.get_overview_kpis = async (req, res) => {
         currLeads,
         prevLeads,
         allEpcs,
+        epcOrderIds,
+        epcStatus,
         currBdeLeads,
         prevBdeLeads,
         currQuotes,
@@ -2826,13 +2946,13 @@ exports.get_enquiry_funnel = async (req, res) => {
 
 exports.get_epc_network = async (req, res) => {
   try {
-    const { state, district } = req.query;
+    const { state, district, epcStatus } = req.query;
     const query = { deleted_at: null, is_archived: { $ne: true } };
-    if (state && state !== 'all') query.state_name = state;
-    if (district && district !== 'all') query.district_name = district;
+    if (state && state !== 'all') query.state_name = { $regex: new RegExp(`^${escapeRegex(state.trim())}$`, 'i') };
+    if (district && district !== 'all') query.district_name = { $regex: new RegExp(`^${escapeRegex(district.trim())}$`, 'i') };
 
     const archivedEpcIds = await getCachedArchivedEpcIds(isForceRefresh(req.query));
-    const [allEpcs, allOrders] = await Promise.all([
+    const [rawEpcs, allOrders] = await Promise.all([
       EpcAccount.find(query, EPC_ACCOUNT_SELECT).lean().catch(() => []),
       EpcOrder.find(
         { order_status: { $ne: 'cancelled' }, epc_id: { $nin: archivedEpcIds } },
@@ -2842,7 +2962,7 @@ exports.get_epc_network = async (req, res) => {
         .catch(() => []),
     ]);
 
-    return res.status(200).json(computeEpcNetwork(allEpcs, allOrders));
+    return res.status(200).json(computeEpcNetwork(rawEpcs, allOrders, epcStatus));
   } catch (error) {
     console.error('[MainDashboard] EPC Network error:', error);
     return res.status(500).json({ success: false, message: 'Failed to aggregate EPC network', error: error.message });
@@ -2957,28 +3077,48 @@ exports.get_kit_demand = async (req, res) => {
 
 exports.get_geography_analytics = async (req, res) => {
   try {
-    const { metric = 'revenue' } = req.query;
+    const { metric = 'revenue', state, district, epcStatus, website } = req.query;
     const force = isForceRefresh(req.query);
     const archivedEpcIds = await getCachedArchivedEpcIds(force);
 
-    const [states, epcs, leads, orders] = await Promise.all([
+    const [states, rawEpcs, leads, orders, visits] = await Promise.all([
       getCachedGeoStates(force),
       EpcAccount.find(
-        { deleted_at: null, is_archived: { $ne: true } },
-        'state_name district_name gstin gst_verification_status is_gstin_active'
+        applyGeoQuery({ deleted_at: null, is_archived: { $ne: true } }, state, district),
+        'state_name district_name gstin gst_verification_status is_gstin_active last_activity_at behavior_status'
       )
         .lean()
         .catch(() => []),
-      EpcLead.find({}, 'state_name district_name').lean().catch(() => []),
+      EpcLead.find(applyGeoQuery({}, state, district), 'state_name district_name lead_status').lean().catch(() => []),
       EpcOrder.find(
-        { order_status: { $ne: 'cancelled' }, epc_id: { $nin: archivedEpcIds } },
-        'delivery_address grand_total_paise order_load_metrics items.kit_capacity_kw items.capacity_kw items.quantity'
+        applyGeoQuery(
+          { order_status: { $ne: 'cancelled' }, epc_id: { $nin: archivedEpcIds } },
+          state,
+          district,
+          'delivery_address.state_name',
+          'delivery_address.district_name'
+        ),
+        'epc_id delivery_address grand_total_paise order_load_metrics items.kit_capacity_kw items.capacity_kw items.quantity'
       )
+        .lean()
+        .catch(() => []),
+      UtmVisit.find(applyGeoQuery(buildVisitFilter({}, website), state, district), 'state_name district_name city_name')
         .lean()
         .catch(() => []),
     ]);
 
-    return res.status(200).json(computeGeographyAnalytics({ states, epcs, leads, orders, metric }));
+    return res.status(200).json(
+      computeGeographyAnalytics({
+        states,
+        rawEpcs,
+        leads,
+        orders,
+        visits,
+        epcStatus,
+        state,
+        metric,
+      })
+    );
   } catch (error) {
     console.error('[MainDashboard] Geography Analytics error:', error);
     return res.status(500).json({ success: false, message: 'Failed to aggregate geography analytics', error: error.message });
@@ -2991,7 +3131,7 @@ exports.get_geography_analytics = async (req, res) => {
 
 exports.get_cluster_geography_analytics = async (req, res) => {
   try {
-    const { metric = 'revenue', state, status, bde_id } = req.query;
+    const { metric = 'revenue', state, district, epcStatus, status, bde_id } = req.query;
 
     const clusterQuery = { deleted_at: null, is_active: true };
     if (state && state !== 'all') {
@@ -3004,28 +3144,42 @@ exports.get_cluster_geography_analytics = async (req, res) => {
       clusterQuery.primary_bde_id = bde_id;
     }
 
-    const [clusters, epcs, leads, orders] = await Promise.all([
+    const epcQuery = { deleted_at: null, is_archived: { $ne: true } };
+    if (district && district !== 'all') {
+      epcQuery.district_name = new RegExp(`^${escapeRegex(district.trim())}$`, 'i');
+    }
+
+    const [clusters, rawEpcs, leads, orders] = await Promise.all([
       FranchiseeCluster.find(clusterQuery)
         .populate('assigned_franchisee_id', 'business_name company_name name phone store_name')
         .populate('primary_bde_id', 'full_name name employee_id mobile_number')
         .lean()
         .catch(() => []),
       EpcAccount.find(
-        { deleted_at: null, is_archived: { $ne: true } },
-        'state_name district_name gstin gst_verification_status is_gstin_active created_at'
+        epcQuery,
+        'state_name district_name gstin gst_verification_status is_gstin_active last_activity_at behavior_status created_at'
       )
         .lean()
         .catch(() => []),
       EpcLead.find({}, 'state_name district_name cluster_id').lean().catch(() => []),
       EpcOrder.find(
         { order_status: { $ne: 'cancelled' } },
-        'delivery_address grand_total_paise order_load_metrics items.kit_capacity_kw items.capacity_kw items.quantity'
+        'epc_id delivery_address grand_total_paise order_load_metrics items.kit_capacity_kw items.capacity_kw items.quantity'
       )
         .lean()
         .catch(() => []),
     ]);
 
-    return res.status(200).json(computeClusterGeographyAnalytics({ clusters, epcs, leads, orders, metric }));
+    return res.status(200).json(
+      computeClusterGeographyAnalytics({
+        clusters,
+        rawEpcs,
+        leads,
+        orders,
+        epcStatus,
+        metric,
+      })
+    );
   } catch (error) {
     console.error('[MainDashboard] Cluster Geography Analytics error:', error);
     return res.status(500).json({
@@ -3090,6 +3244,7 @@ exports.get_drill_down_records = async (req, res) => {
       cluster,
       district,
       website,
+      epcStatus,
       dateRange = 'last_30_days',
       startDate,
       endDate,
@@ -3157,45 +3312,24 @@ exports.get_drill_down_records = async (req, res) => {
       if (state && state !== 'all') q.state_name = new RegExp(`^${escapeRegex(state.trim())}$`, 'i');
       if (district && district !== 'all') q.district_name = new RegExp(`^${escapeRegex(district.trim())}$`, 'i');
 
-      const verifiedOrConditions = [
-        { is_gstin_active: true },
-        { gstin: { $regex: /^.{10,}$/, $ne: 'Pending' } },
-        { gst_verification_status: { $regex: /verified/i } },
-      ];
-
-      if (kpiId === 'verified_epcs') {
-        q.$or = verifiedOrConditions;
-      } else if (kpiId === 'active_epcs') {
-        const thirtyDaysAgo = new Date(Date.now() - 30 * 86400000);
-        q.$and = [
-          { $or: verifiedOrConditions },
-          {
-            $or: [
-              { last_activity_at: { $gte: thirtyDaysAgo } },
-              { behavior_status: { $in: ['active', 'loyal_repeat'] } },
-            ],
-          },
-        ];
-      }
-
-      const [count, rawRecords] = await Promise.all([
-        EpcAccount.countDocuments(q),
-        EpcAccount.find(q).sort({ created_at: -1 }).skip(skip).limit(limitNum).lean(),
+      const [rawAllEpcs, epcOrderIds] = await Promise.all([
+        EpcAccount.find(q).sort({ created_at: -1 }).lean(),
+        getActiveEpcOrderIdSet(),
       ]);
-      totalCount = count;
+
+      let targetStatus = epcStatus;
+      if (kpiId === 'verified_epcs') targetStatus = 'verified';
+      else if (kpiId === 'active_epcs') targetStatus = 'active';
+      else if (kpiId === 'registered_epcs') targetStatus = 'registered';
+
+      const filteredEpcs = filterEpcsByStatus(rawAllEpcs, targetStatus, epcOrderIds);
+      totalCount = filteredEpcs.length;
+      const rawRecords = filteredEpcs.slice(skip, skip + limitNum);
       const thirtyDaysAgo = new Date(Date.now() - 30 * 86400000);
+
       records = rawRecords.map((e) => {
-        const verified = Boolean(
-          e.is_gstin_active ||
-            (e.gstin && e.gstin.length >= 10 && e.gstin !== 'Pending') ||
-            e.gst_verification_status === 'verified'
-        );
-        const isActive = Boolean(
-          e.behavior_status === 'active' ||
-            e.behavior_status === 'loyal_repeat' ||
-            e.is_active ||
-            (e.last_activity_at && new Date(e.last_activity_at) >= thirtyDaysAgo)
-        );
+        const verified = isEpcVerified(e);
+        const isActive = isEpcActive(e, epcOrderIds, thirtyDaysAgo);
         return {
           ...e,
           is_verified: verified,

@@ -44,6 +44,7 @@ const {
 } = require('../services/leadGeoResolver.service');
 const { syncLiveConversions } = require('../services/leadAttribution.service');
 const { listAllGroups, resolveGroupAssignments } = require('../../marketing/services/groupCatalog.service');
+const { fetchUnifiedPlatformEpcs } = require('../services/epcUnifiedCatalog.service');
 
 const VALID_PRIMARY_SEGMENTS = ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads'];
 
@@ -269,6 +270,21 @@ const listLeads = async (req, res) => {
   try {
     const page = Math.max(1, parseInt(req.query.page || '1', 10));
     const limit = Math.min(200, Math.max(1, parseInt(req.query.limit || '50', 10)));
+
+    if (req.query.scope === 'epc_marketing') {
+      const allEpcs = await fetchUnifiedPlatformEpcs(req.query);
+      const total = allEpcs.length;
+      const paged = allEpcs.slice((page - 1) * limit, page * limit);
+      return res.json({
+        success: true,
+        data: {
+          leads: paged,
+          pagination: { page, limit, total, totalPages: Math.ceil(total / limit) || 1 },
+          segment_summary: []
+        }
+      });
+    }
+
     const filter = buildLeadFilterQuery(req.query);
 
     const [leads, total, segmentCounts] = await Promise.all([

@@ -6,7 +6,8 @@
  */
 
 const mongoose = require('mongoose');
-const { EpcType, EpcAccount, EpcSignupRequest, EPCLead } = require('../models/india_solarshop_db');
+const { EpcType, EpcAccount, EpcSignupRequest, EPCLead, EpcOrder } = require('../models/india_solarshop_db');
+const { GeoLevel1, GeoLevel2 } = require('../models/geolocation_db');
 
 const slugify = (str) =>
   (str || '')
@@ -16,27 +17,35 @@ const slugify = (str) =>
     .replace(/[\s_-]+/g, '_')
     .replace(/^_+|_+$/g, '');
 
+const escapeRegex = (text) => (text || '').replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&');
+
+const isAccountGstVerified = (acct = {}) => Boolean(
+  acct.is_gstin_active ||
+  (acct.gstin && String(acct.gstin).trim().length >= 10 && String(acct.gstin).trim().toLowerCase() !== 'pending') ||
+  (acct.gst_verification_status && acct.gst_verification_status !== 'unverified' && String(acct.gst_verification_status).toLowerCase().includes('verified'))
+);
+
 // ─── 1. LIST EPC TYPES (Admin View with Live Usage Counts) ────────────────────
 const list_epc_types = async (req, res) => {
   try {
     const { state_id, district_id, reseller_id } = req.query;
 
-    // Resolve state/district names for multi-field geographic matching
+    // Resolve state/district names from geolocation_db for multi-field geographic matching
     let stateDoc = null;
     let districtDoc = null;
     try {
       if (state_id && mongoose.Types.ObjectId.isValid(state_id)) {
-        stateDoc = await mongoose.model('geolocation_level_1').findById(state_id).lean();
+        stateDoc = await GeoLevel1.findById(state_id).lean();
       }
       if (district_id && mongoose.Types.ObjectId.isValid(district_id)) {
-        districtDoc = await mongoose.model('geolocation_level_2').findById(district_id).lean();
+        districtDoc = await GeoLevel2.findById(district_id).lean();
       }
     } catch (_) {}
 
     // Build geo conditions for EpcAccount
     const acctGeoConditions = [];
     if (state_id) {
-      const sRegex = stateDoc?.name ? new RegExp(`^${stateDoc.name.trim()}$`, 'i') : null;
+      const sRegex = stateDoc?.name ? new RegExp(`^${escapeRegex(stateDoc.name.trim())}$`, 'i') : null;
       const sConds = [
         { states: state_id },
         ...(mongoose.Types.ObjectId.isValid(state_id) ? [{ states: new mongoose.Types.ObjectId(state_id) }] : []),
@@ -45,7 +54,7 @@ const list_epc_types = async (req, res) => {
       acctGeoConditions.push({ $or: sConds });
     }
     if (district_id) {
-      const dRegex = districtDoc?.name ? new RegExp(`^${districtDoc.name.trim()}$`, 'i') : null;
+      const dRegex = districtDoc?.name ? new RegExp(`^${escapeRegex(districtDoc.name.trim())}$`, 'i') : null;
       const dConds = [
         { districts: district_id },
         ...(mongoose.Types.ObjectId.isValid(district_id) ? [{ districts: new mongoose.Types.ObjectId(district_id) }] : []),
@@ -68,7 +77,7 @@ const list_epc_types = async (req, res) => {
     // Build geo conditions for EPCLead
     const leadGeoConditions = [];
     if (state_id) {
-      const sRegex = stateDoc?.name ? new RegExp(`^${stateDoc.name.trim()}$`, 'i') : null;
+      const sRegex = stateDoc?.name ? new RegExp(`^${escapeRegex(stateDoc.name.trim())}$`, 'i') : null;
       const sConds = [
         { state_id: state_id },
         ...(mongoose.Types.ObjectId.isValid(state_id) ? [{ state_id: new mongoose.Types.ObjectId(state_id) }] : []),
@@ -77,7 +86,7 @@ const list_epc_types = async (req, res) => {
       leadGeoConditions.push({ $or: sConds });
     }
     if (district_id) {
-      const dRegex = districtDoc?.name ? new RegExp(`^${districtDoc.name.trim()}$`, 'i') : null;
+      const dRegex = districtDoc?.name ? new RegExp(`^${escapeRegex(districtDoc.name.trim())}$`, 'i') : null;
       const dConds = [
         { district_id: district_id },
         ...(mongoose.Types.ObjectId.isValid(district_id) ? [{ district_id: new mongoose.Types.ObjectId(district_id) }] : []),
@@ -96,7 +105,7 @@ const list_epc_types = async (req, res) => {
     // Build geo conditions for EpcSignupRequest
     const reqGeoConditions = [];
     if (state_id) {
-      const sRegex = stateDoc?.name ? new RegExp(`^${stateDoc.name.trim()}$`, 'i') : null;
+      const sRegex = stateDoc?.name ? new RegExp(`^${escapeRegex(stateDoc.name.trim())}$`, 'i') : null;
       reqGeoConditions.push({
         $or: [
           { state_id: state_id },
@@ -106,7 +115,7 @@ const list_epc_types = async (req, res) => {
       });
     }
     if (district_id) {
-      const dRegex = districtDoc?.name ? new RegExp(`^${districtDoc.name.trim()}$`, 'i') : null;
+      const dRegex = districtDoc?.name ? new RegExp(`^${escapeRegex(districtDoc.name.trim())}$`, 'i') : null;
       reqGeoConditions.push({
         $or: [
           { district_id: district_id },
@@ -119,48 +128,26 @@ const list_epc_types = async (req, res) => {
       reqGeoConditions.push({
         $or: [
           { reseller_id: reseller_id },
-          ...(mongoose.Types.ObjectId.isValid(reseller_id) ? [{ reseller_id: new mongoose.Types.ObjectId(reseller_id) }] : []),
+          { assigned_reseller_id: reseller_id },
+          { onboarded_by_reseller_id: reseller_id },
+          ...(mongoose.Types.ObjectId.isValid(reseller_id) ? [
+            { reseller_id: new mongoose.Types.ObjectId(reseller_id) },
+            { assigned_reseller_id: new mongoose.Types.ObjectId(reseller_id) },
+            { onboarded_by_reseller_id: new mongoose.Types.ObjectId(reseller_id) },
+          ] : []),
         ],
       });
     }
 
-    const types = await EpcType.find({ deleted_at: null })
-      .sort({ display_order: 1, created_at: 1 })
-      .lean();
-
-    // Calculate usage counts across accounts, requests, and leads
-    const typeNames = types.map((t) => t.name);
-    const typeIds = types.map((t) => t._id);
-
-    const acctMatch = {
-      deleted_at: null,
-      $or: [
-        { epc_type: { $in: typeNames } },
-        { epc_type_id: { $in: typeIds } },
-      ],
-      ...(acctGeoConditions.length > 0 ? { $and: acctGeoConditions } : {}),
-    };
-
-    const reqMatch = {
-      $or: [
-        { epc_type: { $in: typeNames } },
-        { epc_type_id: { $in: typeIds } },
-      ],
-      ...(reqGeoConditions.length > 0 ? { $and: reqGeoConditions } : {}),
-    };
-
-    const leadMatch = {
-      deleted_at: null,
-      $or: [
-        { epc_type: { $in: typeNames } },
-        { epc_type_id: { $in: typeIds } },
-      ],
-      ...(leadGeoConditions.length > 0 ? { $and: leadGeoConditions } : {}),
-    };
-
     const totalAcctQuery = {
       deleted_at: null,
+      is_archived: { $ne: true },
       ...(acctGeoConditions.length > 0 ? { $and: acctGeoConditions } : {}),
+    };
+
+    const totalReqQuery = {
+      deleted_at: null,
+      ...(reqGeoConditions.length > 0 ? { $and: reqGeoConditions } : {}),
     };
 
     const totalLeadQuery = {
@@ -168,65 +155,99 @@ const list_epc_types = async (req, res) => {
       ...(leadGeoConditions.length > 0 ? { $and: leadGeoConditions } : {}),
     };
 
-    const [accountCounts, requestCounts, leadCounts, totalAccounts, totalLeads] = await Promise.all([
-      EpcAccount.aggregate([
-        { $match: acctMatch },
-        {
-          $group: {
-            _id: { $ifNull: ['$epc_type', '$epc_type_id'] },
-            count: { $sum: 1 },
-          },
-        },
-      ]),
-      EpcSignupRequest.aggregate([
-        { $match: reqMatch },
-        {
-          $group: {
-            _id: { $ifNull: ['$epc_type', '$epc_type_id'] },
-            count: { $sum: 1 },
-          },
-        },
-      ]),
-      EPCLead.aggregate([
-        { $match: leadMatch },
-        {
-          $group: {
-            _id: { $ifNull: ['$epc_type', '$epc_type_id'] },
-            count: { $sum: 1 },
-          },
-        },
-      ]),
-      EpcAccount.countDocuments(totalAcctQuery),
-      EPCLead.countDocuments(totalLeadQuery),
+    const [types, accounts, requests, leads, buyerOrderEpcIds] = await Promise.all([
+      EpcType.find({ deleted_at: null }).sort({ display_order: 1, created_at: 1 }).lean(),
+      EpcAccount.find(totalAcctQuery, 'epc_type epc_type_id status gstin is_gstin_active gst_verification_status').lean(),
+      EpcSignupRequest.find(totalReqQuery, 'epc_type epc_type_id gstin').lean(),
+      EPCLead.find(totalLeadQuery, 'epc_type epc_type_code epc_type_id gst_verified').lean(),
+      EpcOrder.distinct('epc_id', { order_status: { $ne: 'cancelled' }, epc_id: { $ne: null } }).catch(() => []),
     ]);
 
-    const acctMap = {};
-    accountCounts.forEach((c) => {
-      if (c._id) acctMap[String(c._id)] = c.count;
+    const buyerOrderIdSet = new Set((buyerOrderEpcIds || []).map((id) => String(id)));
+
+    // Index active & configured EpcTypes for exact + normalized resolution
+    const typeById = new Map();
+    const typeByCode = new Map();
+    const typeByNameLower = new Map();
+    types.forEach((t) => {
+      typeById.set(String(t._id), t);
+      if (t.code) typeByCode.set(slugify(t.code), t);
+      if (t.name) {
+        typeByNameLower.set(t.name.trim().toLowerCase(), t);
+        const nameSlug = slugify(t.name);
+        if (nameSlug && !typeByCode.has(nameSlug)) typeByCode.set(nameSlug, t);
+      }
     });
 
-    const reqMap = {};
-    requestCounts.forEach((c) => {
-      if (c._id) reqMap[String(c._id)] = c.count;
+    const buyerType = typeByCode.get('buyer') || typeByNameLower.get('buyer epc') || null;
+    const verifiedType = typeByCode.get('verified_epc') || typeByNameLower.get('verified epc') || null;
+    const registeredType = typeByCode.get('registered_epc') || typeByNameLower.get('registered epc') || null;
+
+    const resolveExplicitType = (doc = {}) => {
+      if (doc.epc_type_id && typeById.has(String(doc.epc_type_id))) {
+        return typeById.get(String(doc.epc_type_id));
+      }
+      if (doc.epc_type_code) {
+        const byCode = typeByCode.get(slugify(doc.epc_type_code));
+        if (byCode) return byCode;
+      }
+      const rawName = (doc.epc_type || '').trim();
+      const lower = rawName.toLowerCase();
+      if (lower && lower !== 'new epc') {
+        return typeByNameLower.get(lower) || typeByCode.get(slugify(rawName)) || null;
+      }
+      return null;
+    };
+
+    const acctCountByTypeId = new Map();
+    const reqCountByTypeId = new Map();
+    const leadCountByTypeId = new Map();
+
+    const inc = (map, typeDoc) => {
+      if (!typeDoc?._id) return;
+      const key = String(typeDoc._id);
+      map.set(key, (map.get(key) || 0) + 1);
+    };
+
+    // Classify EPC Accounts (explicit tag first, otherwise live EPC Master lifecycle)
+    accounts.forEach((acct) => {
+      let matched = resolveExplicitType(acct);
+      if (!matched) {
+        if (buyerOrderIdSet.has(String(acct._id)) && buyerType) {
+          matched = buyerType;
+        } else if (isAccountGstVerified(acct) && verifiedType) {
+          matched = verifiedType;
+        } else if (registeredType) {
+          matched = registeredType;
+        }
+      }
+      inc(acctCountByTypeId, matched);
     });
 
-    const leadMap = {};
-    leadCounts.forEach((c) => {
-      if (c._id) leadMap[String(c._id)] = c.count;
+    // Classify Signup Requests
+    requests.forEach((reqDoc) => {
+      let matched = resolveExplicitType(reqDoc);
+      if (!matched) {
+        const hasGstin = Boolean(reqDoc.gstin && String(reqDoc.gstin).trim().length >= 10);
+        matched = (hasGstin && verifiedType) ? verifiedType : registeredType;
+      }
+      inc(reqCountByTypeId, matched);
+    });
+
+    // Classify EPC Leads (default 'New EPC' falls back to Verified EPC / Registered EPC)
+    leads.forEach((lead) => {
+      let matched = resolveExplicitType(lead);
+      if (!matched) {
+        matched = (lead.gst_verified && verifiedType) ? verifiedType : registeredType;
+      }
+      inc(leadCountByTypeId, matched);
     });
 
     const enrichedTypes = types.map((t) => {
-      const byNameAccounts = acctMap[t.name] || 0;
-      const byIdAccounts = acctMap[String(t._id)] || 0;
-      const accountsCount = Math.max(byNameAccounts, byIdAccounts);
-
-      const byNameReqs = reqMap[t.name] || 0;
-      const byIdReqs = reqMap[String(t._id)] || 0;
-      const requestsCount = Math.max(byNameReqs, byIdReqs);
-
-      const byNameLeads = leadMap[t.name] || 0;
-      const byIdLeads = leadMap[String(t._id)] || 0;
-      const leadsCount = Math.max(byNameLeads, byIdLeads);
+      const idKey = String(t._id);
+      const accountsCount = acctCountByTypeId.get(idKey) || 0;
+      const requestsCount = reqCountByTypeId.get(idKey) || 0;
+      const leadsCount = leadCountByTypeId.get(idKey) || 0;
 
       return {
         id: t._id,
@@ -246,6 +267,8 @@ const list_epc_types = async (req, res) => {
       };
     });
 
+    const totalAccounts = accounts.length;
+    const totalLeads = leads.length;
     const totalClassified = enrichedTypes.reduce((acc, curr) => acc + curr.accounts_count, 0);
 
     return res.json({

@@ -201,6 +201,9 @@ export default function CreateCampaignWizard() {
     followUpTrigger: 'clicked_no_cart',
     followUpDelayValue: 2,
     followUpDelayUnit: 'days', // 'hours' | 'days'
+    recipientLimit: '',
+    selectedRecipientEmails: [],
+    audienceSearch: '',
   });
 
   // Load all live master resources, senders, templates, lead sources, tenders & queue status
@@ -209,18 +212,22 @@ export default function CreateCampaignWizard() {
     async function loadResources() {
       setLoadingData(true);
       try {
-        const [resources, sendersRes, templatesRes, leadSrcRes, groupsRes, epcTypesRes, qStatus, mktStatesRes, tList] = await Promise.all([
-          fetchMarketingMasterResources(true),
+        const [resourcesRaw, sendersRes, templatesRes, leadSrcRes, groupsRes, epcTypesRes, qStatus, mktStatesRes, tList] = await Promise.all([
+          fetchMarketingMasterResources(true).catch((err) => {
+            console.warn('[CreateCampaignWizard] Master resources unavailable:', err?.message || err);
+            return null;
+          }),
           marketingHttp.get('/senders').catch(() => null),
           marketingHttp.get('/templates').catch(() => null),
           fetchMarketingLeadSources().catch(() => []),
           marketingHttp.get('/groups').catch(() => null),
           marketingHttp.get(`${ADMIN_API_BASE}/epc-types/active`).catch(() => null),
-          fetchLiveQueueStatus(),
+          fetchLiveQueueStatus().catch(() => null),
           fetchMarketingStates().catch(() => []),
           fetchLiveGovtTenderConfigs().catch(() => [])
         ]);
         if (!mounted) return;
+        const resources = resourcesRaw || {};
         setGroupsCatalogList(Array.isArray(groupsRes?.data?.data) ? groupsRes.data.data : []);
         const rawEpcTypes = epcTypesRes?.data?.data || epcTypesRes?.data?.types || [];
         setEpcTypesCatalogList(Array.isArray(rawEpcTypes) ? rawEpcTypes : []);
@@ -323,13 +330,13 @@ export default function CreateCampaignWizard() {
           const initialSub = prev.subHeading || firstEpcPurpose?.default_sub_heading || '';
           const built = !editCampaignId && initialObjective
             ? buildCreativeFromPurposeSubHeading(
-                initialObjective,
-                initialSub,
-                loadedPurposes,
-                loadedSubHeadings,
-                loadedProfile,
-                normKits
-              )
+              initialObjective,
+              initialSub,
+              loadedPurposes,
+              loadedSubHeadings,
+              loadedProfile,
+              normKits
+            )
             : null;
           const pBtns = Array.isArray(firstEpcPurpose?.cta_buttons) ? firstEpcPurpose.cta_buttons : [];
           const defBtn = pBtns.find((b) => b?.is_default) || pBtns[0] || null;
@@ -345,29 +352,29 @@ export default function CreateCampaignWizard() {
             whatsapp_sender_id: prev.whatsapp_sender_id || (defaultWaSender ? String(defaultWaSender._id) : ''),
             ...(built
               ? {
-                  objective: initialObjective,
-                  subHeading: built.resolvedSubHeading || initialSub,
-                  ctaText: prev.ctaText || defBtn?.label || built.ctaText || '',
+                objective: initialObjective,
+                subHeading: built.resolvedSubHeading || initialSub,
+                ctaText: prev.ctaText || defBtn?.label || built.ctaText || '',
+                destinationUrl: prev.destinationUrl || defBtn?.target_url || built.destinationUrl || '',
+                ctaButtons: prev.ctaButtons?.length ? prev.ctaButtons : pBtns,
+                hasCoupon: prev.hasCoupon || nextHasOffer,
+                emailSubject: prev.emailSubject || built.emailSubject || '',
+                emailPreviewText: prev.emailPreviewText || built.emailPreviewText || '',
+                customCreative: {
+                  ...built.customCreative,
+                  ...prev.customCreative,
+                  contactPhone: loadedProfile?.contactPhone || prev.customCreative?.contactPhone || '',
+                  contactEmail: loadedProfile?.brandEmail || prev.customCreative?.contactEmail || '',
+                  headline: prev.customCreative?.headline || built.customCreative.headline,
+                  subheading: prev.customCreative?.subheading || built.customCreative.subheading,
+                  customBodyText: prev.customCreative?.customBodyText || built.customCreative.customBodyText,
+                  primaryCtaText: prev.ctaText || defBtn?.label || built.ctaText || '',
                   destinationUrl: prev.destinationUrl || defBtn?.target_url || built.destinationUrl || '',
-                  ctaButtons: prev.ctaButtons?.length ? prev.ctaButtons : pBtns,
-                  hasCoupon: prev.hasCoupon || nextHasOffer,
-                  emailSubject: prev.emailSubject || built.emailSubject || '',
-                  emailPreviewText: prev.emailPreviewText || built.emailPreviewText || '',
-                  customCreative: {
-                    ...built.customCreative,
-                    ...prev.customCreative,
-                    contactPhone: loadedProfile?.contactPhone || prev.customCreative?.contactPhone || '',
-                    contactEmail: loadedProfile?.brandEmail || prev.customCreative?.contactEmail || '',
-                    headline: prev.customCreative?.headline || built.customCreative.headline,
-                    subheading: prev.customCreative?.subheading || built.customCreative.subheading,
-                    customBodyText: prev.customCreative?.customBodyText || built.customCreative.customBodyText,
-                    primaryCtaText: prev.ctaText || defBtn?.label || built.ctaText || '',
-                    destinationUrl: prev.destinationUrl || defBtn?.target_url || built.destinationUrl || '',
-                    ctaButtons: built.customCreative.ctaButtons,
-                    systemTiers: built.customCreative.systemTiers,
-                    whatsapp: built.whatsappCreative
-                  }
+                  ctaButtons: built.customCreative.ctaButtons,
+                  systemTiers: built.customCreative.systemTiers,
+                  whatsapp: built.whatsappCreative
                 }
+              }
               : {})
           };
         });
@@ -559,26 +566,26 @@ export default function CreateCampaignWizard() {
       const cfgKitId = (cfg.combo_kit_id?._id || cfg.combo_kit_id || '').toString();
       const baseKit = dynamicAreaKits.find(k => (k.id === cfgKitId || k._id === cfgKitId)) ||
         liveKitsCatalog.find(k => (k.id === cfgKitId || k._id === cfgKitId)) ||
-        {
-          id: cfgKitId || String(cfg._id || cfg.id),
-          _id: cfgKitId || String(cfg._id || cfg.id),
-          name: cfg.combo_kit_details?.kit_title || cfg.combo_kit_name || cfg.display_name || cfg.store_display_name || 'Govt Tender Kit',
-          capacity: cfg.capacity || 0,
-          base_price: cfg.combo_kit_details?.price_with_tax || 0,
-          defaultPrice: cfg.combo_kit_details?.price_with_tax || 0,
-          price: cfg.combo_kit_details?.price_with_tax || 0,
-          stockQty: 50,
-          moq: 25,
-          warranty: '12 Years',
-          kit_image: cfg.product_image || cfg.product_image_url || '',
-          image: cfg.product_image || cfg.product_image_url || '',
-          available_photos: (cfg.product_image || cfg.product_image_url)
-            ? [{ label: 'Govt Tender Image', url: cfg.product_image || cfg.product_image_url }]
-            : [],
-          base_components_details: [],
-          bos_kits_details: [],
-          components_summary: cfg.tagline || 'State-approved Govt Tender Solar Kit'
-        };
+      {
+        id: cfgKitId || String(cfg._id || cfg.id),
+        _id: cfgKitId || String(cfg._id || cfg.id),
+        name: cfg.combo_kit_details?.kit_title || cfg.combo_kit_name || cfg.display_name || cfg.store_display_name || 'Govt Tender Kit',
+        capacity: cfg.capacity || 0,
+        base_price: cfg.combo_kit_details?.price_with_tax || 0,
+        defaultPrice: cfg.combo_kit_details?.price_with_tax || 0,
+        price: cfg.combo_kit_details?.price_with_tax || 0,
+        stockQty: 50,
+        moq: 25,
+        warranty: '12 Years',
+        kit_image: cfg.product_image || cfg.product_image_url || '',
+        image: cfg.product_image || cfg.product_image_url || '',
+        available_photos: (cfg.product_image || cfg.product_image_url)
+          ? [{ label: 'Govt Tender Image', url: cfg.product_image || cfg.product_image_url }]
+          : [],
+        base_components_details: [],
+        bos_kits_details: [],
+        components_summary: cfg.tagline || 'State-approved Govt Tender Solar Kit'
+      };
 
       const targetStateLabel = cfg.target_state_name || cfg.state_name || 'All India';
       const uniqueKey = `${cfgKitId || cfg._id}-${targetStateLabel}`;
@@ -747,7 +754,10 @@ export default function CreateCampaignWizard() {
         .filter((g) => (formData.selectedGroupNames || []).includes(g.name) && g._id)
         .map((g) => g._id),
       epc_types: Array.isArray(formData.selectedEpcTypes) ? formData.selectedEpcTypes : [],
-      require_consent: Boolean(formData.require_consent)
+      require_consent: Boolean(formData.require_consent),
+      recipient_limit: formData.recipientLimit && Number(formData.recipientLimit) > 0 ? Number(formData.recipientLimit) : null,
+      selected_recipient_emails: Array.isArray(formData.selectedRecipientEmails) ? formData.selectedRecipientEmails : [],
+      audience_search: formData.audienceSearch || ''
     };
   }, [
     marketingStates,
@@ -767,7 +777,10 @@ export default function CreateCampaignWizard() {
     formData.selectedLeadSources,
     formData.selectedGroupNames,
     formData.selectedEpcTypes,
-    formData.require_consent
+    formData.require_consent,
+    formData.recipientLimit,
+    formData.selectedRecipientEmails,
+    formData.audienceSearch
   ]);
 
   const handleToggleEpcType = (typeId) => {
@@ -938,11 +951,11 @@ export default function CreateCampaignWizard() {
       const nextBtns =
         pButtons.length > 0
           ? pButtons.map((b) => ({
-              id: b.button_key || b.label,
-              text: b.label,
-              url: b.target_url,
-              isPdf: /\.pdf(\?|$)/i.test(String(b.target_url || ''))
-            }))
+            id: b.button_key || b.label,
+            text: b.label,
+            url: b.target_url,
+            isPdf: /\.pdf(\?|$)/i.test(String(b.target_url || ''))
+          }))
           : prevCr.ctaButtons;
 
       return {
@@ -1383,20 +1396,6 @@ export default function CreateCampaignWizard() {
                 ))}
               </select>
             </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5 uppercase tracking-wider">
-                Allocated Campaign Budget (₹ INR)
-              </label>
-              <input
-                type="number"
-                min={0}
-                value={formData.budget}
-                onChange={(e) => setFormData({ ...formData, budget: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 text-slate-900 dark:text-white text-sm font-semibold focus:outline-hidden focus:border-indigo-500"
-                placeholder="e.g. 25000"
-              />
-            </div>
           </div>
 
           <div>
@@ -1776,11 +1775,10 @@ export default function CreateCampaignWizard() {
                             key={etId}
                             type="button"
                             onClick={() => handleToggleEpcType(etId)}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer inline-flex items-center gap-1.5 ${
-                              isSelected
-                                ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                                : 'bg-slate-50 dark:bg-slate-900/40 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
-                            }`}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer inline-flex items-center gap-1.5 ${isSelected
+                              ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                              : 'bg-slate-50 dark:bg-slate-900/40 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                              }`}
                           >
                             <span>{et.name}</span>
                           </button>
@@ -1836,8 +1834,8 @@ export default function CreateCampaignWizard() {
                           type="button"
                           onClick={() => setFormData((prev) => ({ ...prev, selectedLeadSources: [] }))}
                           className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-all shrink-0 ${(formData.selectedLeadSources || []).length === 0
-                              ? 'bg-indigo-600 text-white shadow-xs'
-                              : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                            ? 'bg-indigo-600 text-white shadow-xs'
+                            : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
                             }`}
                         >
                           All Sources Included
@@ -1856,8 +1854,8 @@ export default function CreateCampaignWizard() {
                               <label
                                 key={src.value}
                                 className={`p-2.5 rounded-xl border cursor-pointer flex items-center justify-between gap-2 transition-all ${isChecked
-                                    ? 'border-indigo-600 bg-indigo-50/70 dark:bg-indigo-950/40'
-                                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-slate-300'
+                                  ? 'border-indigo-600 bg-indigo-50/70 dark:bg-indigo-950/40'
+                                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-slate-300'
                                   }`}
                               >
                                 <div className="min-w-0">
@@ -2031,6 +2029,88 @@ export default function CreateCampaignWizard() {
                   </div>
                 </div>
 
+                {/* Recipient Send Limit & Specific Email/Name Search Controls */}
+                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 space-y-3">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider block mb-1">
+                        Recipient Send Limit (Optional)
+                      </label>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {['', '1', '2', '5', '10', '20', '50'].map((val) => (
+                          <button
+                            key={val || 'all'}
+                            type="button"
+                            onClick={() => setFormData((p) => ({ ...p, recipientLimit: val }))}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${String(formData.recipientLimit || '') === val
+                                ? 'bg-indigo-600 text-white border-indigo-600'
+                                : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                              }`}
+                          >
+                            {val ? val : 'All'}
+                          </button>
+                        ))}
+                        <input
+                          type="number"
+                          min="1"
+                          placeholder="Custom"
+                          value={formData.recipientLimit || ''}
+                          onChange={(e) => setFormData((p) => ({ ...p, recipientLimit: e.target.value ? String(Math.max(1, parseInt(e.target.value, 10) || 1)) : '' }))}
+                          className="w-20 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-bold"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider block mb-1">
+                        Search Specific Email / Name / Group
+                      </label>
+                      <input
+                        type="text"
+                        value={formData.audienceSearch || ''}
+                        onChange={(e) => setFormData((p) => ({ ...p, audienceSearch: e.target.value }))}
+                        placeholder="Search by name, email, phone, or tier..."
+                        className="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  {Array.isArray(formData.selectedRecipientEmails) && formData.selectedRecipientEmails.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-200 dark:border-slate-700">
+                      <span className="text-[10px] font-bold uppercase text-indigo-600 dark:text-indigo-400">
+                        Selected ({formData.selectedRecipientEmails.length}):
+                      </span>
+                      {formData.selectedRecipientEmails.map((em) => (
+                        <span
+                          key={em}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold"
+                        >
+                          {em}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setFormData((p) => ({
+                                ...p,
+                                selectedRecipientEmails: (p.selectedRecipientEmails || []).filter((x) => x !== em)
+                              }))
+                            }
+                            className="hover:text-rose-600 cursor-pointer"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => setFormData((p) => ({ ...p, selectedRecipientEmails: [] }))}
+                        className="text-[10px] font-bold text-rose-600 hover:underline ml-auto cursor-pointer"
+                      >
+                        Clear Selection
+                      </button>
+                    </div>
+                  )}
+                </div>
+
                 {/* Live Audience Resolution Summary from MongoDB */}
                 <div className="p-4 rounded-xl bg-slate-900 text-white space-y-3">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -2093,6 +2173,7 @@ export default function CreateCampaignWizard() {
                         <table className="w-full text-left text-[11px]">
                           <thead className="bg-slate-900/70 text-slate-400 uppercase text-[10px] sticky top-0">
                             <tr>
+                              <th className="py-1.5 px-2.5">Select</th>
                               <th className="py-1.5 px-2.5">#</th>
                               <th className="py-1.5 px-2.5">Name</th>
                               <th className="py-1.5 px-2.5">Email</th>
@@ -2103,23 +2184,47 @@ export default function CreateCampaignWizard() {
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-700/70 text-slate-200">
-                            {(audiencePreview?.sample_preview || []).map((rec, idx) => (
-                              <tr key={`${rec.epc_id || rec.lead_id || rec.segment_contact_id || rec.email || idx}`} className="hover:bg-slate-700/40">
-                                <td className="py-1.5 px-2.5 text-slate-400">{idx + 1}</td>
-                                <td className="py-1.5 px-2.5 font-semibold truncate max-w-[140px]">{rec.name || 'Solar Partner'}</td>
-                                <td className="py-1.5 px-2.5 font-mono text-[10px] truncate max-w-[150px]">{rec.email || '—'}</td>
-                                <td className="py-1.5 px-2.5 font-mono text-[10px]">{rec.phone || '—'}</td>
-                                <td className="py-1.5 px-2.5">
-                                  <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-200 text-[10px] font-semibold">
-                                    {rec.epc_tier || (rec.is_buyer ? 'Buyer EPC' : rec.is_verified ? 'Verified EPC' : 'Registered EPC')}
-                                  </span>
-                                </td>
-                                <td className="py-1.5 px-2.5 truncate max-w-[130px]">
-                                  {[rec.district_name, rec.state_name].filter(Boolean).join(', ') || '—'}
-                                </td>
-                                <td className="py-1.5 px-2.5 text-slate-400 text-[10px]">{rec.source_type || 'epc_account'}</td>
-                              </tr>
-                            ))}
+                            {(audiencePreview?.sample_preview || []).map((rec, idx) => {
+                              const recEmail = String(rec.email || '').trim().toLowerCase();
+                              const isPicked = recEmail && (formData.selectedRecipientEmails || []).includes(recEmail);
+                              return (
+                                <tr key={`${rec.epc_id || rec.lead_id || rec.segment_contact_id || rec.email || idx}`} className="hover:bg-slate-700/40">
+                                  <td className="py-1.5 px-2.5">
+                                    {recEmail ? (
+                                      <input
+                                        type="checkbox"
+                                        checked={Boolean(isPicked)}
+                                        onChange={() =>
+                                          setFormData((p) => {
+                                            const curr = p.selectedRecipientEmails || [];
+                                            return {
+                                              ...p,
+                                              selectedRecipientEmails: curr.includes(recEmail)
+                                                ? curr.filter((e) => e !== recEmail)
+                                                : [...curr, recEmail]
+                                            };
+                                          })
+                                        }
+                                        className="rounded cursor-pointer"
+                                      />
+                                    ) : '—'}
+                                  </td>
+                                  <td className="py-1.5 px-2.5 text-slate-400">{idx + 1}</td>
+                                  <td className="py-1.5 px-2.5 font-semibold truncate max-w-[140px]">{rec.name || 'Solar Partner'}</td>
+                                  <td className="py-1.5 px-2.5 font-mono text-[10px] truncate max-w-[150px]">{rec.email || '—'}</td>
+                                  <td className="py-1.5 px-2.5 font-mono text-[10px]">{rec.phone || '—'}</td>
+                                  <td className="py-1.5 px-2.5">
+                                    <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-200 text-[10px] font-semibold">
+                                      {rec.epc_tier || (rec.is_buyer ? 'Buyer EPC' : rec.is_verified ? 'Verified EPC' : 'Registered EPC')}
+                                    </span>
+                                  </td>
+                                  <td className="py-1.5 px-2.5 truncate max-w-[130px]">
+                                    {[rec.district_name, rec.state_name].filter(Boolean).join(', ') || '—'}
+                                  </td>
+                                  <td className="py-1.5 px-2.5 text-slate-400 text-[10px]">{rec.source_type || 'epc_account'}</td>
+                                </tr>
+                              );
+                            })}
                           </tbody>
                         </table>
                       </div>
@@ -2350,11 +2455,10 @@ export default function CreateCampaignWizard() {
                           }
                         }))
                       }
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
-                        active
-                          ? 'bg-indigo-600 text-white border-indigo-600'
-                          : 'bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
-                      }`}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${active
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : 'bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                        }`}
                     >
                       {btn.label}
                     </button>
@@ -2562,12 +2666,12 @@ export default function CreateCampaignWizard() {
                         footerText: sel.footer_text || '',
                         buttons: Array.isArray(sel.buttons)
                           ? sel.buttons.map((b, i) => ({
-                              id: `btn_${i}`,
-                              type: b.type === 'PHONE_NUMBER' ? 'call' : 'url',
-                              text: b.text,
-                              url: b.url,
-                              phone: b.phone_number
-                            }))
+                            id: `btn_${i}`,
+                            type: b.type === 'PHONE_NUMBER' ? 'call' : 'url',
+                            text: b.text,
+                            url: b.url,
+                            phone: b.phone_number
+                          }))
                           : []
                       };
                       setFormData((p) => ({
@@ -3083,9 +3187,6 @@ export default function CreateCampaignWizard() {
               <p className="text-sm font-black text-slate-900 dark:text-white">{formData.campaignName || 'Untitled Campaign'}</p>
               <p className="text-xs text-slate-500">
                 Channel: <strong>{formData.channel}</strong> • Owner: {formData.owner || 'Admin'}
-              </p>
-              <p className="text-[11px] text-emerald-600 font-semibold">
-                Budget: ₹{Number(formData.budget || 0).toLocaleString('en-IN')}
               </p>
             </div>
 

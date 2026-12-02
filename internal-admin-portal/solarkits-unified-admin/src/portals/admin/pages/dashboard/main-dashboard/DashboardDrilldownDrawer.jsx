@@ -70,6 +70,7 @@ export default function DashboardDrilldownDrawer({
         cluster: section === 'website' ? visitorCluster : filters.cluster,
         district: section === 'website' ? visitorDistrict : filters.district,
         website: filters.website,
+        epcStatus: filters.epcStatus,
       })
       .then((res) => {
         if (!isMounted) return;
@@ -89,7 +90,7 @@ export default function DashboardDrilldownDrawer({
     return () => {
       isMounted = false;
     };
-  }, [isOpen, section, kpiId, page, filters.dateRange, filters.startDate, filters.endDate, filters.state, filters.district, filters.website, visitorState, visitorCluster, visitorDistrict]);
+  }, [isOpen, section, kpiId, page, filters.dateRange, filters.startDate, filters.endDate, filters.state, filters.district, filters.website, filters.epcStatus, visitorState, visitorCluster, visitorDistrict]);
 
   if (!isOpen) return null;
 

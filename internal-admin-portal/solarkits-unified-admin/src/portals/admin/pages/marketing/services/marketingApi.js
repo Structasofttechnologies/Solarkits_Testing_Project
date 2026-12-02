@@ -1,17 +1,13 @@
 import axios from 'axios';
 import { getAuthToken } from '../../../app/authHeader';
+import { getAdminApiBaseUrl } from '../../../utils/resolveApiUrl';
 
-const rawAdminBase =
-  import.meta.env.VITE_ADMIN_API_URL ||
-  import.meta.env.VITE_API_URL ||
-  'http://localhost:5000/admin-api';
-
-export const ADMIN_API_BASE = String(rawAdminBase).replace(/\/+$/, '');
+export const ADMIN_API_BASE = getAdminApiBaseUrl();
 export const MARKETING_API_BASE = `${ADMIN_API_BASE}/marketing`;
 
 const rawBackendBase =
-  import.meta.env.VITE_BACKEND_URL ||
   ADMIN_API_BASE.replace(/\/(admin-api|api\/admin-api|api)$/i, '') ||
+  import.meta.env.VITE_BACKEND_URL ||
   'http://localhost:5000';
 
 export const BACKEND_PUBLIC_BASE = String(rawBackendBase).replace(/\/+$/, '');
@@ -26,7 +22,7 @@ export function buildUnsubscribePreviewUrl(email = 'partner@example.com') {
 
 export const marketingHttp = axios.create({
   baseURL: MARKETING_API_BASE,
-  timeout: 30000
+  timeout: 1800000 // 30 minutes to handle Render cold starts and heavy payloads
 });
 
 marketingHttp.interceptors.request.use((config) => {

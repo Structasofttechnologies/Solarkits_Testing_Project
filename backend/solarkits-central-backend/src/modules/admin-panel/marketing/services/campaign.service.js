@@ -378,6 +378,7 @@ const launchCampaign = async (campaignId, options = {}) => {
       group_names: Array.isArray(campaign.group_names) ? campaign.group_names : [],
       require_consent: campaign.require_consent !== false,
       selected_recipient_emails: campaign.selected_recipient_emails || [],
+      recipient_limit: campaign.recipient_limit || null,
       segment_ids: campaign.segment_ids || [],
       segment_state_filter: campaign.segment_state_filter || '',
       segment_district_filter: campaign.segment_district_filter || ''

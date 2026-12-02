@@ -185,6 +185,7 @@ const campaignSchema = new mongoose.Schema(
     district_names: [{ type: String, trim: true }],
     warehouse_names: [{ type: String, trim: true }],
     selected_recipient_emails: [{ type: String, trim: true, lowercase: true }],
+    recipient_limit: { type: Number, default: null },
     import_batch_id: { type: String, trim: true, default: null },
     industry_ids: [{ type: mongoose.Schema.Types.ObjectId }],
     subcategory_ids: [{ type: mongoose.Schema.Types.ObjectId }],

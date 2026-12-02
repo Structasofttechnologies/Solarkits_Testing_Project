@@ -105,13 +105,26 @@ const CLUSTER_PALETTE = [
   '#0284c7', // Sky
 ];
 
-export default function DashboardClusterMapSection({ data = {}, onDrillDown }) {
+export default function DashboardClusterMapSection({
+  data = {},
+  epcStatusFilter = 'all',
+  onDrillDown,
+}) {
   const clusters = useMemo(() => data.clusters || [], [data.clusters]);
   const summary = useMemo(() => data.summary || {}, [data.summary]);
   const districtClusterMap = useMemo(() => data.districtClusterMap || {}, [data.districtClusterMap]);
 
   // View & Metric controls
   const [selectedMetric, setSelectedMetric] = useState('revenue');
+
+  // Sync metric tab when global EPC Status filter changes
+  useEffect(() => {
+    if (epcStatusFilter === 'active') {
+      setSelectedMetric('activeEpcs');
+    } else if (epcStatusFilter === 'registered') {
+      setSelectedMetric('registeredEpcs');
+    }
+  }, [epcStatusFilter]);
   const [mapColorMode, setMapColorMode] = useState('cluster'); // 'cluster' (individual cluster colors) | 'intensity' (metric heat)
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedStateFilter, setSelectedStateFilter] = useState('all');
@@ -207,10 +220,11 @@ export default function DashboardClusterMapSection({ data = {}, onDrillDown }) {
   const districtPaths = geoBundle?.districtPaths || EMPTY_ARR;
   const stateBoundaryPaths = geoBundle?.stateBoundaryPaths || EMPTY_ARR;
 
-  // Compute Cluster Regional EPC Badges
+  // Compute Cluster Regional EPC Badges (respects activeEpcs vs registeredEpcs)
   const clusterEpcBadges = useMemo(() => {
     if (!pathGenerator || !districtFeatures.length) return [];
     const badges = [];
+    const useActive = selectedMetric === 'activeEpcs';
 
     clusters.forEach((c) => {
       const cluDistClean = new Set((c.districts || []).map(clean));
@@ -237,7 +251,9 @@ export default function DashboardClusterMapSection({ data = {}, onDrillDown }) {
         if (validCount > 0) {
           const cx = sumX / validCount;
           const cy = sumY / validCount;
-          const epcCount = Number(c.registeredEpcs || c.activeEpcs) || 0;
+          const epcCount = useActive
+            ? (Number(c.activeEpcs) || 0)
+            : (Number(c.registeredEpcs ?? c.activeEpcs) || 0);
 
           badges.push({
             clusterId: c.id,
@@ -248,6 +264,7 @@ export default function DashboardClusterMapSection({ data = {}, onDrillDown }) {
             status: c.status,
             epcCount,
             activeEpcs: c.activeEpcs || 0,
+            registeredEpcs: c.registeredEpcs ?? c.activeEpcs ?? 0,
             cx,
             cy,
           });
@@ -256,12 +273,13 @@ export default function DashboardClusterMapSection({ data = {}, onDrillDown }) {
     });
 
     return badges;
-  }, [clusters, districtFeatures, pathGenerator, projection]);
+  }, [clusters, districtFeatures, selectedMetric, pathGenerator, projection]);
 
-  // Compute District-level EPC Badges within Clusters
+  // Compute District-level EPC Badges within Clusters (respects activeEpcs vs registeredEpcs)
   const clusterDistrictEpcBadges = useMemo(() => {
     if (!pathGenerator || !districtFeatures.length) return [];
     const badges = [];
+    const useActive = selectedMetric === 'activeEpcs';
 
     districtFeatures.forEach((feat) => {
       const dName = feat.properties?.district || '';
@@ -277,7 +295,9 @@ export default function DashboardClusterMapSection({ data = {}, onDrillDown }) {
         const distMetric = (clu?.districtMetrics || []).find(
           (dm) => clean(dm.district) === dKey
         );
-        const count = distMetric?.registeredEpcs || distMetric?.activeEpcs || 0;
+        const count = useActive
+          ? (distMetric?.activeEpcs || 0)
+          : (distMetric?.registeredEpcs ?? distMetric?.activeEpcs ?? 0);
 
         if (count > 0) {
           const pt = getFeatureCentroid(feat, pathGenerator, projection);
@@ -295,7 +315,7 @@ export default function DashboardClusterMapSection({ data = {}, onDrillDown }) {
     });
 
     return badges;
-  }, [districtFeatures, districtClusterMap, clusters, pathGenerator, projection]);
+  }, [districtFeatures, districtClusterMap, clusters, selectedMetric, pathGenerator, projection]);
 
   // Compute maximum metric value across clusters for intensity heat mapping
   const maxClusterMetricValue = useMemo(() => {
@@ -321,9 +341,20 @@ export default function DashboardClusterMapSection({ data = {}, onDrillDown }) {
     const isCurrentClusterHovered = hoveredClusterInfo && hoveredClusterInfo.clusterId === clusterMeta.clusterId;
 
     if (mapColorMode === 'intensity') {
-      const val = Number(clusterMeta[selectedMetric === 'revenue' ? 'clusterRevenue' : selectedMetric === 'estimatedDemandKw' ? 'clusterDemandKw' : selectedMetric === 'confirmedOrders' ? 'clusterOrders' : selectedMetric === 'enquiries' ? 'clusterEnquiries' : 'clusterActiveEpcs']) || 0;
+      const metricFieldMap = {
+        revenue: 'clusterRevenue',
+        estimatedDemandKw: 'clusterDemandKw',
+        confirmedOrders: 'clusterOrders',
+        enquiries: 'clusterEnquiries',
+        activeEpcs: 'clusterActiveEpcs',
+        registeredEpcs: 'clusterRegisteredEpcs',
+      };
+      const val = Number(clusterMeta[metricFieldMap[selectedMetric] || 'clusterRevenue']) || 0;
       if (val === 0) return '#e2e8f0';
       const ratio = Math.min(1, Math.max(0.2, val / maxClusterMetricValue));
+      if (selectedMetric === 'registeredEpcs') {
+        return `rgba(37, 99, 235, ${ratio * 0.8 + 0.2})`;
+      }
       return `rgba(13, 148, 136, ${ratio * 0.8 + 0.2})`;
     }
 
@@ -736,8 +767,14 @@ export default function DashboardClusterMapSection({ data = {}, onDrillDown }) {
                         const pillH = 20 / Math.max(0.75, zoom * 0.7);
                         const fS = Math.max(9, 11 / Math.max(0.75, zoom * 0.7));
 
-                        const strokeColor = isSelected || isHovered ? '#ffffff' : '#10b981';
-                        const textColor = '#34d399';
+                        const isRegisteredView = selectedMetric === 'registeredEpcs';
+                        const strokeColor = isSelected || isHovered
+                          ? '#ffffff'
+                          : isRegisteredView
+                            ? '#60a5fa'
+                            : '#10b981';
+                        const fillColor = isRegisteredView ? '#1e3a8a' : '#0f172a';
+                        const textColor = isRegisteredView ? '#ffffff' : '#34d399';
 
                         return (
                           <g
@@ -755,7 +792,7 @@ export default function DashboardClusterMapSection({ data = {}, onDrillDown }) {
                               width={pillW}
                               height={pillH}
                               rx={pillH / 2}
-                              fill="#0f172a"
+                              fill={fillColor}
                               stroke={strokeColor}
                               strokeWidth={(isSelected || isHovered ? 2.5 : 1.5) / zoom}
                               opacity={0.96}
@@ -956,7 +993,10 @@ export default function DashboardClusterMapSection({ data = {}, onDrillDown }) {
                     {/* Metric Badges */}
                     <div className="flex items-center justify-between gap-1 mt-2 pt-2 border-t border-border/40 text-[11px] ml-4 font-semibold">
                       <span className="text-text-secondary">
-                        EPCs: <strong className="text-text-primary dark:text-text-primary-dark">{c.activeEpcs}</strong>
+                        {selectedMetric === 'registeredEpcs' ? 'Reg. EPCs' : 'Active EPCs'}:{' '}
+                        <strong className="text-text-primary dark:text-text-primary-dark">
+                          {selectedMetric === 'registeredEpcs' ? (c.registeredEpcs ?? c.activeEpcs) : c.activeEpcs}
+                        </strong>
                       </span>
                       <span className="text-amber-600 dark:text-amber-400">
                         {c.estimatedDemandKw} kW

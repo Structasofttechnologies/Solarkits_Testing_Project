@@ -403,6 +403,8 @@ export default function Home() {
       {/* 9. Geography Analytics & Interactive India Map */}
       <DashboardMapSection
         data={geographyData}
+        epcStatusFilter={filters.epcStatus}
+        stateFilter={filters.state}
         onDrillDown={handleOpenDrillDown}
         onExport={handleExportDashboard}
       />
@@ -410,6 +412,7 @@ export default function Home() {
       {/* 9B. Franchise Cluster Geography Analytics & Interactive Map */}
       <DashboardClusterMapSection
         data={clusterGeographyData}
+        epcStatusFilter={filters.epcStatus}
         onDrillDown={handleOpenDrillDown}
       />
 
