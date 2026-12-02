@@ -96,12 +96,19 @@ const METRICS = [
   { id: 'visitors', label: 'Visitors', unit: '' },
 ];
 
-export default function DashboardMapSection({ data = [], onDrillDown, onExport }) {
+export default function DashboardMapSection({
+  data = [],
+  epcStatusFilter = 'all',
+  stateFilter = 'all',
+  onDrillDown,
+  onExport,
+}) {
   const [selectedMetric, setSelectedMetric] = useState('revenue');
   const [selectedState, setSelectedState] = useState('');
   const [showNumbers, setShowNumbers] = useState(true);
   const [geoData, setGeoData] = useState(null);
   const [loadingGeo, setLoadingGeo] = useState(true);
+  const prevStateFilterRef = useRef(stateFilter);
 
   // Zoom and Pan
   const [zoom, setZoom] = useState(1);
@@ -116,6 +123,15 @@ export default function DashboardMapSection({ data = [], onDrillDown, onExport }
   const containerRef = useRef(null);
   const width = 800;
   const height = 900;
+
+  // Sync metric tab when global EPC Status filter changes
+  useEffect(() => {
+    if (epcStatusFilter === 'active') {
+      setSelectedMetric('activeEpcs');
+    } else if (epcStatusFilter === 'registered') {
+      setSelectedMetric('registeredEpcs');
+    }
+  }, [epcStatusFilter]);
 
   // Load GeoJSON on mount
   useEffect(() => {
@@ -151,11 +167,10 @@ export default function DashboardMapSection({ data = [], onDrillDown, onExport }
   }, [data, selectedMetric]);
 
   // Color generator for metric intensity
-  const getIntensityFill = (val) => {
+  const getIntensityFill = (val, maxVal = maxMetricValue) => {
     const v = Number(val) || 0;
     if (v === 0) return '#f1f5f9';
-    const ratio = Math.min(1, Math.max(0.15, v / maxMetricValue));
-    // High intensity emerald or blue
+    const ratio = Math.min(1, Math.max(0.15, v / Math.max(1, maxVal)));
     if (selectedMetric === 'revenue') {
       return `rgba(13, 148, 136, ${ratio * 0.85 + 0.15})`; // Teal
     }
@@ -165,7 +180,10 @@ export default function DashboardMapSection({ data = [], onDrillDown, onExport }
     if (selectedMetric === 'activeEpcs') {
       return `rgba(16, 185, 129, ${ratio * 0.85 + 0.15})`; // Emerald
     }
-    return `rgba(37, 99, 235, ${ratio * 0.85 + 0.15})`; // Blue
+    if (selectedMetric === 'visitors') {
+      return `rgba(124, 58, 237, ${ratio * 0.85 + 0.15})`; // Purple
+    }
+    return `rgba(37, 99, 235, ${ratio * 0.85 + 0.15})`; // Blue (confirmedOrders, enquiries, registeredEpcs)
   };
 
   // D3 Projection
@@ -199,8 +217,9 @@ export default function DashboardMapSection({ data = [], onDrillDown, onExport }
           const entry = {
             ...d,
             state: st.state,
-            totalEpcs: d.registeredEpcs || d.activeEpcs || 0,
-            activeEpcs: d.activeEpcs || 0,
+            registeredEpcs: Number(d.registeredEpcs) || 0,
+            activeEpcs: Number(d.activeEpcs) || 0,
+            visitors: Number(d.visitors) || 0,
           };
           map.set(`${clean(st.state)}_${dKey}`, entry);
           if (!map.has(dKey)) map.set(dKey, entry);
@@ -210,10 +229,11 @@ export default function DashboardMapSection({ data = [], onDrillDown, onExport }
     return map;
   }, [data]);
 
-  // Compute District EPC Badges for map display
+  // Compute District EPC Badges for map display (respects activeEpcs vs registeredEpcs)
   const districtEpcBadges = useMemo(() => {
     if (!pathGenerator || !districtFeatures.length) return [];
     const badges = [];
+    const useActive = selectedMetric === 'activeEpcs';
 
     districtFeatures.forEach((feat) => {
       const distName = feat.properties?.district || '';
@@ -221,9 +241,11 @@ export default function DashboardMapSection({ data = [], onDrillDown, onExport }
       const dKey = clean(distName);
       const compositeKey = `${clean(stName)}_${dKey}`;
       const distInfo = districtDataMap.get(compositeKey) || districtDataMap.get(dKey);
-      const epcCount = distInfo?.totalEpcs || 0;
+      const epcCount = useActive
+        ? (distInfo?.activeEpcs || 0)
+        : (distInfo?.registeredEpcs || 0);
 
-      // Show if district has EPCs, and if state is selected, match state
+      // Show if district has EPCs for the active metric, and if state is selected, match state
       if (epcCount > 0) {
         if (!selectedState || clean(stName) === clean(selectedState)) {
           const centroid = getFeatureCentroid(feat, pathGenerator, projection);
@@ -233,6 +255,7 @@ export default function DashboardMapSection({ data = [], onDrillDown, onExport }
               state: stName,
               count: epcCount,
               activeCount: distInfo?.activeEpcs || 0,
+              registeredCount: distInfo?.registeredEpcs || 0,
               cx: centroid[0],
               cy: centroid[1],
             });
@@ -242,15 +265,18 @@ export default function DashboardMapSection({ data = [], onDrillDown, onExport }
     });
 
     return badges;
-  }, [districtFeatures, districtDataMap, selectedState, pathGenerator, projection]);
+  }, [districtFeatures, districtDataMap, selectedState, selectedMetric, pathGenerator, projection]);
 
-  // State-level EPC summary for national view
+  // State-level EPC summary for national view (respects activeEpcs vs registeredEpcs)
   const stateEpcBadges = useMemo(() => {
     if (!projection) return [];
     const badges = [];
+    const useActive = selectedMetric === 'activeEpcs';
 
     (data || []).forEach((st) => {
-      const epcCount = Number(st.registeredEpcs || st.activeEpcs) || 0;
+      const epcCount = useActive
+        ? (Number(st.activeEpcs) || 0)
+        : (Number(st.registeredEpcs) || 0);
       const info = STATE_INFO[st.state];
       if (epcCount > 0 && info) {
         const center = projection(info.center);
@@ -267,7 +293,7 @@ export default function DashboardMapSection({ data = [], onDrillDown, onExport }
     });
 
     return badges;
-  }, [data, projection]);
+  }, [data, selectedMetric, projection]);
 
   // Mouse pan handlers
   const handleMouseDown = (e) => {
@@ -323,9 +349,63 @@ export default function DashboardMapSection({ data = [], onDrillDown, onExport }
     }
   };
 
-  // Districts of selected state for table
-  const selectedStateObj = (data || []).find((s) => s.state === selectedState);
-  const districtRows = selectedStateObj?.districtsList || [];
+  // Sync global State filter with map drill-down
+  useEffect(() => {
+    if (prevStateFilterRef.current === stateFilter) return;
+    prevStateFilterRef.current = stateFilter;
+    if (stateFilter && stateFilter !== 'all') {
+      selectState(stateFilter);
+    } else {
+      selectState('');
+    }
+  }, [stateFilter, geoData]);
+
+  // Districts of selected state for table (normalized match + sorted by active metric)
+  const selectedStateObj = useMemo(
+    () => (data || []).find((s) => clean(s.state) === clean(selectedState)),
+    [data, selectedState]
+  );
+
+  const sortedStateRows = useMemo(() => {
+    return [...(data || [])].sort((a, b) => {
+      const diff = (Number(b[selectedMetric]) || 0) - (Number(a[selectedMetric]) || 0);
+      if (diff !== 0) return diff;
+      return (a.state || '').localeCompare(b.state || '');
+    });
+  }, [data, selectedMetric]);
+
+  const districtRows = useMemo(() => {
+    return [...(selectedStateObj?.districtsList || [])].sort((a, b) => {
+      const diff = (Number(b[selectedMetric]) || 0) - (Number(a[selectedMetric]) || 0);
+      if (diff !== 0) return diff;
+      return (a.district || '').localeCompare(b.district || '');
+    });
+  }, [selectedStateObj, selectedMetric]);
+
+  const maxDistrictMetricValue = useMemo(() => {
+    if (!selectedState) return maxMetricValue;
+    let max = 0;
+    districtRows.forEach((d) => {
+      const v = Number(d[selectedMetric]) || 0;
+      if (v > max) max = v;
+    });
+    return max > 0 ? max : maxMetricValue;
+  }, [selectedState, districtRows, selectedMetric, maxMetricValue]);
+
+  const epcMetricColumnLabel =
+    selectedMetric === 'activeEpcs'
+      ? 'Active EPCs'
+      : selectedMetric === 'registeredEpcs'
+        ? 'Registered EPCs'
+        : selectedMetric === 'visitors'
+          ? 'Visitors'
+          : 'EPCs';
+
+  const getRowMetricCellValue = (row) => {
+    if (selectedMetric === 'activeEpcs') return row?.activeEpcs ?? 0;
+    if (selectedMetric === 'visitors') return row?.visitors ?? 0;
+    return row?.registeredEpcs ?? 0;
+  };
 
   return (
     <div id="section-geography" className="bg-white dark:bg-card-dark border border-border/80 dark:border-border-dark rounded-2xl p-5 shadow-xs mb-6 scroll-mt-20">
@@ -433,8 +513,13 @@ export default function DashboardMapSection({ data = [], onDrillDown, onExport }
                     const stName = feat.properties?.st_nm || '';
                     const distName = feat.properties?.district || '';
                     const stObj = stateDataMap.get(clean(stName));
-                    const val = stObj ? stObj[selectedMetric] || 0 : 0;
-                    const fill = getIntensityFill(val);
+                    const distObj = districtDataMap.get(`${clean(stName)}_${clean(distName)}`) || districtDataMap.get(clean(distName));
+                    const isInSelectedState = selectedState && clean(stName) === clean(selectedState);
+                    const stateVal = stObj ? Number(stObj[selectedMetric]) || 0 : 0;
+                    const distVal = distObj ? Number(distObj[selectedMetric]) || 0 : 0;
+                    const fillVal = isInSelectedState && districtRows.length > 0 ? distVal : stateVal;
+                    const fillMax = isInSelectedState && districtRows.length > 0 ? maxDistrictMetricValue : maxMetricValue;
+                    const fill = selectedState && !isInSelectedState ? '#f8fafc' : getIntensityFill(fillVal, fillMax);
 
                     const isHovered = hoveredLocation?.district === distName;
 
@@ -450,8 +535,10 @@ export default function DashboardMapSection({ data = [], onDrillDown, onExport }
                           setHoveredLocation({
                             state: stName,
                             district: distName,
-                            val,
+                            val: stateVal,
+                            distVal,
                             stObj,
+                            distObj,
                           });
                         }}
                         onClick={() => selectState(stName)}
@@ -496,9 +583,20 @@ export default function DashboardMapSection({ data = [], onDrillDown, onExport }
                     const pillW = (b.count >= 10 ? 24 : 18) / Math.max(0.9, zoom * 0.7);
                     const pillH = 15 / Math.max(0.9, zoom * 0.7);
                     const fS = Math.max(8, 9.5 / Math.max(0.85, zoom * 0.65));
+                    const isRegisteredView = selectedMetric === 'registeredEpcs';
                     return (
                       <g key={`st-epc-${b.state}`} transform={`translate(${b.cx}, ${b.cy + 13 / Math.max(0.9, zoom * 0.7)})`} className="pointer-events-none select-none">
-                        <rect x={-pillW / 2} y={-pillH / 2} width={pillW} height={pillH} rx={pillH / 2} fill="#065f46" stroke="#34d399" strokeWidth={0.8 / zoom} opacity={0.96} />
+                        <rect
+                          x={-pillW / 2}
+                          y={-pillH / 2}
+                          width={pillW}
+                          height={pillH}
+                          rx={pillH / 2}
+                          fill={isRegisteredView ? '#1e3a8a' : '#065f46'}
+                          stroke={isRegisteredView ? '#60a5fa' : '#34d399'}
+                          strokeWidth={0.8 / zoom}
+                          opacity={0.96}
+                        />
                         <text x={0} y={fS * 0.35} textAnchor="middle" fill="#ffffff" fontSize={fS} fontWeight="800" className="font-mono">
                           {b.count}
                         </text>
@@ -512,6 +610,7 @@ export default function DashboardMapSection({ data = [], onDrillDown, onExport }
                       const pillW = (b.count >= 10 ? 28 : 22) / Math.max(0.7, zoom * 0.65);
                       const pillH = 16 / Math.max(0.7, zoom * 0.65);
                       const fS = Math.max(8, 10 / Math.max(0.7, zoom * 0.65));
+                      const isRegisteredView = selectedMetric === 'registeredEpcs';
 
                       return (
                         <g
@@ -525,8 +624,8 @@ export default function DashboardMapSection({ data = [], onDrillDown, onExport }
                             width={pillW}
                             height={pillH}
                             rx={pillH / 2}
-                            fill="#0f172a"
-                            stroke="#10b981"
+                            fill={isRegisteredView ? '#1e3a8a' : '#0f172a'}
+                            stroke={isRegisteredView ? '#60a5fa' : '#10b981'}
                             strokeWidth={1.2 / zoom}
                             opacity={0.96}
                           />
@@ -534,7 +633,7 @@ export default function DashboardMapSection({ data = [], onDrillDown, onExport }
                             x={0}
                             y={fS * 0.35}
                             textAnchor="middle"
-                            fill="#34d399"
+                            fill={isRegisteredView ? '#ffffff' : '#34d399'}
                             fontSize={fS}
                             fontWeight="800"
                             className="font-mono tracking-tight"
@@ -558,8 +657,21 @@ export default function DashboardMapSection({ data = [], onDrillDown, onExport }
               <div className="font-bold text-sm text-white mb-0.5">{hoveredLocation.district}</div>
               <div className="text-[11px] text-slate-300 mb-1.5">{hoveredLocation.state}</div>
               <div className="text-xs font-semibold text-emerald-400">
-                {METRICS.find((m) => m.id === selectedMetric)?.label}: {(hoveredLocation.val || 0).toLocaleString()}
+                {METRICS.find((m) => m.id === selectedMetric)?.label}:{' '}
+                {(hoveredLocation.distObj ? hoveredLocation.distVal : hoveredLocation.val || 0).toLocaleString()}
               </div>
+              {hoveredLocation.distObj && (
+                <div className="mt-1 text-[10px] text-slate-300 flex items-center gap-2">
+                  <span>Active EPCs: <strong className="text-emerald-300">{hoveredLocation.distObj.activeEpcs || 0}</strong></span>
+                  <span>Reg. EPCs: <strong className="text-blue-300">{hoveredLocation.distObj.registeredEpcs || 0}</strong></span>
+                </div>
+              )}
+              {!hoveredLocation.distObj && hoveredLocation.stObj && (
+                <div className="mt-1 text-[10px] text-slate-300 flex items-center gap-2">
+                  <span>State Active: <strong className="text-emerald-300">{hoveredLocation.stObj.activeEpcs || 0}</strong></span>
+                  <span>Reg.: <strong className="text-blue-300">{hoveredLocation.stObj.registeredEpcs || 0}</strong></span>
+                </div>
+              )}
               {hoveredLocation.stObj?.isHighDemandLowCoverage && (
                 <div className="mt-1.5 text-[10px] bg-amber-500/20 text-amber-300 font-bold px-1.5 py-0.5 rounded-md flex items-center gap-1">
                   <FiAlertTriangle className="w-3 h-3" /> High Demand, Low EPC Coverage
@@ -578,7 +690,7 @@ export default function DashboardMapSection({ data = [], onDrillDown, onExport }
                   {selectedState ? `${selectedState} Districts` : 'All States Overview'}
                 </h3>
                 <span className="text-[11px] text-text-secondary">
-                  {selectedState ? `${districtRows.length} districts` : `${data.length} states reporting`}
+                  {selectedState ? `${districtRows.length} districts` : `${sortedStateRows.length} states reporting`}
                 </span>
               </div>
               {selectedState && (
@@ -596,7 +708,7 @@ export default function DashboardMapSection({ data = [], onDrillDown, onExport }
                 <thead className="bg-bg-light/40 dark:bg-bg-dark/40 text-text-secondary sticky top-0 border-b border-border/50">
                   <tr>
                     <th className="py-2.5 px-3 font-semibold">{selectedState ? 'District' : 'State'}</th>
-                    <th className="py-2.5 px-3 font-semibold text-right">EPCs</th>
+                    <th className="py-2.5 px-3 font-semibold text-right">{epcMetricColumnLabel}</th>
                     <th className="py-2.5 px-3 font-semibold text-right">Demand (kW)</th>
                     <th className="py-2.5 px-3 font-semibold text-right">Orders</th>
                     <th className="py-2.5 px-3 font-semibold text-right">Revenue</th>
@@ -612,7 +724,7 @@ export default function DashboardMapSection({ data = [], onDrillDown, onExport }
                           className="hover:bg-primary/5 transition-colors cursor-pointer"
                         >
                           <td className="py-2.5 px-3 font-semibold text-text-primary dark:text-text-primary-dark">{d.district}</td>
-                          <td className="py-2.5 px-3 text-right font-medium">{d.registeredEpcs}</td>
+                          <td className="py-2.5 px-3 text-right font-semibold">{getRowMetricCellValue(d)}</td>
                           <td className="py-2.5 px-3 text-right font-bold text-orange-600">{d.estimatedDemandKw}</td>
                           <td className="py-2.5 px-3 text-right font-bold text-primary">{d.confirmedOrders}</td>
                           <td className="py-2.5 px-3 text-right font-black text-emerald-600">₹{(d.revenue || 0).toLocaleString('en-IN')}</td>
@@ -624,7 +736,7 @@ export default function DashboardMapSection({ data = [], onDrillDown, onExport }
                       </tr>
                     )
                   ) : (
-                    data.map((st, idx) => (
+                    sortedStateRows.map((st, idx) => (
                       <tr
                         key={idx}
                         onClick={() => selectState(st.state)}
@@ -641,7 +753,7 @@ export default function DashboardMapSection({ data = [], onDrillDown, onExport }
                           </div>
                           <div className="text-[10px] text-text-secondary">{st.districtsCount} districts</div>
                         </td>
-                        <td className="py-2.5 px-3 text-right font-medium">{st.registeredEpcs}</td>
+                        <td className="py-2.5 px-3 text-right font-semibold">{getRowMetricCellValue(st)}</td>
                         <td className="py-2.5 px-3 text-right font-bold text-orange-600">{st.estimatedDemandKw}</td>
                         <td className="py-2.5 px-3 text-right font-bold text-primary">{st.confirmedOrders}</td>
                         <td className="py-2.5 px-3 text-right font-black text-emerald-600">₹{(st.revenue || 0).toLocaleString('en-IN')}</td>
