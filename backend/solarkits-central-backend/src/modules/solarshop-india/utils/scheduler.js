@@ -88,7 +88,6 @@ const runScheduler = async () => {
 };
 
 // Run every 1 minute
-console.log("⏰ Auto-Scheduler for Inventory Reservations initialized...");
 setInterval(runScheduler, 60000);
 
 module.exports = { runScheduler };

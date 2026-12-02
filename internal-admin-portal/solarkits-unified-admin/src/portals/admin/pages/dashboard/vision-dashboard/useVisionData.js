@@ -174,16 +174,6 @@ export function useVisionData() {
       const mergedKits = [...(Array.isArray(cKits) ? cKits : []), ...(Array.isArray(sKits) ? sKits : [])];
       setKits(mergedKits);
     });
-
-    // 5. EPC Types — classification master with live usage counts
-    setLoading(l => ({ ...l, epcTypes: true }));
-    visionApi.getEpcTypes().then(r => {
-      if (r?.status === 'success') {
-        setEpcTypes(r.data || []);
-        setEpcTypesSummary(r.summary || null);
-      }
-    }).catch(err => console.warn('EPC types fetch error:', err))
-      .finally(() => setLoading(l => ({ ...l, epcTypes: false })));
   }, []);
 
   // ── Fetch districts when state filter changes ──────────────────────────
@@ -447,8 +437,7 @@ export function useVisionData() {
   useEffect(() => {
     fetchPerformance();
     fetchFranchisees();
-    fetchEpcTypes();
-  }, [fetchPerformance, fetchFranchisees, fetchEpcTypes]);
+  }, [fetchPerformance, fetchFranchisees]);
 
   // ── Set a single filter (with cascade reset) ────────────────────────────
   const setFilter = useCallback((key, value) => {
