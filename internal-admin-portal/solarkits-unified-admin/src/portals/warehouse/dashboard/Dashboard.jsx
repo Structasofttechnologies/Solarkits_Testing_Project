@@ -341,9 +341,15 @@ export default function Dashboard() {
 
   const fetchBadgeCounts = async () => {
     try {
-      const [res, poRes] = await Promise.allSettled([
+      const apiBase = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+      const token = localStorage.getItem('token');
+      const [res, poRes, badgeRes] = await Promise.allSettled([
         getDeliveryOrders({ limit: 1 }),
-        getWarehousePurchaseOrders("WH_MAT_INWARD")
+        getWarehousePurchaseOrders("WH_MAT_INWARD"),
+        axios.get(`${apiBase}/accounts/sidebar-badges`, {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          withCredentials: true,
+        }),
       ]);
 
       const deliverySummary = res.status === 'fulfilled' && res.value?.summary ? res.value.summary : {};
@@ -351,13 +357,15 @@ export default function Dashboard() {
       if (poRes.status === 'fulfilled' && poRes.value?.data) {
         inwardCount = (poRes.value.data || []).filter(p => p.status !== 'delivered' && p.status !== 'cancelled').length;
       }
+      const warehouseTabs = badgeRes.status === 'fulfilled' ? (badgeRes.value?.data?.data?.warehouse_tabs || {}) : {};
 
       setSidebarBadges({
         new_orders: deliverySummary.new_orders || 0,
         bos_kit_assembly: deliverySummary.bos_kit_assembly || 0,
         material_inward: inwardCount,
         out_for_delivery: deliverySummary.out_for_delivery || 0,
-        track_delivery: deliverySummary.track_delivery || 0
+        track_delivery: deliverySummary.track_delivery || 0,
+        warehouse_tabs: warehouseTabs,
       });
     } catch (err) {
       // In case session expired or network error
@@ -399,7 +407,36 @@ export default function Dashboard() {
   const currentPrefix = location.pathname.startsWith("/warehouse-management-panel")
     ? "/warehouse-management-panel"
     : "/warehouse";
-  const filteredMenus = filterMenusByPermission(getMenusForMode(warehouseMode, currentPrefix, sidebarBadges), allowedUniqueIds);
+  const enrichWarehouseMenus = (items) => {
+    const tabsMap = sidebarBadges?.warehouse_tabs || {};
+    return items.map((item) => {
+      if (Array.isArray(item.subMenu) && item.subMenu.length > 0) {
+        const enrichedSub = enrichWarehouseMenus(item.subMenu);
+        const sumTotal = enrichedSub.reduce((s, c) => s + (Number(c.badge) || 0), 0);
+        const sumPending = enrichedSub.reduce((s, c) => s + (Number(c.pendingBadge) || 0), 0);
+        return {
+          ...item,
+          subMenu: enrichedSub,
+          badge: sumTotal > 0 ? sumTotal : item.badge,
+          pendingBadge: sumPending > 0 ? sumPending : item.pendingBadge,
+        };
+      }
+      const normalizedPath = item.path?.replace(/^\/warehouse(?=\/)/, "/warehouse-management-panel");
+      const tab = tabsMap[item.path] || tabsMap[normalizedPath];
+      if (tab) {
+        return {
+          ...item,
+          badge: tab.total,
+          pendingBadge: tab.pending,
+        };
+      }
+      return item;
+    });
+  };
+  const filteredMenus = filterMenusByPermission(
+    enrichWarehouseMenus(getMenusForMode(warehouseMode, currentPrefix, sidebarBadges)),
+    allowedUniqueIds
+  );
 
   // Dynamic Title detection
   const getPageTitle = () => {

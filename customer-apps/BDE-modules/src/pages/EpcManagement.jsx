@@ -24,7 +24,9 @@ import {
   LayoutGrid,
   UserPlus,
   Info,
+  Archive,
 } from 'lucide-react';
+import ArchiveEpcModal from '../components/ArchiveEpcModal';
 import api from '../services/api';
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
@@ -266,6 +268,7 @@ function EpcListTab({ territory, onRefreshStats }) {
   const [search, setSearch] = useState('');
   const [pagination, setPagination] = useState({ total: 0, pages: 1, page: 1 });
   const [assignModal, setAssignModal] = useState(null); // epc object
+  const [archiveTarget, setArchiveTarget] = useState(null);
   const [toast, setToast] = useState(null);
 
   const fetchEpcs = useCallback(async (q = search, p = 1) => {
@@ -429,6 +432,15 @@ function EpcListTab({ territory, onRefreshStats }) {
                       <Link2 className="w-3.5 h-3.5" />
                       {epc.has_partner ? 'Reassign' : 'Assign Partner'}
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setArchiveTarget(epc)}
+                      title="Archive EPC"
+                      className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 transition"
+                    >
+                      <Archive className="w-3.5 h-3.5" />
+                      Archive
+                    </button>
                   </div>
                 </div>
               </div>
@@ -469,6 +481,16 @@ function EpcListTab({ territory, onRefreshStats }) {
           onSuccess={handleAssignSuccess}
         />
       )}
+
+      <ArchiveEpcModal
+        epc={archiveTarget}
+        onClose={() => setArchiveTarget(null)}
+        onArchived={(msg) => {
+          showToast(msg);
+          fetchEpcs(search, pagination.page);
+          onRefreshStats?.();
+        }}
+      />
     </div>
   );
 }

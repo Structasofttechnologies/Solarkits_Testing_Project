@@ -290,6 +290,7 @@ const resolveAudience = async (inputConfig = {}) => {
 
   const {
     epc_groups: rawEpcGroups,
+    audience_matching = 'any',
     exclude_groups = [],
     epc_types = [],
     area_type = 'all_india',
@@ -319,7 +320,9 @@ const resolveAudience = async (inputConfig = {}) => {
     group_names = [],
     import_batch_id = null,
     require_consent = true,
-    selected_recipient_emails = []
+    selected_recipient_emails = [],
+    recipient_limit = null,
+    audience_search = ''
   } = filterConfig;
 
   const groupTokens = normalizeGroupTokenSet(group_ids, group_names);
@@ -537,9 +540,17 @@ const resolveAudience = async (inputConfig = {}) => {
         }
 
         let isIncluded = false;
-        if (epc_groups.buyer_epc && isBuyer) isIncluded = true;
-        if (epc_groups.verified_epc && isVerified) isIncluded = true;
-        if (epc_groups.registered_epc && isRegistered) isIncluded = true;
+        if (audience_matching === 'all') {
+          const checks = [];
+          if (epc_groups.registered_epc) checks.push(true); // all EpcAccount records are registered
+          if (epc_groups.verified_epc) checks.push(hasVerifiedFlag);
+          if (epc_groups.buyer_epc) checks.push(isBuyer);
+          isIncluded = checks.length > 0 && checks.every(Boolean);
+        } else {
+          if (epc_groups.buyer_epc && isBuyer) isIncluded = true;
+          if (epc_groups.verified_epc && isVerified) isIncluded = true;
+          if (epc_groups.registered_epc && isRegistered) isIncluded = true;
+        }
         if (!isIncluded) continue;
 
         const lastOrd = buyerLastOrderMap.get(epcIdStr) || (cleanPhone10 ? buyerLastOrderMap.get(cleanPhone10) : null);
@@ -1035,11 +1046,26 @@ const resolveAudience = async (inputConfig = {}) => {
   }
 
   const baseRecipients = Array.from(eligibleMap.values());
-  const recipients = [...baseRecipients, ...segmentRecipients];
+  let allRecipients = [...baseRecipients, ...segmentRecipients];
+
+  if (audience_search && String(audience_search).trim()) {
+    const q = String(audience_search).trim().toLowerCase();
+    allRecipients = allRecipients.filter((r) =>
+      [r.name, r.email, r.phone, r.state_name, r.district_name, r.epc_tier, r.source_type]
+        .some((v) => String(v || '').toLowerCase().includes(q))
+    );
+  }
+
+  const uncappedTotal = allRecipients.length;
+  const parsedLimit = recipient_limit !== null && recipient_limit !== '' ? parseInt(recipient_limit, 10) : null;
+  const recipients = (parsedLimit && parsedLimit > 0)
+    ? allRecipients.slice(0, parsedLimit)
+    : allRecipients;
 
   return {
     total_eligible: recipients.length,
     deduplicatedTotal: recipients.length,
+    uncapped_total: uncappedTotal,
     epcCount: baseRecipients.length - leadSourceCount,
     segmentCount: segmentRecipients.length,
     segment_breakdown: segmentBreakdown,

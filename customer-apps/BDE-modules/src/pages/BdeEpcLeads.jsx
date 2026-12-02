@@ -41,11 +41,13 @@ import {
   FileText,
   ChevronDown,
   ChevronUp,
+  Archive,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import api from '../services/api';
 import { useBdeAuth } from '../context/BdeAuthContext';
 import DynamicBulkUploadModal from '../components/bulk-upload/DynamicBulkUploadModal';
+import ArchiveEpcModal from '../components/ArchiveEpcModal';
 
 const STAGES = [
   'New',
@@ -274,6 +276,7 @@ export default function BdeEpcLeads() {
 
   // Modals & Drawers
   const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [archiveTarget, setArchiveTarget] = useState(null);
   const [editLead, setEditLead] = useState(null);
   const [detailLead, setDetailLead] = useState(null);
   const [followUpModalLead, setFollowUpModalLead] = useState(null);
@@ -1806,6 +1809,14 @@ export default function BdeEpcLeads() {
                         >
                           <Eye className="w-4 h-4" />
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => setArchiveTarget(lead)}
+                          className="p-1.5 hover:bg-amber-50 text-amber-600 rounded-lg transition"
+                          title="Archive EPC Lead"
+                        >
+                          <Archive className="w-4 h-4" />
+                        </button>
                       </div>
                     </td>
                   </tr>
@@ -2649,6 +2660,14 @@ export default function BdeEpcLeads() {
           </div>
         </div>
       )}
+
+      <ArchiveEpcModal
+        epc={archiveTarget}
+        onClose={() => setArchiveTarget(null)}
+        onArchived={() => fetchLeads()}
+        endpointPrefix="/epc-leads"
+        entityLabel="EPC Lead"
+      />
     </div>
   );
 }

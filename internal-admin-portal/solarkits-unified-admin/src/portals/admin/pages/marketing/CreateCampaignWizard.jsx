@@ -46,7 +46,7 @@ import IndiaTargetingMap from './components/IndiaTargetingMap';
 import WhatsAppStudio from './components/WhatsAppStudio';
 import EmailStudio from './components/EmailStudio';
 import DynamicStep3PurposeRenderer from './components/DynamicStep3PurposeRenderer';
-import { marketingHttp, extractApiError } from './services/marketingApi';
+import { marketingHttp, extractApiError, ADMIN_API_BASE } from './services/marketingApi';
 import {
   DEFAULT_EXECUTIVE_CREATIVE,
   groupPlatformLinks,
@@ -98,6 +98,7 @@ export default function CreateCampaignWizard() {
   const [marketingStates, setMarketingStates] = useState([]);
   const [leadSourcesList, setLeadSourcesList] = useState([]);
   const [groupsCatalogList, setGroupsCatalogList] = useState([]);
+  const [epcTypesCatalogList, setEpcTypesCatalogList] = useState([]);
   const [govtTenderConfigsList, setGovtTenderConfigsList] = useState([]);
   const [queueStatus, setQueueStatus] = useState(null);
   const [loadingData, setLoadingData] = useState(true);
@@ -126,11 +127,13 @@ export default function CreateCampaignWizard() {
     // Step 1: Details, Owner, Budget & Senders
     campaignName: '',
     assigned_manager: '',
-    owner: '',
+    owner: 'Ravi Harsoda',
+    owner_email: 'ravi.s@sunnovative.com',
     budget: 0,
     channel: 'BOTH', // EMAIL | WHATSAPP | BOTH
     status: 'draft',
     email_sender_id: '',
+    sender_email: 'marketing@solarkits.in',
     whatsapp_sender_id: '',
 
     // Step 2: Multi-Area, Lead Sources & Audience
@@ -144,6 +147,7 @@ export default function CreateCampaignWizard() {
     include_imported_leads: true,
     selectedLeadSources: [],
     selectedGroupNames: [],
+    selectedEpcTypes: [],
     audienceGroups: {
       registered: true,
       verified: true,
@@ -199,6 +203,9 @@ export default function CreateCampaignWizard() {
     followUpTrigger: 'clicked_no_cart',
     followUpDelayValue: 2,
     followUpDelayUnit: 'days', // 'hours' | 'days'
+    recipientLimit: '',
+    selectedRecipientEmails: [],
+    audienceSearch: '',
   });
 
   // Load all live master resources, senders, templates, lead sources, tenders & queue status
@@ -207,18 +214,25 @@ export default function CreateCampaignWizard() {
     async function loadResources() {
       setLoadingData(true);
       try {
-        const [resources, sendersRes, templatesRes, leadSrcRes, groupsRes, qStatus, mktStatesRes, tList] = await Promise.all([
-          fetchMarketingMasterResources(true),
+        const [resourcesRaw, sendersRes, templatesRes, leadSrcRes, groupsRes, epcTypesRes, qStatus, mktStatesRes] = await Promise.all([
+          fetchMarketingMasterResources(false).catch((err) => {
+            console.warn('[CreateCampaignWizard] Master resources unavailable:', err?.message || err);
+            return null;
+          }),
           marketingHttp.get('/senders').catch(() => null),
           marketingHttp.get('/templates').catch(() => null),
           fetchMarketingLeadSources().catch(() => []),
           marketingHttp.get('/groups').catch(() => null),
-          fetchLiveQueueStatus(),
-          fetchMarketingStates().catch(() => []),
-          fetchLiveGovtTenderConfigs().catch(() => [])
+          marketingHttp.get(`${ADMIN_API_BASE}/epc-types/active`).catch(() => null),
+          fetchLiveQueueStatus().catch(() => null),
+          fetchMarketingStates().catch(() => [])
         ]);
+        const tList = [];
         if (!mounted) return;
+        const resources = resourcesRaw || {};
         setGroupsCatalogList(Array.isArray(groupsRes?.data?.data) ? groupsRes.data.data : []);
+        const rawEpcTypes = epcTypesRes?.data?.data || epcTypesRes?.data?.types || [];
+        setEpcTypesCatalogList(Array.isArray(rawEpcTypes) ? rawEpcTypes : []);
 
         const normClusters = (resources.clusters || []).map((c) => ({
           ...c,
@@ -318,13 +332,13 @@ export default function CreateCampaignWizard() {
           const initialSub = prev.subHeading || firstEpcPurpose?.default_sub_heading || '';
           const built = !editCampaignId && initialObjective
             ? buildCreativeFromPurposeSubHeading(
-                initialObjective,
-                initialSub,
-                loadedPurposes,
-                loadedSubHeadings,
-                loadedProfile,
-                normKits
-              )
+              initialObjective,
+              initialSub,
+              loadedPurposes,
+              loadedSubHeadings,
+              loadedProfile,
+              normKits
+            )
             : null;
           const pBtns = Array.isArray(firstEpcPurpose?.cta_buttons) ? firstEpcPurpose.cta_buttons : [];
           const defBtn = pBtns.find((b) => b?.is_default) || pBtns[0] || null;
@@ -335,34 +349,36 @@ export default function CreateCampaignWizard() {
           return {
             ...prev,
             assigned_manager: prev.assigned_manager || (firstOwner ? String(firstOwner._id) : ''),
-            owner: prev.owner || (firstOwner ? firstOwner.name : 'Admin'),
+            owner: prev.owner || 'Ravi Harsoda',
+            owner_email: prev.owner_email || 'ravi.s@sunnovative.com',
             email_sender_id: prev.email_sender_id || (defaultEmailSender ? String(defaultEmailSender._id) : ''),
+            sender_email: prev.sender_email || 'marketing@solarkits.in',
             whatsapp_sender_id: prev.whatsapp_sender_id || (defaultWaSender ? String(defaultWaSender._id) : ''),
             ...(built
               ? {
-                  objective: initialObjective,
-                  subHeading: built.resolvedSubHeading || initialSub,
-                  ctaText: prev.ctaText || defBtn?.label || built.ctaText || '',
+                objective: initialObjective,
+                subHeading: built.resolvedSubHeading || initialSub,
+                ctaText: prev.ctaText || defBtn?.label || built.ctaText || '',
+                destinationUrl: prev.destinationUrl || defBtn?.target_url || built.destinationUrl || '',
+                ctaButtons: prev.ctaButtons?.length ? prev.ctaButtons : pBtns,
+                hasCoupon: prev.hasCoupon || nextHasOffer,
+                emailSubject: prev.emailSubject || built.emailSubject || '',
+                emailPreviewText: prev.emailPreviewText || built.emailPreviewText || '',
+                customCreative: {
+                  ...built.customCreative,
+                  ...prev.customCreative,
+                  contactPhone: loadedProfile?.contactPhone || prev.customCreative?.contactPhone || '',
+                  contactEmail: loadedProfile?.brandEmail || prev.customCreative?.contactEmail || '',
+                  headline: prev.customCreative?.headline || built.customCreative.headline,
+                  subheading: prev.customCreative?.subheading || built.customCreative.subheading,
+                  customBodyText: prev.customCreative?.customBodyText || built.customCreative.customBodyText,
+                  primaryCtaText: prev.ctaText || defBtn?.label || built.ctaText || '',
                   destinationUrl: prev.destinationUrl || defBtn?.target_url || built.destinationUrl || '',
-                  ctaButtons: prev.ctaButtons?.length ? prev.ctaButtons : pBtns,
-                  hasCoupon: prev.hasCoupon || nextHasOffer,
-                  emailSubject: prev.emailSubject || built.emailSubject || '',
-                  emailPreviewText: prev.emailPreviewText || built.emailPreviewText || '',
-                  customCreative: {
-                    ...built.customCreative,
-                    ...prev.customCreative,
-                    contactPhone: loadedProfile?.contactPhone || prev.customCreative?.contactPhone || '',
-                    contactEmail: loadedProfile?.brandEmail || prev.customCreative?.contactEmail || '',
-                    headline: prev.customCreative?.headline || built.customCreative.headline,
-                    subheading: prev.customCreative?.subheading || built.customCreative.subheading,
-                    customBodyText: prev.customCreative?.customBodyText || built.customCreative.customBodyText,
-                    primaryCtaText: prev.ctaText || defBtn?.label || built.ctaText || '',
-                    destinationUrl: prev.destinationUrl || defBtn?.target_url || built.destinationUrl || '',
-                    ctaButtons: built.customCreative.ctaButtons,
-                    systemTiers: built.customCreative.systemTiers,
-                    whatsapp: built.whatsappCreative
-                  }
+                  ctaButtons: built.customCreative.ctaButtons,
+                  systemTiers: built.customCreative.systemTiers,
+                  whatsapp: built.whatsappCreative
                 }
+              }
               : {})
           };
         });
@@ -390,11 +406,13 @@ export default function CreateCampaignWizard() {
                 ...prev,
                 campaignName: cmp.campaign_name || '',
                 assigned_manager: managerId ? String(managerId) : prev.assigned_manager,
-                owner: cmp.assigned_manager?.name || prev.owner,
+                owner: cmp.owner_name || cmp.assigned_manager?.name || prev.owner,
+                owner_email: cmp.owner_email || cmp.assigned_manager?.email || prev.owner_email,
                 budget: Number(cmp.budget || 0),
                 channel: String(cmp.campaign_type || 'both').toUpperCase(),
                 status: cmp.status || 'draft',
                 email_sender_id: emailSenderId ? String(emailSenderId) : prev.email_sender_id,
+                sender_email: cmp.sender_email || cmp.email_sender_id?.sender_email || prev.sender_email,
                 whatsapp_sender_id: waSenderId ? String(waSenderId) : prev.whatsapp_sender_id,
                 selectedStates: Array.isArray(cmp.state_names) ? cmp.state_names : [],
                 selectedClusterIds: matchedClusterIds,
@@ -406,6 +424,7 @@ export default function CreateCampaignWizard() {
                 include_imported_leads: cmp.include_imported_leads !== false,
                 selectedLeadSources: Array.isArray(cmp.lead_sources) ? cmp.lead_sources : [],
                 selectedGroupNames: Array.isArray(cmp.group_names) ? cmp.group_names : [],
+                selectedEpcTypes: Array.isArray(cmp.epc_types) ? cmp.epc_types.map(String) : [],
                 audienceGroups: {
                   registered: cmp.epc_groups?.registered_epc ?? true,
                   verified: cmp.epc_groups?.verified_epc ?? false,
@@ -451,6 +470,20 @@ export default function CreateCampaignWizard() {
     loadResources();
     return () => { mounted = false; };
   }, [editCampaignId]);
+
+  // Lazy-load govt tender configs only when user reaches Step 3
+  useEffect(() => {
+    if (currentStep !== 3 || govtTenderConfigsList.length > 0) return;
+    let active = true;
+    fetchLiveGovtTenderConfigs()
+      .then((list) => {
+        if (active && Array.isArray(list) && list.length > 0) {
+          setGovtTenderConfigsList(list);
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [currentStep, govtTenderConfigsList.length]);
 
   // Distinct available states strictly from MongoDB active states or clusters
   const availableStates = useMemo(() => {
@@ -553,26 +586,26 @@ export default function CreateCampaignWizard() {
       const cfgKitId = (cfg.combo_kit_id?._id || cfg.combo_kit_id || '').toString();
       const baseKit = dynamicAreaKits.find(k => (k.id === cfgKitId || k._id === cfgKitId)) ||
         liveKitsCatalog.find(k => (k.id === cfgKitId || k._id === cfgKitId)) ||
-        {
-          id: cfgKitId || String(cfg._id || cfg.id),
-          _id: cfgKitId || String(cfg._id || cfg.id),
-          name: cfg.combo_kit_details?.kit_title || cfg.combo_kit_name || cfg.display_name || cfg.store_display_name || 'Govt Tender Kit',
-          capacity: cfg.capacity || 0,
-          base_price: cfg.combo_kit_details?.price_with_tax || 0,
-          defaultPrice: cfg.combo_kit_details?.price_with_tax || 0,
-          price: cfg.combo_kit_details?.price_with_tax || 0,
-          stockQty: 50,
-          moq: 25,
-          warranty: '12 Years',
-          kit_image: cfg.product_image || cfg.product_image_url || '',
-          image: cfg.product_image || cfg.product_image_url || '',
-          available_photos: (cfg.product_image || cfg.product_image_url)
-            ? [{ label: 'Govt Tender Image', url: cfg.product_image || cfg.product_image_url }]
-            : [],
-          base_components_details: [],
-          bos_kits_details: [],
-          components_summary: cfg.tagline || 'State-approved Govt Tender Solar Kit'
-        };
+      {
+        id: cfgKitId || String(cfg._id || cfg.id),
+        _id: cfgKitId || String(cfg._id || cfg.id),
+        name: cfg.combo_kit_details?.kit_title || cfg.combo_kit_name || cfg.display_name || cfg.store_display_name || 'Govt Tender Kit',
+        capacity: cfg.capacity || 0,
+        base_price: cfg.combo_kit_details?.price_with_tax || 0,
+        defaultPrice: cfg.combo_kit_details?.price_with_tax || 0,
+        price: cfg.combo_kit_details?.price_with_tax || 0,
+        stockQty: 50,
+        moq: 25,
+        warranty: '12 Years',
+        kit_image: cfg.product_image || cfg.product_image_url || '',
+        image: cfg.product_image || cfg.product_image_url || '',
+        available_photos: (cfg.product_image || cfg.product_image_url)
+          ? [{ label: 'Govt Tender Image', url: cfg.product_image || cfg.product_image_url }]
+          : [],
+        base_components_details: [],
+        bos_kits_details: [],
+        components_summary: cfg.tagline || 'State-approved Govt Tender Solar Kit'
+      };
 
       const targetStateLabel = cfg.target_state_name || cfg.state_name || 'All India';
       const uniqueKey = `${cfgKitId || cfg._id}-${targetStateLabel}`;
@@ -616,15 +649,23 @@ export default function CreateCampaignWizard() {
   }, [govtTenderConfigsList, formData.selectedStates, dynamicAreaKits, liveKitsCatalog]);
 
   const epcPurposes = useMemo(() => {
-    const filtered = purposeConfigs.filter(
-      (p) => !Array.isArray(p.applicable_panels) || p.applicable_panels.length === 0 || p.applicable_panels.includes('epc_marketing')
-    );
+    const selectedEpcTiers = ['registered', 'verified', 'buyer'].filter((k) => Boolean(formData.audienceGroups?.[k]));
+    const filtered = purposeConfigs.filter((p) => {
+      const panelOk =
+        !Array.isArray(p.applicable_panels) ||
+        p.applicable_panels.length === 0 ||
+        p.applicable_panels.includes('epc_marketing');
+      if (!panelOk) return false;
+      if (selectedEpcTiers.length === 0) return true;
+      const epcGroups = Array.isArray(p.applicable_epc_groups) ? p.applicable_epc_groups : [];
+      return epcGroups.length === 0 || epcGroups.some((g) => selectedEpcTiers.includes(g));
+    });
     if (formData.objective && !filtered.some((p) => p.purpose_id === formData.objective)) {
       const curr = purposeConfigs.find((p) => p.purpose_id === formData.objective);
       if (curr) return [curr, ...filtered];
     }
     return filtered;
-  }, [purposeConfigs, formData.objective]);
+  }, [purposeConfigs, formData.objective, formData.audienceGroups]);
 
   const activePurposeConfig = useMemo(() => {
     return purposeConfigs.find((p) => p.purpose_id === formData.objective) || null;
@@ -732,7 +773,11 @@ export default function CreateCampaignWizard() {
       group_ids: groupsCatalogList
         .filter((g) => (formData.selectedGroupNames || []).includes(g.name) && g._id)
         .map((g) => g._id),
-      require_consent: Boolean(formData.require_consent)
+      epc_types: Array.isArray(formData.selectedEpcTypes) ? formData.selectedEpcTypes : [],
+      require_consent: Boolean(formData.require_consent),
+      recipient_limit: formData.recipientLimit && Number(formData.recipientLimit) > 0 ? Number(formData.recipientLimit) : null,
+      selected_recipient_emails: Array.isArray(formData.selectedRecipientEmails) ? formData.selectedRecipientEmails : [],
+      audience_search: formData.audienceSearch || ''
     };
   }, [
     marketingStates,
@@ -751,8 +796,25 @@ export default function CreateCampaignWizard() {
     formData.include_imported_leads,
     formData.selectedLeadSources,
     formData.selectedGroupNames,
-    formData.require_consent
+    formData.selectedEpcTypes,
+    formData.require_consent,
+    formData.recipientLimit,
+    formData.selectedRecipientEmails,
+    formData.audienceSearch
   ]);
+
+  const handleToggleEpcType = (typeId) => {
+    if (!typeId) return;
+    const idStr = String(typeId);
+    setFormData((prev) => {
+      const current = prev.selectedEpcTypes || [];
+      const exists = current.includes(idStr);
+      return {
+        ...prev,
+        selectedEpcTypes: exists ? current.filter((id) => id !== idStr) : [...current, idStr]
+      };
+    });
+  };
 
   const handleToggleGroupName = (groupName) => {
     if (!groupName) return;
@@ -909,11 +971,11 @@ export default function CreateCampaignWizard() {
       const nextBtns =
         pButtons.length > 0
           ? pButtons.map((b) => ({
-              id: b.button_key || b.label,
-              text: b.label,
-              url: b.target_url,
-              isPdf: /\.pdf(\?|$)/i.test(String(b.target_url || ''))
-            }))
+            id: b.button_key || b.label,
+            text: b.label,
+            url: b.target_url,
+            isPdf: /\.pdf(\?|$)/i.test(String(b.target_url || ''))
+          }))
           : prevCr.ctaButtons;
 
       return {
@@ -1072,6 +1134,7 @@ export default function CreateCampaignWizard() {
       const res = await marketingHttp.post('/campaigns/test-send', {
         channel: ch,
         email_sender_id: formData.email_sender_id || null,
+        sender_email: formData.sender_email?.trim() || null,
         whatsapp_sender_id: formData.whatsapp_sender_id || null,
         email_template_id: formData.selectedEmailTemplateId || null,
         whatsapp_template_id: formData.selectedWhatsAppTemplateId || null,
@@ -1155,6 +1218,9 @@ export default function CreateCampaignWizard() {
         cta_buttons: resolvedCtaBtns,
         step3_payload: formData.step3Payload || {},
         assigned_manager: /^[a-f\d]{24}$/i.test(String(formData.assigned_manager)) ? formData.assigned_manager : null,
+        owner_name: formData.owner?.trim() || 'Ravi Harsoda',
+        owner_email: formData.owner_email?.trim() || 'ravi.s@sunnovative.com',
+        sender_email: formData.sender_email?.trim() || 'marketing@solarkits.in',
         budget: Number(formData.budget || 0),
         status: mode === 'scheduled' ? 'scheduled' : 'draft',
         launch_immediately: mode === 'launch',
@@ -1336,37 +1402,33 @@ export default function CreateCampaignWizard() {
 
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5 uppercase tracking-wider">
-                Campaign Owner / Manager (CMS User)
-              </label>
-              <select
-                value={formData.assigned_manager}
-                onChange={(e) => {
-                  const selOwner = ownersList.find((o) => String(o._id) === e.target.value);
-                  setFormData({ ...formData, assigned_manager: e.target.value, owner: selOwner?.name || '' });
-                }}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 text-slate-900 dark:text-white text-sm font-semibold focus:outline-hidden focus:border-indigo-500 cursor-pointer"
-              >
-                <option value="">-- Unassigned / Current Admin --</option>
-                {ownersList.map((o) => (
-                  <option key={o._id} value={String(o._id)}>
-                    {o.name} {o.department_name ? `(${o.department_name})` : o.email ? `(${o.email})` : ''}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5 uppercase tracking-wider">
-                Allocated Campaign Budget (₹ INR)
+                Campaign Owner Email (Editable)
               </label>
               <input
-                type="number"
-                min={0}
-                value={formData.budget}
-                onChange={(e) => setFormData({ ...formData, budget: e.target.value })}
+                type="email"
+                list="campaign-owners-email-list"
+                value={formData.owner_email}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  const matchedOwner = ownersList.find((o) => String(o.email || '').toLowerCase() === val.trim().toLowerCase());
+                  setFormData({
+                    ...formData,
+                    owner_email: val,
+                    assigned_manager: matchedOwner ? String(matchedOwner._id) : formData.assigned_manager,
+                    owner: matchedOwner ? matchedOwner.name : (val.trim().toLowerCase() === 'ravi.s@sunnovative.com' ? 'Ravi Harsoda' : formData.owner)
+                  });
+                }}
+                placeholder="ravi.s@sunnovative.com"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 text-slate-900 dark:text-white text-sm font-semibold focus:outline-hidden focus:border-indigo-500"
-                placeholder="e.g. 25000"
               />
+              <datalist id="campaign-owners-email-list">
+                <option value="ravi.s@sunnovative.com">Ravi Harsoda (Default)</option>
+                {ownersList.filter((o) => o.email).map((o) => (
+                  <option key={o._id} value={o.email}>
+                    {o.name} {o.department_name ? `(${o.department_name})` : ''}
+                  </option>
+                ))}
+              </datalist>
             </div>
           </div>
 
@@ -1420,19 +1482,35 @@ export default function CreateCampaignWizard() {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {(formData.channel === 'EMAIL' || formData.channel === 'BOTH') && (
                 <div>
-                  <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">Email Sender Profile</label>
-                  <select
-                    value={formData.email_sender_id}
-                    onChange={(e) => setFormData({ ...formData, email_sender_id: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold"
-                  >
-                    <option value="">-- Auto (Default Active / .env Provider) --</option>
-                    {sendersList.filter((s) => s.type === 'email').map((s) => (
-                      <option key={s._id} value={String(s._id)}>
-                        {s.sender_name || s.name} ({s.email_provider?.toUpperCase()} • {s.sender_email || s.from_email}) [{s.status}]
+                  <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                    Sender Email Address (Editable)
+                  </label>
+                  <input
+                    type="email"
+                    list="campaign-senders-email-list"
+                    value={formData.sender_email}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const matchedSender = sendersList.find(
+                        (s) => s.type === 'email' && String(s.sender_email || s.from_email || '').toLowerCase() === val.trim().toLowerCase()
+                      );
+                      setFormData({
+                        ...formData,
+                        sender_email: val,
+                        email_sender_id: matchedSender ? String(matchedSender._id) : formData.email_sender_id
+                      });
+                    }}
+                    placeholder="marketing@solarkits.in"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-900 dark:text-white focus:outline-hidden focus:border-indigo-500"
+                  />
+                  <datalist id="campaign-senders-email-list">
+                    <option value="marketing@solarkits.in">SolarKits Marketing (Default)</option>
+                    {sendersList.filter((s) => s.type === 'email' && (s.sender_email || s.from_email)).map((s) => (
+                      <option key={s._id} value={s.sender_email || s.from_email}>
+                        {s.sender_name || s.name} ({s.email_provider?.toUpperCase()}) [{s.status}]
                       </option>
                     ))}
-                  </select>
+                  </datalist>
                 </div>
               )}
 
@@ -1716,6 +1794,50 @@ export default function CreateCampaignWizard() {
                   ))}
                 </div>
 
+                {/* EPC Type Sub-Filter (from Settings -> EPC Types) */}
+                {epcTypesCatalogList.length > 0 && (
+                  <div className="pt-3 border-t border-slate-100 dark:border-slate-700/60 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider block">
+                          Filter by EPC Type (Sub-Type)
+                        </label>
+                        <p className="text-[11px] text-slate-500">
+                          Optional: Narrow down Registered / Verified / Buyer EPCs by their specific EPC Type.
+                        </p>
+                      </div>
+                      {(formData.selectedEpcTypes || []).length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setFormData((prev) => ({ ...prev, selectedEpcTypes: [] }))}
+                          className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200 cursor-pointer shrink-0"
+                        >
+                          All EPC Types
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {epcTypesCatalogList.map((et) => {
+                        const etId = String(et._id || et.id);
+                        const isSelected = (formData.selectedEpcTypes || []).includes(etId);
+                        return (
+                          <button
+                            key={etId}
+                            type="button"
+                            onClick={() => handleToggleEpcType(etId)}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer inline-flex items-center gap-1.5 ${isSelected
+                              ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                              : 'bg-slate-50 dark:bg-slate-900/40 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                              }`}
+                          >
+                            <span>{et.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {/* Consent & Uploaded / Website EPC Lead Source Inclusion */}
                 <div className="pt-3 border-t border-slate-100 dark:border-slate-700/60 space-y-3 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1762,8 +1884,8 @@ export default function CreateCampaignWizard() {
                           type="button"
                           onClick={() => setFormData((prev) => ({ ...prev, selectedLeadSources: [] }))}
                           className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-all shrink-0 ${(formData.selectedLeadSources || []).length === 0
-                              ? 'bg-indigo-600 text-white shadow-xs'
-                              : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                            ? 'bg-indigo-600 text-white shadow-xs'
+                            : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
                             }`}
                         >
                           All Sources Included
@@ -1782,8 +1904,8 @@ export default function CreateCampaignWizard() {
                               <label
                                 key={src.value}
                                 className={`p-2.5 rounded-xl border cursor-pointer flex items-center justify-between gap-2 transition-all ${isChecked
-                                    ? 'border-indigo-600 bg-indigo-50/70 dark:bg-indigo-950/40'
-                                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-slate-300'
+                                  ? 'border-indigo-600 bg-indigo-50/70 dark:bg-indigo-950/40'
+                                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-slate-300'
                                   }`}
                               >
                                 <div className="min-w-0">
@@ -1803,6 +1925,56 @@ export default function CreateCampaignWizard() {
                           })}
                         </div>
                       )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Kit-wise & Custom Group Filter (shared with Lead Marketing & Bulk Upload) */}
+                <div className="pt-2 border-t border-slate-100 dark:border-slate-700/60 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider block">
+                        Filter by Kit-wise / Custom Group(s)
+                      </label>
+                      <p className="text-[11px] text-slate-500">
+                        Optional: Target EPCs / Uploaded Leads tagged with specific Kit or Custom Groups.
+                      </p>
+                    </div>
+                    {(formData.selectedGroupNames || []).length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setFormData((prev) => ({ ...prev, selectedGroupNames: [] }))}
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200 cursor-pointer shrink-0"
+                      >
+                        Clear Groups ({formData.selectedGroupNames.length})
+                      </button>
+                    )}
+                  </div>
+                  {groupsCatalogList.length === 0 ? (
+                    <p className="text-[11px] text-slate-400">No groups created yet. Create groups during Bulk Upload or in Lead Marketing.</p>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      {groupsCatalogList.map((grp) => {
+                        const isSelected = (formData.selectedGroupNames || []).includes(grp.name);
+                        return (
+                          <button
+                            key={grp._id || grp.name}
+                            type="button"
+                            onClick={() => handleToggleGroupName(grp.name)}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer inline-flex items-center gap-1.5 ${isSelected
+                              ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                              : 'bg-slate-50 dark:bg-slate-900/40 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                              }`}
+                          >
+                            <span>{grp.name}</span>
+                            {grp.group_type === 'kit' && (
+                              <span className={`px-1.5 py-0.2 rounded text-[9px] font-black uppercase ${isSelected ? 'bg-white/20 text-white' : 'bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300'}`}>
+                                KIT
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -1907,6 +2079,88 @@ export default function CreateCampaignWizard() {
                   </div>
                 </div>
 
+                {/* Recipient Send Limit & Specific Email/Name Search Controls */}
+                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 space-y-3">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider block mb-1">
+                        Recipient Send Limit (Optional)
+                      </label>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {['', '1', '2', '5', '10', '20', '50'].map((val) => (
+                          <button
+                            key={val || 'all'}
+                            type="button"
+                            onClick={() => setFormData((p) => ({ ...p, recipientLimit: val }))}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${String(formData.recipientLimit || '') === val
+                                ? 'bg-indigo-600 text-white border-indigo-600'
+                                : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                              }`}
+                          >
+                            {val ? val : 'All'}
+                          </button>
+                        ))}
+                        <input
+                          type="number"
+                          min="1"
+                          placeholder="Custom"
+                          value={formData.recipientLimit || ''}
+                          onChange={(e) => setFormData((p) => ({ ...p, recipientLimit: e.target.value ? String(Math.max(1, parseInt(e.target.value, 10) || 1)) : '' }))}
+                          className="w-20 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-bold"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider block mb-1">
+                        Search Specific Email / Name / Group
+                      </label>
+                      <input
+                        type="text"
+                        value={formData.audienceSearch || ''}
+                        onChange={(e) => setFormData((p) => ({ ...p, audienceSearch: e.target.value }))}
+                        placeholder="Search by name, email, phone, or tier..."
+                        className="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  {Array.isArray(formData.selectedRecipientEmails) && formData.selectedRecipientEmails.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-200 dark:border-slate-700">
+                      <span className="text-[10px] font-bold uppercase text-indigo-600 dark:text-indigo-400">
+                        Selected ({formData.selectedRecipientEmails.length}):
+                      </span>
+                      {formData.selectedRecipientEmails.map((em) => (
+                        <span
+                          key={em}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold"
+                        >
+                          {em}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setFormData((p) => ({
+                                ...p,
+                                selectedRecipientEmails: (p.selectedRecipientEmails || []).filter((x) => x !== em)
+                              }))
+                            }
+                            className="hover:text-rose-600 cursor-pointer"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => setFormData((p) => ({ ...p, selectedRecipientEmails: [] }))}
+                        className="text-[10px] font-bold text-rose-600 hover:underline ml-auto cursor-pointer"
+                      >
+                        Clear Selection
+                      </button>
+                    </div>
+                  )}
+                </div>
+
                 {/* Live Audience Resolution Summary from MongoDB */}
                 <div className="p-4 rounded-xl bg-slate-900 text-white space-y-3">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -1969,6 +2223,7 @@ export default function CreateCampaignWizard() {
                         <table className="w-full text-left text-[11px]">
                           <thead className="bg-slate-900/70 text-slate-400 uppercase text-[10px] sticky top-0">
                             <tr>
+                              <th className="py-1.5 px-2.5">Select</th>
                               <th className="py-1.5 px-2.5">#</th>
                               <th className="py-1.5 px-2.5">Name</th>
                               <th className="py-1.5 px-2.5">Email</th>
@@ -1979,23 +2234,47 @@ export default function CreateCampaignWizard() {
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-700/70 text-slate-200">
-                            {(audiencePreview?.sample_preview || []).map((rec, idx) => (
-                              <tr key={`${rec.epc_id || rec.lead_id || rec.segment_contact_id || rec.email || idx}`} className="hover:bg-slate-700/40">
-                                <td className="py-1.5 px-2.5 text-slate-400">{idx + 1}</td>
-                                <td className="py-1.5 px-2.5 font-semibold truncate max-w-[140px]">{rec.name || 'Solar Partner'}</td>
-                                <td className="py-1.5 px-2.5 font-mono text-[10px] truncate max-w-[150px]">{rec.email || '—'}</td>
-                                <td className="py-1.5 px-2.5 font-mono text-[10px]">{rec.phone || '—'}</td>
-                                <td className="py-1.5 px-2.5">
-                                  <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-200 text-[10px] font-semibold">
-                                    {rec.epc_tier || (rec.is_buyer ? 'Buyer EPC' : rec.is_verified ? 'Verified EPC' : 'Registered EPC')}
-                                  </span>
-                                </td>
-                                <td className="py-1.5 px-2.5 truncate max-w-[130px]">
-                                  {[rec.district_name, rec.state_name].filter(Boolean).join(', ') || '—'}
-                                </td>
-                                <td className="py-1.5 px-2.5 text-slate-400 text-[10px]">{rec.source_type || 'epc_account'}</td>
-                              </tr>
-                            ))}
+                            {(audiencePreview?.sample_preview || []).map((rec, idx) => {
+                              const recEmail = String(rec.email || '').trim().toLowerCase();
+                              const isPicked = recEmail && (formData.selectedRecipientEmails || []).includes(recEmail);
+                              return (
+                                <tr key={`${rec.epc_id || rec.lead_id || rec.segment_contact_id || rec.email || idx}`} className="hover:bg-slate-700/40">
+                                  <td className="py-1.5 px-2.5">
+                                    {recEmail ? (
+                                      <input
+                                        type="checkbox"
+                                        checked={Boolean(isPicked)}
+                                        onChange={() =>
+                                          setFormData((p) => {
+                                            const curr = p.selectedRecipientEmails || [];
+                                            return {
+                                              ...p,
+                                              selectedRecipientEmails: curr.includes(recEmail)
+                                                ? curr.filter((e) => e !== recEmail)
+                                                : [...curr, recEmail]
+                                            };
+                                          })
+                                        }
+                                        className="rounded cursor-pointer"
+                                      />
+                                    ) : '—'}
+                                  </td>
+                                  <td className="py-1.5 px-2.5 text-slate-400">{idx + 1}</td>
+                                  <td className="py-1.5 px-2.5 font-semibold truncate max-w-[140px]">{rec.name || 'Solar Partner'}</td>
+                                  <td className="py-1.5 px-2.5 font-mono text-[10px] truncate max-w-[150px]">{rec.email || '—'}</td>
+                                  <td className="py-1.5 px-2.5 font-mono text-[10px]">{rec.phone || '—'}</td>
+                                  <td className="py-1.5 px-2.5">
+                                    <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-200 text-[10px] font-semibold">
+                                      {rec.epc_tier || (rec.is_buyer ? 'Buyer EPC' : rec.is_verified ? 'Verified EPC' : 'Registered EPC')}
+                                    </span>
+                                  </td>
+                                  <td className="py-1.5 px-2.5 truncate max-w-[130px]">
+                                    {[rec.district_name, rec.state_name].filter(Boolean).join(', ') || '—'}
+                                  </td>
+                                  <td className="py-1.5 px-2.5 text-slate-400 text-[10px]">{rec.source_type || 'epc_account'}</td>
+                                </tr>
+                              );
+                            })}
                           </tbody>
                         </table>
                       </div>
@@ -2171,7 +2450,7 @@ export default function CreateCampaignWizard() {
                   <optgroup key={grp.group} label={grp.group}>
                     {grp.items.map((item) => (
                       <option key={item.url} value={item.url}>
-                        {item.label}
+                        {item.label} — {item.url}
                       </option>
                     ))}
                   </optgroup>
@@ -2226,11 +2505,10 @@ export default function CreateCampaignWizard() {
                           }
                         }))
                       }
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
-                        active
-                          ? 'bg-indigo-600 text-white border-indigo-600'
-                          : 'bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
-                      }`}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${active
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : 'bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                        }`}
                     >
                       {btn.label}
                     </button>
@@ -2438,12 +2716,12 @@ export default function CreateCampaignWizard() {
                         footerText: sel.footer_text || '',
                         buttons: Array.isArray(sel.buttons)
                           ? sel.buttons.map((b, i) => ({
-                              id: `btn_${i}`,
-                              type: b.type === 'PHONE_NUMBER' ? 'call' : 'url',
-                              text: b.text,
-                              url: b.url,
-                              phone: b.phone_number
-                            }))
+                            id: `btn_${i}`,
+                            type: b.type === 'PHONE_NUMBER' ? 'call' : 'url',
+                            text: b.text,
+                            url: b.url,
+                            phone: b.phone_number
+                          }))
                           : []
                       };
                       setFormData((p) => ({
@@ -2959,9 +3237,6 @@ export default function CreateCampaignWizard() {
               <p className="text-sm font-black text-slate-900 dark:text-white">{formData.campaignName || 'Untitled Campaign'}</p>
               <p className="text-xs text-slate-500">
                 Channel: <strong>{formData.channel}</strong> • Owner: {formData.owner || 'Admin'}
-              </p>
-              <p className="text-[11px] text-emerald-600 font-semibold">
-                Budget: ₹{Number(formData.budget || 0).toLocaleString('en-IN')}
               </p>
             </div>
 

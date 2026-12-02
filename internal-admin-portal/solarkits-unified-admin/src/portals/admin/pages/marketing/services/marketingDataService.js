@@ -7,6 +7,7 @@ export const API_BASE_URL = getAdminApiBaseUrl();
 
 let resourcesCache = null;
 let resourcesFetchedAt = 0;
+let resourcesInFlight = null;
 
 /**
  * Load all dynamic master resources (states, clusters, warehouses, kits, industries, epcTypes, owners, coupons, purposes, platformConfig)
@@ -16,29 +17,37 @@ export async function fetchMarketingMasterResources(forceRefresh = false) {
   if (!forceRefresh && resourcesCache && Date.now() - resourcesFetchedAt < 30000) {
     return resourcesCache;
   }
-  const res = await marketingHttp.get('/resources');
-  if (res.data?.success && res.data?.data) {
-    resourcesCache = res.data.data;
-    resourcesFetchedAt = Date.now();
-    return resourcesCache;
+  if (!forceRefresh && resourcesInFlight) {
+    return resourcesInFlight;
   }
-  return {
-    states: [],
-    districts: [],
-    clusters: [],
-    warehouses: [],
-    kits: [],
-    industries: [],
-    epcTypes: [],
-    owners: [],
-    coupons: [],
-    purposes: [],
-    subHeadings: [],
-    platformProfile: null,
-    platformLinks: [],
-    platformConfig: null,
-    step3SourceCounts: {}
-  };
+  resourcesInFlight = (async () => {
+    const res = await marketingHttp.get('/resources');
+    if (res.data?.success && res.data?.data) {
+      resourcesCache = res.data.data;
+      resourcesFetchedAt = Date.now();
+      return resourcesCache;
+    }
+    return {
+      states: [],
+      districts: [],
+      clusters: [],
+      warehouses: [],
+      kits: [],
+      industries: [],
+      epcTypes: [],
+      owners: [],
+      coupons: [],
+      purposes: [],
+      subHeadings: [],
+      platformProfile: null,
+      platformLinks: [],
+      platformConfig: null,
+      step3SourceCounts: {}
+    };
+  })().finally(() => {
+    resourcesInFlight = null;
+  });
+  return resourcesInFlight;
 }
 
 export async function fetchPurposeConfigs(forceRefresh = false, { panel = '', segment = '' } = {}) {
@@ -153,7 +162,7 @@ export async function fetchLiveGovtTenderConfigs() {
       `${API_BASE_URL}/govt-tender-configs?status=active&limit=100&unique_id=ADM_COMBO_KITS&req_for=view`,
       {
         headers: authHeaders,
-        timeout: 15000
+        timeout: 1800000
       }
     );
     if (res.data?.status === 'success' && Array.isArray(res.data.data)) {

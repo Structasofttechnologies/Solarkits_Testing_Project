@@ -56,7 +56,6 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
     inverter: false,
     battery: false
   });
-  const [showInStockOnly, setShowInStockOnly] = useState(false);
   const [selectedTiers, setSelectedTiers] = useState([]);
 
   const [searchParams] = useSearchParams();
@@ -271,8 +270,49 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
 
   const matchesGovtTender = (kit, value) => {
     if (value === "govt_tender_only") return Boolean(kit.is_govt_tender);
-    if (value === "regular_only") return !kit.is_govt_tender;
+    if (value === "regular_only") return kit.is_regular_kit !== false;
     return true;
+  };
+
+  // Shared Quick-Filter matching helpers (used for both option counts and kit filtering)
+  const matchesIndustryType = (kit, value, id) => {
+    const kitInd = (kit.industryType || kit.industry_type_name || "").toLowerCase();
+    const selInd = String(value || "").toLowerCase();
+    if (kitInd && kitInd === selInd) return true;
+    if (kit.industry_type_id && (String(kit.industry_type_id) === String(value) || (id && String(kit.industry_type_id) === String(id)))) return true;
+    return Boolean(kitInd && selInd && (kitInd.includes(selInd) || selInd.includes(kitInd)));
+  };
+
+  const matchesCategory = (kit, value, id) => {
+    const kitCat = (kit.category || "").toLowerCase();
+    const selCat = String(value || "").toLowerCase();
+    if (kitCat && kitCat === selCat) return true;
+    if (kit.category_id && (String(kit.category_id) === String(value) || (id && String(kit.category_id) === String(id)))) return true;
+    return Boolean(kitCat && selCat && (kitCat.includes(selCat) || selCat.includes(kitCat)));
+  };
+
+  const matchesSubCategory = (kit, value, id) => {
+    const kitSub = (kit.subCategory || kit.usageType || "").toLowerCase();
+    const selSub = String(value || "").toLowerCase();
+    if (kitSub && kitSub === selSub) return true;
+    if (kit.subcategory_id && (String(kit.subcategory_id) === String(value) || (id && String(kit.subcategory_id) === String(id)))) return true;
+    return Boolean(kitSub && selSub && (kitSub.includes(selSub) || selSub.includes(kitSub)));
+  };
+
+  const matchesSystemType = (kit, value) => {
+    const kitType = (kit.projectType || kit.inverter?.type || kit.systemType || "").toLowerCase();
+    const selType = String(value || "").toLowerCase();
+    if (kitType && kitType === selType) return true;
+    return Boolean(kitType && selType && (kitType.includes(selType) || selType.includes(kitType)));
+  };
+
+  const matchesProjectRange = (kit, value) => {
+    if (!kit.projectRange) return false;
+    return (
+      String(kit.projectRange.id) === String(value) ||
+      String(kit.projectRange.text) === String(value) ||
+      String(kit.project_range_id) === String(value)
+    );
   };
 
   // Base pool for Details Filters (respects active Quick Filters)
@@ -317,26 +357,30 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
 
   const pricePerKwOptions = useMemo(
     () =>
-      (options.pricePerKw || []).map((opt) => ({
-        ...opt,
-        count:
-          opt.value === "all"
-            ? detailsBaseKits.length
-            : detailsBaseKits.filter((k) => matchesPricePerKw(k, opt.value)).length,
-      })),
-    [detailsBaseKits]
+      (options.pricePerKw || [])
+        .map((opt) => ({
+          ...opt,
+          count:
+            opt.value === "all"
+              ? detailsBaseKits.length
+              : detailsBaseKits.filter((k) => matchesPricePerKw(k, opt.value)).length,
+        }))
+        .filter((opt) => opt.value === "all" || opt.count > 0 || filters.pricePerKw === opt.value),
+    [detailsBaseKits, filters.pricePerKw]
   );
 
   const popularKitsOptions = useMemo(
     () =>
-      (options.popularKits || []).map((opt) => ({
-        ...opt,
-        count:
-          opt.value === "all"
-            ? detailsBaseKits.length
-            : detailsBaseKits.filter((k) => matchesPopularKits(k, opt.value)).length,
-      })),
-    [detailsBaseKits]
+      (options.popularKits || [])
+        .map((opt) => ({
+          ...opt,
+          count:
+            opt.value === "all"
+              ? detailsBaseKits.length
+              : detailsBaseKits.filter((k) => matchesPopularKits(k, opt.value)).length,
+        }))
+        .filter((opt) => opt.value === "all" || opt.count > 0 || filters.popularKits === opt.value),
+    [detailsBaseKits, filters.popularKits]
   );
 
   const govtTenderOptions = useMemo(
@@ -350,47 +394,6 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
       })),
     [detailsBaseKits]
   );
-
-  // Shared Quick-Filter matching helpers (used for both option counts and kit filtering)
-  const matchesIndustryType = (kit, value, id) => {
-    const kitInd = (kit.industryType || kit.industry_type_name || "").toLowerCase();
-    const selInd = String(value || "").toLowerCase();
-    if (kitInd && kitInd === selInd) return true;
-    if (kit.industry_type_id && (String(kit.industry_type_id) === String(value) || (id && String(kit.industry_type_id) === String(id)))) return true;
-    return Boolean(kitInd && selInd && (kitInd.includes(selInd) || selInd.includes(kitInd)));
-  };
-
-  const matchesCategory = (kit, value, id) => {
-    const kitCat = (kit.category || "").toLowerCase();
-    const selCat = String(value || "").toLowerCase();
-    if (kitCat && kitCat === selCat) return true;
-    if (kit.category_id && (String(kit.category_id) === String(value) || (id && String(kit.category_id) === String(id)))) return true;
-    return Boolean(kitCat && selCat && (kitCat.includes(selCat) || selCat.includes(kitCat)));
-  };
-
-  const matchesSubCategory = (kit, value, id) => {
-    const kitSub = (kit.subCategory || kit.usageType || "").toLowerCase();
-    const selSub = String(value || "").toLowerCase();
-    if (kitSub && kitSub === selSub) return true;
-    if (kit.subcategory_id && (String(kit.subcategory_id) === String(value) || (id && String(kit.subcategory_id) === String(id)))) return true;
-    return Boolean(kitSub && selSub && (kitSub.includes(selSub) || selSub.includes(kitSub)));
-  };
-
-  const matchesSystemType = (kit, value) => {
-    const kitType = (kit.projectType || kit.inverter?.type || kit.systemType || "").toLowerCase();
-    const selType = String(value || "").toLowerCase();
-    if (kitType && kitType === selType) return true;
-    return Boolean(kitType && selType && (kitType.includes(selType) || selType.includes(kitType)));
-  };
-
-  const matchesProjectRange = (kit, value) => {
-    if (!kit.projectRange) return false;
-    return (
-      String(kit.projectRange.id) === String(value) ||
-      String(kit.projectRange.text) === String(value) ||
-      String(kit.project_range_id) === String(value)
-    );
-  };
 
   const industryTypeOptions = useMemo(() => {
     const list = [];
@@ -660,6 +663,32 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
     ];
   }, [shopHierarchy, validKits, filters.industryType, filters.category, filters.subCategory, filters.systemType]);
 
+  // Filter System Capacity quick pills to match the active Project Range / available kit limits
+  const visibleSystemCapacities = useMemo(() => {
+    let minKW = 0;
+    let maxKW = Infinity;
+
+    if (filters.projectRange && filters.projectRange !== "all") {
+      const activeRangeObj = projectRangeOptions.find(r => String(r.value) === String(filters.projectRange));
+      const rangeText = activeRangeObj?.text || String(filters.projectRange);
+      const nums = rangeText.match(/[\d.]+/g)?.map(Number).filter(n => !isNaN(n)) || [];
+      if (nums.length >= 2) {
+        minKW = nums[0];
+        maxKW = nums[1];
+      } else if (nums.length === 1) {
+        minKW = nums[0];
+        maxKW = rangeText.includes("+") ? Infinity : nums[0];
+      }
+    } else if (detailsBaseKits.length > 0) {
+      const kitMax = Math.max(...detailsBaseKits.map(k => Number(k.capacityKW) || 0));
+      if (kitMax > 0) maxKW = kitMax;
+    }
+
+    return SYSTEM_CAPACITIES.filter(
+      (cap) => (cap.kw >= minKW && cap.kw <= maxKW) || selectedCapacity === cap.kw || String(filters.capacityKW) === String(cap.kw)
+    );
+  }, [filters.projectRange, filters.capacityKW, projectRangeOptions, detailsBaseKits, selectedCapacity]);
+
   const getDropdownOptions = (key) => {
     switch (key) {
       case "industryType":
@@ -720,7 +749,6 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
     });
     setSearchTerm("");
     setSelectedCapacity(null);
-    setShowInStockOnly(false);
     setSelectedTiers([]);
   };
 
@@ -815,13 +843,6 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
         k.variants?.some(v =>
           selectedTiers.includes(v.productTier?.toLowerCase())
         )
-      );
-    }
-
-    // Stock filter
-    if (showInStockOnly) {
-      result = result.filter((k) =>
-        k.variants?.some(v => v.inStock === true)
       );
     }
 
@@ -1032,19 +1053,13 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
     });
 
     return result;
-  }, [availableKits, searchTerm, filters, showInStockOnly, selectedTiers, selectedCapacity]);
+  }, [availableKits, searchTerm, filters, selectedTiers, selectedCapacity]);
 
   const activeFiltersCount = useMemo(
     () => Object.values(filters).filter((v) => v !== "all").length +
-      (showInStockOnly ? 1 : 0) +
       selectedTiers.length +
       (selectedCapacity !== null ? 1 : 0),
-    [filters, showInStockOnly, selectedTiers, selectedCapacity]
-  );
-
-  const inStockKitsCount = useMemo(() =>
-    availableKits.filter(kit => kit.variants?.some(v => v.inStock)).length,
-    [availableKits]
+    [filters, selectedTiers, selectedCapacity]
   );
 
 
@@ -1166,32 +1181,6 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
                     <FiX size={16} />
                   </IconButton>
                 )}
-              </div>
-
-              {/* In Stock Filter */}
-              <div className="p-4 border border-border rounded-xl bg-surface-hover">
-                <label className="flex items-center gap-3 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={showInStockOnly}
-                    onChange={(e) => setShowInStockOnly(e.target.checked)}
-                    className="hidden"
-                  />
-                  <div className={`flex items-center justify-center w-5 h-5 border rounded-md transition-all ${showInStockOnly
-                    ? "bg-gradient-to-r from-primary to-primary-end border-primary text-white"
-                    : "border-border text-transparent"
-                    }`}>
-                    {showInStockOnly && <FiCheckSquare size={14} />}
-                  </div>
-                  <div className="flex-1">
-                    <span className={`font-medium ${showInStockOnly ? 'text-primary dark:text-info ' : 'text-text-primary dark:text-info '}`}>
-                      Show In Stock Only
-                    </span>
-                    <p className="text-xs text-text-secondary mt-1">
-                      {inStockKitsCount} of {availableKits.length} kits available
-                    </p>
-                  </div>
-                </label>
               </div>
 
               {/* Quick Filters */}
@@ -1371,7 +1360,6 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
             <div className="bg-white/10 backdrop-blur-sm px-4 py-2 rounded-xl border border-white/20">
               <span className="text-white font-semibold text-sm lg:text-base">
                 {finalKits.length} of {availableKits.length} kits
-                {showInStockOnly && ` (${inStockKitsCount} in stock)`}
               </span>
             </div>
           </div>
@@ -1581,23 +1569,6 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
                 <span>⭐ Our Best Sellers</span>
               </button>
 
-              {/* In Stock Toggle */}
-              <Button
-                onClick={() => setShowInStockOnly(!showInStockOnly)}
-                variant={showInStockOnly ? "success" : "secondary"}
-                size="md"
-                leftIcon={showInStockOnly ? <FiCheckSquare size={18} /> : <FiSquare size={18} />}
-                className={showInStockOnly ? "bg-green-50 border-green-200 text-green-700" : ""}
-              >
-                <span className="flex">In Stock Only
-                  {showInStockOnly && (
-                    <span className="ml-2 bg-surface text-green-700 rounded-full w-5 h-5 text-xs flex items-center justify-center font-bold">
-                      {inStockKitsCount}
-                    </span>
-                  )}
-                </span>
-              </Button>
-
               {/* Reset */}
               {(activeFiltersCount > 0 || searchTerm) && (
                 <Button onClick={clearAllFilters} variant="primary" size="md" leftIcon={<FiRefreshCw size={16} />}>
@@ -1626,16 +1597,6 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
                   <FiList size={16} />
                 </IconButton>
               </div>
-
-              <Button
-                onClick={() => setShowInStockOnly(!showInStockOnly)}
-                variant={showInStockOnly ? "success" : "secondary"}
-                size="md"
-                leftIcon={showInStockOnly ? <FiCheckSquare size={16} /> : <FiSquare size={16} />}
-                className={`flex-1 min-w-[110px] ${showInStockOnly ? "bg-green-50 border-green-200 text-green-700" : ""}`}
-              >
-                In Stock
-              </Button>
 
               <Button
                 onClick={() => setIsCompareDrawerOpen(true)}
@@ -1835,7 +1796,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
                 >
                   All Capacities
                 </button>
-                {SYSTEM_CAPACITIES.map((cap) => {
+                {visibleSystemCapacities.map((cap) => {
                   const isSelected = selectedCapacity === cap.kw || String(filters.capacityKW) === String(cap.kw);
                   return (
                     <button
@@ -1866,22 +1827,29 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
             {finalKits.length === 0 ? (
               <div className="bg-surface rounded-xl p-12 text-center border border-border shadow-sm">
                 <div className="w-20 h-20 bg-primary/10 rounded-full flex items-center justify-center mx-auto mb-4">
-                  <FiSearch size={32} className="text-primary dark:text-info" />
+                  {availableKits.length === 0 ? (
+                    <FiPackage size={32} className="text-primary dark:text-info" />
+                  ) : (
+                    <FiSearch size={32} className="text-primary dark:text-info" />
+                  )}
                 </div>
-                <h3 className="text-2xl font-semibold text-text-primary dark:text-info mb-2">No kits found</h3>
+                <h3 className="text-2xl font-semibold text-text-primary dark:text-info mb-2">
+                  {availableKits.length === 0 ? "Kits are coming soon" : "No kits found"}
+                </h3>
                 <p className="text-text-secondary mb-6 max-w-md mx-auto">
-                  {showInStockOnly
-                    ? "No in-stock kits match your search criteria. Try adjusting your filters or showing all items."
+                  {availableKits.length === 0
+                    ? "Yet there are no kits available for this cluster or warehouse. Please check back soon or change your delivery location."
                     : "Try adjusting your search criteria or filters to find more options."
                   }
                 </p>
                 <div className="flex flex-wrap gap-3 justify-center">
-                  <Button onClick={clearAllFilters} variant="primary" size="lg">
-                    Clear All Filters
-                  </Button>
-                  {showInStockOnly && (
-                    <Button onClick={() => setShowInStockOnly(false)} variant="secondary" size="lg">
-                      Show All Items
+                  {availableKits.length === 0 ? (
+                    <Button onClick={() => setLocationModalOpen(true)} variant="primary" size="lg">
+                      Change Location
+                    </Button>
+                  ) : (
+                    <Button onClick={clearAllFilters} variant="primary" size="lg">
+                      Clear All Filters
                     </Button>
                   )}
                 </div>

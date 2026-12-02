@@ -265,9 +265,23 @@ export default function CheckOut() {
     const fetchActiveOffers = async () => {
       try {
         const distId = selectedDistrict?._id || selectedDistrict?.id || "";
-        const res = await axios.get(`${API_URL}/india/v1/shop/active-offers?district_id=${distId}`);
+        const epcId = user?._id || user?.account_id || "";
+        const res = await axios.get(`${API_URL}/india/v1/shop/active-offers?district_id=${distId}${epcId ? `&epc_id=${epcId}` : ""}`);
         if (res.data?.success) {
-          setActiveOffers(res.data.data || []);
+          const offers = res.data.data || [];
+          setActiveOffers(offers);
+          const urlCoupon = new URLSearchParams(window.location.search).get("coupon");
+          if (urlCoupon && !appliedCoupon) {
+            const matched = offers.find(
+              (o) => o.offer_type === "coupon" && o.coupon_code?.toUpperCase() === urlCoupon.trim().toUpperCase()
+            );
+            if (matched && !(matched.single_use_per_epc && matched.already_used_by_me)) {
+              setAppliedCoupon(matched);
+            } else if (urlCoupon) {
+              setShowCouponInput(true);
+              setCouponCodeInput(urlCoupon.trim().toUpperCase());
+            }
+          }
         }
       } catch (error) {
         console.error("Error loading offers in checkout:", error);
@@ -617,7 +631,8 @@ export default function CheckOut() {
   const fetchActiveOffers = async () => {
     try {
       const distId = selectedDistrict?._id || selectedDistrict?.id || "";
-      const res = await axios.get(`${API_URL}/india/v1/shop/active-offers?district_id=${distId}`);
+      const epcId = user?._id || user?.account_id || "";
+      const res = await axios.get(`${API_URL}/india/v1/shop/active-offers?district_id=${distId}${epcId ? `&epc_id=${epcId}` : ""}`);
       if (res.data?.success) {
         setActiveOffers(res.data.data || []);
       }
@@ -784,16 +799,20 @@ export default function CheckOut() {
     // NOTE: No fallback hardcoded discount — only apply when admin has configured a Bundle Offer
 
     if (appliedCoupon) {
-      const applicableSubtotal =
+      const applicableItems =
         appliedCoupon.products_applicable && appliedCoupon.products_applicable.length > 0
-          ? checkoutItems
-            .filter((item) => appliedCoupon.products_applicable.some((pId) => pId.toString() === item.id.toString()))
-            .reduce((sum, item) => sum + item.qty * item.ourPrice, 0)
-          : subtotal;
+          ? checkoutItems.filter((item) =>
+              appliedCoupon.products_applicable.some((pId) => pId.toString() === item.id.toString())
+            )
+          : checkoutItems;
+      const applicableSubtotal = applicableItems.reduce((sum, item) => sum + item.qty * item.ourPrice, 0);
+      const applicableQty = applicableItems.reduce((sum, item) => sum + item.qty, 0);
 
       if (applicableSubtotal > 0) {
         if (appliedCoupon.discount_type === "percent") {
           couponDiscount = Math.round(applicableSubtotal * (appliedCoupon.discount_value / 100));
+        } else if (appliedCoupon.discount_type === "per_kit") {
+          couponDiscount = applicableQty * appliedCoupon.discount_value;
         } else {
           couponDiscount = appliedCoupon.discount_value;
         }
@@ -972,6 +991,14 @@ export default function CheckOut() {
       setCouponError("Invalid or expired coupon code.");
       return;
     }
+    if (matched.single_use_per_epc && matched.already_used_by_me) {
+      setCouponError("This coupon is single-use per EPC and has already been redeemed.");
+      return;
+    }
+    if (matched.min_order_qty && totalKitsQuantity < matched.min_order_qty) {
+      setCouponError(`Minimum ${matched.min_order_qty} kit(s) required in cart to apply this coupon.`);
+      return;
+    }
     setAppliedCoupon(matched);
     setCouponCodeInput("");
   };
@@ -1109,6 +1136,10 @@ export default function CheckOut() {
       if (quoteData) {
         formData.append("quote_id", quoteData._id);
         formData.append("quote_number", quoteData.quote_number || "");
+      }
+      if (appliedCoupon) {
+        formData.append("coupon_code", appliedCoupon.coupon_code || "");
+        formData.append("coupon_offer_id", appliedCoupon._id || "");
       }
 
       const res = await axios.post(`${API_URL}/india/v1/shop/offline-checkout/create`, formData, {

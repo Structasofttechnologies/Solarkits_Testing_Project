@@ -81,6 +81,26 @@ const STARTER_PLATFORM_LINKS = [
     sort_order: 5
   },
   {
+    link_key: 'store_bulk_inquiry',
+    group_name: 'Main Website & Lead Magnets',
+    label: 'Bulk Order & EPC Inquiry Form (store.solarkits.in)',
+    url: 'https://store.solarkits.in',
+    description: 'B2B store landing page with Bulk Order & EPC Inquiry lead form',
+    applicable_panels: ['epc_marketing', 'lead_marketing'],
+    is_active: true,
+    sort_order: 6
+  },
+  {
+    link_key: 'store_epc_signup',
+    group_name: 'EPC Partner Onboarding & KYC',
+    label: 'EPC Partner Sign Up / Create Account (/auth/signup)',
+    url: 'https://store.solarkits.in/auth/signup',
+    description: 'Direct EPC partner account creation & dual verification signup page',
+    applicable_panels: ['epc_marketing', 'lead_marketing'],
+    is_active: true,
+    sort_order: 6
+  },
+  {
     link_key: 'store_epc_kyc',
     group_name: 'EPC Partner Onboarding & KYC',
     label: 'EPC Registration & GSTIN KYC Verification Portal',
@@ -103,9 +123,9 @@ const STARTER_PLATFORM_LINKS = [
   {
     link_key: 'franchise_portal',
     group_name: 'Franchise & Regional Hubs',
-    label: 'SolarKits Franchisee & Regional Store Portal (franchise.solarkits.in)',
+    label: 'Apply for Authorized SolarKits Franchise & Regional Hub (franchise.solarkits.in)',
     url: 'https://franchise.solarkits.in',
-    description: 'Authorized store directory, ROI calculator & territory partner applications',
+    description: 'Authorized franchise application form, store directory & territory partner portal',
     applicable_panels: ['epc_marketing', 'lead_marketing'],
     is_active: true,
     sort_order: 8
@@ -566,6 +586,15 @@ const DEFAULT_PURPOSE_CONFIGS = [
         is_default: true
       },
       {
+        button_key: 'bulk_order_inquiry_form',
+        label: 'Send Bulk Order & EPC Inquiry',
+        button_type: 'secondary',
+        target_url: 'https://store.solarkits.in',
+        link_source: 'website_form',
+        open_in_new_tab: true,
+        is_default: false
+      },
+      {
         button_key: 'whatsapp_bom',
         label: 'Chat With Engineering Desk',
         button_type: 'whatsapp',
@@ -645,6 +674,15 @@ const DEFAULT_PURPOSE_CONFIGS = [
         is_default: true
       },
       {
+        button_key: 'epc_signup_portal',
+        label: 'EPC Partner Sign Up (Create Account)',
+        button_type: 'secondary',
+        target_url: 'https://store.solarkits.in/auth/signup',
+        link_source: 'website_form',
+        open_in_new_tab: true,
+        is_default: false
+      },
+      {
         button_key: 'kyc_whatsapp',
         label: 'Need KYC Help? Chat on WhatsApp',
         button_type: 'whatsapp',
@@ -722,6 +760,15 @@ const DEFAULT_PURPOSE_CONFIGS = [
         link_source: 'platform_link',
         open_in_new_tab: true,
         is_default: true
+      },
+      {
+        button_key: 'apply_authorized_franchise',
+        label: 'Apply for Authorized SolarKits Franchise',
+        button_type: 'secondary',
+        target_url: 'https://franchise.solarkits.in',
+        link_source: 'platform_link',
+        open_in_new_tab: true,
+        is_default: false
       },
       {
         button_key: 'call_store_desk',
@@ -1097,6 +1144,17 @@ const ensureDefaultPlatformConfig = async () => {
           }
         ]
       });
+    } else {
+      // Non-destructively append any newly added starter links missing from existing DB config
+      const existingLinks = Array.isArray(existing.platform_links) ? existing.platform_links : [];
+      const existingKeys = new Set(existingLinks.map((l) => l.link_key));
+      const missingLinks = STARTER_PLATFORM_LINKS.filter((l) => !existingKeys.has(l.link_key));
+      if (missingLinks.length > 0) {
+        await MarketingPlatformConfig.updateOne(
+          { _id: existing._id },
+          { $set: { platform_links: [...existingLinks, ...missingLinks] } }
+        ).catch(() => { });
+      }
     }
     seededPlatformOnce = true;
   } catch (err) {
@@ -1130,8 +1188,26 @@ const ensureDefaultPurposeConfigs = async () => {
         if (!Array.isArray(doc.applicable_panels) || doc.applicable_panels.length === 0) {
           patch.applicable_panels = def.applicable_panels;
         }
+        if (!Array.isArray(doc.applicable_epc_groups) || doc.applicable_epc_groups.length === 0) {
+          patch.applicable_epc_groups = def.applicable_epc_groups || ['registered', 'verified', 'buyer'];
+        }
         if (!Array.isArray(doc.applicable_lead_segments) || doc.applicable_lead_segments.length === 0) {
           patch.applicable_lead_segments = def.applicable_lead_segments;
+        }
+        // Non-destructively ensure new screenshot CTAs exist if not already present by URL/key
+        if (Array.isArray(doc.cta_buttons) && doc.cta_buttons.length > 0 && Array.isArray(def.cta_buttons)) {
+          const normUrl = (u) => String(u || '').trim().replace(/\/+$/, '').toLowerCase();
+          const existingKeys = new Set(doc.cta_buttons.map((b) => b.button_key));
+          const existingUrls = new Set(doc.cta_buttons.map((b) => normUrl(b.target_url)));
+          const additions = def.cta_buttons.filter(
+            (b) =>
+              ['bulk_order_inquiry_form', 'epc_signup_portal', 'apply_authorized_franchise'].includes(b.button_key) &&
+              !existingKeys.has(b.button_key) &&
+              !existingUrls.has(normUrl(b.target_url))
+          );
+          if (additions.length > 0) {
+            patch.cta_buttons = [...doc.cta_buttons, ...additions];
+          }
         }
         if (Object.keys(patch).length > 0) {
           bulkOps.push({
@@ -1149,7 +1225,7 @@ const ensureDefaultPurposeConfigs = async () => {
   }
 };
 
-const getPurposeConfigs = async ({ activeOnly = false, panel = '', segment = '' } = {}) => {
+const getPurposeConfigs = async ({ activeOnly = false, panel = '', segment = '', epcGroup = '' } = {}) => {
   await ensureDefaultPurposeConfigs();
   const query = {};
   if (activeOnly) query.is_active = true;
@@ -1158,6 +1234,9 @@ const getPurposeConfigs = async ({ activeOnly = false, panel = '', segment = '' 
   }
   if (segment) {
     query.applicable_lead_segments = segment;
+  }
+  if (epcGroup && ['registered', 'verified', 'buyer'].includes(epcGroup)) {
+    query.applicable_epc_groups = epcGroup;
   }
   return MarketingPurposeConfig.find(query).sort({ sort_order: 1, label: 1 }).lean();
 };
@@ -1218,6 +1297,10 @@ const upsertPurposeConfig = async (payload = {}) => {
       Array.isArray(payload.applicable_panels) && payload.applicable_panels.length > 0
         ? payload.applicable_panels.filter((p) => ['epc_marketing', 'lead_marketing'].includes(p))
         : ['epc_marketing', 'lead_marketing'],
+    applicable_epc_groups:
+      Array.isArray(payload.applicable_epc_groups) && payload.applicable_epc_groups.length > 0
+        ? payload.applicable_epc_groups.filter((g) => ['registered', 'verified', 'buyer'].includes(g))
+        : ['registered', 'verified', 'buyer'],
     applicable_lead_segments: Array.isArray(payload.applicable_lead_segments)
       ? payload.applicable_lead_segments.filter(Boolean)
       : ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads'],
@@ -1307,12 +1390,22 @@ const upsertPurposeConfig = async (payload = {}) => {
   return doc;
 };
 
-const deletePurposeConfig = async (purposeId) => {
+const deletePurposeConfig = async (purposeId, { panel = '' } = {}) => {
   const cleanId = String(purposeId || '').trim();
   if (!cleanId) throw new Error('purposeId is required.');
+
+  const existing = await MarketingPurposeConfig.findOne({ purpose_id: cleanId });
+  if (!existing) throw new Error(`Purpose "${cleanId}" not found.`);
+
+  const panels = Array.isArray(existing.applicable_panels) ? existing.applicable_panels : [];
+  if (panel && ['epc_marketing', 'lead_marketing'].includes(panel) && panels.includes(panel) && panels.length > 1) {
+    existing.applicable_panels = panels.filter((p) => p !== panel);
+    await existing.save();
+    return { removedPanelOnly: true, doc: existing.toObject() };
+  }
+
   const deleted = await MarketingPurposeConfig.findOneAndDelete({ purpose_id: cleanId }).lean();
-  if (!deleted) throw new Error(`Purpose "${cleanId}" not found.`);
-  return deleted;
+  return { removedPanelOnly: false, doc: deleted };
 };
 
 const getPlatformConfig = async () => {

@@ -30,7 +30,6 @@ const {
 const { WarehouseComboKit: CoreWarehouseComboKit } = require('../../models/core_db');
 const CompanyWarehouse = require('../../models/company_warehouse_db/company_warehouses.schema');
 const purposeConfigService = require('../../marketing/services/purposeConfig.service');
-const { ensureLeadMarketingSeeded } = require('../services/seedLeadMarketing.service');
 const {
   normalizeEmail,
   isValidEmail,
@@ -45,6 +44,7 @@ const {
 } = require('../services/leadGeoResolver.service');
 const { syncLiveConversions } = require('../services/leadAttribution.service');
 const { listAllGroups, resolveGroupAssignments } = require('../../marketing/services/groupCatalog.service');
+const { fetchUnifiedPlatformEpcs } = require('../services/epcUnifiedCatalog.service');
 
 const VALID_PRIMARY_SEGMENTS = ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads'];
 
@@ -107,7 +107,6 @@ const syncLeadSubgroupMappings = async (leadDoc, subgroupIds = [], actorName = '
  */
 const getLeadMarketingMeta = async (req, res) => {
   try {
-    await ensureLeadMarketingSeeded();
     const [
       primarySegments,
       subgroups,
@@ -185,7 +184,10 @@ const getLeadMarketingMeta = async (req, res) => {
  * Build reusable Mongo filter from query/body parameters (shared across leads list, campaigns & exports)
  */
 const buildLeadFilterQuery = (params = {}) => {
-  const q = { deleted_at: null };
+  const q = {
+    deleted_at: null,
+    ...(params.include_archived === 'true' ? {} : { is_archived: { $ne: true } }),
+  };
   if (params.primary_segment_key && VALID_PRIMARY_SEGMENTS.includes(params.primary_segment_key)) {
     q.primary_segment_key = params.primary_segment_key;
   }
@@ -230,6 +232,9 @@ const buildLeadFilterQuery = (params = {}) => {
   if (params.lead_source && params.lead_source !== 'ALL') {
     q.lead_source = params.lead_source;
   }
+  if (params.epc_type && params.epc_type !== 'ALL') {
+    q.epc_type = new RegExp(`^${String(params.epc_type).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+  }
   if (params.assigned_bde_id && params.assigned_bde_id !== 'ALL') {
     if (params.assigned_bde_id === 'UNASSIGNED') {
       q.assigned_bde_id = null;
@@ -263,9 +268,23 @@ const buildLeadFilterQuery = (params = {}) => {
  */
 const listLeads = async (req, res) => {
   try {
-    await ensureLeadMarketingSeeded();
     const page = Math.max(1, parseInt(req.query.page || '1', 10));
     const limit = Math.min(200, Math.max(1, parseInt(req.query.limit || '50', 10)));
+
+    if (req.query.scope === 'epc_marketing') {
+      const allEpcs = await fetchUnifiedPlatformEpcs(req.query);
+      const total = allEpcs.length;
+      const paged = allEpcs.slice((page - 1) * limit, page * limit);
+      return res.json({
+        success: true,
+        data: {
+          leads: paged,
+          pagination: { page, limit, total, totalPages: Math.ceil(total / limit) || 1 },
+          segment_summary: []
+        }
+      });
+    }
+
     const filter = buildLeadFilterQuery(req.query);
 
     const [leads, total, segmentCounts] = await Promise.all([
@@ -276,7 +295,7 @@ const listLeads = async (req, res) => {
         .lean(),
       LeadMaster.countDocuments(filter),
       LeadMaster.aggregate([
-        { $match: { deleted_at: null } },
+        { $match: { deleted_at: null, is_archived: { $ne: true } } },
         {
           $group: {
             _id: '$primary_segment_key',
@@ -306,7 +325,6 @@ const listLeads = async (req, res) => {
  */
 const createLead = async (req, res) => {
   try {
-    await ensureLeadMarketingSeeded();
     const body = req.body || {};
     if (!body.company_name || !String(body.company_name).trim()) {
       return res.status(400).json({ success: false, message: 'Company Name is mandatory.' });
@@ -664,6 +682,20 @@ const bulkUpdateLeads = async (req, res) => {
         { $set: { is_unsubscribed: true, unsubscribed_at: new Date(), lead_status: 'Unsubscribed' } }
       );
       modified = r.modifiedCount;
+    } else if (action === 'archive') {
+      const { createArchiveRequestForEntity } = require('../../controller/archive.management.handler');
+      const reason = value ? String(value).trim() : 'Archived from Lead / EPC Marketing';
+      for (const lid of validIds) {
+        await createArchiveRequestForEntity({
+          entityType: 'marketing_lead',
+          id: lid,
+          requestedById: req.user?.id || null,
+          requestedByRole: 'lead_marketing',
+          requestedByName: actorName,
+          reason,
+        }).catch(() => null);
+        modified += 1;
+      }
     } else if (action === 'add_subgroups' && Array.isArray(value)) {
       const docs = await LeadMaster.find({ _id: { $in: validIds }, deleted_at: null });
       for (const d of docs) {
@@ -798,7 +830,6 @@ const addLeadActivity = async (req, res) => {
 
 const getBdeTracking = async (req, res) => {
   try {
-    await ensureLeadMarketingSeeded();
     if (req.query.sync === 'true') {
       await syncLiveConversions().catch(() => { });
     }
@@ -971,7 +1002,6 @@ const previewLeadImport = async (req, res) => {
 
 const executeLeadImport = async (req, res) => {
   try {
-    await ensureLeadMarketingSeeded();
     const {
       rows = [],
       file_name = 'upload.xlsx',
@@ -1401,7 +1431,6 @@ const deleteCustomField = async (req, res) => {
 
 const updateSettings = async (req, res) => {
   try {
-    await ensureLeadMarketingSeeded();
     const doc = await LeadMarketingSettings.findOne({ key: 'global' });
     const body = req.body || {};
     if (Array.isArray(body.lead_statuses)) doc.lead_statuses = body.lead_statuses;

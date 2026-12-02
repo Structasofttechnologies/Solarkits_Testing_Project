@@ -12,15 +12,18 @@ import {
   ChevronRight,
   X,
   MapPin,
-  Users
+  Users,
+  Archive
 } from 'lucide-react';
 import { bdeApi } from '../../../api/bdeApi';
+import ArchiveEntityModal from '../../../components/ArchiveEntityModal';
 
 export default function BdeFranchisees({ moduleUniqueId = 'ADM_BDE_MGMT' }) {
   const [franchisees, setFranchisees] = useState([]);
   const [loading, setLoading] = useState(true);
   const [pagination, setPagination] = useState({ page: 1, limit: 10, total: 0, pages: 1 });
   const [bdes, setBdes] = useState([]);
+  const [archiveTarget, setArchiveTarget] = useState(null);
 
   // Filter States
   const [search, setSearch] = useState('');
@@ -275,7 +278,7 @@ export default function BdeFranchisees({ moduleUniqueId = 'ADM_BDE_MGMT' }) {
                         </span>
                       </td>
 
-                      <td className="py-3.5 px-4 text-right">
+                      <td className="py-3.5 px-4 text-right space-x-2">
                         <button
                           onClick={() => {
                             setReassignModalPartner(f);
@@ -286,6 +289,15 @@ export default function BdeFranchisees({ moduleUniqueId = 'ADM_BDE_MGMT' }) {
                         >
                           <UserPlus className="w-3 h-3" />
                           Reassign BDE
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setArchiveTarget(f)}
+                          className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-700 rounded-xl text-xs font-semibold border border-amber-200 transition-all inline-flex items-center gap-1"
+                          title="Archive Franchisee"
+                        >
+                          <Archive className="w-3 h-3" />
+                          Archive
                         </button>
                       </td>
                     </tr>
@@ -392,6 +404,16 @@ export default function BdeFranchisees({ moduleUniqueId = 'ADM_BDE_MGMT' }) {
           </div>
         </div>
       )}
+
+      <ArchiveEntityModal
+        open={!!archiveTarget}
+        onClose={() => setArchiveTarget(null)}
+        entityType="reseller"
+        entityId={archiveTarget?._id}
+        entityName={archiveTarget?.business_name || archiveTarget?.contact_person}
+        entityLabel="Franchisee"
+        onArchived={() => fetchFranchisees(pagination.page)}
+      />
     </div>
   );
 }

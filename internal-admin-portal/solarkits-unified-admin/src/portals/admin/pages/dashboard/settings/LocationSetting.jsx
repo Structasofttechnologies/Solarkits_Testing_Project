@@ -4,28 +4,12 @@ import Loader from "@/components/Loader";
 import RenderIfPermission from "@/components/PermissionCheck";
 import { Navigate } from "react-router-dom";
 
-const LocationOverview = lazy(() => import("./components/location-settings/LocationOverview"));
 const SetupLocation = lazy(() => import("./components/location-settings/SetupLocation"));
 const ClusterSetup = lazy(() => import("./components/location-settings/ClusterSetup"));
 
 export default function LocationSetting() {
   return (
     <Routes>
-      <Route
-        path="/location-overview"
-        element={
-          <RenderIfPermission
-            requiredUniqueId="ADM_LOC"
-            permission="view"
-            fallback={<Navigate to="/admin-panel/home" replace />}
-          >
-            <Suspense fallback={<Loader />}> 
-              <LocationOverview moduleUniqueId="ADM_LOC" />
-            </Suspense>
-          </RenderIfPermission>
-        }
-      />
-
       <Route
         path="/setup-location/*"
         element={
@@ -56,8 +40,8 @@ export default function LocationSetting() {
         }
       />
 
-      <Route path="/" element={<Navigate to="location-overview" replace />} />
-      <Route path="*" element={<Navigate to="location-overview" replace />} />
+      <Route path="/" element={<Navigate to="setup-location" replace />} />
+      <Route path="*" element={<Navigate to="setup-location" replace />} />
     </Routes>
   )
 }

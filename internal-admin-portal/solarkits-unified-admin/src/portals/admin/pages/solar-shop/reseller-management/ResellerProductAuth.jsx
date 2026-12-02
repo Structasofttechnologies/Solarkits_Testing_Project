@@ -25,11 +25,12 @@ import {
 } from "react-icons/fi";
 import { FaWarehouse, FaSolarPanel } from "react-icons/fa";
 import { authHeaderObj } from "@/app/authHeader";
+import { getAdminApiBaseUrl } from "@/utils/resolveApiUrl";
 import { setAlert } from "../../../features/alert.slice";
 import ToggleButton from "@/components/ToggleButton";
 import IndiaChoroplethMap from "../franchisee-clusters/components/IndiaChoroplethMap";
 
-const API_BASE = import.meta.env.VITE_API_URL;
+const API_BASE = getAdminApiBaseUrl();
 
 export default function ResellerProductAuth() {
   const dispatch = useDispatch();
@@ -109,8 +110,8 @@ export default function ResellerProductAuth() {
     const list = !selectedState
       ? clusters
       : clusters.filter(
-          c => (c.state_name || "").toLowerCase() === selectedState.toLowerCase()
-        );
+        c => (c.state_name || "").toLowerCase() === selectedState.toLowerCase()
+      );
 
     return list.map((c, index) => {
       const covObj = mapCoverage.find(
@@ -241,9 +242,8 @@ export default function ResellerProductAuth() {
         dispatch(
           setAlert({
             type: newAuthorizedState ? "success" : "info",
-            message: `${kit.kit_name} is now ${
-              newAuthorizedState ? "Active (Visible)" : "Hidden (Suppressed)"
-            } in Solar Store for ${currentClusterObj.cluster_name}`
+            message: `${kit.kit_name} is now ${newAuthorizedState ? "Active (Visible)" : "Hidden (Suppressed)"
+              } in Solar Store for ${currentClusterObj.cluster_name}`
           })
         );
       }
@@ -296,9 +296,8 @@ export default function ResellerProductAuth() {
         dispatch(
           setAlert({
             type: authorizeAll ? "success" : "warning",
-            message: `All ${kits.length} kits in ${currentClusterObj.cluster_name} set to ${
-              authorizeAll ? "Active in Solar Store" : "Hidden in Solar Store"
-            }`
+            message: `All ${kits.length} kits in ${currentClusterObj.cluster_name} set to ${authorizeAll ? "Active in Solar Store" : "Hidden in Solar Store"
+              }`
           })
         );
       }
@@ -577,18 +576,16 @@ export default function ResellerProductAuth() {
             <div className="flex items-center bg-bg p-1 rounded-lg border border-border">
               <button
                 onClick={() => setViewMode("grid")}
-                className={`p-1.5 rounded text-xs transition-colors ${
-                  viewMode === "grid" ? "bg-surface text-primary shadow-xs font-bold" : "text-text-secondary hover:text-text-primary"
-                }`}
+                className={`p-1.5 rounded text-xs transition-colors ${viewMode === "grid" ? "bg-surface text-primary shadow-xs font-bold" : "text-text-secondary hover:text-text-primary"
+                  }`}
                 title="Grid Card View"
               >
                 <FiGrid />
               </button>
               <button
                 onClick={() => setViewMode("table")}
-                className={`p-1.5 rounded text-xs transition-colors ${
-                  viewMode === "table" ? "bg-surface text-primary shadow-xs font-bold" : "text-text-secondary hover:text-text-primary"
-                }`}
+                className={`p-1.5 rounded text-xs transition-colors ${viewMode === "table" ? "bg-surface text-primary shadow-xs font-bold" : "text-text-secondary hover:text-text-primary"
+                  }`}
                 title="Table View"
               >
                 <FiList />
@@ -684,9 +681,8 @@ export default function ResellerProductAuth() {
                       return (
                         <tr
                           key={kit.id}
-                          className={`hover:bg-bg/60 transition-colors ${
-                            kit.is_authorized ? "bg-surface" : "bg-bg/20 opacity-90"
-                          }`}
+                          className={`hover:bg-bg/60 transition-colors ${kit.is_authorized ? "bg-surface" : "bg-bg/20 opacity-90"
+                            }`}
                         >
                           {/* S.No */}
                           <td className="py-2.5 px-3 text-center font-mono text-[11px] font-semibold text-text-secondary">
@@ -735,11 +731,10 @@ export default function ResellerProductAuth() {
                           {/* Store Status Pill */}
                           <td className="py-2.5 px-3 text-center whitespace-nowrap">
                             <span
-                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1 ${
-                                kit.is_authorized
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1 ${kit.is_authorized
                                   ? "bg-emerald-500/10 text-emerald-600 border border-emerald-500/20"
                                   : "bg-rose-500/10 text-rose-600 border border-rose-500/20"
-                              }`}
+                                }`}
                             >
                               {kit.is_authorized ? (
                                 <>
@@ -784,11 +779,10 @@ export default function ResellerProductAuth() {
                 return (
                   <div
                     key={kit.id}
-                    className={`p-3.5 rounded-xl border transition-all space-y-3 bg-surface ${
-                      kit.is_authorized
+                    className={`p-3.5 rounded-xl border transition-all space-y-3 bg-surface ${kit.is_authorized
                         ? "border-emerald-500/40 shadow-xs"
                         : "border-border opacity-85 bg-bg/40"
-                    }`}
+                      }`}
                   >
                     {/* Top Row: Kit Name + Store Badge */}
                     <div className="flex items-start justify-between gap-2">
@@ -810,11 +804,10 @@ export default function ResellerProductAuth() {
                       </div>
 
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1 whitespace-nowrap ${
-                          kit.is_authorized
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1 whitespace-nowrap ${kit.is_authorized
                             ? "bg-emerald-500/10 text-emerald-600 border border-emerald-500/20"
                             : "bg-rose-500/10 text-rose-600 border border-rose-500/20"
-                        }`}
+                          }`}
                       >
                         {kit.is_authorized ? (
                           <>
@@ -939,20 +932,18 @@ export default function ResellerProductAuth() {
                     setSelectedCluster(c.id || c.cluster_id);
                     setSelectedDistrict("");
                   }}
-                  className={`p-2.5 rounded-xl border text-xs cursor-pointer transition-all flex items-center justify-between gap-3 ${
-                    isSelected
+                  className={`p-2.5 rounded-xl border text-xs cursor-pointer transition-all flex items-center justify-between gap-3 ${isSelected
                       ? "bg-primary/10 border-primary text-text-primary shadow-xs ring-1 ring-primary/30"
                       : "bg-bg/60 border-border hover:border-border-hover text-text-secondary hover:text-text-primary"
-                  }`}
+                    }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     {/* Number Badge */}
                     <span
-                      className={`w-5 h-5 rounded-md font-mono text-[10px] font-black flex items-center justify-center shrink-0 border ${
-                        isSelected
+                      className={`w-5 h-5 rounded-md font-mono text-[10px] font-black flex items-center justify-center shrink-0 border ${isSelected
                           ? "bg-primary text-white border-primary"
                           : "bg-surface text-text-primary border-border"
-                      }`}
+                        }`}
                     >
                       {c.cluster_number}
                     </span>
@@ -976,26 +967,24 @@ export default function ResellerProductAuth() {
                   {/* Active Kits Badge */}
                   <div className="shrink-0 text-right">
                     <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap inline-flex items-center gap-1 ${
-                        status === "full"
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap inline-flex items-center gap-1 ${status === "full"
                           ? "bg-emerald-500/10 text-emerald-600 border border-emerald-500/20"
                           : status === "partial"
-                          ? "bg-amber-500/10 text-amber-600 border border-amber-500/20"
-                          : status === "restricted"
-                          ? "bg-rose-500/10 text-rose-600 border border-rose-500/20"
-                          : "bg-slate-500/10 text-slate-500 border border-slate-500/20"
-                      }`}
+                            ? "bg-amber-500/10 text-amber-600 border border-amber-500/20"
+                            : status === "restricted"
+                              ? "bg-rose-500/10 text-rose-600 border border-rose-500/20"
+                              : "bg-slate-500/10 text-slate-500 border border-slate-500/20"
+                        }`}
                     >
                       {totalKits > 0 ? (
                         <>
                           <span
-                            className={`w-1.5 h-1.5 rounded-full ${
-                              status === "full"
+                            className={`w-1.5 h-1.5 rounded-full ${status === "full"
                                 ? "bg-emerald-500"
                                 : status === "partial"
-                                ? "bg-amber-500"
-                                : "bg-rose-500"
-                            }`}
+                                  ? "bg-amber-500"
+                                  : "bg-rose-500"
+                              }`}
                           />
                           <span>
                             {authKits}/{totalKits} Active

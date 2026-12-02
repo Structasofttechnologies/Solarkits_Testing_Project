@@ -216,30 +216,43 @@ const get_warehouse_kit_activations = async (req, res) => {
             warehouse_id: warehouseMap[a.warehouse_id?.toString()] || a.warehouse_id,
         }));
 
-        // Manually populate combo_kit_id for cross-database collections (India support)
+        // Bulk-populate combo_kit_id and solar_kit_id in 2 queries instead of N+1 sequential queries
+        const comboKitIds = [...new Set(activations.map(a => a.combo_kit_id?.toString()).filter(id => id && isValidObjectId(id)))];
+        const comboKits = comboKitIds.length > 0
+            ? await WarehouseComboKit.find({ _id: { $in: comboKitIds }, deleted_at: null }).lean()
+            : [];
+
+        const solarKitIds = [...new Set(comboKits.map(k => k.solar_kit_id?.toString()).filter(id => id && isValidObjectId(id)))];
+        const solarKits = solarKitIds.length > 0
+            ? await SolarKit.find({ _id: { $in: solarKitIds } })
+                .populate('category_id')
+                .populate('subcategory_id')
+                .populate({
+                    path: 'type_id',
+                    populate: {
+                        path: 'type',
+                        model: 'sys_filter_types'
+                    }
+                })
+                .lean()
+            : [];
+
+        const solarKitMap = {};
+        solarKits.forEach(sk => { solarKitMap[sk._id.toString()] = sk; });
+
+        const comboKitMap = {};
+        comboKits.forEach(k => {
+            if (k.solar_kit_id && solarKitMap[k.solar_kit_id.toString()]) {
+                k.solar_kit_id = solarKitMap[k.solar_kit_id.toString()];
+            }
+            comboKitMap[k._id.toString()] = k;
+        });
+
         const populatedActivations = [];
         for (const a of activations) {
-            const comboKitId = a.combo_kit_id;
-            if (!comboKitId) continue;
-
-            const { kit, exists } = await findComboKitAnywhere(comboKitId);
-            if (!exists || !kit) continue;
-
-            // Populate solar_kit_id name
-            if (kit.solar_kit_id) {
-                const solarKit = await SolarKit.findById(kit.solar_kit_id)
-                    .populate('category_id')
-                    .populate('subcategory_id')
-                    .populate({
-                        path: 'type_id',
-                        populate: {
-                            path: 'type',
-                            model: 'sys_filter_types'
-                        }
-                    })
-                    .lean();
-                kit.solar_kit_id = solarKit;
-            }
+            const comboKitId = a.combo_kit_id?.toString();
+            const kit = comboKitId ? comboKitMap[comboKitId] : null;
+            if (!kit) continue;
 
             populatedActivations.push({
                 ...a,

@@ -81,34 +81,21 @@ if (!MONGODB_URI) {
   })
     .then(() => {
       const dbName = mongoose.connection.name || 'default';
-      console.log(`✅ Connected to Single Unified MongoDB Database: [${dbName}]`);
+      let envTag = process.env.NODE_ENV || 'development';
       if (dbName.toLowerCase().includes('staging') || dbName.toLowerCase().includes('test') || process.env.NODE_ENV === 'staging') {
-        console.log(`🟡 [ENVIRONMENT: STAGING/TEST] Database '${dbName}' active. Writes are isolated from live production.`);
+        envTag = 'STAGING/TEST';
       } else if (dbName.toLowerCase().includes('prod') || process.env.NODE_ENV === 'production') {
-        console.log(`🟢 [ENVIRONMENT: PRODUCTION] Live database '${dbName}' active.`);
+        envTag = 'PRODUCTION';
       }
+      console.log(`[Database]  Connected to ${dbName} [${envTag}]`);
       // Automatically clean up legacy non-sparse sku_id_1_warehouse_id_1 index if present
       mongoose.connection.collection('pc_product_sku_prices').indexes().then(indexes => {
         const legacyIdx = indexes.find(i => i.name === 'sku_id_1_warehouse_id_1' && !i.partialFilterExpression);
         if (legacyIdx) {
           mongoose.connection.collection('pc_product_sku_prices').dropIndex('sku_id_1_warehouse_id_1')
-            .then(() => console.log('✅ Dropped legacy non-sparse sku_id_1_warehouse_id_1 index from pc_product_sku_prices'))
-            .catch(e => console.warn('Could not drop legacy index:', e.message));
+            .catch(e => console.warn('[Database] Could not drop legacy index:', e.message));
         }
       }).catch(() => { });
-
-      // Automatically ensure Super Admin and Core modules exist
-      try {
-        const ensureAdminUser = require('../../utils/ensureAdminUser');
-        ensureAdminUser('rahil.sunnovative@gmail.com')
-          .then(() => {
-            const { seedCMS } = require('../../modules/admin-panel/config/seeder/cms.seeder');
-            seedCMS().catch(err => console.warn('⚠️ [CMS Seeder] Background sync notice:', err.message));
-          })
-          .catch(err => console.warn('⚠️ [ensureAdminUser] Notice:', err.message));
-      } catch (seedErr) {
-        // Seeder module resolution fallback
-      }
     })
     .catch((error) => {
       console.error('❌ MongoDB Connection Error:', error.message || error);

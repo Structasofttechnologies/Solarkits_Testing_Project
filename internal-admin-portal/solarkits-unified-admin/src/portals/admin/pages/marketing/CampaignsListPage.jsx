@@ -8,7 +8,7 @@ import {
 } from 'react-icons/fa';
 import { marketingHttp, buildShortTrackingUrl, extractApiError } from './services/marketingApi';
 import CampaignLifecycleButtons from './CampaignLifecycleButtons';
-import CampaignCtaBreakdownView from './components/CampaignCtaBreakdownView';
+import CampaignFullDetailModal from './components/CampaignFullDetailModal';
 
 export default function CampaignsListPage() {
   const navigate = useNavigate();
@@ -25,17 +25,17 @@ export default function CampaignsListPage() {
   const [logsModalTab, setLogsModalTab] = useState('delivery'); // 'delivery' | 'cta'
   const [logsLoading, setLogsLoading] = useState(false);
 
-  const fetchCampaigns = async () => {
-    setLoading(true);
+  const fetchCampaigns = async ({ silent = false } = {}) => {
+    if (!silent) setLoading(true);
     try {
       const res = await marketingHttp.get('/campaigns');
       if (res.data?.success) {
         setCampaigns(res.data.data || []);
       }
     } catch (err) {
-      setBanner({ type: 'error', text: extractApiError(err, 'Failed to fetch campaigns') });
+      if (!silent) setBanner({ type: 'error', text: extractApiError(err, 'Failed to fetch campaigns') });
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
@@ -43,14 +43,14 @@ export default function CampaignsListPage() {
     fetchCampaigns();
   }, []);
 
+  const hasRunning = campaigns.some((c) => c.status === 'running');
   useEffect(() => {
-    const hasRunning = campaigns.some((c) => c.status === 'running');
     if (!hasRunning) return undefined;
     const timer = setInterval(() => {
-      fetchCampaigns();
+      if (!document.hidden) fetchCampaigns({ silent: true });
     }, 5000);
     return () => clearInterval(timer);
-  }, [campaigns]);
+  }, [hasRunning]);
 
   const handleLifecycleAction = async (id, action) => {
     const prefix = window.location.pathname.startsWith('/admin-panel') ? '/admin-panel/marketing' : '/marketing-panel';
@@ -274,8 +274,22 @@ export default function CampaignsListPage() {
                 {filtered.map((c) => (
                   <tr key={c._id} className="hover:bg-slate-50/80 dark:hover:bg-slate-700/30 transition-colors">
                     <td className="py-3.5 px-4">
-                      <div className="font-bold text-slate-900 dark:text-white">{c.campaign_name}</div>
-                      <div className="text-[11px] font-mono text-indigo-600 dark:text-indigo-400 mt-0.5">{c.campaign_code}</div>
+                      <button
+                        type="button"
+                        onClick={() => openLogsDrawer(c, 'journey')}
+                        className="text-left group cursor-pointer"
+                        title="Click to view full campaign details, user clicks & purchases"
+                      >
+                        <div className="font-bold text-slate-900 dark:text-white group-hover:text-indigo-600 group-hover:underline">
+                          {c.campaign_name}
+                        </div>
+                        <div className="text-[11px] font-mono text-indigo-600 dark:text-indigo-400 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                          <span>{c.campaign_code}</span>
+                          <span className="px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 font-sans font-bold text-[10px]">
+                            Ran {c.run_count || 0}×
+                          </span>
+                        </div>
+                      </button>
                       {c.last_error && (
                         <div className="text-[11px] text-rose-600 font-semibold mt-1 line-clamp-1" title={c.last_error}>
                           Error: {c.last_error}
@@ -402,95 +416,13 @@ export default function CampaignsListPage() {
         )}
       </div>
 
-      {/* Campaign Delivery & CTA Click Analytics Modal */}
+      {/* Full Campaign Detail, User Journey, CTA & Purchase Analytics Modal */}
       {logsModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-700 max-w-4xl w-full max-h-[88vh] flex flex-col p-6 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 pb-3 mb-3">
-              <div>
-                <h3 className="font-bold text-lg">{logsModal.campaign?.campaign_name} — Delivery &amp; CTA Analytics</h3>
-                <p className="text-xs text-slate-500">
-                  Sent: {logsModal.campaign?.stats?.messages_sent || 0} | Failed: {logsModal.campaign?.stats?.failed || 0} | Unsubscribed Skipped: {logsModal.campaign?.stats?.unsubscribed || 0} | CTA Clicks: {logsModal.ctaAnalytics?.total_clicks ?? logsModal.campaign?.stats?.link_clicks ?? 0} ({logsModal.ctaAnalytics?.unique_clickers || 0} users)
-                </p>
-              </div>
-              <button onClick={() => setLogsModal(null)} className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center cursor-pointer">
-                <FaTimes />
-              </button>
-            </div>
-
-            <div className="flex items-center gap-2 mb-4">
-              <button
-                type="button"
-                onClick={() => setLogsModalTab('delivery')}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition ${
-                  logsModalTab === 'delivery'
-                    ? 'bg-blue-600 text-white shadow-xs'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
-                }`}
-              >
-                Delivery Logs ({(logsModal.deliveryLogs?.length > 0 ? logsModal.deliveryLogs : logsModal.recipients || []).length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setLogsModalTab('cta')}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition flex items-center gap-1.5 ${
-                  logsModalTab === 'cta'
-                    ? 'bg-indigo-600 text-white shadow-xs'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
-                }`}
-              >
-                <FaMousePointer className="w-3 h-3" />
-                <span>CTA &amp; User Clicks ({logsModal.ctaAnalytics?.total_clicks ?? logsModal.campaign?.stats?.link_clicks ?? 0})</span>
-              </button>
-            </div>
-
-            {logsLoading ? (
-              <div className="py-12 text-center text-xs text-slate-400">Fetching campaign telemetry...</div>
-            ) : (
-              <div className="overflow-y-auto flex-1 space-y-4">
-                {logsModalTab === 'cta' ? (
-                  <CampaignCtaBreakdownView ctaAnalytics={logsModal.ctaAnalytics} />
-                ) : (logsModal.deliveryLogs || []).length === 0 && (logsModal.recipients || []).length === 0 ? (
-                  <div className="text-xs text-slate-500 text-center py-8">No dispatch logs recorded for this campaign yet.</div>
-                ) : (
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 dark:bg-slate-800 text-slate-500 uppercase">
-                      <tr>
-                        <th className="py-2 px-3">Recipient</th>
-                        <th className="py-2 px-3">Channel / Provider</th>
-                        <th className="py-2 px-3">Status</th>
-                        <th className="py-2 px-3">Message ID / Error</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {(logsModal.deliveryLogs?.length > 0 ? logsModal.deliveryLogs : logsModal.recipients).map((row, i) => (
-                        <tr key={row._id || i}>
-                          <td className="py-2 px-3">
-                            <div className="font-bold">{row.recipient_name || row.name}</div>
-                            <div className="text-slate-500">{row.recipient_email || row.email || row.recipient_phone || row.phone}</div>
-                          </td>
-                          <td className="py-2 px-3 uppercase font-mono">{row.provider || row.email_provider || row.channel}</td>
-                          <td className="py-2 px-3">
-                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${row.status === 'failed' ? 'bg-rose-100 text-rose-700' : row.status === 'sent' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-700'}`}>
-                              {row.status}
-                            </span>
-                          </td>
-                          <td className="py-2 px-3 text-slate-600 dark:text-slate-300">
-                            {row.error_message ? (
-                              <span className="text-rose-600 font-semibold">{row.error_code ? `[${row.error_code}] ` : ''}{row.error_message}</span>
-                            ) : (
-                              <span className="font-mono text-[11px]">{row.message_id || row.email_message_id || row.wa_message_id || '-'}</span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
+        <CampaignFullDetailModal
+          modalState={{ ...logsModal, loading: logsLoading }}
+          onClose={() => setLogsModal(null)}
+          initialTab={logsModalTab || 'journey'}
+        />
       )}
     </div>
   );

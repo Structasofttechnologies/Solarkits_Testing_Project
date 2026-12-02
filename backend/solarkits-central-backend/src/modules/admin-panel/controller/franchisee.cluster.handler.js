@@ -493,6 +493,7 @@ exports.update_cluster = async (req, res) => {
       is_shared_territory_allowed,
       agreement_period_years,
       color_code,
+      setup_fee_config,
       reason, // Required if active franchisee exists and territory changes
       goal_config,
     } = req.body;
@@ -566,6 +567,12 @@ exports.update_cluster = async (req, res) => {
     if (support_bde_ids !== undefined) cluster.support_bde_ids = support_bde_ids;
     if (is_shared_territory_allowed !== undefined) cluster.is_shared_territory_allowed = is_shared_territory_allowed;
     if (agreement_period_years) cluster.setup_fee_config.agreement_duration_years = agreement_period_years;
+    if (setup_fee_config && typeof setup_fee_config === 'object') {
+      cluster.setup_fee_config = {
+        ...(cluster.setup_fee_config?.toObject ? cluster.setup_fee_config.toObject() : cluster.setup_fee_config || {}),
+        ...setup_fee_config,
+      };
+    }
 
     cluster.updated_by = req.user?._id || null;
 

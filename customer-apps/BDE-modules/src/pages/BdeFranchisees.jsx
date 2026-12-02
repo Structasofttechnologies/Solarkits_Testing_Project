@@ -24,8 +24,10 @@ import {
   Award,
   Plus,
   ShoppingCart,
+  Archive,
 } from 'lucide-react';
 import api from '../services/api';
+import ArchiveEpcModal from '../components/ArchiveEpcModal';
 
 function getStatusBadge(status) {
   const map = {
@@ -51,6 +53,7 @@ export default function BdeFranchisees() {
   const [orderHistory, setOrderHistory] = useState(null);
   const [orderHistoryLoading, setOrderHistoryLoading] = useState(false);
   const [orderStatusFilter, setOrderStatusFilter] = useState('all');
+  const [archiveTarget, setArchiveTarget] = useState(null);
 
   const fetchPerformance = useCallback(async () => {
     setLoading(true);
@@ -336,6 +339,14 @@ export default function BdeFranchisees() {
                         >
                           <Eye className="w-3.5 h-3.5" /> Order History
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => setArchiveTarget(f)}
+                          title="Archive Franchisee"
+                          className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 font-bold rounded-xl text-xs transition inline-flex items-center gap-1"
+                        >
+                          <Archive className="w-3.5 h-3.5" /> Archive
+                        </button>
                       </div>
                     </td>
                   </tr>
@@ -443,6 +454,14 @@ export default function BdeFranchisees() {
           </div>
         </div>
       )}
+
+      <ArchiveEpcModal
+        epc={archiveTarget}
+        onClose={() => setArchiveTarget(null)}
+        onArchived={() => fetchPerformance()}
+        endpointPrefix="/franchisees"
+        entityLabel="Franchisee"
+      />
     </div>
   );
 }

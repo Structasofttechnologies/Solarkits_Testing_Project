@@ -55,6 +55,7 @@ router.post('/store-setup/:id/delay-request', verify_bde_auth, proofUpload, empl
 // ── Franchisee Pipeline (Legacy / Store Prospect Leads) ───────────────────────
 router.post('/leads/create', verify_bde_auth, handler.create_bde_lead);
 router.get('/leads/list', verify_bde_auth, handler.list_bde_leads);
+router.post('/leads/:id/archive', verify_bde_auth, handler.archive_bde_lead);
 router.get('/leads/detail/:id', verify_bde_auth, handler.get_bde_lead_detail);
 router.put('/leads/update/:id', verify_bde_auth, handler.update_bde_lead);
 router.get('/leads/activity/:id', verify_bde_auth, handler.get_lead_activities);
@@ -72,6 +73,7 @@ router.post('/epc-leads/create', verify_bde_auth, handler.create_epc_lead);
 router.post('/epc-leads/bulk-create', verify_bde_auth, handler.bulk_create_epc_leads);
 router.get('/epc-leads/clusters', verify_bde_auth, handler.get_epc_lead_clusters);
 router.get('/epc-leads/list', verify_bde_auth, handler.list_epc_leads);
+router.post('/epc-leads/:id/archive', verify_bde_auth, handler.archive_epc_lead);
 router.get('/epc-leads/detail/:id', verify_bde_auth, handler.get_epc_lead_detail);
 router.put('/epc-leads/update/:id', verify_bde_auth, handler.update_epc_lead);
 router.post('/epc-leads/follow-up/:id', verify_bde_auth, handler.schedule_epc_follow_up);
@@ -87,6 +89,7 @@ router.post('/epc/assign-franchisee', verify_bde_auth, handler.assign_epc_to_fra
 // Legacy EPC endpoints (backward-compatible)
 router.get('/epc/stats', verify_bde_auth, handler.get_bde_epc_stats);
 router.get('/epc/list', verify_bde_auth, handler.get_bde_epc_list);
+router.post('/epc/:id/archive', verify_bde_auth, handler.archive_epc_by_bde);
 router.post('/epc/onboard', verify_bde_auth, handler.onboard_epc);
 router.get('/epc/franchise-partners', verify_bde_auth, handler.get_bde_franchise_partners);
 router.post('/epc/assign-partner', verify_bde_auth, handler.assign_franchise_partner);
@@ -94,6 +97,7 @@ router.post('/epc/assign-partner', verify_bde_auth, handler.assign_franchise_par
 // ── 5 & 6. Franchisee Network, Goal vs Achievement & Performance ──────────────
 router.get('/franchisees', verify_bde_auth, handler.get_my_franchisees);
 router.get('/franchisees/performance', verify_bde_auth, handler.get_franchisee_performance);
+router.post('/franchisees/:id/archive', verify_bde_auth, handler.archive_franchisee_by_bde);
 
 // ── 7. Franchisee Order History ───────────────────────────────────────────────
 router.get('/franchisees/:id/orders', verify_bde_auth, handler.get_franchisee_order_history);

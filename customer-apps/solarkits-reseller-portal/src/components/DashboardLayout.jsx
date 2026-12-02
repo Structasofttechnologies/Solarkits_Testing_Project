@@ -88,10 +88,98 @@ export default function DashboardLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(window.innerWidth > 1024);
   const [isDark, setIsDark] = useState(() => localStorage.getItem("reseller_theme") === "dark");
   const [expandedMenus, setExpandedMenus] = useState({ "My Orders": true, "MyOrders": true });
+  const [sidebarCounts, setSidebarCounts] = useState({ unread_notifications: 0, tabs: {}, tab_alerts: [] });
   const notifRef = useRef(null);
   const userMenuRef = useRef(null);
 
   const token = localStorage.getItem("reseller_token");
+
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    const loadCounts = async () => {
+      try {
+        const res = await api.get("/sidebar-counts");
+        if (!cancelled && res.data?.counts) {
+          setSidebarCounts(res.data.counts);
+        }
+      } catch {
+        // ignore
+      }
+    };
+    loadCounts();
+    const onFocus = () => loadCounts();
+    window.addEventListener("focus", onFocus);
+    const interval = setInterval(loadCounts, 30000);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", onFocus);
+      clearInterval(interval);
+    };
+  }, [token]);
+
+  const renderSidebarBadge = (path, children = null) => {
+    let total = null;
+    let pending = 0;
+    let label = "";
+
+    if (Array.isArray(children) && children.length > 0) {
+      let sumTotal = 0;
+      let sumPending = 0;
+      let hasAny = false;
+      children.forEach((c) => {
+        const info = sidebarCounts.tabs?.[c.path];
+        if (info) {
+          hasAny = true;
+          sumTotal += Number(info.total || 0);
+          sumPending += Number(info.pending || 0);
+        }
+      });
+      if (!hasAny) return null;
+      total = sumTotal;
+      pending = sumPending;
+    } else {
+      const info = sidebarCounts.tabs?.[path];
+      if (!info) return null;
+      total = info.total;
+      pending = info.pending || 0;
+      label = info.label || "";
+    }
+
+    if (pending > 0 && total !== null && total !== undefined) {
+      return (
+        <div
+          className="inline-flex items-center rounded-full border border-blue-200 bg-blue-50 overflow-hidden shrink-0 text-[10px] leading-none"
+          title={label || `${total} total • ${pending} New`}
+        >
+          <span className="px-1.5 py-0.5 font-bold text-blue-700">{total}</span>
+          <span className="px-1.5 py-0.5 font-black bg-orange-500 text-white whitespace-nowrap">
+            {pending} New
+          </span>
+        </div>
+      );
+    }
+
+    if (pending > 0) {
+      return (
+        <span
+          className="px-1.5 py-0.5 text-[10px] font-black rounded-full leading-none shrink-0 bg-orange-500 text-white whitespace-nowrap"
+          title={label || `${pending} New`}
+        >
+          {pending} New
+        </span>
+      );
+    }
+
+    return (
+      <span
+        className="px-1.5 py-0.5 min-w-[22px] text-center text-[10px] font-bold rounded-full bg-blue-100 text-blue-700 leading-none shrink-0"
+        title={label || `${total} total`}
+      >
+        {total}
+      </span>
+    );
+  };
 
   // Prompt franchise partner to set up 4-digit PIN if not already configured
   useEffect(() => {
@@ -408,18 +496,22 @@ export default function DashboardLayout() {
                             }
                           }}
                         >
-                          <div className="flex items-center gap-2.5">
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
                             <Icon
                               size={17}
+                              className="shrink-0"
                               style={{ color: isAnyChildActive ? "var(--color-primary)" : "var(--color-text-muted)" }}
                             />
-                            <span>{item.name}</span>
+                            <span className="truncate">{item.name}</span>
                           </div>
-                          <FiChevronDown
-                            size={15}
-                            className={`transition-transform duration-200 ${isOpen ? "rotate-180" : ""}`}
-                            style={{ color: "var(--color-text-muted)" }}
-                          />
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {renderSidebarBadge(null, item.children)}
+                            <FiChevronDown
+                              size={15}
+                              className={`transition-transform duration-200 ${isOpen ? "rotate-180" : ""}`}
+                              style={{ color: "var(--color-text-muted)" }}
+                            />
+                          </div>
                         </button>
 
                         {/* Sub-menu items */}
@@ -444,7 +536,7 @@ export default function DashboardLayout() {
                                     <Link
                                       to={child.path}
                                       onClick={() => isMobile && setSidebarOpen(false)}
-                                      className={`flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all duration-200 ${isChildActive ? "btn-primary text-white" : ""
+                                      className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition-all duration-200 ${isChildActive ? "btn-primary text-white" : ""
                                         }`}
                                       style={
                                         !isChildActive
@@ -467,11 +559,15 @@ export default function DashboardLayout() {
                                         }
                                       }}
                                     >
-                                      <ChildIcon
-                                        size={14}
-                                        style={isChildActive ? { color: "white" } : { color: "var(--color-primary)" }}
-                                      />
-                                      <span>{child.name}</span>
+                                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                        <ChildIcon
+                                          size={14}
+                                          className="shrink-0"
+                                          style={isChildActive ? { color: "white" } : { color: "var(--color-primary)" }}
+                                        />
+                                        <span className="truncate">{child.name}</span>
+                                      </div>
+                                      {renderSidebarBadge(child.path)}
                                     </Link>
                                   </li>
                                 );
@@ -493,7 +589,7 @@ export default function DashboardLayout() {
                         <Link
                           to={item.path}
                           onClick={() => isMobile && setSidebarOpen(false)}
-                          className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-semibold transition-all duration-200 ${isActive ? "btn-primary text-white" : ""
+                          className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-sm font-semibold transition-all duration-200 ${isActive ? "btn-primary text-white" : ""
                             }`}
                           style={
                             !isActive
@@ -516,11 +612,15 @@ export default function DashboardLayout() {
                             }
                           }}
                         >
-                          <Icon
-                            size={17}
-                            style={isActive ? { color: "white" } : { color: "var(--color-primary)" }}
-                          />
-                          <span>{item.name}</span>
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            <Icon
+                              size={17}
+                              className="shrink-0"
+                              style={isActive ? { color: "white" } : { color: "var(--color-primary)" }}
+                            />
+                            <span className="truncate">{item.name}</span>
+                          </div>
+                          {renderSidebarBadge(item.path)}
                         </Link>
                       </motion.div>
                     </li>
@@ -646,7 +746,11 @@ export default function DashboardLayout() {
                   onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
                 >
                   <FiBell size={18} />
-                  {reseller.kyc_status === "verified" && (
+                  {(sidebarCounts.tab_alerts?.length > 0 || sidebarCounts.unread_notifications > 0) ? (
+                    <span className="absolute -top-1 -right-1 px-1.5 py-0.5 min-w-[18px] text-[10px] font-black leading-none text-white bg-orange-500 rounded-full flex items-center justify-center">
+                      {(sidebarCounts.unread_notifications || 0) + (sidebarCounts.tab_alerts?.length || 0)}
+                    </span>
+                  ) : reseller.kyc_status === "verified" ? (
                     <span
                       className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full border-2"
                       style={{
@@ -654,7 +758,7 @@ export default function DashboardLayout() {
                         borderColor: "var(--color-surface)",
                       }}
                     />
-                  )}
+                  ) : null}
                 </button>
 
                 {/* Notifications Dropdown */}
@@ -689,6 +793,33 @@ export default function DashboardLayout() {
                           <FiX size={16} />
                         </button>
                       </div>
+
+                      {sidebarCounts.tab_alerts?.length > 0 && (
+                        <div className="space-y-1.5 max-h-52 overflow-y-auto">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                            Pending Work Across Tabs
+                          </div>
+                          {sidebarCounts.tab_alerts.map((alert) => (
+                            <button
+                              key={alert.path}
+                              type="button"
+                              onClick={() => {
+                                setShowNotif(false);
+                                navigate(alert.path);
+                              }}
+                              className="w-full text-left px-2.5 py-2 rounded-xl border border-slate-200/80 hover:bg-slate-50 transition flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <p className="text-xs font-bold text-slate-800 truncate">{alert.tab}</p>
+                                <p className="text-[11px] text-slate-500 truncate">{alert.message}</p>
+                              </div>
+                              <span className="shrink-0 px-1.5 py-0.5 text-[10px] font-black rounded-full bg-orange-500 text-white whitespace-nowrap">
+                                {alert.count} New
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
 
                       {reseller.kyc_status === "verified" ? (
                         <div

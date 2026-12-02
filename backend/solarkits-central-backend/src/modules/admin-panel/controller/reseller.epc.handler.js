@@ -21,6 +21,7 @@ const list_reseller_epc_buyers = async (req, res) => {
     const query = {
       onboarded_by_reseller_id: { $ne: null },
       deleted_at: null,
+      is_archived: { $ne: true },
     };
 
     if (reseller_id && mongoose.Types.ObjectId.isValid(reseller_id)) {

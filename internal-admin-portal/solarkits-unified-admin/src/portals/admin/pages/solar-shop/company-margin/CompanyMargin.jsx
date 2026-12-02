@@ -17,8 +17,9 @@ import CustomTable from "@/components/CustomTable";
 import Dropdown from "@/components/Dropdown";
 import Loader from "@/components/Loader";
 import { authHeaderObj } from "@/app/authHeader";
+import { getAdminApiBaseUrl } from "@/utils/resolveApiUrl";
 
-const API_URL = import.meta.env.VITE_API_URL;
+const API_URL = getAdminApiBaseUrl();
 
 export default function CompanyMargin({ moduleUniqueId }) {
   const { countryName } = useParams();
@@ -80,33 +81,33 @@ export default function CompanyMargin({ moduleUniqueId }) {
       );
 
       if (currentCountryObj) {
-        // 2. Fetch states for active country
-        const statesRes = await axios.post(
-          `${API_URL}/geolocation/active-states?unique_id=${moduleUniqueId}&req_for=view`,
-          { country_id: currentCountryObj.id },
-          { headers: authHeaderObj() }
-        );
-        setStates(statesRes.data?.states || []);
+        const isIndia = currentCountryObj.iso2?.toLowerCase() === "in";
+        const marginEndpoint = isIndia ? "india/company-margins" : "company-margins";
+        const headers = authHeaderObj();
 
-        // 3. Fetch warehouses
-        const warehousesRes = await axios.get(
-          `${API_URL}/warehouses?unique_id=${moduleUniqueId}&req_for=view`,
-          { headers: authHeaderObj() }
-        );
+        // Parallelize states, warehouses, and margins instead of sequential waterfall
+        const [statesRes, warehousesRes, marginsRes] = await Promise.all([
+          axios.post(
+            `${API_URL}/geolocation/active-states?unique_id=${moduleUniqueId}&req_for=view`,
+            { country_id: currentCountryObj.id },
+            { headers }
+          ),
+          axios.get(
+            `${API_URL}/warehouses?unique_id=${moduleUniqueId}&req_for=view`,
+            { headers }
+          ),
+          axios.get(
+            `${API_URL}/solarshop/${marginEndpoint}?unique_id=${moduleUniqueId}&req_for=view&country_id=${currentCountryObj.id}`,
+            { headers }
+          )
+        ]);
+
+        setStates(statesRes.data?.states || []);
         const allWarehouses = warehousesRes.data?.warehouses || [];
-        // Filter warehouses locally by current country
         const countryWarehouses = allWarehouses.filter(
           w => (w.country_id || w.level_0)?.toString() === currentCountryObj.id?.toString()
         );
         setWarehouses(countryWarehouses);
-
-        // 4. Fetch margin configurations
-        const isIndia = currentCountryObj.iso2?.toLowerCase() === "in";
-        const marginEndpoint = isIndia ? "india/company-margins" : "company-margins";
-        const marginsRes = await axios.get(
-          `${API_URL}/solarshop/${marginEndpoint}?unique_id=${moduleUniqueId}&req_for=view&country_id=${currentCountryObj.id}`,
-          { headers: authHeaderObj() }
-        );
         setMargins(marginsRes.data?.data || []);
       }
     } catch (error) {

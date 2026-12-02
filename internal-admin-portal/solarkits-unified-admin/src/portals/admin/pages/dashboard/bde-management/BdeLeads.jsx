@@ -14,15 +14,18 @@ import {
   AlertTriangle,
   X,
   FileText,
-  UserPlus
+  UserPlus,
+  Archive
 } from 'lucide-react';
 import { bdeApi } from '../../../api/bdeApi';
+import ArchiveEntityModal from '../../../components/ArchiveEntityModal';
 
 export default function BdeLeads({ moduleUniqueId = 'ADM_BDE_MGMT' }) {
   const [leads, setLeads] = useState([]);
   const [loading, setLoading] = useState(true);
   const [pagination, setPagination] = useState({ page: 1, limit: 10, total: 0, pages: 1 });
   const [bdes, setBdes] = useState([]);
+  const [archiveTarget, setArchiveTarget] = useState(null);
 
   // Filter States
   const [search, setSearch] = useState('');
@@ -314,6 +317,15 @@ export default function BdeLeads({ moduleUniqueId = 'ADM_BDE_MGMT' }) {
                           <UserPlus className="w-3.5 h-3.5" />
                           Reassign
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => setArchiveTarget(lead)}
+                          className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-700 rounded-xl text-xs font-semibold border border-amber-200 transition-all inline-flex items-center gap-1"
+                          title="Archive Lead"
+                        >
+                          <Archive className="w-3.5 h-3.5" />
+                          Archive
+                        </button>
                       </td>
                     </tr>
                   );
@@ -481,6 +493,16 @@ export default function BdeLeads({ moduleUniqueId = 'ADM_BDE_MGMT' }) {
           </div>
         </div>
       )}
+
+      <ArchiveEntityModal
+        open={!!archiveTarget}
+        onClose={() => setArchiveTarget(null)}
+        entityType="bde_lead"
+        entityId={archiveTarget?._id}
+        entityName={archiveTarget?.company_name || archiveTarget?.contact_person}
+        entityLabel="Franchisee Lead"
+        onArchived={() => fetchLeads(pagination.page)}
+      />
     </div>
   );
 }

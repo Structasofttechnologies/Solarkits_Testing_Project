@@ -4,8 +4,9 @@
  * Configurable active/inactive definition transparency and performance tracking.
  */
 
-import React from 'react';
-import { FiUsers, FiCheckCircle, FiClock, FiDollarSign, FiBox, FiSliders, FiArrowRight } from 'react-icons/fi';
+import React, { useState } from 'react';
+import { FiUsers, FiCheckCircle, FiClock, FiDollarSign, FiBox, FiSliders, FiArrowRight, FiArchive } from 'react-icons/fi';
+import ArchiveEntityModal from '../../../components/ArchiveEntityModal';
 
 const formatText = (val, fallback = 'N/A') => {
   if (val === null || val === undefined) return fallback;
@@ -29,7 +30,9 @@ export default function SolarEpcAnalytics({
   epcActiveDaysWindow = 30,
   setEpcActiveDaysWindow,
   onSelectEpc,
+  onArchived,
 }) {
+  const [archiveTarget, setArchiveTarget] = useState(null);
   const {
     activeDefinition = '',
     totalEpcs = 0,
@@ -173,9 +176,23 @@ export default function SolarEpcAnalytics({
                       </span>
                     </td>
                     <td className="py-3 px-4 text-right text-primary font-semibold">
-                      <span className="inline-flex items-center gap-1 group-hover:translate-x-1 transition-transform">
-                        View Activity <FiArrowRight size={12} />
-                      </span>
+                      <div className="inline-flex items-center gap-2">
+                        <span className="inline-flex items-center gap-1 group-hover:translate-x-1 transition-transform">
+                          View Activity <FiArrowRight size={12} />
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setArchiveTarget(epc);
+                          }}
+                          className="px-2 py-1 rounded-lg bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-600 hover:text-white text-[11px] font-bold inline-flex items-center gap-1 transition-colors"
+                          title="Archive EPC Account"
+                        >
+                          <FiArchive size={11} />
+                          Archive
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -190,6 +207,16 @@ export default function SolarEpcAnalytics({
           </table>
         </div>
       </div>
+
+      <ArchiveEntityModal
+        open={!!archiveTarget}
+        onClose={() => setArchiveTarget(null)}
+        entityType="epc_account"
+        entityId={archiveTarget?.id || archiveTarget?._id}
+        entityName={archiveTarget?.name}
+        entityLabel="EPC Account"
+        onArchived={() => onArchived && onArchived()}
+      />
     </div>
   );
 }

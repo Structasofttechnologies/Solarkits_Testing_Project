@@ -417,7 +417,9 @@ const create_account = async (req, res) => {
             district,
             company_id,
             company_name,
-            gstin
+            gstin,
+            epc_type,
+            epc_type_id
         } = req.body;
 
         // Sync with frontend names
@@ -562,6 +564,8 @@ const create_account = async (req, res) => {
                 districts: [district],
                 is_email_verified: true,
                 is_whatsapp_verified: true,
+                epc_type: epc_type || "New EPC",
+                epc_type_id: (epc_type_id && mongoose.Types.ObjectId.isValid(epc_type_id)) ? epc_type_id : null,
                 status, onboarding_source, gst_verification_status, gstin: finalGstin, is_gstin_active
             }
         ], { session });
@@ -712,6 +716,13 @@ const login = async (req, res) => {
                 });
             }
 
+            if (account.is_archived) {
+                return res.status(403).json({
+                    success: false,
+                    message: "Your EPC account has been archived. Please contact administrator."
+                });
+            }
+
             if (account.status !== "approved") {
                 const demoList = [
                     'customer@solarkits.com',
@@ -804,11 +815,18 @@ const login = async (req, res) => {
             });
         }
 
-        const filter = email ? { email: new RegExp(`^${email.trim()}$`, 'i') } : { whatsapp: whatsapp };
+        const normalizedEmail = email ? email.trim().toLowerCase() : null;
         let account = await EpcAccount.findOne({
-            ...filter,
+            ...(normalizedEmail ? { email: normalizedEmail } : { whatsapp }),
             deleted_at: null
         }).lean();
+        if (!account && normalizedEmail) {
+            const escaped = normalizedEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            account = await EpcAccount.findOne({
+                email: new RegExp(`^${escaped}$`, 'i'),
+                deleted_at: null
+            }).lean();
+        }
 
         // ⚡ Demo Account Auto-Provisioning / Password Sync (Accept any testing password e.g. 'Password@123' or '1234')
         const demoEmails = [
@@ -864,7 +882,8 @@ const login = async (req, res) => {
             const cleanEmail = email.trim().toLowerCase();
             const epcCompany = await EpcCompany.findOne({
                 email: cleanEmail,
-                deleted_at: null
+                deleted_at: null,
+                is_archived: { $ne: true }
             }).lean();
 
             if (epcCompany) {
@@ -901,6 +920,13 @@ const login = async (req, res) => {
             return res.status(401).json({
                 success: false,
                 message: `Invalid ${email ? "Email" : "WhatsApp"} or account rejected`
+            });
+        }
+
+        if (account.is_archived) {
+            return res.status(403).json({
+                success: false,
+                message: "Your EPC account has been archived. Please contact administrator."
             });
         }
 

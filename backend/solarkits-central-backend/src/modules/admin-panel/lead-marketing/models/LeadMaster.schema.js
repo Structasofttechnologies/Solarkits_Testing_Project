@@ -155,6 +155,8 @@ const leadMasterSchema = new mongoose.Schema(
     group_ids: [{ type: mongoose.Schema.Types.ObjectId, ref: 'marketing_groups' }],
     group_names: [{ type: String, trim: true }],
     kit_capacity_kw: { type: Number, default: null },
+    epc_type: { type: String, trim: true, default: null, index: true },
+    epc_type_id: { type: mongoose.Schema.Types.ObjectId, ref: 'epc_types', default: null },
     lead_source: {
       type: String,
       trim: true,
@@ -278,6 +280,25 @@ const leadMasterSchema = new mongoose.Schema(
       ref: 'cms_users',
       default: null
     },
+    is_archived: {
+      type: Boolean,
+      default: false,
+      index: true
+    },
+    archived_at: {
+      type: Date,
+      default: null
+    },
+    archived_by_name: {
+      type: String,
+      default: null,
+      trim: true
+    },
+    archive_reason: {
+      type: String,
+      default: null,
+      trim: true
+    },
     deleted_at: {
       type: Date,
       default: null,
@@ -293,6 +314,7 @@ const leadMasterSchema = new mongoose.Schema(
 );
 
 leadMasterSchema.index({ primary_segment_key: 1, lead_status: 1, deleted_at: 1 });
+leadMasterSchema.index({ primary_segment_key: 1, deleted_at: 1, state_name: 1, district_name: 1 });
 leadMasterSchema.index({ country_name: 1, state_name: 1, district_name: 1, deleted_at: 1 });
 leadMasterSchema.index({ assigned_bde_id: 1, lead_status: 1, deleted_at: 1 });
 leadMasterSchema.index({ subgroup_ids: 1, deleted_at: 1 });

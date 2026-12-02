@@ -254,7 +254,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
     setIsScrolling(false);
   }, []);
 
-  // Look up quantity tier pricing for current selection
+  // Look up quantity tier pricing for current selection (tab-aware + nearest lower slab fallback)
   const activeTierPricing = useMemo(() => {
     const qty = Number(selectedOrderQty);
     if (!qty) return null;
@@ -262,28 +262,44 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
     const looseList = Array.isArray(kit?.loose_order_pricing) ? kit.loose_order_pricing : [];
     const poList = Array.isArray(kit?.po_order_pricing) ? kit.po_order_pricing : [];
 
-    const matchedLoose = looseList.find((t) => Number(t.quantity) === qty && Number(t.price_per_kit) > 0);
-    if (matchedLoose) {
+    const findBestMatch = (list) => {
+      const valid = list.filter((t) => Number(t.quantity) > 0 && Number(t.price_per_kit) > 0);
+      if (valid.length === 0) return null;
+      const exact = valid.find((t) => Number(t.quantity) === qty);
+      if (exact) return exact;
+      const lowerSlabs = valid
+        .filter((t) => Number(t.quantity) <= qty)
+        .sort((a, b) => Number(b.quantity) - Number(a.quantity));
+      return lowerSlabs[0] || null;
+    };
+
+    const primaryType = activeTierType === "po" ? "po" : "loose";
+    const primaryList = primaryType === "po" ? poList : looseList;
+    const secondaryType = primaryType === "po" ? "loose" : "po";
+    const secondaryList = primaryType === "po" ? looseList : poList;
+
+    const matchedPrimary = findBestMatch(primaryList);
+    if (matchedPrimary) {
       return {
-        type: "loose",
+        type: primaryType,
         quantity: qty,
-        price_per_kit: Number(matchedLoose.price_per_kit),
-        discount_amount: Number(matchedLoose.discount_amount || 0),
+        price_per_kit: Number(matchedPrimary.price_per_kit),
+        discount_amount: Number(matchedPrimary.discount_amount || 0),
       };
     }
 
-    const matchedPo = poList.find((t) => Number(t.quantity) === qty && Number(t.price_per_kit) > 0);
-    if (matchedPo) {
+    const matchedSecondary = findBestMatch(secondaryList);
+    if (matchedSecondary) {
       return {
-        type: "po",
+        type: secondaryType,
         quantity: qty,
-        price_per_kit: Number(matchedPo.price_per_kit),
-        discount_amount: Number(matchedPo.discount_amount || 0),
+        price_per_kit: Number(matchedSecondary.price_per_kit),
+        discount_amount: Number(matchedSecondary.discount_amount || 0),
       };
     }
 
     return null;
-  }, [selectedOrderQty, kit?.loose_order_pricing, kit?.po_order_pricing]);
+  }, [selectedOrderQty, activeTierType, kit?.loose_order_pricing, kit?.po_order_pricing]);
 
   // Memoize formatted prices and calculations
   const formattedPrices = useMemo(() => {

@@ -1,5 +1,6 @@
 import { Route, Routes, useLocation, useNavigate, Navigate } from "react-router-dom";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState, useMemo } from "react";
+import { leadMarketingHttp } from "../services/leadMarketingApi";
 import { motion, AnimatePresence } from "framer-motion";
 const MotionDiv = motion.div;
 import Header from "../../admin/components/Header";
@@ -165,14 +166,65 @@ export default function LeadMarketingDashboardPortal() {
     return () => window.removeEventListener("resize", handleResize);
   }, []);
 
+  const [leadCounts, setLeadCounts] = useState({ total: 0, bySegment: {} });
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadCounts = async () => {
+      try {
+        const res = await leadMarketingHttp.get('/leads?limit=1');
+        if (!cancelled && res.data?.success) {
+          const segMap = {};
+          (res.data.data?.segment_summary || []).forEach((s) => {
+            segMap[s._id] = s.count || 0;
+          });
+          setLeadCounts({
+            total: res.data.data?.pagination?.total || 0,
+            bySegment: segMap,
+          });
+        }
+      } catch {
+        // ignore
+      }
+    };
+    loadCounts();
+    window.addEventListener('lead-marketing-counts-refresh', loadCounts);
+    const interval = setInterval(loadCounts, 30000);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('lead-marketing-counts-refresh', loadCounts);
+      clearInterval(interval);
+    };
+  }, [location.pathname]);
+
+  const enrichedMenus = useMemo(() => {
+    return menus.map((group) =>
+      group.map((item) => {
+        if (item.path === "/lead-marketing-panel/leads") {
+          return { ...item, badge: leadCounts.total };
+        }
+        if (item.path === "/lead-marketing-panel/franchisee-leads") {
+          return { ...item, badge: leadCounts.bySegment.franchisee_leads || 0 };
+        }
+        if (item.path === "/lead-marketing-panel/epc-signup-leads") {
+          return { ...item, badge: leadCounts.bySegment.epc_signup_leads || 0 };
+        }
+        if (item.path === "/lead-marketing-panel/epc-sales-leads") {
+          return { ...item, badge: leadCounts.bySegment.epc_sales_leads || 0 };
+        }
+        return item;
+      })
+    );
+  }, [leadCounts]);
+
   return (
     <div className="flex h-screen bg-bg-primary text-text-primary overflow-hidden font-sans antialiased">
       <Drawer
         isOpen={isOpen}
         setIsOpen={setIsOpen}
         isMobile={isMobile}
-        menuItems={menus}
-        menus={menus}
+        menuItems={enrichedMenus}
+        menus={enrichedMenus}
       />
 
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">

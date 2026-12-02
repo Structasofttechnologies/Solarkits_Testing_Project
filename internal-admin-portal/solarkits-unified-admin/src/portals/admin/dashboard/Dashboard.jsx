@@ -332,12 +332,6 @@ const menus = [
           unique_id: "ADM_LOC",
           subMenu: [
             {
-              name: "Location Overview",
-              icon: <FaMagnifyingGlassLocation />,
-              path: "/admin-panel/settings/location-setting/location-overview",
-              unique_id: "ADM_LOC_OVERVIEW"
-            },
-            {
               name: "Setup Location",
               icon: <FaMapLocationDot />,
               path: "/admin-panel/settings/location-setting/setup-location",
@@ -394,6 +388,12 @@ const menus = [
           icon: <FaUsers />,
           path: "/admin-panel/manage-users/suppliers",
           unique_id: "ADM_SUPPLIERS"
+        },
+        {
+          name: "Archived Users",
+          icon: <FaUsers />,
+          path: "/admin-panel/manage-users/archived",
+          unique_id: "ADM_USERS"
         },
       ]
     },

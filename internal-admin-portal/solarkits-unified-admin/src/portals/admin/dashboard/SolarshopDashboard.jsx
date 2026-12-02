@@ -507,12 +507,13 @@ const menus = [
                 //     path: "/admin-panel/solar-shop/reseller-management/territories",
                 //     unique_id: "RSL_TERRITORY"
                 // },
-                {
-                    name: "Kit Cluster Authorizations",
-                    icon: <FiPackage />,
-                    path: "/admin-panel/solar-shop/reseller-management/product-auth",
-                    unique_id: "RSL_PROD_AUTH"
-                },
+                // Moved to Order Management Settings -> Cluster Warehouse Routing
+                // {
+                //     name: "Kit Cluster Authorizations",
+                //     icon: <FiPackage />,
+                //     path: "/admin-panel/solar-shop/reseller-management/product-auth",
+                //     unique_id: "RSL_PROD_AUTH"
+                // },
                 {
                     name: "Commission Settings",
                     icon: <FiDollarSign />,

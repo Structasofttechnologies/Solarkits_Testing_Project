@@ -20,23 +20,25 @@ import {
 } from "react-icons/fi";
 import { authHeaderObj } from "@/app/authHeader";
 import { setAlert } from "../../../features/alert.slice";
+import ArchiveEntityModal from "../../../components/ArchiveEntityModal";
+import { Archive } from "lucide-react";
 
 const API_BASE = import.meta.env.VITE_API_URL;
 const MODULE_UID = "RSL_MGMT";
 
 const KYC_BADGES = {
-  verified:              { label: "Verified",    bg: "bg-success-soft", text: "text-success", icon: FiCheckCircle },
-  submitted:             { label: "In Review",   bg: "bg-info-soft",    text: "text-info",    icon: FiClock },
-  pending:               { label: "Pending Upload", bg: "bg-warning-soft", text: "text-warning", icon: FiClock },
-  draft:                 { label: "Draft",       bg: "bg-surface-hover", text: "text-text-muted", icon: FiClock },
-  rejected:              { label: "Rejected",    bg: "bg-danger-soft",  text: "text-danger",  icon: FiXCircle },
-  resubmission_required: { label: "Resubmit",    bg: "bg-warning-soft", text: "text-warning", icon: FiAlertCircle },
+  verified: { label: "Verified", bg: "bg-success-soft", text: "text-success", icon: FiCheckCircle },
+  submitted: { label: "In Review", bg: "bg-info-soft", text: "text-info", icon: FiClock },
+  pending: { label: "Pending Upload", bg: "bg-warning-soft", text: "text-warning", icon: FiClock },
+  draft: { label: "Draft", bg: "bg-surface-hover", text: "text-text-muted", icon: FiClock },
+  rejected: { label: "Rejected", bg: "bg-danger-soft", text: "text-danger", icon: FiXCircle },
+  resubmission_required: { label: "Resubmit", bg: "bg-warning-soft", text: "text-warning", icon: FiAlertCircle },
 };
 
 const ACTIVATION_BADGES = {
-  active:     { label: "Active",     bg: "bg-success-soft", text: "text-success" },
-  pending:    { label: "Pending",    bg: "bg-warning-soft", text: "text-warning" },
-  suspended:  { label: "Suspended",  bg: "bg-danger-soft",  text: "text-danger" },
+  active: { label: "Active", bg: "bg-success-soft", text: "text-success" },
+  pending: { label: "Pending", bg: "bg-warning-soft", text: "text-warning" },
+  suspended: { label: "Suspended", bg: "bg-danger-soft", text: "text-danger" },
   terminated: { label: "Terminated", bg: "bg-surface-hover", text: "text-text-muted" },
 };
 
@@ -65,6 +67,7 @@ export default function ResellerList({ moduleUniqueId }) {
 
   const [resellers, setResellers] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [archiveTarget, setArchiveTarget] = useState(null);
   const [pagination, setPagination] = useState({ page: 1, limit: 15, total: 0, pages: 1 });
 
   // Filters
@@ -93,7 +96,10 @@ export default function ResellerList({ moduleUniqueId }) {
   }, [dispatch, search, kycStatusFilter, activationFilter, pagination.limit]);
 
   useEffect(() => {
-    fetchResellers(1);
+    const timer = setTimeout(() => {
+      fetchResellers(1);
+    }, search ? 350 : 0);
+    return () => clearTimeout(timer);
   }, [search, kycStatusFilter, activationFilter]);
 
   return (
@@ -202,9 +208,8 @@ export default function ResellerList({ moduleUniqueId }) {
                         </div>
                       </td>
                       <td className="px-5 py-3.5">
-                        <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-                          r.commercial_mode === 'commission' ? 'bg-info-soft text-primary' : 'bg-warning-soft text-warning'
-                        }`}>
+                        <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold ${r.commercial_mode === 'commission' ? 'bg-info-soft text-primary' : 'bg-warning-soft text-warning'
+                          }`}>
                           {r.commercial_mode === 'commission' ? <FiZap size={10} /> : <FiShoppingBag size={10} />}
                           <span className="capitalize">{r.commercial_mode}</span>
                         </span>
@@ -220,13 +225,24 @@ export default function ResellerList({ moduleUniqueId }) {
                         <ActivationBadge status={r.activation_status} />
                       </td>
                       <td className="px-5 py-3.5 text-right">
-                        <button
-                          onClick={() => navigate(`/admin-panel/solar-shop/reseller-management/resellers/${r.id}`)}
-                          className="px-3 py-1.5 rounded-xl border border-border text-xs font-semibold text-text-primary hover:bg-primary hover:text-white hover:border-primary transition-all inline-flex items-center gap-1.5 shadow-sm"
-                        >
-                          <FiEye size={13} />
-                          View Profile
-                        </button>
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            onClick={() => navigate(`/admin-panel/solar-shop/reseller-management/resellers/${r.id}`)}
+                            className="px-3 py-1.5 rounded-xl border border-border text-xs font-semibold text-text-primary hover:bg-primary hover:text-white hover:border-primary transition-all inline-flex items-center gap-1.5 shadow-sm"
+                          >
+                            <FiEye size={13} />
+                            View Profile
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setArchiveTarget(r)}
+                            title="Archive Franchisee"
+                            className="px-2.5 py-1.5 rounded-xl border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 text-xs font-semibold transition-all inline-flex items-center gap-1"
+                          >
+                            <Archive className="w-3.5 h-3.5" />
+                            Archive
+                          </button>
+                        </div>
                       </td>
                     </motion.tr>
                   ))}
@@ -261,6 +277,16 @@ export default function ResellerList({ moduleUniqueId }) {
           </div>
         )}
       </div>
+
+      <ArchiveEntityModal
+        open={!!archiveTarget}
+        onClose={() => setArchiveTarget(null)}
+        entityType="reseller"
+        entityId={archiveTarget?.id || archiveTarget?._id}
+        entityName={archiveTarget?.business_name || archiveTarget?.contact_person}
+        entityLabel="Franchisee"
+        onArchived={() => fetchResellers(pagination.page)}
+      />
     </div>
   );
 }

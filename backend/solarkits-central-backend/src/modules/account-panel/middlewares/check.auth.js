@@ -1,6 +1,16 @@
 const { CmsUser, CmsPanel, DepartmentPanel, RolePanel } = require('../models/user_db');
 const jwt = require('../utils/jsonwebtoken');
 
+const _authMetaCache = new Map();
+const AUTH_META_TTL_MS = 30 * 1000;
+const getCachedMeta = async (key, loader) => {
+  const hit = _authMetaCache.get(key);
+  if (hit && hit.expiresAt > Date.now()) return hit.value;
+  const value = await loader();
+  _authMetaCache.set(key, { value, expiresAt: Date.now() + AUTH_META_TTL_MS });
+  return value;
+};
+
 const check_auth = async (req, res, next) => {
   try {
     const authHeader = req.headers["authorization"];
@@ -57,22 +67,27 @@ const check_auth = async (req, res, next) => {
 
     const isSuperAdmin = role.name === 'Super Admin' || department.level === 'global';
 
-    // 5. Validate requested panel exists
+    // 5. Validate requested panel exists (cached 30s)
     const requestedPanelPrefix = '/account-panel';
-    const panel = await CmsPanel.findOne({ url_prefix: requestedPanelPrefix, is_deleted: false, is_active: true }).lean();
+    const panel = await getCachedMeta(`panel:${requestedPanelPrefix}`, () =>
+      CmsPanel.findOne({ url_prefix: requestedPanelPrefix, is_deleted: false, is_active: true }).lean()
+    );
     if (!panel) {
       return res.status(404).json({ status: "error", message: "Requested panel not found or inactive.", auth: false });
     }
 
     if (!isSuperAdmin) {
-      // 6. Validate panel assigned to department
-      const deptPanelLink = await DepartmentPanel.findOne({ department_id: department._id, panel_id: panel._id }).lean();
+      const [deptPanelLink, rolePanelLink] = await Promise.all([
+        getCachedMeta(`dp:${department._id}:${panel._id}`, () =>
+          DepartmentPanel.findOne({ department_id: department._id, panel_id: panel._id }).lean()
+        ),
+        getCachedMeta(`rp:${role._id}:${panel._id}`, () =>
+          RolePanel.findOne({ role_id: role._id, panel_id: panel._id }).lean()
+        )
+      ]);
       if (!deptPanelLink) {
         return res.status(403).json({ status: "error", message: "Department does not have access to this panel." });
       }
-
-      // 7. Validate panel assigned to role
-      const rolePanelLink = await RolePanel.findOne({ role_id: role._id, panel_id: panel._id }).lean();
       if (!rolePanelLink) {
         return res.status(403).json({ status: "error", message: "Role does not have access to this panel." });
       }

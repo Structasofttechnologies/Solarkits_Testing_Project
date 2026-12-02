@@ -91,7 +91,7 @@ const resolveStateNames = async (suppliers) => {
 const list_suppliers = async (req, res) => {
     try {
         const { status, page = 1, limit = 20, search = '' } = req.query;
-        const filter = { is_deleted: { $ne: true } };
+        const filter = { is_deleted: { $ne: true }, is_archived: { $ne: true } };
 
         if (status === 'pending_expansion') {
             filter['state_requests.status'] = 'pending';
@@ -104,8 +104,8 @@ const list_suppliers = async (req, res) => {
         if (search) {
             filter.$or = [
                 { company_name: { $regex: search, $options: 'i' } },
-                { email:        { $regex: search, $options: 'i' } },
-                { phone:        { $regex: search, $options: 'i' } },
+                { email: { $regex: search, $options: 'i' } },
+                { phone: { $regex: search, $options: 'i' } },
             ];
         }
 

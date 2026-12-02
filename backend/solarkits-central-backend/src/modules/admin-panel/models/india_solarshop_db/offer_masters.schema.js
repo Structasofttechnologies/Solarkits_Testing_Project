@@ -4,7 +4,7 @@ const { india_solarshop_db: db } = require('../../config/databases');
 const schema = new mongoose.Schema({
   offer_name:          { type: String, required: true, trim: true },
   offer_type:          { type: String, enum: ['discount', 'sales_day', 'bundle', 'coupon'], required: true },
-  discount_type:       { type: String, enum: ['flat', 'percent'], default: 'flat' },
+  discount_type:       { type: String, enum: ['flat', 'percent', 'per_kit'], default: 'flat' },
   discount_value:      { type: Number, required: true },
   start_date:          { type: Date, required: true },
   end_date:            { type: Date, required: true },
@@ -16,9 +16,16 @@ const schema = new mongoose.Schema({
   stackable:           { type: Boolean, default: false },
   is_active:           { type: Boolean, default: true },
   max_qty:             { type: Number, default: null },
+  min_order_qty:       { type: Number, default: 1 },
+  single_use_per_epc:  { type: Boolean, default: false },
+  redeemed_epc_ids:    [{ type: mongoose.Schema.Types.ObjectId }],
   deleted_at:          { type: Date, default: null },
   created_at:          { type: Date, default: Date.now }
 }, { collection: 'offer_masters', timestamps: false, toJSON: { virtuals: true }, toObject: { virtuals: true } });
+
+schema.index({ deleted_at: 1, is_active: 1, offer_type: 1 });
+schema.index({ coupon_code: 1 }, { sparse: true });
+schema.index({ start_date: 1, end_date: 1 });
 
 schema.virtual('id').get(function () { return this._id; });
 

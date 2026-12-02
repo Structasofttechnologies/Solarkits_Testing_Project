@@ -88,30 +88,19 @@ const get_districts_by_state = async (req, res) => {
             }
         }
 
-        // 🔒 If authenticated EPC user, restrict strictly to their registered district(s)
-        // unless ?scope=all is explicitly passed (e.g. for Add District Office)
+        // 🔒 If authenticated EPC user, allow all active districts within their GST-registered state(s)
+        // (State is scoped to GST-registered states, while all districts of that state are orderable)
         const epcId = req.user?.account_id || req.user?.id;
-        if (req.query.scope !== 'all' && epcId && mongoose.Types.ObjectId.isValid(epcId)) {
+        if (req.query.scope !== 'all' && epcId && mongoose.Types.ObjectId.isValid(epcId) && !query.level_1) {
             const epc = await EpcAccount.findById(epcId).lean();
             if (epc) {
-                let allowedDistrictIds = (epc.districts && epc.districts.length > 0) ? [...epc.districts] : [];
-                if (allowedDistrictIds.length === 0) {
-                    const epcScope = await resolveEpcRegisteredGeoAndGst(epc);
-                    for (const dt of epcScope.registeredDistricts || []) {
-                        if (!dt.state_id || String(dt.state_id) === String(state_id)) {
-                            allowedDistrictIds.push(dt.id);
-                        }
-                    }
-                }
-                if (allowedDistrictIds.length === 0 && epc.district_name && query.level_1) {
-                    const matchedDistrict = await GeoLevel2.findOne({
-                        level_1: query.level_1,
-                        name: new RegExp(`^${epc.district_name.trim()}$`, 'i')
-                    }).lean();
-                    if (matchedDistrict) allowedDistrictIds.push(matchedDistrict._id);
-                }
-                if (allowedDistrictIds.length > 0) {
-                    query._id = { $in: allowedDistrictIds };
+                const epcScope = await resolveEpcRegisteredGeoAndGst(epc);
+                const allowedStateIds = (epcScope.registeredStates || [])
+                    .map(s => s.id || s._id)
+                    .filter(id => mongoose.Types.ObjectId.isValid(id))
+                    .map(id => new mongoose.Types.ObjectId(id));
+                if (allowedStateIds.length > 0) {
+                    query.level_1 = { $in: allowedStateIds };
                 }
             }
         }

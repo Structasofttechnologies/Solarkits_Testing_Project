@@ -27,8 +27,6 @@ const initScheduler = () => {
       console.error('Scheduler scan error:', err.message);
     }
   });
-
-  console.log('✅ SolarKits Marketing Campaign Scheduler Initialized (node-cron active)');
 };
 
 module.exports = {

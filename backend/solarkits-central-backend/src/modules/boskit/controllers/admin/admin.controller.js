@@ -30,7 +30,7 @@ const get_admin_stats = async (req, res) => {
       BoskitDistributorApplication.countDocuments({ status: { $in: ['approved', 'active'] } }),
       BoskitDistributorApplication.countDocuments({ status: 'rejected' }),
       BoskitDistributor.countDocuments({ activation_status: 'active' }),
-      BoskitDealer.countDocuments({ activation_status: 'active' }),
+      BoskitDealer.countDocuments({ activation_status: 'active', is_archived: { $ne: true }, deleted_at: null }),
       BoskitDistributorPlan.countDocuments({ deleted_at: null }),
       BoskitDistributorPlan.countDocuments({ status: 'published', is_active: true, deleted_at: null }),
       BoskitDistributorApplication.find()
@@ -537,7 +537,7 @@ const get_distributors = async (req, res) => {
     const skip = (parseInt(page, 10) - 1) * parseInt(limit, 10);
 
     const BoskitDistributor = mongoose.model('boskit_distributors');
-    const query = { deleted_at: null };
+    const query = { deleted_at: null, is_archived: { $ne: true } };
 
     if (status && status !== 'all') {
       query.activation_status = status;
@@ -614,14 +614,7 @@ const get_plans = async (req, res) => {
       query.status = status;
     }
 
-    const { cleanAndSeedPlans } = require('../../services/plan_seeder.service');
-    let plans = await BoskitDistributorPlan.find(query).sort({ sort_order: 1, created_at: -1 }).lean();
-
-    const hasLegacyFranchise = plans.some(p => /franchise/i.test(p.name) || /Apex Multi-District/i.test(p.name));
-    if (plans.length === 0 || hasLegacyFranchise) {
-      await cleanAndSeedPlans();
-      plans = await BoskitDistributorPlan.find(query).sort({ sort_order: 1, created_at: -1 }).lean();
-    }
+    const plans = await BoskitDistributorPlan.find(query).sort({ sort_order: 1, created_at: -1 }).lean();
     // Fetch subscriber counts per plan
     const counts = await BoskitDistributorPlanAssignment.aggregate([
       { $match: { status: 'active' } },
@@ -1476,7 +1469,7 @@ const get_dealers = async (req, res) => {
     const skip = (parseInt(page, 10) - 1) * parseInt(limit, 10);
 
     const BoskitDealer = mongoose.model('boskit_dealers');
-    const query = {};
+    const query = { deleted_at: null, is_archived: { $ne: true } };
 
     if (status && status !== 'all') {
       query.activation_status = status;

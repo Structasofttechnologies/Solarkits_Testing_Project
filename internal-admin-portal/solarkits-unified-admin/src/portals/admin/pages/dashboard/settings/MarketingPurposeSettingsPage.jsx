@@ -29,6 +29,12 @@ const LEAD_SEGMENT_OPTIONS = [
   { id: 'epc_sales_leads', label: 'EPC Sales Leads' }
 ];
 
+const EPC_GROUP_OPTIONS = [
+  { id: 'registered', label: 'Registered EPC', desc: 'Completed basic signup' },
+  { id: 'verified', label: 'Verified EPC', desc: 'GST & KYC approved' },
+  { id: 'buyer', label: 'Buyer EPC', desc: '1+ historical kit purchase' }
+];
+
 const CTA_TYPES = [
   { id: 'primary', label: 'Primary CTA Button' },
   { id: 'secondary', label: 'Secondary Button' },
@@ -113,6 +119,7 @@ const EMPTY_NEW_PURPOSE = {
   label: '',
   description: '',
   applicable_panels: ['epc_marketing', 'lead_marketing'],
+  applicable_epc_groups: ['registered', 'verified', 'buyer'],
   applicable_lead_segments: ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads'],
   default_cta: 'explore_offer',
   default_sub_heading: 'Marketing & Promotional',
@@ -256,6 +263,10 @@ export default function MarketingPurposeSettingsPage() {
         Array.isArray(p.applicable_panels) && p.applicable_panels.length > 0
           ? p.applicable_panels
           : ['epc_marketing', 'lead_marketing'],
+      applicable_epc_groups:
+        Array.isArray(p.applicable_epc_groups) && p.applicable_epc_groups.length > 0
+          ? p.applicable_epc_groups
+          : ['registered', 'verified', 'buyer'],
       applicable_lead_segments: Array.isArray(p.applicable_lead_segments)
         ? p.applicable_lead_segments
         : ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads'],
@@ -276,8 +287,15 @@ export default function MarketingPurposeSettingsPage() {
     setEditorStep(1);
     const firstLink = linksDraft[0]?.url || brandingDraft.store_url || '';
     const firstBanner = brandingDraft.banner_assets?.[0]?.url || '';
+    const scopedPanels =
+      panelFilter === 'epc_marketing'
+        ? ['epc_marketing']
+        : panelFilter === 'lead_marketing'
+          ? ['lead_marketing']
+          : ['epc_marketing', 'lead_marketing'];
     setDraft({
       ...EMPTY_NEW_PURPOSE,
+      applicable_panels: scopedPanels,
       hero_banner_url: firstBanner,
       destination_url: firstLink,
       sort_order: purposes.length + 1,
@@ -293,6 +311,58 @@ export default function MarketingPurposeSettingsPage() {
         }
       ]
     });
+  };
+
+  const uniqueActiveLinks = useMemo(() => {
+    const seen = new Set();
+    return (linksDraft || []).filter((l) => {
+      if (!l || l.is_active === false || !String(l.url || '').trim()) return false;
+      const norm = String(l.url).trim().replace(/\/+$/, '').toLowerCase();
+      if (seen.has(norm)) return false;
+      seen.add(norm);
+      return true;
+    });
+  }, [linksDraft]);
+
+  const handleSaveCtaLinkToPlatform = async (idx, btn) => {
+    const cleanUrl = String(btn?.target_url || '').trim();
+    if (!cleanUrl) {
+      setBanner({ type: 'error', text: 'Please enter a valid Link URL first.' });
+      return;
+    }
+    const norm = cleanUrl.replace(/\/+$/, '').toLowerCase();
+    const alreadyExists = (linksDraft || []).some(
+      (l) => String(l.url || '').trim().replace(/\/+$/, '').toLowerCase() === norm
+    );
+    if (alreadyExists) {
+      setBanner({ type: 'success', text: 'This link is already in Saved Links.' });
+      return;
+    }
+    const newEntry = {
+      link_key: `cta_link_${Date.now().toString().slice(-6)}`,
+      group_name: 'Custom CTA Links',
+      label: String(btn?.label || 'Custom CTA Link').trim(),
+      url: cleanUrl,
+      description: `Added from Purpose CTA (${draft.label || 'Purpose'})`,
+      applicable_panels: draft.applicable_panels?.length ? draft.applicable_panels : ['epc_marketing', 'lead_marketing'],
+      is_active: true,
+      sort_order: (linksDraft || []).length + 1
+    };
+    const nextLinks = [...(linksDraft || []), newEntry];
+    setSaving(true);
+    setBanner(null);
+    try {
+      const res = await marketingHttp.put('/platform-config', { platform_links: nextLinks });
+      if (res.data?.success) {
+        setLinksDraft(nextLinks);
+        updateCtaButton(idx, { target_url: cleanUrl, link_source: 'platform_link' });
+        setBanner({ type: 'success', text: `Saved link "${newEntry.label}" (${cleanUrl}) to Saved Links!` });
+      }
+    } catch (err) {
+      setBanner({ type: 'error', text: extractApiError(err, 'Failed to save link') });
+    } finally {
+      setSaving(false);
+    }
   };
 
   const filteredPurposes = useMemo(() => {
@@ -342,12 +412,22 @@ export default function MarketingPurposeSettingsPage() {
 
   const handleDeletePurpose = async () => {
     if (!draft.purpose_id || isCreatingNew) return;
-    if (!window.confirm(`Delete Purpose "${draft.label}" permanently?`)) return;
+    const isScopedPanel = panelFilter === 'epc_marketing' || panelFilter === 'lead_marketing';
+    const isShared = isScopedPanel && (draft.applicable_panels || []).length > 1;
+    const panelName = panelFilter === 'epc_marketing' ? 'EPC Marketing' : 'Lead Marketing';
+    const confirmMsg = isShared
+      ? `Remove Purpose "${draft.label}" from ${panelName} only? (It will stay active in the other panel.)`
+      : `Delete Purpose "${draft.label}" permanently?`;
+    if (!window.confirm(confirmMsg)) return;
     setSaving(true);
     setBanner(null);
     try {
-      await marketingHttp.delete(`/purposes/${draft.purpose_id}`);
-      setBanner({ type: 'success', text: `Deleted purpose "${draft.label}".` });
+      const qs = isScopedPanel ? `?panel=${encodeURIComponent(panelFilter)}` : '';
+      const res = await marketingHttp.delete(`/purposes/${draft.purpose_id}${qs}`);
+      setBanner({
+        type: 'success',
+        text: res.data?.message || (isShared ? `Removed "${draft.label}" from ${panelName}.` : `Deleted purpose "${draft.label}".`)
+      });
       await loadAll('');
     } catch (err) {
       setBanner({ type: 'error', text: extractApiError(err, 'Failed to delete purpose') });
@@ -535,8 +615,8 @@ export default function MarketingPurposeSettingsPage() {
               type="button"
               onClick={() => setActiveTab(t.id)}
               className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${activeTab === t.id
-                  ? 'bg-indigo-600 text-white shadow-sm'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                ? 'bg-indigo-600 text-white shadow-sm'
+                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                 }`}
             >
               {t.icon}
@@ -549,8 +629,8 @@ export default function MarketingPurposeSettingsPage() {
       {banner && (
         <div
           className={`p-3.5 rounded-xl border text-xs font-bold flex items-center gap-2 ${banner.type === 'success'
-              ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 border-emerald-200 dark:border-emerald-800'
-              : 'bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 border-rose-200 dark:border-rose-800'
+            ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 border-emerald-200 dark:border-emerald-800'
+            : 'bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200 border-rose-200 dark:border-rose-800'
             }`}
         >
           {banner.type === 'success' ? <FaCheckCircle /> : <FaExclamationTriangle />}
@@ -593,8 +673,8 @@ export default function MarketingPurposeSettingsPage() {
                     type="button"
                     onClick={() => setPanelFilter(pf.id)}
                     className={`flex-1 py-1.5 rounded-lg border cursor-pointer ${panelFilter === pf.id
-                        ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900'
-                        : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600'
+                      ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900'
+                      : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600'
                       }`}
                   >
                     {pf.label}
@@ -612,8 +692,8 @@ export default function MarketingPurposeSettingsPage() {
                     type="button"
                     onClick={() => selectExistingPurpose(p)}
                     className={`w-full text-left p-3 rounded-xl border transition-all cursor-pointer ${isSelected
-                        ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40 ring-1 ring-indigo-500'
-                        : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-900/50'
+                      ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40 ring-1 ring-indigo-500'
+                      : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-900/50'
                       }`}
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -661,7 +741,7 @@ export default function MarketingPurposeSettingsPage() {
                     {isCreatingNew ? 'Create New Purpose' : `Editing: ${draft.label || 'Purpose'}`}
                   </h3>
                   <p className="text-[11px] text-slate-500">
-                    Simple 3-step setup: 1. Purpose → 2. CTA Buttons & Links → 3. Step-3 Options Below
+                    Simple 3-step setup: 1. Purpose → 2. Step-3 Options Below → 3. CTA Buttons &amp; Links
                   </p>
                 </div>
                 <label className="inline-flex items-center gap-2 text-xs font-bold cursor-pointer px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
@@ -678,12 +758,12 @@ export default function MarketingPurposeSettingsPage() {
               <div className="grid grid-cols-3 gap-2">
                 {[
                   { step: 1, title: '1. Purpose & Panels', sub: 'Name & where it shows' },
-                  { step: 2, title: '2. CTA Buttons & Links', sub: `${(draft.cta_buttons || []).length} button(s)` },
                   {
-                    step: 3,
-                    title: '3. Step-3 Options Below',
+                    step: 2,
+                    title: '2. Step-3 Options Below',
                     sub: `${(draft.step3_widgets || []).filter((w) => w.is_enabled !== false).length} active`
-                  }
+                  },
+                  { step: 3, title: '3. CTA Buttons & Links', sub: `${(draft.cta_buttons || []).length} button(s)` }
                 ].map((s) => {
                   const active = editorStep === s.step;
                   return (
@@ -692,8 +772,8 @@ export default function MarketingPurposeSettingsPage() {
                       type="button"
                       onClick={() => setEditorStep(s.step)}
                       className={`text-left p-2.5 rounded-xl border transition-all cursor-pointer ${active
-                          ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                          : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 hover:border-indigo-300'
+                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                        : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 hover:border-indigo-300'
                         }`}
                     >
                       <div className="text-xs font-black">{s.title}</div>
@@ -752,8 +832,8 @@ export default function MarketingPurposeSettingsPage() {
                           <label
                             key={pnl.id}
                             className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border font-bold cursor-pointer ${checked
-                                ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-400 text-indigo-700 dark:text-indigo-300'
-                                : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700'
+                              ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-400 text-indigo-700 dark:text-indigo-300'
+                              : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700'
                               }`}
                           >
                             <input
@@ -775,6 +855,43 @@ export default function MarketingPurposeSettingsPage() {
                     </div>
                   </div>
 
+                  {(draft.applicable_panels || []).includes('epc_marketing') && (
+                    <div>
+                      <label className="block font-bold mb-1.5">Eligible EPC Types (EPC Marketing Panel):</label>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        {EPC_GROUP_OPTIONS.map((grp) => {
+                          const checked = (draft.applicable_epc_groups || []).includes(grp.id);
+                          return (
+                            <label
+                              key={grp.id}
+                              className={`p-2.5 rounded-xl border text-[11px] cursor-pointer flex flex-col justify-between transition-all ${checked
+                                ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-400 text-indigo-800 dark:text-indigo-200'
+                                : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                                }`}
+                            >
+                              <div className="flex items-center justify-between gap-2 font-bold">
+                                <span>{grp.label}</span>
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={(e) => {
+                                    setDraft((prev) => {
+                                      const cur = new Set(prev.applicable_epc_groups || []);
+                                      if (e.target.checked) cur.add(grp.id);
+                                      else cur.delete(grp.id);
+                                      return { ...prev, applicable_epc_groups: Array.from(cur) };
+                                    });
+                                  }}
+                                />
+                              </div>
+                              <span className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">{grp.desc}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   {(draft.applicable_panels || []).includes('lead_marketing') && (
                     <div>
                       <label className="block font-bold mb-1.5">Eligible Lead Marketing Segments:</label>
@@ -785,8 +902,8 @@ export default function MarketingPurposeSettingsPage() {
                             <label
                               key={seg.id}
                               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer ${checked
-                                  ? 'bg-teal-50 dark:bg-teal-950/50 border-teal-400 text-teal-700 dark:text-teal-300'
-                                  : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700'
+                                ? 'bg-teal-50 dark:bg-teal-950/50 border-teal-400 text-teal-700 dark:text-teal-300'
+                                : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700'
                                 }`}
                             >
                               <input
@@ -900,8 +1017,8 @@ export default function MarketingPurposeSettingsPage() {
               </div>
             )}
 
-            {/* STEP 2: CTA Buttons & Links */}
-            {editorStep === 2 && (
+            {/* STEP 3: CTA Buttons & Links */}
+            {editorStep === 3 && (
               <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 p-5 space-y-4 shadow-xs text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-700">
                   <div>
@@ -982,10 +1099,16 @@ export default function MarketingPurposeSettingsPage() {
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                           <div>
                             <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                              Select Link From Saved Links / Website Forms
+                              Select Link From Saved Links
                             </label>
                             <select
-                              value={linksDraft.some((l) => l.url === btn.target_url) ? btn.target_url : '__custom__'}
+                              value={
+                                uniqueActiveLinks.find(
+                                  (l) =>
+                                    String(l.url).trim().replace(/\/+$/, '').toLowerCase() ===
+                                    String(btn.target_url || '').trim().replace(/\/+$/, '').toLowerCase()
+                                )?.url || '__custom__'
+                              }
                               onChange={(e) => {
                                 if (e.target.value !== '__custom__') {
                                   updateCtaButton(idx, { target_url: e.target.value, link_source: 'platform_link' });
@@ -994,14 +1117,9 @@ export default function MarketingPurposeSettingsPage() {
                               className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
                             >
                               <option value="__custom__">-- Custom URL Below --</option>
-                              {linksDraft.filter((l) => l.is_active !== false).map((l) => (
-                                <option key={l.link_key} value={l.url}>
-                                  [{l.group_name}] {l.label}
-                                </option>
-                              ))}
-                              {formMappings.map((fm) => (
-                                <option key={fm._id} value={fm.target_url || fm.form_url || ''}>
-                                  [Website Form] {fm.form_name}
+                              {uniqueActiveLinks.map((l) => (
+                                <option key={l.link_key || l.url} value={l.url}>
+                                  [{l.group_name}] {l.label} — {l.url}
                                 </option>
                               ))}
                             </select>
@@ -1018,6 +1136,22 @@ export default function MarketingPurposeSettingsPage() {
                                 placeholder="https://store.solarkits.in/..."
                                 className="flex-1 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono text-[11px]"
                               />
+                              {btn.target_url &&
+                                !uniqueActiveLinks.some(
+                                  (l) =>
+                                    String(l.url).trim().replace(/\/+$/, '').toLowerCase() ===
+                                    String(btn.target_url).trim().replace(/\/+$/, '').toLowerCase()
+                                ) && (
+                                  <button
+                                    type="button"
+                                    disabled={saving}
+                                    onClick={() => handleSaveCtaLinkToPlatform(idx, btn)}
+                                    className="px-2.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-50"
+                                    title="Save this custom URL into Saved Links"
+                                  >
+                                    <FaSave /> Save Link
+                                  </button>
+                                )}
                               {btn.target_url && (
                                 <a
                                   href={btn.target_url}
@@ -1039,8 +1173,8 @@ export default function MarketingPurposeSettingsPage() {
               </div>
             )}
 
-            {/* STEP 3: Visual 1-Click Toggle Cards for What Appears Below in Step 3 */}
-            {editorStep === 3 && (
+            {/* STEP 2: Visual 1-Click Toggle Cards for What Appears Below in Step 3 */}
+            {editorStep === 2 && (
               <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 p-5 space-y-4 shadow-xs text-xs">
                 <div className="pb-3 border-b border-slate-100 dark:border-slate-700">
                   <h3 className="text-sm font-black flex items-center gap-2">
@@ -1063,8 +1197,8 @@ export default function MarketingPurposeSettingsPage() {
                       <div
                         key={cat.widget_type}
                         className={`p-3.5 rounded-xl border transition-all ${isOn
-                            ? 'bg-indigo-50/50 dark:bg-indigo-950/25 border-indigo-400 shadow-xs'
-                            : 'bg-slate-50/70 dark:bg-slate-900/40 border-slate-200 dark:border-slate-700'
+                          ? 'bg-indigo-50/50 dark:bg-indigo-950/25 border-indigo-400 shadow-xs'
+                          : 'bg-slate-50/70 dark:bg-slate-900/40 border-slate-200 dark:border-slate-700'
                           }`}
                       >
                         <div className="flex items-start justify-between gap-2">
@@ -1082,8 +1216,8 @@ export default function MarketingPurposeSettingsPage() {
                             type="button"
                             onClick={() => toggleStep3Widget(cat.widget_type)}
                             className={`px-3 py-1 rounded-full text-[10px] font-black cursor-pointer shrink-0 transition-all ${isOn
-                                ? 'bg-emerald-600 text-white'
-                                : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
                               }`}
                           >
                             {isOn ? 'ON ✓' : 'OFF'}

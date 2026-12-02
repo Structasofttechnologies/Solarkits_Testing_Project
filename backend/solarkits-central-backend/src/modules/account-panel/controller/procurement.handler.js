@@ -98,34 +98,53 @@ exports.get_batch_ready_orders = async (req, res) => {
       .limit(100)
       .lean();
 
-    // Enrich groups with associated PIs and reservations count
-    const enriched = await Promise.all(
-      groups.map(async (g) => {
-        const [piCount, reservationCount, pis] = await Promise.all([
-          PurchaseIndent.countDocuments({ order_group_id: g.group_id }),
-          WarehouseInventoryReservation.countDocuments({ order_group_id: g.group_id, status: 'active' }),
-          PurchaseIndent.find({ order_group_id: g.group_id }).lean()
-        ]);
+    // Enrich groups with associated PIs and reservations count (batched: 2 queries instead of 3*N)
+    const groupIds = groups.map(g => g.group_id).filter(Boolean);
+    const [allPis, resvAgg] = groupIds.length > 0
+      ? await Promise.all([
+          PurchaseIndent.find({ order_group_id: { $in: groupIds } }).lean(),
+          WarehouseInventoryReservation.aggregate([
+            { $match: { order_group_id: { $in: groupIds }, status: 'active' } },
+            { $group: { _id: '$order_group_id', count: { $sum: 1 } } }
+          ])
+        ])
+      : [[], []];
 
-        let currentStatus = g.status;
-        if (piCount >= 3 && (currentStatus === 'Sent to Procurement' || currentStatus === 'Batch Ready' || currentStatus === 'Procurement In Progress')) {
-          currentStatus = 'Transferred to Delivery';
-          ProcurementGroup.updateOne(
-            { group_id: g.group_id },
-            { $set: { status: 'Transferred to Delivery', batch_status: 'Transferred to Delivery', procurement_readiness_status: 'Awaiting Warehouse Inward' } }
-          ).catch(() => {});
-        }
+    const pisByGroup = new Map();
+    for (const pi of allPis) {
+      if (!pisByGroup.has(pi.order_group_id)) pisByGroup.set(pi.order_group_id, []);
+      pisByGroup.get(pi.order_group_id).push(pi);
+    }
+    const resvCountByGroup = new Map(resvAgg.map(r => [r._id, r.count]));
+    const groupIdsToTransfer = [];
 
-        return {
-          ...g,
-          status: currentStatus,
-          batch_status: currentStatus === 'Transferred to Delivery' ? 'Transferred to Delivery' : g.batch_status,
-          pi_count: piCount,
-          active_reservations_count: reservationCount,
-          purchase_indents: pis,
-        };
-      })
-    );
+    const enriched = groups.map((g) => {
+      const pis = pisByGroup.get(g.group_id) || [];
+      const piCount = pis.length;
+      const reservationCount = resvCountByGroup.get(g.group_id) || 0;
+
+      let currentStatus = g.status;
+      if (piCount >= 3 && (currentStatus === 'Sent to Procurement' || currentStatus === 'Batch Ready' || currentStatus === 'Procurement In Progress')) {
+        currentStatus = 'Transferred to Delivery';
+        groupIdsToTransfer.push(g.group_id);
+      }
+
+      return {
+        ...g,
+        status: currentStatus,
+        batch_status: currentStatus === 'Transferred to Delivery' ? 'Transferred to Delivery' : g.batch_status,
+        pi_count: piCount,
+        active_reservations_count: reservationCount,
+        purchase_indents: pis,
+      };
+    });
+
+    if (groupIdsToTransfer.length > 0) {
+      ProcurementGroup.updateMany(
+        { group_id: { $in: groupIdsToTransfer } },
+        { $set: { status: 'Transferred to Delivery', batch_status: 'Transferred to Delivery', procurement_readiness_status: 'Awaiting Warehouse Inward' } }
+      ).catch(() => {});
+    }
 
     return res.status(200).json({
       status: 'success',

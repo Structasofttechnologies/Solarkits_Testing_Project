@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from "react";
 import { FiUsers, FiSearch, FiRefreshCw } from "react-icons/fi";
 import axios from "axios";
+import { Archive } from "lucide-react";
+import ArchiveEntityModal from "../../admin/components/ArchiveEntityModal";
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
@@ -8,6 +10,7 @@ export default function DealersAdminPage() {
   const [dealers, setDealers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const [archiveTarget, setArchiveTarget] = useState(null);
 
   const fetchDealers = () => {
     setLoading(true);
@@ -74,6 +77,7 @@ export default function DealersAdminPage() {
                 <th className="p-3.5">Assigned Distributor Hub</th>
                 <th className="p-3.5">Status</th>
                 <th className="p-3.5">Joined Date</th>
+                <th className="p-3.5 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border/60">
@@ -118,6 +122,16 @@ export default function DealersAdminPage() {
                     <td className="p-3.5 text-text-muted">
                       {new Date(d.created_at).toLocaleDateString('en-IN')}
                     </td>
+                    <td className="p-3.5 text-right">
+                      <button
+                        type="button"
+                        onClick={() => setArchiveTarget(d)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 text-xs font-semibold"
+                      >
+                        <Archive className="w-3.5 h-3.5" />
+                        Archive
+                      </button>
+                    </td>
                   </tr>
                 ))
               )}
@@ -125,6 +139,16 @@ export default function DealersAdminPage() {
           </table>
         </div>
       </div>
+
+      <ArchiveEntityModal
+        open={!!archiveTarget}
+        onClose={() => setArchiveTarget(null)}
+        entityType="boskit_dealer"
+        entityId={archiveTarget?.id || archiveTarget?._id}
+        entityName={archiveTarget?.business_name}
+        entityLabel="BOSKIT Dealer"
+        onArchived={fetchDealers}
+      />
     </div>
   );
 }
