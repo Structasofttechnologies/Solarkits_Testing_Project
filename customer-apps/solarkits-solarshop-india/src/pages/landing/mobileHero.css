@@ -1,0 +1,274 @@
+/* Responsive Hero Layout:
+   - Mobile (< 768px): Stacked 2-Box Vertical Layout (Top Specs Card + Bottom Showcase Card & CTA)
+   - Tablet (768px - 1023px): Balanced 2-Column Hero Grid with unobstructed controls below
+   - Desktop (>= 1024px): Original horizontal full-width banner carousel preserved untouched
+*/
+
+.hero-responsive-wrap {
+  display: none;
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+}
+
+@media (max-width: 1023px) {
+  .hero-section {
+    min-height: auto !important;
+    height: auto !important;
+    padding: 74px 14px 22px !important;
+    display: block !important;
+    align-items: initial !important;
+    justify-content: initial !important;
+    background: linear-gradient(165deg, #091d42 0%, #0d2759 55%, #071734 100%) !important;
+  }
+
+  .hero-section .hero-slides-stage,
+  .hero-section .hero-controls-bar {
+    display: none !important;
+  }
+
+  .hero-responsive-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+}
+
+.hero-responsive-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* BOX 1: Top Navy Specifications Card (Mobile) / Left Column (Tablet) */
+.hero-resp-info-card {
+  background: linear-gradient(145deg, rgba(16, 44, 98, 0.94), rgba(10, 29, 68, 0.98));
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 16px;
+  padding: 18px 16px;
+  box-shadow: 0 14px 36px rgba(2, 10, 28, 0.45);
+  color: #ffffff;
+  text-align: left;
+}
+
+.hero-resp-badge {
+  display: inline-block;
+  background: #f59e0b;
+  color: #0b1836;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 4px 10px;
+  border-radius: 6px;
+  margin-bottom: 10px;
+}
+
+.hero-resp-title {
+  margin: 0 0 6px;
+  font-family: "Outfit", "Inter", sans-serif;
+  font-size: 1.45rem;
+  line-height: 1.2;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.hero-resp-subtitle {
+  margin: 0 0 12px;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #fbbf24;
+  line-height: 1.35;
+}
+
+.hero-resp-bullets {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.hero-resp-bullets li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: rgba(241, 245, 249, 0.92);
+  font-weight: 500;
+}
+
+.hero-resp-check {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: #fbbf24;
+  font-size: 0.88rem;
+}
+
+/* BOX 2: Bottom Framed Visual Showcase Card + Embedded CTA Button */
+.hero-resp-visual-card {
+  background: rgba(13, 35, 79, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 16px;
+  padding: 12px;
+  box-shadow: 0 16px 38px rgba(2, 10, 28, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.hero-resp-visual-frame {
+  width: 100%;
+  aspect-ratio: 1.18 / 1;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #0a1f47;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.hero-resp-cropped-img {
+  width: 236%;
+  max-width: none !important;
+  height: auto;
+  display: block;
+  transform: translateX(-52.4%);
+  margin-top: -2.2%;
+}
+
+.hero-resp-cta-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: linear-gradient(135deg, #f59e0b 0%, #ea820e 100%);
+  color: #0b1836 !important;
+  font-weight: 900;
+  font-size: 0.92rem;
+  letter-spacing: 0.03em;
+  text-decoration: none;
+  padding: 13px 20px;
+  border-radius: 11px;
+  box-shadow: 0 8px 22px rgba(245, 158, 11, 0.35);
+  transition: transform 0.2s ease, filter 0.2s ease;
+}
+
+.hero-resp-cta-btn--full {
+  width: 100%;
+}
+
+.hero-resp-cta-btn:active {
+  transform: scale(0.98);
+}
+
+.hero-resp-cta-tablet {
+  display: none;
+}
+
+.hero-resp-cta-mobile {
+  display: block;
+}
+
+/* Clean Bottom Control Bar */
+.hero-resp-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.hero-resp-nav-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.hero-resp-dots {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
+  padding: 6px 12px;
+}
+
+.hero-resp-pause-btn {
+  background: transparent;
+  border: none;
+  color: rgba(255, 255, 255, 0.85);
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.hero-resp-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  border: none;
+  background: rgba(255, 255, 255, 0.38);
+  cursor: pointer;
+  padding: 0;
+  transition: all 0.25s ease;
+}
+
+.hero-resp-dot.is-active {
+  width: 22px;
+  background: #f59e0b;
+}
+
+/* Tablet Breakpoint (768px - 1023px): Balanced Side-by-Side Hero */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .hero-section {
+    padding: 86px 24px 28px !important;
+  }
+
+  .hero-responsive-grid {
+    display: grid;
+    grid-template-columns: 1.15fr 0.85fr;
+    align-items: stretch;
+    gap: 18px;
+  }
+
+  .hero-resp-info-card {
+    padding: 24px 22px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+
+  .hero-resp-title {
+    font-size: 1.75rem;
+  }
+
+  .hero-resp-cta-mobile {
+    display: none;
+  }
+
+  .hero-resp-cta-tablet {
+    display: block;
+    margin-top: 18px;
+  }
+
+  .hero-resp-visual-card {
+    justify-content: center;
+    padding: 14px;
+  }
+
+  .hero-resp-controls {
+    justify-content: center;
+    gap: 18px;
+  }
+}
