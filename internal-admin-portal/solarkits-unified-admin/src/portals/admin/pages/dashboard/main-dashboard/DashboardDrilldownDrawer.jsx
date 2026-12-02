@@ -17,6 +17,7 @@ export default function DashboardDrilldownDrawer({
   kpiId = null,
   title = 'Detailed Records',
   filters = {},
+  bootstrapData = null,
 }) {
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -31,6 +32,13 @@ export default function DashboardDrilldownDrawer({
 
   useEffect(() => {
     if (!isOpen || section !== 'website') return;
+    if (bootstrapData?.states?.length || bootstrapData?.districts?.length) {
+      setGeoMasters({
+        states: bootstrapData.states || [],
+        districts: bootstrapData.districts || [],
+      });
+      return;
+    }
     mainDashboardApi.getBootstrap()
       .then((res) => {
         if (res?.success && res?.data) {
@@ -41,7 +49,7 @@ export default function DashboardDrilldownDrawer({
         }
       })
       .catch(() => { });
-  }, [isOpen, section]);
+  }, [isOpen, section, bootstrapData]);
 
   // Fetch detailed records when open, section, kpiId, page, or filters change
   useEffect(() => {
