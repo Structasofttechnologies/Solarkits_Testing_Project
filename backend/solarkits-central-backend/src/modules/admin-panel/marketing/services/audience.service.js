@@ -290,6 +290,7 @@ const resolveAudience = async (inputConfig = {}) => {
 
   const {
     epc_groups: rawEpcGroups,
+    audience_matching = 'any',
     exclude_groups = [],
     epc_types = [],
     area_type = 'all_india',
@@ -539,9 +540,17 @@ const resolveAudience = async (inputConfig = {}) => {
         }
 
         let isIncluded = false;
-        if (epc_groups.buyer_epc && isBuyer) isIncluded = true;
-        if (epc_groups.verified_epc && isVerified) isIncluded = true;
-        if (epc_groups.registered_epc && isRegistered) isIncluded = true;
+        if (audience_matching === 'all') {
+          const checks = [];
+          if (epc_groups.registered_epc) checks.push(true); // all EpcAccount records are registered
+          if (epc_groups.verified_epc) checks.push(hasVerifiedFlag);
+          if (epc_groups.buyer_epc) checks.push(isBuyer);
+          isIncluded = checks.length > 0 && checks.every(Boolean);
+        } else {
+          if (epc_groups.buyer_epc && isBuyer) isIncluded = true;
+          if (epc_groups.verified_epc && isVerified) isIncluded = true;
+          if (epc_groups.registered_epc && isRegistered) isIncluded = true;
+        }
         if (!isIncluded) continue;
 
         const lastOrd = buyerLastOrderMap.get(epcIdStr) || (cleanPhone10 ? buyerLastOrderMap.get(cleanPhone10) : null);

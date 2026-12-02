@@ -354,6 +354,7 @@ const resolveEmailSender = async ({ senderId, purpose, allowInactive = false }) 
  */
 const sendEmail = async ({
   senderId,
+  fromEmailOverride = null,
   purpose,
   to,
   subject,
@@ -445,9 +446,10 @@ const sendEmail = async ({
     // Determine exact provider when sender is present vs env fallback
     if (sender) {
       const provider = sender.email_provider || 'smtp';
-      const fromEmail = sender.sender_email || process.env.FROM_EMAIL || process.env.RESEND_FROM_EMAIL || sender.smtp_user;
+      const customFrom = fromEmailOverride && String(fromEmailOverride).includes('@') ? String(fromEmailOverride).trim() : null;
+      const fromEmail = customFrom || sender.sender_email || process.env.FROM_EMAIL || process.env.RESEND_FROM_EMAIL || sender.smtp_user;
       const fromName = sender.sender_name || process.env.FROM_NAME || process.env.RESEND_FROM_NAME || 'SolarKits India';
-      const replyTo = sender.reply_to_email || process.env.RESEND_REPLY_TO || fromEmail;
+      const replyTo = customFrom || sender.reply_to_email || process.env.RESEND_REPLY_TO || fromEmail;
 
       if (provider === 'resend') {
         const res = await sendViaResend({
@@ -500,16 +502,18 @@ const sendEmail = async ({
     }
 
     // No explicit/active DB sender: use env-configured providers in deterministic priority
+    const customFallbackFrom = fromEmailOverride && String(fromEmailOverride).includes('@') ? String(fromEmailOverride).trim() : null;
     const fallbackResendKey = cleanToken(process.env.RESEND_API_KEY);
     if (fallbackResendKey) {
+      const resolvedEnvFrom = customFallbackFrom || cleanToken(process.env.RESEND_FROM_EMAIL) || cleanToken(process.env.FROM_EMAIL) || 'onboarding@resend.dev';
       const res = await sendViaResend({
         apiKey: fallbackResendKey,
-        fromEmail: cleanToken(process.env.RESEND_FROM_EMAIL) || cleanToken(process.env.FROM_EMAIL) || 'onboarding@resend.dev',
+        fromEmail: resolvedEnvFrom,
         fromName: process.env.RESEND_FROM_NAME || process.env.FROM_NAME || 'SolarKits India',
         to: cleanTo,
         subject: finalSubject,
         htmlContent: finalHtml,
-        replyTo: process.env.RESEND_REPLY_TO || process.env.REPLY_TO_EMAIL || process.env.RESEND_FROM_EMAIL,
+        replyTo: customFallbackFrom || process.env.RESEND_REPLY_TO || process.env.REPLY_TO_EMAIL || resolvedEnvFrom,
         unsubscribeUrl: resolvedUnsub
       });
       return finalizeResult(res);

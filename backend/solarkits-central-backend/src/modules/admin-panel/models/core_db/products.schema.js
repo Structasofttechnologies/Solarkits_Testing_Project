@@ -41,5 +41,9 @@ const s = new mongoose.Schema({
   deleted_at:        { type: Date, default: null },
   created_at:        { type: Date, default: Date.now },
 }, { collection: 'products', timestamps: false, toJSON: { virtuals: true }, toObject: { virtuals: true } });
+s.index({ deleted_at: 1, is_active: 1, status: 1 });
+s.index({ sku_code: 1 }, { sparse: true });
+s.index({ template_id: 1, brand_id: 1 });
+
 s.virtual('id').get(function () { return this._id; });
 module.exports = db.model('products', s);

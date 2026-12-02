@@ -22,58 +22,69 @@ const get_user_data = async (req, res) => {
         const panel = dept ? dept.panel_id : null;
         const level = role ? role.level_id : null;
 
-        // Fetch allowed panels for switcher
+        // Fetch allowed panels for switcher (batched $in queries instead of N+1 per panel)
         let allowedPanels = [];
         if (role) {
             const isSuperAdmin = role.name === 'Super Admin' || dept?.level === 'global';
             if (isSuperAdmin) {
                 const allActivePanels = await CmsPanel.find({ is_active: true, is_deleted: false }).lean();
-                allowedPanels = await Promise.all(allActivePanels.map(async (p) => {
-                    const mappedProducts = await PanelSaaSProduct.find({ panel_id: p._id })
-                        .populate('saas_product_id')
-                        .lean();
-                    return {
-                        id: p._id,
-                        name: p.name,
-                        url_prefix: p.url_prefix,
-                        saas_products: mappedProducts
-                            .filter(mp => mp.saas_product_id && mp.saas_product_id.is_active && !mp.saas_product_id.is_deleted)
-                            .map(mp => ({
-                                id: mp.saas_product_id._id,
-                                name: mp.saas_product_id.name,
-                                slug: mp.saas_product_id.slug
-                            }))
-                    };
+                const panelIds = allActivePanels.map(p => p._id);
+                const allMappedProducts = panelIds.length > 0
+                    ? await PanelSaaSProduct.find({ panel_id: { $in: panelIds } }).populate('saas_product_id').lean()
+                    : [];
+                const prodByPanel = new Map();
+                for (const mp of allMappedProducts) {
+                    if (!mp.saas_product_id || !mp.saas_product_id.is_active || mp.saas_product_id.is_deleted) continue;
+                    const key = String(mp.panel_id);
+                    if (!prodByPanel.has(key)) prodByPanel.set(key, []);
+                    prodByPanel.get(key).push({
+                        id: mp.saas_product_id._id,
+                        name: mp.saas_product_id.name,
+                        slug: mp.saas_product_id.slug
+                    });
+                }
+                allowedPanels = allActivePanels.map(p => ({
+                    id: p._id,
+                    name: p.name,
+                    url_prefix: p.url_prefix,
+                    saas_products: prodByPanel.get(String(p._id)) || []
                 }));
             } else {
                 const pivotPanels = await RolePanel.find({ role_id: role._id })
                     .populate('panel_id')
                     .lean();
-                allowedPanels = await Promise.all(
-                    pivotPanels
-                        .filter(p => p.panel_id && !p.panel_id.deleted_at && p.panel_id.is_active !== false)
-                        .map(async (p) => {
-                            const mappedProducts = await PanelSaaSProduct.find({ panel_id: p.panel_id._id })
-                                .populate('saas_product_id')
-                                .lean();
+                const validPanels = pivotPanels.filter(p => p.panel_id && !p.panel_id.deleted_at && p.panel_id.is_active !== false);
+                const panelIds = validPanels.map(p => p.panel_id._id);
+                const [allMappedProducts, userPanelMappings] = panelIds.length > 0
+                    ? await Promise.all([
+                        PanelSaaSProduct.find({ panel_id: { $in: panelIds } }).populate('saas_product_id').lean(),
+                        UserPanel.find({ user_id: userId, panel_id: { $in: panelIds } }).lean()
+                    ])
+                    : [[], []];
 
-                            const userPanelMapping = await UserPanel.findOne({ user_id: userId, panel_id: p.panel_id._id }).lean();
-                            const allowedIds = (userPanelMapping?.saas_product_ids || []).map(id => id.toString());
-
-                            return {
-                                id: p.panel_id._id,
-                                name: p.panel_id.name,
-                                url_prefix: p.panel_id.url_prefix,
-                                saas_products: mappedProducts
-                                    .filter(mp => mp.saas_product_id && mp.saas_product_id.is_active && !mp.saas_product_id.is_deleted && allowedIds.includes(mp.saas_product_id._id.toString()))
-                                    .map(mp => ({
-                                        id: mp.saas_product_id._id,
-                                        name: mp.saas_product_id.name,
-                                        slug: mp.saas_product_id.slug
-                                    }))
-                            };
-                        })
-                );
+                const allowedIdsByPanel = new Map();
+                for (const up of userPanelMappings) {
+                    allowedIdsByPanel.set(String(up.panel_id), new Set((up.saas_product_ids || []).map(id => String(id))));
+                }
+                const prodByPanel = new Map();
+                for (const mp of allMappedProducts) {
+                    if (!mp.saas_product_id || !mp.saas_product_id.is_active || mp.saas_product_id.is_deleted) continue;
+                    const pKey = String(mp.panel_id);
+                    const allowedSet = allowedIdsByPanel.get(pKey);
+                    if (!allowedSet || !allowedSet.has(String(mp.saas_product_id._id))) continue;
+                    if (!prodByPanel.has(pKey)) prodByPanel.set(pKey, []);
+                    prodByPanel.get(pKey).push({
+                        id: mp.saas_product_id._id,
+                        name: mp.saas_product_id.name,
+                        slug: mp.saas_product_id.slug
+                    });
+                }
+                allowedPanels = validPanels.map(p => ({
+                    id: p.panel_id._id,
+                    name: p.panel_id.name,
+                    url_prefix: p.panel_id.url_prefix,
+                    saas_products: prodByPanel.get(String(p.panel_id._id)) || []
+                }));
             }
         }
 

@@ -220,6 +220,8 @@ schema.pre('save', function () {
 });
 
 schema.index({ state_id: 1, status: 1 });
+schema.index({ state_id: 1, deleted_at: 1, status: 1 });
+schema.index({ state_name: 1, deleted_at: 1 });
 schema.index({ district_ids: 1 });
 
 module.exports = india_solarshop_db.model('franchisee_clusters', schema);

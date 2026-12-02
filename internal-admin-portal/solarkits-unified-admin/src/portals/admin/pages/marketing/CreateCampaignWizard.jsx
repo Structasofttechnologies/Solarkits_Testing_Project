@@ -127,11 +127,13 @@ export default function CreateCampaignWizard() {
     // Step 1: Details, Owner, Budget & Senders
     campaignName: '',
     assigned_manager: '',
-    owner: '',
+    owner: 'Ravi Harsoda',
+    owner_email: 'ravi.s@sunnovative.com',
     budget: 0,
     channel: 'BOTH', // EMAIL | WHATSAPP | BOTH
     status: 'draft',
     email_sender_id: '',
+    sender_email: 'marketing@solarkits.in',
     whatsapp_sender_id: '',
 
     // Step 2: Multi-Area, Lead Sources & Audience
@@ -212,8 +214,8 @@ export default function CreateCampaignWizard() {
     async function loadResources() {
       setLoadingData(true);
       try {
-        const [resourcesRaw, sendersRes, templatesRes, leadSrcRes, groupsRes, epcTypesRes, qStatus, mktStatesRes, tList] = await Promise.all([
-          fetchMarketingMasterResources(true).catch((err) => {
+        const [resourcesRaw, sendersRes, templatesRes, leadSrcRes, groupsRes, epcTypesRes, qStatus, mktStatesRes] = await Promise.all([
+          fetchMarketingMasterResources(false).catch((err) => {
             console.warn('[CreateCampaignWizard] Master resources unavailable:', err?.message || err);
             return null;
           }),
@@ -223,9 +225,9 @@ export default function CreateCampaignWizard() {
           marketingHttp.get('/groups').catch(() => null),
           marketingHttp.get(`${ADMIN_API_BASE}/epc-types/active`).catch(() => null),
           fetchLiveQueueStatus().catch(() => null),
-          fetchMarketingStates().catch(() => []),
-          fetchLiveGovtTenderConfigs().catch(() => [])
+          fetchMarketingStates().catch(() => [])
         ]);
+        const tList = [];
         if (!mounted) return;
         const resources = resourcesRaw || {};
         setGroupsCatalogList(Array.isArray(groupsRes?.data?.data) ? groupsRes.data.data : []);
@@ -347,8 +349,10 @@ export default function CreateCampaignWizard() {
           return {
             ...prev,
             assigned_manager: prev.assigned_manager || (firstOwner ? String(firstOwner._id) : ''),
-            owner: prev.owner || (firstOwner ? firstOwner.name : 'Admin'),
+            owner: prev.owner || 'Ravi Harsoda',
+            owner_email: prev.owner_email || 'ravi.s@sunnovative.com',
             email_sender_id: prev.email_sender_id || (defaultEmailSender ? String(defaultEmailSender._id) : ''),
+            sender_email: prev.sender_email || 'marketing@solarkits.in',
             whatsapp_sender_id: prev.whatsapp_sender_id || (defaultWaSender ? String(defaultWaSender._id) : ''),
             ...(built
               ? {
@@ -402,11 +406,13 @@ export default function CreateCampaignWizard() {
                 ...prev,
                 campaignName: cmp.campaign_name || '',
                 assigned_manager: managerId ? String(managerId) : prev.assigned_manager,
-                owner: cmp.assigned_manager?.name || prev.owner,
+                owner: cmp.owner_name || cmp.assigned_manager?.name || prev.owner,
+                owner_email: cmp.owner_email || cmp.assigned_manager?.email || prev.owner_email,
                 budget: Number(cmp.budget || 0),
                 channel: String(cmp.campaign_type || 'both').toUpperCase(),
                 status: cmp.status || 'draft',
                 email_sender_id: emailSenderId ? String(emailSenderId) : prev.email_sender_id,
+                sender_email: cmp.sender_email || cmp.email_sender_id?.sender_email || prev.sender_email,
                 whatsapp_sender_id: waSenderId ? String(waSenderId) : prev.whatsapp_sender_id,
                 selectedStates: Array.isArray(cmp.state_names) ? cmp.state_names : [],
                 selectedClusterIds: matchedClusterIds,
@@ -464,6 +470,20 @@ export default function CreateCampaignWizard() {
     loadResources();
     return () => { mounted = false; };
   }, [editCampaignId]);
+
+  // Lazy-load govt tender configs only when user reaches Step 3
+  useEffect(() => {
+    if (currentStep !== 3 || govtTenderConfigsList.length > 0) return;
+    let active = true;
+    fetchLiveGovtTenderConfigs()
+      .then((list) => {
+        if (active && Array.isArray(list) && list.length > 0) {
+          setGovtTenderConfigsList(list);
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [currentStep, govtTenderConfigsList.length]);
 
   // Distinct available states strictly from MongoDB active states or clusters
   const availableStates = useMemo(() => {
@@ -1114,6 +1134,7 @@ export default function CreateCampaignWizard() {
       const res = await marketingHttp.post('/campaigns/test-send', {
         channel: ch,
         email_sender_id: formData.email_sender_id || null,
+        sender_email: formData.sender_email?.trim() || null,
         whatsapp_sender_id: formData.whatsapp_sender_id || null,
         email_template_id: formData.selectedEmailTemplateId || null,
         whatsapp_template_id: formData.selectedWhatsAppTemplateId || null,
@@ -1197,6 +1218,9 @@ export default function CreateCampaignWizard() {
         cta_buttons: resolvedCtaBtns,
         step3_payload: formData.step3Payload || {},
         assigned_manager: /^[a-f\d]{24}$/i.test(String(formData.assigned_manager)) ? formData.assigned_manager : null,
+        owner_name: formData.owner?.trim() || 'Ravi Harsoda',
+        owner_email: formData.owner_email?.trim() || 'ravi.s@sunnovative.com',
+        sender_email: formData.sender_email?.trim() || 'marketing@solarkits.in',
         budget: Number(formData.budget || 0),
         status: mode === 'scheduled' ? 'scheduled' : 'draft',
         launch_immediately: mode === 'launch',
@@ -1378,23 +1402,33 @@ export default function CreateCampaignWizard() {
 
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5 uppercase tracking-wider">
-                Campaign Owner / Manager (CMS User)
+                Campaign Owner Email (Editable)
               </label>
-              <select
-                value={formData.assigned_manager}
+              <input
+                type="email"
+                list="campaign-owners-email-list"
+                value={formData.owner_email}
                 onChange={(e) => {
-                  const selOwner = ownersList.find((o) => String(o._id) === e.target.value);
-                  setFormData({ ...formData, assigned_manager: e.target.value, owner: selOwner?.name || '' });
+                  const val = e.target.value;
+                  const matchedOwner = ownersList.find((o) => String(o.email || '').toLowerCase() === val.trim().toLowerCase());
+                  setFormData({
+                    ...formData,
+                    owner_email: val,
+                    assigned_manager: matchedOwner ? String(matchedOwner._id) : formData.assigned_manager,
+                    owner: matchedOwner ? matchedOwner.name : (val.trim().toLowerCase() === 'ravi.s@sunnovative.com' ? 'Ravi Harsoda' : formData.owner)
+                  });
                 }}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 text-slate-900 dark:text-white text-sm font-semibold focus:outline-hidden focus:border-indigo-500 cursor-pointer"
-              >
-                <option value="">-- Unassigned / Current Admin --</option>
-                {ownersList.map((o) => (
-                  <option key={o._id} value={String(o._id)}>
-                    {o.name} {o.department_name ? `(${o.department_name})` : o.email ? `(${o.email})` : ''}
+                placeholder="ravi.s@sunnovative.com"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 text-slate-900 dark:text-white text-sm font-semibold focus:outline-hidden focus:border-indigo-500"
+              />
+              <datalist id="campaign-owners-email-list">
+                <option value="ravi.s@sunnovative.com">Ravi Harsoda (Default)</option>
+                {ownersList.filter((o) => o.email).map((o) => (
+                  <option key={o._id} value={o.email}>
+                    {o.name} {o.department_name ? `(${o.department_name})` : ''}
                   </option>
                 ))}
-              </select>
+              </datalist>
             </div>
           </div>
 
@@ -1448,19 +1482,35 @@ export default function CreateCampaignWizard() {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {(formData.channel === 'EMAIL' || formData.channel === 'BOTH') && (
                 <div>
-                  <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">Email Sender Profile</label>
-                  <select
-                    value={formData.email_sender_id}
-                    onChange={(e) => setFormData({ ...formData, email_sender_id: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold"
-                  >
-                    <option value="">-- Auto (Default Active / .env Provider) --</option>
-                    {sendersList.filter((s) => s.type === 'email').map((s) => (
-                      <option key={s._id} value={String(s._id)}>
-                        {s.sender_name || s.name} ({s.email_provider?.toUpperCase()} • {s.sender_email || s.from_email}) [{s.status}]
+                  <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                    Sender Email Address (Editable)
+                  </label>
+                  <input
+                    type="email"
+                    list="campaign-senders-email-list"
+                    value={formData.sender_email}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const matchedSender = sendersList.find(
+                        (s) => s.type === 'email' && String(s.sender_email || s.from_email || '').toLowerCase() === val.trim().toLowerCase()
+                      );
+                      setFormData({
+                        ...formData,
+                        sender_email: val,
+                        email_sender_id: matchedSender ? String(matchedSender._id) : formData.email_sender_id
+                      });
+                    }}
+                    placeholder="marketing@solarkits.in"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-semibold text-slate-900 dark:text-white focus:outline-hidden focus:border-indigo-500"
+                  />
+                  <datalist id="campaign-senders-email-list">
+                    <option value="marketing@solarkits.in">SolarKits Marketing (Default)</option>
+                    {sendersList.filter((s) => s.type === 'email' && (s.sender_email || s.from_email)).map((s) => (
+                      <option key={s._id} value={s.sender_email || s.from_email}>
+                        {s.sender_name || s.name} ({s.email_provider?.toUpperCase()}) [{s.status}]
                       </option>
                     ))}
-                  </select>
+                  </datalist>
                 </div>
               )}
 

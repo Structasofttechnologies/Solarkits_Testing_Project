@@ -3043,6 +3043,18 @@ exports.convert_to_order = async (req, res) => {
 
       createdOrder = await EpcOrder.create(orderDoc);
 
+      // Non-blocking Marketing Campaign attribution (never affects order flow)
+      try {
+        const { attributeConversionToCampaign } = require('../../admin-panel/marketing/services/campaign.service');
+        const grandInr = Number(createdOrder.grand_total_paise || 0) / 100;
+        attributeConversionToCampaign({
+          email: createdOrder.delivery_address?.email || quote.customer_email || null,
+          phone: createdOrder.customer_phone || createdOrder.delivery_address?.contact_phone || quote.customer_phone || null,
+          amountInr: grandInr,
+          eventType: 'conversion'
+        }).catch(() => {});
+      } catch (_) {}
+
     } else {
       // fpo_order
       if (!quote.franchisee_id) {

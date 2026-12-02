@@ -2,6 +2,26 @@ const NodeCache = require('node-cache');
 const { CmsUser, CmsPanel, DepartmentPanel, RolePanel } = require('../models/user_db');
 const jwt = require('../utils/jsonwebtoken');
 
+// Short-lived in-memory cache for static panel/RBAC link metadata (30s TTL)
+const _authMetaCache = new Map();
+const AUTH_META_TTL_MS = 30 * 1000;
+const getCachedMeta = async (key, loader) => {
+  const hit = _authMetaCache.get(key);
+  if (hit && hit.expiresAt > Date.now()) return hit.value;
+  const value = await loader();
+  _authMetaCache.set(key, { value, expiresAt: Date.now() + AUTH_META_TTL_MS });
+  return value;
+};
+
+const check_auth = async (req, res, next) => {
+  try {
+    let authHeader = req.headers["authorization"];
+    if (!authHeader && req.query.token) {
+      authHeader = `Bearer ${req.query.token}`;
+    }
+    if (!authHeader) {
+      return res.status(401).json({ status: "error", message: "Authorization header missing", auth: false });
+    }
 // Short-lived auth context cache + in-flight deduplication so burst dashboard
 // requests do not repeat 4-6 identical DB queries per request.
 const authContextCache = new NodeCache({ stdTTL: 20, checkperiod: 30, useClones: false });
@@ -77,16 +97,32 @@ const resolveAuthContext = async (userId, tokenVersion) => {
 
     const isSuperAdmin = role.name === 'Super Admin' || department.level === 'global';
 
-    // 5. Validate requested panel exists
+    // 5. Validate requested panel exists (cached 30s)
+    const requestedPanelPrefix = '/admin-panel';
+    const panel = await getCachedMeta(`panel:${requestedPanelPrefix}`, () =>
+      CmsPanel.findOne({ url_prefix: requestedPanelPrefix, is_deleted: false, is_active: true }).lean()
+    );
+    // 5. Validate requested panel exist
     if (!panel) {
       return { errorStatus: 404, body: { status: "error", message: "Requested panel not found or inactive.", auth: false } };
     }
 
     if (!isSuperAdmin) {
+
+      // 6 & 7. Validate panel assigned to department & role in parallel (cached 30s)
+      const [deptPanelLink, rolePanelLink] = await Promise.all([
+        getCachedMeta(`dp:${department._id}:${panel._id}`, () =>
+          DepartmentPanel.findOne({ department_id: department._id, panel_id: panel._id }).lean()
+        ),
+        getCachedMeta(`rp:${role._id}:${panel._id}`, () =>
+          RolePanel.findOne({ role_id: role._id, panel_id: panel._id }).lean()
+        )
+
       // 6 & 7. Validate panel assigned to department and role in parallel
       const [deptPanelLink, rolePanelLink] = await Promise.all([
         DepartmentPanel.findOne({ department_id: department._id, panel_id: panel._id }).lean(),
         RolePanel.findOne({ role_id: role._id, panel_id: panel._id }).lean(),
+
       ]);
       if (!deptPanelLink) {
         return { errorStatus: 403, body: { status: "error", message: "Department does not have access to this panel.", auth: false } };

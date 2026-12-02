@@ -4,33 +4,28 @@ import store from "./app/store"
 import Alert from "./Components/Alert"
 import { Toaster } from "react-hot-toast"
 import AuthDialog from "./Components/AuthDialog"
-import { useEffect } from "react"
+import { Suspense, lazy, useEffect } from "react"
 import { checkAuth } from "./features/auth.slice"
 import { fetchCart } from "./features/slice"
 import WebsiteTelemetryTracker from "./Components/WebsiteTelemetryTracker"
 import CookieConsentBanner from "./Components/CookieConsentBanner"
 
-// Landing page (solar-store's own landing)
-import LandingPage from "./Pages/LandingPage.jsx"
-import ShopPage from "./Pages/ShopPage.jsx"
+const LandingPage = lazy(() => import("./Pages/LandingPage.jsx"))
+const ShopPage = lazy(() => import("./Pages/ShopPage.jsx"))
+const BrowseByIndustry = lazy(() => import("./Pages/browse/BrowseByIndustry.jsx"))
+const BrowseByGovtTender = lazy(() => import("./Pages/browse/BrowseByGovtTender.jsx"))
+const Login = lazy(() => import("./Pages/Login"))
+const SignUp = lazy(() => import("./Pages/SignUp"))
+const ForgotPassword = lazy(() => import("./Pages/ForgotPassword"))
+const PrivacyPolicy = lazy(() => import("./Pages/policies/PrivacyPolicy"))
+const TermsOfService = lazy(() => import("./Pages/policies/TermsOfService"))
+const RefundPolicy = lazy(() => import("./Pages/policies/RefundPolicy"))
+const ShippingPolicy = lazy(() => import("./Pages/policies/ShippingPolicy"))
+const Board = lazy(() => import("./Pages/Board"))
 
-// Browse pages
-import BrowseByIndustry from "./Pages/browse/BrowseByIndustry.jsx"
-import BrowseByGovtTender from "./Pages/browse/BrowseByGovtTender.jsx"
-
-// Auth pages
-import Login from "./Pages/Login"
-import SignUp from "./Pages/SignUp"
-import ForgotPassword from "./Pages/ForgotPassword"
-
-// Policy pages
-import PrivacyPolicy from "./Pages/policies/PrivacyPolicy"
-import TermsOfService from "./Pages/policies/TermsOfService"
-import RefundPolicy from "./Pages/policies/RefundPolicy"
-import ShippingPolicy from "./Pages/policies/ShippingPolicy"
-
-// Protected store board
-import Board from "./Pages/Board"
+const RouteFallback = () => (
+  <div className="min-h-screen flex items-center justify-center text-sm text-slate-500">Loading...</div>
+)
 
 function AppContent() {
   const dispatch = useDispatch();
@@ -53,6 +48,7 @@ function AppContent() {
       <Alert />
       <Toaster position="top-right" />
       <AuthDialog />
+      <Suspense fallback={<RouteFallback />}>
       <Routes>
         {/* Public landing and shop pages */}
         <Route path="/" element={<LandingPage />} />
@@ -77,6 +73,7 @@ function AppContent() {
         {/* Protected store dashboard (Board handles all store routes) */}
         <Route path="/*" element={<Board />} />
       </Routes>
+      </Suspense>
     </>
   );
 }

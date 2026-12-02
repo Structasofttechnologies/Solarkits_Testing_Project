@@ -141,4 +141,7 @@ const schema = new mongoose.Schema({
   toObject: { virtuals: true },
 });
 
+schema.index({ status: 1, created_at: -1 });
+schema.index({ created_at: -1 });
+
 module.exports = db.model('procurement_groups', schema);

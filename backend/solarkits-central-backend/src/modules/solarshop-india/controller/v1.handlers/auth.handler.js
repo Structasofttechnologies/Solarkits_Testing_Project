@@ -815,11 +815,18 @@ const login = async (req, res) => {
             });
         }
 
-        const filter = email ? { email: new RegExp(`^${email.trim()}$`, 'i') } : { whatsapp: whatsapp };
+        const normalizedEmail = email ? email.trim().toLowerCase() : null;
         let account = await EpcAccount.findOne({
-            ...filter,
+            ...(normalizedEmail ? { email: normalizedEmail } : { whatsapp }),
             deleted_at: null
         }).lean();
+        if (!account && normalizedEmail) {
+            const escaped = normalizedEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            account = await EpcAccount.findOne({
+                email: new RegExp(`^${escaped}$`, 'i'),
+                deleted_at: null
+            }).lean();
+        }
 
         // ⚡ Demo Account Auto-Provisioning / Password Sync (Accept any testing password e.g. 'Password@123' or '1234')
         const demoEmails = [
