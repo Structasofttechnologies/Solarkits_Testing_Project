@@ -164,6 +164,7 @@ const schema = new mongoose.Schema(
   }
 );
 
+schema.index({ created_at: -1 });
 schema.index({ current_bde_id: 1, lead_status: 1 });
 schema.index({ state_name: 1, district_name: 1 });
 

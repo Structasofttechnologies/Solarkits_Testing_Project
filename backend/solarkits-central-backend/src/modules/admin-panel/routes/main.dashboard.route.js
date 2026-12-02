@@ -14,6 +14,9 @@ const permissiveAuth = (req, res, next) => {
 // 1. Filter Bootstrap Options (States, Districts, EPC Types, BDEs, Kits, Campaigns)
 router.get('/bootstrap', permissiveAuth, controller.get_dashboard_bootstrap);
 
+// 1B. Consolidated Dashboard Summary (Single-request batch for all sections)
+router.get('/summary', permissiveAuth, controller.get_dashboard_summary);
+
 // 2. Overview 14 KPI Cards (Current vs Previous Period Comparison)
 router.get('/overview', permissiveAuth, controller.get_overview_kpis);
 

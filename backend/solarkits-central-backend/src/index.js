@@ -8,6 +8,7 @@ const express = require('express');
 const cookieParser = require('cookie-parser');
 const cors = require('cors');
 const path = require('path');
+const zlib = require('zlib');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -58,6 +59,35 @@ app.use(cors({
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
+
+// Lightweight gzip compression for JSON responses > 1KB (safe for SSE streams)
+app.use((req, res, next) => {
+  const acceptEncoding = req.headers['accept-encoding'] || '';
+  if (!acceptEncoding.includes('gzip')) return next();
+
+  const origJson = res.json.bind(res);
+  res.json = (body) => {
+    if (res.headersSent) return origJson(body);
+    try {
+      const jsonStr = JSON.stringify(body);
+      if (Buffer.byteLength(jsonStr) <= 1024) {
+        return origJson(body);
+      }
+      zlib.gzip(jsonStr, (err, compressed) => {
+        if (err || res.headersSent) {
+          return origJson(body);
+        }
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.send(compressed);
+      });
+    } catch (_) {
+      return origJson(body);
+    }
+  };
+  next();
+});
 
 // Phase R1: NoSQL injection guard — strips keys containing '$' or '.' from
 // req.body, req.params and req.query before reaching any controller.

@@ -72,7 +72,7 @@ const KitComponentsRow = ({ kit }) => {
   const bosItems = kit.BOSKit?.components || kit.bosComponents || [];
 
   return (
-    <div className="flex items-center justify-start gap-1 bg-slate-50 dark:bg-slate-900/30 p-2 rounded-xl border border-border/80 mb-4 overflow-x-auto scrollbar-none select-none">
+    <div className="flex items-center justify-start gap-1 bg-slate-50 dark:bg-slate-900/30 p-2 rounded-xl border border-border/80 mb-4 w-full max-w-full overflow-x-auto scrollbar-none select-none">
       {components.map((comp, idx) => (
         <div key={`base-${idx}`} className="flex items-center gap-1 shrink-0">
           {idx > 0 && <span className="text-sm font-black text-text-muted select-none shrink-0">+</span>}
@@ -324,7 +324,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
     }
   }, [handleSelect]);
 
-  // Look up quantity tier pricing for current selection
+  // Look up quantity tier pricing for current selection (tab-aware + nearest lower slab fallback)
   const activeTierPricing = useMemo(() => {
     const qty = Number(selectedOrderQty);
     if (!qty) return null;
@@ -332,28 +332,44 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
     const looseList = Array.isArray(kit?.loose_order_pricing) ? kit.loose_order_pricing : [];
     const poList = Array.isArray(kit?.po_order_pricing) ? kit.po_order_pricing : [];
 
-    const matchedLoose = looseList.find((t) => Number(t.quantity) === qty && Number(t.price_per_kit) > 0);
-    if (matchedLoose) {
+    const findBestMatch = (list) => {
+      const valid = list.filter((t) => Number(t.quantity) > 0 && Number(t.price_per_kit) > 0);
+      if (valid.length === 0) return null;
+      const exact = valid.find((t) => Number(t.quantity) === qty);
+      if (exact) return exact;
+      const lowerSlabs = valid
+        .filter((t) => Number(t.quantity) <= qty)
+        .sort((a, b) => Number(b.quantity) - Number(a.quantity));
+      return lowerSlabs[0] || null;
+    };
+
+    const primaryType = activeTierType === "po" ? "po" : "loose";
+    const primaryList = primaryType === "po" ? poList : looseList;
+    const secondaryType = primaryType === "po" ? "loose" : "po";
+    const secondaryList = primaryType === "po" ? looseList : poList;
+
+    const matchedPrimary = findBestMatch(primaryList);
+    if (matchedPrimary) {
       return {
-        type: "loose",
+        type: primaryType,
         quantity: qty,
-        price_per_kit: Number(matchedLoose.price_per_kit),
-        discount_amount: Number(matchedLoose.discount_amount || 0),
+        price_per_kit: Number(matchedPrimary.price_per_kit),
+        discount_amount: Number(matchedPrimary.discount_amount || 0),
       };
     }
 
-    const matchedPo = poList.find((t) => Number(t.quantity) === qty && Number(t.price_per_kit) > 0);
-    if (matchedPo) {
+    const matchedSecondary = findBestMatch(secondaryList);
+    if (matchedSecondary) {
       return {
-        type: "po",
+        type: secondaryType,
         quantity: qty,
-        price_per_kit: Number(matchedPo.price_per_kit),
-        discount_amount: Number(matchedPo.discount_amount || 0),
+        price_per_kit: Number(matchedSecondary.price_per_kit),
+        discount_amount: Number(matchedSecondary.discount_amount || 0),
       };
     }
 
     return null;
-  }, [selectedOrderQty, kit?.loose_order_pricing, kit?.po_order_pricing]);
+  }, [selectedOrderQty, activeTierType, kit?.loose_order_pricing, kit?.po_order_pricing]);
 
   // Memoize formatted prices (dynamically reflects selected tier pricing)
   const formattedPrices = useMemo(() => {
@@ -1171,7 +1187,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
         <div className="absolute top-0 bottom-0 left-0 w-1 bg-gradient-to-b from-primary to-primary-end" />
       )}
 
-      <div className="flex gap-5 w-full items-stretch">
+      <div className="flex gap-5 w-full min-w-0 items-stretch">
         {/* Left: Image with hover effect */}
         <div className={`relative z-[2] flex-shrink-0 bg-gradient-to-tr from-gray-50/50 to-slate-100/50 rounded-xl overflow-hidden border border-border flex items-center justify-center ${compact ? 'w-28 h-28' : 'w-52 h-52'
           }`}>
@@ -1235,7 +1251,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
         </div>
 
         {/* Right Content */}
-        <div className="flex-1 flex flex-col md:flex-row gap-4 justify-between">
+        <div className="flex-1 min-w-0 flex flex-col md:flex-row gap-4 justify-between">
           {/* Main info section */}
           <div className="flex-1 min-w-0 flex flex-col justify-between">
             <div>

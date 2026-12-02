@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import * as d3Geo from 'd3-geo';
+import { loadIndiaDistrictsGeo } from './indiaGeoCache';
 import {
   FiMap,
   FiZoomIn,
@@ -52,6 +53,7 @@ const STATE_INFO = {
 };
 
 const clean = (s) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const EMPTY_ARR = [];
 
 // Safely calculate geometric centroid for a GeoJSON feature
 const getFeatureCentroid = (feat, pathGen, proj) => {
@@ -106,7 +108,7 @@ export default function DashboardMapSection({
   const [selectedMetric, setSelectedMetric] = useState('revenue');
   const [selectedState, setSelectedState] = useState('');
   const [showNumbers, setShowNumbers] = useState(true);
-  const [geoData, setGeoData] = useState(null);
+  const [geoBundle, setGeoBundle] = useState(null);
   const [loadingGeo, setLoadingGeo] = useState(true);
   const prevStateFilterRef = useRef(stateFilter);
 
@@ -133,18 +135,28 @@ export default function DashboardMapSection({
     }
   }, [epcStatusFilter]);
 
-  // Load GeoJSON on mount
+  // Load shared cached GeoJSON bundle (single 4MB fetch + precomputed SVG paths)
   useEffect(() => {
-    fetch('/geojson/india_districts.json')
-      .then((res) => res.json())
-      .then((json) => {
-        setGeoData(json);
-        setLoadingGeo(false);
-      })
-      .catch((err) => {
-        console.warn('Map GeoJSON fallback:', err);
-        setLoadingGeo(false);
-      });
+    let active = true;
+    const triggerLoad = () => {
+      loadIndiaDistrictsGeo()
+        .then((bundle) => {
+          if (active) {
+            setGeoBundle(bundle);
+            setLoadingGeo(false);
+          }
+        })
+        .catch((err) => {
+          console.warn('Map GeoJSON fallback:', err);
+          if (active) setLoadingGeo(false);
+        });
+    };
+
+    const timerId = setTimeout(triggerLoad, 120);
+    return () => {
+      active = false;
+      clearTimeout(timerId);
+    };
   }, []);
 
   // Map state data index
@@ -186,25 +198,13 @@ export default function DashboardMapSection({
     return `rgba(37, 99, 235, ${ratio * 0.85 + 0.15})`; // Blue (confirmedOrders, enquiries, registeredEpcs)
   };
 
-  // D3 Projection
-  const { projection, pathGenerator } = useMemo(() => {
-    if (!geoData) return { projection: null, pathGenerator: null };
-    const proj = d3Geo.geoMercator().center([82.5, 22.5]).scale(1200).translate([width / 2, height / 2]);
-    const pathGen = d3Geo.geoPath().projection(proj);
-    return { projection: proj, pathGenerator: pathGen };
-  }, [geoData]);
-
-  // Filter district vs state features
-  const { districtFeatures, stateBoundaries } = useMemo(() => {
-    if (!geoData?.features) return { districtFeatures: [], stateBoundaries: [] };
-    const dists = [];
-    const states = [];
-    geoData.features.forEach((f) => {
-      if (f.properties?.district && f.properties.district.trim()) dists.push(f);
-      else states.push(f);
-    });
-    return { districtFeatures: dists, stateBoundaries: states };
-  }, [geoData]);
+  const geoData = geoBundle?.geoData || null;
+  const projection = geoBundle?.projection || null;
+  const pathGenerator = geoBundle?.pathGenerator || null;
+  const districtFeatures = geoBundle?.districtFeatures || EMPTY_ARR;
+  const stateBoundaries = geoBundle?.stateBoundaries || EMPTY_ARR;
+  const districtPaths = geoBundle?.districtPaths || EMPTY_ARR;
+  const stateBoundaryPaths = geoBundle?.stateBoundaryPaths || EMPTY_ARR;
 
   // Lookup index for district-wise data
   const districtDataMap = useMemo(() => {
@@ -526,7 +526,7 @@ export default function DashboardMapSection({
                     return (
                       <path
                         key={`dist-${idx}-${distName}`}
-                        d={pathGenerator(feat)}
+                        d={districtPaths[idx]}
                         fill={fill}
                         stroke={isHovered ? '#0f172a' : '#cbd5e1'}
                         strokeWidth={(isHovered ? 2 : 0.4) / zoom}
@@ -550,7 +550,7 @@ export default function DashboardMapSection({
                   {stateBoundaries.map((feat, idx) => (
                     <path
                       key={`st-bound-${idx}`}
-                      d={pathGenerator(feat)}
+                      d={stateBoundaryPaths[idx]}
                       fill="none"
                       stroke="#475569"
                       strokeWidth={1.2 / zoom}

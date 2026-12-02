@@ -66,6 +66,7 @@ const schema = new mongoose.Schema(
   }
 );
 
+schema.index({ created_at: -1 });
 schema.index({ website_key: 1, created_at: -1 });
 schema.index({ website_key: 1, visitor_session_id: 1 }, { sparse: true });
 schema.index({ visitor_id: 1, website_key: 1 });

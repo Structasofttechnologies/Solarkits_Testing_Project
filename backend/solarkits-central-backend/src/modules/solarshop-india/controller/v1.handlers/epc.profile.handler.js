@@ -843,6 +843,13 @@ const create_epc_user = async (req, res) => {
 
     const password_hash = await bcrypt.hash(password.trim(), 10);
 
+    const sanitizedDistricts = Array.isArray(assigned_districts)
+      ? assigned_districts
+          .map((d) => (typeof d === 'object' ? (d?.id || d?._id) : d))
+          .filter((id) => id && mongoose.Types.ObjectId.isValid(id))
+          .map((id) => new mongoose.Types.ObjectId(id))
+      : [];
+
     const newUser = await EpcAccount.create({
       name: name.trim(),
       email: cleanEmail,
@@ -852,9 +859,9 @@ const create_epc_user = async (req, res) => {
       permissions: effectivePermissions,
       parent_account_id: account._id,
       company_id: company?._id || account.company_id || null,
-      assigned_districts: Array.isArray(assigned_districts) ? assigned_districts : [],
+      assigned_districts: sanitizedDistricts,
       states: account.states || [],
-      districts: Array.isArray(assigned_districts) ? assigned_districts : (account.districts || []),
+      districts: sanitizedDistricts.length > 0 ? sanitizedDistricts : (account.districts || []),
       is_email_verified: true,
       is_whatsapp_verified: true,
       status: 'approved',

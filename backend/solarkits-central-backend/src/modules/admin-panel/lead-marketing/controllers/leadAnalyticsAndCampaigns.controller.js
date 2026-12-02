@@ -29,6 +29,7 @@ const emailService = require('../../marketing/services/email.service');
 const { buildDateRangeFilter, generateUniqueCode, normalizeEmail } = require('../services/leadGeoResolver.service');
 const { syncLiveConversions, recalculateCampaignStats } = require('../services/leadAttribution.service');
 const { buildLeadFilterQuery, logAudit, VALID_PRIMARY_SEGMENTS } = require('./leadCrm.controller');
+const { fetchUnifiedPlatformEpcs } = require('../services/epcUnifiedCatalog.service');
 const { sendAdminNotification } = require('../../services/admin.notification.service');
 const { GeoLevel1, GeoLevel2 } = require('../../models/geolocation_db');
 
@@ -193,8 +194,8 @@ const getOverviewDashboard = async (req, res) => {
       const seg = l.primary_segment_key;
       const isLeadConverted = Boolean(
         l.milestones?.franchisee_converted?.is_converted ||
-          l.milestones?.epc_registered?.is_registered ||
-          l.milestones?.epc_sales_converted?.has_order
+        l.milestones?.epc_registered?.is_registered ||
+        l.milestones?.epc_sales_converted?.has_order
       );
       const bumpRow = (entry) => {
         if (!entry) return;
@@ -384,11 +385,14 @@ const getSegmentDashboard = async (req, res) => {
  */
 const getGeoLeadMap = async (req, res) => {
   try {
-    const filter = buildLeadFilterQuery(req.query);
+    const isEpcMarketingScope = req.query.scope === 'epc_marketing';
+    const filter = isEpcMarketingScope ? null : buildLeadFilterQuery(req.query);
     const [leads, clusters] = await Promise.all([
-      LeadMaster.find(filter)
-        .select('lead_id company_name contact_person email mobile_number country_name state_name district_name cluster_name primary_segment_key subgroup_names lead_status is_active assigned_bde_name milestones created_at')
-        .lean(),
+      isEpcMarketingScope
+        ? fetchUnifiedPlatformEpcs(req.query)
+        : LeadMaster.find(filter)
+          .select('lead_id company_name contact_person email mobile_number country_name state_name district_name cluster_name primary_segment_key subgroup_names lead_status is_active assigned_bde_name milestones created_at')
+          .lean(),
       FranchiseeCluster
         ? FranchiseeCluster.find({ deleted_at: null, is_active: true })
           .select('_id cluster_name cluster_code state_name district_names status color_code')
