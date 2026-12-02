@@ -1264,21 +1264,10 @@ const syncBrandTemplateMaps = async () => {
         if (recordsToCreate.length > 0) {
             await BrandTemplateMap.insertMany(recordsToCreate);
         }
-        console.log(`Synced BrandTemplateMap: created ${recordsToCreate.length} records`);
     } catch (e) {
         console.error("Error syncing brand template maps:", e);
     }
 };
-
-const triggerBrandSync = () => {
-    syncBrandTemplateMaps().catch(err => console.warn("Notice: brand template sync deferred:", err.message));
-};
-
-if (mongoose.connection.readyState === 1) {
-    triggerBrandSync();
-} else {
-    mongoose.connection.once('open', triggerBrandSync);
-}
 
 module.exports = {
     createProductTemplate, updateProductTemplate, listProductTemplates,

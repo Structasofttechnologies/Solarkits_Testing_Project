@@ -526,18 +526,7 @@ const get_departments = async (req, res) => {
             ];
         }
 
-        let rows = await CmsDepartment.find(query, '_id name level country_ids');
-
-        // Auto-seed core departments if only Super Admin or none exists
-        if (rows.length <= 1) {
-            try {
-                const ensureAdminUser = require('../../../utils/ensureAdminUser');
-                await ensureAdminUser();
-                rows = await CmsDepartment.find({ deleted_at: null }, '_id name level country_ids');
-            } catch (seedErr) {
-                console.warn('Auto-seed core departments notice:', seedErr.message);
-            }
-        }
+        const rows = await CmsDepartment.find(query, '_id name level country_ids');
 
         const data = rows.map(r => ({
             id: String(r._id),
