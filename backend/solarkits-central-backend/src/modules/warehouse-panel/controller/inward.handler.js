@@ -589,19 +589,22 @@ const get_stock_status = async (req, res) => {
         const kits = await ComboKit.find({ _id: { $in: kitIds } }).lean();
         
         const resolvedWarehouseMap = {};
-        for (const kit of kits) {
-          let resolvedWhId = kit.warehouse_id;
-          if (!resolvedWhId) {
-            const activation = await WarehouseKitActivation.findOne({
-              combo_kit_id: kit._id,
-              is_combokit_active: true,
-              is_active: true,
-              deleted_at: null
-            }).lean();
-            if (activation) {
-              resolvedWhId = activation.warehouse_id;
-            }
+        const kitsNeedingActivation = kits.filter(k => !k.warehouse_id).map(k => k._id);
+        const activationMap = {};
+        if (kitsNeedingActivation.length > 0) {
+          const activations = await WarehouseKitActivation.find({
+            combo_kit_id: { $in: kitsNeedingActivation },
+            is_combokit_active: true,
+            is_active: true,
+            deleted_at: null
+          }).lean();
+          for (const act of activations) {
+            const key = act.combo_kit_id?.toString();
+            if (key && !activationMap[key]) activationMap[key] = act.warehouse_id;
           }
+        }
+        for (const kit of kits) {
+          const resolvedWhId = kit.warehouse_id || activationMap[kit._id.toString()];
           if (resolvedWhId) {
             resolvedWarehouseMap[kit._id.toString()] = resolvedWhId.toString();
           }
@@ -747,19 +750,25 @@ const get_warehouse_purchase_orders = async (req, res) => {
     const suppliers = await Supplier.find({ _id: { $in: supplierIds } }).lean();
     const supplierMap = Object.fromEntries(suppliers.map(s => [s._id.toString(), s]));
 
-    for (const po of list) {
-      if (po.supplier_id) {
-        po.supplier_id = supplierMap[po.supplier_id.toString()] || null;
-      }
-      for (const item of po.items) {
-        const sku = await ProductSku.findById(item.sku_id)
+    const allSkuIds = [...new Set(list.flatMap(po => (po.items || []).map(it => it.sku_id?.toString()).filter(Boolean)))];
+    const skus = allSkuIds.length > 0
+      ? await ProductSku.find({ _id: { $in: allSkuIds } })
           .populate({
             path: 'product_id',
             populate: [
               { path: 'brand_id' },
               { path: 'template_id' }
             ]
-          }).lean();
+          }).lean()
+      : [];
+    const skuMap = Object.fromEntries(skus.map(s => [s._id.toString(), s]));
+
+    for (const po of list) {
+      if (po.supplier_id) {
+        po.supplier_id = supplierMap[po.supplier_id.toString()] || null;
+      }
+      for (const item of po.items) {
+        const sku = item.sku_id ? skuMap[item.sku_id.toString()] : null;
         if (sku) {
           item.sku_details = {
             sku_code: sku.sku_code,

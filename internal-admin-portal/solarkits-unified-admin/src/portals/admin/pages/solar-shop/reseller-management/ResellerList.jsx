@@ -27,18 +27,18 @@ const API_BASE = import.meta.env.VITE_API_URL;
 const MODULE_UID = "RSL_MGMT";
 
 const KYC_BADGES = {
-  verified:              { label: "Verified",    bg: "bg-success-soft", text: "text-success", icon: FiCheckCircle },
-  submitted:             { label: "In Review",   bg: "bg-info-soft",    text: "text-info",    icon: FiClock },
-  pending:               { label: "Pending Upload", bg: "bg-warning-soft", text: "text-warning", icon: FiClock },
-  draft:                 { label: "Draft",       bg: "bg-surface-hover", text: "text-text-muted", icon: FiClock },
-  rejected:              { label: "Rejected",    bg: "bg-danger-soft",  text: "text-danger",  icon: FiXCircle },
-  resubmission_required: { label: "Resubmit",    bg: "bg-warning-soft", text: "text-warning", icon: FiAlertCircle },
+  verified: { label: "Verified", bg: "bg-success-soft", text: "text-success", icon: FiCheckCircle },
+  submitted: { label: "In Review", bg: "bg-info-soft", text: "text-info", icon: FiClock },
+  pending: { label: "Pending Upload", bg: "bg-warning-soft", text: "text-warning", icon: FiClock },
+  draft: { label: "Draft", bg: "bg-surface-hover", text: "text-text-muted", icon: FiClock },
+  rejected: { label: "Rejected", bg: "bg-danger-soft", text: "text-danger", icon: FiXCircle },
+  resubmission_required: { label: "Resubmit", bg: "bg-warning-soft", text: "text-warning", icon: FiAlertCircle },
 };
 
 const ACTIVATION_BADGES = {
-  active:     { label: "Active",     bg: "bg-success-soft", text: "text-success" },
-  pending:    { label: "Pending",    bg: "bg-warning-soft", text: "text-warning" },
-  suspended:  { label: "Suspended",  bg: "bg-danger-soft",  text: "text-danger" },
+  active: { label: "Active", bg: "bg-success-soft", text: "text-success" },
+  pending: { label: "Pending", bg: "bg-warning-soft", text: "text-warning" },
+  suspended: { label: "Suspended", bg: "bg-danger-soft", text: "text-danger" },
   terminated: { label: "Terminated", bg: "bg-surface-hover", text: "text-text-muted" },
 };
 
@@ -96,7 +96,10 @@ export default function ResellerList({ moduleUniqueId }) {
   }, [dispatch, search, kycStatusFilter, activationFilter, pagination.limit]);
 
   useEffect(() => {
-    fetchResellers(1);
+    const timer = setTimeout(() => {
+      fetchResellers(1);
+    }, search ? 350 : 0);
+    return () => clearTimeout(timer);
   }, [search, kycStatusFilter, activationFilter]);
 
   return (
@@ -205,9 +208,8 @@ export default function ResellerList({ moduleUniqueId }) {
                         </div>
                       </td>
                       <td className="px-5 py-3.5">
-                        <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-                          r.commercial_mode === 'commission' ? 'bg-info-soft text-primary' : 'bg-warning-soft text-warning'
-                        }`}>
+                        <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold ${r.commercial_mode === 'commission' ? 'bg-info-soft text-primary' : 'bg-warning-soft text-warning'
+                          }`}>
                           {r.commercial_mode === 'commission' ? <FiZap size={10} /> : <FiShoppingBag size={10} />}
                           <span className="capitalize">{r.commercial_mode}</span>
                         </span>

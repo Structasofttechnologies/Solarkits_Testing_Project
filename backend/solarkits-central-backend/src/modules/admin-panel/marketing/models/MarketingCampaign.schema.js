@@ -77,6 +77,20 @@ const campaignSchema = new mongoose.Schema(
     },
     target_audience_summary: { type: String, default: '' },
     assigned_manager: { type: mongoose.Schema.Types.ObjectId, ref: 'cms_users', default: null },
+    owner_name: { type: String, trim: true, default: 'Ravi Harsoda' },
+    owner_email: { type: String, trim: true, lowercase: true, default: 'ravi.s@sunnovative.com' },
+    sender_email: { type: String, trim: true, lowercase: true, default: 'marketing@solarkits.in' },
+    run_count: { type: Number, default: 0 },
+    last_run_at: { type: Date, default: null },
+    run_history: [
+      {
+        _id: false,
+        run_number: { type: Number, default: 1 },
+        run_type: { type: String, enum: ['launch', 'resume', 'rerun'], default: 'launch' },
+        started_at: { type: Date, default: Date.now },
+        recipients_count: { type: Number, default: 0 }
+      }
+    ],
 
     status: {
       type: String,
@@ -274,5 +288,11 @@ campaignSchema.pre('validate', function () {
     this.utm_campaign = this.campaign_code.toLowerCase().replace(/[^a-z0-9]/g, '_');
   }
 });
+
+campaignSchema.index({ status: 1, created_at: -1 });
+campaignSchema.index({ campaign_type: 1, created_at: -1 });
+campaignSchema.index({ campaign_objective: 1, created_at: -1 });
+campaignSchema.index({ 'recipients.epc_id': 1 });
+campaignSchema.index({ 'recipients.email': 1 });
 
 module.exports = db.model('marketing_campaigns', campaignSchema);

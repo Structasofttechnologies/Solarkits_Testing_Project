@@ -14,31 +14,56 @@ const normTok = (v) => String(v || '').trim().toLowerCase().replace(/[^a-z0-9]/g
  * into a unified, deduplicated list with resolved State, Cluster, and District names for EPC Marketing Panel.
  */
 async function fetchUnifiedPlatformEpcs(query = {}) {
+  const esc = (v) => String(v || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const hasStateFilter = query.state_name && query.state_name !== 'ALL';
+  const stateRegex = hasStateFilter ? new RegExp(`^${esc(query.state_name.trim())}$`, 'i') : null;
+  const hasSearch = query.search && query.search.trim();
+  const searchRegex = hasSearch ? new RegExp(esc(query.search.trim()), 'i') : null;
+
+  const epcAccFilter = { deleted_at: null };
+  const epcCompFilter = { deleted_at: null };
+  const webLeadFilter = { deleted_at: null };
+  const lmFilter = {
+    deleted_at: null,
+    is_archived: { $ne: true },
+    $or: [
+      { primary_segment_key: { $in: ['epc_signup_leads', 'epc_sales_leads'] } },
+      { 'milestones.epc_registered.is_registered': true }
+    ]
+  };
+
+  if (stateRegex) {
+    epcCompFilter.state_name = stateRegex;
+    webLeadFilter.state_name = stateRegex;
+    lmFilter.state_name = stateRegex;
+  }
+  if (searchRegex) {
+    epcAccFilter.$or = [{ name: searchRegex }, { email: searchRegex }, { whatsapp: searchRegex }, { gstin: searchRegex }];
+    epcCompFilter.$or = [{ company_name: searchRegex }, { name: searchRegex }, { email: searchRegex }, { mobile_number: searchRegex }, { gst_number: searchRegex }];
+    webLeadFilter.$or = [{ company_name: searchRegex }, { name: searchRegex }, { email: searchRegex }, { mobile_number: searchRegex }, { gst_number: searchRegex }];
+    lmFilter.$and = [
+      { $or: [{ company_name: searchRegex }, { contact_person: searchRegex }, { email: searchRegex }, { mobile_number: searchRegex }, { gst_number: searchRegex }, { lead_id: searchRegex }] }
+    ];
+  }
+
   const [epcAccounts, epcCompanies, websiteLeads, epcLeadMasters, states, districts, clusters] = await Promise.all([
-    EpcAccount.find({ deleted_at: null })
+    EpcAccount.find(epcAccFilter)
       .select('_id name email whatsapp gstin gst_verification_status state_name district_name states districts epc_type status is_active created_at')
       .lean()
       .catch(() => []),
     EpcCompany
-      ? EpcCompany.find({ deleted_at: null })
+      ? EpcCompany.find(epcCompFilter)
           .select('_id company_name name email mobile_number gst_number state_name working_states district_name cluster_name epc_type epc_type_code source status is_active created_at')
           .lean()
           .catch(() => [])
       : [],
     WebsiteEpcLead
-      ? WebsiteEpcLead.find({ deleted_at: null })
+      ? WebsiteEpcLead.find(webLeadFilter)
           .select('_id company_name name contact_person email phone mobile_number gst_number state_name district_name cluster_name epc_type status created_at')
           .lean()
           .catch(() => [])
       : [],
-    LeadMaster.find({
-      deleted_at: null,
-      is_archived: { $ne: true },
-      $or: [
-        { primary_segment_key: { $in: ['epc_signup_leads', 'epc_sales_leads'] } },
-        { 'milestones.epc_registered.is_registered': true }
-      ]
-    })
+    LeadMaster.find(lmFilter)
       .select('_id lead_id company_name contact_person email mobile_number gst_number country_name state_name district_name cluster_name primary_segment_key subgroup_names lead_status epc_type assigned_bde_id assigned_bde_name milestones is_active created_at')
       .lean()
       .catch(() => []),

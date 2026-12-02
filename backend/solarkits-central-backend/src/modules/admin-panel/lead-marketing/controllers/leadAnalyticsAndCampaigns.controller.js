@@ -644,14 +644,23 @@ const executeLeadCampaignDispatch = async (campaignId) => {
 
   const apiBase = process.env.PUBLIC_BACKEND_URL || process.env.BACKEND_URL || `http://localhost:${process.env.PORT || 5000}`;
 
-  for (const lead of eligible) {
-    const liveCampaignState = await LeadCampaign.findById(campaign._id).select('status').lean();
-    if (!liveCampaignState || ['paused', 'cancelled', 'draft'].includes(liveCampaignState.status)) {
-      await recalculateCampaignStats(campaign._id);
-      return await LeadCampaign.findById(campaign._id);
+  // Batch-fetch existing recipients once to avoid N+1 per-lead queries
+  const existingRecList = await LeadCampaignRecipient.find({ campaign_id: campaign._id })
+    .select('lead_id status tracking_token')
+    .lean();
+  const existingRecMap = new Map(existingRecList.map((r) => [String(r.lead_id), r]));
+
+  for (let idx = 0; idx < eligible.length; idx += 1) {
+    const lead = eligible[idx];
+    if (idx % 10 === 0) {
+      const liveCampaignState = await LeadCampaign.findById(campaign._id).select('status').lean();
+      if (!liveCampaignState || ['paused', 'cancelled', 'draft'].includes(liveCampaignState.status)) {
+        await recalculateCampaignStats(campaign._id);
+        return await LeadCampaign.findById(campaign._id);
+      }
     }
 
-    const existingRec = await LeadCampaignRecipient.findOne({ campaign_id: campaign._id, lead_id: lead._id }).lean();
+    const existingRec = existingRecMap.get(String(lead._id));
     if (existingRec && ['sent', 'delivered'].includes(existingRec.status)) continue;
 
     const token = existingRec?.tracking_token || crypto.randomBytes(12).toString('hex');

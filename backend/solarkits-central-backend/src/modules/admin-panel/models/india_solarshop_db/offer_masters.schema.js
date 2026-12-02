@@ -23,6 +23,10 @@ const schema = new mongoose.Schema({
   created_at:          { type: Date, default: Date.now }
 }, { collection: 'offer_masters', timestamps: false, toJSON: { virtuals: true }, toObject: { virtuals: true } });
 
+schema.index({ deleted_at: 1, is_active: 1, offer_type: 1 });
+schema.index({ coupon_code: 1 }, { sparse: true });
+schema.index({ start_date: 1, end_date: 1 });
+
 schema.virtual('id').get(function () { return this._id; });
 
 module.exports = db.model('offer_masters', schema);

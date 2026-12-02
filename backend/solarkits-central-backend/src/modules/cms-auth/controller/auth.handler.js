@@ -443,9 +443,13 @@ const login = async (req, res) => {
       if (!email) return res.status(400).json({ status: 'error', message: 'Email is required.' });
       const normalizedEmail = email.trim().toLowerCase();
 
-      userDoc = await CmsUser.findOne({
-        email: { $regex: new RegExp(`^${normalizedEmail}$`, 'i') }
-      }).lean();
+      userDoc = await CmsUser.findOne({ email: normalizedEmail }).lean();
+      if (!userDoc) {
+        const escaped = normalizedEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        userDoc = await CmsUser.findOne({
+          email: { $regex: new RegExp(`^${escaped}$`, 'i') }
+        }).lean();
+      }
     }
 
     if (auth_type === 'phone') {
@@ -529,11 +533,9 @@ const login = async (req, res) => {
     const userIdStr = (userDoc._id || userDoc.id || '').toString();
     const tokenVersion = userDoc.token_version || 0;
 
-    if (userDoc._id) {
+    if (userDoc._id && (userDoc.failed_login_attempts > 0 || userDoc.last_failed_login_at)) {
       await CmsUser.findByIdAndUpdate(userDoc._id, { $set: { failed_login_attempts: 0, last_failed_login_at: null } });
     }
-
-    const url_prefix = await _get_url_prefix(userIdStr, userDoc.role_id);
 
     const REFRESH_EXP = process.env.AUTH_JWT_REFRESH_EXPIRES || '30d';
     const refresh_token = jwt.generate_token(
@@ -549,7 +551,10 @@ const login = async (req, res) => {
       process.env.AUTH_JWT_ACCESS_EXPIRES || '7d'
     );
 
-    const detailedPayload = await _get_detailed_auth_response(userDoc);
+    const [url_prefix, detailedPayload] = await Promise.all([
+      _get_url_prefix(userIdStr, userDoc.role_id),
+      _get_detailed_auth_response(userDoc)
+    ]);
 
     console.log(`✅ [Login Success] User ${userDoc.email} logged in successfully. Destination: ${url_prefix}`);
 

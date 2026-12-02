@@ -314,6 +314,7 @@ const leadMasterSchema = new mongoose.Schema(
 );
 
 leadMasterSchema.index({ primary_segment_key: 1, lead_status: 1, deleted_at: 1 });
+leadMasterSchema.index({ primary_segment_key: 1, deleted_at: 1, state_name: 1, district_name: 1 });
 leadMasterSchema.index({ country_name: 1, state_name: 1, district_name: 1, deleted_at: 1 });
 leadMasterSchema.index({ assigned_bde_id: 1, lead_status: 1, deleted_at: 1 });
 leadMasterSchema.index({ subgroup_ids: 1, deleted_at: 1 });

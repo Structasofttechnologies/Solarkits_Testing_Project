@@ -53,6 +53,11 @@ const s = new mongoose.Schema({
   created_at:         { type: Date, default: Date.now }
 }, { collection: 'pc_comobo_kit', timestamps: false, toJSON: { virtuals: true }, toObject: { virtuals: true } });
 
+s.index({ deleted_at: 1, is_active: 1 });
+s.index({ warehouse_id: 1, deleted_at: 1, is_active: 1 });
+s.index({ state_id: 1, cluster_id: 1 });
+s.index({ solar_kit_id: 1 });
+
 s.virtual('id').get(function () { return this._id; });
 
 const WarehouseComboKit = db.model('pc_comobo_kit', s);

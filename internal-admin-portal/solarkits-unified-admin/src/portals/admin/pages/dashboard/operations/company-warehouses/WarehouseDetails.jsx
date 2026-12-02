@@ -89,21 +89,23 @@ export default function WarehouseDetails({ moduleUniqueId }) {
   const fetchData = async () => {
     try {
       setLoading(true);
-      const resWarehouse = await axios.get(`${API}/warehouses/${warehouseId}?unique_id=${moduleUniqueId}&req_for=view`, { headers: { ...authHeaderObj() } });
+      const [resWarehouse, resSections] = await Promise.all([
+        axios.get(`${API}/warehouses/${warehouseId}?unique_id=${moduleUniqueId}&req_for=view`, { headers: { ...authHeaderObj() } }),
+        axios.get(`${API}/warehouses/validation/sections/${warehouseId}?unique_id=${moduleUniqueId}&req_for=view`, { headers: { ...authHeaderObj() } })
+      ]);
       setWarehouse(resWarehouse.data.warehouse);
-
-      const resSections = await axios.get(`${API}/warehouses/validation/sections/${warehouseId}?unique_id=${moduleUniqueId}&req_for=view`, { headers: { ...authHeaderObj() } });
       const sectionsData = resSections.data.sections;
       setSections(sectionsData);
 
-      let allFields = [];
       const initialExpanded = {};
-      for (const section of sectionsData) {
-        initialExpanded[section.id] = true; // Expand all sections by default
-        const resFields = await axios.get(`${API}/warehouses/validation/sections/${warehouseId}/${section.id}?unique_id=${moduleUniqueId}&req_for=view`, { headers: { ...authHeaderObj() } });
-        const fieldsWithSectionId = resFields.data.fields.map(f => ({ ...f, section_id: section.id }));
-        allFields = [...allFields, ...fieldsWithSectionId];
-      }
+      const sectionFieldResults = await Promise.all(
+        sectionsData.map(async (section) => {
+          initialExpanded[section.id] = true;
+          const resFields = await axios.get(`${API}/warehouses/validation/sections/${warehouseId}/${section.id}?unique_id=${moduleUniqueId}&req_for=view`, { headers: { ...authHeaderObj() } });
+          return resFields.data.fields.map(f => ({ ...f, section_id: section.id }));
+        })
+      );
+      const allFields = sectionFieldResults.flat();
       setFields(allFields);
       setExpandedSections(initialExpanded);
 
@@ -494,8 +496,8 @@ export default function WarehouseDetails({ moduleUniqueId }) {
             <div className="mt-6 pt-4 border-t border-border/60 flex items-center justify-between text-xs">
               <span className="text-text-muted font-semibold">Login Portal Access Status:</span>
               <span className={`font-bold uppercase tracking-wider px-3 py-1 rounded-full text-[10px] border ${warehouse.manager.is_verified
-                  ? "bg-success/10 text-success border-success/20"
-                  : "bg-amber-500/10 text-amber-600 border-amber-500/20"
+                ? "bg-success/10 text-success border-success/20"
+                : "bg-amber-500/10 text-amber-600 border-amber-500/20"
                 }`}>
                 {warehouse.manager.is_verified ? "Verified & Configured" : "Passcode Setup Pending"}
               </span>
@@ -574,8 +576,8 @@ export default function WarehouseDetails({ moduleUniqueId }) {
                         const hasValue = submittedData[field.id] !== undefined && submittedData[field.id] !== null && String(submittedData[field.id]).trim() !== '';
                         return (
                           <div key={field.id} className={`p-4 rounded-2xl border transition-all ${hasValue
-                              ? "bg-surface border-border/80"
-                              : "bg-bg/40 border-border/40 border-dashed"
+                            ? "bg-surface border-border/80"
+                            : "bg-bg/40 border-border/40 border-dashed"
                             }`}>
                             <div className="flex items-center justify-between gap-2 mb-2">
                               <p className="text-[10px] font-bold text-text-muted uppercase tracking-wider">

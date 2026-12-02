@@ -121,7 +121,7 @@ exports.get_delivery_orders = async (req, res) => {
     const allActiveOrders = await DeliveryOrder.find({
       delivery_order_id: { $exists: true },
       delivery_status: { $ne: 'delivered' }
-    });
+    }).select('items').lean();
 
     const totalAllocatedBySku = {};
     for (const actOrd of allActiveOrders) {
@@ -591,7 +591,7 @@ exports.reserve_inventory = async (req, res) => {
     const otherOrders = await DeliveryOrder.find({
       _id: { $ne: order._id },
       delivery_status: { $ne: 'delivered' }
-    });
+    }).select('items').lean();
     let allocatedByOthers = 0;
     for (const ord of otherOrders) {
       for (const it of (ord.items || [])) {

@@ -319,14 +319,29 @@ const buildWhatsAppComponents = (waTemplate, vars) => {
  * Atomic Campaign Launch Execution (supports initial launch and resume from paused).
  */
 const launchCampaign = async (campaignId, options = {}) => {
+  const existingMeta = await MarketingCampaign.findById(campaignId).select('status run_count total_recipients').lean();
+  const nextRunNumber = Number(existingMeta?.run_count || 0) + 1;
+  const runType = options.isRerun ? 'rerun' : (existingMeta?.status === 'paused' ? 'resume' : 'launch');
+  const now = new Date();
+
   const campaign = await MarketingCampaign.findOneAndUpdate(
     { _id: campaignId, status: { $in: ['draft', 'scheduled', 'paused'] } },
     {
       $set: {
         status: 'running',
-        start_date: new Date(),
+        start_date: now,
+        last_run_at: now,
         paused_at: null,
         last_error: null
+      },
+      $inc: { run_count: 1 },
+      $push: {
+        run_history: {
+          run_number: nextRunNumber,
+          run_type: runType,
+          started_at: now,
+          recipients_count: Number(existingMeta?.total_recipients || 0)
+        }
       }
     },
     { new: true }
@@ -608,6 +623,7 @@ const enqueueCampaignDispatch = async (campaign, pendingIndices, options = {}) =
 
           emailRes = await emailService.sendEmail({
             senderId: campaign.email_sender_id?._id || campaign.email_sender_id,
+            fromEmailOverride: campaign.sender_email || null,
             purpose: campaign.purpose || 'marketing',
             to: cleanEmail,
             subject,
@@ -855,12 +871,18 @@ const recordCtaClick = async (query = {}, req = {}) => {
   const ctaSlot = String(slot || 'link').trim().slice(0, 80);
 
   if (!isTest && cid && mongoose.Types.ObjectId.isValid(String(cid))) {
-    const campaign = await MarketingCampaign.findById(cid).lean().catch(() => null);
+    const validRid = rid && mongoose.Types.ObjectId.isValid(String(rid)) ? rid : null;
+    const projection = {
+      campaign_code: 1,
+      campaign_name: 1,
+      utm_source: 1,
+      utm_medium: 1,
+      utm_campaign: 1,
+      ...(validRid ? { recipients: { $elemMatch: { _id: validRid } } } : {})
+    };
+    const campaign = await MarketingCampaign.findById(cid, projection).lean().catch(() => null);
     if (campaign) {
-      const recipient =
-        rid && mongoose.Types.ObjectId.isValid(String(rid))
-          ? (campaign.recipients || []).find((r) => String(r._id) === String(rid)) || null
-          : null;
+      const recipient = validRid ? (campaign.recipients?.[0] || null) : null;
       const siteInfo = resolveWebsiteInfo({ landing_url: safeDest });
       const now = new Date();
 
@@ -930,16 +952,90 @@ const recordCtaClick = async (query = {}, req = {}) => {
     downloadFilename,
     attrCookiePayload: !isTest && cid
       ? {
-          cid: String(cid),
-          rid: rid ? String(rid) : '',
-          utm_source: parsedDest.searchParams.get('utm_source') || 'solarkits_marketing',
-          utm_medium: parsedDest.searchParams.get('utm_medium') || 'email',
-          utm_campaign: parsedDest.searchParams.get('utm_campaign') || '',
-          cta: ctaLabel,
-          ts: Date.now()
-        }
+        cid: String(cid),
+        rid: rid ? String(rid) : '',
+        utm_source: parsedDest.searchParams.get('utm_source') || 'solarkits_marketing',
+        utm_medium: parsedDest.searchParams.get('utm_medium') || 'email',
+        utm_campaign: parsedDest.searchParams.get('utm_campaign') || '',
+        cta: ctaLabel,
+        ts: Date.now()
+      }
       : null
   };
+};
+
+/**
+ * Non-blocking attribution helper: links a real EpcOrder / Lead / Signup back to the last-touch
+ * MarketingCampaign (via explicit campaignId, utmCampaign code, or recent UtmVisit by email/phone).
+ */
+const attributeConversionToCampaign = async ({
+  campaignId = null,
+  utmCampaign = null,
+  email = null,
+  phone = null,
+  amountInr = 0,
+  eventType = 'conversion',
+  recipientId = null
+} = {}) => {
+  try {
+    let targetCampaignId = campaignId && mongoose.Types.ObjectId.isValid(String(campaignId)) ? campaignId : null;
+    let targetRecipientId = recipientId && mongoose.Types.ObjectId.isValid(String(recipientId)) ? recipientId : null;
+
+    if (!targetCampaignId && utmCampaign) {
+      const byCode = await MarketingCampaign.findOne({
+        $or: [{ campaign_code: String(utmCampaign).trim().toUpperCase() }, { utm_campaign: String(utmCampaign).trim() }]
+      }).select('_id').lean();
+      if (byCode) targetCampaignId = byCode._id;
+    }
+
+    if (!targetCampaignId && (email || phone)) {
+      const orConds = [];
+      if (email) orConds.push({ recipient_email: String(email).trim().toLowerCase() });
+      if (phone) {
+        const digits = String(phone).replace(/\D/g, '').slice(-10);
+        if (digits.length === 10) orConds.push({ recipient_phone: { $regex: `${digits}$` } });
+      }
+      if (orConds.length > 0) {
+        const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+        const recentVisit = await UtmVisit.findOne({
+          campaign_id: { $ne: null },
+          is_test_click: { $ne: true },
+          is_suspected_bot_prefetch: { $ne: true },
+          created_at: { $gte: cutoff },
+          $or: orConds
+        }).sort({ created_at: -1 }).select('campaign_id recipient_id').lean();
+        if (recentVisit) {
+          targetCampaignId = recentVisit.campaign_id;
+          if (!targetRecipientId && recentVisit.recipient_id) targetRecipientId = recentVisit.recipient_id;
+        }
+      }
+    }
+
+    if (!targetCampaignId) return null;
+
+    const inc = {};
+    if (eventType === 'lead') {
+      inc['stats.form_submissions'] = 1;
+      inc['stats.qualified_leads'] = 1;
+    } else {
+      inc['stats.conversions'] = 1;
+      if (Number(amountInr) > 0) inc['stats.revenue_generated'] = Number(amountInr);
+    }
+
+    await MarketingCampaign.updateOne({ _id: targetCampaignId }, { $inc: inc }).catch(() => { });
+
+    if (targetRecipientId && eventType === 'conversion') {
+      await MarketingCampaign.updateOne(
+        { _id: targetCampaignId, 'recipients._id': targetRecipientId },
+        { $set: { 'recipients.$.status': 'converted', 'recipients.$.converted_at': new Date() } }
+      ).catch(() => { });
+    }
+
+    return { attributed_campaign_id: targetCampaignId };
+  } catch (err) {
+    console.warn('[MarketingAttribution] Warning:', err.message);
+    return null;
+  }
 };
 
 module.exports = {
@@ -948,5 +1044,6 @@ module.exports = {
   prepareEmailHtmlWithTracking,
   launchCampaign,
   handleShortUrlClick,
-  recordCtaClick
+  recordCtaClick,
+  attributeConversionToCampaign
 };

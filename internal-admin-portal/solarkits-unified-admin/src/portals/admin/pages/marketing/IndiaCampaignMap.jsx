@@ -37,6 +37,29 @@ const clean = (s) => normalizeGeoKey(s);
 const SVG_WIDTH = 760;
 const SVG_HEIGHT = 680;
 
+let cachedIndiaGeoJson = null;
+let cachedIndiaGeoPromise = null;
+
+function loadIndiaGeoJsonOnce() {
+  if (cachedIndiaGeoJson) return Promise.resolve(cachedIndiaGeoJson);
+  if (!cachedIndiaGeoPromise) {
+    cachedIndiaGeoPromise = fetch('/geojson/india_districts.json')
+      .then((res) => {
+        if (!res.ok) throw new Error('Failed to load Indian boundary files');
+        return res.json();
+      })
+      .then((data) => {
+        cachedIndiaGeoJson = data;
+        return data;
+      })
+      .catch((err) => {
+        cachedIndiaGeoPromise = null;
+        throw err;
+      });
+  }
+  return cachedIndiaGeoPromise;
+}
+
 const formatInr = (val) => {
   const num = Number(val || 0);
   if (num >= 100000) return `₹${(num / 100000).toFixed(2)}L`;
@@ -93,31 +116,36 @@ export default function IndiaCampaignMap({ embedded = false }) {
   const loadLiveTerritory = useCallback(async () => {
     setLoadingMapData(true);
     try {
-      const [tData, cList, wList, sList, qStat, grpRes, pMeta] = await Promise.all([
+      const [tData, cList, sList] = await Promise.all([
         fetchMarketingTerritoryMap({
           type: channelFilter !== 'ALL' ? channelFilter.toLowerCase() : undefined,
           objective: objectiveFilter !== 'ALL' ? objectiveFilter : undefined,
           group: groupFilter !== 'ALL' ? groupFilter : undefined
         }),
-        fetchLiveClusters(true).catch(() => []),
-        fetchLiveWarehouses().catch(() => []),
-        fetchLiveActiveStates().catch(() => []),
-        fetchLiveQueueStatus().catch(() => null),
-        marketingHttp.get('/groups').then((r) => r.data?.data || []).catch(() => []),
-        fetchPurposeConfigs(false).catch(() => ({ purposes: [] }))
+        fetchLiveClusters(false).catch(() => []),
+        fetchLiveActiveStates(false).catch(() => [])
       ]);
       if (tData) setMapPayload(tData);
       if (Array.isArray(cList)) setClustersList(cList);
-      if (Array.isArray(wList)) setWarehousesList(wList);
       if (Array.isArray(sList)) setActiveStatesList(sList);
-      if (qStat) setQueueStatus(qStat);
-      if (Array.isArray(grpRes) && grpRes.length > 0) setGroupsCatalog(grpRes);
-      if (Array.isArray(pMeta?.purposes)) setPurposeConfigs(pMeta.purposes);
     } catch (err) {
       console.error('Failed loading live India campaign map:', err.message);
     } finally {
       setLoadingMapData(false);
     }
+
+    // Load secondary metadata in background without blocking map display
+    Promise.all([
+      fetchLiveWarehouses().catch(() => []),
+      fetchLiveQueueStatus().catch(() => null),
+      marketingHttp.get('/groups').then((r) => r.data?.data || []).catch(() => []),
+      fetchPurposeConfigs(false).catch(() => ({ purposes: [] }))
+    ]).then(([wList, qStat, grpRes, pMeta]) => {
+      if (Array.isArray(wList)) setWarehousesList(wList);
+      if (qStat) setQueueStatus(qStat);
+      if (Array.isArray(grpRes) && grpRes.length > 0) setGroupsCatalog(grpRes);
+      if (Array.isArray(pMeta?.purposes)) setPurposeConfigs(pMeta.purposes);
+    }).catch(() => {});
   }, [channelFilter, objectiveFilter, groupFilter]);
 
   useEffect(() => {
@@ -126,12 +154,13 @@ export default function IndiaCampaignMap({ embedded = false }) {
 
   useEffect(() => {
     let isMounted = true;
+    if (cachedIndiaGeoJson) {
+      setGeoData(cachedIndiaGeoJson);
+      setLoadingGeo(false);
+      return () => { isMounted = false; };
+    }
     setLoadingGeo(true);
-    fetch('/geojson/india_districts.json')
-      .then((res) => {
-        if (!res.ok) throw new Error('Failed to load Indian boundary files');
-        return res.json();
-      })
+    loadIndiaGeoJsonOnce()
       .then((data) => {
         if (isMounted) {
           setGeoData(data);
@@ -1250,10 +1279,17 @@ export default function IndiaCampaignMap({ embedded = false }) {
             </button>
           </div>
 
-          {(loadingGeo || loadingMapData) && (
+          {loadingGeo && (
             <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-white/75 dark:bg-slate-800/75 backdrop-blur-xs">
               <div className="w-10 h-10 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin" />
-              <p className="mt-3 text-xs font-bold text-slate-600 dark:text-slate-300">Loading Live EPC &amp; Cluster Telemetry...</p>
+              <p className="mt-3 text-xs font-bold text-slate-600 dark:text-slate-300">Loading India Map Boundaries...</p>
+            </div>
+          )}
+
+          {!loadingGeo && loadingMapData && (
+            <div className="absolute top-4 right-4 z-20 px-3 py-1.5 rounded-xl bg-white/95 dark:bg-slate-800/95 border border-indigo-200 dark:border-indigo-700 shadow-md flex items-center gap-2 text-[11px] font-bold text-indigo-700 dark:text-indigo-300">
+              <span className="w-3 h-3 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin" />
+              <span>Syncing live territory counts...</span>
             </div>
           )}
 

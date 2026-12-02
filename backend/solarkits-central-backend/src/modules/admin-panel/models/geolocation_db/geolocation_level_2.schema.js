@@ -22,6 +22,7 @@ const schema = new mongoose.Schema({
 
 schema.virtual('id').get(function () { return this._id; });
 schema.index({ level_1: 1, name: 1 });
+schema.index({ level_1: 1, is_active: 1, deleted_at: 1, name: 1 });
 schema.index({ 'pincodes.pincode': 1 });
 
 module.exports = geolocation_db.model('geolocation_level_2', schema);

@@ -36,7 +36,7 @@ import {
 import { MdTrendingUp, MdVisibility } from 'react-icons/md';
 import IndiaCampaignMap from './IndiaCampaignMap';
 import CampaignLifecycleButtons from './CampaignLifecycleButtons';
-import CampaignCtaBreakdownView from './components/CampaignCtaBreakdownView';
+import CampaignFullDetailModal from './components/CampaignFullDetailModal';
 import {
   fetchLiveActiveStates,
   fetchLiveClusters,
@@ -139,21 +139,22 @@ export default function MarketingDashboard() {
   const [actingCampId, setActingCampId] = useState('');
   const [ctaModal, setCtaModal] = useState(null);
 
-  const openCampaignCtaModal = async (campaignId, campaignMeta = null) => {
-    setCtaModal({ loading: true, campaign: campaignMeta, ctaAnalytics: null });
+  const openCampaignCtaModal = async (campaignId, campaignMeta = null, initialTab = 'journey') => {
+    setCtaModal({ loading: true, campaign: campaignMeta, ctaAnalytics: null, initialTab });
     try {
       const res = await marketingHttp.get(`/campaigns/${campaignId}/logs`);
       if (res.data?.success && res.data?.data) {
         setCtaModal({
           loading: false,
-          campaign: res.data.data.campaign || campaignMeta,
-          ctaAnalytics: res.data.data.ctaAnalytics
+          initialTab,
+          ...res.data.data,
+          campaign: res.data.data.campaign || campaignMeta
         });
       } else {
         setCtaModal(null);
       }
     } catch (err) {
-      setCampBanner({ type: 'error', text: extractApiError(err, 'Failed to load CTA click analytics') });
+      setCampBanner({ type: 'error', text: extractApiError(err, 'Failed to load campaign details') });
       setCtaModal(null);
     }
   };
@@ -215,8 +216,10 @@ export default function MarketingDashboard() {
     list.sort((a, b) => (b.revenue || b.sent || 0) - (a.revenue || a.sent || 0));
 
     return list.filter((item) => {
-      const matchesState = filterState === 'ALL' || !item.state || (item.state || '').toLowerCase() === filterState.toLowerCase();
-      const matchesCluster = filterCluster === 'ALL' || !item.cluster || (item.cluster || '').toLowerCase().includes(filterCluster.toLowerCase());
+      const statesArr = Array.isArray(item.state_names) ? item.state_names : (item.state ? [item.state] : []);
+      const clustersArr = Array.isArray(item.cluster_names) ? item.cluster_names : (item.cluster ? [item.cluster] : []);
+      const matchesState = filterState === 'ALL' || statesArr.some((st) => String(st || '').toLowerCase() === filterState.toLowerCase());
+      const matchesCluster = filterCluster === 'ALL' || clustersArr.some((cl) => String(cl || '').toLowerCase().includes(filterCluster.toLowerCase()));
       const matchesChannel = filterChannel === 'ALL' || item.channel === filterChannel;
       const matchesStatus = filterCampStatus === 'ALL' || item.status === filterCampStatus;
       return matchesState && matchesCluster && matchesChannel && matchesStatus;
@@ -230,9 +233,14 @@ export default function MarketingDashboard() {
       const matchesState = filterState === 'ALL' || (item.state || '').toLowerCase() === filterState.toLowerCase();
       const matchesCluster = filterCluster === 'ALL' || (item.cluster || '').toLowerCase().includes(filterCluster.toLowerCase());
       const matchesType = filterEpcType === 'ALL' || item.dominantType === filterEpcType;
-      return matchesState && matchesCluster && matchesType;
+      const matchesSubtype =
+        filterEpcSubtype === 'ALL' ||
+        (filterEpcSubtype === 'REGISTERED' && (item.registeredCount || 0) > 0) ||
+        (filterEpcSubtype === 'VERIFIED' && (item.verifiedCount || 0) > 0) ||
+        (filterEpcSubtype === 'BUYER' && (item.buyerCount || 0) > 0);
+      return matchesState && matchesCluster && matchesType && matchesSubtype;
     });
-  }, [data.epcTerritoryPerformance, filterState, filterCluster, filterEpcType]);
+  }, [data.epcTerritoryPerformance, filterState, filterCluster, filterEpcType, filterEpcSubtype]);
 
   // Filtered Coupons
   const displayCoupons = useMemo(() => {
@@ -286,8 +294,8 @@ export default function MarketingDashboard() {
             <button
               onClick={() => setDashboardTab('analytics')}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${dashboardTab === 'analytics'
-                  ? 'bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-400 shadow-xs'
-                  : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                ? 'bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
                 }`}
             >
               <FaChartLine />
@@ -296,8 +304,8 @@ export default function MarketingDashboard() {
             <button
               onClick={() => setDashboardTab('map')}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${dashboardTab === 'map'
-                  ? 'bg-white dark:bg-slate-700 text-emerald-600 dark:text-emerald-400 shadow-xs'
-                  : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                ? 'bg-white dark:bg-slate-700 text-emerald-600 dark:text-emerald-400 shadow-xs'
+                : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
                 }`}
             >
               <FaMapMarkedAlt />
@@ -567,8 +575,8 @@ export default function MarketingDashboard() {
             {campBanner && (
               <div
                 className={`p-3 rounded-xl text-xs font-bold border ${campBanner.type === 'error'
-                    ? 'bg-rose-50 border-rose-200 text-rose-700'
-                    : 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                  ? 'bg-rose-50 border-rose-200 text-rose-700'
+                  : 'bg-emerald-50 border-emerald-200 text-emerald-700'
                   }`}
               >
                 {campBanner.text}
@@ -591,8 +599,8 @@ export default function MarketingDashboard() {
                   type="button"
                   onClick={() => setFilterCampStatus(st.id)}
                   className={`px-3 py-1.5 rounded-full border cursor-pointer transition ${filterCampStatus === st.id
-                      ? 'bg-indigo-600 text-white border-indigo-600'
-                      : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                    ? 'bg-indigo-600 text-white border-indigo-600'
+                    : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
                     }`}
                 >
                   {st.label}
@@ -650,16 +658,30 @@ export default function MarketingDashboard() {
                         </td>
 
                         <td className="py-3 px-3">
-                          <div className="font-extrabold text-slate-900 dark:text-white text-xs">{camp.name}</div>
-                          <div className="text-[10px] text-slate-400">{camp.code} • {camp.objective}</div>
+                          <button
+                            type="button"
+                            onClick={() => openCampaignCtaModal(camp._id, { campaign_name: camp.name, campaign_code: camp.code }, 'journey')}
+                            className="text-left group cursor-pointer"
+                            title="Click to view full campaign details, user clicks & purchases"
+                          >
+                            <div className="font-extrabold text-slate-900 dark:text-white text-xs group-hover:text-indigo-600 group-hover:underline">
+                              {camp.name}
+                            </div>
+                            <div className="text-[10px] text-slate-400 flex items-center gap-1.5 flex-wrap mt-0.5">
+                              <span>{camp.code} • {camp.objective}</span>
+                              <span className="px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 font-bold">
+                                Ran {camp.run_count || 0}×
+                              </span>
+                            </div>
+                          </button>
                         </td>
 
                         <td className="py-3 px-3">
                           <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1 ${camp.channel === 'whatsapp'
-                              ? 'bg-emerald-500/10 text-emerald-600'
-                              : camp.channel === 'email'
-                                ? 'bg-blue-500/10 text-blue-600'
-                                : 'bg-purple-500/10 text-purple-600'
+                            ? 'bg-emerald-500/10 text-emerald-600'
+                            : camp.channel === 'email'
+                              ? 'bg-blue-500/10 text-blue-600'
+                              : 'bg-purple-500/10 text-purple-600'
                             }`}>
                             {camp.channel === 'whatsapp' ? <FaWhatsapp /> : camp.channel === 'email' ? <FaEnvelope /> : <FaBullhorn />}
                             {camp.channel === 'whatsapp' ? 'WhatsApp' : camp.channel === 'email' ? 'Email' : 'Omnichannel'}
@@ -711,16 +733,16 @@ export default function MarketingDashboard() {
 
                         <td className="py-3 px-3">
                           <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase ${camp.status === 'running'
-                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
-                              : camp.status === 'completed'
-                                ? 'bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30'
-                                : camp.status === 'paused'
-                                  ? 'bg-amber-500/15 text-amber-700 border border-amber-500/30'
-                                  : camp.status === 'cancelled'
-                                    ? 'bg-rose-500/15 text-rose-700 border border-rose-500/30'
-                                    : camp.status === 'draft'
-                                      ? 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300'
-                                      : 'bg-sky-500/15 text-sky-700 border border-sky-500/30'
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
+                            : camp.status === 'completed'
+                              ? 'bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30'
+                              : camp.status === 'paused'
+                                ? 'bg-amber-500/15 text-amber-700 border border-amber-500/30'
+                                : camp.status === 'cancelled'
+                                  ? 'bg-rose-500/15 text-rose-700 border border-rose-500/30'
+                                  : camp.status === 'draft'
+                                    ? 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300'
+                                    : 'bg-sky-500/15 text-sky-700 border border-sky-500/30'
                             }`}>
                             {camp.status === 'cancelled' ? 'Stopped / Cancelled' : camp.status}
                           </span>
@@ -865,8 +887,8 @@ export default function MarketingDashboard() {
                             </td>
                             <td className="py-2 px-3">
                               <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${ev.is_pdf
-                                  ? 'bg-rose-50 text-rose-700 border-rose-200'
-                                  : 'bg-blue-50 text-blue-700 border-blue-200'
+                                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                : 'bg-blue-50 text-blue-700 border-blue-200'
                                 }`}>
                                 {ev.is_pdf && <FaFilePdf className="w-2.5 h-2.5" />}
                                 <span>{ev.cta_label}</span>
@@ -941,8 +963,8 @@ export default function MarketingDashboard() {
                             type="button"
                             onClick={() => coupon._id && handleCouponToggle(coupon._id)}
                             className={`px-2 py-0.5 rounded-full text-[10px] font-bold cursor-pointer ${coupon.status === 'Active'
-                                ? 'bg-emerald-500/10 text-emerald-600 border border-emerald-500/20'
-                                : 'bg-slate-200 text-slate-600'
+                              ? 'bg-emerald-500/10 text-emerald-600 border border-emerald-500/20'
+                              : 'bg-slate-200 text-slate-600'
                               }`}
                           >
                             {coupon.status}
@@ -1140,36 +1162,13 @@ export default function MarketingDashboard() {
         </>
       )}
 
-      {/* Campaign CTA & User Click Analytics Modal */}
+      {/* Full Campaign Detail, User Journey, CTA & Purchase Analytics Modal */}
       {ctaModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-700 max-w-4xl w-full max-h-[88vh] flex flex-col p-6 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 pb-3 mb-4">
-              <div>
-                <h3 className="font-bold text-lg text-slate-900 dark:text-white">
-                  {ctaModal.campaign?.campaign_name || 'Campaign'} — CTA Button &amp; User Click Analytics
-                </h3>
-                <p className="text-xs text-slate-500 font-mono">
-                  {ctaModal.campaign?.campaign_code || ''}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setCtaModal(null)}
-                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center cursor-pointer"
-              >
-                <FaTimes />
-              </button>
-            </div>
-            <div className="overflow-y-auto flex-1">
-              {ctaModal.loading ? (
-                <div className="py-12 text-center text-xs text-slate-400">Loading CTA click analytics...</div>
-              ) : (
-                <CampaignCtaBreakdownView ctaAnalytics={ctaModal.ctaAnalytics} />
-              )}
-            </div>
-          </div>
-        </div>
+        <CampaignFullDetailModal
+          modalState={ctaModal}
+          onClose={() => setCtaModal(null)}
+          initialTab={ctaModal.initialTab || 'journey'}
+        />
       )}
 
     </div>

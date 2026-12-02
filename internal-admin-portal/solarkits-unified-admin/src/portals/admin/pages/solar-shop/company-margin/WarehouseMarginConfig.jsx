@@ -171,25 +171,20 @@ export default function WarehouseMarginConfig({ moduleUniqueId }) {
       if (wh && foundCountry) {
         const isIndia = foundCountry.iso2?.toLowerCase() === "in";
 
-        // Fetch Combo Kits (is_custom=false)
-        const comboKitsRes = await axios.get(
-          `${API_URL}/combo-kits${isIndia ? "/india" : ""}/get-kits?unique_id=${moduleUniqueId}&req_for=view&is_custom=false&country_id=${foundCountry.id}`,
-          { headers: authHeaderObj() }
-        );
+        const [comboKitsRes, customizeKitsRes] = await Promise.all([
+          axios.get(
+            `${API_URL}/combo-kits${isIndia ? "/india" : ""}/get-kits?unique_id=${moduleUniqueId}&req_for=view&is_custom=false&country_id=${foundCountry.id}`,
+            { headers: authHeaderObj() }
+          ),
+          axios.get(
+            `${API_URL}/combo-kits${isIndia ? "/india" : ""}/get-kits?unique_id=${moduleUniqueId}&req_for=view&is_custom=true&country_id=${foundCountry.id}`,
+            { headers: authHeaderObj() }
+          ),
+          fetchMargins(isIndia),
+          fetchSkuPrices(wh.id, wh.cluster_id || wh.cluster)
+        ]);
         setComboKits(comboKitsRes.data?.data || []);
-
-        // Fetch Customize Kits (is_custom=true)
-        const customizeKitsRes = await axios.get(
-          `${API_URL}/combo-kits${isIndia ? "/india" : ""}/get-kits?unique_id=${moduleUniqueId}&req_for=view&is_custom=true&country_id=${foundCountry.id}`,
-          { headers: authHeaderObj() }
-        );
         setCustomizeKits(customizeKitsRes.data?.data || []);
-
-        // Fetch saved margins map
-        await fetchMargins(isIndia);
-
-        // Fetch SKU benchmark prices for this warehouse cluster
-        await fetchSkuPrices(wh.id, wh.cluster_id || wh.cluster);
       }
     } catch (error) {
       console.error("Error loading margin configuration data:", error);
@@ -400,9 +395,8 @@ export default function WarehouseMarginConfig({ moduleUniqueId }) {
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.25, delay: index * 0.03 }}
-          className={`group transition-colors duration-200 border-b border-border/60 ${
-            isExpanded ? "bg-primary/[0.04]" : "hover:bg-primary/[0.02]"
-          }`}
+          className={`group transition-colors duration-200 border-b border-border/60 ${isExpanded ? "bg-primary/[0.04]" : "hover:bg-primary/[0.02]"
+            }`}
         >
           {/* Kit Name & Expand toggle */}
           <td className="px-5 py-4">
@@ -410,11 +404,10 @@ export default function WarehouseMarginConfig({ moduleUniqueId }) {
               <button
                 type="button"
                 onClick={() => toggleExpandKit(kitId)}
-                className={`w-7 h-7 rounded-lg flex items-center justify-center transition-all cursor-pointer shrink-0 ${
-                  isExpanded
+                className={`w-7 h-7 rounded-lg flex items-center justify-center transition-all cursor-pointer shrink-0 ${isExpanded
                     ? "bg-primary text-white shadow-xs rotate-180"
                     : "bg-surface-hover hover:bg-primary/10 text-text-muted hover:text-primary border border-border/80"
-                }`}
+                  }`}
                 title={isExpanded ? "Collapse product price list" : "Expand product price list"}
               >
                 <FaChevronDown size={11} />
@@ -439,11 +432,10 @@ export default function WarehouseMarginConfig({ moduleUniqueId }) {
                   <button
                     type="button"
                     onClick={() => setTierModalState({ isOpen: true, kit: row })}
-                    className={`text-[10px] font-bold hover:underline cursor-pointer flex items-center gap-1 px-1.5 py-0.5 rounded transition-all ${
-                      hasTiers
+                    className={`text-[10px] font-bold hover:underline cursor-pointer flex items-center gap-1 px-1.5 py-0.5 rounded transition-all ${hasTiers
                         ? "bg-amber-500/10 text-amber-800 dark:text-amber-300 border border-amber-500/20"
                         : "text-amber-600 hover:text-amber-700 hover:bg-amber-500/10"
-                    }`}
+                      }`}
                     title="Configure Separate Pricing for Loose & PO Orders"
                   >
                     <FaTags size={10} className="text-amber-600" />
@@ -481,11 +473,10 @@ export default function WarehouseMarginConfig({ moduleUniqueId }) {
                 ₹{Number(financials.totalBaseCost).toLocaleString("en-IN")}
               </span>
               <span
-                className={`text-[9px] font-bold px-1.5 py-0.5 rounded mt-0.5 border ${
-                  financials.allPriced
+                className={`text-[9px] font-bold px-1.5 py-0.5 rounded mt-0.5 border ${financials.allPriced
                     ? "bg-success/10 text-success border-success/20"
                     : "bg-warning/10 text-warning border-warning/20"
-                }`}
+                  }`}
               >
                 {financials.allPriced ? "All Priced ✓" : `${financials.pricedCount}/${financials.totalCount} Priced`}
               </span>
@@ -509,9 +500,8 @@ export default function WarehouseMarginConfig({ moduleUniqueId }) {
           {/* GST Rate */}
           <td className="px-5 py-4">
             <span
-              className={`font-bold text-xs px-2.5 py-1 rounded-lg border ${
-                hasGst ? "bg-success/10 text-success border-success/20" : "bg-warning/10 text-warning border-warning/20"
-              }`}
+              className={`font-bold text-xs px-2.5 py-1 rounded-lg border ${hasGst ? "bg-success/10 text-success border-success/20" : "bg-warning/10 text-warning border-warning/20"
+                }`}
             >
               {hasGst ? `${Number(gstValue).toFixed(2)}%` : "Not set"}
             </span>
@@ -784,11 +774,10 @@ export default function WarehouseMarginConfig({ moduleUniqueId }) {
                     key={rate}
                     type="button"
                     onClick={() => setDialogState((prev) => ({ ...prev, gst_rate: String(rate) }))}
-                    className={`text-[10px] font-bold px-2 py-0.5 rounded-lg border transition-all ${
-                      Number(dialogState.gst_rate) === rate
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-lg border transition-all ${Number(dialogState.gst_rate) === rate
                         ? "bg-primary text-white border-primary shadow-xs scale-105"
                         : "bg-surface-hover/80 text-text-secondary border-border hover:bg-surface-hover hover:text-text-primary"
-                    }`}
+                      }`}
                   >
                     {rate}%
                   </button>

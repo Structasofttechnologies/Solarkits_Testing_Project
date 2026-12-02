@@ -78,20 +78,36 @@ const resolveTouchAttribution = async (leadId, eventDate, windowDays = 30) => {
  * - epc_orders & epc_quotes (Confirmed commercial orders -> epc_commercial_order)
  * Never modifies external modules or double-counts unique leads.
  */
-const syncLiveConversions = async () => {
-  const settings = await LeadMarketingSettings.findOne({ key: 'global' }).lean().catch(() => null);
-  const windowDays = Number(settings?.attribution_config?.attribution_window_days || 30);
+let _syncInFlight = null;
+let _lastSyncAt = 0;
+let _lastSyncResult = { synced: 0 };
+const SYNC_COOLDOWN_MS = 45 * 1000;
 
-  const [leads, epcAccounts, orders, quotes, resellers, signedAgreements] = await Promise.all([
-    LeadMaster.find({ deleted_at: null }).lean(),
-    EpcAccount ? EpcAccount.find({ deleted_at: null }).select('_id email whatsapp gstin status gst_verification_status is_gstin_active created_at gstin_verified_at').lean().catch(() => []) : [],
-    EpcOrder ? EpcOrder.find({ order_status: { $nin: ['cancelled', 'rejected'] } }).select('_id order_number order_type order_request_id epc_id grand_total_paise order_status delivery_address customer_phone items created_at').sort({ created_at: 1 }).lean().catch(() => []) : [],
-    EpcQuote ? EpcQuote.find({}).select('_id quote_number epc_id customer_phone customer_email status created_at').lean().catch(() => []) : [],
-    Reseller ? Reseller.find({ is_deleted: { $ne: true } }).select('_id business_name email mobile gst_number is_active reseller_lifecycle_status created_at').lean().catch(() => []) : [],
-    ResellerAgreement ? ResellerAgreement.find({ status: 'signed' }).select('_id reseller_id lead_id signed_at').lean().catch(() => []) : []
-  ]);
+const syncLiveConversions = async ({ force = false } = {}) => {
+  if (!force && _syncInFlight) return _syncInFlight;
+  if (!force && Date.now() - _lastSyncAt < SYNC_COOLDOWN_MS) {
+    return _lastSyncResult;
+  }
 
-  if (!leads.length) return { synced: 0 };
+  _syncInFlight = (async () => {
+    const settings = await LeadMarketingSettings.findOne({ key: 'global' }).lean().catch(() => null);
+    const windowDays = Number(settings?.attribution_config?.attribution_window_days || 30);
+
+    const [leads, epcAccounts, orders, quotes, resellers, signedAgreements, existingConversions] = await Promise.all([
+      LeadMaster.find({ deleted_at: null }).lean(),
+      EpcAccount ? EpcAccount.find({ deleted_at: null }).select('_id email whatsapp gstin status gst_verification_status is_gstin_active created_at gstin_verified_at').lean().catch(() => []) : [],
+      EpcOrder ? EpcOrder.find({ order_status: { $nin: ['cancelled', 'rejected'] } }).select('_id order_number order_type order_request_id epc_id grand_total_paise order_status delivery_address customer_phone items created_at').sort({ created_at: 1 }).lean().catch(() => []) : [],
+      EpcQuote ? EpcQuote.find({}).select('_id quote_number epc_id customer_phone customer_email status created_at').lean().catch(() => []) : [],
+      Reseller ? Reseller.find({ is_deleted: { $ne: true } }).select('_id business_name email mobile gst_number is_active reseller_lifecycle_status created_at').lean().catch(() => []) : [],
+      ResellerAgreement ? ResellerAgreement.find({ status: 'signed' }).select('_id reseller_id lead_id signed_at').lean().catch(() => []) : [],
+      LeadConversion.find({}).select('conversion_type source_entity_id').lean().catch(() => [])
+    ]);
+
+    const existingConversionKeys = new Set(
+      existingConversions.map((c) => `${c.conversion_type}:${String(c.source_entity_id)}`)
+    );
+
+    if (!leads.length) return { synced: 0 };
 
   // Build quick match maps from live DB records
   const epcByEmail = new Map();
@@ -184,11 +200,9 @@ const syncLiveConversions = async () => {
         matchedEpc.status === 'approved';
       if (isVerified) {
         const eventDt = matchedEpc.gstin_verified_at || matchedEpc.created_at || new Date();
-        const exists = await LeadConversion.exists({
-          conversion_type: 'epc_registered',
-          source_entity_id: matchedEpc._id
-        });
-        if (!exists) {
+        const convKey1 = `epc_registered:${String(matchedEpc._id)}`;
+        if (!existingConversionKeys.has(convKey1)) {
+          existingConversionKeys.add(convKey1);
           const touch = await resolveTouchAttribution(lead._id, eventDt, windowDays);
           await LeadConversion.create({
             lead_id: lead._id,
@@ -228,11 +242,9 @@ const syncLiveConversions = async () => {
 
       if (isFranchiseActivated) {
         const eventDt = agr?.signed_at || matchedReseller.created_at || new Date();
-        const exists = await LeadConversion.exists({
-          conversion_type: 'franchisee_converted',
-          source_entity_id: matchedReseller._id
-        });
-        if (!exists) {
+        const convKey2 = `franchisee_converted:${String(matchedReseller._id)}`;
+        if (!existingConversionKeys.has(convKey2)) {
+          existingConversionKeys.add(convKey2);
           const touch = await resolveTouchAttribution(lead._id, eventDt, windowDays);
           await LeadConversion.create({
             lead_id: lead._id,
@@ -293,11 +305,9 @@ const syncLiveConversions = async () => {
         totalInr += ordValueInr;
         totalKw += ordKw;
 
-        const exists = await LeadConversion.exists({
-          conversion_type: 'epc_commercial_order',
-          source_entity_id: ord._id
-        });
-        if (!exists) {
+        const convKey3 = `epc_commercial_order:${String(ord._id)}`;
+        if (!existingConversionKeys.has(convKey3)) {
+          existingConversionKeys.add(convKey3);
           const eventDt = ord.created_at || new Date();
           const touch = await resolveTouchAttribution(lead._id, eventDt, windowDays);
           await LeadConversion.create({
@@ -369,7 +379,14 @@ const syncLiveConversions = async () => {
     }
   }
 
-  return { synced: newConversionsCount };
+    _lastSyncAt = Date.now();
+    _lastSyncResult = { synced: newConversionsCount };
+    return _lastSyncResult;
+  })().finally(() => {
+    _syncInFlight = null;
+  });
+
+  return _syncInFlight;
 };
 
 /**
