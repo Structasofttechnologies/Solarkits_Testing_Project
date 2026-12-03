@@ -67,6 +67,7 @@ export default function CheckOut() {
   const quoteIdParam = searchParams.get("quote_id");
   const cart = useSelector((state) => state.slice.cart);
   const selectedDistrict = useSelector((state) => state.slice.selectedDistrict);
+  const selectedPincode = useSelector((state) => state.slice.selectedPincode);
   const { user } = useSelector((state) => state.auth_slice);
 
   // Official Quotation State
@@ -315,6 +316,34 @@ export default function CheckOut() {
     return Object.values(groups);
   }, [cart]);
 
+  // Restore Checkout Draft Continuity (deliveryAddress, utrNumber, payFullAmount)
+  const draftKey = `checkout_draft_${user?._id || user?.id || "guest"}`;
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem(draftKey);
+      if (!raw) return;
+      const saved = JSON.parse(raw);
+      if (saved.deliveryAddress && !quoteData?.delivery_address_snapshot) {
+        setDeliveryAddress((prev) => ({
+          ...prev,
+          ...saved.deliveryAddress,
+        }));
+      }
+      if (saved.utrNumber) setUtrNumber(saved.utrNumber);
+      if (typeof saved.payFullAmount === "boolean") setPayFullAmount(saved.payFullAmount);
+    } catch (_) { }
+  }, [draftKey]);
+
+  useEffect(() => {
+    if (orderConfirmed) {
+      try { sessionStorage.removeItem(draftKey); } catch (_) { }
+      return;
+    }
+    try {
+      sessionStorage.setItem(draftKey, JSON.stringify({ deliveryAddress, utrNumber, payFullAmount }));
+    } catch (_) { }
+  }, [draftKey, deliveryAddress, utrNumber, payFullAmount, orderConfirmed]);
+
   // Delivery Address State
   const [deliveryAddress, setDeliveryAddress] = useState({
     line: "",
@@ -404,16 +433,77 @@ export default function CheckOut() {
     if (quoteData && quoteData.delivery_address_snapshot) return; // Keep official quotation delivery address
     if (user || selectedState || selectedDistrict || cart.length > 0) {
       const pinFromCart = cart.find((k) => k.delivery_pincode)?.delivery_pincode;
+      const defaultPin = selectedPincode || pinFromCart || user?.pincode || user?.primaryLocation?.pincode || "";
       setDeliveryAddress((prev) => ({
         line: prev.line || user?.address || "",
-        pincode: pinFromCart || prev.pincode || user?.pincode || "",
-        district_name: prev.district_name || selectedDistrict?.name || user?.district_name || "",
-        state_name: prev.state_name || selectedState?.name || user?.state_name || "",
+        pincode: prev.pincode || defaultPin,
+        district_name: selectedDistrict?.name || prev.district_name || user?.district_name || "",
+        state_name: selectedState?.name || prev.state_name || user?.state_name || "",
         contact_name: prev.contact_name || user?.name || "EPC Contractor",
         contact_phone: prev.contact_phone || user?.whatsapp || user?.mobile || "",
       }));
     }
-  }, [user, selectedState, selectedDistrict, cart, quoteData]);
+  }, [user, selectedState, selectedDistrict, selectedPincode, cart, quoteData]);
+
+  // Helper: validate UTR / Transaction Reference Number (12-22 alphanumeric, >=1 digit, not repeated chars)
+  const utrValidationError = useMemo(() => {
+    const clean = (utrNumber || "").trim().toUpperCase();
+    if (!clean) return null;
+    if (!/^[A-Z0-9]{12,22}$/.test(clean)) {
+      return "UTR / Ref No. must be 12 to 22 alphanumeric characters (no spaces or special characters).";
+    }
+    if (!/\d/.test(clean)) {
+      return "UTR / Ref No. must contain digits (e.g., HDFC0001928374 or 239847192834).";
+    }
+    if (/^(.)\1+$/.test(clean)) {
+      return "Please enter a valid bank UTR / Transaction Reference Number.";
+    }
+    return null;
+  }, [utrNumber]);
+
+  // Helper: validate 6-digit PIN code & state prefix match (e.g., Gujarat = 36-39, UP = 20-28)
+  const pincodeValidationError = useMemo(() => {
+    const pin = (deliveryAddress.pincode || "").trim();
+    if (!pin) return null;
+    if (!/^[1-9][0-9]{5}$/.test(pin)) {
+      return "Enter a valid 6-digit Indian PIN code.";
+    }
+    const stateLower = (deliveryAddress.state_name || selectedState?.name || "").trim().toLowerCase();
+    const prefix2 = parseInt(pin.slice(0, 2), 10);
+    const STATE_PIN_RANGES = {
+      "delhi": [[11, 11]],
+      "haryana": [[12, 13]],
+      "punjab": [[14, 16]],
+      "himachal pradesh": [[17, 17]],
+      "jammu and kashmir": [[18, 19]],
+      "ladakh": [[19, 19]],
+      "uttar pradesh": [[20, 28]],
+      "uttarakhand": [[24, 26]],
+      "rajasthan": [[30, 34]],
+      "gujarat": [[36, 39]],
+      "dadra and nagar haveli and daman and diu": [[39, 39]],
+      "maharashtra": [[40, 44]],
+      "goa": [[40, 40]],
+      "madhya pradesh": [[45, 48]],
+      "chhattisgarh": [[49, 49]],
+      "andhra pradesh": [[51, 53]],
+      "telangana": [[50, 50]],
+      "karnataka": [[56, 59]],
+      "tamil nadu": [[60, 64]],
+      "puducherry": [[60, 60]],
+      "kerala": [[67, 69]],
+      "west bengal": [[70, 74]],
+      "odisha": [[75, 77]],
+      "assam": [[78, 78]],
+      "bihar": [[80, 85]],
+      "jharkhand": [[81, 83]],
+    };
+    const ranges = STATE_PIN_RANGES[stateLower];
+    if (ranges && !ranges.some(([min, max]) => prefix2 >= min && prefix2 <= max)) {
+      return `PIN code ${pin} does not belong to ${deliveryAddress.state_name || selectedState?.name}.`;
+    }
+    return null;
+  }, [deliveryAddress.pincode, deliveryAddress.state_name, selectedState?.name]);
 
   // Fetch ICICI Virtual Account details and listen for real-time payment confirmation
   useEffect(() => {
@@ -1024,8 +1114,8 @@ export default function CheckOut() {
   const handleSubmitOfflineOrder = async (e) => {
     e.preventDefault();
 
-    if (!utrNumber.trim()) {
-      dispatch(setAlert({ type: "error", message: "Please enter the UTR / Transaction Reference Number." }));
+    if (!utrNumber.trim() || utrValidationError) {
+      dispatch(setAlert({ type: "error", message: utrValidationError || "Please enter a valid UTR / Transaction Reference Number." }));
       return;
     }
 
@@ -1097,8 +1187,8 @@ export default function CheckOut() {
         dispatch(setAlert({ type: "error", message: "Please provide Delivery / Installation Site Address." }));
         return;
       }
-      if (!deliveryAddress.pincode || deliveryAddress.pincode.trim().length < 6) {
-        dispatch(setAlert({ type: "error", message: "Please enter a valid 6-digit Delivery PIN Code." }));
+      if (!deliveryAddress.pincode || deliveryAddress.pincode.trim().length < 6 || pincodeValidationError) {
+        dispatch(setAlert({ type: "error", message: pincodeValidationError || "Please enter a valid 6-digit Delivery PIN Code." }));
         return;
       }
 
@@ -1880,8 +1970,11 @@ export default function CheckOut() {
                           maxLength={6}
                           onChange={(e) => setDeliveryAddress((prev) => ({ ...prev, pincode: e.target.value.replace(/\D/g, '') }))}
                           required
-                          className="font-mono font-bold"
+                          className={`font-mono font-bold ${pincodeValidationError ? "border-red-500" : ""}`}
                         />
+                        {pincodeValidationError && (
+                          <p className="text-[11px] font-bold text-red-600 mt-1">{pincodeValidationError}</p>
+                        )}
                       </div>
 
                       <div>
@@ -2017,23 +2110,32 @@ export default function CheckOut() {
                           </div>
                         </div>
 
-                        {/* Milestone 2 (Before Dispatch) */}
-                        <div className={`p-3.5 rounded-xl border transition-all ${payFullAmount ? "bg-blue-500/10 border-blue-500 ring-2 ring-blue-500/20 shadow-sm" : "bg-surface border-border"}`}>
-                          <div className="flex items-center justify-between mb-1.5">
-                            <span className="font-extrabold uppercase tracking-wider text-[11px] text-blue-700 dark:text-blue-300 flex items-center gap-1.5">
-                              <span className="w-2 h-2 rounded-full bg-blue-500"></span>
-                              {milestoneBreakdown.m2Title} ({milestoneBreakdown.m2Pct}%)
-                            </span>
-                            <span className="font-black text-blue-800 dark:text-blue-200 text-sm">
-                              ₹{milestoneBreakdown.remainingAmount.toLocaleString("en-IN")}
-                            </span>
+                        {/* Milestone 2 (Before Dispatch — Blurred/Locked until Milestone 1 is completed) */}
+                        <div className="relative">
+                          <div className={`p-3.5 rounded-xl border transition-all ${payFullAmount ? "bg-blue-500/10 border-blue-500 ring-2 ring-blue-500/20 shadow-sm" : "bg-surface border-border blur-[2.5px] opacity-55 pointer-events-none select-none"}`}>
+                            <div className="flex items-center justify-between mb-1.5">
+                              <span className="font-extrabold uppercase tracking-wider text-[11px] text-blue-700 dark:text-blue-300 flex items-center gap-1.5">
+                                <span className="w-2 h-2 rounded-full bg-blue-500"></span>
+                                {milestoneBreakdown.m2Title} ({milestoneBreakdown.m2Pct}%)
+                              </span>
+                              <span className="font-black text-blue-800 dark:text-blue-200 text-sm">
+                                ₹{milestoneBreakdown.remainingAmount.toLocaleString("en-IN")}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-text-secondary leading-relaxed">
+                              {milestoneBreakdown.m2Desc}
+                            </p>
+                            <div className="mt-2 text-[10px] font-bold text-blue-700 dark:text-blue-400">
+                              ○ Status: Due Before Warehouse Dispatch
+                            </div>
                           </div>
-                          <p className="text-[11px] text-text-secondary leading-relaxed">
-                            {milestoneBreakdown.m2Desc}
-                          </p>
-                          <div className="mt-2 text-[10px] font-bold text-blue-700 dark:text-blue-400">
-                            ○ Status: Due Before Warehouse Dispatch
-                          </div>
+                          {!payFullAmount && (
+                            <div className="absolute inset-0 flex items-center justify-center">
+                              <span className="px-3 py-1.5 rounded-full bg-slate-900/85 text-white text-[11px] font-bold shadow-md">
+                                🔒 Unlocks for 2nd Payment (Before Dispatch)
+                              </span>
+                            </div>
+                          )}
                         </div>
                       </div>
 
@@ -2084,10 +2186,14 @@ export default function CheckOut() {
                       <CustomInput
                         placeholder="e.g. HDFC0001928374 or 239847192834"
                         value={utrNumber}
-                        onChange={(e) => setUtrNumber(e.target.value.toUpperCase())}
+                        maxLength={22}
+                        onChange={(e) => setUtrNumber(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
                         required
-                        className="font-mono uppercase font-bold"
+                        className={`font-mono uppercase font-bold ${utrValidationError ? "border-red-500" : ""}`}
                       />
+                      {utrValidationError && (
+                        <p className="text-[11px] font-bold text-red-600 mt-1">{utrValidationError}</p>
+                      )}
                     </div>
 
                     <div>

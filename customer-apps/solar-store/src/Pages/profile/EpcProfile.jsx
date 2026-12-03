@@ -883,6 +883,30 @@ export default function EpcProfile() {
             </div>
           )}
 
+          {/* Unverified Primary GSTIN Notice (e.g., Legacy / Unverified Account) */}
+          {account.gstin && !account.is_gstin_active && account.gst_verification_status === "unverified" && (
+            <div className="bg-amber-50 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <p className="text-xs font-black text-amber-900 dark:text-amber-200 uppercase tracking-wider">
+                  GSTIN Not Yet Admin-Verified ({account.gstin})
+                </p>
+                <p className="text-xs text-amber-800 dark:text-amber-300">
+                  Your GSTIN <strong className="font-mono">{account.gstin}</strong> is currently unverified. Submit it at Checkout or via "Onboard Another State" for Admin verification to activate ordering.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setStateOtpStep(1);
+                  setShowAddStateModal(true);
+                }}
+                className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shrink-0 cursor-pointer"
+              >
+                Verify GSTIN Now
+              </button>
+            </div>
+          )}
+
           {/* Onboarded States Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {profileData?.onboarded_states?.map((st) => {
