@@ -86,6 +86,8 @@ const METRICS = [
   { id: 'confirmedOrders', label: 'Confirmed Orders', unit: '' },
   { id: 'enquiries', label: 'Enquiries', unit: '' },
   { id: 'activeEpcs', label: 'Active EPCs', unit: '' },
+  { id: 'buyerEpcs', label: 'Buyer EPCs', unit: '' },
+  { id: 'verifiedEpcs', label: 'Verified EPCs', unit: '' },
   { id: 'registeredEpcs', label: 'Registered EPCs', unit: '' },
 ];
 
@@ -121,6 +123,10 @@ export default function DashboardClusterMapSection({
   useEffect(() => {
     if (epcStatusFilter === 'active') {
       setSelectedMetric('activeEpcs');
+    } else if (epcStatusFilter === 'buyer') {
+      setSelectedMetric('buyerEpcs');
+    } else if (epcStatusFilter === 'verified') {
+      setSelectedMetric('verifiedEpcs');
     } else if (epcStatusFilter === 'registered') {
       setSelectedMetric('registeredEpcs');
     }
@@ -220,11 +226,13 @@ export default function DashboardClusterMapSection({
   const districtPaths = geoBundle?.districtPaths || EMPTY_ARR;
   const stateBoundaryPaths = geoBundle?.stateBoundaryPaths || EMPTY_ARR;
 
-  // Compute Cluster Regional EPC Badges (respects activeEpcs vs registeredEpcs)
+  // Compute Cluster Regional EPC Badges (respects active/buyer/verified/registered EPC metric)
   const clusterEpcBadges = useMemo(() => {
     if (!pathGenerator || !districtFeatures.length) return [];
     const badges = [];
-    const useActive = selectedMetric === 'activeEpcs';
+    const epcMetricKey = ['activeEpcs', 'buyerEpcs', 'verifiedEpcs', 'registeredEpcs'].includes(selectedMetric)
+      ? selectedMetric
+      : 'registeredEpcs';
 
     clusters.forEach((c) => {
       const cluDistClean = new Set((c.districts || []).map(clean));
@@ -251,9 +259,7 @@ export default function DashboardClusterMapSection({
         if (validCount > 0) {
           const cx = sumX / validCount;
           const cy = sumY / validCount;
-          const epcCount = useActive
-            ? (Number(c.activeEpcs) || 0)
-            : (Number(c.registeredEpcs ?? c.activeEpcs) || 0);
+          const epcCount = Number(c[epcMetricKey] ?? c.registeredEpcs ?? c.activeEpcs) || 0;
 
           badges.push({
             clusterId: c.id,
@@ -264,6 +270,8 @@ export default function DashboardClusterMapSection({
             status: c.status,
             epcCount,
             activeEpcs: c.activeEpcs || 0,
+            buyerEpcs: c.buyerEpcs || 0,
+            verifiedEpcs: c.verifiedEpcs || 0,
             registeredEpcs: c.registeredEpcs ?? c.activeEpcs ?? 0,
             cx,
             cy,
@@ -275,11 +283,13 @@ export default function DashboardClusterMapSection({
     return badges;
   }, [clusters, districtFeatures, selectedMetric, pathGenerator, projection]);
 
-  // Compute District-level EPC Badges within Clusters (respects activeEpcs vs registeredEpcs)
+  // Compute District-level EPC Badges within Clusters
   const clusterDistrictEpcBadges = useMemo(() => {
     if (!pathGenerator || !districtFeatures.length) return [];
     const badges = [];
-    const useActive = selectedMetric === 'activeEpcs';
+    const epcMetricKey = ['activeEpcs', 'buyerEpcs', 'verifiedEpcs', 'registeredEpcs'].includes(selectedMetric)
+      ? selectedMetric
+      : 'registeredEpcs';
 
     districtFeatures.forEach((feat) => {
       const dName = feat.properties?.district || '';
@@ -295,9 +305,7 @@ export default function DashboardClusterMapSection({
         const distMetric = (clu?.districtMetrics || []).find(
           (dm) => clean(dm.district) === dKey
         );
-        const count = useActive
-          ? (distMetric?.activeEpcs || 0)
-          : (distMetric?.registeredEpcs ?? distMetric?.activeEpcs ?? 0);
+        const count = Number(distMetric?.[epcMetricKey] ?? distMetric?.registeredEpcs ?? distMetric?.activeEpcs) || 0;
 
         if (count > 0) {
           const pt = getFeatureCentroid(feat, pathGenerator, projection);
@@ -347,6 +355,8 @@ export default function DashboardClusterMapSection({
         confirmedOrders: 'clusterOrders',
         enquiries: 'clusterEnquiries',
         activeEpcs: 'clusterActiveEpcs',
+        buyerEpcs: 'clusterBuyerEpcs',
+        verifiedEpcs: 'clusterVerifiedEpcs',
         registeredEpcs: 'clusterRegisteredEpcs',
       };
       const val = Number(clusterMeta[metricFieldMap[selectedMetric] || 'clusterRevenue']) || 0;
@@ -993,9 +1003,21 @@ export default function DashboardClusterMapSection({
                     {/* Metric Badges */}
                     <div className="flex items-center justify-between gap-1 mt-2 pt-2 border-t border-border/40 text-[11px] ml-4 font-semibold">
                       <span className="text-text-secondary">
-                        {selectedMetric === 'registeredEpcs' ? 'Reg. EPCs' : 'Active EPCs'}:{' '}
+                        {selectedMetric === 'registeredEpcs'
+                          ? 'Reg. EPCs'
+                          : selectedMetric === 'verifiedEpcs'
+                            ? 'Verified EPCs'
+                            : selectedMetric === 'buyerEpcs'
+                              ? 'Buyer EPCs'
+                              : 'Active EPCs'}:{' '}
                         <strong className="text-text-primary dark:text-text-primary-dark">
-                          {selectedMetric === 'registeredEpcs' ? (c.registeredEpcs ?? c.activeEpcs) : c.activeEpcs}
+                          {selectedMetric === 'registeredEpcs'
+                            ? (c.registeredEpcs ?? c.activeEpcs)
+                            : selectedMetric === 'verifiedEpcs'
+                              ? (c.verifiedEpcs ?? 0)
+                              : selectedMetric === 'buyerEpcs'
+                                ? (c.buyerEpcs ?? 0)
+                                : c.activeEpcs}
                         </strong>
                       </span>
                       <span className="text-amber-600 dark:text-amber-400">

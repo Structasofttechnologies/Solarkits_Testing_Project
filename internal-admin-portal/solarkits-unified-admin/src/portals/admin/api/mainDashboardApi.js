@@ -109,4 +109,17 @@ export const mainDashboardApi = {
   getInsightsAi: async (params = {}, options = {}) => {
     return getReq('insights-ai', params, options);
   },
+
+  // 14. Admin EPC Active Window Settings
+  getEpcSettings: async () => {
+    const url = `${API_BASE}/epc-settings`;
+    const res = await axios.get(url, { headers: authHeaderObj(), timeout: 15000 });
+    return res.data;
+  },
+
+  updateEpcSettings: async (payload = {}) => {
+    const url = `${API_BASE}/epc-settings`;
+    const res = await axios.put(url, payload, { headers: authHeaderObj(), timeout: 15000 });
+    return res.data;
+  },
 };

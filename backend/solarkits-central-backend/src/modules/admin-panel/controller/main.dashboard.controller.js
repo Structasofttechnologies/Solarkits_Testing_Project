@@ -13,8 +13,22 @@ const {
   WarehouseComboKit: IndiaComboKit,
   FranchiseeCluster,
   FranchiseeClusterGoal,
+  SolarShopSettings,
 } = require('../models/india_solarshop_db');
 const { getArchivedIds } = require('../../../utils/archiveFilter');
+const {
+  DEFAULT_ACTIVE_EPC_DAYS,
+  clampActiveEpcDays,
+  resolveActiveEpcDays,
+  isEpcVerified,
+  isEpcBuyer,
+  isEpcActive,
+  isEpcPrevWindowActive,
+  filterEpcsByStatus,
+  buildEpcOrderStats,
+  unifyDashboardEpcs,
+  fetchDatabaseEpcSources,
+} = require('../services/dashboard.epc.helper');
 
 const {
   sendDeduplicatedAdminAlert,
@@ -96,7 +110,7 @@ const EPC_QUOTE_SELECT =
   'territory.state_name territory.district_name total_kw kit_capacity_kw quantity total_amount_paise combo_kit_id combo_kit_snapshot.name status lost_reason created_at';
 
 const EPC_ORDER_SELECT =
-  'epc_id order_status grand_total_paise offline_payment.verification_status offline_payment.amount_paid order_load_metrics.total_kw is_trial_order order_type delivery_address.state_name delivery_address.district_name items.combo_kit_id items.kit_id items.item_name items.name items.quantity items.kit_capacity_kw items.capacity_kw items.capacity items.cost_price_paise items.total_price_paise items.unit_price_paise payment_milestones created_at';
+  'epc_id customer_phone order_status grand_total_paise offline_payment.verification_status offline_payment.amount_paid order_load_metrics.total_kw is_trial_order order_type delivery_address.state_name delivery_address.district_name delivery_address.contact_phone items.combo_kit_id items.kit_id items.item_name items.name items.quantity items.kit_capacity_kw items.capacity_kw items.capacity items.cost_price_paise items.total_price_paise items.unit_price_paise payment_milestones created_at';
 
 const VALID_ORDER_STATUSES = [
   'confirmed',
@@ -260,41 +274,48 @@ const resolveVisitSite = (visit = {}) =>
   });
 
 /**
- * Shared EPC classification helpers matching Approved Active Rule:
- * - Registered EPC: Non-deleted, non-archived EpcAccount
- * - Verified EPC: GST active, valid GSTIN (>=10 chars & not Pending), or gst_verification_status contains 'verified'
- * - Active EPC: Verified EPC with activity within 30 days OR behavior_status active/loyal_repeat OR at least 1 non-cancelled order
+ * Shared EPC classification helpers are imported from ../services/dashboard.epc.helper.js:
+ * - Registered EPC: Deduplicated database EPC leads & accounts
+ * - Verified EPC: Onboarded EpcAccount with GST onboarded & verified by admin
+ * - Buyer EPC: Placed at least 1 non-cancelled order lifetime
+ * - Active EPC: Placed at least 1 non-cancelled order within admin-configured N days (default 30)
  */
-const isEpcVerified = (e = {}, includeApprovedStatus = false) =>
-  Boolean(
-    (includeApprovedStatus && (e.status === 'approved' || e.status === 'active')) ||
-    e.is_gstin_active ||
-    (e.gstin && e.gstin.length >= 10 && e.gstin !== 'Pending') ||
-    (e.gst_verification_status &&
-      e.gst_verification_status !== 'unverified' &&
-      String(e.gst_verification_status).toLowerCase().includes('verified'))
+const loadUnifiedDashboardEpcs = async ({
+  orders = null,
+  archivedEpcSet = null,
+  activeEpcDays = DEFAULT_ACTIVE_EPC_DAYS,
+  forceRefresh = false,
+} = {}) => {
+  const effectiveDays = clampActiveEpcDays(activeEpcDays);
+  const [sources, resolvedOrders, resolvedArchived] = await Promise.all([
+    cachedRun(bootstrapCache, 'dashboard_epc_sources', 30, fetchDatabaseEpcSources, forceRefresh),
+    orders !== null
+      ? Promise.resolve(orders)
+      : EpcOrder.find(
+          { order_status: { $ne: 'cancelled' } },
+          'epc_id customer_phone delivery_address.contact_phone grand_total_paise order_status created_at'
+        )
+          .lean()
+          .catch(() => []),
+    archivedEpcSet !== null
+      ? Promise.resolve(archivedEpcSet)
+      : getCachedArchivedEpcIds(forceRefresh).then((ids) => new Set(ids.map(String))),
+  ]);
+
+  const nonCancelledOrders = (resolvedOrders || []).filter(
+    (o) => o && o.order_status !== 'cancelled' && (!o.epc_id || !resolvedArchived.has(String(o.epc_id)))
   );
 
-const isEpcActive = (e = {}, epcOrderIds = null, thirtyDaysAgo = new Date(Date.now() - 30 * 86400000)) => {
-  if (!isEpcVerified(e)) return false;
-  const isRecent = Boolean(e.last_activity_at && new Date(e.last_activity_at) >= thirtyDaysAgo);
-  const hasBehaviorActive = e.behavior_status === 'active' || e.behavior_status === 'loyal_repeat';
-  const hasOrder = epcOrderIds ? epcOrderIds.has(String(e._id)) : false;
-  return isRecent || hasBehaviorActive || hasOrder;
-};
-
-const filterEpcsByStatus = (epcs = [], epcStatus = 'all', epcOrderIds = null) => {
-  const status = String(epcStatus || 'all').toLowerCase();
-  if (!status || status === 'all' || status === 'registered') return epcs;
-  const thirtyDaysAgo = new Date(Date.now() - 30 * 86400000);
-  if (status === 'verified') return epcs.filter((e) => isEpcVerified(e));
-  if (status === 'active') return epcs.filter((e) => isEpcActive(e, epcOrderIds, thirtyDaysAgo));
-  return epcs;
-};
-
-const getActiveEpcOrderIdSet = async () => {
-  const ids = await EpcOrder.distinct('epc_id', { order_status: { $ne: 'cancelled' }, epc_id: { $ne: null } }).catch(() => []);
-  return new Set((ids || []).map((id) => String(id)));
+  return unifyDashboardEpcs({
+    accounts: sources.accounts,
+    companies: sources.companies,
+    epcLeads: sources.epcLeads,
+    marketingLeads: sources.marketingLeads,
+    orders: nonCancelledOrders,
+    states: sources.geoStates,
+    districts: sources.geoDistricts,
+    activeEpcDays: effectiveDays,
+  });
 };
 
 const classifyTrafficSource = (v = {}) => {
@@ -519,8 +540,9 @@ const computeOverviewKpis = ({
   currLeads,
   prevLeads,
   allEpcs,
-  epcOrderIds = null,
+  epcOrderStats = null,
   epcStatus = 'all',
+  activeEpcDays = DEFAULT_ACTIVE_EPC_DAYS,
   currBdeLeads,
   prevBdeLeads,
   currQuotes,
@@ -550,12 +572,12 @@ const computeOverviewKpis = ({
     (l) => ['Interested', 'Follow-up', 'Onboarding Started', 'Onboarded'].includes(l.lead_status) || l.gst_verified
   ).length;
 
-  const filteredEpcs = filterEpcsByStatus(allEpcs, epcStatus, epcOrderIds);
+  const filteredEpcs = filterEpcsByStatus(allEpcs, epcStatus, epcOrderStats);
   const registeredEpcsCount = filteredEpcs.length;
   const verifiedEpcsCount = filteredEpcs.filter((e) => isEpcVerified(e)).length;
-
-  const thirtyDaysAgo = new Date(Date.now() - 30 * 86400000);
-  const activeEpcsCount = filteredEpcs.filter((e) => isEpcActive(e, epcOrderIds, thirtyDaysAgo)).length;
+  const buyerEpcsCount = filteredEpcs.filter((e) => isEpcBuyer(e, epcOrderStats)).length;
+  const activeEpcsCount = filteredEpcs.filter((e) => isEpcActive(e, epcOrderStats)).length;
+  const prevActiveEpcsCount = filteredEpcs.filter((e) => isEpcPrevWindowActive(e, epcOrderStats)).length;
 
   const currSalesLeads = currBdeLeads.length + currEnquiries;
   const prevSalesLeads = prevBdeLeads.length + prevEnquiries;
@@ -681,13 +703,22 @@ const computeOverviewKpis = ({
       sectionKey: 'epcs',
     },
     {
-      id: 'active_epcs',
-      title: 'Active EPCs',
-      current: activeEpcsCount,
-      previous: activeEpcsCount,
+      id: 'buyer_epcs',
+      title: 'Buyer EPCs',
+      current: buyerEpcsCount,
+      previous: buyerEpcsCount,
       format: 'number',
       pct: 0,
       trend: 'neutral',
+      sectionKey: 'epcs',
+    },
+    {
+      id: 'active_epcs',
+      title: `Active EPCs (${activeEpcDays}d)`,
+      current: activeEpcsCount,
+      previous: prevActiveEpcsCount,
+      format: 'number',
+      ...calcPctChange(activeEpcsCount, prevActiveEpcsCount),
       sectionKey: 'epcs',
     },
     {
@@ -946,52 +977,49 @@ const computeEnquiryFunnel = (leads) => {
   };
 };
 
-const computeEpcNetwork = (rawEpcs, allOrders, epcStatus = 'all') => {
-  const epcOrdersMap = new Map();
-  const epcOrderIds = new Set();
-  allOrders.forEach((o) => {
-    const eid = o.epc_id?.toString();
-    if (!eid) return;
-    epcOrderIds.add(eid);
-    let entry = epcOrdersMap.get(eid);
-    if (!entry) {
-      entry = { count: 0, orderValuePaise: 0 };
-      epcOrdersMap.set(eid, entry);
-    }
-    entry.count += 1;
-    entry.orderValuePaise += o.grand_total_paise || 0;
-  });
+const computeEpcNetwork = (
+  rawEpcs,
+  allOrders,
+  epcStatus = 'all',
+  activeEpcDays = DEFAULT_ACTIVE_EPC_DAYS,
+  precomputedOrderStats = null
+) => {
+  const effectiveDays = clampActiveEpcDays(activeEpcDays);
+  const orderStats = precomputedOrderStats || buildEpcOrderStats(allOrders, effectiveDays);
 
-  const allEpcs = filterEpcsByStatus(rawEpcs, epcStatus, epcOrderIds);
+  const allEpcs = filterEpcsByStatus(rawEpcs, epcStatus, orderStats);
   const totalEpcs = allEpcs.length;
   const verifiedEpcs = allEpcs.filter((e) => isEpcVerified(e)).length;
   const pendingVerification = allEpcs.filter(
-    (e) => e.gst_verification_status === 'pending_admin' || (!e.gst_verification_status && !e.gstin)
+    (e) => e.has_account !== false && (e.gst_verification_status === 'pending_admin' || (!isEpcVerified(e) && e.status !== 'rejected'))
   ).length;
   const rejectedEpcs = allEpcs.filter(
-    (e) => e.status === 'rejected' || (!isEpcVerified(e) && e.gst_verification_status === 'unverified')
+    (e) => e.status === 'rejected'
   ).length;
 
-  const epcsWithOrders = allEpcs.filter((e) => epcOrdersMap.has(e._id.toString())).length;
-  const epcsWithoutOrders = Math.max(0, totalEpcs - epcsWithOrders);
-
-  const thirtyDaysAgo = new Date(Date.now() - 30 * 86400000);
-  const activeEpcs = allEpcs.filter((e) => isEpcActive(e, epcOrderIds, thirtyDaysAgo)).length;
+  const buyerEpcs = allEpcs.filter((e) => isEpcBuyer(e, orderStats)).length;
+  const activeEpcs = allEpcs.filter((e) => isEpcActive(e, orderStats)).length;
+  const epcsWithOrders = buyerEpcs;
+  const epcsWithoutOrders = Math.max(0, totalEpcs - buyerEpcs);
+  const inactiveBuyerEpcs = Math.max(0, buyerEpcs - activeEpcs);
   const inactiveEpcs = Math.max(0, totalEpcs - activeEpcs);
 
   const topEpcs = allEpcs
-    .filter((e) => epcOrdersMap.has(e._id.toString()))
+    .filter((e) => isEpcBuyer(e, orderStats))
     .map((e) => {
-      const stats = epcOrdersMap.get(e._id.toString());
+      const stats = e._orderStats || {};
       return {
         id: e._id,
         name: e.company_name || e.name || 'Solar EPC Contractor',
         gstin: e.gstin || 'Unregistered',
         state: e.state_name || 'Regional',
         district: e.district_name || 'Central',
-        totalOrders: stats.count,
-        orderValue: Math.round(stats.orderValuePaise / 100),
-        lastActive: e.last_activity_at || e.updated_at || e.created_at,
+        totalOrders: stats.lifetimeOrders || e.lifetime_orders || 0,
+        recentOrders: stats.recentOrders || e.recent_orders || 0,
+        orderValue: Math.round((stats.orderValuePaise || e.order_value_paise || 0) / 100),
+        lastOrderAt: stats.lastOrderAt || e.last_order_at || null,
+        lastActive: stats.lastOrderAt || e.last_order_at || e.last_activity_at || e.updated_at || e.created_at,
+        isActive: isEpcActive(e, orderStats),
       };
     })
     .sort((a, b) => b.orderValue - a.orderValue)
@@ -1000,21 +1028,25 @@ const computeEpcNetwork = (rawEpcs, allOrders, epcStatus = 'all') => {
   return {
     success: true,
     data: {
+      activeEpcDays: effectiveDays,
       summary: {
         registeredEpcs: totalEpcs,
         verifiedEpcs,
+        buyerEpcs,
         pendingVerification,
         rejectedEpcs,
         activeEpcs,
         inactiveEpcs,
+        inactiveBuyerEpcs,
         epcsWithOrders,
         epcsWithoutOrders,
+        activeEpcDays: effectiveDays,
       },
       verificationFunnel: [
         { stage: 'Registered EPCs', count: totalEpcs },
         { stage: 'GST Verified', count: verifiedEpcs },
-        { stage: 'Active EPCs', count: activeEpcs },
-        { stage: 'EPCs with Orders', count: epcsWithOrders },
+        { stage: 'Buyer EPCs', count: buyerEpcs },
+        { stage: `Active EPCs (${effectiveDays}d)`, count: activeEpcs },
       ],
       topEpcs,
     },
@@ -1274,10 +1306,11 @@ const computeGeographyAnalytics = ({
   epcStatus = 'all',
   state = null,
   metric = 'revenue',
+  activeEpcDays = DEFAULT_ACTIVE_EPC_DAYS,
+  precomputedOrderStats = null,
 }) => {
-  const epcOrderIds = new Set(orders.map((o) => o.epc_id && String(o.epc_id)).filter(Boolean));
-  const thirtyDaysAgo = new Date(Date.now() - 30 * 86400000);
-  const epcs = filterEpcsByStatus(rawEpcs, epcStatus, epcOrderIds);
+  const orderStats = precomputedOrderStats || buildEpcOrderStats(orders, activeEpcDays);
+  const epcs = filterEpcsByStatus(rawEpcs, epcStatus, orderStats);
 
   const stateMap = {};
   const createStateBucket = (name, code) => ({
@@ -1286,6 +1319,8 @@ const computeGeographyAnalytics = ({
     visitors: 0,
     enquiries: 0,
     registeredEpcs: 0,
+    verifiedEpcs: 0,
+    buyerEpcs: 0,
     activeEpcs: 0,
     estimatedDemandKw: 0,
     confirmedOrders: 0,
@@ -1300,6 +1335,8 @@ const computeGeographyAnalytics = ({
         visitors: 0,
         enquiries: 0,
         registeredEpcs: 0,
+        verifiedEpcs: 0,
+        buyerEpcs: 0,
         activeEpcs: 0,
         estimatedDemandKw: 0,
         confirmedOrders: 0,
@@ -1327,7 +1364,15 @@ const computeGeographyAnalytics = ({
     stateMap[s].registeredEpcs += 1;
     dist.registeredEpcs += 1;
 
-    if (isEpcActive(e, epcOrderIds, thirtyDaysAgo)) {
+    if (isEpcVerified(e)) {
+      stateMap[s].verifiedEpcs += 1;
+      dist.verifiedEpcs += 1;
+    }
+    if (isEpcBuyer(e, orderStats)) {
+      stateMap[s].buyerEpcs += 1;
+      dist.buyerEpcs += 1;
+    }
+    if (isEpcActive(e, orderStats)) {
       stateMap[s].activeEpcs += 1;
       dist.activeEpcs += 1;
     }
@@ -1470,10 +1515,11 @@ const computeClusterGeographyAnalytics = ({
   orders,
   epcStatus = 'all',
   metric = 'revenue',
+  activeEpcDays = DEFAULT_ACTIVE_EPC_DAYS,
+  precomputedOrderStats = null,
 }) => {
-  const epcOrderIds = new Set(orders.map((o) => o.epc_id && String(o.epc_id)).filter(Boolean));
-  const thirtyDaysAgo = new Date(Date.now() - 30 * 86400000);
-  const epcs = filterEpcsByStatus(rawEpcs, epcStatus, epcOrderIds);
+  const orderStats = precomputedOrderStats || buildEpcOrderStats(orders, activeEpcDays);
+  const epcs = filterEpcsByStatus(rawEpcs, epcStatus, orderStats);
 
   const ordersIdx = buildTerritoryIndex(
     orders,
@@ -1516,6 +1562,8 @@ const computeClusterGeographyAnalytics = ({
     let clusterDemandKw = 0;
     let clusterEnquiries = 0;
     let clusterActiveEpcs = 0;
+    let clusterBuyerEpcs = 0;
+    let clusterVerifiedEpcs = 0;
     let clusterRegisteredEpcs = 0;
 
     const districtMetrics = {};
@@ -1528,6 +1576,8 @@ const computeClusterGeographyAnalytics = ({
         demandKw: 0,
         enquiries: 0,
         activeEpcs: 0,
+        buyerEpcs: 0,
+        verifiedEpcs: 0,
         registeredEpcs: 0,
       };
       cleanToOrigDistrict.set(cleanGeoKey(d), d);
@@ -1570,12 +1620,18 @@ const computeClusterGeographyAnalytics = ({
 
     epcsIdx.getForCluster(clusterStateClean, assignedDistricts).forEach((e) => {
       clusterRegisteredEpcs += 1;
-      const epcActive = isEpcActive(e, epcOrderIds, thirtyDaysAgo);
+      const epcVerified = isEpcVerified(e);
+      const epcBuyer = isEpcBuyer(e, orderStats);
+      const epcActive = isEpcActive(e, orderStats);
+      if (epcVerified) clusterVerifiedEpcs += 1;
+      if (epcBuyer) clusterBuyerEpcs += 1;
       if (epcActive) clusterActiveEpcs += 1;
 
       const matchedDistrict = cleanToOrigDistrict.get(cleanGeoKey(e.district_name));
       if (matchedDistrict && districtMetrics[matchedDistrict]) {
         districtMetrics[matchedDistrict].registeredEpcs += 1;
+        if (epcVerified) districtMetrics[matchedDistrict].verifiedEpcs += 1;
+        if (epcBuyer) districtMetrics[matchedDistrict].buyerEpcs += 1;
         if (epcActive) districtMetrics[matchedDistrict].activeEpcs += 1;
       }
     });
@@ -1612,6 +1668,8 @@ const computeClusterGeographyAnalytics = ({
       confirmedOrders: clusterOrders,
       enquiries: clusterEnquiries,
       activeEpcs: clusterActiveEpcs,
+      buyerEpcs: clusterBuyerEpcs,
+      verifiedEpcs: clusterVerifiedEpcs,
       registeredEpcs: clusterRegisteredEpcs,
     };
 
@@ -1633,6 +1691,8 @@ const computeClusterGeographyAnalytics = ({
         clusterOrders,
         clusterEnquiries,
         clusterActiveEpcs,
+        clusterBuyerEpcs,
+        clusterVerifiedEpcs,
         clusterRegisteredEpcs,
       };
     });
@@ -1648,6 +1708,8 @@ const computeClusterGeographyAnalytics = ({
     totalOrders: clusterSummaries.reduce((sum, c) => sum + c.confirmedOrders, 0),
     totalEnquiries: clusterSummaries.reduce((sum, c) => sum + c.enquiries, 0),
     totalActiveEpcs: clusterSummaries.reduce((sum, c) => sum + c.activeEpcs, 0),
+    totalBuyerEpcs: clusterSummaries.reduce((sum, c) => sum + c.buyerEpcs, 0),
+    totalVerifiedEpcs: clusterSummaries.reduce((sum, c) => sum + c.verifiedEpcs, 0),
     totalRegisteredEpcs: clusterSummaries.reduce((sum, c) => sum + c.registeredEpcs, 0),
     totalDistrictsCovered: Object.keys(districtClusterMap).length,
   };
@@ -1815,24 +1877,15 @@ const computeInsightsAi = ({
   websiteLeads,
   configuredKits,
   benchmarkThreshold = 50,
+  activeEpcDays = DEFAULT_ACTIVE_EPC_DAYS,
+  precomputedOrderStats = null,
 }) => {
-  const epcOrdersMap = new Map();
-  orders.forEach((o) => {
-    const eid = o.epc_id?.toString();
-    if (!eid) return;
-    epcOrdersMap.set(eid, (epcOrdersMap.get(eid) || 0) + 1);
-  });
+  const effectiveDays = clampActiveEpcDays(activeEpcDays);
+  const orderStats = precomputedOrderStats || buildEpcOrderStats(orders, effectiveDays);
 
-  const thirtyDaysAgo = new Date(Date.now() - 30 * 86400000);
-  const checkEpcVerified = (e) => isEpcVerified(e, true);
-  const checkEpcActive = (e) =>
-    Boolean(
-      e.status === 'approved' ||
-      e.status === 'active' ||
-      e.is_gstin_active ||
-      (e.last_activity_at && new Date(e.last_activity_at) >= thirtyDaysAgo) ||
-      epcOrdersMap.has(e._id.toString())
-    );
+  const checkEpcVerified = (e) => isEpcVerified(e);
+  const checkEpcBuyer = (e) => isEpcBuyer(e, orderStats);
+  const checkEpcActive = (e) => isEpcActive(e, orderStats);
 
   const goalsByCluster = new Map();
   clusterGoals.forEach((g) => {
@@ -1840,14 +1893,22 @@ const computeInsightsAi = ({
   });
 
   const epcTerritoryIdx = buildTerritoryIndex(allEpcs, (e) => e.state_name, (e) => e.district_name);
-  const leadTerritoryIdx = buildTerritoryIndex(leads, (l) => l.state_name, (l) => l.district_name);
-  const webLeadTerritoryIdx = buildTerritoryIndex(websiteLeads, (w) => w.state_name, (w) => w.district_name);
-
+  const epcsByClusterId = new Map();
   const epcsByFranchisee = new Map();
   allEpcs.forEach((e) => {
+    if (e.cluster_id) {
+      const cid = String(e.cluster_id);
+      let arr = epcsByClusterId.get(cid);
+      if (!arr) {
+        arr = [];
+        epcsByClusterId.set(cid, arr);
+      }
+      arr.push(e);
+    }
     const ids = new Set();
     if (e.onboarded_by_reseller_id) ids.add(String(e.onboarded_by_reseller_id));
     if (e.primary_reseller_id) ids.add(String(e.primary_reseller_id));
+    if (e.assigned_franchisee_id) ids.add(String(e.assigned_franchisee_id));
     ids.forEach((fid) => {
       let arr = epcsByFranchisee.get(fid);
       if (!arr) {
@@ -1906,16 +1967,17 @@ const computeInsightsAi = ({
     const storeName = hasFranchisee ? c.assigned_franchisee_id.store_name || `${c.cluster_name} Store` : 'N/A';
 
     const territoryEpcs = epcTerritoryIdx.getForCluster(clusterStateClean, assignedDistricts);
+    const taggedClusterEpcs = epcsByClusterId.get(String(c._id)) || [];
     const franchiseeEpcs = franchiseeId ? epcsByFranchisee.get(franchiseeId) || [] : [];
-    const clusterEpcs = hasFranchisee && franchiseeEpcs.length > 0 ? franchiseeEpcs : territoryEpcs;
+    const clusterEpcSet = new Set([...territoryEpcs, ...taggedClusterEpcs, ...franchiseeEpcs]);
+    const clusterEpcs = Array.from(clusterEpcSet);
 
     const registeredEpcs = clusterEpcs.length;
     const verifiedEpcs = clusterEpcs.filter(checkEpcVerified).length;
+    const buyerEpcs = clusterEpcs.filter(checkEpcBuyer).length;
     const activeEpcs = clusterEpcs.filter(checkEpcActive).length;
 
-    const clusterLeads = leadTerritoryIdx.getForCluster(clusterStateClean, assignedDistricts);
-    const clusterWebLeads = webLeadTerritoryIdx.getForCluster(clusterStateClean, assignedDistricts);
-    const misPotential = clusterLeads.length + clusterWebLeads.length + territoryEpcs.length;
+    const misPotential = registeredEpcs;
 
     const clusterGoal = goalsByCluster.get(c._id.toString());
     const epcTarget = clusterGoal?.annual_epc_goal || benchmarkThreshold;
@@ -1990,6 +2052,7 @@ const computeInsightsAi = ({
       misPotential,
       registeredEpcs,
       verifiedEpcs,
+      buyerEpcs,
       activeEpcs,
       franchiseeAvailability: hasFranchisee ? 'Available' : 'Not Available',
       franchiseeName,
@@ -2013,6 +2076,7 @@ const computeInsightsAi = ({
         store: storeName,
         registeredEpcs,
         verifiedEpcs,
+        buyerEpcs,
         activeEpcs,
         activeEpcTarget: epcTarget,
         remainingEpcTarget: epcGap,
@@ -2352,7 +2416,7 @@ const computeInsightsAi = ({
   const stateActiveRows = rankGrouped(Array.from(stateActiveSales.values()), 'state', 'confirmedQuantity', 'confirmedOrderValue');
   const statePotentialRows = rankGrouped(Array.from(statePotentialDemand.values()), 'state', 'pendingKitDemand', 'potentialOrderValue');
 
-  return {
+      return {
     success: true,
     data: {
       overview: {
@@ -2362,6 +2426,7 @@ const computeInsightsAi = ({
         activeKitsCount: new Set(clusterActiveRows.map((r) => r.kitName)).size,
         potentialKitsCount: new Set(clusterPotentialRows.map((r) => r.kitName)).size,
         benchmarkThreshold,
+        activeEpcDays: effectiveDays,
       },
       clusterPotential: clusterPotentialList,
       campaignSuggestions: campaignSuggestionsList,
@@ -2524,7 +2589,8 @@ exports.get_dashboard_bootstrap = async (req, res) => {
       force
     );
 
-    return res.status(200).json({ success: true, data });
+    const activeEpcDays = await resolveActiveEpcDays();
+    return res.status(200).json({ success: true, data: { ...data, activeEpcDays } });
   } catch (error) {
     console.error('[MainDashboard] Bootstrap error:', error);
     return res.status(500).json({ success: false, message: 'Failed to load dashboard bootstrap masters', error: error.message });
@@ -2550,11 +2616,13 @@ exports.get_dashboard_summary = async (req, res) => {
       bde_id = 'all',
       minEpcs,
       epcBenchmark,
+      activeEpcDays: queryActiveEpcDays,
     } = req.query;
 
     const force = isForceRefresh(req.query);
     const benchmarkThreshold = Math.max(1, Number(minEpcs || epcBenchmark) || 50);
-    const cacheKey = `summary:${dateRange}:${startDate}:${endDate}:${state}:${district}:${epcStatus}:${website}:${metric}:${status}:${bde_id}:${benchmarkThreshold}`;
+    const effectiveActiveEpcDays = await resolveActiveEpcDays(queryActiveEpcDays);
+    const cacheKey = `summary:${dateRange}:${startDate}:${endDate}:${state}:${district}:${epcStatus}:${website}:${metric}:${status}:${bde_id}:${benchmarkThreshold}:${effectiveActiveEpcDays}`;
 
     const payload = await cachedRun(
       dashboardCache,
@@ -2587,7 +2655,6 @@ exports.get_dashboard_summary = async (req, res) => {
         const [
           windowVisits,
           geoVisitGroups,
-          allEpcs,
           archivedEpcIds,
           allEpcLeads,
           allWebsiteLeads,
@@ -2610,7 +2677,6 @@ exports.get_dashboard_summary = async (req, res) => {
               },
             },
           ]).catch(() => []),
-          EpcAccount.find({ deleted_at: null, is_archived: { $ne: true } }, EPC_ACCOUNT_SELECT).lean().catch(() => []),
           getCachedArchivedEpcIds(force),
           EpcLead.find({}, EPC_LEAD_SELECT).lean().catch(() => []),
           WebsiteEpcLead.find({}, 'state_name district_name created_at').lean().catch(() => []),
@@ -2639,6 +2705,17 @@ exports.get_dashboard_summary = async (req, res) => {
         ]);
 
         const archivedEpcSet = new Set(archivedEpcIds.map(String));
+        const nonCancelledOrders = allRelevantOrders.filter((o) => o.order_status !== 'cancelled');
+        const nonCancelledNonArchivedOrders = nonCancelledOrders.filter(
+          (o) => !o.epc_id || !archivedEpcSet.has(String(o.epc_id))
+        );
+
+        const { unifiedEpcs: allEpcs, orderStats } = await loadUnifiedDashboardEpcs({
+          orders: nonCancelledNonArchivedOrders,
+          archivedEpcSet,
+          activeEpcDays: effectiveActiveEpcDays,
+          forceRefresh: force,
+        });
 
         // Partition date-windowed & geo-filtered subsets in memory
         const currVisitsAllSites = windowVisits.filter((v) => inDateWindow(v.created_at, currentStart, currentEnd));
@@ -2687,11 +2764,6 @@ exports.get_dashboard_summary = async (req, res) => {
             matchesGeoFields(o.delivery_address?.state_name, o.delivery_address?.district_name, state, district)
         );
 
-        const nonCancelledOrders = allRelevantOrders.filter((o) => o.order_status !== 'cancelled');
-        const epcOrderIdsAll = new Set(nonCancelledOrders.map((o) => o.epc_id && String(o.epc_id)).filter(Boolean));
-        const nonCancelledNonArchivedOrders = nonCancelledOrders.filter(
-          (o) => !o.epc_id || !archivedEpcSet.has(String(o.epc_id))
-        );
         const geoOrdersNonArchived = nonCancelledNonArchivedOrders.filter((o) =>
           matchesGeoFields(o.delivery_address?.state_name, o.delivery_address?.district_name, state, district)
         );
@@ -2705,8 +2777,9 @@ exports.get_dashboard_summary = async (req, res) => {
           currLeads: currLeadsGeo,
           prevLeads: prevLeadsGeo,
           allEpcs: geoEpcs,
-          epcOrderIds: epcOrderIdsAll,
+          epcOrderStats: orderStats,
           epcStatus,
+          activeEpcDays: effectiveActiveEpcDays,
           currBdeLeads: currBdeLeadsGeo,
           prevBdeLeads: prevBdeLeadsGeo,
           currQuotes: currQuotesGeo,
@@ -2719,7 +2792,13 @@ exports.get_dashboard_summary = async (req, res) => {
 
         const websitePerformance = computeWebsitePerformance(currVisitsAllSites, website);
         const enquiryFunnel = computeEnquiryFunnel(currLeadsGeo);
-        const epcNetwork = computeEpcNetwork(geoEpcs, nonCancelledNonArchivedOrders, epcStatus);
+        const epcNetwork = computeEpcNetwork(
+          geoEpcs,
+          nonCancelledNonArchivedOrders,
+          epcStatus,
+          effectiveActiveEpcDays,
+          orderStats
+        );
         const salesPipeline = computeSalesPipeline(currBdeLeadsGeo, currLeadsGeo, currQuotesAllGeo, currOrdersAllGeo);
         const conversions = computeConversionAnalytics({
           visits: currVisitsWeb,
@@ -2744,6 +2823,8 @@ exports.get_dashboard_summary = async (req, res) => {
           epcStatus,
           state,
           metric,
+          activeEpcDays: effectiveActiveEpcDays,
+          precomputedOrderStats: orderStats,
         });
         const clusterGeography = computeClusterGeographyAnalytics({
           clusters,
@@ -2752,6 +2833,8 @@ exports.get_dashboard_summary = async (req, res) => {
           orders: nonCancelledOrders,
           epcStatus,
           metric,
+          activeEpcDays: effectiveActiveEpcDays,
+          precomputedOrderStats: orderStats,
         });
         const revenueMargin = computeRevenueMargin(currOrdersGeo, configuredKits);
         const campaignPerformance = computeCampaignPerformance(campaigns);
@@ -2765,11 +2848,14 @@ exports.get_dashboard_summary = async (req, res) => {
           websiteLeads: allWebsiteLeads,
           configuredKits,
           benchmarkThreshold,
+          activeEpcDays: effectiveActiveEpcDays,
+          precomputedOrderStats: orderStats,
         });
 
         return {
           success: true,
           timestamp: new Date().toISOString(),
+          meta: { activeEpcDays: effectiveActiveEpcDays },
           data: {
             overview: overview.data,
             websitePerformance: websitePerformance.data,
@@ -2806,16 +2892,17 @@ exports.get_dashboard_summary = async (req, res) => {
 
 exports.get_overview_kpis = async (req, res) => {
   try {
-    const { dateRange, startDate, endDate, state, district, website, epcStatus } = req.query;
+    const { dateRange, startDate, endDate, state, district, website, epcStatus, activeEpcDays: queryActiveEpcDays } = req.query;
     const { currentStart, currentEnd, prevStart, prevEnd } = getDateRanges(dateRange, startDate, endDate);
+    const force = isForceRefresh(req.query);
+    const effectiveActiveEpcDays = await resolveActiveEpcDays(queryActiveEpcDays);
 
     const [
       currVisits,
       prevVisits,
       currLeads,
       prevLeads,
-      allEpcs,
-      epcOrderIds,
+      unifiedBundle,
       currBdeLeads,
       prevBdeLeads,
       currQuotes,
@@ -2835,13 +2922,7 @@ exports.get_overview_kpis = async (req, res) => {
       EpcLead.find(applyGeoQuery(buildDateMatch('created_at', prevStart, prevEnd), state, district), EPC_LEAD_SELECT)
         .lean()
         .catch(() => []),
-      EpcAccount.find(
-        applyGeoQuery({ deleted_at: null, is_archived: { $ne: true } }, state, district),
-        EPC_ACCOUNT_SELECT
-      )
-        .lean()
-        .catch(() => []),
-      getActiveEpcOrderIdSet(),
+      loadUnifiedDashboardEpcs({ activeEpcDays: effectiveActiveEpcDays, forceRefresh: force }),
       BDELead.find(applyGeoQuery(buildDateMatch('created_at', currentStart, currentEnd), state, district), BDE_LEAD_SELECT)
         .lean()
         .catch(() => []),
@@ -2874,15 +2955,20 @@ exports.get_overview_kpis = async (req, res) => {
         .catch(() => []),
     ]);
 
+    const geoEpcs = (unifiedBundle.unifiedEpcs || []).filter((e) =>
+      matchesGeoFields(e.state_name, e.district_name, state, district)
+    );
+
     return res.status(200).json(
       computeOverviewKpis({
         currVisits,
         prevVisits,
         currLeads,
         prevLeads,
-        allEpcs,
-        epcOrderIds,
+        allEpcs: geoEpcs,
+        epcOrderStats: unifiedBundle.orderStats,
         epcStatus,
+        activeEpcDays: effectiveActiveEpcDays,
         currBdeLeads,
         prevBdeLeads,
         currQuotes,
@@ -2946,23 +3032,31 @@ exports.get_enquiry_funnel = async (req, res) => {
 
 exports.get_epc_network = async (req, res) => {
   try {
-    const { state, district, epcStatus } = req.query;
-    const query = { deleted_at: null, is_archived: { $ne: true } };
-    if (state && state !== 'all') query.state_name = { $regex: new RegExp(`^${escapeRegex(state.trim())}$`, 'i') };
-    if (district && district !== 'all') query.district_name = { $regex: new RegExp(`^${escapeRegex(district.trim())}$`, 'i') };
+    const { state, district, epcStatus, activeEpcDays: queryActiveEpcDays } = req.query;
+    const force = isForceRefresh(req.query);
+    const effectiveActiveEpcDays = await resolveActiveEpcDays(queryActiveEpcDays);
 
-    const archivedEpcIds = await getCachedArchivedEpcIds(isForceRefresh(req.query));
-    const [rawEpcs, allOrders] = await Promise.all([
-      EpcAccount.find(query, EPC_ACCOUNT_SELECT).lean().catch(() => []),
-      EpcOrder.find(
-        { order_status: { $ne: 'cancelled' }, epc_id: { $nin: archivedEpcIds } },
-        'epc_id grand_total_paise'
-      )
-        .lean()
-        .catch(() => []),
-    ]);
+    const archivedEpcIds = await getCachedArchivedEpcIds(force);
+    const archivedEpcSet = new Set(archivedEpcIds.map(String));
+    const allOrders = await EpcOrder.find(
+      { order_status: { $ne: 'cancelled' }, epc_id: { $nin: archivedEpcIds } },
+      'epc_id customer_phone delivery_address.contact_phone grand_total_paise order_status created_at'
+    )
+      .lean()
+      .catch(() => []);
 
-    return res.status(200).json(computeEpcNetwork(rawEpcs, allOrders, epcStatus));
+    const { unifiedEpcs, orderStats } = await loadUnifiedDashboardEpcs({
+      orders: allOrders,
+      archivedEpcSet,
+      activeEpcDays: effectiveActiveEpcDays,
+      forceRefresh: force,
+    });
+
+    const geoEpcs = unifiedEpcs.filter((e) => matchesGeoFields(e.state_name, e.district_name, state, district));
+
+    return res
+      .status(200)
+      .json(computeEpcNetwork(geoEpcs, allOrders, epcStatus, effectiveActiveEpcDays, orderStats));
   } catch (error) {
     console.error('[MainDashboard] EPC Network error:', error);
     return res.status(500).json({ success: false, message: 'Failed to aggregate EPC network', error: error.message });
@@ -3077,28 +3171,18 @@ exports.get_kit_demand = async (req, res) => {
 
 exports.get_geography_analytics = async (req, res) => {
   try {
-    const { metric = 'revenue', state, district, epcStatus, website } = req.query;
+    const { metric = 'revenue', state, district, epcStatus, website, activeEpcDays: queryActiveEpcDays } = req.query;
     const force = isForceRefresh(req.query);
     const archivedEpcIds = await getCachedArchivedEpcIds(force);
+    const archivedEpcSet = new Set(archivedEpcIds.map(String));
+    const effectiveActiveEpcDays = await resolveActiveEpcDays(queryActiveEpcDays);
 
-    const [states, rawEpcs, leads, orders, visits] = await Promise.all([
+    const [states, leads, allNonCancelledOrders, visits] = await Promise.all([
       getCachedGeoStates(force),
-      EpcAccount.find(
-        applyGeoQuery({ deleted_at: null, is_archived: { $ne: true } }, state, district),
-        'state_name district_name gstin gst_verification_status is_gstin_active last_activity_at behavior_status'
-      )
-        .lean()
-        .catch(() => []),
       EpcLead.find(applyGeoQuery({}, state, district), 'state_name district_name lead_status').lean().catch(() => []),
       EpcOrder.find(
-        applyGeoQuery(
-          { order_status: { $ne: 'cancelled' }, epc_id: { $nin: archivedEpcIds } },
-          state,
-          district,
-          'delivery_address.state_name',
-          'delivery_address.district_name'
-        ),
-        'epc_id delivery_address grand_total_paise order_load_metrics items.kit_capacity_kw items.capacity_kw items.quantity'
+        { order_status: { $ne: 'cancelled' }, epc_id: { $nin: archivedEpcIds } },
+        'epc_id customer_phone delivery_address grand_total_paise order_load_metrics items.kit_capacity_kw items.capacity_kw items.quantity created_at order_status'
       )
         .lean()
         .catch(() => []),
@@ -3106,6 +3190,18 @@ exports.get_geography_analytics = async (req, res) => {
         .lean()
         .catch(() => []),
     ]);
+
+    const { unifiedEpcs, orderStats } = await loadUnifiedDashboardEpcs({
+      orders: allNonCancelledOrders,
+      archivedEpcSet,
+      activeEpcDays: effectiveActiveEpcDays,
+      forceRefresh: force,
+    });
+
+    const rawEpcs = unifiedEpcs.filter((e) => matchesGeoFields(e.state_name, e.district_name, state, district));
+    const orders = allNonCancelledOrders.filter((o) =>
+      matchesGeoFields(o.delivery_address?.state_name, o.delivery_address?.district_name, state, district)
+    );
 
     return res.status(200).json(
       computeGeographyAnalytics({
@@ -3117,6 +3213,8 @@ exports.get_geography_analytics = async (req, res) => {
         epcStatus,
         state,
         metric,
+        activeEpcDays: effectiveActiveEpcDays,
+        precomputedOrderStats: orderStats,
       })
     );
   } catch (error) {
@@ -3131,7 +3229,9 @@ exports.get_geography_analytics = async (req, res) => {
 
 exports.get_cluster_geography_analytics = async (req, res) => {
   try {
-    const { metric = 'revenue', state, district, epcStatus, status, bde_id } = req.query;
+    const { metric = 'revenue', state, district, epcStatus, status, bde_id, activeEpcDays: queryActiveEpcDays } = req.query;
+    const force = isForceRefresh(req.query);
+    const effectiveActiveEpcDays = await resolveActiveEpcDays(queryActiveEpcDays);
 
     const clusterQuery = { deleted_at: null, is_active: true };
     if (state && state !== 'all') {
@@ -3144,31 +3244,31 @@ exports.get_cluster_geography_analytics = async (req, res) => {
       clusterQuery.primary_bde_id = bde_id;
     }
 
-    const epcQuery = { deleted_at: null, is_archived: { $ne: true } };
-    if (district && district !== 'all') {
-      epcQuery.district_name = new RegExp(`^${escapeRegex(district.trim())}$`, 'i');
-    }
-
-    const [clusters, rawEpcs, leads, orders] = await Promise.all([
+    const [clusters, leads, orders] = await Promise.all([
       FranchiseeCluster.find(clusterQuery)
         .populate('assigned_franchisee_id', 'business_name company_name name phone store_name')
         .populate('primary_bde_id', 'full_name name employee_id mobile_number')
         .lean()
         .catch(() => []),
-      EpcAccount.find(
-        epcQuery,
-        'state_name district_name gstin gst_verification_status is_gstin_active last_activity_at behavior_status created_at'
-      )
-        .lean()
-        .catch(() => []),
       EpcLead.find({}, 'state_name district_name cluster_id').lean().catch(() => []),
       EpcOrder.find(
         { order_status: { $ne: 'cancelled' } },
-        'epc_id delivery_address grand_total_paise order_load_metrics items.kit_capacity_kw items.capacity_kw items.quantity'
+        'epc_id customer_phone delivery_address grand_total_paise order_load_metrics items.kit_capacity_kw items.capacity_kw items.quantity created_at order_status'
       )
         .lean()
         .catch(() => []),
     ]);
+
+    const { unifiedEpcs, orderStats } = await loadUnifiedDashboardEpcs({
+      orders,
+      activeEpcDays: effectiveActiveEpcDays,
+      forceRefresh: force,
+    });
+
+    const rawEpcs =
+      district && district !== 'all'
+        ? unifiedEpcs.filter((e) => eqIgnoreCase(e.district_name, district))
+        : unifiedEpcs;
 
     return res.status(200).json(
       computeClusterGeographyAnalytics({
@@ -3178,6 +3278,8 @@ exports.get_cluster_geography_analytics = async (req, res) => {
         orders,
         epcStatus,
         metric,
+        activeEpcDays: effectiveActiveEpcDays,
+        precomputedOrderStats: orderStats,
       })
     );
   } catch (error) {
@@ -3245,6 +3347,7 @@ exports.get_drill_down_records = async (req, res) => {
       district,
       website,
       epcStatus,
+      activeEpcDays: queryActiveEpcDays,
       dateRange = 'last_30_days',
       startDate,
       endDate,
@@ -3308,34 +3411,47 @@ exports.get_drill_down_records = async (req, res) => {
       totalCount = count;
       records = rows;
     } else if (section === 'epcs') {
-      const q = { deleted_at: null, is_archived: { $ne: true } };
-      if (state && state !== 'all') q.state_name = new RegExp(`^${escapeRegex(state.trim())}$`, 'i');
-      if (district && district !== 'all') q.district_name = new RegExp(`^${escapeRegex(district.trim())}$`, 'i');
+      const effectiveActiveEpcDays = await resolveActiveEpcDays(queryActiveEpcDays);
+      const { unifiedEpcs, orderStats } = await loadUnifiedDashboardEpcs({
+        activeEpcDays: effectiveActiveEpcDays,
+        forceRefresh: isForceRefresh(req.query),
+      });
 
-      const [rawAllEpcs, epcOrderIds] = await Promise.all([
-        EpcAccount.find(q).sort({ created_at: -1 }).lean(),
-        getActiveEpcOrderIdSet(),
-      ]);
+      const geoFilteredEpcs = unifiedEpcs.filter((e) =>
+        matchesGeoFields(e.state_name, e.district_name, state, district)
+      );
 
       let targetStatus = epcStatus;
       if (kpiId === 'verified_epcs') targetStatus = 'verified';
+      else if (kpiId === 'buyer_epcs') targetStatus = 'buyer';
       else if (kpiId === 'active_epcs') targetStatus = 'active';
       else if (kpiId === 'registered_epcs') targetStatus = 'registered';
 
-      const filteredEpcs = filterEpcsByStatus(rawAllEpcs, targetStatus, epcOrderIds);
+      const filteredEpcs = filterEpcsByStatus(geoFilteredEpcs, targetStatus, orderStats).sort(
+        (a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0)
+      );
       totalCount = filteredEpcs.length;
       const rawRecords = filteredEpcs.slice(skip, skip + limitNum);
-      const thirtyDaysAgo = new Date(Date.now() - 30 * 86400000);
 
       records = rawRecords.map((e) => {
         const verified = isEpcVerified(e);
-        const isActive = isEpcActive(e, epcOrderIds, thirtyDaysAgo);
+        const buyer = isEpcBuyer(e, orderStats);
+        const active = isEpcActive(e, orderStats);
+        const verificationLabel = verified
+          ? 'Verified by Admin'
+          : e.has_account === false
+          ? 'Database Lead'
+          : e.gst_verification_status === 'pending_admin'
+          ? 'Pending Admin Verification'
+          : 'Unverified';
         return {
           ...e,
           is_verified: verified,
-          is_behavior_active: isActive,
-          verification_label: verified ? 'GST Verified' : 'Pending Verification',
-          behavior_status: isActive ? 'active' : 'inactive',
+          is_buyer: buyer,
+          is_behavior_active: active,
+          active_epc_days: effectiveActiveEpcDays,
+          verification_label: verificationLabel,
+          behavior_status: active ? 'active' : 'inactive',
         };
       });
     } else if (section === 'pipeline' || section === 'leads' || kpiId === 'total_sales_leads') {
@@ -3434,8 +3550,10 @@ exports.get_drill_down_records = async (req, res) => {
 
 exports.get_insights_ai = async (req, res) => {
   try {
-    const { state, minEpcs, epcBenchmark } = req.query;
+    const { state, minEpcs, epcBenchmark, activeEpcDays: queryActiveEpcDays } = req.query;
+    const force = isForceRefresh(req.query);
     const benchmarkThreshold = Math.max(1, Number(minEpcs || epcBenchmark) || 50);
+    const effectiveActiveEpcDays = await resolveActiveEpcDays(queryActiveEpcDays);
 
     const clusterQuery = { deleted_at: null, is_active: true };
     if (state && state !== 'all') {
@@ -3444,7 +3562,6 @@ exports.get_insights_ai = async (req, res) => {
 
     const [
       clusters,
-      allEpcs,
       clusterGoals,
       orders,
       quotes,
@@ -3457,16 +3574,10 @@ exports.get_insights_ai = async (req, res) => {
         .populate('primary_bde_id', 'full_name name employee_id mobile_number')
         .lean()
         .catch(() => []),
-      EpcAccount.find(
-        { deleted_at: null, is_archived: { $ne: true } },
-        'state_name district_name gstin gst_verification_status is_gstin_active last_activity_at created_at company_name name status onboarded_by_reseller_id primary_reseller_id'
-      )
-        .lean()
-        .catch(() => []),
       FranchiseeClusterGoal.find({ deleted_at: null }, 'cluster_id annual_epc_goal created_at').lean().catch(() => []),
       EpcOrder.find(
         { order_status: { $ne: 'cancelled' } },
-        'delivery_address grand_total_paise order_load_metrics items created_at epc_id order_number'
+        'delivery_address customer_phone grand_total_paise order_load_metrics items created_at epc_id order_number order_status'
       )
         .lean()
         .catch(() => []),
@@ -3480,8 +3591,14 @@ exports.get_insights_ai = async (req, res) => {
         .lean()
         .catch(() => []),
       WebsiteEpcLead.find({}, 'state_name district_name created_at').lean().catch(() => []),
-      getConfiguredComboKits(isForceRefresh(req.query)),
+      getConfiguredComboKits(force),
     ]);
+
+    const { unifiedEpcs: allEpcs, orderStats } = await loadUnifiedDashboardEpcs({
+      orders,
+      activeEpcDays: effectiveActiveEpcDays,
+      forceRefresh: force,
+    });
 
     return res.status(200).json(
       computeInsightsAi({
@@ -3494,6 +3611,8 @@ exports.get_insights_ai = async (req, res) => {
         websiteLeads,
         configuredKits,
         benchmarkThreshold,
+        activeEpcDays: effectiveActiveEpcDays,
+        precomputedOrderStats: orderStats,
       })
     );
   } catch (error) {
@@ -3501,6 +3620,65 @@ exports.get_insights_ai = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: 'Failed to aggregate Insights & Suggestive AI data',
+      error: error.message,
+    });
+  }
+};
+
+/* =========================================================================
+   14. ADMIN EPC ACTIVE WINDOW SETTINGS
+   ========================================================================= */
+
+exports.get_epc_settings = async (req, res) => {
+  try {
+    const activeEpcDays = await resolveActiveEpcDays();
+    return res.status(200).json({
+      success: true,
+      data: { active_epc_days: activeEpcDays },
+    });
+  } catch (error) {
+    console.error('[MainDashboard] Get EPC settings error:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to load EPC settings',
+      error: error.message,
+    });
+  }
+};
+
+exports.update_epc_settings = async (req, res) => {
+  try {
+    const rawDays = req.body?.active_epc_days ?? req.body?.activeEpcDays;
+    const parsed = Number(rawDays);
+    if (!Number.isFinite(parsed) || parsed < 1 || parsed > 365) {
+      return res.status(400).json({
+        success: false,
+        message: 'active_epc_days must be a number between 1 and 365.',
+      });
+    }
+
+    const activeEpcDays = clampActiveEpcDays(parsed);
+    let settings = await SolarShopSettings.findOne({});
+    if (!settings) {
+      settings = new SolarShopSettings({});
+    }
+    settings.active_epc_days = activeEpcDays;
+    settings.updated_at = new Date();
+    await settings.save();
+
+    dashboardCache.flushAll();
+    bootstrapCache.del('dashboard_bootstrap');
+
+    return res.status(200).json({
+      success: true,
+      message: `Active EPC window updated to ${activeEpcDays} days.`,
+      data: { active_epc_days: activeEpcDays },
+    });
+  } catch (error) {
+    console.error('[MainDashboard] Update EPC settings error:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to update EPC settings',
       error: error.message,
     });
   }

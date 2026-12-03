@@ -56,4 +56,8 @@ router.get('/drill-down', permissiveAuth, controller.get_drill_down_records);
 // 13. Insights & Suggestive AI
 router.get('/insights-ai', permissiveAuth, controller.get_insights_ai);
 
+// 14. Admin EPC Active Window Settings
+router.get('/epc-settings', permissiveAuth, controller.get_epc_settings);
+router.put('/epc-settings', permissiveAuth, controller.update_epc_settings);
+
 module.exports = router;

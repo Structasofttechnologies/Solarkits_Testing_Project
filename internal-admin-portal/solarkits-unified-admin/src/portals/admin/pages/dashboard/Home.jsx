@@ -36,6 +36,7 @@ export default function Home() {
     state: 'all',
     district: 'all',
     epcStatus: 'all',
+    activeEpcDays: '',
     kitType: 'all',
     kitCapacity: 'all',
     salesSource: 'all',
@@ -64,6 +65,8 @@ export default function Home() {
   const [lastUpdated, setLastUpdated] = useState(null);
   const [autoRefresh, setAutoRefresh] = useState(0); // 0 = off, 30, 60, 300 seconds
   const [activeSection, setActiveSection] = useState('section-overview');
+  const [savedActiveEpcDays, setSavedActiveEpcDays] = useState(30);
+  const [savingActiveEpcDays, setSavingActiveEpcDays] = useState(false);
 
   // In-Page Drill-Down Drawer State
   const [drawerConfig, setDrawerConfig] = useState({
@@ -92,6 +95,7 @@ export default function Home() {
       state: 'all',
       district: 'all',
       epcStatus: 'all',
+      activeEpcDays: savedActiveEpcDays || '',
       kitType: 'all',
       kitCapacity: 'all',
       salesSource: 'all',
@@ -130,6 +134,9 @@ export default function Home() {
         if (d.revenueMargin) setRevenueData(d.revenueMargin);
         if (d.campaignPerformance) setCampaignData(d.campaignPerformance);
         if (d.insightsAi) setInsightsAiData(d.insightsAi);
+        if (summaryRes?.meta?.activeEpcDays && !filters.activeEpcDays) {
+          setSavedActiveEpcDays(Number(summaryRes.meta.activeEpcDays));
+        }
         setLastUpdated(new Date().toISOString());
         return;
       }
@@ -224,10 +231,37 @@ export default function Home() {
     mainDashboardApi
       .getBootstrap()
       .then((res) => {
-        if (res?.success) setBootstrapData(res.data || {});
+        if (res?.success) {
+          setBootstrapData(res.data || {});
+          if (res.data?.activeEpcDays) {
+            setSavedActiveEpcDays(Number(res.data.activeEpcDays));
+          }
+        }
       })
       .catch((err) => console.warn('Bootstrap masters error:', err));
   }, []);
+
+  // Save Admin Active EPC Days default to backend settings
+  const handleSaveActiveEpcDays = async (daysVal) => {
+    const parsed = Math.max(1, Math.min(365, Math.round(Number(daysVal) || 30)));
+    setSavingActiveEpcDays(true);
+    try {
+      const res = await mainDashboardApi.updateEpcSettings({ active_epc_days: parsed });
+      if (res?.success) {
+        const persisted = Number(res.data?.active_epc_days || parsed);
+        setSavedActiveEpcDays(persisted);
+        setFilters((prev) => ({ ...prev, activeEpcDays: persisted }));
+        await loadDashboardData({ forceRefresh: true });
+      }
+    } catch (err) {
+      console.error('[MainDashboard] Failed to save Active EPC days:', err);
+      setError(err?.response?.data?.message || 'Failed to save Active EPC days setting.');
+    } finally {
+      setSavingActiveEpcDays(false);
+    }
+  };
+
+  const effectiveActiveEpcDays = Number(filters.activeEpcDays) || epcData?.activeEpcDays || savedActiveEpcDays || 30;
 
   // Reload data immediately on mount, debounced on subsequent filter changes
   useEffect(() => {
@@ -335,9 +369,13 @@ export default function Home() {
         onAutoRefreshChange={setAutoRefresh}
         bootstrapData={bootstrapData}
         onExport={handleExportDashboard}
+        effectiveActiveEpcDays={effectiveActiveEpcDays}
+        savedActiveEpcDays={savedActiveEpcDays}
+        savingActiveEpcDays={savingActiveEpcDays}
+        onSaveActiveEpcDays={handleSaveActiveEpcDays}
       />
 
-      {/* 2. Overview: 14 KPI Cards Grid */}
+      {/* 2. Overview: 15 KPI Cards Grid */}
       <div id="section-overview" className="scroll-mt-20 mb-6">
         <div className="flex items-center justify-between gap-2 mb-3">
           <h2 className="text-xs font-bold uppercase tracking-wider text-text-secondary dark:text-text-secondary-dark flex items-center gap-1.5">
@@ -345,7 +383,7 @@ export default function Home() {
           </h2>
           <span className="text-[11px] text-text-secondary">Click any card to drill down</span>
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-7 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
           {overviewKpis.map((card) => (
             <DashboardKpiCard
               key={card.id}
@@ -379,6 +417,7 @@ export default function Home() {
       {/* 5. EPC Network */}
       <DashboardEpcSection
         data={epcData}
+        activeEpcDays={effectiveActiveEpcDays}
         onDrillDown={handleOpenDrillDown}
       />
 
@@ -419,6 +458,7 @@ export default function Home() {
       {/* 10. Insights & Suggestive AI */}
       <DashboardInsightsAiSection
         data={insightsAiData}
+        activeEpcDays={effectiveActiveEpcDays}
         onDrillDown={handleOpenDrillDown}
       />
 
@@ -442,6 +482,7 @@ export default function Home() {
         kpiId={drawerConfig.kpiId}
         title={drawerConfig.title}
         filters={filters}
+        activeEpcDays={effectiveActiveEpcDays}
         bootstrapData={bootstrapData}
       />
     </div>

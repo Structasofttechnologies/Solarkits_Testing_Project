@@ -12,8 +12,9 @@ import { FiUsers, FiShield, FiActivity, FiExternalLink, FiAward } from 'react-ic
 
 const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6'];
 
-export default function DashboardEpcSection({ data = {}, onDrillDown }) {
+export default function DashboardEpcSection({ data = {}, activeEpcDays = 30, onDrillDown }) {
   const { summary = {}, verificationFunnel = [], topEpcs = [] } = data;
+  const days = Number(summary.activeEpcDays || data.activeEpcDays || activeEpcDays || 30);
 
   return (
     <div id="section-epc" className="bg-white dark:bg-card-dark border border-border/80 dark:border-border-dark rounded-2xl p-5 shadow-xs mb-6 scroll-mt-20">
@@ -28,7 +29,7 @@ export default function DashboardEpcSection({ data = {}, onDrillDown }) {
               EPC Network Analytics
             </h2>
             <p className="text-xs text-text-secondary dark:text-text-secondary-dark">
-              Partner verification lifecycle, purchasing activity, regional footprint & top performers
+              Database EPC leads, admin GST verification, lifetime buyers & active buyers (last {days} days)
             </p>
           </div>
         </div>
@@ -44,7 +45,7 @@ export default function DashboardEpcSection({ data = {}, onDrillDown }) {
       {/* Business Rule Notice Banner */}
       <div className="mb-5 px-3.5 py-2.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/50 text-xs text-amber-900 dark:text-amber-300 flex items-center justify-between">
         <span>
-          <strong>Approved Active Rule:</strong> Verified EPCs with activity within 30 days OR at least 1 lifetime order. Registration, verification, and activity are tracked independently.
+          <strong>EPC Classification Rules:</strong> <strong>Registered</strong> = Database EPC leads • <strong>Verified</strong> = GST onboarded &amp; verified by admin • <strong>Buyer</strong> = Bought at least 1 time • <strong>Active</strong> = Bought in last <strong>{days} days</strong> (Admin configurable).
         </span>
       </div>
 
@@ -55,23 +56,23 @@ export default function DashboardEpcSection({ data = {}, onDrillDown }) {
           <span className="text-lg font-black text-text-primary dark:text-text-primary-dark">{(summary.registeredEpcs || 0).toLocaleString()}</span>
         </div>
         <div className="bg-bg-light/60 dark:bg-bg-dark border border-border/60 dark:border-border-dark rounded-xl p-3">
-          <span className="text-[11px] font-semibold text-text-secondary dark:text-text-secondary-dark block mb-1">GST Verified</span>
+          <span className="text-[11px] font-semibold text-text-secondary dark:text-text-secondary-dark block mb-1">Verified EPCs</span>
           <span className="text-lg font-black text-emerald-600 dark:text-emerald-400">{(summary.verifiedEpcs || 0).toLocaleString()}</span>
         </div>
         <div className="bg-bg-light/60 dark:bg-bg-dark border border-border/60 dark:border-border-dark rounded-xl p-3">
-          <span className="text-[11px] font-semibold text-text-secondary dark:text-text-secondary-dark block mb-1">Active EPCs</span>
+          <span className="text-[11px] font-semibold text-text-secondary dark:text-text-secondary-dark block mb-1">Buyer EPCs</span>
+          <span className="text-lg font-black text-teal-600 dark:text-teal-400">{(summary.buyerEpcs ?? summary.epcsWithOrders ?? 0).toLocaleString()}</span>
+        </div>
+        <div className="bg-bg-light/60 dark:bg-bg-dark border border-border/60 dark:border-border-dark rounded-xl p-3">
+          <span className="text-[11px] font-semibold text-text-secondary dark:text-text-secondary-dark block mb-1">Active EPCs ({days}d)</span>
           <span className="text-lg font-black text-primary dark:text-primary-dark">{(summary.activeEpcs || 0).toLocaleString()}</span>
         </div>
         <div className="bg-bg-light/60 dark:bg-bg-dark border border-border/60 dark:border-border-dark rounded-xl p-3">
-          <span className="text-[11px] font-semibold text-text-secondary dark:text-text-secondary-dark block mb-1">Inactive EPCs</span>
-          <span className="text-lg font-black text-text-secondary">{(summary.inactiveEpcs || 0).toLocaleString()}</span>
+          <span className="text-[11px] font-semibold text-text-secondary dark:text-text-secondary-dark block mb-1">Inactive Buyers</span>
+          <span className="text-lg font-black text-text-secondary">{(summary.inactiveBuyerEpcs ?? summary.inactiveEpcs ?? 0).toLocaleString()}</span>
         </div>
         <div className="bg-bg-light/60 dark:bg-bg-dark border border-border/60 dark:border-border-dark rounded-xl p-3">
-          <span className="text-[11px] font-semibold text-text-secondary dark:text-text-secondary-dark block mb-1">With Orders</span>
-          <span className="text-lg font-black text-teal-600 dark:text-teal-400">{(summary.epcsWithOrders || 0).toLocaleString()}</span>
-        </div>
-        <div className="bg-bg-light/60 dark:bg-bg-dark border border-border/60 dark:border-border-dark rounded-xl p-3">
-          <span className="text-[11px] font-semibold text-text-secondary dark:text-text-secondary-dark block mb-1">Without Orders</span>
+          <span className="text-[11px] font-semibold text-text-secondary dark:text-text-secondary-dark block mb-1">Never Ordered</span>
           <span className="text-lg font-black text-rose-600 dark:text-rose-400">{(summary.epcsWithoutOrders || 0).toLocaleString()}</span>
         </div>
       </div>
