@@ -48,4 +48,10 @@ router.post(
   controller.verify_google_one_tap
 );
 
+router.get(
+  '/lead-prompt-status',
+  telemetryRateLimiter,
+  controller.get_lead_prompt_status
+);
+
 module.exports = router;

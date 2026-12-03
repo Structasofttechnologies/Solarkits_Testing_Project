@@ -20,8 +20,7 @@ export default function ProtectedRoutes() {
   const [fetchCompleted, setFetchCompleted] = useState(false);
 
   useEffect(() => {
-    if (hasFetchedUser.current) return;
-    hasFetchedUser.current = true;
+    if (fetchCompleted) return;
 
     let mounted = true;
 
@@ -72,7 +71,7 @@ export default function ProtectedRoutes() {
         retryInterval.current = null;
       }
     };
-  }, [dispatch]);
+  }, [dispatch, fetchCompleted]);
 
   useEffect(() => {
     if (!fetchCompleted || loading || serverError) return;
@@ -102,7 +101,7 @@ export default function ProtectedRoutes() {
     }
   }, [fetchCompleted, auth, user, serverError, loading]);
 
-  if (loading && !fetchCompleted && status === 'idle' && status === 'loading') return <Loader />;
+  if (!fetchCompleted || loading) return <Loader />;
 
   if (serverError) {
     return (
@@ -112,6 +111,8 @@ export default function ProtectedRoutes() {
       </div>
     );
   }
+
+  if (!auth || !user) return <Loader />;
 
   return <Outlet />;
 }

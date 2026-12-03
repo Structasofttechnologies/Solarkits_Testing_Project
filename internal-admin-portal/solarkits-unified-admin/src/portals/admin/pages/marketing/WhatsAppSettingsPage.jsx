@@ -131,7 +131,7 @@ export default function WhatsAppSettingsPage() {
   };
 
   return (
-    <div className="space-y-6 text-slate-800 dark:text-slate-100 max-w-5xl mx-auto">
+    <div className="space-y-6 text-slate-800 dark:text-slate-100 w-full">
       <div>
         <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-bold uppercase tracking-wider mb-2">
           <FaWhatsapp className="w-3.5 h-3.5" />

@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-const { EpcAccount, WebsiteEpcLead, EpcOrder, FranchiseeCluster } = require('../../models/india_solarshop_db');
+const { EpcAccount, WebsiteEpcLead, EpcOrder, FranchiseeCluster, EpcType } = require('../../models/india_solarshop_db');
 const { EpcCompany } = require('../../models/india_core_db');
 const { LeadMaster } = require('../../lead-marketing/models');
 const { GeoLevel1, GeoLevel2 } = require('../../models/geolocation_db');
@@ -710,6 +710,36 @@ const resolveAudience = async (inputConfig = {}) => {
       if (leadSourceRegexes.length > 0) {
         companyQuery.source = { $in: leadSourceRegexes };
       }
+      const companyEpcTypeIds = toObjectIds(epc_types);
+      if (companyEpcTypeIds.length > 0) {
+        const matchedTypes = EpcType
+          ? await EpcType.find({ _id: { $in: companyEpcTypeIds } }).select('name code').lean().catch(() => [])
+          : [];
+        const typeNames = matchedTypes.map((t) => String(t.name || '').trim()).filter(Boolean);
+        const typeCodes = matchedTypes.map((t) => String(t.code || '').trim()).filter(Boolean);
+        const hasGovType = matchedTypes.some(
+          (t) => /government/i.test(String(t.name || '')) || /government/i.test(String(t.code || ''))
+        );
+
+        const typeOr = [{ epc_type_id: { $in: companyEpcTypeIds } }];
+        typeNames.forEach((n) => typeOr.push({ epc_type: new RegExp(`^${escapeRegex(n)}$`, 'i') }));
+        typeCodes.forEach((c) => typeOr.push({ epc_type_code: new RegExp(`^${escapeRegex(c)}$`, 'i') }));
+        if (hasGovType) {
+          typeOr.push({ source: /^government/i });
+        }
+        companyQuery.$or = typeOr;
+
+        const leadTypeOr = [...typeOr];
+        if (hasGovType) {
+          leadTypeOr.push({ lead_source: /^government/i });
+        }
+        if (leadQuery.$or) {
+          leadQuery.$and = [{ $or: leadQuery.$or }, { $or: leadTypeOr }];
+          delete leadQuery.$or;
+        } else {
+          leadQuery.$or = leadTypeOr;
+        }
+      }
 
       const [leads, adminEpcCompanies, convertedMarketingLeads, geoStatesAll] = await Promise.all([
         WebsiteEpcLead.find(leadQuery)
@@ -875,7 +905,8 @@ const resolveAudience = async (inputConfig = {}) => {
           marketing_consent: lead.marketing_consent,
           group_ids: lead.group_ids,
           group_names: lead.group_names,
-          kit_capacity_kw: lead.kit_capacity_kw
+          kit_capacity_kw: lead.kit_capacity_kw,
+          custom_fields: { upload_source: lead.lead_source || lead.source || 'website_lead' }
         });
       }
 
@@ -1073,7 +1104,7 @@ const resolveAudience = async (inputConfig = {}) => {
     total_excluded: excludedCount,
     unsubscribed_skipped: unsubscribedSkipped,
     consent_skipped: consentSkipped,
-    sample_preview: recipients.slice(0, 50),
+    sample_preview: recipients.slice(0, 500),
     recipients,
     source_breakdown: {
       epc_accounts: baseRecipients.length - leadSourceCount,

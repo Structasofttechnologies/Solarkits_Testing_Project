@@ -24,6 +24,7 @@ const schema = new mongoose.Schema({
   onboarded_by_reseller_id: { type: mongoose.Schema.Types.ObjectId, ref: 'resellers', default: null },
   onboarding_source:        { type: String, enum: ['direct', 'reseller', 'bde', 'portal', 'lead', 'government', 'verified', 'database', 'website'], default: 'direct' },
   gst_verification_status:  { type: String, enum: ['verified_automatic', 'verified_admin', 'pending_admin', 'unverified'], default: 'unverified' },
+  gst_verification_context: { type: String, enum: ['signup', 'checkout', 'multi_state_profile', null], default: null },
   reseller_assigned_date:   { type: Date, default: null },
 
   // --- BDE Onboarding & Attribution Pipeline ---
@@ -62,7 +63,8 @@ const schema = new mongoose.Schema({
   archived_by_name:          { type: String, default: null, trim: true },
   archive_reason:            { type: String, default: null, trim: true },
 
-  deleted_at: { type: Date, default: null }
+  deleted_at: { type: Date, default: null },
+  signup_ip:  { type: String, default: null, trim: true, index: true }
 }, { 
   collection: 'epc_accounts', 
   timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' },

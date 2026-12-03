@@ -614,7 +614,7 @@ export default function FranchiseePOSettings() {
   // RENDER
   // ────────────────────────────────────────────────────────────────────────────
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto">
+    <div className="p-6 space-y-6 w-full">
       {/* ══════════════════════════════════════════════════════════════════════════
           LEVEL 1: ALL FRANCHISE PLANS OVERVIEW (CARDS / TABLE VIEW)
           ══════════════════════════════════════════════════════════════════════════ */}

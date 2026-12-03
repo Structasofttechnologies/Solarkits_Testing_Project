@@ -2,7 +2,9 @@ import { Suspense, lazy } from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import WebsiteTelemetryTracker from "./components/WebsiteTelemetryTracker";
 import CookieConsentBanner from "./components/CookieConsentBanner";
+import FranchiseConsultationPopupManager from "./components/storefront/FranchiseConsultationPopupManager";
 import DashboardLayout from "./components/DashboardLayout";
+import ProtectedRoute from "./components/ProtectedRoute";
 
 const FranchiseLanding = lazy(() => import("./pages/FranchiseLanding"));
 const Login = lazy(() => import("./pages/Login"));
@@ -40,6 +42,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <WebsiteTelemetryTracker />
+      <FranchiseConsultationPopupManager />
       <CookieConsentBanner privacyHref="https://solarkits.in/privacy-policy" />
       <Suspense fallback={<RouteFallback />}>
         <Routes>
@@ -57,10 +60,13 @@ export default function App() {
           {/* Partner Auth & Onboarding Routes */}
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
-          <Route path="/onboarding" element={<OnboardingPortal />} />
 
-          {/* Dashboard Layout & Protected Pages */}
-          <Route element={<DashboardLayout />}>
+          {/* Protected Partner Routes */}
+          <Route element={<ProtectedRoute />}>
+            <Route path="/onboarding" element={<OnboardingPortal />} />
+
+            {/* Dashboard Layout & Protected Pages */}
+            <Route element={<DashboardLayout />}>
             <Route path="/dashboard" element={<DashboardHome />} />
             <Route path="/kyc" element={<KycWorkspace />} />
             {/* <Route path="/plans" element={<PlansPortal />} /> */}
@@ -86,6 +92,7 @@ export default function App() {
             <Route path='/trial-kit-quote-followups' element={<TrialKitQuoteFollowupList />} />
             <Route path='/knowledge-center' element={<KnowledgeCenter />} />
             <Route path='/how-to-use' element={<KnowledgeCenter />} />
+          </Route>
           </Route>
 
           <Route path="*" element={<Navigate to="/" replace />} />

@@ -303,10 +303,10 @@ const getMarketingResources = async (req, res) => {
         skipKitsFlag
           ? Promise.resolve([])
           : WarehouseComboKit.find(kitQuery)
-              .sort({ name: 1 })
-              .limit(250)
-              .lean()
-              .catch(() => []),
+            .sort({ name: 1 })
+            .limit(250)
+            .lean()
+            .catch(() => []),
         !skipKitsFlag && CoreWarehouseComboKit
           ? CoreWarehouseComboKit.find(kitQuery).sort({ name: 1 }).limit(250).lean().catch(() => [])
           : Promise.resolve([]),
@@ -911,6 +911,89 @@ const getDashboardAnalytics = async (req, res) => {
 
     const activeStatesSet = new Set(partners.map((p) => p.state).filter((s) => s && s !== 'Unassigned' && s !== 'Unspecified'));
 
+    const backendBase = campaignService.resolveBackendBaseUrl(req);
+    const campaignById = new Map(campaigns.map((c) => [String(c._id), c]));
+    const campaignByCode = new Map(
+      campaigns
+        .filter((c) => c.campaign_code || c.utm_campaign)
+        .flatMap((c) => [
+          c.campaign_code ? [String(c.campaign_code).toUpperCase(), c] : null,
+          c.utm_campaign ? [String(c.utm_campaign).toLowerCase(), c] : null
+        ])
+        .filter(Boolean)
+    );
+
+    const attributedLeadsRaw = await WebsiteEpcLead.find({
+      deleted_at: null,
+      $or: [{ campaign_id: { $ne: null } }, { utm_campaign: { $nin: [null, ''] } }]
+    })
+      .select('lead_id name company_name phone email state_name gst_number lead_status status campaign_id campaign_code utm_source utm_campaign clicked_cta_label submitted_ip created_at')
+      .sort({ created_at: -1 })
+      .limit(200)
+      .lean()
+      .catch(() => []);
+
+    const leadCountByCampaign = new Map();
+    const campaignAttributedLeads = attributedLeadsRaw.map((l) => {
+      const matchedCamp =
+        (l.campaign_id ? campaignById.get(String(l.campaign_id)) : null) ||
+        (l.campaign_code ? campaignByCode.get(String(l.campaign_code).toUpperCase()) : null) ||
+        (l.utm_campaign ? campaignByCode.get(String(l.utm_campaign).toLowerCase()) : null);
+      if (matchedCamp) {
+        const cid = String(matchedCamp._id);
+        leadCountByCampaign.set(cid, (leadCountByCampaign.get(cid) || 0) + 1);
+      }
+      return {
+        _id: l._id,
+        lead_id: l.lead_id,
+        name: l.name || l.company_name || 'EPC Lead',
+        company_name: l.company_name || l.name || '',
+        phone: l.phone || '',
+        email: l.email || '',
+        state_name: l.state_name || '',
+        gst_number: l.gst_number || '',
+        lead_status: l.lead_status || l.status || 'New',
+        campaign_id: matchedCamp?._id || l.campaign_id || null,
+        campaign_name: matchedCamp?.campaign_name || l.utm_campaign || 'Campaign Lead',
+        campaign_code: matchedCamp?.campaign_code || l.campaign_code || '',
+        clicked_cta_label: l.clicked_cta_label || 'Fill Form',
+        utm_source: l.utm_source || '',
+        submitted_ip: l.submitted_ip || '',
+        created_at: l.created_at
+      };
+    });
+
+    const uniqueLinksReport = campaigns
+      .filter((c) => c.tracking_short_code || c.tracking_full_url || c.destination_url)
+      .map((c) => {
+        const s = c.stats || {};
+        const ctaInfo = ctaAgg.campaignBreakdownMap.get(String(c._id)) || {
+          totalCtaClicks: 0,
+          uniqueClickers: 0
+        };
+        const clicks = Math.max(Number(s.link_clicks || 0), Number(ctaInfo.totalCtaClicks || 0));
+        const leads = Math.max(Number(s.form_submissions || 0), leadCountByCampaign.get(String(c._id)) || 0);
+        const clickToLeadRate = clicks > 0 ? ((leads / clicks) * 100).toFixed(1) : '0.0';
+        return {
+          campaign_id: c._id,
+          campaign_name: c.campaign_name,
+          campaign_code: c.campaign_code,
+          objective: c.campaign_objective || c.purpose || '',
+          channel: c.campaign_type,
+          status: c.status,
+          short_code: c.tracking_short_code || '',
+          short_url: c.tracking_short_code ? `${backendBase}/api/marketing/t/${c.tracking_short_code}` : '',
+          full_url: c.tracking_full_url || campaignService.buildUtmDestinationUrl(c),
+          clicks,
+          unique_clickers: ctaInfo.uniqueClickers || 0,
+          website_visits: Number(s.website_visits || 0),
+          leads_generated: leads,
+          conversions: Number(s.conversions || 0),
+          click_to_lead_rate: `${clickToLeadRate}%`,
+          created_at: c.created_at
+        };
+      });
+
     res.json({
       success: true,
       data: {
@@ -973,7 +1056,9 @@ const getDashboardAnalytics = async (req, res) => {
           pdfDownloadsCount: ctaAgg.pdfDownloadsCount,
           topCtasGlobal: ctaAgg.topCtasGlobal,
           recentClicks: ctaAgg.recentClicks
-        }
+        },
+        uniqueLinksReport,
+        campaignAttributedLeads
       }
     });
   } catch (error) {
@@ -2024,7 +2109,7 @@ const rerunCampaign = async (req, res) => {
 
 const testCampaignSend = async (req, res) => {
   try {
-      const {
+    const {
       channel = 'email',
       email_sender_id,
       sender_email,
@@ -2163,26 +2248,26 @@ const getCampaignLogs = async (req, res) => {
     const [matchedOrders, cartActivities, quoteRequests] = await Promise.all([
       orderOr.length > 0
         ? EpcOrder.find({ order_status: { $nin: ['cancelled', 'rejected'] }, $or: orderOr })
-            .select('_id order_number epc_id customer_phone grand_total_paise order_status created_at')
-            .sort({ created_at: -1 })
-            .lean()
-            .catch(() => [])
+          .select('_id order_number epc_id customer_phone grand_total_paise order_status created_at')
+          .sort({ created_at: -1 })
+          .lean()
+          .catch(() => [])
         : [],
       epcIds.length > 0 && EpcCartActivityLog
         ? EpcCartActivityLog.find({ epc_id: { $in: epcIds }, created_at: { $gte: sinceDate } })
-            .select('_id epc_id action_type kit_id created_at')
-            .sort({ created_at: -1 })
-            .limit(500)
-            .lean()
-            .catch(() => [])
+          .select('_id epc_id action_type kit_id created_at')
+          .sort({ created_at: -1 })
+          .limit(500)
+          .lean()
+          .catch(() => [])
         : [],
       epcIds.length > 0 && EpcQuote
         ? EpcQuote.find({ epc_id: { $in: epcIds }, created_at: { $gte: sinceDate } })
-            .select('_id epc_id quote_number status created_at')
-            .sort({ created_at: -1 })
-            .limit(300)
-            .lean()
-            .catch(() => [])
+          .select('_id epc_id quote_number status created_at')
+          .sort({ created_at: -1 })
+          .limit(300)
+          .lean()
+          .catch(() => [])
         : []
     ]);
 
@@ -3174,22 +3259,30 @@ const getTrackingLinks = async (req, res) => {
       short_url: `${backendBase}/api/marketing/t/${l.short_code}`
     }));
 
-    const formattedCampaigns = campaignLinks.map((c) => ({
-      _id: `camp_${c._id}`,
-      campaign_id: c._id,
-      title: c.campaign_name,
-      short_code: c.tracking_short_code,
-      short_url: `${backendBase}/api/marketing/t/${c.tracking_short_code}`,
-      base_url: c.destination_url || 'https://solarkits.in',
-      full_url: c.tracking_full_url || campaignService.buildUtmDestinationUrl(c),
-      utm_source: c.utm_source,
-      utm_medium: c.utm_medium,
-      utm_campaign: c.utm_campaign,
-      utm_content: c.utm_content,
-      clicks: c.stats?.link_clicks || 0,
-      source: 'campaign',
-      created_at: c.created_at
-    }));
+    const formattedCampaigns = campaignLinks.map((c) => {
+      const clicks = Number(c.stats?.link_clicks || 0);
+      const leads = Number(c.stats?.form_submissions || 0);
+      return {
+        _id: `camp_${c._id}`,
+        campaign_id: c._id,
+        title: c.campaign_name,
+        short_code: c.tracking_short_code,
+        short_url: `${backendBase}/api/marketing/t/${c.tracking_short_code}`,
+        base_url: c.destination_url || 'https://solarkits.in',
+        full_url: c.tracking_full_url || campaignService.buildUtmDestinationUrl(c),
+        utm_source: c.utm_source,
+        utm_medium: c.utm_medium,
+        utm_campaign: c.utm_campaign,
+        utm_content: c.utm_content,
+        clicks,
+        website_visits: Number(c.stats?.website_visits || 0),
+        leads_generated: leads,
+        conversions: Number(c.stats?.conversions || 0),
+        click_to_lead_rate: clicks > 0 ? `${((leads / clicks) * 100).toFixed(1)}%` : '0.0%',
+        source: 'campaign',
+        created_at: c.created_at
+      };
+    });
 
     res.json({ success: true, data: [...formattedStandalone, ...formattedCampaigns] });
   } catch (error) {

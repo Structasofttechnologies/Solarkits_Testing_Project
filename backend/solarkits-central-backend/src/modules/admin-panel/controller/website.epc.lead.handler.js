@@ -9,16 +9,26 @@
  */
 
 const mongoose = require('mongoose');
-const { WebsiteEpcLead, BDEProfile, BDENotification, BDETerritoryAssignment, EpcAccount } = require('../models/india_solarshop_db');
+const { WebsiteEpcLead, BDEProfile, BDENotification, BDETerritoryAssignment, EpcAccount, EpcSignupRequest } = require('../models/india_solarshop_db');
 const bcrypt = require('bcrypt');
 const { sendAdminNotification } = require('../services/admin.notification.service');
 const { GeoLevel1 } = require('../models/geolocation_db');
 const { promoteMatchingSegmentLeads } = require('../marketing/services/segmentPromotion.service');
 const { linkLeadToVisit } = require('../marketing/services/webTelemetry.service');
+const { attributeConversionToCampaign } = require('../marketing/services/campaign.service');
+const { MarketingCampaign } = require('../marketing/models');
 const { resolveWebsiteInfo } = require('../marketing/constants/websiteRegistry');
-const { setKnownUserCookie } = require('../../../utils/cookieConfig.util');
+const { setKnownUserCookie, verifyCookieJson } = require('../../../utils/cookieConfig.util');
 const { resolveGroupAssignments } = require('../marketing/services/groupCatalog.service');
 const { validateLeadEmail, validateLeadPhone } = require('../../../utils/leadValidation');
+
+const extractClientIpClean = (req = {}) => {
+  const fwd = req.headers?.['x-forwarded-for'];
+  const raw = (fwd && typeof fwd === 'string') ? fwd.split(',')[0].trim() : (req.ip || req.connection?.remoteAddress || '');
+  return String(raw || '').replace(/^::ffff:/, '').trim() || null;
+};
+
+const isLoopbackIp = (ip) => !ip || ip === '127.0.0.1' || ip === '::1' || ip === 'localhost';
 
 // Helper to generate unique Lead ID
 const generateLeadId = async () => {
@@ -91,19 +101,94 @@ exports.submit_website_lead = async (req, res) => {
     const trimmedName = name.trim();
     const finalGst = (gst_number || gstin) ? String(gst_number || gstin).trim().toUpperCase() : null;
     const providedEmail = email && email.trim() ? email.trim().toLowerCase() : null;
+    const clientIp = extractClientIpClean(req);
+    const phoneSuffixRegex = new RegExp(`${finalPhone}$`);
 
-    // Duplicate check across WebsiteEpcLead by mobile, email, or GSTIN
-    const dupOr = [{ phone: finalPhone }, { mobile_number: finalPhone }];
+    // 1. Check if already a registered EPC Account (prevent duplicate lead if account exists)
+    const epcAccountOr = [
+      { whatsapp: phoneSuffixRegex },
+      { registered_whatsapp: phoneSuffixRegex },
+    ];
+    if (providedEmail) epcAccountOr.push({ email: providedEmail });
+    if (finalGst) epcAccountOr.push({ gstin: finalGst });
+
+    const existingEpcAccount = await EpcAccount.findOne({
+      deleted_at: null,
+      $or: epcAccountOr,
+    }).select('_id name email whatsapp status').lean();
+
+    if (existingEpcAccount) {
+      return res.status(409).json({
+        success: false,
+        already_exists: true,
+        reason: 'account_exists',
+        message: 'Aapka EPC account pehle se humare system mein maujood hai! Kripya naya lead form bharne ke bajay apne account mein login karein.',
+      });
+    }
+
+    // 2. Check if an EPC Signup Request is already pending/registered
+    const signupOr = [{ whatsapp: phoneSuffixRegex }];
+    if (providedEmail) signupOr.push({ email: providedEmail });
+    const existingSignupReq = await EpcSignupRequest.findOne({
+      deleted_at: null,
+      $or: signupOr,
+    }).select('_id company_name status').lean();
+
+    if (existingSignupReq) {
+      return res.status(409).json({
+        success: false,
+        already_exists: true,
+        reason: 'signup_exists',
+        message: 'Aapki EPC signup request pehle se humare paas registered hai. Humari team jald hi aapka account verify karegi.',
+      });
+    }
+
+    // 3. Duplicate check across WebsiteEpcLead by mobile, email, GSTIN, or visitor IP (one lead per person)
+    const dupOr = [{ phone: phoneSuffixRegex }, { mobile_number: phoneSuffixRegex }];
     if (providedEmail) dupOr.push({ email: providedEmail });
     if (finalGst) dupOr.push({ gst_number: finalGst });
+    if (clientIp && !isLoopbackIp(clientIp)) {
+      dupOr.push({ submitted_ip: clientIp });
+    }
 
     const existingWebsiteLead = await WebsiteEpcLead.findOne({ deleted_at: null, $or: dupOr }).lean();
     if (existingWebsiteLead) {
       return res.status(409).json({
         success: false,
-        message: `Duplicate lead detected (${existingWebsiteLead.lead_id || existingWebsiteLead.name}). This mobile number, email, or GSTIN is already registered.`,
+        already_exists: true,
+        reason: 'lead_exists',
+        message: `Aapki inquiry (${existingWebsiteLead.lead_id || existingWebsiteLead.name}) pehle se humare paas maujood hai. Ek person sirf ek baar hi lead bhej sakta hai — humari BDE team aapse jald sampark karegi.`,
       });
     }
+
+    // Resolve signed marketing attribution cookie + tracking params
+    const signedAttr = req.cookies?.sk_mkt_attr ? verifyCookieJson(req.cookies.sk_mkt_attr) : null;
+    const rawCampaignId = req.body.campaign_id || tracking?.campaign_id || signedAttr?.campaign_id || null;
+    let resolvedCampaignId = rawCampaignId && mongoose.Types.ObjectId.isValid(String(rawCampaignId)) ? rawCampaignId : null;
+    let resolvedCampaignCode = tracking?.campaign_code || signedAttr?.campaign_code || null;
+    const resolvedUtmSource = tracking?.utm_source || signedAttr?.utm_source || null;
+    const resolvedUtmMedium = tracking?.utm_medium || signedAttr?.utm_medium || null;
+    const resolvedUtmCampaign = tracking?.utm_campaign || signedAttr?.utm_campaign || null;
+    const resolvedUtmContent = tracking?.utm_content || signedAttr?.utm_content || null;
+    const resolvedCtaLabel = req.body.clicked_cta_label || tracking?.cta_label || signedAttr?.cta_label || resolvedUtmContent || null;
+    const resolvedRecipientId = tracking?.recipient_id || signedAttr?.recipient_id || null;
+
+    if (!resolvedCampaignId && resolvedUtmCampaign) {
+      const matchedCamp = await MarketingCampaign.findOne({
+        $or: [
+          { campaign_code: String(resolvedUtmCampaign).trim().toUpperCase() },
+          { utm_campaign: String(resolvedUtmCampaign).trim() },
+        ],
+      }).select('_id campaign_code').lean();
+      if (matchedCamp) {
+        resolvedCampaignId = matchedCamp._id;
+        if (!resolvedCampaignCode) resolvedCampaignCode = matchedCamp.campaign_code;
+      }
+    } else if (resolvedCampaignId && !resolvedCampaignCode) {
+      const matchedCamp = await MarketingCampaign.findById(resolvedCampaignId).select('campaign_code').lean();
+      if (matchedCamp) resolvedCampaignCode = matchedCamp.campaign_code;
+    }
+
     const siteInfo = resolveWebsiteInfo({
       website_key: tracking?.website_key || website_key,
       site_domain: tracking?.site_domain,
@@ -111,7 +196,7 @@ exports.submit_website_lead = async (req, res) => {
       origin: req.headers?.origin,
       referer: req.headers?.referer,
     });
-    const resolvedSource = source || (siteInfo.website_key === 'solarkits_main' ? 'solarkits-in-website' : 'solar-store-bulk-banner');
+    const resolvedSource = source || (resolvedCampaignId ? 'marketing-campaign-lead-form' : (siteInfo.website_key === 'solarkits_main' ? 'solarkits-in-website' : 'solar-store-bulk-banner'));
 
     const newLead = await WebsiteEpcLead.create({
       lead_id: leadId,
@@ -135,11 +220,33 @@ exports.submit_website_lead = async (req, res) => {
       website_key: siteInfo.website_key,
       site_domain: siteInfo.site_domain,
       visitor_session_id: tracking?.visitor_session_id || null,
-      utm_source: tracking?.utm_source || null,
-      utm_campaign: tracking?.utm_campaign || null,
+      campaign_id: resolvedCampaignId,
+      campaign_code: resolvedCampaignCode,
+      utm_source: resolvedUtmSource,
+      utm_medium: resolvedUtmMedium,
+      utm_campaign: resolvedUtmCampaign,
+      utm_content: resolvedUtmContent,
+      clicked_cta_label: resolvedCtaLabel,
+      submitted_ip: clientIp,
       gst_number: finalGst,
       gst_verification_status: finalGst ? 'pending_admin' : 'unverified',
     });
+
+    // Attribute lead conversion directly to MarketingCampaign stats
+    const attrResult = await attributeConversionToCampaign({
+      campaignId: resolvedCampaignId,
+      utmCampaign: resolvedUtmCampaign,
+      email: providedEmail,
+      phone: finalPhone,
+      eventType: 'lead',
+      recipientId: resolvedRecipientId,
+    });
+    if (attrResult?.attributed_campaign_id && !resolvedCampaignId) {
+      await WebsiteEpcLead.updateOne(
+        { _id: newLead._id },
+        { $set: { campaign_id: attrResult.attributed_campaign_id } }
+      ).catch(() => { });
+    }
 
     // Bridge inquiry conversion to Website Performance session telemetry
     await linkLeadToVisit(

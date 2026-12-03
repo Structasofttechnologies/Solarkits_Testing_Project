@@ -9,8 +9,10 @@ import { checkAuth } from "./features/auth.slice"
 import { fetchCart } from "./features/slice"
 import WebsiteTelemetryTracker from "./Components/WebsiteTelemetryTracker"
 import CookieConsentBanner from "./Components/CookieConsentBanner"
+import BulkLeadEngagementManager from "./Components/BulkLeadEngagementManager"
 
 const LandingPage = lazy(() => import("./Pages/LandingPage.jsx"))
+const EpcLeadFormPage = lazy(() => import("./Pages/EpcLeadFormPage.jsx"))
 const ShopPage = lazy(() => import("./Pages/ShopPage.jsx"))
 const BrowseByIndustry = lazy(() => import("./Pages/browse/BrowseByIndustry.jsx"))
 const BrowseByGovtTender = lazy(() => import("./Pages/browse/BrowseByGovtTender.jsx"))
@@ -45,6 +47,7 @@ function AppContent() {
     <>
       <WebsiteTelemetryTracker />
       <CookieConsentBanner privacyHref="/privacy-policy" />
+      <BulkLeadEngagementManager />
       <Alert />
       <Toaster position="top-right" />
       <AuthDialog />
@@ -52,6 +55,7 @@ function AppContent() {
       <Routes>
         {/* Public landing and shop pages */}
         <Route path="/" element={<LandingPage />} />
+        <Route path="/epc-lead-form" element={<EpcLeadFormPage />} />
         <Route path="/shop" element={<ShopPage />} />
 
         {/* Public Browse pages */}

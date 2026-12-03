@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { FaHome, FaUserCheck, FaUsers, FaUserShield, FaLayerGroup, FaFileInvoiceDollar, FaCoins, FaToggleOn, FaWallet, FaBoxes, FaStore, FaPercent, FaTruck, FaAward, FaHandshake, FaFilePdf, FaGraduationCap, FaBook, FaExchangeAlt, FaReceipt, FaClipboardCheck, FaMoneyBillWave, FaWarehouse, FaChartLine, FaCreditCard, FaClipboardList, FaLandmark } from "react-icons/fa";
+import { FaHome, FaUserCheck, FaUsers, FaUserShield, FaLayerGroup, FaFileInvoiceDollar, FaCoins, FaToggleOn, FaWallet, FaBoxes, FaStore, FaPercent, FaTruck, FaAward, FaHandshake, FaFilePdf, FaGraduationCap, FaBook, FaExchangeAlt, FaReceipt, FaClipboardCheck, FaMoneyBillWave, FaWarehouse, FaChartLine, FaCreditCard, FaClipboardList, FaLandmark, FaGlobe } from "react-icons/fa";
 import { HiCube } from "react-icons/hi";
 import { useSelector, useDispatch } from "react-redux";
 import { setAlert } from "../features/alert.slice";
@@ -166,7 +166,30 @@ const menus = [
 
     ],
     [
-        { step: "02", badgeKey: "02", name: "Approve New EPC", icon: <FaUsers />, path: "/admin-panel/solar-shop/approve-new-epc", unique_id: "ADM_APPROVE_EPC" },
+        {
+            step: "02",
+            badgeKey: "02",
+            name: "Approve New EPC",
+            icon: <FaUsers />,
+            path: "/admin-panel/solar-shop/approve-new-epc",
+            unique_id: "ADM_APPROVE_EPC",
+            subMenu: [
+                {
+                    name: "Self-Registered EPCs",
+                    icon: <FaUserCheck />,
+                    path: "/admin-panel/solar-shop/approve-new-epc",
+                    unique_id: "ADM_APPROVE_EPC",
+                    badgeKey: "approve-new-epc"
+                },
+                {
+                    name: "Website EPC Leads & Inquiries",
+                    icon: <FaGlobe />,
+                    path: "/admin-panel/solar-shop/website-epc-leads",
+                    unique_id: "ADM_APPROVE_EPC",
+                    badgeKey: "website-epc-leads"
+                }
+            ]
+        },
         {
             step: "03",
             badgeKey: "03",

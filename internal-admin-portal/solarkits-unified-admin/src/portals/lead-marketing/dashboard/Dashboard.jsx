@@ -231,7 +231,7 @@ export default function LeadMarketingDashboardPortal() {
         <Header isOpen={isOpen} setIsOpen={setIsOpen} isMobile={isMobile} />
 
         <main className="flex-1 overflow-y-auto bg-surface-subtle p-3 md:p-6 transition-all duration-200">
-          <div className="max-w-7xl mx-auto w-full">
+          <div className="w-full">
             <AnimatePresence mode="wait">
               <MotionDiv
                 key={location.pathname}

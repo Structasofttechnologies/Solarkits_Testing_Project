@@ -105,6 +105,7 @@ export default function EPCsIndia({ moduleUniqueId }) {
     const [searchQuery, setSearchQuery] = useState("");
     const [statusFilter, setStatusFilter] = useState("all");
     const [sourceFilter, setSourceFilter] = useState("all");
+    const [stateScopeFilter, setStateScopeFilter] = useState("all");
     const [stateFilter, setStateFilter] = useState([]);
     const [clusterFilter, setClusterFilter] = useState("all");
     const [groupFilter, setGroupFilter] = useState("all");
@@ -153,6 +154,12 @@ export default function EPCsIndia({ moduleUniqueId }) {
         { text: "All Sources", value: "all" },
         { text: "Government", value: "government" },
         { text: "Other", value: "other" },
+    ];
+
+    const stateScopeOptions = [
+        { text: "All EPC Types", value: "all" },
+        { text: "Multi-State EPC (>1 State)", value: "multi_state" },
+        { text: "Single-State EPC", value: "single_state" },
     ];
 
     const sortOptions = [
@@ -205,6 +212,7 @@ export default function EPCsIndia({ moduleUniqueId }) {
                 sortOrder: sortOrder,
                 status: statusFilter,
                 source: sourceFilter,
+                ...(stateScopeFilter && stateScopeFilter !== "all" && { stateScope: stateScopeFilter }),
                 ...(searchValue && { search: searchValue }),
                 ...(dateFrom && { fromDate: dateFrom }),
                 ...(dateTo && { toDate: dateTo }),
@@ -293,6 +301,7 @@ export default function EPCsIndia({ moduleUniqueId }) {
         sortOrder,
         statusFilter,
         sourceFilter,
+        stateScopeFilter,
         stateFilter,
         clusterFilter,
         groupFilter,
@@ -619,6 +628,7 @@ export default function EPCsIndia({ moduleUniqueId }) {
         setSearchQuery("");
         setStatusFilter("all");
         setSourceFilter("all");
+        setStateScopeFilter("all");
         setStateFilter([]);
         setClusterFilter("all");
         setGroupFilter("all");
@@ -1036,6 +1046,18 @@ export default function EPCsIndia({ moduleUniqueId }) {
                                     />
                                 </div>
                                 <div>
+                                    <label className="text-xs font-medium text-text-secondary mb-1 block">EPC Type (State Scope)</label>
+                                    <Dropdown
+                                        value={stateScopeFilter}
+                                        onChange={(val) => {
+                                            setStateScopeFilter(val);
+                                            setCurrentPage(1);
+                                        }}
+                                        options={stateScopeOptions}
+                                        className="w-full"
+                                    />
+                                </div>
+                                <div>
                                     <label className="text-xs font-medium text-text-secondary mb-1 block">Sort By</label>
                                     <Dropdown
                                         value={sortBy}
@@ -1253,10 +1275,20 @@ export default function EPCsIndia({ moduleUniqueId }) {
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-border">
-                                        {epcs.map((epc) => (
-                                            <tr key={epc.id} className="hover:bg-primary/5 transition-colors">
+                                        {epcs.map((epc) => {
+                                            const isMultiState = Boolean(epc.is_multi_state || (Array.isArray(epc.states) && epc.states.length > 1));
+                                            const stCount = epc.state_count || (Array.isArray(epc.states) ? epc.states.length : 0);
+                                            return (
+                                            <tr key={epc.id} className={`hover:bg-primary/5 transition-colors ${isMultiState ? 'bg-indigo-50/40 dark:bg-indigo-950/20 border-l-4 border-l-indigo-500' : ''}`}>
                                                 <td className="py-3 px-4 text-text-primary font-medium capitalize">
-                                                    {epc.name}
+                                                    <div className="flex flex-col gap-1">
+                                                        <span>{epc.name}</span>
+                                                        {isMultiState && (
+                                                            <span className="inline-flex items-center gap-1 w-fit px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-300">
+                                                                Multi-State EPC • {stCount} States
+                                                            </span>
+                                                        )}
+                                                    </div>
                                                 </td>
                                                 <td className="py-3 px-4 text-text-secondary">
                                                     {epc.email || '—'}
@@ -1336,7 +1368,8 @@ export default function EPCsIndia({ moduleUniqueId }) {
                                                     </button>
                                                 </td>
                                             </tr>
-                                        ))}
+                                            );
+                                        })}
                                     </tbody>
                                 </table>
                             </div>

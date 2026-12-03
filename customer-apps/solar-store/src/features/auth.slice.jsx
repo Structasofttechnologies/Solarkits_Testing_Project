@@ -40,7 +40,8 @@ const initialUser = getStoredUser();
 const initialState = {
   user: initialUser,
   isAuthenticated: !!initialUser,
-  loading: false
+  loading: false,
+  authChecked: false
 };
 
 const authSlice = createSlice({
@@ -50,6 +51,7 @@ const authSlice = createSlice({
     setUser: (state, action) => {
       state.user = action.payload;
       state.isAuthenticated = true;
+      state.authChecked = true;
       if (typeof window !== 'undefined') {
         sessionStorage.setItem('user', JSON.stringify(action.payload));
       }
@@ -58,6 +60,7 @@ const authSlice = createSlice({
     clearUser: (state) => {
       state.user = null;
       state.isAuthenticated = false;
+      state.authChecked = true;
       if (typeof window !== 'undefined') {
         sessionStorage.removeItem('user');
         sessionStorage.removeItem('access_token');
@@ -81,6 +84,7 @@ const authSlice = createSlice({
         state.user = action.payload;
         state.isAuthenticated = true;
         state.loading = false;
+        state.authChecked = true;
         if (typeof window !== 'undefined' && action.payload) {
           sessionStorage.setItem('user', JSON.stringify(action.payload));
         }
@@ -89,6 +93,7 @@ const authSlice = createSlice({
         state.user = null;
         state.isAuthenticated = false;
         state.loading = false;
+        state.authChecked = true;
         if (typeof window !== 'undefined') {
           sessionStorage.removeItem('user');
           sessionStorage.removeItem('access_token');

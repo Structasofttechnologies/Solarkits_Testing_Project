@@ -1077,6 +1077,70 @@ const linkLeadToVisit = async (tracking = {}, { lead_id, lead_model, form_key, w
   }
 };
 
+const checkLeadPromptEligibility = async (req = {}) => {
+  try {
+    const rawIp = cleanString(extractClientIp(req), 80);
+    const cleanIp = rawIp ? rawIp.replace(/^::ffff:/, '').trim() : null;
+    const isLoopback = !cleanIp || cleanIp === '127.0.0.1' || cleanIp === '::1' || cleanIp === 'localhost';
+
+    const { WebsiteEpcLead, EpcSignupRequest } = require('../../models/india_solarshop_db');
+
+    // 1. Check logged-in EPC token (if any)
+    const authHeader = req.headers?.authorization || '';
+    const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+    const tokenCandidate = bearer || req.cookies?.access_token || req.cookies?.epc_token || null;
+    if (tokenCandidate) {
+      try {
+        const decoded = verifyToken(tokenCandidate);
+        if (decoded && (decoded.id || decoded._id || decoded.account_id)) {
+          return { show_prompt: false, reason: 'already_signed_up' };
+        }
+      } catch (_) {
+        // invalid/expired token — continue checking IP/cookie
+      }
+    }
+
+    // 2. Check signed sk_known_user cookie
+    const knownCookie = req.cookies?.[KNOWN_USER_COOKIE_NAME] ? verifyCookieJson(req.cookies[KNOWN_USER_COOKIE_NAME]) : null;
+    if (knownCookie?.source === 'lead_submit' || knownCookie?.lead_id) {
+      return { show_prompt: false, reason: 'already_submitted_lead' };
+    }
+    if (knownCookie?.email || knownCookie?.phone) {
+      const orConds = [];
+      if (knownCookie.email) orConds.push({ email: String(knownCookie.email).trim().toLowerCase() });
+      if (knownCookie.phone) {
+        const digits = String(knownCookie.phone).replace(/\D/g, '').slice(-10);
+        if (digits.length === 10) orConds.push({ whatsapp: new RegExp(`${digits}$`) });
+      }
+      if (orConds.length > 0) {
+        const existingAcc = await EpcAccount.findOne({ deleted_at: null, $or: orConds }).select('_id').lean();
+        if (existingAcc) return { show_prompt: false, reason: 'already_signed_up' };
+      }
+    }
+
+    // 3. IP-based check across WebsiteEpcLead, EpcAccount, EpcSignupRequest, MarketingVisitorProfile
+    if (cleanIp && !isLoopback) {
+      const [leadByIp, accountByIp, signupByIp, profileByIp] = await Promise.all([
+        WebsiteEpcLead.findOne({ deleted_at: null, submitted_ip: cleanIp }).select('_id').lean(),
+        EpcAccount.findOne({ deleted_at: null, signup_ip: cleanIp }).select('_id').lean(),
+        EpcSignupRequest.findOne({ deleted_at: null, signup_ip: cleanIp }).select('_id').lean(),
+        MarketingVisitorProfile.findOne({ ip_address: cleanIp, has_converted: true }).select('_id').lean(),
+      ]);
+      if (accountByIp || signupByIp) {
+        return { show_prompt: false, reason: 'already_signed_up' };
+      }
+      if (leadByIp || profileByIp) {
+        return { show_prompt: false, reason: 'already_submitted_lead' };
+      }
+    }
+
+    return { show_prompt: true, reason: 'eligible' };
+  } catch (err) {
+    console.warn('[WebTelemetry] checkLeadPromptEligibility warning:', err.message);
+    return { show_prompt: true, reason: 'eligible' };
+  }
+};
+
 module.exports = {
   recordVisitEvent,
   linkLeadToVisit,
@@ -1091,4 +1155,5 @@ module.exports = {
   normalizePagePath,
   detectDeviceType,
   parseTelemetryBody,
+  checkLeadPromptEligibility,
 };

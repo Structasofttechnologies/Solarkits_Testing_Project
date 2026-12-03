@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import {
   FaBullhorn,
   FaArrowLeft,
@@ -75,8 +75,10 @@ const WIZARD_STEPS = [
 
 export default function CreateCampaignWizard() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
   const editCampaignId = searchParams.get('edit') || '';
+  const appliedTerritoryPrefillRef = useRef(false);
   const [currentStep, setCurrentStep] = useState(1);
   const [creativeChannelTab, setCreativeChannelTab] = useState('WHATSAPP');
 
@@ -97,6 +99,7 @@ export default function CreateCampaignWizard() {
   const [showAllPurposeTemplates, setShowAllPurposeTemplates] = useState(false);
   const [marketingStates, setMarketingStates] = useState([]);
   const [leadSourcesList, setLeadSourcesList] = useState([]);
+  const [showNumericLeadSources, setShowNumericLeadSources] = useState(false);
   const [groupsCatalogList, setGroupsCatalogList] = useState([]);
   const [epcTypesCatalogList, setEpcTypesCatalogList] = useState([]);
   const [govtTenderConfigsList, setGovtTenderConfigsList] = useState([]);
@@ -139,6 +142,7 @@ export default function CreateCampaignWizard() {
     // Step 2: Multi-Area, Lead Sources & Audience
     selectedStates: [],
     selectedClusterIds: [],
+    selectedDistricts: [],
     servingWarehouses: [],
     locationBasis: 'registered',
     inactivityWindow: 'all',
@@ -383,6 +387,68 @@ export default function CreateCampaignWizard() {
           };
         });
 
+        if (!editCampaignId && !appliedTerritoryPrefillRef.current) {
+          const tPrefill = location.state?.territoryPrefill;
+          const fromTerritory = searchParams.get('from_territory') === '1' || Boolean(tPrefill);
+          if (fromTerritory) {
+            appliedTerritoryPrefillRef.current = true;
+            const stName = tPrefill?.state_name || searchParams.get('state_name') || '';
+            const clName = tPrefill?.cluster_name || searchParams.get('cluster_name') || '';
+            const distName = tPrefill?.district_name || searchParams.get('district_name') || '';
+            const epcTypeVal = tPrefill?.epc_type || searchParams.get('epc_type') || '';
+            const grpVal = tPrefill?.group || '';
+            const recEmails = Array.isArray(tPrefill?.recipient_emails) ? tPrefill.recipient_emails : [];
+
+            const matchedStateNames = stName
+              ? (Array.isArray(resources.states) ? resources.states : [])
+                .filter((s) => String(s.name || '').trim().toLowerCase() === stName.trim().toLowerCase())
+                .map((s) => s.name)
+              : [];
+            const finalStates = matchedStateNames.length > 0 ? matchedStateNames : (stName ? [stName] : []);
+
+            const matchedClusterIds = normClusters
+              .filter((c) => {
+                if (clName && String(c.name || c.cluster_name || '').trim().toLowerCase() === clName.trim().toLowerCase()) {
+                  return true;
+                }
+                if (!clName && distName && Array.isArray(c.districts)) {
+                  return c.districts.some((d) => String(d || '').trim().toLowerCase() === distName.trim().toLowerCase());
+                }
+                return false;
+              })
+              .map((c) => String(c.cluster_code || c.id || c._id));
+
+            const matchedEpcTypes = epcTypeVal
+              ? (Array.isArray(rawEpcTypes) ? rawEpcTypes : [])
+                .filter((t) =>
+                  String(t._id) === String(epcTypeVal) ||
+                  String(t.name || '').trim().toLowerCase() === epcTypeVal.trim().toLowerCase() ||
+                  String(t.code || '').trim().toLowerCase() === epcTypeVal.trim().toLowerCase()
+                )
+                .map((t) => String(t._id))
+              : [];
+
+            const loadedGroups = Array.isArray(groupsRes?.data?.data) ? groupsRes.data.data : [];
+            const matchedGroupNames = grpVal
+              ? loadedGroups
+                .filter((g) => String(g.name || '').trim().toLowerCase() === grpVal.trim().toLowerCase())
+                .map((g) => g.name)
+              : [];
+
+            setFormData((prev) => ({
+              ...prev,
+              campaignName: prev.campaignName || (tPrefill?.label ? `${tPrefill.label} EPC Campaign` : ''),
+              selectedStates: finalStates.length > 0 ? finalStates : prev.selectedStates,
+              selectedClusterIds: matchedClusterIds.length > 0 ? matchedClusterIds : prev.selectedClusterIds,
+              selectedDistricts: distName ? [distName] : prev.selectedDistricts,
+              selectedEpcTypes: matchedEpcTypes.length > 0 ? matchedEpcTypes : prev.selectedEpcTypes,
+              selectedGroupNames: matchedGroupNames.length > 0 ? matchedGroupNames : prev.selectedGroupNames,
+              selectedRecipientEmails: recEmails.length > 0 ? recEmails : prev.selectedRecipientEmails,
+              include_imported_leads: true,
+            }));
+          }
+        }
+
         if (editCampaignId) {
           try {
             const cmpRes = await marketingHttp.get(`/campaigns/${editCampaignId}`);
@@ -481,7 +547,7 @@ export default function CreateCampaignWizard() {
           setGovtTenderConfigsList(list);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => { active = false; };
   }, [currentStep, govtTenderConfigsList.length]);
 
@@ -759,6 +825,7 @@ export default function CreateCampaignWizard() {
       cluster_ids: clusterIds,
       cluster_names: clusterNames,
       cluster_codes: clusterCodes,
+      district_names: Array.isArray(formData.selectedDistricts) ? formData.selectedDistricts : [],
       warehouse_ids: warehouseIds,
       warehouse_names: formData.servingWarehouses,
       location_basis: formData.locationBasis || 'registered',
@@ -787,6 +854,7 @@ export default function CreateCampaignWizard() {
     groupsCatalogList,
     formData.selectedStates,
     formData.selectedClusterIds,
+    formData.selectedDistricts,
     formData.servingWarehouses,
     formData.locationBasis,
     formData.inactivityWindow,
@@ -1642,6 +1710,43 @@ export default function CreateCampaignWizard() {
 
               {/* 2. TARGET CLUSTERS IN SELECTED STATES */}
               <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs space-y-3">
+                {Array.isArray(formData.selectedDistricts) && formData.selectedDistricts.length > 0 && (
+                  <div className="p-3 rounded-xl bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center flex-wrap gap-1.5 text-xs">
+                      <span className="font-bold text-teal-800 dark:text-teal-200 uppercase text-[10px]">
+                        Targeted District(s):
+                      </span>
+                      {formData.selectedDistricts.map((dist) => (
+                        <span
+                          key={dist}
+                          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-teal-600 text-white font-bold text-[11px]"
+                        >
+                          {dist}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setFormData((p) => ({
+                                ...p,
+                                selectedDistricts: (p.selectedDistricts || []).filter((d) => d !== dist),
+                              }))
+                            }
+                            className="hover:text-rose-200 cursor-pointer ml-0.5"
+                            title="Remove district filter"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setFormData((p) => ({ ...p, selectedDistricts: [] }))}
+                      className="text-[11px] font-bold text-teal-700 dark:text-teal-300 hover:underline cursor-pointer"
+                    >
+                      Clear District Filter
+                    </button>
+                  </div>
+                )}
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider flex items-center gap-1.5">
                     <FaLayerGroup className="text-indigo-600" /> 2. Target Clusters in {formData.selectedStates.join(', ') || 'Selected States'} *
@@ -1896,35 +2001,53 @@ export default function CreateCampaignWizard() {
                         <p className="text-[11px] text-slate-400">
                           No uploaded CSV/Excel batches or website inquiry lead sources recorded yet. Upload EPC leads under Contact &amp; Audience Management.
                         </p>
-                      ) : (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                          {leadSourcesList.map((src) => {
-                            const isChecked = (formData.selectedLeadSources || []).includes(src.value);
-                            return (
-                              <label
-                                key={src.value}
-                                className={`p-2.5 rounded-xl border cursor-pointer flex items-center justify-between gap-2 transition-all ${isChecked
-                                  ? 'border-indigo-600 bg-indigo-50/70 dark:bg-indigo-950/40'
-                                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-slate-300'
-                                  }`}
+                      ) : (() => {
+                        const cleanSources = leadSourcesList.filter((src) => !/^\d+$/.test(String(src.label || src.value || '').trim()));
+                        const numericSources = leadSourcesList.filter((src) => /^\d+$/.test(String(src.label || src.value || '').trim()));
+                        const displayedSources = showNumericLeadSources ? leadSourcesList : cleanSources;
+                        return (
+                          <div className="space-y-2.5">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-72 overflow-y-auto pr-1">
+                              {displayedSources.map((src) => {
+                                const isChecked = (formData.selectedLeadSources || []).includes(src.value);
+                                return (
+                                  <label
+                                    key={src.value}
+                                    className={`p-2.5 rounded-xl border cursor-pointer flex items-center justify-between gap-2 transition-all ${isChecked
+                                      ? 'border-indigo-600 bg-indigo-50/70 dark:bg-indigo-950/40'
+                                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-slate-300'
+                                      }`}
+                                  >
+                                    <div className="min-w-0">
+                                      <div className="text-xs font-bold text-slate-800 dark:text-white truncate">{src.label}</div>
+                                      <div className="text-[10px] text-slate-500">
+                                        {Number(src.count || 0).toLocaleString('en-IN')} leads • {Number(src.email_count || 0).toLocaleString('en-IN')} email
+                                      </div>
+                                    </div>
+                                    <input
+                                      type="checkbox"
+                                      checked={isChecked}
+                                      onChange={() => handleToggleLeadSource(src.value)}
+                                      className="rounded-sm text-indigo-600 shrink-0"
+                                    />
+                                  </label>
+                                );
+                              })}
+                            </div>
+                            {numericSources.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setShowNumericLeadSources((p) => !p)}
+                                className="text-[11px] font-bold text-indigo-600 hover:underline cursor-pointer"
                               >
-                                <div className="min-w-0">
-                                  <div className="text-xs font-bold text-slate-800 dark:text-white truncate">{src.label}</div>
-                                  <div className="text-[10px] text-slate-500">
-                                    {Number(src.count || 0).toLocaleString('en-IN')} leads • {Number(src.email_count || 0).toLocaleString('en-IN')} email
-                                  </div>
-                                </div>
-                                <input
-                                  type="checkbox"
-                                  checked={isChecked}
-                                  onChange={() => handleToggleLeadSource(src.value)}
-                                  className="rounded-sm text-indigo-600 shrink-0"
-                                />
-                              </label>
-                            );
-                          })}
-                        </div>
-                      )}
+                                {showNumericLeadSources
+                                  ? `Hide ${numericSources.length} Numeric Import Batch Codes`
+                                  : `Show ${numericSources.length} Numeric Import Batch Codes (17, 18, 970...)`}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
                 </div>
@@ -2093,8 +2216,8 @@ export default function CreateCampaignWizard() {
                             type="button"
                             onClick={() => setFormData((p) => ({ ...p, recipientLimit: val }))}
                             className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${String(formData.recipientLimit || '') === val
-                                ? 'bg-indigo-600 text-white border-indigo-600'
-                                : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                              ? 'bg-indigo-600 text-white border-indigo-600'
+                              : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
                               }`}
                           >
                             {val ? val : 'All'}
@@ -2208,7 +2331,7 @@ export default function CreateCampaignWizard() {
                   <div className="rounded-lg bg-slate-800/80 border border-slate-700 overflow-hidden">
                     <div className="px-3 py-2 border-b border-slate-700 flex items-center justify-between text-[11px]">
                       <span className="font-bold text-slate-200">
-                        Live Matching EPCs & Leads Preview (First {Math.min((audiencePreview?.sample_preview || []).length, 50)} of {audienceCalculation.deduplicatedTotal.toLocaleString('en-IN')})
+                        Live Matching EPCs & Leads Preview (Showing {(audiencePreview?.sample_preview || []).length.toLocaleString('en-IN')} of {audienceCalculation.deduplicatedTotal.toLocaleString('en-IN')})
                       </span>
                       <span className="text-slate-400">Live MongoDB Query</span>
                     </div>
@@ -2271,7 +2394,9 @@ export default function CreateCampaignWizard() {
                                   <td className="py-1.5 px-2.5 truncate max-w-[130px]">
                                     {[rec.district_name, rec.state_name].filter(Boolean).join(', ') || '—'}
                                   </td>
-                                  <td className="py-1.5 px-2.5 text-slate-400 text-[10px]">{rec.source_type || 'epc_account'}</td>
+                                  <td className="py-1.5 px-2.5 text-slate-300 text-[10px] truncate max-w-[140px]" title={rec.custom_fields?.upload_source || rec.source_type || 'epc_account'}>
+                                    {rec.custom_fields?.upload_source || rec.source_type || 'epc_account'}
+                                  </td>
                                 </tr>
                               );
                             })}
@@ -2516,6 +2641,68 @@ export default function CreateCampaignWizard() {
                 })}
               </div>
             )}
+
+            {/* Quick Toggle: Include "Fill Form" Lead Capture Button (Website Bulk / EPC Form) */}
+            {(() => {
+              const fillFormUrl = 'https://store.solarkits.in/epc-lead-form';
+              const hasFillFormBtn = (formData.ctaButtons || []).some(
+                (b) => b.button_key === 'fill_epc_lead_form' || String(b.target_url || '').includes('/epc-lead-form')
+              );
+              return (
+                <div className="mt-3 p-3 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-950/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-extrabold text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
+                      <span>Include &quot;Fill Form&quot; Lead Capture Button in Template</span>
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-bold uppercase">Live Lead Attribution</span>
+                    </div>
+                    <p className="text-[11px] text-emerald-700 dark:text-emerald-300 mt-0.5">
+                      EPCs clicking &quot;Fill Form&quot; open the Website Bulk/EPC Lead Form directly; submitted leads follow the Admin BDE flow &amp; report back to this campaign.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFormData((prev) => {
+                        const existing = Array.isArray(prev.ctaButtons) ? prev.ctaButtons : [];
+                        const already = existing.some(
+                          (b) => b.button_key === 'fill_epc_lead_form' || String(b.target_url || '').includes('/epc-lead-form')
+                        );
+                        const nextButtons = already
+                          ? existing.filter((b) => b.button_key !== 'fill_epc_lead_form' && !String(b.target_url || '').includes('/epc-lead-form'))
+                          : [
+                            ...existing,
+                            {
+                              button_key: 'fill_epc_lead_form',
+                              label: 'Fill Form',
+                              button_type: 'primary',
+                              target_url: fillFormUrl,
+                              link_source: 'website_form',
+                              open_in_new_tab: true,
+                              is_default: false
+                            }
+                          ];
+                        return {
+                          ...prev,
+                          ctaButtons: nextButtons,
+                          ...(already ? {} : { ctaText: 'Fill Form', destinationUrl: fillFormUrl }),
+                          customCreative: {
+                            ...(prev.customCreative || {}),
+                            ctaButtons: nextButtons,
+                            ...(already ? {} : { primaryCtaText: 'Fill Form', destinationUrl: fillFormUrl })
+                          }
+                        };
+                      })
+                    }
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold shrink-0 cursor-pointer transition-all ${hasFillFormBtn
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'bg-white dark:bg-slate-800 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700 hover:bg-emerald-100'
+                      }`}
+                  >
+                    {hasFillFormBtn ? '✓ "Fill Form" Added' : '+ Add "Fill Form" Button'}
+                  </button>
+                </div>
+              );
+            })()}
           </div>
 
           <DynamicStep3PurposeRenderer

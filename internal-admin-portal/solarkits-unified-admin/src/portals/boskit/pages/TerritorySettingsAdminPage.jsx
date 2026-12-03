@@ -51,7 +51,7 @@ export default function TerritorySettingsAdminPage() {
   };
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto pb-12">
+    <div className="space-y-6 w-full pb-12">
       <div className="flex items-center justify-between">
         <div>
           <div className="flex items-center gap-2 text-xs font-bold text-primary uppercase tracking-widest">
