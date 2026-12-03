@@ -23,6 +23,13 @@ async function resolveAccountAndCompany(req) {
   let company = null;
   if (account.company_id) {
     company = await EpcCompany.findOne({ _id: account.company_id, deleted_at: null });
+  } else if (account.email) {
+    const escaped = String(account.email).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    company = await EpcCompany.findOne({
+      email: new RegExp(`^${escaped}$`, 'i'),
+      deleted_at: null,
+      is_archived: { $ne: true }
+    });
   }
 
   return { account, company };
@@ -38,50 +45,106 @@ const get_epc_profile = async (req, res) => {
     if (company?._id) {
       gstRecords = await EpcCompanyGst.find({
         company_id: company._id,
-        deleted_at: null
+        deleted_at: null,
+        verification_status: { $ne: 'rejected' }
       }).lean();
     }
 
-    // Map onboarded states with names
+    // Separate verified onboarded states vs pending-admin verification states
     const onboardedStates = [];
+    const pendingVerificationStates = [];
     const stateIdsFound = new Set();
+    const pendingStateIdsFound = new Set();
+
+    const allGeoIdsToFetch = new Set([
+      ...gstRecords.map(g => g.state_id?.toString()).filter(Boolean),
+      ...(company?.working_states || []).map(s => s?.toString()).filter(Boolean),
+      ...(account.states || []).map(s => s?.toString()).filter(Boolean)
+    ]);
+    const geoDocs = allGeoIdsToFetch.size > 0
+      ? await GeoLevel1.find({ _id: { $in: [...allGeoIdsToFetch] } }).select('name created_at').lean()
+      : [];
+    const geoMap = new Map(geoDocs.map(g => [g._id.toString(), g]));
 
     for (const gst of gstRecords) {
-      const stateDoc = await GeoLevel1.findById(gst.state_id).lean();
-      stateIdsFound.add(gst.state_id.toString());
-      onboardedStates.push({
-        id: gst._id,
-        state_id: gst.state_id.toString(),
-        state_name: stateDoc ? stateDoc.name : 'Unknown State',
-        gst_number: gst.gst_number,
-        created_at: gst.created_at,
-        is_verified: true,
-      });
-    }
-
-    // Also include any states in company.working_states or account.states not in GST records
-    const fallbackStateIds = [
-      ...(company?.working_states || []),
-      ...(account.states || [])
-    ];
-
-    for (const sId of fallbackStateIds) {
-      const sIdStr = sId.toString();
-      if (!stateIdsFound.has(sIdStr)) {
-        stateIdsFound.add(sIdStr);
-        const stateDoc = await GeoLevel1.findById(sId).lean();
-        if (stateDoc) {
-          onboardedStates.push({
-            id: `temp_${sIdStr}`,
-            state_id: sIdStr,
-            state_name: stateDoc.name,
-            gst_number: account.gstin || 'Pending GST Entry',
-            created_at: stateDoc.created_at || new Date(),
-            is_verified: Boolean(account.gstin),
-          });
-        }
+      const sIdStr = gst.state_id?.toString();
+      const stateDoc = sIdStr ? geoMap.get(sIdStr) : null;
+      if (gst.verification_status === 'pending_admin') {
+        if (sIdStr) pendingStateIdsFound.add(sIdStr);
+        pendingVerificationStates.push({
+          id: gst._id,
+          state_id: sIdStr,
+          state_name: stateDoc ? stateDoc.name : 'Unknown State',
+          gst_number: gst.gst_number,
+          verification_status: 'pending_admin',
+          verification_context: gst.verification_context || 'multi_state_profile',
+          created_at: gst.created_at,
+          is_verified: false,
+        });
+      } else {
+        if (sIdStr) stateIdsFound.add(sIdStr);
+        onboardedStates.push({
+          id: gst._id,
+          state_id: sIdStr,
+          state_name: stateDoc ? stateDoc.name : 'Unknown State',
+          gst_number: gst.gst_number,
+          verification_status: gst.verification_status || 'verified_admin',
+          created_at: gst.created_at,
+          is_verified: true,
+        });
       }
     }
+
+    // Include primary account state if account GSTIN itself is Admin-verified and not yet in EpcCompanyGst
+    const isAccountGstVerified =
+      Boolean(account.is_gstin_active) ||
+      ['verified_automatic', 'verified_admin'].includes(account.gst_verification_status);
+
+    if (account.gstin && account.states?.length > 0) {
+      const primarySid = account.states[0].toString();
+      const stateDoc = geoMap.get(primarySid);
+      if (isAccountGstVerified && !stateIdsFound.has(primarySid) && stateDoc) {
+        stateIdsFound.add(primarySid);
+        onboardedStates.push({
+          id: `acct_${primarySid}`,
+          state_id: primarySid,
+          state_name: stateDoc.name,
+          gst_number: account.gstin,
+          verification_status: account.gst_verification_status || 'verified_admin',
+          created_at: account.gstin_verified_at || account.created_at || new Date(),
+          is_verified: true,
+        });
+      } else if (account.gst_verification_status === 'pending_admin' && !stateIdsFound.has(primarySid) && !pendingStateIdsFound.has(primarySid) && stateDoc) {
+        pendingStateIdsFound.add(primarySid);
+        pendingVerificationStates.push({
+          id: `acct_pending_${primarySid}`,
+          state_id: primarySid,
+          state_name: stateDoc.name,
+          gst_number: account.gstin,
+          verification_status: 'pending_admin',
+          verification_context: account.gst_verification_context || 'signup',
+          created_at: account.updated_at || account.created_at || new Date(),
+          is_verified: false,
+        });
+      }
+    }
+
+    // Compute Govt/Directory-registered states from company.working_states that are not yet GST-verified
+    const workingStateIds = (company?.working_states || []).map(s => s.toString());
+    const pendingRegisteredStates = [];
+    const registeredStateNames = [];
+    for (const wId of workingStateIds) {
+      const stDoc = geoMap.get(wId);
+      if (!stDoc) continue;
+      registeredStateNames.push(stDoc.name);
+      if (!stateIdsFound.has(wId) && !pendingStateIdsFound.has(wId)) {
+        pendingRegisteredStates.push({
+          state_id: wId,
+          state_name: stDoc.name,
+        });
+      }
+    }
+    const isMultiStateRegistered = workingStateIds.length > 1;
 
     // 2. Fetch all offices
     const query = {
@@ -160,6 +223,10 @@ const get_epc_profile = async (req, res) => {
         status: account.status,
         company_id: account.company_id,
         onboarding_source: account.onboarding_source,
+        gstin: account.gstin || null,
+        is_gstin_active: Boolean(account.is_gstin_active),
+        gst_verification_status: account.gst_verification_status || 'unverified',
+        gst_verification_context: account.gst_verification_context || null,
         epc_type: account.epc_type || epcTypeDoc?.name || 'Solar EPC Contractor',
         epc_type_id: account.epc_type_id || epcTypeDoc?._id || null,
         epc_type_details: epcTypeDoc ? {
@@ -178,6 +245,10 @@ const get_epc_profile = async (req, res) => {
         email: company.email,
       } : null,
       onboarded_states: onboardedStates,
+      pending_verification_states: pendingVerificationStates,
+      pending_registered_states: pendingRegisteredStates,
+      registered_state_names: registeredStateNames,
+      is_multi_state_registered: isMultiStateRegistered,
       offices: offices.map(o => ({
         ...o,
         id: o._id.toString()
@@ -308,6 +379,31 @@ const onboard_state_gst = async (req, res) => {
           message: `GST number ${formattedGst} is already registered under another entity.`
         });
       }
+
+      // Check that GSTIN is DIFFERENT from GSTINs already registered in other states for THIS company
+      const ownExistingGst = await EpcCompanyGst.findOne({
+        company_id: account.company_id,
+        gst_number: formattedGst,
+        state_id: { $ne: state_id },
+        deleted_at: null,
+        verification_status: { $ne: 'rejected' }
+      }).lean();
+      if (ownExistingGst) {
+        return res.status(400).json({
+          success: false,
+          message: `GSTIN ${formattedGst} is already used for another state. Please enter the unique GSTIN registered in ${stateDoc.name}.`
+        });
+      }
+    }
+
+    if (account.gstin && String(account.gstin).trim().toUpperCase() === formattedGst) {
+      const primarySid = account.states?.[0]?.toString();
+      if (primarySid && primarySid !== String(state_id)) {
+        return res.status(400).json({
+          success: false,
+          message: `GSTIN ${formattedGst} is already registered for your primary state. Please enter a different GSTIN for ${stateDoc.name}.`
+        });
+      }
     }
 
     // If account doesn't have a company yet, create one
@@ -324,7 +420,6 @@ const onboard_state_gst = async (req, res) => {
       companyId = company._id;
       account.company_id = companyId;
     } else {
-      // Add state to company working_states
       const company = await EpcCompany.findById(companyId);
       if (company) {
         if (!company.working_states.some(s => s.toString() === state_id.toString())) {
@@ -336,48 +431,60 @@ const onboard_state_gst = async (req, res) => {
       }
     }
 
-    // Ensure state & active GST flags are synced on account
-    if (!account.states.some(s => s.toString() === state_id.toString())) {
-      account.states.push(state_id);
+    // Do NOT auto-verify: submit as pending_admin for Admin review
+    if (!account.gstin) {
+      account.gstin = formattedGst;
+      account.is_gstin_active = false;
+      account.gst_verification_status = 'pending_admin';
+      account.gst_verification_context = 'multi_state_profile';
+      await account.save();
     }
-    if (!account.gstin) account.gstin = formattedGst;
-    account.is_gstin_active = true;
-    if (!['verified_automatic', 'verified_admin'].includes(account.gst_verification_status)) {
-      account.gst_verification_status = account.onboarding_source === 'database' ? 'verified_automatic' : 'verified_admin';
-    }
-    await account.save();
 
-    // Upsert GST record
+    // Upsert GST record as pending_admin
     const gstRecord = await EpcCompanyGst.findOneAndUpdate(
       { company_id: companyId, state_id: state_id },
-      { gst_number: formattedGst, deleted_at: null },
+      {
+        gst_number: formattedGst,
+        verification_status: 'pending_admin',
+        verification_context: 'multi_state_profile',
+        requested_by_account_id: account._id,
+        legal_name: legal_name || account.name,
+        trade_name: trade_name || account.name,
+        deleted_at: null
+      },
       { upsert: true, new: true }
     );
 
     try {
-      await promoteMatchingSegmentLeads({
-        email: account.email,
-        phone: account.whatsapp,
-        gstin: formattedGst,
-        epcAccount: account,
-        legalName: legal_name || account.name,
-        tradeName: trade_name || legal_name || account.name,
-        stateId: state_id,
-        stateName: stateDoc.name
+      const { sendAdminNotification } = require('../../../admin-panel/services/admin.notification.service');
+      await sendAdminNotification({
+        title: `Multi-State GST Verification: ${trade_name || legal_name || account.name}`,
+        message: `${account.name} submitted GSTIN ${formattedGst} for ${stateDoc.name}. Please review and verify.`,
+        type: 'epc_multi_state_gst_verification',
+        priority: 'normal',
+        meta: {
+          account_id: String(account._id),
+          company_id: String(companyId),
+          state_id: String(state_id),
+          gst_number: formattedGst,
+          context: 'multi_state_profile'
+        }
       });
-    } catch (promoErr) {
-      console.warn('[onboard_state_gst] Segment promotion notice:', promoErr.message);
+    } catch (notifErr) {
+      console.warn('[onboard_state_gst] Admin notification notice:', notifErr.message);
     }
 
     return res.status(200).json({
       success: true,
-      message: `Successfully onboarded in ${stateDoc.name} with GSTIN ${formattedGst}!`,
+      pending_admin: true,
+      message: `GSTIN ${formattedGst} for ${stateDoc.name} submitted for Admin verification. Once Admin verifies it, ${stateDoc.name} will become active!`,
       data: {
         id: gstRecord._id,
         state_id: state_id,
         state_name: stateDoc.name,
         gst_number: formattedGst,
-        is_verified: true,
+        verification_status: 'pending_admin',
+        is_verified: false,
         created_at: gstRecord.created_at
       }
     });
@@ -983,10 +1090,176 @@ const delete_epc_user = async (req, res) => {
   }
 };
 
+/**
+ * GET /api/india/v1/shop/epc/notifications
+ * Dynamically builds Multi-State suggestions, guided steps, GST verification status,
+ * office setup reminders, and recent order/quote updates from MongoDB.
+ */
+const get_epc_notifications = async (req, res) => {
+  try {
+    const { account, company } = await resolveAccountAndCompany(req);
+    const EpcOrder = require('../../models/india_solarshop_db/epc_orders.schema');
+    const EpcQuote = require('../../models/india_solarshop_db/epc_quotes.schema');
+
+    const [gstRecords, offices, recentOrders, recentQuotes] = await Promise.all([
+      company?._id
+        ? EpcCompanyGst.find({ company_id: company._id, deleted_at: null, verification_status: { $ne: 'rejected' } }).lean()
+        : Promise.resolve([]),
+      EpcOffice.find({
+        deleted_at: null,
+        $or: [{ account_id: account._id }, ...(company?._id ? [{ company_id: company._id }] : [])]
+      }).lean(),
+      EpcOrder.find({ epc_id: account._id, deleted_at: null })
+        .sort({ updated_at: -1 })
+        .limit(3)
+        .select('order_number status grand_total_paise updated_at')
+        .lean()
+        .catch(() => []),
+      EpcQuote.find({ epc_id: account._id, deleted_at: null })
+        .sort({ updated_at: -1 })
+        .limit(3)
+        .select('quote_number status updated_at')
+        .lean()
+        .catch(() => [])
+    ]);
+
+    const workingStateIds = (company?.working_states || []).map(s => s.toString());
+    const verifiedStateIds = new Set(
+      gstRecords.filter(g => g.verification_status !== 'pending_admin').map(g => g.state_id?.toString())
+    );
+    const pendingAdminGstList = gstRecords.filter(g => g.verification_status === 'pending_admin');
+    const pendingStateIds = new Set(pendingAdminGstList.map(g => g.state_id?.toString()));
+
+    const allGeoIds = [...new Set([...workingStateIds, ...verifiedStateIds, ...pendingStateIds])];
+    const geoDocs = allGeoIds.length > 0 ? await GeoLevel1.find({ _id: { $in: allGeoIds } }).select('name').lean() : [];
+    const geoMap = new Map(geoDocs.map(g => [g._id.toString(), g.name]));
+
+    const pendingRegisteredStates = workingStateIds
+      .filter(wId => !verifiedStateIds.has(wId) && !pendingStateIds.has(wId))
+      .map(wId => ({ state_id: wId, state_name: geoMap.get(wId) || 'Registered State' }));
+
+    const isPrimaryVerified =
+      Boolean(account.is_gstin_active) ||
+      ['verified_automatic', 'verified_admin'].includes(account.gst_verification_status) ||
+      verifiedStateIds.size > 0;
+
+    const notifications = [];
+    const suggestions = [];
+
+    // 1. Primary GST Pending Admin Verification
+    if (account.gst_verification_status === 'pending_admin' && account.gstin) {
+      const isCheckout = account.gst_verification_context === 'checkout';
+      notifications.push({
+        id: `gst_pending_${account._id}`,
+        type: 'gst_pending',
+        priority: 'high',
+        title: isCheckout ? 'Checkout GSTIN Pending Admin Verification' : 'GSTIN Verification In Progress',
+        message: isCheckout
+          ? `Wait, your GSTIN (${account.gstin}) verification for checkout is pending. After Admin verifies it, you will be able to checkout.`
+          : `Your GSTIN (${account.gstin}) has been submitted for Admin review. Once verified, your account will upgrade to Verified EPC.`,
+        action_label: isCheckout ? 'Go to Checkout' : 'View Profile',
+        action_path: isCheckout ? '/checkout' : '/profile',
+        created_at: account.updated_at || account.created_at
+      });
+    }
+
+    // 2. Multi-State Registered EPC Suggestion & Guided Steps
+    if (workingStateIds.length > 1 && pendingRegisteredStates.length > 0) {
+      const stateNamesStr = pendingRegisteredStates.map(s => s.state_name).join(', ');
+      suggestions.push({
+        id: `multi_state_suggestion_${account._id}`,
+        type: 'multi_state_onboarding',
+        badge: 'Multi-State Registered EPC',
+        title: `Activate ${pendingRegisteredStates.length} More Registered State${pendingRegisteredStates.length > 1 ? 's' : ''}`,
+        message: `Your company profile is registered in government records across multiple states. Pending GSTIN verification for: ${stateNamesStr}.`,
+        pending_states: pendingRegisteredStates,
+        is_primary_verified: isPrimaryVerified,
+        steps: [
+          { step: 1, title: 'Open Profile → Onboard In New State', done: false },
+          { step: 2, title: `Select your govt-registered state (${stateNamesStr})`, done: false },
+          { step: 3, title: 'Enter & verify that state’s unique GSTIN (Admin will approve)', done: false },
+          { step: 4, title: 'Add a District Office & start placing orders in that state', done: false }
+        ],
+        action_label: isPrimaryVerified ? 'Onboard State Now' : 'View Profile Status',
+        action_path: '/profile?onboardState=1'
+      });
+    }
+
+    // 3. Pending Admin Approval for Additional States
+    for (const pg of pendingAdminGstList) {
+      const stName = geoMap.get(pg.state_id?.toString()) || 'Selected State';
+      notifications.push({
+        id: `state_gst_pending_${pg._id}`,
+        type: 'state_gst_pending',
+        priority: 'medium',
+        title: `${stName} GSTIN Pending Admin Review`,
+        message: `Your GSTIN ${pg.gst_number} for ${stName} is awaiting Admin verification.`,
+        action_label: 'View Profile',
+        action_path: '/profile',
+        created_at: pg.created_at
+      });
+    }
+
+    // 4. Office setup reminder
+    if (isPrimaryVerified && offices.length === 0) {
+      notifications.push({
+        id: `office_reminder_${account._id}`,
+        type: 'office_setup',
+        priority: 'medium',
+        title: 'Add Your District / Home Office',
+        message: 'Tag at least one Home Office in your active state for faster delivery & BDE support.',
+        action_label: 'Add Office',
+        action_path: '/profile',
+        created_at: account.updated_at || account.created_at
+      });
+    }
+
+    // 5. Recent Orders & Quotes
+    for (const ord of recentOrders) {
+      notifications.push({
+        id: `order_${ord._id}`,
+        type: 'order_update',
+        priority: 'normal',
+        title: `Order ${ord.order_number || ''} — ${String(ord.status || 'updated').replace(/_/g, ' ')}`,
+        message: `Order status is currently "${String(ord.status || 'pending').replace(/_/g, ' ')}".`,
+        action_label: 'View Orders',
+        action_path: '/po-orders',
+        created_at: ord.updated_at
+      });
+    }
+
+    for (const qt of recentQuotes) {
+      notifications.push({
+        id: `quote_${qt._id}`,
+        type: 'quote_update',
+        priority: 'normal',
+        title: `Quotation ${qt.quote_number || ''} — ${String(qt.status || 'updated').replace(/_/g, ' ')}`,
+        message: `Quotation status: ${String(qt.status || 'active').replace(/_/g, ' ')}.`,
+        action_label: 'View Quotes',
+        action_path: '/my-quotes',
+        created_at: qt.updated_at
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      is_multi_state_registered: workingStateIds.length > 1,
+      pending_registered_states: pendingRegisteredStates,
+      suggestions,
+      notifications,
+      unread_count: suggestions.length + notifications.filter(n => n.priority !== 'normal').length
+    });
+  } catch (error) {
+    console.error('get_epc_notifications error:', error);
+    return res.status(500).json({ success: false, message: error.message || 'Failed to fetch notifications' });
+  }
+};
+
 module.exports = {
   get_epc_profile,
   onboard_state_gst,
   lookup_gst_details,
+  get_epc_notifications,
   get_epc_offices,
   add_epc_office,
   update_epc_office,

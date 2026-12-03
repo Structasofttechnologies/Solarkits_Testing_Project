@@ -54,7 +54,7 @@ export default function CompanyProfileAndFy() {
   const p = profile || {};
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto">
+    <div className="space-y-6 w-full">
       {/* ── TOP HEADER ──────────────────────────────────────────────────────── */}
       <div className="bg-slate-900 text-white rounded-2xl p-5 shadow-md border border-slate-800">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">

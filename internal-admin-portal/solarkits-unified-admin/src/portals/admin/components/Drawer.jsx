@@ -110,7 +110,7 @@ function NavigationDrawer({
   const navigate = useNavigate();
   const { pipelineStatus, sidebarCounts } = usePipelineStatus();
 
-  const getItemBadgeInfo = (item) => {
+  const getItemBadgeInfo = (item, isSubItem = false) => {
     if (!item) return null;
 
     // 1. Explicit badge provided on item
@@ -129,7 +129,7 @@ function NavigationDrawer({
       let subPending = 0;
       let hasUrgent = false;
       for (const sub of item.subMenu) {
-        const subInfo = getItemBadgeInfo(sub);
+        const subInfo = getItemBadgeInfo(sub, true);
         if (subInfo) {
           subTotal += Number(subInfo.total ?? subInfo.count ?? 0);
           subPending += Number(subInfo.pending ?? (subInfo.isUrgent ? subInfo.count : 0));
@@ -206,6 +206,17 @@ function NavigationDrawer({
               tooltip = `${count} active item(s)`;
             } else if (data && typeof data === "object" && Number(data.count) > 0) {
               count = Number(data.count);
+              if (data.new_count !== undefined && data.new_count !== null) {
+                const newCount = Number(data.new_count) || 0;
+                return {
+                  total: count,
+                  pending: newCount,
+                  count,
+                  hasPendingDot: newCount > 0,
+                  isUrgent: newCount > 0,
+                  tooltip: data.tooltip || `${count} total${newCount > 0 ? ` • ${newCount} new` : ""}`,
+                };
+              }
               isUrgent = Boolean(data.is_urgent);
               tooltip = data.tooltip || `${count} active item(s)`;
             }
@@ -214,8 +225,8 @@ function NavigationDrawer({
         }
       }
 
-      // 3B. If not resolved from sub_counts, check top-level module keys
-      if (count === 0) {
+      // 3B. If not resolved from sub_counts, check top-level module keys (ONLY for top-level items, never subMenu children)
+      if (count === 0 && !isSubItem) {
         const key = item.step || item.badgeKey;
         const n = item.name?.toLowerCase() || "";
         const p = item.path?.toLowerCase() || "";
@@ -527,7 +538,7 @@ function NavigationDrawer({
           const isLeafActive = !hasSub && activeLeafItem && (activeLeafItem.path === item.path && activeLeafItem.name === item.name);
           const isParentActive = hasSub && isParentOfActive(item);
           const targetPath = hasSub ? "" : getTargetPath(item.path);
-          const badgeInfo = getItemBadgeInfo(item);
+          const badgeInfo = getItemBadgeInfo(item, depth > 0);
 
           return (
             <div key={item.name || Math.random()}>
@@ -676,8 +687,8 @@ function NavigationDrawer({
             exit={{ x: isMobile ? "-100%" : 0 }}
             transition={{ duration: 0.3, ease: [0.4, 0, 0.2, 1] }}
             className={`shadow-xl flex flex-col transition-colors duration-300 ${isMobile
-                ? "fixed top-0 left-0 h-screen z-1000 bg-surface w-72"
-                : "h-screen w-72 bg-surface border-r border-border shrink-0"
+              ? "fixed top-0 left-0 h-screen z-1000 bg-surface w-72"
+              : "h-screen w-72 bg-surface border-r border-border shrink-0"
               }`}
 
           >

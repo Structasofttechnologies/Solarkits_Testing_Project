@@ -107,7 +107,7 @@ export default function BdeProfile({ moduleUniqueId = 'ADM_BDE_MGMT' }) {
   const activities = bde.recent_activities || [];
 
   return (
-    <div className="space-y-6 max-w-6xl mx-auto text-slate-900 font-sans">
+    <div className="space-y-6 w-full text-slate-900 font-sans">
       {/* Top Back Navigation */}
       <div className="flex items-center justify-between">
         <button

@@ -142,7 +142,7 @@ export default function WarrantyOptions() {
   };
 
   return (
-    <div className="p-6 max-w-5xl mx-auto space-y-6 font-sans">
+    <div className="p-6 w-full space-y-6 font-sans">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-500 flex items-center justify-center">

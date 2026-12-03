@@ -517,23 +517,32 @@ const create_account = async (req, res) => {
         const cleanGstin = gstin ? String(gstin).trim().toUpperCase() : null;
         let onboarding_source = company_id ? "database" : "portal";
         let gst_verification_status = "unverified";
+        let gst_verification_context = null;
         let is_gstin_active = false;
         let finalGstin = cleanGstin;
 
         if (company_id) {
-            // Check if company already has GSTIN in database
-            const dbGst = await EpcCompanyGst.findOne({ company_id, deleted_at: null }).lean();
+            // Check if company already has an Admin-verified GSTIN in database
+            const dbGst = await EpcCompanyGst.findOne({
+                company_id,
+                deleted_at: null,
+                verification_status: { $nin: ["pending_admin", "rejected"] }
+            }).lean();
             if (dbGst && dbGst.gst_number) {
-                gst_verification_status = "verified_automatic";
+                gst_verification_status = "verified_admin";
                 is_gstin_active = true;
                 finalGstin = dbGst.gst_number;
             } else if (cleanGstin) {
-                gst_verification_status = "verified_automatic";
-                is_gstin_active = true;
+                // No auto-verify: even database EPCs submitting GSTIN at signup go to Admin review
+                gst_verification_status = "pending_admin";
+                gst_verification_context = "signup";
+                is_gstin_active = false;
                 await EpcCompanyGst.create([{
                     company_id,
                     state_id: state,
                     gst_number: cleanGstin,
+                    verification_status: "pending_admin",
+                    verification_context: "signup",
                     deleted_at: null
                 }], { session });
             } else {
@@ -543,11 +552,15 @@ const create_account = async (req, res) => {
         } else {
             // New EPC not in database: Admin must verify
             onboarding_source = "portal";
-            gst_verification_status = "pending_admin";
+            gst_verification_status = cleanGstin ? "pending_admin" : "unverified";
+            gst_verification_context = cleanGstin ? "signup" : null;
             is_gstin_active = false;
         }
 
         let status = company_id ? "approved" : "pending";
+
+        const rawFwdIp = req.headers?.['x-forwarded-for'];
+        const signupIp = String((rawFwdIp && typeof rawFwdIp === 'string' ? rawFwdIp.split(',')[0].trim() : (req.ip || req.connection?.remoteAddress || '')) || '').replace(/^::ffff:/, '').trim() || null;
 
         // ✅ Insert into epc_accounts
         const [account] = await EpcAccount.create([
@@ -566,7 +579,8 @@ const create_account = async (req, res) => {
                 is_whatsapp_verified: true,
                 epc_type: epc_type || "New EPC",
                 epc_type_id: (epc_type_id && mongoose.Types.ObjectId.isValid(epc_type_id)) ? epc_type_id : null,
-                status, onboarding_source, gst_verification_status, gstin: finalGstin, is_gstin_active
+                status, onboarding_source, gst_verification_status, gst_verification_context, gstin: finalGstin, is_gstin_active,
+                signup_ip: signupIp
             }
         ], { session });
 
@@ -591,7 +605,8 @@ const create_account = async (req, res) => {
                     whatsapp: finalWhatsapp,
                     state_id: state,
                     district_id: district,
-                    status: 'pending'
+                    status: 'pending',
+                    signup_ip: signupIp
                 }
             ], { session });
         }

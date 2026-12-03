@@ -83,9 +83,9 @@ const STARTER_PLATFORM_LINKS = [
   {
     link_key: 'store_bulk_inquiry',
     group_name: 'Main Website & Lead Magnets',
-    label: 'Bulk Order & EPC Inquiry Form (store.solarkits.in)',
-    url: 'https://store.solarkits.in',
-    description: 'B2B store landing page with Bulk Order & EPC Inquiry lead form',
+    label: 'Bulk Order & EPC Inquiry Form (store.solarkits.in/epc-lead-form)',
+    url: 'https://store.solarkits.in/epc-lead-form',
+    description: 'Direct B2B Bulk Order & EPC Onboarding Lead Form (100% attributed)',
     applicable_panels: ['epc_marketing', 'lead_marketing'],
     is_active: true,
     sort_order: 6
@@ -683,6 +683,15 @@ const DEFAULT_PURPOSE_CONFIGS = [
         is_default: false
       },
       {
+        button_key: 'fill_epc_lead_form',
+        label: 'Fill Form',
+        button_type: 'primary',
+        target_url: 'https://store.solarkits.in/epc-lead-form',
+        link_source: 'website_form',
+        open_in_new_tab: true,
+        is_default: false
+      },
+      {
         button_key: 'kyc_whatsapp',
         label: 'Need KYC Help? Chat on WhatsApp',
         button_type: 'whatsapp',
@@ -705,11 +714,10 @@ const DEFAULT_PURPOSE_CONFIGS = [
           discount_label: 'First-Order / KYC Wallet Bonus (₹)',
           default_code: 'KYCVERIFIED1000',
           default_bonus: 1000,
+          default_kyc_url: 'https://store.solarkits.in/auth/signup',
           checklist_items: [
             'Automated KYC & GST Verification Link Included',
-            'Dedicated Regional Cluster BDE Support Assigned',
-            'Downloadable B2B Product & Pricing Catalog Attached',
-            'Physical Welcome Swatch & Solar Cable Sample Kit Dispatched'
+            'Dedicated Regional Cluster BDE Support Assigned'
           ]
         },
         is_enabled: true,
@@ -1201,12 +1209,38 @@ const ensureDefaultPurposeConfigs = async () => {
           const existingUrls = new Set(doc.cta_buttons.map((b) => normUrl(b.target_url)));
           const additions = def.cta_buttons.filter(
             (b) =>
-              ['bulk_order_inquiry_form', 'epc_signup_portal', 'apply_authorized_franchise'].includes(b.button_key) &&
+              ['bulk_order_inquiry_form', 'epc_signup_portal', 'apply_authorized_franchise', 'fill_epc_lead_form'].includes(b.button_key) &&
               !existingKeys.has(b.button_key) &&
               !existingUrls.has(normUrl(b.target_url))
           );
           if (additions.length > 0) {
             patch.cta_buttons = [...doc.cta_buttons, ...additions];
+          }
+        }
+        // Sync onboarding_kyc_incentives checklist_items to the 2 active items if old 4-item defaults are still stored
+        if (Array.isArray(doc.step3_widgets) && doc.step3_widgets.length > 0 && Array.isArray(def.step3_widgets)) {
+          const defKycWidget = def.step3_widgets.find((w) => w.widget_key === 'onboarding_kyc_incentives');
+          const hasOldRemoved = doc.step3_widgets.some(
+            (w) =>
+              w.widget_key === 'onboarding_kyc_incentives' &&
+              Array.isArray(w.config?.checklist_items) &&
+              w.config.checklist_items.some((lbl) =>
+                /Downloadable B2B Product & Pricing Catalog Attached|Physical Welcome Swatch & Solar Cable Sample Kit Dispatched/i.test(String(lbl || ''))
+              )
+          );
+          if (defKycWidget && hasOldRemoved) {
+            patch.step3_widgets = doc.step3_widgets.map((w) =>
+              w.widget_key === 'onboarding_kyc_incentives'
+                ? {
+                  ...w,
+                  config: {
+                    ...(w.config || {}),
+                    default_kyc_url: w.config?.default_kyc_url || defKycWidget.config?.default_kyc_url || 'https://store.solarkits.in/auth/signup',
+                    checklist_items: defKycWidget.config.checklist_items
+                  }
+                }
+                : w
+            );
           }
         }
         if (Object.keys(patch).length > 0) {

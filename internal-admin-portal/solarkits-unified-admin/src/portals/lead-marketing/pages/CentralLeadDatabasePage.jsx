@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   FaDatabase,
   FaSearch,
@@ -15,7 +16,9 @@ import {
   FaEnvelope,
   FaMapMarkedAlt,
   FaLayerGroup,
-  FaMapMarkerAlt
+  FaMapMarkerAlt,
+  FaDownload,
+  FaBullhorn
 } from 'react-icons/fa';
 import {
   leadMarketingHttp,
@@ -29,6 +32,7 @@ import LeadMarketingBulkUploadModal from '../components/LeadMarketingBulkUploadM
 import IndiaChoroplethMap from '../../admin/pages/solar-shop/franchisee-clusters/components/IndiaChoroplethMap';
 
 export default function CentralLeadDatabasePage() {
+  const navigate = useNavigate();
   const isEpcMarketingPanel =
     typeof window !== 'undefined' && window.location.pathname.startsWith('/marketing-panel');
   const [meta, setMeta] = useState({
@@ -58,7 +62,14 @@ export default function CentralLeadDatabasePage() {
   const [epcDetailsModalOpen, setEpcDetailsModalOpen] = useState(false);
   const [epcDetailsTitle, setEpcDetailsTitle] = useState('');
   const [epcDetailsRows, setEpcDetailsRows] = useState([]);
+  const [epcDetailsTotal, setEpcDetailsTotal] = useState(0);
   const [epcDetailsLoading, setEpcDetailsLoading] = useState(false);
+  const [epcDetailsScope, setEpcDetailsScope] = useState({
+    state_name: 'ALL',
+    cluster_name: 'ALL',
+    district_name: 'ALL'
+  });
+  const [downloadingDetails, setDownloadingDetails] = useState(false);
   const [geoSummary, setGeoSummary] = useState({
     total_unique_leads: 0,
     states: [],
@@ -210,6 +221,7 @@ export default function CentralLeadDatabasePage() {
       cluster_name: clusterName,
       district_name: districtName
     }));
+    setEpcDetailsScope({ state_name: stateName, cluster_name: clusterName, district_name: districtName });
     setEpcDetailsTitle(label);
     setEpcDetailsModalOpen(true);
     setEpcDetailsLoading(true);
@@ -226,11 +238,79 @@ export default function CentralLeadDatabasePage() {
         if (v && v !== 'ALL') qs.append(k, v);
       });
       const res = await leadMarketingHttp.get(`/leads?${qs.toString()}`);
-      setEpcDetailsRows(res.data?.data?.leads || []);
+      const rows = res.data?.data?.leads || [];
+      setEpcDetailsRows(rows);
+      setEpcDetailsTotal(Number(res.data?.data?.pagination?.total ?? rows.length));
     } catch {
       setEpcDetailsRows([]);
+      setEpcDetailsTotal(0);
     } finally {
       setEpcDetailsLoading(false);
+    }
+  };
+
+  const handleDownloadTerritoryDetails = async () => {
+    setDownloadingDetails(true);
+    try {
+      const exportParams = {
+        ...filters,
+        ...epcDetailsScope,
+        ...(isEpcMarketingPanel ? { scope: 'epc_marketing' } : {})
+      };
+      await downloadLeadMarketingReport('lead_master', 'xlsx', exportParams);
+    } catch (err) {
+      setBanner({ type: 'error', text: extractError(err, 'Failed to download territory records') });
+    } finally {
+      setDownloadingDetails(false);
+    }
+  };
+
+  const handleRunCampaignOnTerritory = () => {
+    const allRowsLoaded = epcDetailsTotal <= (epcDetailsRows || []).length;
+    const recipientEmails = allRowsLoaded
+      ? Array.from(
+        new Set(
+          (epcDetailsRows || [])
+            .map((r) => String(r.email || '').trim().toLowerCase())
+            .filter(Boolean)
+        )
+      )
+      : [];
+    const recipientLeadIds = allRowsLoaded
+      ? (epcDetailsRows || []).map((r) => r._id || r.lead_id).filter(Boolean)
+      : [];
+
+    const prefill = {
+      state_name: epcDetailsScope.state_name !== 'ALL' ? epcDetailsScope.state_name : '',
+      cluster_name: epcDetailsScope.cluster_name !== 'ALL' ? epcDetailsScope.cluster_name : '',
+      district_name: epcDetailsScope.district_name !== 'ALL' ? epcDetailsScope.district_name : '',
+      epc_type: filters.epc_type !== 'ALL' ? filters.epc_type : '',
+      group: filters.group !== 'ALL' ? filters.group : '',
+      primary_segment_key: filters.primary_segment_key !== 'ALL' ? filters.primary_segment_key : '',
+      subgroup_id: filters.subgroup_id || '',
+      lead_status: filters.lead_status !== 'ALL' ? filters.lead_status : '',
+      assigned_bde_id: filters.assigned_bde_id !== 'ALL' ? filters.assigned_bde_id : '',
+      recipient_emails: recipientEmails,
+      lead_ids: recipientLeadIds,
+      label: epcDetailsTitle
+    };
+
+    const qs = new URLSearchParams();
+    if (isEpcMarketingPanel) {
+      qs.set('from_territory', '1');
+    } else {
+      qs.set('create', '1');
+    }
+    if (prefill.state_name) qs.set('state_name', prefill.state_name);
+    if (prefill.cluster_name) qs.set('cluster_name', prefill.cluster_name);
+    if (prefill.district_name) qs.set('district_name', prefill.district_name);
+    if (prefill.epc_type) qs.set('epc_type', prefill.epc_type);
+
+    setEpcDetailsModalOpen(false);
+    if (isEpcMarketingPanel) {
+      navigate(`/marketing-panel/create-campaign?${qs.toString()}`, { state: { territoryPrefill: prefill } });
+    } else {
+      navigate(`/lead-marketing-panel/campaigns?${qs.toString()}`, { state: { territoryPrefill: prefill } });
     }
   };
 
@@ -374,15 +454,15 @@ export default function CentralLeadDatabasePage() {
             type="button"
             onClick={() => setShowTerritoryMap((p) => !p)}
             className={`px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer ${showTerritoryMap
-                ? 'bg-teal-600 text-white border-teal-600'
-                : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700'
+              ? 'bg-teal-600 text-white border-teal-600'
+              : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700'
               }`}
           >
             <FaMapMarkedAlt /> {showTerritoryMap ? 'Hide Territory Map' : 'Show Territory Map'}
           </button>
           <button
             type="button"
-            onClick={() => downloadLeadMarketingReport('lead_master', 'xlsx', filters)}
+            onClick={() => downloadLeadMarketingReport('lead_master', 'xlsx', { ...filters, ...(isEpcMarketingPanel ? { scope: 'epc_marketing' } : {}) })}
             className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
           >
             <FaFileExport /> Export Filtered Excel
@@ -585,15 +665,50 @@ export default function CentralLeadDatabasePage() {
           return matchState && matchCluster;
         });
 
-        const mapDistrictsData = visibleDistricts.map((d) => ({
-          name: d.name,
-          district_name: d.name,
-          state_name: d.state_name,
-          cluster_name: d.cluster_name,
-          cluster_code: d.cluster_code,
-          status: 'available',
-          epc_count: d.unique_leads || 0
-        }));
+        const districtMap = new Map();
+        const clusterMasterByName = new Map();
+        (geoSummary.cluster_masters || []).forEach((cm) => {
+          const cName = cm.cluster_name || cm.name || '';
+          const cId = cm._id || cm.id || cName;
+          const stName = cm.state_name || '';
+          if (cName) clusterMasterByName.set(cName.trim().toLowerCase(), cm);
+          (cm.district_names || []).forEach((dn) => {
+            const key = `${stName.trim().toLowerCase()}__${String(dn).trim().toLowerCase()}`;
+            districtMap.set(key, {
+              name: dn,
+              district_name: dn,
+              state_name: stName,
+              cluster_id: cId,
+              cluster_name: cName,
+              cluster_code: cm.cluster_code || '',
+              cluster_color: cm.color_code || '',
+              status: 'available',
+              epc_count: 0
+            });
+          });
+        });
+
+        geoSummary.districts.forEach((d) => {
+          const stName = d.state_name || '';
+          const dName = d.name || '';
+          const key = `${stName.trim().toLowerCase()}__${dName.trim().toLowerCase()}`;
+          const existing = districtMap.get(key) || {};
+          const cm = d.cluster_name ? clusterMasterByName.get(String(d.cluster_name).trim().toLowerCase()) : null;
+          districtMap.set(key, {
+            ...existing,
+            name: dName,
+            district_name: dName,
+            state_name: stName,
+            cluster_id: existing.cluster_id || cm?._id || (d.cluster_name ? d.cluster_name : ''),
+            cluster_name: d.cluster_name || existing.cluster_name || '',
+            cluster_code: d.cluster_code || existing.cluster_code || cm?.cluster_code || '',
+            cluster_color: existing.cluster_color || cm?.color_code || '',
+            status: 'available',
+            epc_count: d.unique_leads || 0
+          });
+        });
+
+        const mapDistrictsData = Array.from(districtMap.values());
 
         return (
           <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 p-4 shadow-xs space-y-3">
@@ -669,28 +784,28 @@ export default function CentralLeadDatabasePage() {
                   View All {isEpcMarketingPanel ? 'EPC' : 'Lead'} Details
                 </button>
                 <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl text-xs">
-                <button
-                  type="button"
-                  onClick={() => setGeoTab('states')}
-                  className={`px-3 py-1 rounded-lg font-bold cursor-pointer ${geoTab === 'states' ? 'bg-white dark:bg-slate-700 text-teal-600 shadow-2xs' : 'text-slate-500'}`}
-                >
-                  States ({geoSummary.states.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setGeoTab('clusters')}
-                  className={`px-3 py-1 rounded-lg font-bold cursor-pointer ${geoTab === 'clusters' ? 'bg-white dark:bg-slate-700 text-teal-600 shadow-2xs' : 'text-slate-500'}`}
-                >
-                  Clusters ({visibleClusters.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setGeoTab('districts')}
-                  className={`px-3 py-1 rounded-lg font-bold cursor-pointer ${geoTab === 'districts' ? 'bg-white dark:bg-slate-700 text-teal-600 shadow-2xs' : 'text-slate-500'}`}
-                >
-                  Districts ({visibleDistricts.length})
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    onClick={() => setGeoTab('states')}
+                    className={`px-3 py-1 rounded-lg font-bold cursor-pointer ${geoTab === 'states' ? 'bg-white dark:bg-slate-700 text-teal-600 shadow-2xs' : 'text-slate-500'}`}
+                  >
+                    States ({geoSummary.states.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGeoTab('clusters')}
+                    className={`px-3 py-1 rounded-lg font-bold cursor-pointer ${geoTab === 'clusters' ? 'bg-white dark:bg-slate-700 text-teal-600 shadow-2xs' : 'text-slate-500'}`}
+                  >
+                    Clusters ({visibleClusters.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGeoTab('districts')}
+                    className={`px-3 py-1 rounded-lg font-bold cursor-pointer ${geoTab === 'districts' ? 'bg-white dark:bg-slate-700 text-teal-600 shadow-2xs' : 'text-slate-500'}`}
+                  >
+                    Districts ({visibleDistricts.length})
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -848,6 +963,11 @@ export default function CentralLeadDatabasePage() {
                   selectedState={filters.state_name !== 'ALL' ? filters.state_name : ''}
                   selectedCluster={filters.cluster_name !== 'ALL' ? filters.cluster_name : ''}
                   searchDistrict={filters.district_name !== 'ALL' ? filters.district_name : ''}
+                  showTerritoryCounts={true}
+                  countLabel={isEpcMarketingPanel ? 'EPCs' : 'Leads'}
+                  stateCounts={geoSummary.states}
+                  clusterCounts={geoSummary.clusters}
+                  activeTerritoryTab={geoTab}
                   onDistrictClick={(distInfo) => {
                     const stName = distInfo?.state_name || '';
                     const dName = distInfo?.district_name || distInfo?.name || '';
@@ -858,6 +978,14 @@ export default function CentralLeadDatabasePage() {
                         state_name: stName || p.state_name,
                         cluster_name: clName || p.cluster_name,
                         district_name: dName
+                      }));
+                      setGeoTab('districts');
+                    } else if (clName) {
+                      setFilters((p) => ({
+                        ...p,
+                        state_name: stName || p.state_name,
+                        cluster_name: clName,
+                        district_name: 'ALL'
                       }));
                       setGeoTab('districts');
                     } else if (stName) {
@@ -885,13 +1013,31 @@ export default function CentralLeadDatabasePage() {
                   Showing {epcDetailsRows.length} matching records
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setEpcDetailsModalOpen(false)}
-                className="p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 cursor-pointer"
-              >
-                <FaTimes />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleDownloadTerritoryDetails}
+                  disabled={downloadingDetails || epcDetailsLoading || epcDetailsRows.length === 0}
+                  className="px-3 py-1.5 rounded-xl border border-teal-600 text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/40 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <FaDownload /> {downloadingDetails ? 'Downloading...' : 'Download Excel'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRunCampaignOnTerritory}
+                  disabled={epcDetailsLoading || epcDetailsRows.length === 0}
+                  className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-2xs disabled:opacity-50"
+                >
+                  <FaBullhorn /> Run Campaign
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEpcDetailsModalOpen(false)}
+                  className="p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 cursor-pointer"
+                >
+                  <FaTimes />
+                </button>
+              </div>
             </div>
             <div className="flex-1 overflow-auto p-4">
               {epcDetailsLoading ? (

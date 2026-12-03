@@ -247,7 +247,7 @@ export default function TrialKitFeedbackConfigPage() {
   };
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
+    <div className="p-4 sm:p-6 lg:p-8 w-full space-y-6">
       {/* ── Page Header ── */}
       <div className="bg-white dark:bg-slate-800 rounded-3xl p-6 shadow-xs border border-gray-100 dark:border-slate-700">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">

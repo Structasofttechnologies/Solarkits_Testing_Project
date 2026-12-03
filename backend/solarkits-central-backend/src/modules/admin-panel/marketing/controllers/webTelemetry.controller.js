@@ -127,3 +127,16 @@ exports.verify_google_one_tap = async (req, res) => {
     return res.status(400).json({ success: false, message: error.message });
   }
 };
+
+/**
+ * GET /api/india/v1/telemetry/lead-prompt-status
+ * Checks if visitor IP / cookie / account has already submitted a lead or signed up.
+ */
+exports.get_lead_prompt_status = async (req, res) => {
+  try {
+    const result = await webTelemetryService.checkLeadPromptEligibility(req);
+    return res.status(200).json({ success: true, data: result });
+  } catch (error) {
+    return res.status(200).json({ success: true, data: { show_prompt: true, reason: 'eligible' } });
+  }
+};

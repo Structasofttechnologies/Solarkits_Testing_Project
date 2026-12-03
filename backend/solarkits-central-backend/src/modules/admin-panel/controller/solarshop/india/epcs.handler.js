@@ -1,6 +1,8 @@
 const mongoose = require('mongoose');
 const { EpcAccount, EpcSignupRequest, EPCLead } = require("../../../models/india_solarshop_db");
 const { EpcCompany } = require("../../../models/india_core_db");
+const EpcCompanyGst = require("../../../../solarshop-india/models/india_core_db/epc_company_gst.schema");
+const EpcType = require("../../../models/india_solarshop_db/epc_types.schema");
 const { GeoLevel0, GeoLevel1 } = require("../../../models/geolocation_db");
 const { delete_uploaded_files } = require("../../../utils/upload.files");
 const { promoteMatchingSegmentLeads } = require("../../../marketing/services/segmentPromotion.service");
@@ -12,17 +14,19 @@ const get_epc_requests = async (req, res) => {
         limit = Math.min(100, Math.max(1, parseInt(limit) || 10));
         const skip = (page - 1) * limit;
 
-        let filter = { deleted_at: null };
-        if (status && status !== "all") filter.status = status;
+        let baseFilter = { deleted_at: null };
+        if (status && status !== "all") baseFilter.status = status;
         if (search && search.trim()) {
             const s = search.trim();
-            filter.$or = [
+            baseFilter.$or = [
                 { company_name: { $regex: s, $options: 'i' } },
                 { email: { $regex: s, $options: 'i' } },
                 { whatsapp: { $regex: s, $options: 'i' } }
             ];
         }
-        if (state && state !== "all") filter.state_id = state;
+        if (state && state !== "all") baseFilter.state_id = state;
+
+        let filter = { ...baseFilter };
         if (epc_type && epc_type !== "all") filter.epc_type = new RegExp('^' + epc_type.trim() + '$', 'i');
 
         const today = new Date();
@@ -31,7 +35,7 @@ const get_epc_requests = async (req, res) => {
         weekStart.setDate(today.getDate() - today.getDay());
 
         // 🚀 Parallel optimized query execution with MongoDB index utilization
-        const [total, requests, epcTypeAgg, todayCount, weekCount] = await Promise.all([
+        const [total, requests, epcTypeAgg, pendingCount, todayCount, weekCount] = await Promise.all([
             EpcSignupRequest.countDocuments(filter),
             EpcSignupRequest.find(filter)
                 .populate({
@@ -43,9 +47,10 @@ const get_epc_requests = async (req, res) => {
                 .limit(limit)
                 .lean(),
             EpcSignupRequest.aggregate([
-                { $match: { deleted_at: null } },
+                { $match: baseFilter },
                 { $group: { _id: { $ifNull: ["$epc_type", "New EPC"] }, count: { $sum: 1 } } }
             ]),
+            EpcSignupRequest.countDocuments({ deleted_at: null, status: 'pending' }),
             EpcSignupRequest.countDocuments({ deleted_at: null, created_at: { $gte: today } }),
             EpcSignupRequest.countDocuments({ deleted_at: null, created_at: { $gte: weekStart } })
         ]);
@@ -88,6 +93,7 @@ const get_epc_requests = async (req, res) => {
 
         const summary = {
             total_requests: total,
+            pending_requests: pendingCount,
             by_epc_type: byEpcType,
             today_requests: todayCount,
             this_week_requests: weekCount,
@@ -145,6 +151,42 @@ const update_epc_request_status = async (req, res) => {
                 status: 'approved',
                 company_id: epcCompany._id
             };
+            if (request.gstin) {
+                accountUpdate.gst_verification_status = 'verified_admin';
+                accountUpdate.gst_verification_context = null;
+                accountUpdate.is_gstin_active = true;
+                accountUpdate.gstin_verified_at = new Date();
+                if (request.state_id) {
+                    await EpcCompanyGst.findOneAndUpdate(
+                        { company_id: epcCompany._id, state_id: request.state_id },
+                        {
+                            gst_number: String(request.gstin).trim().toUpperCase(),
+                            verification_status: 'verified_admin',
+                            verified_at: new Date(),
+                            deleted_at: null
+                        },
+                        { upsert: true, new: true }
+                    );
+                }
+                const verifiedTypeDoc = await EpcType.findOne({ code: 'verified_epc', deleted_at: null }).lean();
+                if (verifiedTypeDoc) {
+                    accountUpdate.epc_type = verifiedTypeDoc.name;
+                    accountUpdate.epc_type_id = verifiedTypeDoc._id;
+                } else {
+                    accountUpdate.epc_type = 'Verified EPC';
+                }
+                await EpcCompany.updateOne(
+                    { _id: epcCompany._id },
+                    {
+                        $set: {
+                            epc_type: verifiedTypeDoc?.name || 'Verified EPC',
+                            epc_type_code: 'verified_epc',
+                            ...(verifiedTypeDoc?._id ? { epc_type_id: verifiedTypeDoc._id } : {}),
+                            source: 'verified'
+                        }
+                    }
+                );
+            }
 
             // If an operational franchisee was assigned (via BDE district auto-match or selection)
             if (request.assigned_reseller_id) {
@@ -279,4 +321,351 @@ const update_epc_request_status = async (req, res) => {
     }
 };
 
-module.exports = { get_epc_requests, update_epc_request_status };
+/**
+ * Helper to cleanly promote an EPC Account + Company from Registered EPC -> Verified EPC
+ * without breaking any existing fields.
+ */
+async function promoteToVerifiedEpc({ account, companyId, stateId, gstNumber, legalName, tradeName, reviewerId }) {
+    const verifiedTypeDoc = await EpcType.findOne({
+        $or: [{ code: 'verified_epc' }, { name: /^Verified EPC$/i }],
+        deleted_at: null
+    }).lean();
+
+    const verifiedLabel = verifiedTypeDoc?.name || 'Verified EPC';
+    const verifiedTypeId = verifiedTypeDoc?._id || null;
+
+    if (account) {
+        account.gst_verification_status = 'verified_admin';
+        account.gst_verification_context = null;
+        account.is_gstin_active = true;
+        account.status = 'approved';
+        if (!account.gstin && gstNumber) account.gstin = gstNumber;
+        if (!account.gstin_verified_at) account.gstin_verified_at = new Date();
+        if (legalName && !account.gstin_legal_name) account.gstin_legal_name = legalName;
+        if (tradeName && !account.gstin_trade_name) account.gstin_trade_name = tradeName;
+        if (stateId && !account.states.some(s => String(s) === String(stateId))) {
+            account.states.push(stateId);
+        }
+        // Only upgrade if not already a higher tier like Buyer
+        const currentTypeLower = String(account.epc_type || '').toLowerCase();
+        if (!currentTypeLower.includes('buyer')) {
+            account.epc_type = verifiedLabel;
+            if (verifiedTypeId) account.epc_type_id = verifiedTypeId;
+        }
+        if (companyId && !account.company_id) {
+            account.company_id = companyId;
+        }
+        await account.save();
+    }
+
+    if (companyId) {
+        const company = await EpcCompany.findById(companyId);
+        if (company) {
+            if (stateId && !company.working_states.some(s => String(s) === String(stateId))) {
+                company.working_states.push(stateId);
+            }
+            const compTypeLower = String(company.epc_type_code || company.epc_type || '').toLowerCase();
+            if (!compTypeLower.includes('buyer')) {
+                company.epc_type = verifiedLabel;
+                company.epc_type_code = 'verified_epc';
+                if (verifiedTypeId) company.epc_type_id = verifiedTypeId;
+            }
+            if (legalName && !company.legal_name) company.legal_name = legalName;
+            if (tradeName && !company.brand_name) company.brand_name = tradeName;
+            await company.save();
+        }
+    }
+
+    if (account) {
+        try {
+            await promoteMatchingSegmentLeads({
+                email: account.email,
+                phone: account.whatsapp,
+                gstin: gstNumber || account.gstin || '',
+                epcAccount: account,
+                legalName: legalName || account.gstin_legal_name || account.name,
+                tradeName: tradeName || account.gstin_trade_name || account.name,
+                stateId: stateId || account.states?.[0] || null,
+                verificationStatus: 'verified_admin'
+            });
+        } catch (promoErr) {
+            console.warn('[promoteToVerifiedEpc] Segment promotion notice:', promoErr.message);
+        }
+    }
+}
+
+/**
+ * GET /india/v1/admin/solarshop/epcs/gst-verifications
+ * Returns all pending GST verification requests (Checkout urgent, Signup, Multi-State Profile)
+ */
+const get_pending_gst_verifications = async (req, res) => {
+    try {
+        const { context = 'all' } = req.query;
+
+        const [pendingAccounts, pendingCompanyGsts] = await Promise.all([
+            EpcAccount.find({
+                deleted_at: null,
+                gst_verification_status: 'pending_admin',
+                gstin: { $nin: [null, ''] }
+            })
+                .select('name email whatsapp gstin gstin_legal_name gstin_trade_name gst_verification_context states state_name district_name company_id epc_type onboarding_source created_at updated_at')
+                .sort({ updated_at: -1 })
+                .lean(),
+            EpcCompanyGst.find({
+                deleted_at: null,
+                verification_status: 'pending_admin'
+            })
+                .sort({ created_at: -1 })
+                .lean()
+        ]);
+
+        const stateIds = new Set();
+        const companyIds = new Set();
+        const accountIds = new Set();
+
+        for (const a of pendingAccounts) {
+            if (a.states?.[0]) stateIds.add(String(a.states[0]));
+            if (a.company_id) companyIds.add(String(a.company_id));
+        }
+        for (const g of pendingCompanyGsts) {
+            if (g.state_id) stateIds.add(String(g.state_id));
+            if (g.company_id) companyIds.add(String(g.company_id));
+            if (g.requested_by_account_id) accountIds.add(String(g.requested_by_account_id));
+        }
+
+        const [states, companies, reqAccounts] = await Promise.all([
+            stateIds.size > 0 ? GeoLevel1.find({ _id: { $in: [...stateIds] } }).select('name').lean() : [],
+            companyIds.size > 0 ? EpcCompany.find({ _id: { $in: [...companyIds] } }).select('name email legal_name brand_name epc_type').lean() : [],
+            accountIds.size > 0 ? EpcAccount.find({ _id: { $in: [...accountIds] } }).select('name email whatsapp epc_type').lean() : []
+        ]);
+
+        const stateMap = new Map(states.map(s => [String(s._id), s.name]));
+        const companyMap = new Map(companies.map(c => [String(c._id), c]));
+        const reqAcctMap = new Map(reqAccounts.map(a => [String(a._id), a]));
+
+        const items = [];
+        const seenKeys = new Set();
+
+        for (const g of pendingCompanyGsts) {
+            const comp = companyMap.get(String(g.company_id));
+            const acct = reqAcctMap.get(String(g.requested_by_account_id));
+            const ctx = g.verification_context || 'multi_state_profile';
+            const dedupKey = `${String(g.company_id)}_${String(g.state_id)}_${g.gst_number}`;
+            seenKeys.add(dedupKey);
+
+            items.push({
+                target_type: 'company_gst',
+                target_id: String(g._id),
+                account_id: acct ? String(acct._id) : (g.requested_by_account_id ? String(g.requested_by_account_id) : null),
+                company_id: String(g.company_id),
+                epc_name: acct?.name || comp?.name || g.trade_name || g.legal_name || 'EPC Partner',
+                company_name: comp?.name || g.legal_name || acct?.name || '',
+                email: acct?.email || comp?.email || '',
+                whatsapp: acct?.whatsapp || '',
+                epc_type: acct?.epc_type || comp?.epc_type || 'Registered EPC',
+                state_id: String(g.state_id),
+                state_name: stateMap.get(String(g.state_id)) || 'Unknown State',
+                gst_number: g.gst_number,
+                legal_name: g.legal_name || comp?.legal_name || null,
+                trade_name: g.trade_name || comp?.brand_name || null,
+                context: ctx,
+                is_checkout_urgent: ctx === 'checkout',
+                created_at: g.created_at
+            });
+        }
+
+        for (const a of pendingAccounts) {
+            const firstStateId = a.states?.[0] ? String(a.states[0]) : '';
+            const dedupKey = `${String(a.company_id || a._id)}_${firstStateId}_${a.gstin}`;
+            if (seenKeys.has(dedupKey)) continue;
+
+            const ctx = a.gst_verification_context || 'signup';
+            items.push({
+                target_type: 'account',
+                target_id: String(a._id),
+                account_id: String(a._id),
+                company_id: a.company_id ? String(a.company_id) : null,
+                epc_name: a.name,
+                company_name: a.gstin_trade_name || a.gstin_legal_name || a.name,
+                email: a.email,
+                whatsapp: a.whatsapp,
+                epc_type: a.epc_type || 'Registered EPC',
+                state_id: firstStateId || null,
+                state_name: a.state_name || (firstStateId ? stateMap.get(firstStateId) : null) || 'India',
+                gst_number: a.gstin,
+                legal_name: a.gstin_legal_name || null,
+                trade_name: a.gstin_trade_name || null,
+                context: ctx,
+                is_checkout_urgent: ctx === 'checkout',
+                created_at: a.updated_at || a.created_at
+            });
+        }
+
+        // Sort checkout-urgent items first, then newest
+        items.sort((a, b) => {
+            if (a.is_checkout_urgent !== b.is_checkout_urgent) return a.is_checkout_urgent ? -1 : 1;
+            return new Date(b.created_at) - new Date(a.created_at);
+        });
+
+        const filtered = context !== 'all' ? items.filter(i => i.context === context) : items;
+        const checkoutUrgentCount = items.filter(i => i.is_checkout_urgent).length;
+
+        return res.json({
+            status: 'success',
+            data: filtered,
+            summary: {
+                total_pending: items.length,
+                checkout_urgent_count: checkoutUrgentCount,
+                signup_count: items.filter(i => i.context === 'signup').length,
+                multi_state_count: items.filter(i => i.context === 'multi_state_profile').length
+            }
+        });
+    } catch (error) {
+        console.error('❌ get_pending_gst_verifications error:', error);
+        return res.status(500).json({ status: 'error', message: 'Failed to fetch pending GST verifications' });
+    }
+};
+
+/**
+ * POST /india/v1/admin/solarshop/epcs/gst-verifications/action
+ * Approve or reject a pending GSTIN submission from Signup, Checkout, or Multi-State Profile
+ */
+const verify_or_reject_gst = async (req, res) => {
+    try {
+        const { target_type, target_id, action } = req.body;
+        if (!target_type || !target_id || !['approve', 'reject'].includes(action)) {
+            return res.status(400).json({ status: 'error', message: 'target_type, target_id, and valid action (approve|reject) are required' });
+        }
+
+        const reviewerId = (req.user?.id && mongoose.Types.ObjectId.isValid(req.user.id)) ? req.user.id : null;
+
+        if (target_type === 'company_gst') {
+            const gstDoc = await EpcCompanyGst.findById(target_id);
+            if (!gstDoc || gstDoc.deleted_at) {
+                return res.status(404).json({ status: 'error', message: 'GST verification record not found' });
+            }
+
+            if (action === 'approve') {
+                gstDoc.verification_status = 'verified_admin';
+                gstDoc.verified_at = new Date();
+                gstDoc.verified_by = reviewerId;
+                await gstDoc.save();
+
+                let account = null;
+                if (gstDoc.requested_by_account_id) {
+                    account = await EpcAccount.findById(gstDoc.requested_by_account_id);
+                }
+                if (!account && gstDoc.company_id) {
+                    account = await EpcAccount.findOne({ company_id: gstDoc.company_id, deleted_at: null, parent_account_id: null });
+                }
+
+                await promoteToVerifiedEpc({
+                    account,
+                    companyId: gstDoc.company_id,
+                    stateId: gstDoc.state_id,
+                    gstNumber: gstDoc.gst_number,
+                    legalName: gstDoc.legal_name,
+                    tradeName: gstDoc.trade_name,
+                    reviewerId
+                });
+
+                return res.json({ status: 'success', message: `GSTIN ${gstDoc.gst_number} verified and activated!` });
+            } else {
+                gstDoc.verification_status = 'rejected';
+                gstDoc.deleted_at = new Date();
+                await gstDoc.save();
+
+                if (gstDoc.requested_by_account_id) {
+                    const acct = await EpcAccount.findById(gstDoc.requested_by_account_id);
+                    if (acct && acct.gst_verification_status === 'pending_admin') {
+                        acct.gst_verification_status = 'unverified';
+                        acct.gst_verification_context = null;
+                        acct.is_gstin_active = false;
+                        await acct.save();
+                    }
+                }
+                return res.json({ status: 'success', message: `GSTIN ${gstDoc.gst_number} rejected.` });
+            }
+        } else if (target_type === 'account') {
+            const account = await EpcAccount.findById(target_id);
+            if (!account || account.deleted_at) {
+                return res.status(404).json({ status: 'error', message: 'EPC account not found' });
+            }
+
+            if (action === 'approve') {
+                let companyId = account.company_id;
+                if (!companyId) {
+                    const existingComp = await EpcCompany.findOne({ email: account.email, deleted_at: null });
+                    if (existingComp) {
+                        companyId = existingComp._id;
+                    } else {
+                        const newComp = await EpcCompany.create({
+                            name: account.gstin_trade_name || account.gstin_legal_name || account.name,
+                            legal_name: account.gstin_legal_name || account.name,
+                            brand_name: account.gstin_trade_name || null,
+                            email: account.email,
+                            source: 'verified',
+                            working_states: account.states || []
+                        });
+                        companyId = newComp._id;
+                    }
+                }
+
+                const primaryStateId = account.states?.[0] || null;
+                if (primaryStateId && account.gstin) {
+                    await EpcCompanyGst.findOneAndUpdate(
+                        { company_id: companyId, state_id: primaryStateId },
+                        {
+                            gst_number: account.gstin,
+                            verification_status: 'verified_admin',
+                            verified_at: new Date(),
+                            verified_by: reviewerId,
+                            legal_name: account.gstin_legal_name || account.name,
+                            trade_name: account.gstin_trade_name || account.name,
+                            requested_by_account_id: account._id,
+                            deleted_at: null
+                        },
+                        { upsert: true, new: true }
+                    );
+                }
+
+                await promoteToVerifiedEpc({
+                    account,
+                    companyId,
+                    stateId: primaryStateId,
+                    gstNumber: account.gstin,
+                    legalName: account.gstin_legal_name,
+                    tradeName: account.gstin_trade_name,
+                    reviewerId
+                });
+
+                return res.json({ status: 'success', message: `EPC ${account.name} GSTIN verified and upgraded to Verified EPC!` });
+            } else {
+                account.gst_verification_status = 'unverified';
+                account.gst_verification_context = null;
+                account.is_gstin_active = false;
+                await account.save();
+
+                if (account.company_id && account.gstin) {
+                    await EpcCompanyGst.updateMany(
+                        { company_id: account.company_id, gst_number: account.gstin, verification_status: 'pending_admin' },
+                        { $set: { verification_status: 'rejected', deleted_at: new Date() } }
+                    );
+                }
+                return res.json({ status: 'success', message: `GSTIN verification rejected for ${account.name}.` });
+            }
+        }
+
+        return res.status(400).json({ status: 'error', message: 'Invalid target_type' });
+    } catch (error) {
+        console.error('❌ verify_or_reject_gst error:', error);
+        return res.status(500).json({ status: 'error', message: error.message || 'Failed to process GST verification' });
+    }
+};
+
+module.exports = {
+    get_epc_requests,
+    update_epc_request_status,
+    get_pending_gst_verifications,
+    verify_or_reject_gst
+};

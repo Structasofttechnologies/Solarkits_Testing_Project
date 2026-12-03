@@ -662,7 +662,7 @@ export default function PaymentMilestoneSettings() {
   const defaultPolicyCount = useMemo(() => kits.filter((k) => !k.has_custom_rule).length, [kits]);
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
+    <div className="p-6 w-full space-y-6">
       {/* ── Top Header (Notice: No "+ Add Milestone Rule" button as requested) ── */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-gray-200 pb-5">
         <div>

@@ -278,7 +278,7 @@ export default function StoreCreationWizard() {
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 p-6 text-slate-800 dark:text-slate-100">
       {/* Header */}
-      <div className="max-w-5xl mx-auto mb-8">
+      <div className="w-full mb-8">
         <div className="flex items-center justify-between">
           <div>
             <div className="flex items-center gap-3">
@@ -331,7 +331,7 @@ export default function StoreCreationWizard() {
       </div>
 
       {/* Main Form Content */}
-      <div className="max-w-5xl mx-auto bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-8">
+      <div className="w-full bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-8">
         {loading ? (
           <div className="py-24 text-center">
             <FiLoader className="text-4xl text-amber-500 animate-spin mx-auto mb-4" />

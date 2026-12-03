@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import {
   FaEnvelopeOpenText,
   FaPlus,
@@ -78,9 +78,11 @@ const buildDefaultLeadForm = () => ({
 
 export default function LeadEmailCampaignsPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const editQueryId = searchParams.get('edit') || '';
   const handledEditQueryRef = useRef('');
+  const appliedTerritoryPrefillRef = useRef(false);
   const [editingCampaignId, setEditingCampaignId] = useState('');
   const [viewMode, setViewMode] = useState('list'); // 'list' | 'create'
   const [builderStep, setBuilderStep] = useState(1); // 1: Audience, 2: Email Composer, 3: Schedule & Launch
@@ -183,6 +185,46 @@ export default function LeadEmailCampaignsPage() {
         }));
         if (builtInit && !editQueryId) {
           setCreative((c) => (!c.headline ? { ...builtInit.customCreative } : c));
+        }
+
+        if (!editQueryId && !appliedTerritoryPrefillRef.current) {
+          const tPrefill = location.state?.territoryPrefill;
+          const isCreateFromTerr = searchParams.get('create') === '1' || Boolean(tPrefill);
+          if (isCreateFromTerr) {
+            appliedTerritoryPrefillRef.current = true;
+            const stName = tPrefill?.state_name || searchParams.get('state_name') || '';
+            const clName = tPrefill?.cluster_name || searchParams.get('cluster_name') || '';
+            const distName = tPrefill?.district_name || searchParams.get('district_name') || '';
+            const segKey = tPrefill?.primary_segment_key || '';
+            const sgId = tPrefill?.subgroup_id || '';
+            const lStatus = tPrefill?.lead_status || '';
+            const bdeId = tPrefill?.assigned_bde_id || '';
+
+            const matchedState = stName
+              ? (md.states || []).find((s) => String(s.name || '').trim().toLowerCase() === stName.trim().toLowerCase())?.name || stName
+              : '';
+            const matchedCluster = clName
+              ? (md.clusters || []).find((c) => String(c.cluster_name || c.name || '').trim().toLowerCase() === clName.trim().toLowerCase())?.cluster_name || clName
+              : '';
+            const matchedDistrict = distName
+              ? (md.districts || []).find((d) => String(d.name || '').trim().toLowerCase() === distName.trim().toLowerCase())?.name || distName
+              : '';
+
+            setForm((prev) => ({
+              ...prev,
+              campaign_name: prev.campaign_name || (tPrefill?.label ? `${tPrefill.label} Lead Campaign` : ''),
+              audience_mode: 'dynamic',
+              state_names: matchedState ? [matchedState] : prev.state_names,
+              cluster_names: matchedCluster ? [matchedCluster] : prev.cluster_names,
+              district_names: matchedDistrict ? [matchedDistrict] : prev.district_names,
+              target_primary_segments: segKey ? [segKey] : prev.target_primary_segments,
+              target_subgroup_ids: sgId ? [sgId] : prev.target_subgroup_ids,
+              target_lead_statuses: lStatus ? [lStatus] : prev.target_lead_statuses,
+              target_bde_ids: bdeId && bdeId !== 'UNASSIGNED' ? [bdeId] : prev.target_bde_ids
+            }));
+            setViewMode('create');
+            setBuilderStep(1);
+          }
         }
       }
       if (cmpRes.data?.success) {

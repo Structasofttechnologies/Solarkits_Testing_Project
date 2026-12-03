@@ -39,7 +39,7 @@ export default function DistributorsListPage() {
   }, [search]);
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto">
+    <div className="space-y-6 w-full">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="font-heading font-black text-2xl sm:text-3xl text-text-primary">

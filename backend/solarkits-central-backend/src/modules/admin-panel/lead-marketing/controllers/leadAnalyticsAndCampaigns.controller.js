@@ -17,6 +17,11 @@ const {
 } = require('../models');
 const { MarketingSender, MarketingTemplate, MarketingUnsubscribe } = require('../../marketing/models');
 const {
+  parseOnboardingChecklistConfig,
+  buildBdeLookup,
+  injectOnboardingStep3Blocks
+} = require('../../marketing/services/step3OnboardingHelpers');
+const {
   FranchiseeCluster,
   FranchiseLead,
   EpcAccount,
@@ -650,6 +655,9 @@ const executeLeadCampaignDispatch = async (campaignId) => {
     .lean();
   const existingRecMap = new Map(existingRecList.map((r) => [String(r.lead_id), r]));
 
+  const onboardingFlags = parseOnboardingChecklistConfig(campaign.step3_payload);
+  const bdeLookup = onboardingFlags.isBdeEnabled ? await buildBdeLookup() : null;
+
   for (let idx = 0; idx < eligible.length; idx += 1) {
     const lead = eligible[idx];
     if (idx % 10 === 0) {
@@ -691,6 +699,22 @@ const executeLeadCampaignDispatch = async (campaignId) => {
     const unsubscribeUrl = `${apiBase}/admin-api/lead-marketing/track/unsubscribe/${token}`;
     const openPixel = `<img src="${apiBase}/admin-api/lead-marketing/track/open/${token}" width="1" height="1" style="display:none;border:0;" alt="" />`;
 
+    const bdeInfo =
+      onboardingFlags.isBdeEnabled && bdeLookup
+        ? bdeLookup.resolveRecipientBde({
+          assigned_bde_id: lead.assigned_bde_id,
+          state_name: lead.state_name,
+          district_name: lead.district_name
+        })
+        : null;
+
+    if (onboardingFlags.isBdeEnabled && bdeInfo && !lead.assigned_bde_id) {
+      LeadMaster.updateOne(
+        { _id: lead._id, assigned_bde_id: null },
+        { $set: { assigned_bde_id: bdeInfo.bde_id, assigned_bde_name: bdeInfo.bde_name } }
+      ).catch(() => { });
+    }
+
     const vars = {
       name: lead.contact_person || lead.company_name,
       company_name: lead.company_name,
@@ -699,11 +723,23 @@ const executeLeadCampaignDispatch = async (campaignId) => {
       district: lead.district_name || '',
       cluster: lead.cluster_name || '',
       tracking_url: trackingUrl,
-      unsubscribe_url: unsubscribeUrl
+      unsubscribe_url: unsubscribeUrl,
+      ...(onboardingFlags.isKycEnabled ? { kyc_verification_link: onboardingFlags.kycVerificationUrl } : {}),
+      ...(bdeInfo
+        ? {
+          bde_name: bdeInfo.bde_name,
+          bde_phone: bdeInfo.bde_phone,
+          bde_email: bdeInfo.bde_email
+        }
+        : {})
     };
 
     const renderedSubject = emailService.interpolate(campaign.subject, vars);
-    let renderedHtml = emailService.interpolate(campaign.html_content || `<p>${campaign.preview_text || campaign.campaign_name}</p>`, vars);
+    const baseHtml = emailService.interpolate(campaign.html_content || `<p>${campaign.preview_text || campaign.campaign_name}</p>`, vars);
+    let renderedHtml = injectOnboardingStep3Blocks(baseHtml, {
+      ...onboardingFlags,
+      bdeInfo
+    });
     renderedHtml = renderedHtml.includes('</body>') ? renderedHtml.replace('</body>', `${openPixel}</body>`) : `${renderedHtml}${openPixel}`;
 
     const sendRes = sender
@@ -1494,6 +1530,19 @@ const buildReportDataset = async (reportType, query = {}) => {
     case 'segment_wise':
     case 'subgroup_wise':
     case 'geo_wise': {
+      if (query.scope === 'epc_marketing') {
+        const epcRows = await fetchUnifiedPlatformEpcs(query);
+        return {
+          title: `Solarkits EPC Report (${reportType.replace(/_/g, ' ').toUpperCase()})`,
+          columns: ['Lead/EPC ID', 'Source', 'Company Name', 'Contact Person', 'Email', 'Mobile', 'GST Number', 'EPC Type', 'Country', 'State', 'Cluster', 'District', 'BDE', 'Status'],
+          rows: epcRows.map((r) => [
+            r.lead_id || '', r.source_label || 'Platform EPC', r.company_name || '', r.contact_person || '', r.email || '',
+            `${r.country_code || '+91'} ${r.mobile_number || ''}`.trim(), r.gst_number || '', r.epc_type || 'Standard',
+            r.country_name || 'India', r.state_name || '', r.cluster_name || '', r.district_name || '',
+            r.assigned_bde_name || '', r.lead_status || 'Active'
+          ])
+        };
+      }
       const rows = await LeadMaster.find(filter).sort({ created_at: -1 }).limit(5000).lean();
       return {
         title: `Solarkits Lead Report (${reportType.replace(/_/g, ' ').toUpperCase()})`,

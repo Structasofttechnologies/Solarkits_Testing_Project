@@ -14,6 +14,11 @@ const { resolveWebsiteInfo } = require('../constants/websiteRegistry');
 const { normalizePagePath } = require('./webTelemetry.service');
 const { sendAdminNotification } = require('../../services/admin.notification.service');
 const { signTrackingPayload, verifyTrackingSignature } = require('../utils/crypto.util');
+const {
+  parseOnboardingChecklistConfig,
+  buildBdeLookup,
+  injectOnboardingStep3Blocks
+} = require('./step3OnboardingHelpers');
 
 /**
  * Derive clean public backend origin for tracking & unsubscribe URLs.
@@ -494,6 +499,9 @@ const enqueueCampaignDispatch = async (campaign, pendingIndices, options = {}) =
   const unsubEmailSet = new Set(unsubRecords.filter((u) => u.email).map((u) => u.email.toLowerCase().trim()));
   const unsubPhoneSet = new Set(unsubRecords.filter((u) => u.phone).map((u) => String(u.phone).replace(/\D/g, '').slice(-10)));
 
+  const onboardingFlags = parseOnboardingChecklistConfig(campaign.step3_payload);
+  const bdeLookup = onboardingFlags.isBdeEnabled ? await buildBdeLookup() : null;
+
   let remainingJobs = pendingIndices.length;
 
   const finalizeBatchIfDone = async () => {
@@ -586,6 +594,14 @@ const enqueueCampaignDispatch = async (campaign, pendingIndices, options = {}) =
         const customFields = (recipient.custom_fields && typeof recipient.custom_fields === 'object')
           ? recipient.custom_fields
           : {};
+        const bdeInfo =
+          onboardingFlags.isBdeEnabled && bdeLookup
+            ? bdeLookup.resolveRecipientBde({
+              assigned_bde_id: recipient.assigned_bde_id || customFields.assigned_bde_id,
+              state_name: recipient.state_name || customFields.state_name || customFields.state,
+              district_name: recipient.district_name || customFields.district_name || customFields.district
+            })
+            : null;
         const vars = {
           ...customFields,
           name: recipient.name || customFields.name || 'Solar Partner',
@@ -598,7 +614,15 @@ const enqueueCampaignDispatch = async (campaign, pendingIndices, options = {}) =
           warehouse_name: (campaign.warehouse_names && campaign.warehouse_names[0]) || 'Regional Warehouse',
           tracking_url: shortTrackingUrl,
           destination_url: fullDestinationUrl,
-          unsubscribe_url: unsubsUrl
+          unsubscribe_url: unsubsUrl,
+          ...(onboardingFlags.isKycEnabled ? { kyc_verification_link: onboardingFlags.kycVerificationUrl } : {}),
+          ...(bdeInfo
+            ? {
+              bde_name: bdeInfo.bde_name,
+              bde_phone: bdeInfo.bde_phone,
+              bde_email: bdeInfo.bde_email
+            }
+            : {})
         };
 
         let emailRes = null;
@@ -606,10 +630,14 @@ const enqueueCampaignDispatch = async (campaign, pendingIndices, options = {}) =
 
         if ((channel === 'email' || channel === 'both') && cleanEmail) {
           const subject = campaign.email_subject_override || emailTemplate?.subject || campaign.campaign_name;
-          const rawHtml =
+          const baseHtml =
             campaign.email_html_override ||
             emailTemplate?.html_content ||
             `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;"><h2>${campaign.campaign_name}</h2><p>Hello {{name}},</p><p>Explore our latest B2B offer on <strong>{{kit_name}}</strong>.</p><p><a href="{{tracking_url}}" data-cta-label="View Offer Details" data-cta-slot="primary_cta" style="display:inline-block;padding:12px 20px;background:#263880;color:#fff;text-decoration:none;border-radius:6px;font-weight:bold;">View Offer Details</a></p><hr style="border:none;border-top:1px solid #e2e8f0;margin:24px 0;"/><p style="font-size:12px;color:#64748b;"><a href="{{unsubscribe_url}}">Unsubscribe from marketing emails</a></p></div>`;
+          const rawHtml = injectOnboardingStep3Blocks(baseHtml, {
+            ...onboardingFlags,
+            bdeInfo
+          });
 
           const trackedHtml = prepareEmailHtmlWithTracking(rawHtml, {
             variables: vars,

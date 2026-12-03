@@ -199,7 +199,7 @@ export default function DeveloperEmailDispatchersPage() {
   };
 
   return (
-    <div className="space-y-6 text-slate-800 dark:text-slate-100 max-w-6xl mx-auto pb-12">
+    <div className="space-y-6 text-slate-800 dark:text-slate-100 w-full pb-12">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 text-blue-600 dark:text-blue-400 text-xs font-bold uppercase tracking-wider mb-2">

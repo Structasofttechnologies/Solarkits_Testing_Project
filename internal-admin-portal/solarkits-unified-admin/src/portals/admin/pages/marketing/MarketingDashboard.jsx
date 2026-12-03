@@ -96,7 +96,9 @@ const EMPTY_DASHBOARD_DATA = {
     pdfDownloadsCount: 0,
     topCtasGlobal: [],
     recentClicks: []
-  }
+  },
+  uniqueLinksReport: [],
+  campaignAttributedLeads: []
 };
 
 export default function MarketingDashboard() {
@@ -903,6 +905,152 @@ export default function MarketingDashboard() {
                     </table>
                   </div>
                 </div>
+              </div>
+            )}
+          </div>
+
+          {/* ===================== SECTION 1B: UNIQUE CAMPAIGN LINKS & CLICK-TO-LEAD REPORT ===================== */}
+          <div className="bg-white dark:bg-slate-800 rounded-3xl p-6 border border-slate-200/80 dark:border-slate-700 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-700/60 pb-4">
+              <div>
+                <h3 className="text-lg font-black text-slate-900 dark:text-white">
+                  Unique Campaign Links &amp; Lead Attribution Report
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Live performance of every campaign&apos;s unique tracking link (/api/marketing/t/:code) — clicks, unique users, and leads submitted.
+                </p>
+              </div>
+              <span className="px-3 py-1.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 text-xs font-bold border border-blue-200 dark:border-blue-800">
+                {(data.uniqueLinksReport || []).length} Unique Campaign Links
+              </span>
+            </div>
+
+            {(data.uniqueLinksReport || []).length === 0 ? (
+              <div className="py-6 text-center text-xs text-slate-500 border border-dashed border-slate-200 dark:border-slate-700 rounded-2xl">
+                No campaign tracking links generated yet.
+              </div>
+            ) : (
+              <div className="overflow-x-auto border border-slate-200 dark:border-slate-700 rounded-2xl max-h-80 overflow-y-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 dark:bg-slate-900/60 text-slate-500 uppercase text-[10px] font-bold sticky top-0">
+                    <tr>
+                      <th className="py-2.5 px-3">Campaign</th>
+                      <th className="py-2.5 px-3">Unique Short Link</th>
+                      <th className="py-2.5 px-3">Clicks</th>
+                      <th className="py-2.5 px-3">Unique Users</th>
+                      <th className="py-2.5 px-3">Visits</th>
+                      <th className="py-2.5 px-3">Leads</th>
+                      <th className="py-2.5 px-3">Click → Lead</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {(data.uniqueLinksReport || []).map((row) => (
+                      <tr key={row.campaign_id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        <td className="py-2.5 px-3">
+                          <div className="font-bold text-slate-900 dark:text-white">{row.campaign_name}</div>
+                          <div className="text-[10px] font-mono text-slate-400">{row.campaign_code} • {row.objective}</div>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          {row.short_url ? (
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono text-[11px] text-indigo-600 dark:text-indigo-400 truncate max-w-[220px]" title={row.short_url}>
+                                {row.short_url}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard.writeText(row.short_url);
+                                  setCopiedCode(row.short_code);
+                                  setTimeout(() => setCopiedCode(null), 2000);
+                                }}
+                                className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 cursor-pointer"
+                                title="Copy Unique Link"
+                              >
+                                {copiedCode === row.short_code ? <FaCheck className="text-emerald-600 w-3 h-3" /> : <FaCopy className="w-3 h-3" />}
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-slate-400">-</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 font-bold text-indigo-600">{row.clicks}</td>
+                        <td className="py-2.5 px-3 font-semibold">{row.unique_clickers}</td>
+                        <td className="py-2.5 px-3 font-semibold">{row.website_visits}</td>
+                        <td className="py-2.5 px-3 font-bold text-emerald-600">{row.leads_generated}</td>
+                        <td className="py-2.5 px-3 font-bold text-slate-700 dark:text-slate-200">{row.click_to_lead_rate}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* ===================== SECTION 1C: CAMPAIGN-ATTRIBUTED EPC LEADS (FROM FILL FORM / LINKS) ===================== */}
+          <div className="bg-white dark:bg-slate-800 rounded-3xl p-6 border border-slate-200/80 dark:border-slate-700 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-700/60 pb-4">
+              <div>
+                <h3 className="text-lg font-black text-slate-900 dark:text-white">
+                  Campaign-Attributed EPC Leads (Fill Form &amp; Link Conversions)
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Every EPC contractor who clicked a campaign link or &quot;Fill Form&quot; button and submitted the Website Lead Form.
+                </p>
+              </div>
+              <span className="px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-bold border border-emerald-200 dark:border-emerald-800">
+                {(data.campaignAttributedLeads || []).length} Attributed Leads
+              </span>
+            </div>
+
+            {(data.campaignAttributedLeads || []).length === 0 ? (
+              <div className="py-6 text-center text-xs text-slate-500 border border-dashed border-slate-200 dark:border-slate-700 rounded-2xl">
+                No campaign-attributed EPC leads submitted yet. Leads submitted via campaign &quot;Fill Form&quot; links will appear here live.
+              </div>
+            ) : (
+              <div className="overflow-x-auto border border-slate-200 dark:border-slate-700 rounded-2xl max-h-80 overflow-y-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 dark:bg-slate-900/60 text-slate-500 uppercase text-[10px] font-bold sticky top-0">
+                    <tr>
+                      <th className="py-2.5 px-3">Lead ID &amp; EPC</th>
+                      <th className="py-2.5 px-3">Contact &amp; State</th>
+                      <th className="py-2.5 px-3">Campaign</th>
+                      <th className="py-2.5 px-3">Link / CTA Clicked</th>
+                      <th className="py-2.5 px-3">Status</th>
+                      <th className="py-2.5 px-3">Submitted</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {(data.campaignAttributedLeads || []).map((lead) => (
+                      <tr key={lead._id || lead.lead_id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        <td className="py-2.5 px-3">
+                          <div className="font-bold text-slate-900 dark:text-white">{lead.company_name || lead.name}</div>
+                          <div className="text-[10px] font-mono text-indigo-600">{lead.lead_id}</div>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <div className="font-mono text-[11px]">{lead.phone}</div>
+                          <div className="text-[10px] text-slate-500">{lead.state_name}{lead.gst_number ? ` • ${lead.gst_number}` : ''}</div>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <div className="font-semibold text-slate-800 dark:text-slate-200">{lead.campaign_name}</div>
+                          {lead.campaign_code && <div className="text-[10px] font-mono text-slate-400">{lead.campaign_code}</div>}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[10px] font-bold">
+                            {lead.clicked_cta_label || 'Fill Form'}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold">
+                            {lead.lead_status || 'New'}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 text-[10.5px] text-slate-500 whitespace-nowrap">
+                          {lead.created_at ? new Date(lead.created_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '-'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             )}
           </div>

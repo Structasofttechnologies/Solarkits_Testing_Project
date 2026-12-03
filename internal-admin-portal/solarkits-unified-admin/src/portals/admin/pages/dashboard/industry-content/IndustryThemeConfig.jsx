@@ -122,7 +122,7 @@ export default function IndustryThemeConfig() {
   const selectedIndustry = industries.find((i) => (i.id || i._id) === selectedIndustryId);
 
   return (
-    <div className="space-y-6 max-w-6xl mx-auto">
+    <div className="space-y-6 w-full">
       
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm">
