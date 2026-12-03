@@ -21,6 +21,7 @@ const {
   clampActiveEpcDays,
   resolveActiveEpcDays,
   isEpcVerified,
+  isEpcVerificationPending,
   isEpcBuyer,
   isEpcActive,
   isEpcPrevWindowActive,
@@ -575,6 +576,7 @@ const computeOverviewKpis = ({
   const filteredEpcs = filterEpcsByStatus(allEpcs, epcStatus, epcOrderStats);
   const registeredEpcsCount = filteredEpcs.length;
   const verifiedEpcsCount = filteredEpcs.filter((e) => isEpcVerified(e)).length;
+  const verificationPendingEpcsCount = filteredEpcs.filter((e) => isEpcVerificationPending(e)).length;
   const buyerEpcsCount = filteredEpcs.filter((e) => isEpcBuyer(e, epcOrderStats)).length;
   const activeEpcsCount = filteredEpcs.filter((e) => isEpcActive(e, epcOrderStats)).length;
   const prevActiveEpcsCount = filteredEpcs.filter((e) => isEpcPrevWindowActive(e, epcOrderStats)).length;
@@ -697,6 +699,17 @@ const computeOverviewKpis = ({
       title: 'Verified EPCs',
       current: verifiedEpcsCount,
       previous: verifiedEpcsCount,
+      format: 'number',
+      pct: 0,
+      trend: 'neutral',
+      sectionKey: 'epcs',
+    },
+    {
+      id: 'verification_pending_epcs',
+      title: 'Verification Pending',
+      subtitle: 'GST Onboarding Pending',
+      current: verificationPendingEpcsCount,
+      previous: verificationPendingEpcsCount,
       format: 'number',
       pct: 0,
       trend: 'neutral',
@@ -990,12 +1003,34 @@ const computeEpcNetwork = (
   const allEpcs = filterEpcsByStatus(rawEpcs, epcStatus, orderStats);
   const totalEpcs = allEpcs.length;
   const verifiedEpcs = allEpcs.filter((e) => isEpcVerified(e)).length;
+  const verificationPendingRecords = allEpcs.filter((e) => isEpcVerificationPending(e));
+  const verificationPendingEpcs = verificationPendingRecords.length;
   const pendingVerification = allEpcs.filter(
-    (e) => e.has_account !== false && (e.gst_verification_status === 'pending_admin' || (!isEpcVerified(e) && e.status !== 'rejected'))
+    (e) => e.has_account !== false && (e.gst_verification_status === 'pending_admin' || isEpcVerificationPending(e) || (!isEpcVerified(e) && e.status !== 'rejected'))
   ).length;
   const rejectedEpcs = allEpcs.filter(
     (e) => e.status === 'rejected'
   ).length;
+
+  const verificationPendingList = verificationPendingRecords
+    .map((e) => {
+      const loginAt = e.last_store_login_at || e.last_activity_at || e.updated_at || e.created_at || null;
+      return {
+        id: e._id,
+        name: e.company_name || e.name || 'Solar EPC Contractor',
+        email: e.email || '',
+        phone: e.phone || '',
+        state: e.state_name || 'Regional',
+        district: e.district_name || 'Central',
+        sourceLabel: e.source_label || 'Database EPC',
+        onboardingSource: e.onboarding_source || 'database',
+        gstStatus: e.gst_verification_status || 'unverified',
+        lastStoreLoginAt: loginAt,
+        statusLabel: 'GST Onboarding Pending',
+      };
+    })
+    .sort((a, b) => new Date(b.lastStoreLoginAt || 0) - new Date(a.lastStoreLoginAt || 0))
+    .slice(0, 25);
 
   const buyerEpcs = allEpcs.filter((e) => isEpcBuyer(e, orderStats)).length;
   const activeEpcs = allEpcs.filter((e) => isEpcActive(e, orderStats)).length;
@@ -1032,6 +1067,7 @@ const computeEpcNetwork = (
       summary: {
         registeredEpcs: totalEpcs,
         verifiedEpcs,
+        verificationPendingEpcs,
         buyerEpcs,
         pendingVerification,
         rejectedEpcs,
@@ -1048,6 +1084,7 @@ const computeEpcNetwork = (
         { stage: 'Buyer EPCs', count: buyerEpcs },
         { stage: `Active EPCs (${effectiveDays}d)`, count: activeEpcs },
       ],
+      verificationPendingList,
       topEpcs,
     },
   };
@@ -1320,6 +1357,7 @@ const computeGeographyAnalytics = ({
     enquiries: 0,
     registeredEpcs: 0,
     verifiedEpcs: 0,
+    verificationPendingEpcs: 0,
     buyerEpcs: 0,
     activeEpcs: 0,
     estimatedDemandKw: 0,
@@ -1336,6 +1374,7 @@ const computeGeographyAnalytics = ({
         enquiries: 0,
         registeredEpcs: 0,
         verifiedEpcs: 0,
+        verificationPendingEpcs: 0,
         buyerEpcs: 0,
         activeEpcs: 0,
         estimatedDemandKw: 0,
@@ -1367,6 +1406,10 @@ const computeGeographyAnalytics = ({
     if (isEpcVerified(e)) {
       stateMap[s].verifiedEpcs += 1;
       dist.verifiedEpcs += 1;
+    }
+    if (isEpcVerificationPending(e)) {
+      stateMap[s].verificationPendingEpcs += 1;
+      dist.verificationPendingEpcs += 1;
     }
     if (isEpcBuyer(e, orderStats)) {
       stateMap[s].buyerEpcs += 1;
@@ -1564,6 +1607,7 @@ const computeClusterGeographyAnalytics = ({
     let clusterActiveEpcs = 0;
     let clusterBuyerEpcs = 0;
     let clusterVerifiedEpcs = 0;
+    let clusterVerificationPendingEpcs = 0;
     let clusterRegisteredEpcs = 0;
 
     const districtMetrics = {};
@@ -1578,6 +1622,7 @@ const computeClusterGeographyAnalytics = ({
         activeEpcs: 0,
         buyerEpcs: 0,
         verifiedEpcs: 0,
+        verificationPendingEpcs: 0,
         registeredEpcs: 0,
       };
       cleanToOrigDistrict.set(cleanGeoKey(d), d);
@@ -1621,9 +1666,11 @@ const computeClusterGeographyAnalytics = ({
     epcsIdx.getForCluster(clusterStateClean, assignedDistricts).forEach((e) => {
       clusterRegisteredEpcs += 1;
       const epcVerified = isEpcVerified(e);
+      const epcVerificationPending = isEpcVerificationPending(e);
       const epcBuyer = isEpcBuyer(e, orderStats);
       const epcActive = isEpcActive(e, orderStats);
       if (epcVerified) clusterVerifiedEpcs += 1;
+      if (epcVerificationPending) clusterVerificationPendingEpcs += 1;
       if (epcBuyer) clusterBuyerEpcs += 1;
       if (epcActive) clusterActiveEpcs += 1;
 
@@ -1631,6 +1678,7 @@ const computeClusterGeographyAnalytics = ({
       if (matchedDistrict && districtMetrics[matchedDistrict]) {
         districtMetrics[matchedDistrict].registeredEpcs += 1;
         if (epcVerified) districtMetrics[matchedDistrict].verifiedEpcs += 1;
+        if (epcVerificationPending) districtMetrics[matchedDistrict].verificationPendingEpcs += 1;
         if (epcBuyer) districtMetrics[matchedDistrict].buyerEpcs += 1;
         if (epcActive) districtMetrics[matchedDistrict].activeEpcs += 1;
       }
@@ -1670,6 +1718,7 @@ const computeClusterGeographyAnalytics = ({
       activeEpcs: clusterActiveEpcs,
       buyerEpcs: clusterBuyerEpcs,
       verifiedEpcs: clusterVerifiedEpcs,
+      verificationPendingEpcs: clusterVerificationPendingEpcs,
       registeredEpcs: clusterRegisteredEpcs,
     };
 
@@ -1693,6 +1742,7 @@ const computeClusterGeographyAnalytics = ({
         clusterActiveEpcs,
         clusterBuyerEpcs,
         clusterVerifiedEpcs,
+        clusterVerificationPendingEpcs,
         clusterRegisteredEpcs,
       };
     });
@@ -1710,6 +1760,7 @@ const computeClusterGeographyAnalytics = ({
     totalActiveEpcs: clusterSummaries.reduce((sum, c) => sum + c.activeEpcs, 0),
     totalBuyerEpcs: clusterSummaries.reduce((sum, c) => sum + c.buyerEpcs, 0),
     totalVerifiedEpcs: clusterSummaries.reduce((sum, c) => sum + c.verifiedEpcs, 0),
+    totalVerificationPendingEpcs: clusterSummaries.reduce((sum, c) => sum + c.verificationPendingEpcs, 0),
     totalRegisteredEpcs: clusterSummaries.reduce((sum, c) => sum + c.registeredEpcs, 0),
     totalDistrictsCovered: Object.keys(districtClusterMap).length,
   };
@@ -1884,6 +1935,7 @@ const computeInsightsAi = ({
   const orderStats = precomputedOrderStats || buildEpcOrderStats(orders, effectiveDays);
 
   const checkEpcVerified = (e) => isEpcVerified(e);
+  const checkEpcVerificationPending = (e) => isEpcVerificationPending(e);
   const checkEpcBuyer = (e) => isEpcBuyer(e, orderStats);
   const checkEpcActive = (e) => isEpcActive(e, orderStats);
 
@@ -1974,6 +2026,7 @@ const computeInsightsAi = ({
 
     const registeredEpcs = clusterEpcs.length;
     const verifiedEpcs = clusterEpcs.filter(checkEpcVerified).length;
+    const verificationPendingEpcs = clusterEpcs.filter(checkEpcVerificationPending).length;
     const buyerEpcs = clusterEpcs.filter(checkEpcBuyer).length;
     const activeEpcs = clusterEpcs.filter(checkEpcActive).length;
 
@@ -2052,6 +2105,7 @@ const computeInsightsAi = ({
       misPotential,
       registeredEpcs,
       verifiedEpcs,
+      verificationPendingEpcs,
       buyerEpcs,
       activeEpcs,
       franchiseeAvailability: hasFranchisee ? 'Available' : 'Not Available',
@@ -2076,6 +2130,7 @@ const computeInsightsAi = ({
         store: storeName,
         registeredEpcs,
         verifiedEpcs,
+        verificationPendingEpcs,
         buyerEpcs,
         activeEpcs,
         activeEpcTarget: epcTarget,
@@ -3423,22 +3478,32 @@ exports.get_drill_down_records = async (req, res) => {
 
       let targetStatus = epcStatus;
       if (kpiId === 'verified_epcs') targetStatus = 'verified';
+      else if (kpiId === 'verification_pending_epcs') targetStatus = 'verification_pending';
       else if (kpiId === 'buyer_epcs') targetStatus = 'buyer';
       else if (kpiId === 'active_epcs') targetStatus = 'active';
       else if (kpiId === 'registered_epcs') targetStatus = 'registered';
 
-      const filteredEpcs = filterEpcsByStatus(geoFilteredEpcs, targetStatus, orderStats).sort(
-        (a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0)
-      );
+      const filteredEpcs = filterEpcsByStatus(geoFilteredEpcs, targetStatus, orderStats).sort((a, b) => {
+        if (targetStatus === 'verification_pending') {
+          return (
+            new Date(b.last_store_login_at || b.last_activity_at || b.created_at || 0) -
+            new Date(a.last_store_login_at || a.last_activity_at || a.created_at || 0)
+          );
+        }
+        return new Date(b.created_at || 0) - new Date(a.created_at || 0);
+      });
       totalCount = filteredEpcs.length;
       const rawRecords = filteredEpcs.slice(skip, skip + limitNum);
 
       records = rawRecords.map((e) => {
         const verified = isEpcVerified(e);
+        const verificationPending = isEpcVerificationPending(e);
         const buyer = isEpcBuyer(e, orderStats);
         const active = isEpcActive(e, orderStats);
         const verificationLabel = verified
           ? 'Verified by Admin'
+          : verificationPending
+          ? 'GST Onboarding Pending'
           : e.has_account === false
           ? 'Database Lead'
           : e.gst_verification_status === 'pending_admin'
@@ -3447,10 +3512,12 @@ exports.get_drill_down_records = async (req, res) => {
         return {
           ...e,
           is_verified: verified,
+          is_verification_pending: verificationPending,
           is_buyer: buyer,
           is_behavior_active: active,
           active_epc_days: effectiveActiveEpcDays,
           verification_label: verificationLabel,
+          last_store_login_at: e.last_store_login_at || null,
           behavior_status: active ? 'active' : 'inactive',
         };
       });

@@ -677,6 +677,32 @@ const create_account = async (req, res) => {
     }
 };
 
+const recordEpcStoreLogin = async (accountId, refreshToken = null, req = null) => {
+    if (!accountId) return;
+    const now = new Date();
+    try {
+        await EpcAccount.updateOne(
+            { _id: accountId },
+            { $set: { last_login_at: now, last_activity_at: now } }
+        );
+    } catch (actErr) {
+        console.warn("EpcAccount login timestamp update notice:", actErr.message);
+    }
+    if (refreshToken) {
+        try {
+            await UserRefreshToken.create({
+                user_id: accountId,
+                token: refreshToken,
+                expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+                ip_address: req?.ip || null,
+                user_agent: req?.headers?.["user-agent"] || null
+            });
+        } catch (tErr) {
+            console.warn("UserRefreshToken insert notice:", tErr.message);
+        }
+    }
+};
+
 const login = async (req, res) => {
     try {
         let { email, whatsapp, password, pin } = req.body;
@@ -764,6 +790,8 @@ const login = async (req, res) => {
                 },
                 { expiresIn: "7d" }
             );
+
+            await recordEpcStoreLogin(account._id, refreshToken, req);
 
             setEpcAuthCookies(req, res, accessToken, refreshToken, true, account);
 
@@ -996,18 +1024,8 @@ const login = async (req, res) => {
             { expiresIn: "7d" }
         );
 
-        // 💾 Store refresh token
-        try {
-            await UserRefreshToken.create({
-                user_id: account._id,
-                token: refreshToken,
-                expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-                ip_address: req.ip,
-                user_agent: req.headers["user-agent"]
-            });
-        } catch (tErr) {
-            console.warn("UserRefreshToken insert notice:", tErr.message);
-        }
+        // 💾 Store refresh token & record login timestamp
+        await recordEpcStoreLogin(account._id, refreshToken, req);
 
         // 🍪 Cookies & Helper
         setEpcAuthCookies(req, res, accessToken, refreshToken, false, account);
@@ -1128,6 +1146,8 @@ const refresh_token = async (req, res) => {
             token: newRefreshToken,
             expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
         });
+
+        await recordEpcStoreLogin(account_id);
 
         const newAccessToken = sign_token(
             { account_id, company_id },

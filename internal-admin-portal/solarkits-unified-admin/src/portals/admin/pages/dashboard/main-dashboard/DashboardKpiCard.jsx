@@ -12,6 +12,7 @@ import {
   FiShoppingBag,
   FiDollarSign,
   FiZap,
+  FiClock,
 } from 'react-icons/fi';
 
 /**
@@ -34,6 +35,7 @@ const formatCurrency = (val) => {
 const getKpiIcon = (id) => {
   if (id.includes('visitor')) return <FiGlobe className="w-4 h-4 text-sky-600 dark:text-sky-400" />;
   if (id.includes('enquir')) return <FiFileText className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />;
+  if (id === 'verification_pending_epcs') return <FiClock className="w-4 h-4 text-amber-600 dark:text-amber-400" />;
   if (id.includes('epc')) return <FiUsers className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />;
   if (id.includes('order') || id.includes('lead')) return <FiShoppingBag className="w-4 h-4 text-amber-600 dark:text-amber-400" />;
   if (id.includes('revenue') || id.includes('collection') || id.includes('value')) return <FiDollarSign className="w-4 h-4 text-teal-600 dark:text-teal-400" />;
@@ -45,6 +47,7 @@ export default function DashboardKpiCard({ card, onDrillDown }) {
   const {
     id,
     title,
+    subtitle,
     current,
     previous,
     pct = 0,
@@ -65,7 +68,7 @@ export default function DashboardKpiCard({ card, onDrillDown }) {
 
   return (
     <div
-      onClick={() => onDrillDown && onDrillDown(sectionKey, title, id)}
+      onClick={() => onDrillDown && onDrillDown(sectionKey, subtitle ? `${title} — ${subtitle}` : title, id)}
       className="group relative bg-white dark:bg-card-dark border border-border/80 dark:border-border-dark hover:border-primary/50 dark:hover:border-primary/50 rounded-2xl p-4 transition-all duration-200 hover:shadow-md cursor-pointer flex flex-col justify-between"
     >
       {/* Top Header: Icon and Drill-down Hint */}
@@ -80,9 +83,14 @@ export default function DashboardKpiCard({ card, onDrillDown }) {
       </div>
 
       {/* Title */}
-      <h3 className="text-xs font-semibold text-text-secondary dark:text-text-secondary-dark line-clamp-1 mb-1">
+      <h3 className="text-xs font-semibold text-text-secondary dark:text-text-secondary-dark line-clamp-1 mb-0.5">
         {title}
       </h3>
+      {subtitle && (
+        <span className="text-[10px] font-semibold text-amber-600 dark:text-amber-400 line-clamp-1 mb-1">
+          {subtitle}
+        </span>
+      )}
 
       {/* Current Metric Value */}
       <div className="text-xl md:text-2xl font-black text-text-primary dark:text-text-primary-dark tracking-tight mb-2">
