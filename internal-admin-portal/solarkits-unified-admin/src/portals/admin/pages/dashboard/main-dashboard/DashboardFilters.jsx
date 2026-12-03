@@ -32,6 +32,10 @@ export default function DashboardFilters({
   onAutoRefreshChange,
   bootstrapData = {},
   onExport,
+  effectiveActiveEpcDays = 30,
+  savedActiveEpcDays = 30,
+  savingActiveEpcDays = false,
+  onSaveActiveEpcDays,
 }) {
   const [expanded, setExpanded] = useState(false);
 
@@ -175,7 +179,7 @@ export default function DashboardFilters({
       </div>
 
       {/* Main Filter Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 pt-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 pt-3">
         {/* 1. Date Range Preset */}
         <div>
           <label className="block text-xs font-semibold text-text-secondary dark:text-text-secondary-dark mb-1">
@@ -289,13 +293,62 @@ export default function DashboardFilters({
             className="w-full text-xs font-medium rounded-lg border border-border/80 dark:border-border-dark bg-bg-light/60 dark:bg-bg-dark text-text-primary dark:text-text-primary-dark px-2.5 py-2"
           >
             <option value="all">All EPCs</option>
-            <option value="registered">Registered EPC</option>
-            <option value="verified">GST Verified EPC</option>
-            <option value="active">Active EPC</option>
+            <option value="registered">Registered EPC (DB Leads)</option>
+            <option value="verified">Verified EPC (Admin GST)</option>
+            <option value="buyer">Buyer EPC (1+ Orders)</option>
+            <option value="active">Active EPC (Last {effectiveActiveEpcDays}d)</option>
           </select>
         </div>
 
-        {/* 5. Website Source Filter */}
+        {/* 5. Active EPC Window (Days — Admin Configurable) */}
+        <div>
+          <label className="block text-xs font-semibold text-text-secondary dark:text-text-secondary-dark mb-1">
+            <span className="flex items-center justify-between gap-1">
+              <span className="flex items-center gap-1"><FiClock className="w-3 h-3 text-primary" /> Active EPC Days</span>
+              <span className="text-[10px] font-medium text-text-secondary">Default: {savedActiveEpcDays}d</span>
+            </span>
+          </label>
+          <div className="flex items-center gap-1.5">
+            <input
+              type="number"
+              min="1"
+              max="365"
+              value={filters.activeEpcDays !== '' && filters.activeEpcDays !== undefined ? filters.activeEpcDays : effectiveActiveEpcDays}
+              onChange={(e) => {
+                const raw = e.target.value;
+                if (raw === '') {
+                  onChange('activeEpcDays', '');
+                  return;
+                }
+                const val = Math.max(1, Math.min(365, Math.round(Number(raw) || 1)));
+                onChange('activeEpcDays', val);
+              }}
+              className="w-20 text-xs font-bold text-center rounded-lg border border-border/80 dark:border-border-dark bg-bg-light/60 dark:bg-bg-dark text-text-primary dark:text-text-primary-dark px-2 py-2 focus:ring-1 focus:ring-primary focus:border-primary"
+              title="Number of days to check Active EPC orders"
+            />
+            {onSaveActiveEpcDays && (
+              <button
+                type="button"
+                disabled={savingActiveEpcDays}
+                onClick={() => onSaveActiveEpcDays(effectiveActiveEpcDays)}
+                className={`px-2.5 py-2 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap disabled:opacity-50 ${
+                  Number(effectiveActiveEpcDays) === Number(savedActiveEpcDays)
+                    ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/50'
+                    : 'bg-primary text-white hover:bg-primary/90 shadow-2xs'
+                }`}
+                title="Save as Admin default Active EPC day window"
+              >
+                {savingActiveEpcDays
+                  ? 'Saving...'
+                  : Number(effectiveActiveEpcDays) === Number(savedActiveEpcDays)
+                  ? 'Saved'
+                  : 'Save Default'}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* 6. Website Source Filter */}
         <div>
           <label className="block text-xs font-semibold text-text-secondary dark:text-text-secondary-dark mb-1">
             <span className="flex items-center gap-1"><FiGlobe className="w-3 h-3 text-primary" /> Website Traffic</span>

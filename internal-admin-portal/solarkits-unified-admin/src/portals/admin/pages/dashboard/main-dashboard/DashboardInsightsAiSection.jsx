@@ -21,7 +21,7 @@ import {
 
 const formatInr = (num) => `₹${(Number(num) || 0).toLocaleString('en-IN')}`;
 
-export default function DashboardInsightsAiSection({ data = {}, onDrillDown }) {
+export default function DashboardInsightsAiSection({ data = {}, activeEpcDays = 30, onDrillDown }) {
   const {
     overview = {},
     clusterPotential = [],
@@ -29,6 +29,7 @@ export default function DashboardInsightsAiSection({ data = {}, onDrillDown }) {
     threeMonthGoals = [],
     kitRankings = {},
   } = data;
+  const days = Number(overview.activeEpcDays || activeEpcDays || 30);
 
   // Active sub-tab state inside the Insights section
   const [activeSubTab, setActiveSubTab] = useState('clusters'); // 'clusters' | 'campaigns' | 'goals' | 'kits'
@@ -468,10 +469,11 @@ export default function DashboardInsightsAiSection({ data = {}, onDrillDown }) {
                   <tr>
                     <th className="py-2.5 px-3 font-bold">Cluster</th>
                     <th className="py-2.5 px-3 font-bold">State</th>
-                    <th className="py-2.5 px-3 font-bold text-center" title="Total prospects in MIS + Registered EPCs">MIS Potential</th>
-                    <th className="py-2.5 px-3 font-bold text-center">Registered</th>
-                    <th className="py-2.5 px-3 font-bold text-center">Verified</th>
-                    <th className="py-2.5 px-3 font-bold text-center">Active EPCs</th>
+                    <th className="py-2.5 px-3 font-bold text-center" title="Deduplicated database EPC leads & prospects">MIS Potential</th>
+                    <th className="py-2.5 px-3 font-bold text-center" title="Database EPC leads">Registered</th>
+                    <th className="py-2.5 px-3 font-bold text-center" title="GST onboarded & verified by admin">Verified</th>
+                    <th className="py-2.5 px-3 font-bold text-center" title="Bought at least 1 time">Buyer EPCs</th>
+                    <th className="py-2.5 px-3 font-bold text-center" title={`Bought in last ${days} days`}>Active EPCs ({days}d)</th>
                     <th className="py-2.5 px-3 font-bold">Franchisee</th>
                     <th className="py-2.5 px-3 font-bold text-center">Target</th>
                     <th className="py-2.5 px-3 font-bold text-center">Gap</th>
@@ -516,6 +518,11 @@ export default function DashboardInsightsAiSection({ data = {}, onDrillDown }) {
                         {/* Verified */}
                         <td className="py-2.5 px-3 text-center font-bold text-emerald-600 dark:text-emerald-400">
                           {row.verifiedEpcs}
+                        </td>
+
+                        {/* Buyer EPCs */}
+                        <td className="py-2.5 px-3 text-center font-bold text-teal-600 dark:text-teal-400">
+                          {row.buyerEpcs ?? 0}
                         </td>
 
                         {/* Active EPCs */}
@@ -600,7 +607,7 @@ export default function DashboardInsightsAiSection({ data = {}, onDrillDown }) {
                     ))
                   ) : (
                     <tr>
-                      <td colSpan={10} className="py-8 text-center text-text-secondary">
+                      <td colSpan={11} className="py-8 text-center text-text-secondary">
                         No clusters found matching your filter.
                       </td>
                     </tr>
@@ -651,8 +658,8 @@ export default function DashboardInsightsAiSection({ data = {}, onDrillDown }) {
                       </span>
                     </div>
 
-                    {/* Metrics 4-Pack */}
-                    <div className="grid grid-cols-4 gap-2 mb-3 text-center">
+                    {/* Metrics 5-Pack */}
+                    <div className="grid grid-cols-5 gap-2 mb-3 text-center">
                       <div className="bg-white dark:bg-card-dark p-2 rounded-lg border border-border/60">
                         <span className="text-[10px] text-text-secondary block">Registered</span>
                         <span className="text-xs font-bold text-text-primary">{item.registeredEpcs}</span>
@@ -662,7 +669,11 @@ export default function DashboardInsightsAiSection({ data = {}, onDrillDown }) {
                         <span className="text-xs font-bold text-emerald-600">{item.verifiedEpcs}</span>
                       </div>
                       <div className="bg-white dark:bg-card-dark p-2 rounded-lg border border-border/60">
-                        <span className="text-[10px] text-text-secondary block">Active</span>
+                        <span className="text-[10px] text-text-secondary block">Buyer</span>
+                        <span className="text-xs font-bold text-teal-600">{item.buyerEpcs ?? 0}</span>
+                      </div>
+                      <div className="bg-white dark:bg-card-dark p-2 rounded-lg border border-border/60">
+                        <span className="text-[10px] text-text-secondary block">Active ({days}d)</span>
                         <span className="text-xs font-black text-primary">{item.activeEpcs}</span>
                       </div>
                       <div className="bg-amber-50 dark:bg-amber-950/40 p-2 rounded-lg border border-amber-200 dark:border-amber-800/40">

@@ -94,6 +94,8 @@ const METRICS = [
   { id: 'confirmedOrders', label: 'Confirmed Orders', unit: '' },
   { id: 'enquiries', label: 'Enquiries', unit: '' },
   { id: 'activeEpcs', label: 'Active EPCs', unit: '' },
+  { id: 'buyerEpcs', label: 'Buyer EPCs', unit: '' },
+  { id: 'verifiedEpcs', label: 'Verified EPCs', unit: '' },
   { id: 'registeredEpcs', label: 'Registered EPCs', unit: '' },
   { id: 'visitors', label: 'Visitors', unit: '' },
 ];
@@ -130,6 +132,10 @@ export default function DashboardMapSection({
   useEffect(() => {
     if (epcStatusFilter === 'active') {
       setSelectedMetric('activeEpcs');
+    } else if (epcStatusFilter === 'buyer') {
+      setSelectedMetric('buyerEpcs');
+    } else if (epcStatusFilter === 'verified') {
+      setSelectedMetric('verifiedEpcs');
     } else if (epcStatusFilter === 'registered') {
       setSelectedMetric('registeredEpcs');
     }
@@ -189,8 +195,11 @@ export default function DashboardMapSection({
     if (selectedMetric === 'estimatedDemandKw') {
       return `rgba(249, 115, 22, ${ratio * 0.85 + 0.15})`; // Orange
     }
-    if (selectedMetric === 'activeEpcs') {
+    if (selectedMetric === 'activeEpcs' || selectedMetric === 'verifiedEpcs') {
       return `rgba(16, 185, 129, ${ratio * 0.85 + 0.15})`; // Emerald
+    }
+    if (selectedMetric === 'buyerEpcs') {
+      return `rgba(20, 184, 166, ${ratio * 0.85 + 0.15})`; // Teal
     }
     if (selectedMetric === 'visitors') {
       return `rgba(124, 58, 237, ${ratio * 0.85 + 0.15})`; // Purple
@@ -218,6 +227,8 @@ export default function DashboardMapSection({
             ...d,
             state: st.state,
             registeredEpcs: Number(d.registeredEpcs) || 0,
+            verifiedEpcs: Number(d.verifiedEpcs) || 0,
+            buyerEpcs: Number(d.buyerEpcs) || 0,
             activeEpcs: Number(d.activeEpcs) || 0,
             visitors: Number(d.visitors) || 0,
           };
@@ -229,11 +240,13 @@ export default function DashboardMapSection({
     return map;
   }, [data]);
 
-  // Compute District EPC Badges for map display (respects activeEpcs vs registeredEpcs)
+  // Compute District EPC Badges for map display (respects active/buyer/verified/registered EPC metric)
   const districtEpcBadges = useMemo(() => {
     if (!pathGenerator || !districtFeatures.length) return [];
     const badges = [];
-    const useActive = selectedMetric === 'activeEpcs';
+    const epcMetricKey = ['activeEpcs', 'buyerEpcs', 'verifiedEpcs', 'registeredEpcs'].includes(selectedMetric)
+      ? selectedMetric
+      : 'registeredEpcs';
 
     districtFeatures.forEach((feat) => {
       const distName = feat.properties?.district || '';
@@ -241,9 +254,7 @@ export default function DashboardMapSection({
       const dKey = clean(distName);
       const compositeKey = `${clean(stName)}_${dKey}`;
       const distInfo = districtDataMap.get(compositeKey) || districtDataMap.get(dKey);
-      const epcCount = useActive
-        ? (distInfo?.activeEpcs || 0)
-        : (distInfo?.registeredEpcs || 0);
+      const epcCount = Number(distInfo?.[epcMetricKey]) || 0;
 
       // Show if district has EPCs for the active metric, and if state is selected, match state
       if (epcCount > 0) {
@@ -255,6 +266,8 @@ export default function DashboardMapSection({
               state: stName,
               count: epcCount,
               activeCount: distInfo?.activeEpcs || 0,
+              buyerCount: distInfo?.buyerEpcs || 0,
+              verifiedCount: distInfo?.verifiedEpcs || 0,
               registeredCount: distInfo?.registeredEpcs || 0,
               cx: centroid[0],
               cy: centroid[1],
@@ -267,16 +280,16 @@ export default function DashboardMapSection({
     return badges;
   }, [districtFeatures, districtDataMap, selectedState, selectedMetric, pathGenerator, projection]);
 
-  // State-level EPC summary for national view (respects activeEpcs vs registeredEpcs)
+  // State-level EPC summary for national view
   const stateEpcBadges = useMemo(() => {
     if (!projection) return [];
     const badges = [];
-    const useActive = selectedMetric === 'activeEpcs';
+    const epcMetricKey = ['activeEpcs', 'buyerEpcs', 'verifiedEpcs', 'registeredEpcs'].includes(selectedMetric)
+      ? selectedMetric
+      : 'registeredEpcs';
 
     (data || []).forEach((st) => {
-      const epcCount = useActive
-        ? (Number(st.activeEpcs) || 0)
-        : (Number(st.registeredEpcs) || 0);
+      const epcCount = Number(st[epcMetricKey]) || 0;
       const info = STATE_INFO[st.state];
       if (epcCount > 0 && info) {
         const center = projection(info.center);
@@ -395,14 +408,20 @@ export default function DashboardMapSection({
   const epcMetricColumnLabel =
     selectedMetric === 'activeEpcs'
       ? 'Active EPCs'
-      : selectedMetric === 'registeredEpcs'
-        ? 'Registered EPCs'
-        : selectedMetric === 'visitors'
-          ? 'Visitors'
-          : 'EPCs';
+      : selectedMetric === 'buyerEpcs'
+        ? 'Buyer EPCs'
+        : selectedMetric === 'verifiedEpcs'
+          ? 'Verified EPCs'
+          : selectedMetric === 'registeredEpcs'
+            ? 'Registered EPCs'
+            : selectedMetric === 'visitors'
+              ? 'Visitors'
+              : 'EPCs';
 
   const getRowMetricCellValue = (row) => {
     if (selectedMetric === 'activeEpcs') return row?.activeEpcs ?? 0;
+    if (selectedMetric === 'buyerEpcs') return row?.buyerEpcs ?? 0;
+    if (selectedMetric === 'verifiedEpcs') return row?.verifiedEpcs ?? 0;
     if (selectedMetric === 'visitors') return row?.visitors ?? 0;
     return row?.registeredEpcs ?? 0;
   };
@@ -605,7 +624,7 @@ export default function DashboardMapSection({
                   })}
 
                   {/* District-wise Total EPC Numbers on Map (Always visible when state selected, zoomed in, or EPC metric) */}
-                  {showNumbers && (selectedState || zoom >= 1.6 || selectedMetric === 'activeEpcs' || selectedMetric === 'registeredEpcs') &&
+                  {showNumbers && (selectedState || zoom >= 1.6 || ['activeEpcs', 'buyerEpcs', 'verifiedEpcs', 'registeredEpcs'].includes(selectedMetric)) &&
                     districtEpcBadges.map((b) => {
                       const pillW = (b.count >= 10 ? 28 : 22) / Math.max(0.7, zoom * 0.65);
                       const pillH = 16 / Math.max(0.7, zoom * 0.65);

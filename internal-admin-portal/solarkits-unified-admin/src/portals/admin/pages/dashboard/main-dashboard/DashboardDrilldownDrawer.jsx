@@ -17,6 +17,7 @@ export default function DashboardDrilldownDrawer({
   kpiId = null,
   title = 'Detailed Records',
   filters = {},
+  activeEpcDays = 30,
   bootstrapData = null,
 }) {
   const [records, setRecords] = useState([]);
@@ -71,6 +72,7 @@ export default function DashboardDrilldownDrawer({
         district: section === 'website' ? visitorDistrict : filters.district,
         website: filters.website,
         epcStatus: filters.epcStatus,
+        activeEpcDays: filters.activeEpcDays || activeEpcDays,
       })
       .then((res) => {
         if (!isMounted) return;
@@ -90,7 +92,7 @@ export default function DashboardDrilldownDrawer({
     return () => {
       isMounted = false;
     };
-  }, [isOpen, section, kpiId, page, filters.dateRange, filters.startDate, filters.endDate, filters.state, filters.district, filters.website, filters.epcStatus, visitorState, visitorCluster, visitorDistrict]);
+  }, [isOpen, section, kpiId, page, filters.dateRange, filters.startDate, filters.endDate, filters.state, filters.district, filters.website, filters.epcStatus, filters.activeEpcDays, activeEpcDays, visitorState, visitorCluster, visitorDistrict]);
 
   if (!isOpen) return null;
 
@@ -280,11 +282,11 @@ export default function DashboardDrilldownDrawer({
                   {section === 'epcs' && (
                     <tr>
                       <th className="py-2.5 px-3 font-semibold">EPC ID</th>
-                      <th className="py-2.5 px-3 font-semibold">Company Name</th>
+                      <th className="py-2.5 px-3 font-semibold">Company / Lead Name</th>
                       <th className="py-2.5 px-3 font-semibold">GSTIN</th>
                       <th className="py-2.5 px-3 font-semibold">State</th>
-                      <th className="py-2.5 px-3 font-semibold">Verification Status</th>
-                      <th className="py-2.5 px-3 font-semibold">Behavior Status</th>
+                      <th className="py-2.5 px-3 font-semibold">GST Verification</th>
+                      <th className="py-2.5 px-3 font-semibold">Orders / Active ({activeEpcDays}d)</th>
                     </tr>
                   )}
                   {(section === 'revenue' || section === 'orders') && (
@@ -385,28 +387,45 @@ export default function DashboardDrilldownDrawer({
                       )}
                       {section === 'epcs' && (
                         <>
-                          <td className="py-2.5 px-3 font-mono font-bold text-primary">{r._id?.slice(-6).toUpperCase()}</td>
-                          <td className="py-2.5 px-3 font-semibold">{r.company_name || r.name || 'Contractor'}</td>
+                          <td className="py-2.5 px-3 font-mono font-bold text-primary">{String(r._id || '').slice(-6).toUpperCase()}</td>
+                          <td className="py-2.5 px-3">
+                            <div className="font-semibold text-text-primary dark:text-text-primary-dark">{r.company_name || r.name || 'Contractor'}</div>
+                            {r.source_label && <div className="text-[10px] text-text-secondary">{r.source_label}</div>}
+                          </td>
                           <td className="py-2.5 px-3 font-mono">{r.gstin || 'Pending'}</td>
                           <td className="py-2.5 px-3 text-text-secondary">{r.state_name || 'All India'}</td>
                           <td className="py-2.5 px-3">
-                            {r.is_verified || r.is_gstin_active || (r.gstin && r.gstin.length >= 10) || r.gst_verification_status === 'verified' ? (
+                            {r.is_verified ? (
                               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
-                                GST Verified
+                                {r.verification_label || 'Verified by Admin'}
                               </span>
                             ) : (
                               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
-                                Pending Verification
+                                {r.verification_label || 'Pending Verification'}
                               </span>
                             )}
                           </td>
                           <td className="py-2.5 px-3 font-medium">
-                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${r.behavior_status === 'active' || r.is_active || r.is_behavior_active
-                              ? 'bg-primary/10 text-primary'
-                              : 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400'
+                            <div className="flex flex-col gap-0.5">
+                              <span className={`inline-block w-fit px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                r.is_behavior_active
+                                  ? 'bg-primary/10 text-primary'
+                                  : r.is_buyer
+                                  ? 'bg-teal-50 text-teal-700 dark:bg-teal-950/40 dark:text-teal-300'
+                                  : 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400'
                               }`}>
-                              {r.behavior_status || (r.is_active || r.is_behavior_active ? 'active' : 'inactive')}
-                            </span>
+                                {r.is_behavior_active
+                                  ? `Active (${r.recent_orders || 1} in ${r.active_epc_days || activeEpcDays}d)`
+                                  : r.is_buyer
+                                  ? `Buyer (${r.lifetime_orders || 1} total)`
+                                  : 'No Orders'}
+                              </span>
+                              {r.last_order_at && (
+                                <span className="text-[10px] text-text-secondary">
+                                  Last: {new Date(r.last_order_at).toLocaleDateString()}
+                                </span>
+                              )}
+                            </div>
                           </td>
                         </>
                       )}
