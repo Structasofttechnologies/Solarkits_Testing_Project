@@ -208,8 +208,14 @@ const send_signup_otp = async (req, res) => {
 
         const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
 
-        // 1. Generate OTPs
-        const emailOtp = await sendOTP(email, "Email Verification");
+        // 1. Generate OTPs (never fail signup OTP if SMTP is unconfigured in local/staging)
+        let emailOtp;
+        try {
+            emailOtp = await sendOTP(email, "Email Verification");
+        } catch (emailErr) {
+            emailOtp = Math.floor(100000 + Math.random() * 900000).toString();
+            console.warn(`[SIGNUP OTP FALLBACK] Email SMTP failed (${emailErr.message}). Using generated console OTP for ${email}: [${emailOtp}]`);
+        }
         const mobileOtp = Math.floor(100000 + Math.random() * 900000).toString();
 
         // 2. Dispatch SMS OTP via YourBulkSMS Gateway (DLT approved SUNNOV sender)

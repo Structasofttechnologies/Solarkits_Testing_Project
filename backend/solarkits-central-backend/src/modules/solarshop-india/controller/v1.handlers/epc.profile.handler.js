@@ -1098,8 +1098,8 @@ const delete_epc_user = async (req, res) => {
 const get_epc_notifications = async (req, res) => {
   try {
     const { account, company } = await resolveAccountAndCompany(req);
-    const EpcOrder = require('../../models/india_solarshop_db/epc_orders.schema');
-    const EpcQuote = require('../../models/india_solarshop_db/epc_quotes.schema');
+    const EpcOrder = require('../../../admin-panel/models/india_solarshop_db/epc_orders.schema');
+    const EpcQuote = require('../../../admin-panel/models/india_solarshop_db/epc_quotes.schema');
 
     const [gstRecords, offices, recentOrders, recentQuotes] = await Promise.all([
       company?._id

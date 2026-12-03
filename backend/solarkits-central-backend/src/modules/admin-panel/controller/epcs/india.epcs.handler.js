@@ -962,7 +962,9 @@ const get_epcs = async (req, res) => {
                         total_valid_emails: { $sum: { $cond: [{ $regexMatch: { input: { $ifNull: ["$email", ""] }, regex: "^[A-Za-z0-9._%+&-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$" } }, 1, 0] } },
                         total_invalid_emails: { $sum: { $cond: [{ $regexMatch: { input: { $ifNull: ["$email", ""] }, regex: "^[A-Za-z0-9._%+&-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$" } }, 0, 1] } },
                         total_state_assignments: { $sum: { $size: { $ifNull: ["$working_states", []] } } },
-                        total_multi_state_epcs: { $sum: { $cond: [{ $gt: [{ $size: { $ifNull: ["$working_states", []] } }, 1] }, 1, 0] } }
+                        total_multi_state_epcs: { $sum: { $cond: [{ $gt: [{ $size: { $ifNull: ["$working_states", []] } }, 1] }, 1, 0] } },
+                        total_government: { $sum: { $cond: [{ $eq: [{ $ifNull: ["$source", "government"] }, "government"] }, 1, 0] } },
+                        total_other: { $sum: { $cond: [{ $ne: [{ $ifNull: ["$source", "government"] }, "government"] }, 1, 0] } }
                     }
                 }
             ]),
@@ -1048,6 +1050,10 @@ const get_epcs = async (req, res) => {
                     total_invalid_emails: overallStats.total_invalid_emails,
                     total_state_assignments: overallStats.total_state_assignments,
                     total_multi_state_epcs: overallStats.total_multi_state_epcs || 0,
+                    source_breakdown: {
+                        government: overallStats.total_government || 0,
+                        other: overallStats.total_other || 0
+                    },
                     avg_states_per_epc: overallStats.total_epcs > 0 ? (overallStats.total_state_assignments / overallStats.total_epcs).toFixed(1) : 0
                 }
             },
