@@ -1098,8 +1098,8 @@ const delete_epc_user = async (req, res) => {
 const get_epc_notifications = async (req, res) => {
   try {
     const { account, company } = await resolveAccountAndCompany(req);
-    const EpcOrder = require('../../models/india_solarshop_db/epc_orders.schema');
-    const EpcQuote = require('../../models/india_solarshop_db/epc_quotes.schema');
+    const EpcOrder = require('../../../admin-panel/models/india_solarshop_db/epc_orders.schema');
+    const EpcQuote = require('../../../admin-panel/models/india_solarshop_db/epc_quotes.schema');
 
     const [gstRecords, offices, recentOrders, recentQuotes] = await Promise.all([
       company?._id
@@ -1112,7 +1112,7 @@ const get_epc_notifications = async (req, res) => {
       EpcOrder.find({ epc_id: account._id, deleted_at: null })
         .sort({ updated_at: -1 })
         .limit(3)
-        .select('order_number status grand_total_paise updated_at')
+        .select('order_number order_status status grand_total_paise updated_at')
         .lean()
         .catch(() => []),
       EpcQuote.find({ epc_id: account._id, deleted_at: null })
@@ -1216,12 +1216,13 @@ const get_epc_notifications = async (req, res) => {
 
     // 5. Recent Orders & Quotes
     for (const ord of recentOrders) {
+      const orderStatus = ord.order_status || ord.status;
       notifications.push({
         id: `order_${ord._id}`,
         type: 'order_update',
         priority: 'normal',
-        title: `Order ${ord.order_number || ''} — ${String(ord.status || 'updated').replace(/_/g, ' ')}`,
-        message: `Order status is currently "${String(ord.status || 'pending').replace(/_/g, ' ')}".`,
+        title: `Order ${ord.order_number || ''} — ${String(orderStatus || 'updated').replace(/_/g, ' ')}`,
+        message: `Order status is currently "${String(orderStatus || 'pending').replace(/_/g, ' ')}".`,
         action_label: 'View Orders',
         action_path: '/po-orders',
         created_at: ord.updated_at
