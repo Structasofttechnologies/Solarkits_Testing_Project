@@ -1875,7 +1875,12 @@ const createCampaign = async (req, res) => {
       }
     });
   } catch (error) {
-    res.status(400).json({ success: false, message: error.message });
+    res.status(error.statusCode || 400).json({
+      success: false,
+      code: error.code || undefined,
+      quota: error.quota || undefined,
+      message: error.message
+    });
   }
 };
 
@@ -1958,7 +1963,12 @@ const updateCampaign = async (req, res) => {
     const fresh = await MarketingCampaign.findById(campaign._id).select('-recipients').lean();
     res.json({ success: true, data: fresh, launchResult, message: launch_immediately ? 'Campaign updated and launched' : 'Campaign updated' });
   } catch (error) {
-    res.status(400).json({ success: false, message: error.message });
+    res.status(error.statusCode || 400).json({
+      success: false,
+      code: error.code || undefined,
+      quota: error.quota || undefined,
+      message: error.message
+    });
   }
 };
 
@@ -1993,7 +2003,12 @@ const triggerLaunchCampaign = async (req, res) => {
     const result = await campaignService.launchCampaign(req.params.id, { req });
     res.json(result);
   } catch (error) {
-    res.status(400).json({ success: false, message: error.message });
+    res.status(error.statusCode || 400).json({
+      success: false,
+      code: error.code || undefined,
+      quota: error.quota || undefined,
+      message: error.message
+    });
   }
 };
 
@@ -2103,7 +2118,12 @@ const rerunCampaign = async (req, res) => {
     const result = await campaignService.launchCampaign(campaign._id, { req, isRerun: true });
     res.json({ ...result, message: `Campaign "${campaign.campaign_name}" rerun started.` });
   } catch (error) {
-    res.status(400).json({ success: false, message: error.message });
+    res.status(error.statusCode || 400).json({
+      success: false,
+      code: error.code || undefined,
+      quota: error.quota || undefined,
+      message: error.message
+    });
   }
 };
 

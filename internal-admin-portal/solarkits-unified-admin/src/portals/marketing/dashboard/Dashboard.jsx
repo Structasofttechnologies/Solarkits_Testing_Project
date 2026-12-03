@@ -182,7 +182,7 @@ export default function MarketingDashboardPortal() {
     let cancelled = false;
     const loadCount = () => {
       leadMarketingHttp
-        .get('/leads?limit=1')
+        .get('/leads?limit=1&scope=epc_marketing')
         .then((res) => {
           if (!cancelled && res.data?.success) {
             setCentralLeadCount(res.data.data?.pagination?.total || 0);

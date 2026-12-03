@@ -478,7 +478,12 @@ const getGeoLeadMap = async (req, res) => {
     for (const l of leads) {
       const cn = l.country_name || 'India';
       bump(countryMap, cn.toLowerCase(), cn, l);
-      if (l.state_name) bump(stateMap, l.state_name.toLowerCase(), l.state_name, l);
+      if (l.state_name) {
+        const stateParts = String(l.state_name).split(',').map((s) => s.trim()).filter(Boolean);
+        for (const stName of stateParts) {
+          bump(stateMap, stName.toLowerCase(), stName, l);
+        }
+      }
       const dkNorm = `${normTok(l.state_name || '')}::${normTok(l.district_name || '')}`;
       const linkedClu = districtClusterMap[dkNorm];
       const resolvedClusterName = l.cluster_name || linkedClu?.cluster_name || '';

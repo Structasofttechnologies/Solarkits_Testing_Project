@@ -136,7 +136,7 @@ export default function CentralLeadDatabasePage() {
   const [mergeTargetId, setMergeTargetId] = useState('');
 
   useEffect(() => {
-    leadMarketingHttp.get('/meta').then((r) => {
+    leadMarketingHttp.get(`/meta${isEpcMarketingPanel ? '' : '?scope=lead_marketing'}`).then((r) => {
       if (r.data?.success && r.data?.data) setMeta(r.data.data);
     }).catch(() => { });
     leadMarketingHttp.get(`${ADMIN_API_BASE}/epc-types/active`).then((r) => {
@@ -149,7 +149,7 @@ export default function CentralLeadDatabasePage() {
     setLoading(true);
     try {
       const qs = new URLSearchParams({ page: String(page), limit: '50' });
-      if (isEpcMarketingPanel) qs.append('scope', 'epc_marketing');
+      qs.append('scope', isEpcMarketingPanel ? 'epc_marketing' : 'lead_marketing');
       Object.entries(filters).forEach(([k, v]) => {
         if (v && v !== 'ALL') qs.append(k, v);
       });
@@ -170,7 +170,7 @@ export default function CentralLeadDatabasePage() {
     setGeoLoading(true);
     try {
       const qs = new URLSearchParams();
-      if (isEpcMarketingPanel) qs.append('scope', 'epc_marketing');
+      qs.append('scope', isEpcMarketingPanel ? 'epc_marketing' : 'lead_marketing');
       Object.entries(filters).forEach(([k, v]) => {
         if (v && v !== 'ALL' && !['state_name', 'cluster_name', 'district_name'].includes(k)) {
           qs.append(k, v);
@@ -395,13 +395,30 @@ export default function CentralLeadDatabasePage() {
 
   const handleBulkAction = async () => {
     if (selectedIds.length === 0) return;
+    if (bulkAction === 'delete') {
+      const ok = window.confirm(
+        `Permanently delete ${selectedIds.length} selected ${isEpcMarketingPanel ? 'EPC' : 'lead'}(s) from all databases? This cannot be undone.`
+      );
+      if (!ok) return;
+    }
     try {
+      const selectedItems = selectedIds.map((id) => {
+        const row = leads.find((l) => String(l._id) === String(id));
+        return { id, entity_type: row?.entity_type || 'marketing_lead' };
+      });
       const res = await leadMarketingHttp.post('/leads/bulk-action', {
         lead_ids: selectedIds,
+        items: selectedItems,
         action: bulkAction,
-        value: bulkValue
+        value: bulkValue,
+        scope: isEpcMarketingPanel ? 'epc_marketing' : 'lead_marketing'
       });
-      setBanner({ type: 'success', text: `Bulk action applied to ${res.data?.modified_count ?? selectedIds.length} lead(s).` });
+      const msg = bulkAction === 'archive'
+        ? `Archive approval request(s) sent to Admin Panel for ${res.data?.modified_count ?? selectedIds.length} record(s).`
+        : bulkAction === 'delete'
+          ? `Permanently deleted ${res.data?.modified_count ?? selectedIds.length} record(s).`
+          : `Bulk action applied to ${res.data?.modified_count ?? selectedIds.length} record(s).`;
+      setBanner({ type: 'success', text: msg });
       setSelectedIds([]);
       loadLeads(pagination.page);
     } catch (err) {
@@ -615,7 +632,8 @@ export default function CentralLeadDatabasePage() {
               <option value="enable">Enable Leads</option>
               <option value="disable">Disable Leads</option>
               <option value="unsubscribe">Unsubscribe / Suppress</option>
-              <option value="archive">Archive Leads</option>
+              <option value="archive">Archive (Admin Approval)</option>
+              <option value="delete">Delete Permanently</option>
             </select>
             {bulkAction === 'archive' && (
               <input
@@ -1190,23 +1208,49 @@ export default function CentralLeadDatabasePage() {
                       <button
                         type="button"
                         onClick={async () => {
-                          const reason = window.prompt(`Archive "${lead.company_name}"? Enter reason (optional):`, 'Not interested');
+                          const reason = window.prompt(`Send archive approval request for "${lead.company_name}" to Admin Panel? Enter reason (optional):`, 'Not interested');
                           if (reason === null) return;
                           try {
                             await leadMarketingHttp.post('/leads/bulk-action', {
                               lead_ids: [lead._id],
+                              items: [{ id: lead._id, entity_type: lead.entity_type || 'marketing_lead' }],
                               action: 'archive',
-                              value: reason || 'Archived from Lead Management',
+                              value: reason || (isEpcMarketingPanel ? 'Archived from EPC Marketing' : 'Archived from Lead Management'),
+                              scope: isEpcMarketingPanel ? 'epc_marketing' : 'lead_marketing'
                             });
+                            setBanner({ type: 'success', text: `Archive request sent to Admin Panel for "${lead.company_name}" (pending approval).` });
                             loadLeads(pagination.page);
                           } catch (err) {
-                            setBanner({ type: 'error', text: extractError(err, 'Failed to archive lead') });
+                            setBanner({ type: 'error', text: extractError(err, 'Failed to request archive') });
                           }
                         }}
                         className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-600 hover:text-white text-[11px] font-bold cursor-pointer"
-                        title="Archive lead (removes from active pipeline; Admin can restore)"
+                        title="Send archive request for Admin approval"
                       >
                         Archive
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const ok = window.confirm(`Permanently delete "${lead.company_name}" from all databases? This cannot be undone.`);
+                          if (!ok) return;
+                          try {
+                            await leadMarketingHttp.post('/leads/bulk-action', {
+                              lead_ids: [lead._id],
+                              items: [{ id: lead._id, entity_type: lead.entity_type || 'marketing_lead' }],
+                              action: 'delete',
+                              scope: isEpcMarketingPanel ? 'epc_marketing' : 'lead_marketing'
+                            });
+                            setBanner({ type: 'success', text: `"${lead.company_name}" permanently deleted.` });
+                            loadLeads(pagination.page);
+                          } catch (err) {
+                            setBanner({ type: 'error', text: extractError(err, 'Failed to delete record') });
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-600 hover:text-white text-[11px] font-bold cursor-pointer"
+                        title="Permanently delete from all databases"
+                      >
+                        Delete
                       </button>
                     </div>
                   </td>
