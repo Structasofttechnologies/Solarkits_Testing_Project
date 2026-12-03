@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import * as d3Geo from 'd3-geo';
+import { loadIndiaDistrictsGeo } from './indiaGeoCache';
 import {
   FiLayers,
   FiZoomIn,
@@ -44,6 +45,7 @@ const STATE_INFO = {
 };
 
 const clean = (s) => (s || '').toLowerCase().replace(/bhoomi/g, 'bhumi').replace(/[^a-z0-9]/g, '');
+const EMPTY_ARR = [];
 
 // Safely calculate geometric centroid for a GeoJSON feature
 const getFeatureCentroid = (feat, pathGen, proj) => {
@@ -84,6 +86,9 @@ const METRICS = [
   { id: 'confirmedOrders', label: 'Confirmed Orders', unit: '' },
   { id: 'enquiries', label: 'Enquiries', unit: '' },
   { id: 'activeEpcs', label: 'Active EPCs', unit: '' },
+  { id: 'buyerEpcs', label: 'Buyer EPCs', unit: '' },
+  { id: 'verifiedEpcs', label: 'Verified EPCs', unit: '' },
+  { id: 'verificationPendingEpcs', label: 'Verification Pending', unit: '' },
   { id: 'registeredEpcs', label: 'Registered EPCs', unit: '' },
 ];
 
@@ -119,6 +124,12 @@ export default function DashboardClusterMapSection({
   useEffect(() => {
     if (epcStatusFilter === 'active') {
       setSelectedMetric('activeEpcs');
+    } else if (epcStatusFilter === 'buyer') {
+      setSelectedMetric('buyerEpcs');
+    } else if (epcStatusFilter === 'verified') {
+      setSelectedMetric('verifiedEpcs');
+    } else if (epcStatusFilter === 'verification_pending') {
+      setSelectedMetric('verificationPendingEpcs');
     } else if (epcStatusFilter === 'registered') {
       setSelectedMetric('registeredEpcs');
     }
@@ -135,7 +146,7 @@ export default function DashboardClusterMapSection({
   const [tooltipPos, setTooltipPos] = useState({ x: 0, y: 0 });
 
   // GeoJSON & D3 State
-  const [geoData, setGeoData] = useState(null);
+  const [geoBundle, setGeoBundle] = useState(null);
   const [loadingGeo, setLoadingGeo] = useState(true);
 
   // Pan & Zoom
@@ -148,18 +159,28 @@ export default function DashboardClusterMapSection({
   const width = 800;
   const height = 900;
 
-  // Load GeoJSON on mount
+  // Load shared cached GeoJSON bundle (single 4MB fetch + precomputed SVG paths)
   useEffect(() => {
-    fetch('/geojson/india_districts.json')
-      .then((res) => res.json())
-      .then((json) => {
-        setGeoData(json);
-        setLoadingGeo(false);
-      })
-      .catch((err) => {
-        console.warn('Cluster Map GeoJSON load error:', err);
-        setLoadingGeo(false);
-      });
+    let active = true;
+    const triggerLoad = () => {
+      loadIndiaDistrictsGeo()
+        .then((bundle) => {
+          if (active) {
+            setGeoBundle(bundle);
+            setLoadingGeo(false);
+          }
+        })
+        .catch((err) => {
+          console.warn('Cluster Map GeoJSON load error:', err);
+          if (active) setLoadingGeo(false);
+        });
+    };
+
+    const timerId = setTimeout(triggerLoad, 160);
+    return () => {
+      active = false;
+      clearTimeout(timerId);
+    };
   }, []);
 
   // Filtered clusters for the overview table
@@ -201,31 +222,20 @@ export default function DashboardClusterMapSection({
     return clusters.find((c) => c.id === selectedClusterId) || null;
   }, [clusters, selectedClusterId]);
 
-  // D3 Mercator Projection
-  const { projection, pathGenerator } = useMemo(() => {
-    if (!geoData) return { projection: null, pathGenerator: null };
-    const proj = d3Geo.geoMercator().center([82.5, 22.5]).scale(1200).translate([width / 2, height / 2]);
-    const pathGen = d3Geo.geoPath().projection(proj);
-    return { projection: proj, pathGenerator: pathGen };
-  }, [geoData]);
+  const projection = geoBundle?.projection || null;
+  const pathGenerator = geoBundle?.pathGenerator || null;
+  const districtFeatures = geoBundle?.districtFeatures || EMPTY_ARR;
+  const stateBoundaries = geoBundle?.stateBoundaries || EMPTY_ARR;
+  const districtPaths = geoBundle?.districtPaths || EMPTY_ARR;
+  const stateBoundaryPaths = geoBundle?.stateBoundaryPaths || EMPTY_ARR;
 
-  // District & State features separation
-  const { districtFeatures, stateBoundaries } = useMemo(() => {
-    if (!geoData?.features) return { districtFeatures: [], stateBoundaries: [] };
-    const dists = [];
-    const states = [];
-    geoData.features.forEach((f) => {
-      if (f.properties?.district && f.properties.district.trim()) dists.push(f);
-      else states.push(f);
-    });
-    return { districtFeatures: dists, stateBoundaries: states };
-  }, [geoData]);
-
-  // Compute Cluster Regional EPC Badges (respects activeEpcs vs registeredEpcs)
+  // Compute Cluster Regional EPC Badges (respects active/buyer/verified/registered EPC metric)
   const clusterEpcBadges = useMemo(() => {
     if (!pathGenerator || !districtFeatures.length) return [];
     const badges = [];
-    const useActive = selectedMetric === 'activeEpcs';
+    const epcMetricKey = ['activeEpcs', 'buyerEpcs', 'verifiedEpcs', 'verificationPendingEpcs', 'registeredEpcs'].includes(selectedMetric)
+      ? selectedMetric
+      : 'registeredEpcs';
 
     clusters.forEach((c) => {
       const cluDistClean = new Set((c.districts || []).map(clean));
@@ -252,9 +262,7 @@ export default function DashboardClusterMapSection({
         if (validCount > 0) {
           const cx = sumX / validCount;
           const cy = sumY / validCount;
-          const epcCount = useActive
-            ? (Number(c.activeEpcs) || 0)
-            : (Number(c.registeredEpcs ?? c.activeEpcs) || 0);
+          const epcCount = Number(c[epcMetricKey] ?? c.registeredEpcs ?? c.activeEpcs) || 0;
 
           badges.push({
             clusterId: c.id,
@@ -265,6 +273,9 @@ export default function DashboardClusterMapSection({
             status: c.status,
             epcCount,
             activeEpcs: c.activeEpcs || 0,
+            buyerEpcs: c.buyerEpcs || 0,
+            verifiedEpcs: c.verifiedEpcs || 0,
+            verificationPendingEpcs: c.verificationPendingEpcs || 0,
             registeredEpcs: c.registeredEpcs ?? c.activeEpcs ?? 0,
             cx,
             cy,
@@ -276,11 +287,13 @@ export default function DashboardClusterMapSection({
     return badges;
   }, [clusters, districtFeatures, selectedMetric, pathGenerator, projection]);
 
-  // Compute District-level EPC Badges within Clusters (respects activeEpcs vs registeredEpcs)
+  // Compute District-level EPC Badges within Clusters
   const clusterDistrictEpcBadges = useMemo(() => {
     if (!pathGenerator || !districtFeatures.length) return [];
     const badges = [];
-    const useActive = selectedMetric === 'activeEpcs';
+    const epcMetricKey = ['activeEpcs', 'buyerEpcs', 'verifiedEpcs', 'verificationPendingEpcs', 'registeredEpcs'].includes(selectedMetric)
+      ? selectedMetric
+      : 'registeredEpcs';
 
     districtFeatures.forEach((feat) => {
       const dName = feat.properties?.district || '';
@@ -296,9 +309,7 @@ export default function DashboardClusterMapSection({
         const distMetric = (clu?.districtMetrics || []).find(
           (dm) => clean(dm.district) === dKey
         );
-        const count = useActive
-          ? (distMetric?.activeEpcs || 0)
-          : (distMetric?.registeredEpcs ?? distMetric?.activeEpcs ?? 0);
+        const count = Number(distMetric?.[epcMetricKey] ?? distMetric?.registeredEpcs ?? distMetric?.activeEpcs) || 0;
 
         if (count > 0) {
           const pt = getFeatureCentroid(feat, pathGenerator, projection);
@@ -348,11 +359,17 @@ export default function DashboardClusterMapSection({
         confirmedOrders: 'clusterOrders',
         enquiries: 'clusterEnquiries',
         activeEpcs: 'clusterActiveEpcs',
+        buyerEpcs: 'clusterBuyerEpcs',
+        verifiedEpcs: 'clusterVerifiedEpcs',
+        verificationPendingEpcs: 'clusterVerificationPendingEpcs',
         registeredEpcs: 'clusterRegisteredEpcs',
       };
       const val = Number(clusterMeta[metricFieldMap[selectedMetric] || 'clusterRevenue']) || 0;
       if (val === 0) return '#e2e8f0';
       const ratio = Math.min(1, Math.max(0.2, val / maxClusterMetricValue));
+      if (selectedMetric === 'verificationPendingEpcs') {
+        return `rgba(217, 119, 6, ${ratio * 0.8 + 0.2})`;
+      }
       if (selectedMetric === 'registeredEpcs') {
         return `rgba(37, 99, 235, ${ratio * 0.8 + 0.2})`;
       }
@@ -699,7 +716,7 @@ export default function DashboardClusterMapSection({
                     return (
                       <path
                         key={`clu-dist-${idx}-${distName}`}
-                        d={pathGenerator(feat)}
+                        d={districtPaths[idx]}
                         fill={fill}
                         stroke={stroke}
                         strokeWidth={strokeWidth}
@@ -728,7 +745,7 @@ export default function DashboardClusterMapSection({
                   {stateBoundaries.map((feat, idx) => (
                     <path
                       key={`clu-st-bound-${idx}`}
-                      d={pathGenerator(feat)}
+                      d={stateBoundaryPaths[idx]}
                       fill="none"
                       stroke="#475569"
                       strokeWidth={1.2 / zoom}
@@ -769,13 +786,16 @@ export default function DashboardClusterMapSection({
                         const fS = Math.max(9, 11 / Math.max(0.75, zoom * 0.7));
 
                         const isRegisteredView = selectedMetric === 'registeredEpcs';
+                        const isPendingView = selectedMetric === 'verificationPendingEpcs';
                         const strokeColor = isSelected || isHovered
                           ? '#ffffff'
-                          : isRegisteredView
-                            ? '#60a5fa'
-                            : '#10b981';
-                        const fillColor = isRegisteredView ? '#1e3a8a' : '#0f172a';
-                        const textColor = isRegisteredView ? '#ffffff' : '#34d399';
+                          : isPendingView
+                            ? '#f59e0b'
+                            : isRegisteredView
+                              ? '#60a5fa'
+                              : '#10b981';
+                        const fillColor = isPendingView ? '#78350f' : isRegisteredView ? '#1e3a8a' : '#0f172a';
+                        const textColor = isPendingView ? '#fcd34d' : isRegisteredView ? '#ffffff' : '#34d399';
 
                         return (
                           <g
@@ -994,9 +1014,25 @@ export default function DashboardClusterMapSection({
                     {/* Metric Badges */}
                     <div className="flex items-center justify-between gap-1 mt-2 pt-2 border-t border-border/40 text-[11px] ml-4 font-semibold">
                       <span className="text-text-secondary">
-                        {selectedMetric === 'registeredEpcs' ? 'Reg. EPCs' : 'Active EPCs'}:{' '}
+                        {selectedMetric === 'registeredEpcs'
+                          ? 'Reg. EPCs'
+                          : selectedMetric === 'verifiedEpcs'
+                            ? 'Verified EPCs'
+                            : selectedMetric === 'verificationPendingEpcs'
+                              ? 'Pending GST'
+                              : selectedMetric === 'buyerEpcs'
+                                ? 'Buyer EPCs'
+                                : 'Active EPCs'}:{' '}
                         <strong className="text-text-primary dark:text-text-primary-dark">
-                          {selectedMetric === 'registeredEpcs' ? (c.registeredEpcs ?? c.activeEpcs) : c.activeEpcs}
+                          {selectedMetric === 'registeredEpcs'
+                            ? (c.registeredEpcs ?? c.activeEpcs)
+                            : selectedMetric === 'verifiedEpcs'
+                              ? (c.verifiedEpcs ?? 0)
+                              : selectedMetric === 'verificationPendingEpcs'
+                                ? (c.verificationPendingEpcs ?? 0)
+                                : selectedMetric === 'buyerEpcs'
+                                  ? (c.buyerEpcs ?? 0)
+                                  : c.activeEpcs}
                         </strong>
                       </span>
                       <span className="text-amber-600 dark:text-amber-400">
