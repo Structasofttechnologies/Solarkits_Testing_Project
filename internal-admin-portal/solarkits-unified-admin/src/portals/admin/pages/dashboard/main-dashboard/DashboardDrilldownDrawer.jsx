@@ -395,15 +395,26 @@ export default function DashboardDrilldownDrawer({
                           <td className="py-2.5 px-3 font-mono">{r.gstin || 'Pending'}</td>
                           <td className="py-2.5 px-3 text-text-secondary">{r.state_name || 'All India'}</td>
                           <td className="py-2.5 px-3">
-                            {r.is_verified ? (
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
-                                {r.verification_label || 'Verified by Admin'}
-                              </span>
-                            ) : (
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
-                                {r.verification_label || 'Pending Verification'}
-                              </span>
-                            )}
+                            <div className="flex flex-col gap-0.5">
+                              {r.is_verified ? (
+                                <span className="inline-block w-fit px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
+                                  {r.verification_label || 'Verified by Admin'}
+                                </span>
+                              ) : r.is_verification_pending ? (
+                                <span className="inline-block w-fit px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                                  {r.verification_label || 'GST Onboarding Pending'}
+                                </span>
+                              ) : (
+                                <span className="inline-block w-fit px-2 py-0.5 rounded-full text-[10px] font-bold bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300">
+                                  {r.verification_label || 'Pending Verification'}
+                                </span>
+                              )}
+                              {r.last_store_login_at && (
+                                <span className="text-[10px] text-text-secondary">
+                                  Store Login: {new Date(r.last_store_login_at).toLocaleDateString()}
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td className="py-2.5 px-3 font-medium">
                             <div className="flex flex-col gap-0.5">

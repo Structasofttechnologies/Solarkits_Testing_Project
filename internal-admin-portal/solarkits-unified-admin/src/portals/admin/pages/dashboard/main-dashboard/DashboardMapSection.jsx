@@ -96,6 +96,7 @@ const METRICS = [
   { id: 'activeEpcs', label: 'Active EPCs', unit: '' },
   { id: 'buyerEpcs', label: 'Buyer EPCs', unit: '' },
   { id: 'verifiedEpcs', label: 'Verified EPCs', unit: '' },
+  { id: 'verificationPendingEpcs', label: 'Verification Pending', unit: '' },
   { id: 'registeredEpcs', label: 'Registered EPCs', unit: '' },
   { id: 'visitors', label: 'Visitors', unit: '' },
 ];
@@ -136,6 +137,8 @@ export default function DashboardMapSection({
       setSelectedMetric('buyerEpcs');
     } else if (epcStatusFilter === 'verified') {
       setSelectedMetric('verifiedEpcs');
+    } else if (epcStatusFilter === 'verification_pending') {
+      setSelectedMetric('verificationPendingEpcs');
     } else if (epcStatusFilter === 'registered') {
       setSelectedMetric('registeredEpcs');
     }
@@ -198,6 +201,9 @@ export default function DashboardMapSection({
     if (selectedMetric === 'activeEpcs' || selectedMetric === 'verifiedEpcs') {
       return `rgba(16, 185, 129, ${ratio * 0.85 + 0.15})`; // Emerald
     }
+    if (selectedMetric === 'verificationPendingEpcs') {
+      return `rgba(217, 119, 6, ${ratio * 0.85 + 0.15})`; // Amber
+    }
     if (selectedMetric === 'buyerEpcs') {
       return `rgba(20, 184, 166, ${ratio * 0.85 + 0.15})`; // Teal
     }
@@ -228,6 +234,7 @@ export default function DashboardMapSection({
             state: st.state,
             registeredEpcs: Number(d.registeredEpcs) || 0,
             verifiedEpcs: Number(d.verifiedEpcs) || 0,
+            verificationPendingEpcs: Number(d.verificationPendingEpcs) || 0,
             buyerEpcs: Number(d.buyerEpcs) || 0,
             activeEpcs: Number(d.activeEpcs) || 0,
             visitors: Number(d.visitors) || 0,
@@ -244,7 +251,7 @@ export default function DashboardMapSection({
   const districtEpcBadges = useMemo(() => {
     if (!pathGenerator || !districtFeatures.length) return [];
     const badges = [];
-    const epcMetricKey = ['activeEpcs', 'buyerEpcs', 'verifiedEpcs', 'registeredEpcs'].includes(selectedMetric)
+    const epcMetricKey = ['activeEpcs', 'buyerEpcs', 'verifiedEpcs', 'verificationPendingEpcs', 'registeredEpcs'].includes(selectedMetric)
       ? selectedMetric
       : 'registeredEpcs';
 
@@ -268,6 +275,7 @@ export default function DashboardMapSection({
               activeCount: distInfo?.activeEpcs || 0,
               buyerCount: distInfo?.buyerEpcs || 0,
               verifiedCount: distInfo?.verifiedEpcs || 0,
+              verificationPendingCount: distInfo?.verificationPendingEpcs || 0,
               registeredCount: distInfo?.registeredEpcs || 0,
               cx: centroid[0],
               cy: centroid[1],
@@ -284,7 +292,7 @@ export default function DashboardMapSection({
   const stateEpcBadges = useMemo(() => {
     if (!projection) return [];
     const badges = [];
-    const epcMetricKey = ['activeEpcs', 'buyerEpcs', 'verifiedEpcs', 'registeredEpcs'].includes(selectedMetric)
+    const epcMetricKey = ['activeEpcs', 'buyerEpcs', 'verifiedEpcs', 'verificationPendingEpcs', 'registeredEpcs'].includes(selectedMetric)
       ? selectedMetric
       : 'registeredEpcs';
 
@@ -412,16 +420,19 @@ export default function DashboardMapSection({
         ? 'Buyer EPCs'
         : selectedMetric === 'verifiedEpcs'
           ? 'Verified EPCs'
-          : selectedMetric === 'registeredEpcs'
-            ? 'Registered EPCs'
-            : selectedMetric === 'visitors'
-              ? 'Visitors'
-              : 'EPCs';
+          : selectedMetric === 'verificationPendingEpcs'
+            ? 'Pending GST'
+            : selectedMetric === 'registeredEpcs'
+              ? 'Registered EPCs'
+              : selectedMetric === 'visitors'
+                ? 'Visitors'
+                : 'EPCs';
 
   const getRowMetricCellValue = (row) => {
     if (selectedMetric === 'activeEpcs') return row?.activeEpcs ?? 0;
     if (selectedMetric === 'buyerEpcs') return row?.buyerEpcs ?? 0;
     if (selectedMetric === 'verifiedEpcs') return row?.verifiedEpcs ?? 0;
+    if (selectedMetric === 'verificationPendingEpcs') return row?.verificationPendingEpcs ?? 0;
     if (selectedMetric === 'visitors') return row?.visitors ?? 0;
     return row?.registeredEpcs ?? 0;
   };
@@ -603,6 +614,7 @@ export default function DashboardMapSection({
                     const pillH = 15 / Math.max(0.9, zoom * 0.7);
                     const fS = Math.max(8, 9.5 / Math.max(0.85, zoom * 0.65));
                     const isRegisteredView = selectedMetric === 'registeredEpcs';
+                    const isPendingView = selectedMetric === 'verificationPendingEpcs';
                     return (
                       <g key={`st-epc-${b.state}`} transform={`translate(${b.cx}, ${b.cy + 13 / Math.max(0.9, zoom * 0.7)})`} className="pointer-events-none select-none">
                         <rect
@@ -611,8 +623,8 @@ export default function DashboardMapSection({
                           width={pillW}
                           height={pillH}
                           rx={pillH / 2}
-                          fill={isRegisteredView ? '#1e3a8a' : '#065f46'}
-                          stroke={isRegisteredView ? '#60a5fa' : '#34d399'}
+                          fill={isPendingView ? '#78350f' : isRegisteredView ? '#1e3a8a' : '#065f46'}
+                          stroke={isPendingView ? '#f59e0b' : isRegisteredView ? '#60a5fa' : '#34d399'}
                           strokeWidth={0.8 / zoom}
                           opacity={0.96}
                         />
@@ -624,12 +636,13 @@ export default function DashboardMapSection({
                   })}
 
                   {/* District-wise Total EPC Numbers on Map (Always visible when state selected, zoomed in, or EPC metric) */}
-                  {showNumbers && (selectedState || zoom >= 1.6 || ['activeEpcs', 'buyerEpcs', 'verifiedEpcs', 'registeredEpcs'].includes(selectedMetric)) &&
+                  {showNumbers && (selectedState || zoom >= 1.6 || ['activeEpcs', 'buyerEpcs', 'verifiedEpcs', 'verificationPendingEpcs', 'registeredEpcs'].includes(selectedMetric)) &&
                     districtEpcBadges.map((b) => {
                       const pillW = (b.count >= 10 ? 28 : 22) / Math.max(0.7, zoom * 0.65);
                       const pillH = 16 / Math.max(0.7, zoom * 0.65);
                       const fS = Math.max(8, 10 / Math.max(0.7, zoom * 0.65));
                       const isRegisteredView = selectedMetric === 'registeredEpcs';
+                      const isPendingView = selectedMetric === 'verificationPendingEpcs';
 
                       return (
                         <g
@@ -643,8 +656,8 @@ export default function DashboardMapSection({
                             width={pillW}
                             height={pillH}
                             rx={pillH / 2}
-                            fill={isRegisteredView ? '#1e3a8a' : '#0f172a'}
-                            stroke={isRegisteredView ? '#60a5fa' : '#10b981'}
+                            fill={isPendingView ? '#78350f' : isRegisteredView ? '#1e3a8a' : '#0f172a'}
+                            stroke={isPendingView ? '#f59e0b' : isRegisteredView ? '#60a5fa' : '#10b981'}
                             strokeWidth={1.2 / zoom}
                             opacity={0.96}
                           />
@@ -652,7 +665,7 @@ export default function DashboardMapSection({
                             x={0}
                             y={fS * 0.35}
                             textAnchor="middle"
-                            fill={isRegisteredView ? '#ffffff' : '#34d399'}
+                            fill={isPendingView ? '#fcd34d' : isRegisteredView ? '#ffffff' : '#34d399'}
                             fontSize={fS}
                             fontWeight="800"
                             className="font-mono tracking-tight"

@@ -88,6 +88,7 @@ const METRICS = [
   { id: 'activeEpcs', label: 'Active EPCs', unit: '' },
   { id: 'buyerEpcs', label: 'Buyer EPCs', unit: '' },
   { id: 'verifiedEpcs', label: 'Verified EPCs', unit: '' },
+  { id: 'verificationPendingEpcs', label: 'Verification Pending', unit: '' },
   { id: 'registeredEpcs', label: 'Registered EPCs', unit: '' },
 ];
 
@@ -127,6 +128,8 @@ export default function DashboardClusterMapSection({
       setSelectedMetric('buyerEpcs');
     } else if (epcStatusFilter === 'verified') {
       setSelectedMetric('verifiedEpcs');
+    } else if (epcStatusFilter === 'verification_pending') {
+      setSelectedMetric('verificationPendingEpcs');
     } else if (epcStatusFilter === 'registered') {
       setSelectedMetric('registeredEpcs');
     }
@@ -230,7 +233,7 @@ export default function DashboardClusterMapSection({
   const clusterEpcBadges = useMemo(() => {
     if (!pathGenerator || !districtFeatures.length) return [];
     const badges = [];
-    const epcMetricKey = ['activeEpcs', 'buyerEpcs', 'verifiedEpcs', 'registeredEpcs'].includes(selectedMetric)
+    const epcMetricKey = ['activeEpcs', 'buyerEpcs', 'verifiedEpcs', 'verificationPendingEpcs', 'registeredEpcs'].includes(selectedMetric)
       ? selectedMetric
       : 'registeredEpcs';
 
@@ -272,6 +275,7 @@ export default function DashboardClusterMapSection({
             activeEpcs: c.activeEpcs || 0,
             buyerEpcs: c.buyerEpcs || 0,
             verifiedEpcs: c.verifiedEpcs || 0,
+            verificationPendingEpcs: c.verificationPendingEpcs || 0,
             registeredEpcs: c.registeredEpcs ?? c.activeEpcs ?? 0,
             cx,
             cy,
@@ -287,7 +291,7 @@ export default function DashboardClusterMapSection({
   const clusterDistrictEpcBadges = useMemo(() => {
     if (!pathGenerator || !districtFeatures.length) return [];
     const badges = [];
-    const epcMetricKey = ['activeEpcs', 'buyerEpcs', 'verifiedEpcs', 'registeredEpcs'].includes(selectedMetric)
+    const epcMetricKey = ['activeEpcs', 'buyerEpcs', 'verifiedEpcs', 'verificationPendingEpcs', 'registeredEpcs'].includes(selectedMetric)
       ? selectedMetric
       : 'registeredEpcs';
 
@@ -357,11 +361,15 @@ export default function DashboardClusterMapSection({
         activeEpcs: 'clusterActiveEpcs',
         buyerEpcs: 'clusterBuyerEpcs',
         verifiedEpcs: 'clusterVerifiedEpcs',
+        verificationPendingEpcs: 'clusterVerificationPendingEpcs',
         registeredEpcs: 'clusterRegisteredEpcs',
       };
       const val = Number(clusterMeta[metricFieldMap[selectedMetric] || 'clusterRevenue']) || 0;
       if (val === 0) return '#e2e8f0';
       const ratio = Math.min(1, Math.max(0.2, val / maxClusterMetricValue));
+      if (selectedMetric === 'verificationPendingEpcs') {
+        return `rgba(217, 119, 6, ${ratio * 0.8 + 0.2})`;
+      }
       if (selectedMetric === 'registeredEpcs') {
         return `rgba(37, 99, 235, ${ratio * 0.8 + 0.2})`;
       }
@@ -778,13 +786,16 @@ export default function DashboardClusterMapSection({
                         const fS = Math.max(9, 11 / Math.max(0.75, zoom * 0.7));
 
                         const isRegisteredView = selectedMetric === 'registeredEpcs';
+                        const isPendingView = selectedMetric === 'verificationPendingEpcs';
                         const strokeColor = isSelected || isHovered
                           ? '#ffffff'
-                          : isRegisteredView
-                            ? '#60a5fa'
-                            : '#10b981';
-                        const fillColor = isRegisteredView ? '#1e3a8a' : '#0f172a';
-                        const textColor = isRegisteredView ? '#ffffff' : '#34d399';
+                          : isPendingView
+                            ? '#f59e0b'
+                            : isRegisteredView
+                              ? '#60a5fa'
+                              : '#10b981';
+                        const fillColor = isPendingView ? '#78350f' : isRegisteredView ? '#1e3a8a' : '#0f172a';
+                        const textColor = isPendingView ? '#fcd34d' : isRegisteredView ? '#ffffff' : '#34d399';
 
                         return (
                           <g
@@ -1007,17 +1018,21 @@ export default function DashboardClusterMapSection({
                           ? 'Reg. EPCs'
                           : selectedMetric === 'verifiedEpcs'
                             ? 'Verified EPCs'
-                            : selectedMetric === 'buyerEpcs'
-                              ? 'Buyer EPCs'
-                              : 'Active EPCs'}:{' '}
+                            : selectedMetric === 'verificationPendingEpcs'
+                              ? 'Pending GST'
+                              : selectedMetric === 'buyerEpcs'
+                                ? 'Buyer EPCs'
+                                : 'Active EPCs'}:{' '}
                         <strong className="text-text-primary dark:text-text-primary-dark">
                           {selectedMetric === 'registeredEpcs'
                             ? (c.registeredEpcs ?? c.activeEpcs)
                             : selectedMetric === 'verifiedEpcs'
                               ? (c.verifiedEpcs ?? 0)
-                              : selectedMetric === 'buyerEpcs'
-                                ? (c.buyerEpcs ?? 0)
-                                : c.activeEpcs}
+                              : selectedMetric === 'verificationPendingEpcs'
+                                ? (c.verificationPendingEpcs ?? 0)
+                                : selectedMetric === 'buyerEpcs'
+                                  ? (c.buyerEpcs ?? 0)
+                                  : c.activeEpcs}
                         </strong>
                       </span>
                       <span className="text-amber-600 dark:text-amber-400">
