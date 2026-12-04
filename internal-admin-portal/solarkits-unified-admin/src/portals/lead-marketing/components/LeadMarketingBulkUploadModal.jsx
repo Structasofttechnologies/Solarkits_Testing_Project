@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { FaCheck } from 'react-icons/fa';
 import DynamicBulkUploadModal from '../../admin/components/bulk-upload/DynamicBulkUploadModal';
 import {
   LEAD_MARKETING_FIELD_OPTIONS,
@@ -14,6 +13,7 @@ export default function LeadMarketingBulkUploadModal({
   onClose,
   meta: externalMeta = null,
   defaultSegmentKey = DEFAULT_SEGMENT_KEY,
+  lockPrimarySegment = false,
   onImportSuccess,
 }) {
   const [fetchedMeta, setFetchedMeta] = useState(null);
@@ -210,57 +210,39 @@ export default function LeadMarketingBulkUploadModal({
       leadSourcesOptions={leadSourcesOptions}
       onSubmitImport={handleBulkSubmit}
       renderExtraBatchDefaults={({ batchDefaults, handleBatchDefaultChange }) => {
-        const selectedSegment = batchDefaults.primary_segment_key || validInitialSegment;
-        const selectedSubgroups = Array.isArray(batchDefaults.subgroup_ids) ? batchDefaults.subgroup_ids : [];
-        const segmentSubgroups = (activeMeta.subgroups || []).filter(
-          (sg) => sg.primary_segment_key === selectedSegment
-        );
-        const primarySegments = activeMeta.primary_segments?.length
+        const selectedSegment = lockPrimarySegment
+          ? validInitialSegment
+          : (batchDefaults.primary_segment_key || validInitialSegment);
+        const allPrimarySegments = activeMeta.primary_segments?.length
           ? activeMeta.primary_segments
           : Object.entries(SEGMENT_LABELS).map(([key, name]) => ({ key, name }));
-        const countries = activeMeta.countries?.length
-          ? activeMeta.countries
-          : [{ _id: 'india', name: 'India' }];
+        const primarySegments = lockPrimarySegment
+          ? allPrimarySegments.filter((seg) => seg.key === validInitialSegment)
+          : allPrimarySegments;
         const leadStatuses = activeMeta.settings?.lead_statuses || [{ name: 'New' }];
         const bdes = activeMeta.bdes || [];
 
         return (
           <div className="rounded-xl border border-teal-200 dark:border-teal-900/60 bg-teal-50/40 dark:bg-teal-950/20 p-3 space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
                   Primary Segment (Mandatory) *
                 </label>
                 <select
                   value={selectedSegment}
+                  disabled={lockPrimarySegment}
                   onChange={(e) =>
                     handleBatchDefaultChange({
                       primary_segment_key: e.target.value,
                       subgroup_ids: [],
                     })
                   }
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-900 dark:text-white disabled:opacity-90 disabled:cursor-not-allowed"
                 >
                   {primarySegments.map((seg) => (
                     <option key={seg.key} value={seg.key}>
                       {seg.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
-                  Default Country
-                </label>
-                <select
-                  value={batchDefaults.default_country || 'India'}
-                  onChange={(e) => handleBatchDefaultChange({ default_country: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-900 dark:text-white"
-                >
-                  {countries.map((c) => (
-                    <option key={c._id || c.name} value={c.name}>
-                      {c.name}
                     </option>
                   ))}
                 </select>
@@ -307,25 +289,11 @@ export default function LeadMarketingBulkUploadModal({
                   ))}
                 </select>
               </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
-                  Duplicate Rule
-                </label>
-                <select
-                  value={batchDefaults.duplicate_rule || 'skip'}
-                  onChange={(e) => handleBatchDefaultChange({ duplicate_rule: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-900 dark:text-white"
-                >
-                  <option value="skip">Skip Duplicates (Keep Source History)</option>
-                  <option value="update">Update Existing &amp; Merge Tags</option>
-                </select>
-              </div>
             </div>
 
             <div>
               <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
-                Group / Segment Name (Used as Campaign Segment Filter)
+                Secondary Segment (Create / Select Group for this Tab)
               </label>
               <input
                 type="text"
@@ -336,7 +304,7 @@ export default function LeadMarketingBulkUploadModal({
                     default_group_names: val ? [val] : [],
                   });
                 }}
-                placeholder="e.g. Gujarat Solar Expo Batch 1, Commercial Leads May"
+                placeholder="e.g. 1 kW, 2 kW, Gujarat Solar Expo Batch 1"
                 className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
               />
               {Array.isArray(activeMeta.groups) && activeMeta.groups.length > 0 && (
@@ -368,40 +336,6 @@ export default function LeadMarketingBulkUploadModal({
                 </div>
               )}
             </div>
-
-            {segmentSubgroups.length > 0 && (
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1.5">
-                  Sub-Groups to Tag ({SEGMENT_LABELS[selectedSegment] || selectedSegment})
-                </label>
-                <div className="flex flex-wrap gap-1.5">
-                  {segmentSubgroups.map((sg) => {
-                    const checked = selectedSubgroups.includes(sg._id);
-                    return (
-                      <button
-                        key={sg._id}
-                        type="button"
-                        onClick={() =>
-                          handleBatchDefaultChange({
-                            subgroup_ids: checked
-                              ? selectedSubgroups.filter((id) => id !== sg._id)
-                              : [...selectedSubgroups, sg._id],
-                          })
-                        }
-                        className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
-                          checked
-                            ? 'bg-teal-600 text-white border-teal-600'
-                            : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-teal-400'
-                        }`}
-                      >
-                        {checked && <FaCheck className="inline mr-1 text-[9px]" />}
-                        {sg.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
           </div>
         );
       }}

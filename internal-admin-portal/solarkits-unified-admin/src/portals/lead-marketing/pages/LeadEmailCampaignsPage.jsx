@@ -49,6 +49,8 @@ const buildDefaultLeadForm = () => ({
   audience_mode: 'dynamic', // 'dynamic' | 'manual'
   target_primary_segments: [],
   target_subgroup_ids: [],
+  target_group_ids: [],
+  target_group_names: [],
   country_names: [],
   state_names: [],
   district_names: [],
@@ -195,8 +197,10 @@ export default function LeadEmailCampaignsPage() {
             const stName = tPrefill?.state_name || searchParams.get('state_name') || '';
             const clName = tPrefill?.cluster_name || searchParams.get('cluster_name') || '';
             const distName = tPrefill?.district_name || searchParams.get('district_name') || '';
-            const segKey = tPrefill?.primary_segment_key || '';
+            const segKey = tPrefill?.primary_segment_key || searchParams.get('segment') || '';
             const sgId = tPrefill?.subgroup_id || '';
+            const grpId = tPrefill?.group_id || '';
+            const grpName = tPrefill?.group_name || tPrefill?.group || searchParams.get('group') || '';
             const lStatus = tPrefill?.lead_status || '';
             const bdeId = tPrefill?.assigned_bde_id || '';
 
@@ -209,6 +213,13 @@ export default function LeadEmailCampaignsPage() {
             const matchedDistrict = distName
               ? (md.districts || []).find((d) => String(d.name || '').trim().toLowerCase() === distName.trim().toLowerCase())?.name || distName
               : '';
+            const matchedGroup = (grpId || grpName)
+              ? (md.groups || []).find(
+                  (g) =>
+                    (grpId && String(g._id) === String(grpId)) ||
+                    (grpName && String(g.name || '').trim().toLowerCase() === grpName.trim().toLowerCase())
+                )
+              : null;
 
             setForm((prev) => ({
               ...prev,
@@ -219,6 +230,8 @@ export default function LeadEmailCampaignsPage() {
               district_names: matchedDistrict ? [matchedDistrict] : prev.district_names,
               target_primary_segments: segKey ? [segKey] : prev.target_primary_segments,
               target_subgroup_ids: sgId ? [sgId] : prev.target_subgroup_ids,
+              target_group_ids: matchedGroup?._id ? [String(matchedGroup._id)] : prev.target_group_ids,
+              target_group_names: (matchedGroup?.name || grpName) ? [matchedGroup?.name || grpName] : prev.target_group_names,
               target_lead_statuses: lStatus ? [lStatus] : prev.target_lead_statuses,
               target_bde_ids: bdeId && bdeId !== 'UNASSIGNED' ? [bdeId] : prev.target_bde_ids
             }));
@@ -302,6 +315,8 @@ export default function LeadEmailCampaignsPage() {
           : {
             target_primary_segments: form.target_primary_segments,
             target_subgroup_ids: form.target_subgroup_ids,
+            target_group_ids: form.target_group_ids,
+            target_group_names: form.target_group_names,
             country_names: form.country_names,
             state_names: form.state_names,
             district_names: form.district_names,
@@ -438,6 +453,8 @@ export default function LeadEmailCampaignsPage() {
         attribution_window_days: Number(form.attribution_window_days || 30),
         target_primary_segments: form.audience_mode === 'dynamic' ? form.target_primary_segments : [],
         target_subgroup_ids: form.audience_mode === 'dynamic' ? form.target_subgroup_ids : [],
+        target_group_ids: form.audience_mode === 'dynamic' ? form.target_group_ids : [],
+        target_group_names: form.audience_mode === 'dynamic' ? form.target_group_names : [],
         country_names: form.audience_mode === 'dynamic' ? form.country_names : [],
         state_names: form.audience_mode === 'dynamic' ? form.state_names : [],
         district_names: form.audience_mode === 'dynamic' ? form.district_names : [],
@@ -501,6 +518,8 @@ export default function LeadEmailCampaignsPage() {
       audience_mode: isManual ? 'manual' : 'dynamic',
       target_primary_segments: camp.target_primary_segments || [],
       target_subgroup_ids: (camp.target_subgroup_ids || []).map(String),
+      target_group_ids: (camp.target_group_ids || []).map(String),
+      target_group_names: camp.target_group_names || [],
       country_names: camp.country_names || [],
       state_names: camp.state_names || [],
       district_names: camp.district_names || [],
@@ -1076,6 +1095,49 @@ export default function LeadEmailCampaignsPage() {
                           })}
                         </div>
                       </div>
+
+                      {(meta.groups || []).length > 0 && (
+                        <div>
+                          <label className="block font-bold mb-1.5">Secondary Segments / Groups (Multi-select)</label>
+                          <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto p-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                            {(meta.groups || []).map((grp) => {
+                              const gId = String(grp._id);
+                              const gName = grp.name;
+                              const active =
+                                (form.target_group_ids || []).includes(gId) ||
+                                (form.target_group_names || []).some(
+                                  (n) => String(n).trim().toLowerCase() === String(gName).trim().toLowerCase()
+                                );
+                              return (
+                                <button
+                                  key={gId}
+                                  type="button"
+                                  onClick={() => {
+                                    setForm((f) => {
+                                      const nextIds = active
+                                        ? (f.target_group_ids || []).filter((id) => id !== gId)
+                                        : Array.from(new Set([...(f.target_group_ids || []), gId]));
+                                      const nextNames = active
+                                        ? (f.target_group_names || []).filter(
+                                            (n) => String(n).trim().toLowerCase() !== String(gName).trim().toLowerCase()
+                                          )
+                                        : Array.from(new Set([...(f.target_group_names || []), gName]));
+                                      return { ...f, target_group_ids: nextIds, target_group_names: nextNames };
+                                    });
+                                  }}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                                    active
+                                      ? 'bg-indigo-600 text-white border-indigo-600'
+                                      : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-600'
+                                  }`}
+                                >
+                                  {gName}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
 
                       <div>
                         <label className="block font-bold mb-1.5">Sub-Groups (Multi-select)</label>
