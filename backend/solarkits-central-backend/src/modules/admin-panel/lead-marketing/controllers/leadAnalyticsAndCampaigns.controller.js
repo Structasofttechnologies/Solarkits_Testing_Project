@@ -287,97 +287,147 @@ const getSegmentDashboard = async (req, res) => {
     if (req.query.sync === 'true') await syncLiveConversions().catch(() => { });
 
     const filter = buildLeadFilterQuery({ ...req.query, primary_segment_key: segmentKey });
-    const [leads, subgroups, liveClusters] = await Promise.all([
+    const [rawLeads, liveClusters] = await Promise.all([
       LeadMaster.find(filter).sort({ created_at: -1 }).lean(),
-      LeadSubgroup.find({ primary_segment_key: segmentKey, deleted_at: null, is_active: true }).sort({ sort_order: 1 }).lean(),
-      FranchiseeCluster ? FranchiseeCluster.find({ is_active: true }).select('state_name status cluster_name district_names').lean().catch(() => []) : []
+      FranchiseeCluster
+        ? FranchiseeCluster.find({ deleted_at: null, is_active: true })
+          .select('_id state_name status cluster_name cluster_code district_names color_code')
+          .sort({ cluster_name: 1 })
+          .lean()
+          .catch(() => [])
+        : []
     ]);
 
-    const subgroupStats = subgroups.map((sg) => ({
-      _id: sg._id,
-      name: sg.name,
-      color: sg.color,
-      count: leads.filter((l) => (l.subgroup_ids || []).some((id) => String(id) === String(sg._id))).length
-    }));
+    const leadIds = rawLeads.map((l) => l._id);
+    const campaignLeadIds = leadIds.length > 0
+      ? await LeadCampaignRecipient.distinct('lead_id', { lead_id: { $in: leadIds } }).catch(() => [])
+      : [];
+    const campaignLeadSet = new Set(campaignLeadIds.map((id) => String(id)));
 
-    let kpis = {};
-    if (segmentKey === 'franchisee_leads') {
-      const [liveFranchiseInquiries, signedAgreements] = await Promise.all([
-        FranchiseLead ? FranchiseLead.countDocuments({ deleted_at: null }).catch(() => 0) : 0,
-        ResellerAgreement ? ResellerAgreement.countDocuments({ status: 'signed' }).catch(() => 0) : 0
-      ]);
-      const availableDistricts = new Set();
-      for (const cl of liveClusters.filter((c) => c.status === 'available')) {
-        (cl.district_names || []).forEach((d) => availableDistricts.add(d));
+    let withCampaignCount = 0;
+    let withoutCampaignCount = 0;
+    let loginSignupCount = 0;
+    let gstinCount = 0;
+    let buyCount = 0;
+    let convertedAnyCount = 0;
+    let convertedAfterCampaignCount = 0;
+
+    const distinctStates = new Set();
+    let stateWiseLeadsCount = 0;
+    const distinctClusters = new Set();
+    let clusterWiseLeadsCount = 0;
+    const secondarySegmentMap = new Map();
+
+    const enrichedLeads = rawLeads.map((l) => {
+      const hasCampaign = campaignLeadSet.has(String(l._id));
+      if (hasCampaign) withCampaignCount += 1;
+      else withoutCampaignCount += 1;
+
+      const isLoginOrSignup = Boolean(
+        l.milestones?.epc_registered?.is_registered ||
+        l.milestones?.franchisee_converted?.is_converted
+      );
+      const isGstin = Boolean(
+        l.milestones?.epc_registered?.gst_verified ||
+        (l.gst_number && String(l.gst_number).trim())
+      );
+      const isBuy = Boolean(l.milestones?.epc_sales_converted?.has_order);
+      const isConvertedAny = isLoginOrSignup || isGstin || isBuy || l.lead_status === 'Converted';
+
+      if (isLoginOrSignup) loginSignupCount += 1;
+      if (isGstin) gstinCount += 1;
+      if (isBuy) buyCount += 1;
+      if (isConvertedAny) {
+        convertedAnyCount += 1;
+        if (hasCampaign) convertedAfterCampaignCount += 1;
       }
-      const hasSub = (kw) => leads.filter((l) => (l.subgroup_names || []).some((n) => n.toLowerCase().includes(kw))).length;
-      kpis = {
-        total_franchise_inquiries: leads.length,
-        storefront_inquiries_live: liveFranchiseInquiries,
-        new_franchise_leads: leads.filter((l) => l.lead_status === 'New').length,
-        interested_franchise_leads: leads.filter((l) => l.lead_status === 'Interested').length,
-        meetings_scheduled: leads.filter((l) => l.lead_status === 'Meeting Scheduled' || hasSub('meeting')).length,
-        proposals_shared: leads.filter((l) => l.lead_status === 'Proposal Shared').length,
-        payment_pending: hasSub('payment pending'),
-        agreements_completed: signedAgreements,
-        converted_franchisees: leads.filter((l) => l.milestones?.franchisee_converted?.is_converted || l.lead_status === 'Converted').length,
-        districts_available: availableDistricts.size
-      };
-    } else if (segmentKey === 'epc_signup_leads') {
-      const [liveSignups, liveVerifiedEpcs] = await Promise.all([
-        EpcSignupRequest ? EpcSignupRequest.countDocuments({}).catch(() => 0) : 0,
-        EpcAccount ? EpcAccount.countDocuments({ deleted_at: null, status: 'approved' }).catch(() => 0) : 0
-      ]);
-      const hasSub = (kw) => leads.filter((l) => (l.subgroup_names || []).some((n) => n.toLowerCase().includes(kw))).length;
-      kpis = {
-        total_epc_leads: leads.length,
-        new_epc_leads: leads.filter((l) => l.lead_status === 'New').length,
-        interested_epcs: leads.filter((l) => l.lead_status === 'Interested').length,
-        signup_initiated_live: liveSignups,
-        registration_pending: hasSub('registration pending'),
-        gst_kyc_pending: hasSub('gst/kyc'),
-        registered_epcs: leads.filter((l) => l.milestones?.epc_registered?.is_registered).length,
-        live_portal_verified_epcs: liveVerifiedEpcs,
-        inactive_epcs: hasSub('inactive'),
-        reactivated_epcs: hasSub('reactivation')
-      };
-    } else {
-      const [liveQuotesCount, orderConversions] = await Promise.all([
-        EpcQuote ? EpcQuote.countDocuments({}).catch(() => 0) : 0,
-        LeadConversion.find({
-          lead_id: { $in: leads.map((l) => l._id) },
-          conversion_type: 'epc_commercial_order'
-        }).lean()
-      ]);
-      const hasSub = (kw) => leads.filter((l) => (l.subgroup_names || []).some((n) => n.toLowerCase().includes(kw))).length;
-      const buyerOrderMap = new Map();
-      for (const oc of orderConversions) {
-        const lid = String(oc.lead_id);
-        buyerOrderMap.set(lid, (buyerOrderMap.get(lid) || 0) + 1);
+
+      const stName = String(l.state_name || '').trim();
+      if (stName) {
+        distinctStates.add(stName.toLowerCase());
+        stateWiseLeadsCount += 1;
       }
-      const repeatBuyers = Array.from(buyerOrderMap.values()).filter((cnt) => cnt >= 2).length;
-      const totalConvertedKw = orderConversions.reduce((a, c) => a + Number(c.order_capacity_kw || 0), 0);
-      kpis = {
-        total_sales_leads: leads.length,
-        trial_kit_inquiries: hasSub('trial kit leads'),
-        trial_kit_orders: orderConversions.filter((o) => o.order_category === 'trial_order').length,
-        loose_quantity_inquiries: hasSub('loose quantity'),
-        bulk_po_inquiries: hasSub('bulk po'),
-        government_tender_leads: hasSub('government tender'),
-        quotations_generated: leads.reduce((a, l) => a + Number(l.milestones?.quote_count || 0), 0) || liveQuotesCount,
-        commercial_orders_confirmed: orderConversions.length,
-        repeat_buyers: repeatBuyers,
-        total_converted_kw: Math.round(totalConvertedKw * 100) / 100
+      const clName = String(l.cluster_name || '').trim();
+      if (clName) {
+        distinctClusters.add(clName.toLowerCase());
+        clusterWiseLeadsCount += 1;
+      }
+
+      const gNames = Array.isArray(l.group_names) ? l.group_names.filter(Boolean) : [];
+      const gIds = Array.isArray(l.group_ids) ? l.group_ids : [];
+      gNames.forEach((gName, idx) => {
+        const cleanName = String(gName).trim();
+        if (!cleanName) return;
+        const key = cleanName.toLowerCase();
+        if (!secondarySegmentMap.has(key)) {
+          secondarySegmentMap.set(key, {
+            name: cleanName,
+            group_id: gIds[idx] ? String(gIds[idx]) : cleanName,
+            count: 0
+          });
+        }
+        secondarySegmentMap.get(key).count += 1;
+      });
+
+      return {
+        ...l,
+        has_campaign: hasCampaign,
+        is_converted_any: isConvertedAny,
+        conversion_flags: {
+          login_signup: isLoginOrSignup,
+          gstin: isGstin,
+          buy: isBuy
+        }
       };
+    });
+
+    let visibleLeads = enrichedLeads;
+    if (req.query.campaign_filter === 'with_campaign') {
+      visibleLeads = enrichedLeads.filter((l) => l.has_campaign);
+    } else if (req.query.campaign_filter === 'without_campaign') {
+      visibleLeads = enrichedLeads.filter((l) => !l.has_campaign);
+    } else if (req.query.conversion_filter === 'converted') {
+      visibleLeads = enrichedLeads.filter((l) => l.is_converted_any);
     }
+
+    const totalLeads = enrichedLeads.length;
+    const conversionRatio = withCampaignCount > 0
+      ? Math.round((convertedAfterCampaignCount / withCampaignCount) * 1000) / 10
+      : (totalLeads > 0 ? Math.round((convertedAnyCount / totalLeads) * 1000) / 10 : 0);
+
+    const secondarySegments = Array.from(secondarySegmentMap.values()).sort((a, b) => b.count - a.count);
+
+    const kpis = {
+      total_leads: totalLeads,
+      with_campaign_count: withCampaignCount,
+      without_campaign_count: withoutCampaignCount,
+      converted_leads_count: convertedAnyCount,
+      converted_after_campaign_count: convertedAfterCampaignCount,
+      conversion_ratio: conversionRatio,
+      conversion_breakdown: {
+        login_signup: loginSignupCount,
+        gstin: gstinCount,
+        buy: buyCount
+      },
+      total_groups_count: secondarySegments.length,
+      cluster_wise_leads: {
+        cluster_count: distinctClusters.size,
+        lead_count: clusterWiseLeadsCount
+      },
+      state_wise_leads: {
+        state_count: distinctStates.size,
+        lead_count: stateWiseLeadsCount
+      }
+    };
 
     res.json({
       success: true,
       data: {
         segment_key: segmentKey,
         kpis,
-        subgroup_breakdown: subgroupStats,
-        leads
+        secondary_segments: secondarySegments,
+        cluster_masters: liveClusters,
+        leads: visibleLeads
       }
     });
   } catch (error) {
@@ -478,7 +528,12 @@ const getGeoLeadMap = async (req, res) => {
     for (const l of leads) {
       const cn = l.country_name || 'India';
       bump(countryMap, cn.toLowerCase(), cn, l);
-      if (l.state_name) bump(stateMap, l.state_name.toLowerCase(), l.state_name, l);
+      if (l.state_name) {
+        const stateParts = String(l.state_name).split(',').map((s) => s.trim()).filter(Boolean);
+        for (const stName of stateParts) {
+          bump(stateMap, stName.toLowerCase(), stName, l);
+        }
+      }
       const dkNorm = `${normTok(l.state_name || '')}::${normTok(l.district_name || '')}`;
       const linkedClu = districtClusterMap[dkNorm];
       const resolvedClusterName = l.cluster_name || linkedClu?.cluster_name || '';
@@ -541,6 +596,22 @@ const resolveCampaignTargetLeads = async (targeting = {}) => {
     if (Array.isArray(targeting.target_subgroup_ids) && targeting.target_subgroup_ids.length > 0) {
       const sIds = targeting.target_subgroup_ids.filter((id) => mongoose.Types.ObjectId.isValid(String(id))).map((id) => new mongoose.Types.ObjectId(String(id)));
       if (sIds.length > 0) q.subgroup_ids = { $in: sIds };
+    }
+    const groupOr = [];
+    if (Array.isArray(targeting.target_group_ids) && targeting.target_group_ids.length > 0) {
+      const gIds = targeting.target_group_ids.filter((id) => mongoose.Types.ObjectId.isValid(String(id))).map((id) => new mongoose.Types.ObjectId(String(id)));
+      if (gIds.length > 0) groupOr.push({ group_ids: { $in: gIds } });
+    }
+    if (Array.isArray(targeting.target_group_names) && targeting.target_group_names.length > 0) {
+      const gNames = targeting.target_group_names.map((n) => String(n).trim()).filter(Boolean);
+      if (gNames.length > 0) {
+        groupOr.push({
+          group_names: { $in: gNames.map((n) => new RegExp(`^${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i')) }
+        });
+      }
+    }
+    if (groupOr.length > 0) {
+      q.$and = [...(q.$and || []), { $or: groupOr }];
     }
     if (Array.isArray(targeting.country_names) && targeting.country_names.length > 0) {
       q.country_name = { $in: targeting.country_names };
@@ -828,6 +899,8 @@ const createLeadCampaign = async (req, res) => {
       campaign_category: b.campaign_category || '',
       target_primary_segments: Array.isArray(b.target_primary_segments) ? b.target_primary_segments : [],
       target_subgroup_ids: Array.isArray(b.target_subgroup_ids) ? b.target_subgroup_ids : [],
+      target_group_ids: Array.isArray(b.target_group_ids) ? b.target_group_ids : [],
+      target_group_names: Array.isArray(b.target_group_names) ? b.target_group_names : [],
       country_names: Array.isArray(b.country_names) ? b.country_names : [],
       state_names: Array.isArray(b.state_names) ? b.state_names : [],
       district_names: Array.isArray(b.district_names) ? b.district_names : [],
@@ -919,6 +992,8 @@ const updateLeadCampaign = async (req, res) => {
           campaign_category: b.campaign_category || existing.campaign_category,
           target_primary_segments: Array.isArray(b.target_primary_segments) ? b.target_primary_segments : [],
           target_subgroup_ids: Array.isArray(b.target_subgroup_ids) ? b.target_subgroup_ids : [],
+          target_group_ids: Array.isArray(b.target_group_ids) ? b.target_group_ids : [],
+          target_group_names: Array.isArray(b.target_group_names) ? b.target_group_names : [],
           country_names: Array.isArray(b.country_names) ? b.country_names : [],
           state_names: Array.isArray(b.state_names) ? b.state_names : [],
           district_names: Array.isArray(b.district_names) ? b.district_names : [],

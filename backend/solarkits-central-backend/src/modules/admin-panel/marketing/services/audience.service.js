@@ -318,14 +318,168 @@ const resolveAudience = async (inputConfig = {}) => {
     lead_sources = [],
     group_ids = [],
     group_names = [],
+    subgroup_ids = [],
     import_batch_id = null,
     require_consent = true,
     selected_recipient_emails = [],
     recipient_limit = null,
-    audience_search = ''
+    audience_search = '',
+    scope = '',
+    panel = ''
   } = filterConfig;
 
   const groupTokens = normalizeGroupTokenSet(group_ids, group_names);
+
+  if (scope === 'lead_marketing' || panel === 'lead_marketing') {
+    const lmQuery = {
+      deleted_at: null,
+      is_archived: { $ne: true },
+      $and: [
+        {
+          $or: [
+            { lead_source: { $in: ['upload', 'manual', 'csv', 'excel', 'bulk_upload', 'csv_import', 'excel_import'] } },
+            { 'import_batch_ids.0': { $exists: true } }
+          ]
+        },
+        {
+          lead_source: { $nin: ['epc_signup', 'store_signup', 'admin_panel', 'admin_epc', 'website_epc', 'epc_sales'] }
+        }
+      ]
+    };
+
+    if (Array.isArray(state_names) && state_names.length > 0) {
+      lmQuery.state_name = { $in: state_names.map((s) => new RegExp(`^${escapeRegex(String(s).trim())}$`, 'i')) };
+    }
+    if (Array.isArray(district_names) && district_names.length > 0) {
+      lmQuery.district_name = { $in: district_names.map((d) => new RegExp(`^${escapeRegex(String(d).trim())}$`, 'i')) };
+    }
+    if (Array.isArray(cluster_names) && cluster_names.length > 0) {
+      lmQuery.cluster_name = { $in: cluster_names.map((c) => new RegExp(`^${escapeRegex(String(c).trim())}$`, 'i')) };
+    }
+    if (Array.isArray(epc_types) && epc_types.length > 0) {
+      const cleanTypes = epc_types.map((t) => String(t || '').trim()).filter(Boolean);
+      if (cleanTypes.length > 0) {
+        lmQuery.epc_type = { $in: cleanTypes.map((t) => new RegExp(`^${escapeRegex(t)}$`, 'i')) };
+      }
+    }
+    const validSubgroupOids = toObjectIds(subgroup_ids);
+    if (validSubgroupOids.length > 0) {
+      lmQuery.subgroup_ids = { $in: validSubgroupOids };
+    }
+
+    const lmDocs = LeadMaster
+      ? await LeadMaster.find(lmQuery)
+        .select('lead_id company_name contact_person mobile_number email state_id state_name district_id district_name cluster_name cluster_code gst_number primary_segment_key lead_source group_ids group_names subgroup_names epc_type is_unsubscribed is_active created_at')
+        .lean()
+        .catch(() => [])
+      : [];
+
+    const lmRecipients = [];
+    const lmSeen = new Set();
+    let lmExcluded = 0;
+    let lmUnsubSkipped = 0;
+    let lmEmailCount = 0;
+    let lmWaCount = 0;
+
+    for (const lm of lmDocs) {
+      if (!matchesGroupTokens(lm, groupTokens)) {
+        lmExcluded++;
+        continue;
+      }
+      if (lm.is_unsubscribed) {
+        lmUnsubSkipped++;
+        lmExcluded++;
+        continue;
+      }
+      const cleanEmail = lm.email && isValidEmail(lm.email) ? String(lm.email).trim().toLowerCase() : null;
+      const cleanPhone10 = normalizePhone10(lm.mobile_number);
+      const chLower = String(channel || 'both').toLowerCase();
+      if (chLower === 'email' && !cleanEmail) {
+        lmExcluded++;
+        continue;
+      }
+      if (chLower === 'whatsapp' && !cleanPhone10) {
+        lmExcluded++;
+        continue;
+      }
+      if (chLower === 'both' && !cleanEmail && !cleanPhone10) {
+        lmExcluded++;
+        continue;
+      }
+
+      const dedupKey = cleanEmail ? `e:${cleanEmail}` : `p:${cleanPhone10}`;
+      if (lmSeen.has(dedupKey)) continue;
+      lmSeen.add(dedupKey);
+
+      if (cleanEmail) lmEmailCount++;
+      if (cleanPhone10) lmWaCount++;
+
+      lmRecipients.push({
+        recipient_id: String(lm._id),
+        epc_id: lm._id,
+        name: lm.company_name || lm.contact_person || 'Uploaded Lead',
+        email: cleanEmail,
+        phone: cleanPhone10 ? `+91${cleanPhone10}` : null,
+        state_name: lm.state_name || '',
+        district_name: lm.district_name || '',
+        cluster_name: lm.cluster_name || '',
+        epc_tier: lm.epc_type || 'Lead',
+        source_type: lm.lead_source || 'upload',
+        group_names: lm.group_names || [],
+        subgroup_names: lm.subgroup_names || [],
+        has_email_consent: Boolean(cleanEmail),
+        has_whatsapp_consent: Boolean(cleanPhone10),
+        status: 'queued'
+      });
+    }
+
+    let finalLmRecipients = lmRecipients;
+    if (audience_search && String(audience_search).trim()) {
+      const q = String(audience_search).trim().toLowerCase();
+      finalLmRecipients = finalLmRecipients.filter((r) =>
+        [r.name, r.email, r.phone, r.state_name, r.district_name, r.epc_tier, r.source_type]
+          .some((v) => String(v || '').toLowerCase().includes(q))
+      );
+    }
+
+    const uncappedLm = finalLmRecipients.length;
+    const parsedLmLimit = recipient_limit !== null && recipient_limit !== '' ? parseInt(recipient_limit, 10) : null;
+    const cappedLmRecipients = (parsedLmLimit && parsedLmLimit > 0)
+      ? finalLmRecipients.slice(0, parsedLmLimit)
+      : finalLmRecipients;
+
+    return {
+      total_eligible: cappedLmRecipients.length,
+      deduplicatedTotal: cappedLmRecipients.length,
+      uncapped_total: uncappedLm,
+      epcCount: 0,
+      segmentCount: cappedLmRecipients.length,
+      segment_breakdown: {},
+      tier_breakdown: {},
+      total_excluded: lmExcluded,
+      unsubscribed_skipped: lmUnsubSkipped,
+      consent_skipped: 0,
+      sample_preview: cappedLmRecipients.slice(0, 500),
+      recipients: cappedLmRecipients,
+      source_breakdown: {
+        epc_accounts: 0,
+        leads_and_imports: cappedLmRecipients.length,
+        segment_groups: 0
+      },
+      consent_breakdown: {
+        email_consented: lmEmailCount,
+        whatsapp_consented: lmWaCount
+      },
+      industry_breakdown: {
+        all: cappedLmRecipients.length,
+        solar_pv: 0,
+        solar_agri: 0,
+        commercial: 0,
+        solar_ev: 0,
+        energy_storage: 0
+      }
+    };
+  }
 
   const cleanLeadSources = Array.isArray(lead_sources)
     ? lead_sources.map((s) => String(s || '').trim()).filter(Boolean)

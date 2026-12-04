@@ -30,6 +30,7 @@ const SegmentDashboardPage = lazy(() => import("../pages/SegmentDashboardPage"))
 const DynamicLeadUploadPage = lazy(() => import("../pages/DynamicLeadUploadPage"));
 const GeographicalLeadMapPage = lazy(() => import("../pages/GeographicalLeadMapPage"));
 const LeadEmailCampaignsPage = lazy(() => import("../pages/LeadEmailCampaignsPage"));
+const CreateCampaignWizard = lazy(() => import("../../admin/pages/marketing/CreateCampaignWizard"));
 const CampaignAnalyticsAndGeoPage = lazy(() => import("../pages/CampaignAnalyticsAndGeoPage"));
 const OverallConversionDashboardPage = lazy(() => import("../pages/OverallConversionDashboardPage"));
 const BdeFollowUpTrackingPage = lazy(() => import("../pages/BdeFollowUpTrackingPage"));
@@ -172,7 +173,7 @@ export default function LeadMarketingDashboardPortal() {
     let cancelled = false;
     const loadCounts = async () => {
       try {
-        const res = await leadMarketingHttp.get('/leads?limit=1');
+        const res = await leadMarketingHttp.get('/leads?limit=1&scope=lead_marketing');
         if (!cancelled && res.data?.success) {
           const segMap = {};
           (res.data.data?.segment_summary || []).forEach((s) => {
@@ -286,6 +287,10 @@ export default function LeadMarketingDashboardPortal() {
                   <Route
                     path="/campaigns"
                     element={<Suspense fallback={<Loader text="Loading Campaigns..." />}><LeadEmailCampaignsPage /></Suspense>}
+                  />
+                  <Route
+                    path="/create-campaign"
+                    element={<Suspense fallback={<Loader text="Loading Campaign Wizard..." />}><CreateCampaignWizard panelMode="lead_marketing" /></Suspense>}
                   />
                   <Route
                     path="/campaign-analytics"

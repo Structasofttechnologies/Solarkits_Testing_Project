@@ -13,6 +13,7 @@ const emailQueueService = require('./emailQueue.service');
 const { resolveWebsiteInfo } = require('../constants/websiteRegistry');
 const { normalizePagePath } = require('./webTelemetry.service');
 const { sendAdminNotification } = require('../../services/admin.notification.service');
+const QuotaService = require('../../email-management/services/quota.service');
 const { signTrackingPayload, verifyTrackingSignature } = require('../utils/crypto.util');
 const {
   parseOnboardingChecklistConfig,
@@ -324,7 +325,24 @@ const buildWhatsAppComponents = (waTemplate, vars) => {
  * Atomic Campaign Launch Execution (supports initial launch and resume from paused).
  */
 const launchCampaign = async (campaignId, options = {}) => {
-  const existingMeta = await MarketingCampaign.findById(campaignId).select('status run_count total_recipients').lean();
+  const existingMeta = await MarketingCampaign.findById(campaignId)
+    .select('status run_count total_recipients campaign_type panel email_sender_id')
+    .populate('email_sender_id', 'email_provider')
+    .lean();
+  if (existingMeta && ['email', 'both'].includes(String(existingMeta.campaign_type || '').toLowerCase())) {
+    const qCheck = await QuotaService.checkPanelQuotaAvailable(
+      existingMeta.email_sender_id?.email_provider || 'resend',
+      existingMeta.panel || 'epc_marketing',
+      1
+    );
+    if (!qCheck.allowed) {
+      const qErr = new Error(qCheck.message || 'Panel email quota exhausted.');
+      qErr.code = 'PANEL_QUOTA_EXHAUSTED';
+      qErr.statusCode = 403;
+      qErr.quota = qCheck;
+      throw qErr;
+    }
+  }
   const nextRunNumber = Number(existingMeta?.run_count || 0) + 1;
   const runType = options.isRerun ? 'rerun' : (existingMeta?.status === 'paused' ? 'resume' : 'launch');
   const now = new Date();
@@ -706,6 +724,13 @@ const enqueueCampaignDispatch = async (campaign, pendingIndices, options = {}) =
         }
 
         const emailOk = Boolean(emailRes?.success);
+        if (emailOk) {
+          QuotaService.incrementPanelUsage(
+            emailRes?.provider || campaign.email_sender_id?.email_provider || 'resend',
+            campaign.panel || 'epc_marketing',
+            1
+          ).catch(() => {});
+        }
         const waOk = Boolean(waRes?.success);
         const errors = [];
         if (emailRes && !emailRes.success) errors.push(`Email (${emailRes.provider || 'config'}): ${emailRes.error}`);

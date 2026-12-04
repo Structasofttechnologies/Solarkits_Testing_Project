@@ -47,6 +47,7 @@ import WhatsAppStudio from './components/WhatsAppStudio';
 import EmailStudio from './components/EmailStudio';
 import DynamicStep3PurposeRenderer from './components/DynamicStep3PurposeRenderer';
 import { marketingHttp, extractApiError, ADMIN_API_BASE } from './services/marketingApi';
+import { leadMarketingHttp } from '../../../lead-marketing/services/leadMarketingApi';
 import {
   DEFAULT_EXECUTIVE_CREATIVE,
   groupPlatformLinks,
@@ -73,11 +74,14 @@ const WIZARD_STEPS = [
   { id: 7, label: 'Review & Launch', icon: FaRocket, desc: 'Live test send & database dispatch' }
 ];
 
-export default function CreateCampaignWizard() {
+export default function CreateCampaignWizard({ panelMode = '' }) {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const editCampaignId = searchParams.get('edit') || '';
+  const isLeadMarketingPanel =
+    panelMode === 'lead_marketing' ||
+    (typeof window !== 'undefined' && window.location.pathname.startsWith('/lead-marketing-panel'));
   const appliedTerritoryPrefillRef = useRef(false);
   const [currentStep, setCurrentStep] = useState(1);
   const [creativeChannelTab, setCreativeChannelTab] = useState('WHATSAPP');
@@ -101,6 +105,7 @@ export default function CreateCampaignWizard() {
   const [leadSourcesList, setLeadSourcesList] = useState([]);
   const [showNumericLeadSources, setShowNumericLeadSources] = useState(false);
   const [groupsCatalogList, setGroupsCatalogList] = useState([]);
+  const [lmSubgroupsList, setLmSubgroupsList] = useState([]);
   const [epcTypesCatalogList, setEpcTypesCatalogList] = useState([]);
   const [govtTenderConfigsList, setGovtTenderConfigsList] = useState([]);
   const [queueStatus, setQueueStatus] = useState(null);
@@ -124,6 +129,7 @@ export default function CreateCampaignWizard() {
   const [testPhone, setTestPhone] = useState('');
   const [testSending, setTestSending] = useState(false);
   const [testResult, setTestResult] = useState(null);
+  const [quotaExhaustedModal, setQuotaExhaustedModal] = useState({ open: false, message: '' });
 
   // Form State
   const [formData, setFormData] = useState({
@@ -151,6 +157,7 @@ export default function CreateCampaignWizard() {
     include_imported_leads: true,
     selectedLeadSources: [],
     selectedGroupNames: [],
+    selectedSubgroupIds: [],
     selectedEpcTypes: [],
     audienceGroups: {
       registered: true,
@@ -218,7 +225,7 @@ export default function CreateCampaignWizard() {
     async function loadResources() {
       setLoadingData(true);
       try {
-        const [resourcesRaw, sendersRes, templatesRes, leadSrcRes, groupsRes, epcTypesRes, qStatus, mktStatesRes] = await Promise.all([
+        const [resourcesRaw, sendersRes, templatesRes, leadSrcRes, groupsRes, epcTypesRes, qStatus, mktStatesRes, lmMetaRes] = await Promise.all([
           fetchMarketingMasterResources(false).catch((err) => {
             console.warn('[CreateCampaignWizard] Master resources unavailable:', err?.message || err);
             return null;
@@ -229,13 +236,33 @@ export default function CreateCampaignWizard() {
           marketingHttp.get('/groups').catch(() => null),
           marketingHttp.get(`${ADMIN_API_BASE}/epc-types/active`).catch(() => null),
           fetchLiveQueueStatus().catch(() => null),
-          fetchMarketingStates().catch(() => [])
+          fetchMarketingStates().catch(() => []),
+          isLeadMarketingPanel ? leadMarketingHttp.get('/meta?scope=lead_marketing').catch(() => null) : Promise.resolve(null)
         ]);
         const tList = [];
         if (!mounted) return;
         const resources = resourcesRaw || {};
-        setGroupsCatalogList(Array.isArray(groupsRes?.data?.data) ? groupsRes.data.data : []);
-        const rawEpcTypes = epcTypesRes?.data?.data || epcTypesRes?.data?.types || [];
+        const baseGroups = Array.isArray(groupsRes?.data?.data) ? groupsRes.data.data : [];
+        if (isLeadMarketingPanel) {
+          const lmGroups = Array.isArray(lmMetaRes?.data?.data?.groups) ? lmMetaRes.data.data.groups : [];
+          const mergedMap = new Map();
+          [...lmGroups, ...baseGroups].forEach((g) => {
+            const name = String(g?.name || g || '').trim();
+            if (!name) return;
+            const key = name.toLowerCase();
+            if (!mergedMap.has(key)) {
+              mergedMap.set(key, typeof g === 'object' ? g : { _id: name, name });
+            }
+          });
+          setGroupsCatalogList(Array.from(mergedMap.values()));
+          setLmSubgroupsList(Array.isArray(lmMetaRes?.data?.data?.subgroups) ? lmMetaRes.data.data.subgroups : []);
+        } else {
+          setGroupsCatalogList(baseGroups);
+        }
+        const lmEpcTypes = isLeadMarketingPanel ? lmMetaRes?.data?.data?.epc_types : null;
+        const rawEpcTypes = (Array.isArray(lmEpcTypes) && lmEpcTypes.length > 0)
+          ? lmEpcTypes
+          : (epcTypesRes?.data?.data || epcTypesRes?.data?.types || []);
         setEpcTypesCatalogList(Array.isArray(rawEpcTypes) ? rawEpcTypes : []);
 
         const normClusters = (resources.clusters || []).map((c) => ({
@@ -715,8 +742,12 @@ export default function CreateCampaignWizard() {
   }, [govtTenderConfigsList, formData.selectedStates, dynamicAreaKits, liveKitsCatalog]);
 
   const epcPurposes = useMemo(() => {
+    const LEAD_MARKETING_MAIN_PURPOSES = ['store_visits', 'epc_onboarding', 'sales'];
     const selectedEpcTiers = ['registered', 'verified', 'buyer'].filter((k) => Boolean(formData.audienceGroups?.[k]));
     const filtered = purposeConfigs.filter((p) => {
+      if (isLeadMarketingPanel) {
+        return LEAD_MARKETING_MAIN_PURPOSES.includes(p.purpose_id);
+      }
       const panelOk =
         !Array.isArray(p.applicable_panels) ||
         p.applicable_panels.length === 0 ||
@@ -726,12 +757,12 @@ export default function CreateCampaignWizard() {
       const epcGroups = Array.isArray(p.applicable_epc_groups) ? p.applicable_epc_groups : [];
       return epcGroups.length === 0 || epcGroups.some((g) => selectedEpcTiers.includes(g));
     });
-    if (formData.objective && !filtered.some((p) => p.purpose_id === formData.objective)) {
+    if (formData.objective && !filtered.some((p) => p.purpose_id === formData.objective) && !isLeadMarketingPanel) {
       const curr = purposeConfigs.find((p) => p.purpose_id === formData.objective);
       if (curr) return [curr, ...filtered];
     }
     return filtered;
-  }, [purposeConfigs, formData.objective, formData.audienceGroups]);
+  }, [purposeConfigs, formData.objective, formData.audienceGroups, isLeadMarketingPanel]);
 
   const activePurposeConfig = useMemo(() => {
     return purposeConfigs.find((p) => p.purpose_id === formData.objective) || null;
@@ -840,11 +871,14 @@ export default function CreateCampaignWizard() {
       group_ids: groupsCatalogList
         .filter((g) => (formData.selectedGroupNames || []).includes(g.name) && g._id)
         .map((g) => g._id),
+      subgroup_ids: Array.isArray(formData.selectedSubgroupIds) ? formData.selectedSubgroupIds : [],
       epc_types: Array.isArray(formData.selectedEpcTypes) ? formData.selectedEpcTypes : [],
       require_consent: Boolean(formData.require_consent),
       recipient_limit: formData.recipientLimit && Number(formData.recipientLimit) > 0 ? Number(formData.recipientLimit) : null,
       selected_recipient_emails: Array.isArray(formData.selectedRecipientEmails) ? formData.selectedRecipientEmails : [],
-      audience_search: formData.audienceSearch || ''
+      audience_search: formData.audienceSearch || '',
+      scope: isLeadMarketingPanel ? 'lead_marketing' : 'epc_marketing',
+      panel: isLeadMarketingPanel ? 'lead_marketing' : 'epc_marketing'
     };
   }, [
     marketingStates,
@@ -864,6 +898,7 @@ export default function CreateCampaignWizard() {
     formData.include_imported_leads,
     formData.selectedLeadSources,
     formData.selectedGroupNames,
+    formData.selectedSubgroupIds,
     formData.selectedEpcTypes,
     formData.require_consent,
     formData.recipientLimit,
@@ -892,6 +927,19 @@ export default function CreateCampaignWizard() {
       return {
         ...prev,
         selectedGroupNames: exists ? current.filter((g) => g !== groupName) : [...current, groupName]
+      };
+    });
+  };
+
+  const handleToggleSubgroupId = (sgId) => {
+    if (!sgId) return;
+    const idStr = String(sgId);
+    setFormData((prev) => {
+      const current = prev.selectedSubgroupIds || [];
+      const exists = current.includes(idStr);
+      return {
+        ...prev,
+        selectedSubgroupIds: exists ? current.filter((id) => id !== idStr) : [...current, idStr]
       };
     });
   };
@@ -1315,6 +1363,7 @@ export default function CreateCampaignWizard() {
         target_revenue: Number(selectedKitsRevenue || 0),
         target_messages: audienceCalculation.deduplicatedTotal,
         kit_ids: offeredKitIds,
+        panel: isLeadMarketingPanel ? 'lead_marketing' : 'epc_marketing',
         ...resolvedTargeting
       };
 
@@ -1322,16 +1371,105 @@ export default function CreateCampaignWizard() {
         ? await marketingHttp.put(`/campaigns/${editCampaignId}`, payload)
         : await marketingHttp.post('/campaigns', payload);
       if (res.data?.success) {
-        const prefix = window.location.pathname.startsWith('/admin-panel') ? '/admin-panel/marketing' : '/marketing-panel';
+        const prefix = isLeadMarketingPanel
+          ? '/lead-marketing-panel'
+          : window.location.pathname.startsWith('/admin-panel')
+            ? '/admin-panel/marketing'
+            : '/marketing-panel';
         navigate(`${prefix}/campaigns`);
       } else {
         setSubmitError(res.data?.message || 'Failed to save campaign.');
       }
     } catch (err) {
-      setSubmitError(extractApiError(err, 'Failed to save/launch campaign'));
+      const apiCode = err?.response?.data?.code;
+      const errMsg = extractApiError(err, 'Failed to save/launch campaign');
+      if (apiCode === 'PANEL_QUOTA_EXHAUSTED') {
+        setQuotaExhaustedModal({ open: true, message: errMsg });
+      }
+      setSubmitError(errMsg);
     } finally {
       setSavingCampaign(false);
     }
+  };
+
+  // Step-by-step validation guard: blocks advancing until previous/current steps are valid
+  const validateStep = (stepNum) => {
+    const ch = String(formData.channel || '').toUpperCase();
+    if (stepNum === 1) {
+      if (!String(formData.campaignName || '').trim()) {
+        return 'Step 1 incomplete: Campaign Name is required.';
+      }
+      if (!['EMAIL', 'WHATSAPP', 'BOTH'].includes(ch)) {
+        return 'Step 1 incomplete: Please select a Communication Channel.';
+      }
+      if (!String(formData.owner_email || '').trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.owner_email.trim())) {
+        return 'Step 1 incomplete: Valid Campaign Owner Email is required.';
+      }
+      if ((ch === 'EMAIL' || ch === 'BOTH') && !String(formData.sender_email || '').trim() && !formData.email_sender_id) {
+        return 'Step 1 incomplete: Sender Email Address is required for Email campaigns.';
+      }
+    } else if (stepNum === 2) {
+      if (previewLoading) {
+        return 'Step 2: Please wait while live audience count finishes loading.';
+      }
+      if (audienceCalculation.deduplicatedTotal === 0) {
+        return 'Step 2 incomplete: 0 eligible recipients matched. Adjust your area, group/segment, or audience filters.';
+      }
+    } else if (stepNum === 3) {
+      if (!String(formData.objective || '').trim()) {
+        return 'Step 3 incomplete: Please select a Campaign Purpose.';
+      }
+      const hasPrimaryCta = String(formData.ctaText || '').trim() && String(formData.destinationUrl || '').trim();
+      const hasBtnList = Array.isArray(formData.ctaButtons) && formData.ctaButtons.some((b) => b?.label && b?.target_url);
+      if (!hasPrimaryCta && !hasBtnList) {
+        return 'Step 3 incomplete: Primary CTA text and destination URL are required.';
+      }
+      if (formData.selectedKitIds.length > 0 && isMoqInvalid) {
+        return 'Step 3 incomplete: One or more selected kits have an invalid MOQ below store minimum.';
+      }
+      if (formData.hasCoupon && !String(formData.couponCode || '').trim()) {
+        return 'Step 3 incomplete: Coupon code is required when coupon offer is enabled.';
+      }
+    } else if (stepNum === 4) {
+      const hasEmailContent = Boolean(formData.selectedEmailTemplateId) || (
+        Boolean(String(formData.emailSubject || '').trim()) &&
+        Boolean(String(formData.customCreative?.headline || formData.customCreative?.customBodyText || '').trim())
+      );
+      const hasWaContent = Boolean(formData.selectedWhatsAppTemplateId) || Boolean(String(formData.customCreative?.whatsapp?.body || '').trim());
+      if ((ch === 'EMAIL' || ch === 'BOTH') && !hasEmailContent) {
+        return 'Step 4 incomplete: Email Subject and creative content (or preset template) are required.';
+      }
+      if ((ch === 'WHATSAPP' || ch === 'BOTH') && !hasWaContent) {
+        return 'Step 4 incomplete: WhatsApp message body (or preset template) is required.';
+      }
+    } else if (stepNum === 5) {
+      if (Number(formData.targetLeads || 0) < 0 || Number(formData.targetKitCount || 0) < 0 || Number(formData.targetEpcSignups || 0) < 0) {
+        return 'Step 5 incomplete: MIS target values cannot be negative.';
+      }
+    } else if (stepNum === 6) {
+      if (formData.launchMode === 'scheduled' && (!formData.scheduledDate || !formData.scheduledTime)) {
+        return 'Step 6 incomplete: Scheduled Date and Time are required for scheduled campaigns.';
+      }
+    }
+    return null;
+  };
+
+  const handleGoToStep = (targetStep) => {
+    if (targetStep <= currentStep) {
+      setSubmitError(null);
+      setCurrentStep(targetStep);
+      return;
+    }
+    for (let s = currentStep; s < targetStep; s++) {
+      const err = validateStep(s);
+      if (err) {
+        setSubmitError(err);
+        setCurrentStep(s);
+        return;
+      }
+    }
+    setSubmitError(null);
+    setCurrentStep(targetStep);
   };
 
   // Selected WhatsApp and Email template objects from DB templates
@@ -1382,7 +1520,7 @@ export default function CreateCampaignWizard() {
             <div>
               <p className="text-[10px] uppercase font-bold tracking-wider text-slate-400">Live Eligible Audience</p>
               <p className="text-sm font-black text-slate-900 dark:text-white">
-                {previewLoading ? 'Calculating...' : `${audienceCalculation.deduplicatedTotal.toLocaleString('en-IN')} EPCs`}
+                {previewLoading ? 'Calculating...' : `${audienceCalculation.deduplicatedTotal.toLocaleString('en-IN')} ${isLeadMarketingPanel ? 'Leads' : 'EPCs'}`}
               </p>
             </div>
           </div>
@@ -1412,7 +1550,7 @@ export default function CreateCampaignWizard() {
             return (
               <button
                 key={step.id}
-                onClick={() => setCurrentStep(step.id)}
+                onClick={() => handleGoToStep(step.id)}
                 className={`flex-1 py-2.5 px-2 rounded-xl text-left transition-all flex items-center gap-2.5 cursor-pointer ${isActive
                   ? 'bg-indigo-600 text-white shadow-xs'
                   : isDone
@@ -1856,51 +1994,55 @@ export default function CreateCampaignWizard() {
 
               {/* TARGET EPC AUDIENCE GROUPS & UPLOADED LEAD SOURCES */}
               <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs space-y-4">
-                <div className="flex items-center justify-between flex-wrap gap-2">
-                  <label className="text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider block">
-                    Target EPC Audience Groups (Deduplicated)
-                  </label>
-                  <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                    Active EPCs:{' '}
-                    <strong className="text-indigo-600 dark:text-indigo-400">{audienceCalculation.epcCount.toLocaleString('en-IN')}</strong>
-                  </span>
-                </div>
+                {!isLeadMarketingPanel && (
+                  <>
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <label className="text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider block">
+                        Target EPC Audience Groups (Deduplicated)
+                      </label>
+                      <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                        Active EPCs:{' '}
+                        <strong className="text-indigo-600 dark:text-indigo-400">{audienceCalculation.epcCount.toLocaleString('en-IN')}</strong>
+                      </span>
+                    </div>
 
-                <div className="grid grid-cols-3 gap-3">
-                  {[
-                    { key: 'registered', title: 'Registered EPC', desc: 'Completed basic signup' },
-                    { key: 'verified', title: 'Verified EPC', desc: 'GST & KYC approved' },
-                    { key: 'buyer', title: 'Buyer EPC', desc: '1+ historical kit purchase' }
-                  ].map(grp => (
-                    <label
-                      key={grp.key}
-                      className={`p-3 rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${formData.audienceGroups[grp.key]
-                        ? 'border-indigo-600 bg-indigo-50/50 dark:bg-indigo-950/30'
-                        : 'border-slate-200 dark:border-slate-700'
-                        }`}
-                    >
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="text-xs font-bold text-slate-900 dark:text-white">{grp.title}</span>
-                        <input
-                          type="checkbox"
-                          checked={formData.audienceGroups[grp.key]}
-                          onChange={(e) => setFormData({
-                            ...formData,
-                            audienceGroups: {
-                              ...formData.audienceGroups,
-                              [grp.key]: e.target.checked
-                            }
-                          })}
-                          className="rounded-sm text-indigo-600"
-                        />
-                      </div>
-                      <p className="text-[10px] text-slate-500">{grp.desc}</p>
-                    </label>
-                  ))}
-                </div>
+                    <div className="grid grid-cols-3 gap-3">
+                      {[
+                        { key: 'registered', title: 'Registered EPC', desc: 'Completed basic signup' },
+                        { key: 'verified', title: 'Verified EPC', desc: 'GST & KYC approved' },
+                        { key: 'buyer', title: 'Buyer EPC', desc: '1+ historical kit purchase' }
+                      ].map(grp => (
+                        <label
+                          key={grp.key}
+                          className={`p-3 rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${formData.audienceGroups[grp.key]
+                            ? 'border-indigo-600 bg-indigo-50/50 dark:bg-indigo-950/30'
+                            : 'border-slate-200 dark:border-slate-700'
+                            }`}
+                        >
+                          <div className="flex items-center justify-between mb-1">
+                            <span className="text-xs font-bold text-slate-900 dark:text-white">{grp.title}</span>
+                            <input
+                              type="checkbox"
+                              checked={formData.audienceGroups[grp.key]}
+                              onChange={(e) => setFormData({
+                                ...formData,
+                                audienceGroups: {
+                                  ...formData.audienceGroups,
+                                  [grp.key]: e.target.checked
+                                }
+                              })}
+                              className="rounded-sm text-indigo-600"
+                            />
+                          </div>
+                          <p className="text-[10px] text-slate-500">{grp.desc}</p>
+                        </label>
+                      ))}
+                    </div>
+                  </>
+                )}
 
                 {/* EPC Type Sub-Filter (from Settings -> EPC Types) */}
-                {epcTypesCatalogList.length > 0 && (
+                {!isLeadMarketingPanel && epcTypesCatalogList.length > 0 && (
                   <div className="pt-3 border-t border-slate-100 dark:border-slate-700/60 space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <div>
@@ -1944,123 +2086,127 @@ export default function CreateCampaignWizard() {
                 )}
 
                 {/* Consent & Uploaded / Website EPC Lead Source Inclusion */}
-                <div className="pt-3 border-t border-slate-100 dark:border-slate-700/60 space-y-3 text-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex flex-wrap items-center gap-4">
-                      <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-700 dark:text-slate-200">
-                        <input
-                          type="checkbox"
-                          checked={formData.require_consent}
-                          onChange={(e) => setFormData({ ...formData, require_consent: e.target.checked })}
-                          className="rounded-sm text-indigo-600"
-                        />
-                        <span>Enforce explicit opt-in channel consent</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-700 dark:text-slate-200">
-                        <input
-                          type="checkbox"
-                          checked={formData.include_imported_leads}
-                          onChange={(e) => setFormData({ ...formData, include_imported_leads: e.target.checked })}
-                          className="rounded-sm text-indigo-600"
-                        />
-                        <span>Include CSV / Website EPC Leads</span>
-                      </label>
-                    </div>
-                    <span className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                      Uploaded EPCs / Web Leads / Converted EPCs: {audienceCalculation.leadsCount.toLocaleString('en-IN')}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-emerald-700 dark:text-emerald-300 bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200/70 dark:border-emerald-800/50 rounded-lg px-2.5 py-1.5">
-                    All EPCs (Admin, BDE &amp; Website EPCs — registered, with or without GSTIN) are included automatically. From Lead Marketing, ONLY leads who submit GSTIN or sign up / log in from the EPC Portal are included here; normal non-EPC leads stay out.
-                  </p>
-
-                  {formData.include_imported_leads && (
-                    <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 space-y-2.5">
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                        <div>
-                          <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider block">
-                            Select Lead / EPC Upload Origins to Include in Audience
-                          </span>
-                          <p className="text-[11px] text-slate-500">
-                            Choose where uploaded leads or website EPC inquiries should be pulled from (from live database).
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setFormData((prev) => ({ ...prev, selectedLeadSources: [] }))}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-all shrink-0 ${(formData.selectedLeadSources || []).length === 0
-                            ? 'bg-indigo-600 text-white shadow-xs'
-                            : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                            }`}
-                        >
-                          All Sources Included
-                        </button>
+                {!isLeadMarketingPanel && (
+                  <div className="pt-3 border-t border-slate-100 dark:border-slate-700/60 space-y-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-4">
+                        <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-700 dark:text-slate-200">
+                          <input
+                            type="checkbox"
+                            checked={formData.require_consent}
+                            onChange={(e) => setFormData({ ...formData, require_consent: e.target.checked })}
+                            className="rounded-sm text-indigo-600"
+                          />
+                          <span>Enforce explicit opt-in channel consent</span>
+                        </label>
+                        <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-700 dark:text-slate-200">
+                          <input
+                            type="checkbox"
+                            checked={formData.include_imported_leads}
+                            onChange={(e) => setFormData({ ...formData, include_imported_leads: e.target.checked })}
+                            className="rounded-sm text-indigo-600"
+                          />
+                          <span>Include CSV / Website EPC Leads</span>
+                        </label>
                       </div>
-
-                      {leadSourcesList.length === 0 ? (
-                        <p className="text-[11px] text-slate-400">
-                          No uploaded CSV/Excel batches or website inquiry lead sources recorded yet. Upload EPC leads under Contact &amp; Audience Management.
-                        </p>
-                      ) : (() => {
-                        const cleanSources = leadSourcesList.filter((src) => !/^\d+$/.test(String(src.label || src.value || '').trim()));
-                        const numericSources = leadSourcesList.filter((src) => /^\d+$/.test(String(src.label || src.value || '').trim()));
-                        const displayedSources = showNumericLeadSources ? leadSourcesList : cleanSources;
-                        return (
-                          <div className="space-y-2.5">
-                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-72 overflow-y-auto pr-1">
-                              {displayedSources.map((src) => {
-                                const isChecked = (formData.selectedLeadSources || []).includes(src.value);
-                                return (
-                                  <label
-                                    key={src.value}
-                                    className={`p-2.5 rounded-xl border cursor-pointer flex items-center justify-between gap-2 transition-all ${isChecked
-                                      ? 'border-indigo-600 bg-indigo-50/70 dark:bg-indigo-950/40'
-                                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-slate-300'
-                                      }`}
-                                  >
-                                    <div className="min-w-0">
-                                      <div className="text-xs font-bold text-slate-800 dark:text-white truncate">{src.label}</div>
-                                      <div className="text-[10px] text-slate-500">
-                                        {Number(src.count || 0).toLocaleString('en-IN')} leads • {Number(src.email_count || 0).toLocaleString('en-IN')} email
-                                      </div>
-                                    </div>
-                                    <input
-                                      type="checkbox"
-                                      checked={isChecked}
-                                      onChange={() => handleToggleLeadSource(src.value)}
-                                      className="rounded-sm text-indigo-600 shrink-0"
-                                    />
-                                  </label>
-                                );
-                              })}
-                            </div>
-                            {numericSources.length > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => setShowNumericLeadSources((p) => !p)}
-                                className="text-[11px] font-bold text-indigo-600 hover:underline cursor-pointer"
-                              >
-                                {showNumericLeadSources
-                                  ? `Hide ${numericSources.length} Numeric Import Batch Codes`
-                                  : `Show ${numericSources.length} Numeric Import Batch Codes (17, 18, 970...)`}
-                              </button>
-                            )}
-                          </div>
-                        );
-                      })()}
+                      <span className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                        Uploaded EPCs / Web Leads / Converted EPCs: {audienceCalculation.leadsCount.toLocaleString('en-IN')}
+                      </span>
                     </div>
-                  )}
-                </div>
+                    <p className="text-[11px] text-emerald-700 dark:text-emerald-300 bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200/70 dark:border-emerald-800/50 rounded-lg px-2.5 py-1.5">
+                      All EPCs (Admin, BDE &amp; Website EPCs — registered, with or without GSTIN) are included automatically. From Lead Marketing, ONLY leads who submit GSTIN or sign up / log in from the EPC Portal are included here; normal non-EPC leads stay out.
+                    </p>
+
+                    {formData.include_imported_leads && (
+                      <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 space-y-2.5">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div>
+                            <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider block">
+                              Select Lead / EPC Upload Origins to Include in Audience
+                            </span>
+                            <p className="text-[11px] text-slate-500">
+                              Choose where uploaded leads or website EPC inquiries should be pulled from (from live database).
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setFormData((prev) => ({ ...prev, selectedLeadSources: [] }))}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-all shrink-0 ${(formData.selectedLeadSources || []).length === 0
+                              ? 'bg-indigo-600 text-white shadow-xs'
+                              : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                              }`}
+                          >
+                            All Sources Included
+                          </button>
+                        </div>
+
+                        {leadSourcesList.length === 0 ? (
+                          <p className="text-[11px] text-slate-400">
+                            No uploaded CSV/Excel batches or website inquiry lead sources recorded yet. Upload EPC leads under Contact &amp; Audience Management.
+                          </p>
+                        ) : (() => {
+                          const cleanSources = leadSourcesList.filter((src) => !/^\d+$/.test(String(src.label || src.value || '').trim()));
+                          const numericSources = leadSourcesList.filter((src) => /^\d+$/.test(String(src.label || src.value || '').trim()));
+                          const displayedSources = showNumericLeadSources ? leadSourcesList : cleanSources;
+                          return (
+                            <div className="space-y-2.5">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-72 overflow-y-auto pr-1">
+                                {displayedSources.map((src) => {
+                                  const isChecked = (formData.selectedLeadSources || []).includes(src.value);
+                                  return (
+                                    <label
+                                      key={src.value}
+                                      className={`p-2.5 rounded-xl border cursor-pointer flex items-center justify-between gap-2 transition-all ${isChecked
+                                        ? 'border-indigo-600 bg-indigo-50/70 dark:bg-indigo-950/40'
+                                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-slate-300'
+                                        }`}
+                                    >
+                                      <div className="min-w-0">
+                                        <div className="text-xs font-bold text-slate-800 dark:text-white truncate">{src.label}</div>
+                                        <div className="text-[10px] text-slate-500">
+                                          {Number(src.count || 0).toLocaleString('en-IN')} leads • {Number(src.email_count || 0).toLocaleString('en-IN')} email
+                                        </div>
+                                      </div>
+                                      <input
+                                        type="checkbox"
+                                        checked={isChecked}
+                                        onChange={() => handleToggleLeadSource(src.value)}
+                                        className="rounded-sm text-indigo-600 shrink-0"
+                                      />
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                              {numericSources.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setShowNumericLeadSources((p) => !p)}
+                                  className="text-[11px] font-bold text-indigo-600 hover:underline cursor-pointer"
+                                >
+                                  {showNumericLeadSources
+                                    ? `Hide ${numericSources.length} Numeric Import Batch Codes`
+                                    : `Show ${numericSources.length} Numeric Import Batch Codes (17, 18, 970...)`}
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Kit-wise & Custom Group Filter (shared with Lead Marketing & Bulk Upload) */}
-                <div className="pt-2 border-t border-slate-100 dark:border-slate-700/60 space-y-2">
+                <div className={`${isLeadMarketingPanel ? '' : 'pt-2 border-t border-slate-100 dark:border-slate-700/60'} space-y-2`}>
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider block">
-                        Filter by Kit-wise / Custom Group(s)
+                        {isLeadMarketingPanel ? 'Filter by Uploaded Group / Segment(s)' : 'Filter by Kit-wise / Custom Group(s)'}
                       </label>
                       <p className="text-[11px] text-slate-500">
-                        Optional: Target EPCs / Uploaded Leads tagged with specific Kit or Custom Groups.
+                        {isLeadMarketingPanel
+                          ? 'Target only uploaded/manual leads belonging to the selected group(s).'
+                          : 'Optional: Target EPCs / Uploaded Leads tagged with specific Kit or Custom Groups.'}
                       </p>
                     </div>
                     {(formData.selectedGroupNames || []).length > 0 && (
@@ -2102,73 +2248,119 @@ export default function CreateCampaignWizard() {
                   )}
                 </div>
 
-                {/* Live Industry Preference Filter (DB Industries) */}
-                <div className="pt-2 border-t border-slate-100 dark:border-slate-700/60">
-                  <div className="flex items-center justify-between mb-2">
-                    <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider block">
-                      Filter by EPC Industry Interest (Buyer Preferences)
-                    </label>
-                    {!hasAnyEpcGroup ? (
-                      <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700">
-                        Uploaded Leads Only Mode
-                      </span>
-                    ) : isOnlyRegistered ? (
-                      <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700">
-                        Disabled for Registered-Only EPCs
-                      </span>
-                    ) : (
-                      <span className="text-[10px] text-slate-400">
-                        Live EPC audience filter
-                      </span>
-                    )}
-                  </div>
-
-                  {!hasAnyEpcGroup ? (
-                    <div className="p-3 bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/60 rounded-xl text-xs text-amber-800 dark:text-amber-300">
-                      Targeting uploaded CSV / Website EPC lead sources only (all 3 EPC checkboxes unchecked).
-                    </div>
-                  ) : isOnlyRegistered ? (
-                    <div className="p-3.5 bg-amber-50/90 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/60 rounded-xl flex items-start gap-2.5 text-xs text-amber-800 dark:text-amber-300">
-                      <FaInfoCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                {/* Lead Sub-Groups Filter (Lead Marketing Panel) */}
+                {isLeadMarketingPanel && lmSubgroupsList.length > 0 && (
+                  <div className="pt-3 border-t border-slate-100 dark:border-slate-700/60 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
                       <div>
-                        <p className="font-bold">Industry filter is disabled for newly registered EPCs</p>
-                        <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-0.5 leading-relaxed">
-                          Eligible count: <strong>{audienceCalculation.deduplicatedTotal.toLocaleString('en-IN')} contractors</strong>.
+                        <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider block">
+                          Filter by Lead Sub-Group(s)
+                        </label>
+                        <p className="text-[11px] text-slate-500">
+                          Filter uploaded leads by the Sub-Groups tagged during bulk upload or lead creation.
                         </p>
                       </div>
+                      {(formData.selectedSubgroupIds || []).length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setFormData((prev) => ({ ...prev, selectedSubgroupIds: [] }))}
+                          className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200 cursor-pointer shrink-0"
+                        >
+                          Clear Sub-Groups ({formData.selectedSubgroupIds.length})
+                        </button>
+                      )}
                     </div>
-                  ) : (
                     <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setFormData({ ...formData, industryPreference: 'ALL' })}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${(formData.industryPreference || 'ALL') === 'ALL'
-                          ? 'bg-indigo-600 text-white shadow-xs'
-                          : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200'
-                          }`}
-                      >
-                        All Industries
-                      </button>
-                      {industriesList.map((ind) => {
-                        const indId = String(ind._id);
-                        const isSelected = formData.industryPreference === indId;
+                      {lmSubgroupsList.map((sg) => {
+                        const sgId = String(sg._id || sg.id);
+                        const isSelected = (formData.selectedSubgroupIds || []).includes(sgId);
                         return (
                           <button
-                            key={indId}
+                            key={sgId}
                             type="button"
-                            onClick={() => setFormData({ ...formData, industryPreference: indId })}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${isSelected
-                              ? 'bg-indigo-600 text-white shadow-xs'
-                              : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200'
+                            onClick={() => handleToggleSubgroupId(sgId)}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer inline-flex items-center gap-1.5 ${isSelected
+                              ? 'bg-teal-600 text-white border-teal-600 shadow-xs'
+                              : 'bg-slate-50 dark:bg-slate-900/40 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-teal-400'
                               }`}
                           >
-                            {ind.name}
+                            <span>{sg.name}</span>
                           </button>
                         );
                       })}
                     </div>
-                  )}
-                </div>
+                  </div>
+                )}
+
+                {/* Live Industry Preference Filter (DB Industries) */}
+                {!isLeadMarketingPanel && (
+                  <div className="pt-2 border-t border-slate-100 dark:border-slate-700/60">
+                    <div className="flex items-center justify-between mb-2">
+                      <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider block">
+                        Filter by EPC Industry Interest (Buyer Preferences)
+                      </label>
+                      {!hasAnyEpcGroup ? (
+                        <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700">
+                          Uploaded Leads Only Mode
+                        </span>
+                      ) : isOnlyRegistered ? (
+                        <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700">
+                          Disabled for Registered-Only EPCs
+                        </span>
+                      ) : (
+                        <span className="text-[10px] text-slate-400">
+                          Live EPC audience filter
+                        </span>
+                      )}
+                    </div>
+
+                    {!hasAnyEpcGroup ? (
+                      <div className="p-3 bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/60 rounded-xl text-xs text-amber-800 dark:text-amber-300">
+                        Targeting uploaded CSV / Website EPC lead sources only (all 3 EPC checkboxes unchecked).
+                      </div>
+                    ) : isOnlyRegistered ? (
+                      <div className="p-3.5 bg-amber-50/90 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/60 rounded-xl flex items-start gap-2.5 text-xs text-amber-800 dark:text-amber-300">
+                        <FaInfoCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                        <div>
+                          <p className="font-bold">Industry filter is disabled for newly registered EPCs</p>
+                          <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-0.5 leading-relaxed">
+                            Eligible count: <strong>{audienceCalculation.deduplicatedTotal.toLocaleString('en-IN')} contractors</strong>.
+                          </p>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setFormData({ ...formData, industryPreference: 'ALL' })}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${(formData.industryPreference || 'ALL') === 'ALL'
+                            ? 'bg-indigo-600 text-white shadow-xs'
+                            : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200'
+                            }`}
+                        >
+                          All Industries
+                        </button>
+                        {industriesList.map((ind) => {
+                          const indId = String(ind._id);
+                          const isSelected = formData.industryPreference === indId;
+                          return (
+                            <button
+                              key={indId}
+                              type="button"
+                              onClick={() => setFormData({ ...formData, industryPreference: indId })}
+                              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${isSelected
+                                ? 'bg-indigo-600 text-white shadow-xs'
+                                : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200'
+                                }`}
+                            >
+                              {ind.name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Location Basis & Purchase Activity Filters */}
                 <div className="pt-2 border-t border-slate-100 dark:border-slate-700/60 grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
@@ -3709,7 +3901,7 @@ export default function CreateCampaignWizard() {
         {currentStep < 7 ? (
           <button
             type="button"
-            onClick={() => setCurrentStep(prev => Math.min(prev + 1, 7))}
+            onClick={() => handleGoToStep(Math.min(currentStep + 1, 7))}
             className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-2 shadow-xs cursor-pointer transition-all"
           >
             Next Step <FaArrowRight className="w-3 h-3" />
@@ -3725,6 +3917,48 @@ export default function CreateCampaignWizard() {
           </button>
         )}
       </div>
+      {/* Quota Exhausted Pop-up Modal */}
+      {quotaExhaustedModal.open && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="bg-white dark:bg-slate-800 rounded-2xl border border-rose-200 dark:border-rose-800 max-w-md w-full p-6 shadow-xl space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                <FaExclamationTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-black text-slate-900 dark:text-white">
+                  Email Quota Khatam Ho Gaya Hai
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {isLeadMarketingPanel ? 'Lead Marketing Panel' : 'EPC Marketing Panel'}
+                </p>
+              </div>
+            </div>
+            <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/50 rounded-xl p-3">
+              {quotaExhaustedModal.message || 'Aapka Email Quota khatam ho gaya hai. Kripya Email Quota & Usage me jakar quota allocate ya top-up karein.'}
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setQuotaExhaustedModal({ open: false, message: '' })}
+                className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold cursor-pointer"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setQuotaExhaustedModal({ open: false, message: '' });
+                  navigate(isLeadMarketingPanel ? '/lead-marketing-panel/email-quota' : '/marketing-panel/email-quota');
+                }}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
+              >
+                Go to Email Quota
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

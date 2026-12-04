@@ -49,6 +49,8 @@ const buildDefaultLeadForm = () => ({
   audience_mode: 'dynamic', // 'dynamic' | 'manual'
   target_primary_segments: [],
   target_subgroup_ids: [],
+  target_group_ids: [],
+  target_group_names: [],
   country_names: [],
   state_names: [],
   district_names: [],
@@ -147,13 +149,13 @@ export default function LeadEmailCampaignsPage() {
         const firstPurpose = (md.purposes || [])[0] || null;
         const builtInit = firstPurpose
           ? buildCreativeFromPurposeSubHeading(
-              firstPurpose.purpose_id,
-              firstPurpose.default_sub_heading,
-              md.purposes || [],
-              [],
-              md.platform_profile || null,
-              md.kits || []
-            )
+            firstPurpose.purpose_id,
+            firstPurpose.default_sub_heading,
+            md.purposes || [],
+            [],
+            md.platform_profile || null,
+            md.kits || []
+          )
           : null;
         const defBtns = Array.isArray(firstPurpose?.cta_buttons) ? firstPurpose.cta_buttons : [];
         const defBtn = defBtns.find((b) => b?.is_default) || defBtns[0] || null;
@@ -168,19 +170,19 @@ export default function LeadEmailCampaignsPage() {
             'General Promotional',
           attribution_window_days: Number(
             md.settings?.attribution_config?.attribution_window_days ||
-              md.settings?.attribution_config?.default_window_days ||
-              30
+            md.settings?.attribution_config?.default_window_days ||
+            30
           ),
           ...(firstPurpose && !prev.purpose_id
             ? {
-                purpose_id: firstPurpose.purpose_id,
-                campaign_objective: prev.campaign_objective || firstPurpose.label || firstPurpose.purpose_id,
-                cta_text: prev.cta_text || defBtn?.label || builtInit?.ctaText || firstPurpose.cta_text || '',
-                landing_page_url: prev.landing_page_url || defBtn?.target_url || builtInit?.destinationUrl || firstPurpose.destination_url || '',
-                cta_buttons: defBtns,
-                subject: prev.subject || builtInit?.emailSubject || '',
-                preview_text: prev.preview_text || builtInit?.emailPreviewText || ''
-              }
+              purpose_id: firstPurpose.purpose_id,
+              campaign_objective: prev.campaign_objective || firstPurpose.label || firstPurpose.purpose_id,
+              cta_text: prev.cta_text || defBtn?.label || builtInit?.ctaText || firstPurpose.cta_text || '',
+              landing_page_url: prev.landing_page_url || defBtn?.target_url || builtInit?.destinationUrl || firstPurpose.destination_url || '',
+              cta_buttons: defBtns,
+              subject: prev.subject || builtInit?.emailSubject || '',
+              preview_text: prev.preview_text || builtInit?.emailPreviewText || ''
+            }
             : {})
         }));
         if (builtInit && !editQueryId) {
@@ -195,8 +197,10 @@ export default function LeadEmailCampaignsPage() {
             const stName = tPrefill?.state_name || searchParams.get('state_name') || '';
             const clName = tPrefill?.cluster_name || searchParams.get('cluster_name') || '';
             const distName = tPrefill?.district_name || searchParams.get('district_name') || '';
-            const segKey = tPrefill?.primary_segment_key || '';
+            const segKey = tPrefill?.primary_segment_key || searchParams.get('segment') || '';
             const sgId = tPrefill?.subgroup_id || '';
+            const grpId = tPrefill?.group_id || '';
+            const grpName = tPrefill?.group_name || tPrefill?.group || searchParams.get('group') || '';
             const lStatus = tPrefill?.lead_status || '';
             const bdeId = tPrefill?.assigned_bde_id || '';
 
@@ -209,6 +213,13 @@ export default function LeadEmailCampaignsPage() {
             const matchedDistrict = distName
               ? (md.districts || []).find((d) => String(d.name || '').trim().toLowerCase() === distName.trim().toLowerCase())?.name || distName
               : '';
+            const matchedGroup = (grpId || grpName)
+              ? (md.groups || []).find(
+                  (g) =>
+                    (grpId && String(g._id) === String(grpId)) ||
+                    (grpName && String(g.name || '').trim().toLowerCase() === grpName.trim().toLowerCase())
+                )
+              : null;
 
             setForm((prev) => ({
               ...prev,
@@ -219,6 +230,8 @@ export default function LeadEmailCampaignsPage() {
               district_names: matchedDistrict ? [matchedDistrict] : prev.district_names,
               target_primary_segments: segKey ? [segKey] : prev.target_primary_segments,
               target_subgroup_ids: sgId ? [sgId] : prev.target_subgroup_ids,
+              target_group_ids: matchedGroup?._id ? [String(matchedGroup._id)] : prev.target_group_ids,
+              target_group_names: (matchedGroup?.name || grpName) ? [matchedGroup?.name || grpName] : prev.target_group_names,
               target_lead_statuses: lStatus ? [lStatus] : prev.target_lead_statuses,
               target_bde_ids: bdeId && bdeId !== 'UNASSIGNED' ? [bdeId] : prev.target_bde_ids
             }));
@@ -283,10 +296,10 @@ export default function LeadEmailCampaignsPage() {
         destinationUrl: form.landing_page_url,
         ctaButtons: Array.isArray(form.cta_buttons) && form.cta_buttons.length > 0
           ? form.cta_buttons.map((b) => ({
-              id: b.button_key || b.label,
-              text: b.label || form.cta_text,
-              url: b.target_url || form.landing_page_url
-            }))
+            id: b.button_key || b.label,
+            text: b.label || form.cta_text,
+            url: b.target_url || form.landing_page_url
+          }))
           : creative.ctaButtons
       }
     });
@@ -300,15 +313,17 @@ export default function LeadEmailCampaignsPage() {
         form.audience_mode === 'manual'
           ? { manual_lead_ids: form.manual_lead_ids }
           : {
-              target_primary_segments: form.target_primary_segments,
-              target_subgroup_ids: form.target_subgroup_ids,
-              country_names: form.country_names,
-              state_names: form.state_names,
-              district_names: form.district_names,
-              cluster_names: form.cluster_names,
-              target_lead_statuses: form.target_lead_statuses,
-              target_bde_ids: form.target_bde_ids
-            };
+            target_primary_segments: form.target_primary_segments,
+            target_subgroup_ids: form.target_subgroup_ids,
+            target_group_ids: form.target_group_ids,
+            target_group_names: form.target_group_names,
+            country_names: form.country_names,
+            state_names: form.state_names,
+            district_names: form.district_names,
+            cluster_names: form.cluster_names,
+            target_lead_statuses: form.target_lead_statuses,
+            target_bde_ids: form.target_bde_ids
+          };
       const res = await leadMarketingHttp.post('/campaigns/preview-audience', payload);
       if (res.data?.success && res.data?.data) {
         setAudiencePreview(res.data.data);
@@ -387,10 +402,10 @@ export default function LeadEmailCampaignsPage() {
       cta_buttons: pBtns,
       ...(overwriteCopy
         ? {
-            composer_mode: 'visual',
-            subject: built.emailSubject || prev.subject,
-            preview_text: built.emailPreviewText || prev.preview_text
-          }
+          composer_mode: 'visual',
+          subject: built.emailSubject || prev.subject,
+          preview_text: built.emailPreviewText || prev.preview_text
+        }
         : {})
     }));
   };
@@ -438,6 +453,8 @@ export default function LeadEmailCampaignsPage() {
         attribution_window_days: Number(form.attribution_window_days || 30),
         target_primary_segments: form.audience_mode === 'dynamic' ? form.target_primary_segments : [],
         target_subgroup_ids: form.audience_mode === 'dynamic' ? form.target_subgroup_ids : [],
+        target_group_ids: form.audience_mode === 'dynamic' ? form.target_group_ids : [],
+        target_group_names: form.audience_mode === 'dynamic' ? form.target_group_names : [],
         country_names: form.audience_mode === 'dynamic' ? form.country_names : [],
         state_names: form.audience_mode === 'dynamic' ? form.state_names : [],
         district_names: form.audience_mode === 'dynamic' ? form.district_names : [],
@@ -501,6 +518,8 @@ export default function LeadEmailCampaignsPage() {
       audience_mode: isManual ? 'manual' : 'dynamic',
       target_primary_segments: camp.target_primary_segments || [],
       target_subgroup_ids: (camp.target_subgroup_ids || []).map(String),
+      target_group_ids: (camp.target_group_ids || []).map(String),
+      target_group_names: camp.target_group_names || [],
       country_names: camp.country_names || [],
       state_names: camp.state_names || [],
       district_names: camp.district_names || [],
@@ -617,43 +636,29 @@ export default function LeadEmailCampaignsPage() {
           <button
             type="button"
             onClick={() => setViewMode('list')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer ${
-              viewMode === 'list'
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer ${viewMode === 'list'
                 ? 'bg-slate-900 dark:bg-teal-600 text-white'
                 : 'border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900'
-            }`}
+              }`}
           >
             All Campaigns ({campaigns.length})
           </button>
           <button
             type="button"
-            onClick={() => {
-              setEditingCampaignId('');
-              setSearchParams({});
-              setForm((prev) => ({ ...buildDefaultLeadForm(), email_sender_id: prev.email_sender_id || '' }));
-              setCreative({ ...DEFAULT_EXECUTIVE_CREATIVE });
-              if (leadPurposes[0]) applyLeadPurpose(leadPurposes[0], true);
-              setViewMode('create');
-              setBuilderStep(1);
-            }}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer ${
-              viewMode === 'create'
-                ? 'bg-teal-600 text-white'
-                : 'bg-teal-600 hover:bg-teal-700 text-white'
-            }`}
+            onClick={() => navigate('/lead-marketing-panel/create-campaign')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer bg-teal-600 hover:bg-teal-700 text-white"
           >
-            <FaPlus /> Create Email Campaign
+            <FaPlus /> Create Campaign (7-Step Wizard)
           </button>
         </div>
       </div>
 
       {banner && (
         <div
-          className={`p-3 rounded-xl text-xs font-semibold border ${
-            banner.type === 'error'
+          className={`p-3 rounded-xl text-xs font-semibold border ${banner.type === 'error'
               ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300'
               : 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
-          }`}
+            }`}
         >
           {banner.text}
         </div>
@@ -677,11 +682,10 @@ export default function LeadEmailCampaignsPage() {
                 key={st.id}
                 type="button"
                 onClick={() => setStatusFilter(st.id)}
-                className={`px-3 py-1 rounded-full cursor-pointer transition ${
-                  statusFilter === st.id
+                className={`px-3 py-1 rounded-full cursor-pointer transition ${statusFilter === st.id
                     ? st.cls
                     : 'bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-                }`}
+                  }`}
               >
                 {st.label}
               </button>
@@ -750,8 +754,7 @@ export default function LeadEmailCampaignsPage() {
                     </td>
                     <td className="px-4 py-3">
                       <span
-                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                          c.status === 'running'
+                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase ${c.status === 'running'
                             ? 'bg-emerald-500/15 text-emerald-600 border border-emerald-500/30'
                             : c.status === 'completed'
                               ? 'bg-teal-100 text-teal-700 dark:bg-teal-950/50 dark:text-teal-300'
@@ -762,7 +765,7 @@ export default function LeadEmailCampaignsPage() {
                                   : c.status === 'scheduled'
                                     ? 'bg-blue-100 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300'
                                     : 'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
-                        }`}
+                          }`}
                       >
                         {c.status}
                       </span>
@@ -813,13 +816,12 @@ export default function LeadEmailCampaignsPage() {
                   key={st.num}
                   type="button"
                   onClick={() => setBuilderStep(st.num)}
-                  className={`px-3.5 py-2 rounded-xl cursor-pointer transition ${
-                    builderStep === st.num
+                  className={`px-3.5 py-2 rounded-xl cursor-pointer transition ${builderStep === st.num
                       ? 'bg-teal-600 text-white'
                       : builderStep > st.num
                         ? 'bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
                         : 'bg-slate-100 dark:bg-slate-900 text-slate-500'
-                  }`}
+                    }`}
                 >
                   {st.title}
                 </button>
@@ -1054,18 +1056,16 @@ export default function LeadEmailCampaignsPage() {
                       <button
                         type="button"
                         onClick={() => setForm((f) => ({ ...f, audience_mode: 'dynamic' }))}
-                        className={`px-3 py-1 rounded-lg font-bold cursor-pointer ${
-                          form.audience_mode === 'dynamic' ? 'bg-teal-600 text-white' : 'bg-slate-100 dark:bg-slate-700'
-                        }`}
+                        className={`px-3 py-1 rounded-lg font-bold cursor-pointer ${form.audience_mode === 'dynamic' ? 'bg-teal-600 text-white' : 'bg-slate-100 dark:bg-slate-700'
+                          }`}
                       >
                         Dynamic Filters &amp; Geo
                       </button>
                       <button
                         type="button"
                         onClick={() => setForm((f) => ({ ...f, audience_mode: 'manual' }))}
-                        className={`px-3 py-1 rounded-lg font-bold cursor-pointer ${
-                          form.audience_mode === 'manual' ? 'bg-teal-600 text-white' : 'bg-slate-100 dark:bg-slate-700'
-                        }`}
+                        className={`px-3 py-1 rounded-lg font-bold cursor-pointer ${form.audience_mode === 'manual' ? 'bg-teal-600 text-white' : 'bg-slate-100 dark:bg-slate-700'
+                          }`}
                       >
                         Manual Lead Picker
                       </button>
@@ -1084,11 +1084,10 @@ export default function LeadEmailCampaignsPage() {
                                 key={ps.key}
                                 type="button"
                                 onClick={() => toggleArrayVal('target_primary_segments', ps.key)}
-                                className={`px-3 py-1.5 rounded-xl border font-bold cursor-pointer flex items-center gap-1.5 ${
-                                  active
+                                className={`px-3 py-1.5 rounded-xl border font-bold cursor-pointer flex items-center gap-1.5 ${active
                                     ? 'bg-teal-600 text-white border-teal-600'
                                     : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-600'
-                                }`}
+                                  }`}
                               >
                                 {active && <FaCheck />} {ps.label}
                               </button>
@@ -1096,6 +1095,49 @@ export default function LeadEmailCampaignsPage() {
                           })}
                         </div>
                       </div>
+
+                      {(meta.groups || []).length > 0 && (
+                        <div>
+                          <label className="block font-bold mb-1.5">Secondary Segments / Groups (Multi-select)</label>
+                          <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto p-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                            {(meta.groups || []).map((grp) => {
+                              const gId = String(grp._id);
+                              const gName = grp.name;
+                              const active =
+                                (form.target_group_ids || []).includes(gId) ||
+                                (form.target_group_names || []).some(
+                                  (n) => String(n).trim().toLowerCase() === String(gName).trim().toLowerCase()
+                                );
+                              return (
+                                <button
+                                  key={gId}
+                                  type="button"
+                                  onClick={() => {
+                                    setForm((f) => {
+                                      const nextIds = active
+                                        ? (f.target_group_ids || []).filter((id) => id !== gId)
+                                        : Array.from(new Set([...(f.target_group_ids || []), gId]));
+                                      const nextNames = active
+                                        ? (f.target_group_names || []).filter(
+                                            (n) => String(n).trim().toLowerCase() !== String(gName).trim().toLowerCase()
+                                          )
+                                        : Array.from(new Set([...(f.target_group_names || []), gName]));
+                                      return { ...f, target_group_ids: nextIds, target_group_names: nextNames };
+                                    });
+                                  }}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                                    active
+                                      ? 'bg-indigo-600 text-white border-indigo-600'
+                                      : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-600'
+                                  }`}
+                                >
+                                  {gName}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
 
                       <div>
                         <label className="block font-bold mb-1.5">Sub-Groups (Multi-select)</label>
@@ -1107,11 +1149,10 @@ export default function LeadEmailCampaignsPage() {
                                 key={sg._id}
                                 type="button"
                                 onClick={() => toggleArrayVal('target_subgroup_ids', sg._id)}
-                                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
-                                  active
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${active
                                     ? 'bg-teal-600 text-white border-teal-600'
                                     : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-600'
-                                }`}
+                                  }`}
                               >
                                 {sg.name}
                               </button>
@@ -1182,9 +1223,8 @@ export default function LeadEmailCampaignsPage() {
                                   key={statusName}
                                   type="button"
                                   onClick={() => toggleArrayVal('target_lead_statuses', statusName)}
-                                  className={`px-2 py-1 rounded-lg border text-[11px] cursor-pointer ${
-                                    active ? 'bg-slate-900 text-white border-slate-900 dark:bg-teal-600' : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700'
-                                  }`}
+                                  className={`px-2 py-1 rounded-lg border text-[11px] cursor-pointer ${active ? 'bg-slate-900 text-white border-slate-900 dark:bg-teal-600' : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700'
+                                    }`}
                                 >
                                   {statusName}
                                 </button>
@@ -1234,9 +1274,8 @@ export default function LeadEmailCampaignsPage() {
                                     prev.some((x) => x._id === lead._id) ? prev.filter((x) => x._id !== lead._id) : [...prev, lead]
                                   );
                                 }}
-                                className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer ${
-                                  picked ? 'bg-rose-100 text-rose-700' : 'bg-teal-600 text-white'
-                                }`}
+                                className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer ${picked ? 'bg-rose-100 text-rose-700' : 'bg-teal-600 text-white'
+                                  }`}
                               >
                                 {picked ? 'Remove' : 'Add Lead'}
                               </button>
@@ -1334,11 +1373,10 @@ export default function LeadEmailCampaignsPage() {
                         key={p.purpose_id}
                         type="button"
                         onClick={() => applyLeadPurpose(p, true)}
-                        className={`text-left px-3 py-2 rounded-xl border font-semibold cursor-pointer ${
-                          form.purpose_id === p.purpose_id
+                        className={`text-left px-3 py-2 rounded-xl border font-semibold cursor-pointer ${form.purpose_id === p.purpose_id
                             ? 'border-teal-500 bg-teal-50/70 dark:bg-teal-950/30 text-teal-800 dark:text-teal-200'
                             : 'border-slate-200 dark:border-slate-700 hover:bg-teal-50 dark:hover:bg-slate-700'
-                        }`}
+                          }`}
                       >
                         {p.label}
                       </button>
@@ -1572,11 +1610,10 @@ export default function LeadEmailCampaignsPage() {
                         key={opt.id}
                         type="button"
                         onClick={() => setForm((f) => ({ ...f, schedule_mode: opt.id }))}
-                        className={`p-2.5 rounded-xl border font-bold cursor-pointer ${
-                          form.schedule_mode === opt.id
+                        className={`p-2.5 rounded-xl border font-bold cursor-pointer ${form.schedule_mode === opt.id
                             ? 'bg-teal-600 text-white border-teal-600'
                             : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700'
-                        }`}
+                          }`}
                       >
                         {opt.label}
                       </button>

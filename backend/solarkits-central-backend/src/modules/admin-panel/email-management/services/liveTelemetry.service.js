@@ -1,5 +1,5 @@
 const { EmailLog, EmailQuota, EmailProvider, EmailPayment, seedInitialDataIfEmpty } = require('../models');
-const { MarketingSender, MarketingDeliveryLog } = require('../../marketing/models');
+const { MarketingSender, MarketingDeliveryLog, MarketingCampaign } = require('../../marketing/models');
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 
@@ -228,7 +228,7 @@ async function resolveDynamicProvidersState() {
  * Read ALL genuine non-simulated email dispatches from BOTH MarketingDeliveryLog and EmailLog.
  */
 async function loadRealDeliveryLogs() {
-  const [mktLogs, coreLogs, allSenders] = await Promise.all([
+  const [mktLogs, coreLogs, allSenders, allCampaigns] = await Promise.all([
     MarketingDeliveryLog.find({
       channel: 'email',
       simulated: { $ne: true },
@@ -246,10 +246,14 @@ async function loadRealDeliveryLogs() {
     MarketingSender.find({ type: 'email' })
       .select('_id name sender_name sender_email email_provider')
       .lean()
-      .catch(() => [])
+      .catch(() => []),
+    MarketingCampaign
+      ? MarketingCampaign.find({}).select('_id panel').lean().catch(() => [])
+      : []
   ]);
 
   const senderById = new Map(allSenders.map((s) => [String(s._id), s]));
+  const campaignPanelMap = new Map((allCampaigns || []).map((c) => [String(c._id), c.panel || 'epc_marketing']));
 
   const normalizedMkt = mktLogs.map((l) => {
     const senderDoc = l.sender_id ? senderById.get(String(l.sender_id)) : null;
@@ -263,6 +267,7 @@ async function loadRealDeliveryLogs() {
       recipient_name: l.recipient_name || '',
       subject: l.subject_or_template || 'Marketing Dispatch',
       provider: providerKey,
+      panel: l.campaign_id ? (campaignPanelMap.get(String(l.campaign_id)) || 'epc_marketing') : 'epc_marketing',
       from_email: senderDoc?.sender_email || (providerKey === 'resend' ? process.env.RESEND_FROM_EMAIL || 'marketing@solarkits.in' : ''),
       from_name: senderDoc?.sender_name || senderDoc?.name || '',
       purpose: l.source_type === 'campaign' ? 'marketing' : l.source_type || 'marketing',
@@ -283,6 +288,7 @@ async function loadRealDeliveryLogs() {
       recipient_name: l.recipient_name || '',
       subject: l.subject || '',
       provider: providerKey,
+      panel: l.panel || '',
       from_email:
         l.payload_metadata?.from_email ||
         (providerKey === 'resend'
@@ -310,7 +316,7 @@ async function loadRealDeliveryLogs() {
 /**
  * Build live quota + usage cards for Resend, AWS SES, and SMTP.
  */
-async function buildUnifiedProviderCards() {
+async function buildUnifiedProviderCards(panelFilter = '') {
   await seedInitialDataIfEmpty();
 
   const [quotaDocs, providerStates, logs] = await Promise.all([
@@ -349,6 +355,37 @@ async function buildUnifiedProviderCards() {
     const todayStats = countStats(todayLogs);
     const monthStats = countStats(monthLogs);
     const allTimeStats = countStats(pLogs);
+
+    const buildPanelStats = (panelKey) => {
+      const pMonth = countStats(monthLogs.filter((l) => l.panel === panelKey));
+      const pToday = countStats(todayLogs.filter((l) => l.panel === panelKey));
+      const pAll = countStats(pLogs.filter((l) => l.panel === panelKey));
+      const cfgAlloc = qDoc.panel_allocations?.[panelKey] || {};
+      const allocated = Number(cfgAlloc.allocated_limit || 0);
+      const used = Math.max(pMonth.used, Number(cfgAlloc.used_count || 0));
+      const remaining = Math.max(0, allocated - used);
+      return {
+        panel: panelKey,
+        allocated_limit: allocated,
+        used_count: used,
+        today_used: pToday.used,
+        failed: pMonth.failed,
+        all_time_sent: pAll.used,
+        remaining_count: remaining,
+        usage_pct: allocated > 0 ? Math.min(100, Math.round((used / allocated) * 100)) : 0,
+        is_exhausted: Boolean(qDoc.is_panel_split_enabled && remaining <= 0)
+      };
+    };
+
+    const panelBreakdown = {
+      lead_marketing: buildPanelStats('lead_marketing'),
+      epc_marketing: buildPanelStats('epc_marketing')
+    };
+    const isPanelSplitEnabled = Boolean(qDoc.is_panel_split_enabled);
+    const activePanelStats =
+      panelFilter && ['lead_marketing', 'epc_marketing'].includes(panelFilter)
+        ? panelBreakdown[panelFilter]
+        : null;
 
     const explicitPaid = qDoc.plan_tier === 'paid';
     const dailyLimitRaw = Number(
@@ -428,20 +465,20 @@ async function buildUnifiedProviderCards() {
       // Explicit Day-wise + Month-wise Breakdown (Resend Free Plan 100/day & 3000/mo, AWS Free Sandbox 200/24h, SMTP Backup)
       daily: {
         limit: dailyLimit,
-        used: todayStats.used,
-        failed: todayStats.failed,
+        used: activePanelStats ? activePanelStats.today_used : todayStats.used,
+        failed: activePanelStats ? activePanelStats.failed : todayStats.failed,
         remaining: dailyRemaining,
         usage_pct: dailyPct
       },
       monthly: {
-        limit: monthlyLimit,
-        used: monthStats.used,
-        failed: monthStats.failed,
-        remaining: monthlyRemaining,
-        usage_pct: monthlyPct
+        limit: isPanelSplitEnabled && activePanelStats ? activePanelStats.allocated_limit : monthlyLimit,
+        used: activePanelStats ? activePanelStats.used_count : monthStats.used,
+        failed: activePanelStats ? activePanelStats.failed : monthStats.failed,
+        remaining: isPanelSplitEnabled && activePanelStats ? activePanelStats.remaining_count : monthlyRemaining,
+        usage_pct: isPanelSplitEnabled && activePanelStats ? activePanelStats.usage_pct : monthlyPct
       },
       all_time: {
-        sent: allTimeStats.used,
+        sent: activePanelStats ? activePanelStats.all_time_sent : allTimeStats.used,
         failed: allTimeStats.failed,
         bounced: allTimeStats.bounced,
         attempts: allTimeStats.attempts,
@@ -449,15 +486,28 @@ async function buildUnifiedProviderCards() {
           allTimeStats.attempts > 0 ? Number(((allTimeStats.delivered / allTimeStats.attempts) * 100).toFixed(1)) : 100
       },
 
+      // Panel-wise quota allocation & analytics
+      is_panel_split_enabled: isPanelSplitEnabled,
+      active_panel_filter: panelFilter || '',
+      panel_allocations: panelBreakdown,
+      global_monthly_limit: monthlyLimit,
+      global_monthly_used: monthStats.used,
+      global_monthly_remaining: monthlyRemaining,
+
       // Backward-compatible summary fields for existing cards
-      allocated_limit: primaryLimit,
-      used_count: primaryUsed,
-      remaining_count: primaryRemaining,
-      usage_percentage: primaryLimit > 0 ? Math.min(100, Math.round((primaryUsed / primaryLimit) * 100)) : 0,
+      allocated_limit: isPanelSplitEnabled && activePanelStats ? activePanelStats.allocated_limit : primaryLimit,
+      used_count: isPanelSplitEnabled && activePanelStats ? activePanelStats.used_count : primaryUsed,
+      remaining_count: isPanelSplitEnabled && activePanelStats ? activePanelStats.remaining_count : primaryRemaining,
+      usage_percentage:
+        isPanelSplitEnabled && activePanelStats
+          ? activePanelStats.usage_pct
+          : primaryLimit > 0
+            ? Math.min(100, Math.round((primaryUsed / primaryLimit) * 100))
+            : 0,
 
       is_daily_exhausted: isDailyExhausted,
-      is_monthly_exhausted: isMonthlyExhausted,
-      is_exhausted: isExhausted,
+      is_monthly_exhausted: isPanelSplitEnabled && activePanelStats ? activePanelStats.is_exhausted : isMonthlyExhausted,
+      is_exhausted: isPanelSplitEnabled && activePanelStats ? activePanelStats.is_exhausted : isExhausted,
       is_low: isLow,
       topup_url: topupUrl,
       pricing_url: pricingUrl,

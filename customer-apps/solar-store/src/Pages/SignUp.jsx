@@ -56,7 +56,6 @@ export default function SignUp() {
   const [states, setStates] = useState([]);
   const [epcs, setEpcs] = useState([]);
   const [districts, setDistricts] = useState([]);
-  const [epcTypes, setEpcTypes] = useState([]);
   const [groupedEpcs, setGroupedEpcs] = useState({});
 
   // UI states
@@ -90,13 +89,6 @@ export default function SignUp() {
         }
       })
       .catch((err) => console.warn("Could not load dynamic terms policy for signup:", err));
-
-    api.get('/epc-types/active')
-      .then((res) => {
-        const list = res.data?.data || res.data?.types || [];
-        if (Array.isArray(list)) setEpcTypes(list);
-      })
-      .catch((err) => console.warn("Could not load EPC types for signup:", err));
   }, []);
 
   const [formData, setFormData] = useState({
@@ -112,8 +104,6 @@ export default function SignUp() {
     gstin: "", // Mandatory for manual EPC
     districtId: "",
     districtName: "",
-    epcType: "",
-    epcTypeId: "",
 
     // Step 2 - OTP Verification
     emailOTP: "",
@@ -855,8 +845,6 @@ export default function SignUp() {
         company_id: formData.epcId || null,
         company_name: isCustomEpc ? formData.customEpcName : null,
         gstin: formData.gstin ? formData.gstin.trim().toUpperCase() : null,
-        epc_type: formData.epcType || undefined,
-        epc_type_id: formData.epcTypeId || undefined,
         email_marketing_consent: Boolean(formData.emailMarketingConsent),
         whatsapp_marketing_consent: Boolean(formData.whatsappMarketingConsent)
       };
@@ -1560,30 +1548,6 @@ export default function SignUp() {
                         <p className="text-xs text-text-secondary mt-1">Loading districts...</p>
                       )}
                     </div>
-
-                    {epcTypes.length > 0 && (
-                      <div>
-                        <DropdownWithSearchInput
-                          label="EPC Type"
-                          name="epcTypeId"
-                          value={formData.epcTypeId}
-                          onChange={(val) => {
-                            const matched = epcTypes.find((t) => (t._id || t.id) === val);
-                            setFormData((prev) => ({
-                              ...prev,
-                              epcTypeId: val || "",
-                              epcType: matched?.name || "",
-                            }));
-                          }}
-                          options={epcTypes.map((t) => ({
-                            value: t._id || t.id,
-                            text: t.name,
-                          }))}
-                          placeholder="Select your EPC type (e.g. Tender Bidder, New EPC...)"
-                          searchPlaceholder="Search EPC types..."
-                        />
-                      </div>
-                    )}
 
                     {/* Step 1 Marketing Communication Consent (Optional Unified Checkbox) */}
                     <div className="mt-4 p-3.5 rounded-xl border border-blue-200 dark:border-blue-900/40 bg-blue-50/60 dark:bg-blue-950/20 space-y-2.5">
