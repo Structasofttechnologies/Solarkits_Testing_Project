@@ -12,6 +12,7 @@ import { setAlert } from "@/features/alert.slice";
 import Button from "@/Components/Button";
 import Loader from "@/Components/Loader";
 import CustomInput from "@/Components/CustomInput";
+import DistrictPincodeSelect from "@/Components/DistrictPincodeSelect";
 import GstVerificationDialog from "@/Components/GstVerificationDialog";
 import { hasPermission } from "@/utils/permissions";
 
@@ -317,6 +318,12 @@ export default function CheckOut() {
     contact_name: "",
     contact_phone: "",
   });
+  const [districtPincodeMeta, setDistrictPincodeMeta] = useState({
+    pincodes: [],
+    district: null,
+    hasConfiguredPincodes: false,
+    loading: false,
+  });
 
   // Restore Checkout Draft Continuity (deliveryAddress, utrNumber)
   const draftKey = `checkout_draft_${user?._id || user?.id || "guest"}`;
@@ -452,12 +459,66 @@ export default function CheckOut() {
     return null;
   }, [utrNumber]);
 
-  // Helper: validate 6-digit PIN code & state prefix match (e.g., Gujarat = 36-39, UP = 20-28)
+  // Active checkout districtId for fetching Admin-configured pincodes
+  const checkoutDistrictId = useMemo(() => {
+    const knownName = (
+      quoteData?.territory?.district_name ||
+      selectedDistrict?.name ||
+      checkoutItems.find((k) => k.districtName)?.districtName ||
+      ""
+    ).trim().toLowerCase();
+    const currentName = (deliveryAddress.district_name || "").trim().toLowerCase();
+    // If user typed a different district name, resolve by district_name + state_name instead
+    if (knownName && currentName && knownName !== currentName) {
+      return null;
+    }
+    return (
+      quoteData?.territory?.district_id ||
+      selectedDistrict?.id ||
+      selectedDistrict?._id ||
+      checkoutItems.find((k) => k.districtId && k.districtId !== "default")?.districtId ||
+      null
+    );
+  }, [quoteData, selectedDistrict, checkoutItems, deliveryAddress.district_name]);
+
+  const checkoutStateId = useMemo(() => {
+    const knownState = (quoteData?.territory?.state_name || selectedState?.name || "").trim().toLowerCase();
+    const currentState = (deliveryAddress.state_name || "").trim().toLowerCase();
+    if (knownState && currentState && knownState !== currentState) {
+      return null;
+    }
+    return quoteData?.territory?.state_id || selectedState?.id || selectedState?._id || null;
+  }, [quoteData, selectedState, deliveryAddress.state_name]);
+
+  const handleDistrictPincodesLoaded = useMemo(
+    () => (meta) => {
+      setDistrictPincodeMeta(meta);
+      if (!meta.loading && meta.hasConfiguredPincodes && meta.pincodes.length > 0) {
+        setDeliveryAddress((prev) => {
+          const currentPin = (prev.pincode || "").trim();
+          if (!currentPin) return prev;
+          const isValidForDistrict = meta.pincodes.some((p) => String(p.pincode).trim() === currentPin);
+          return isValidForDistrict ? prev : { ...prev, pincode: "" };
+        });
+      }
+    },
+    []
+  );
+
+  // Helper: validate 6-digit PIN code against Admin district pincodes (or fallback to state prefix ranges)
   const pincodeValidationError = useMemo(() => {
     const pin = (deliveryAddress.pincode || "").trim();
     if (!pin) return null;
     if (!/^[1-9][0-9]{5}$/.test(pin)) {
       return "Enter a valid 6-digit Indian PIN code.";
+    }
+    if (districtPincodeMeta.hasConfiguredPincodes) {
+      const isAllowed = districtPincodeMeta.pincodes.some((p) => String(p.pincode).trim() === pin);
+      if (!isAllowed) {
+        const distLabel = districtPincodeMeta.district?.name || deliveryAddress.district_name || selectedDistrict?.name || "selected district";
+        return `PIN code ${pin} does not belong to ${distLabel}. Please select from the district's PIN codes.`;
+      }
+      return null;
     }
     const stateLower = (deliveryAddress.state_name || selectedState?.name || "").trim().toLowerCase();
     const prefix2 = parseInt(pin.slice(0, 2), 10);
@@ -494,7 +555,7 @@ export default function CheckOut() {
       return `PIN code ${pin} does not belong to ${deliveryAddress.state_name || selectedState?.name}.`;
     }
     return null;
-  }, [deliveryAddress.pincode, deliveryAddress.state_name, selectedState?.name]);
+  }, [deliveryAddress.pincode, deliveryAddress.state_name, deliveryAddress.district_name, selectedState?.name, selectedDistrict?.name, districtPincodeMeta]);
 
   // Fetch ICICI Virtual Account details and listen for real-time payment confirmation
   useEffect(() => {
@@ -1179,7 +1240,7 @@ export default function CheckOut() {
         return;
       }
       if (!deliveryAddress.pincode || deliveryAddress.pincode.trim().length < 6 || pincodeValidationError) {
-        dispatch(setAlert({ type: "error", message: pincodeValidationError || "Please enter a valid 6-digit Delivery PIN Code." }));
+        dispatch(setAlert({ type: "error", message: pincodeValidationError || "Please select a valid 6-digit Delivery PIN Code." }));
         return;
       }
 
@@ -1187,10 +1248,10 @@ export default function CheckOut() {
         line: deliveryAddress.line.trim(),
         address_line: deliveryAddress.line.trim(),
         pincode: deliveryAddress.pincode.trim(),
-        district_name: deliveryAddress.district_name?.trim() || selectedDistrict?.name || "",
-        district_id: selectedDistrict?.id || selectedDistrict?._id || null,
-        state_name: deliveryAddress.state_name?.trim() || selectedState?.name || "",
-        state_id: selectedState?.id || selectedState?._id || null,
+        district_name: deliveryAddress.district_name?.trim() || districtPincodeMeta.district?.name || selectedDistrict?.name || "",
+        district_id: districtPincodeMeta.district?.id || selectedDistrict?.id || selectedDistrict?._id || null,
+        state_name: deliveryAddress.state_name?.trim() || districtPincodeMeta.district?.state_name || selectedState?.name || "",
+        state_id: districtPincodeMeta.district?.state_id || selectedState?.id || selectedState?._id || null,
         contact_name: deliveryAddress.contact_name?.trim() || user?.name || "EPC Contractor",
         contact_phone: deliveryAddress.contact_phone?.trim() || user?.whatsapp || user?.mobile || "",
       };
@@ -1955,13 +2016,16 @@ export default function CheckOut() {
                         <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
                           Delivery PIN Code <span className="text-red-500">*</span>
                         </label>
-                        <CustomInput
-                          placeholder="e.g. 380001"
+                        <DistrictPincodeSelect
                           value={deliveryAddress.pincode}
-                          maxLength={6}
-                          onChange={(e) => setDeliveryAddress((prev) => ({ ...prev, pincode: e.target.value.replace(/\D/g, '') }))}
+                          onChange={(pin) => setDeliveryAddress((prev) => ({ ...prev, pincode: pin }))}
+                          districtId={checkoutDistrictId}
+                          districtName={deliveryAddress.district_name || selectedDistrict?.name || ""}
+                          stateId={checkoutStateId}
+                          stateName={deliveryAddress.state_name || selectedState?.name || ""}
+                          onPincodesLoaded={handleDistrictPincodesLoaded}
+                          error={pincodeValidationError}
                           required
-                          className={`font-mono font-bold ${pincodeValidationError ? "border-red-500" : ""}`}
                         />
                         {pincodeValidationError && (
                           <p className="text-[11px] font-bold text-red-600 mt-1">{pincodeValidationError}</p>

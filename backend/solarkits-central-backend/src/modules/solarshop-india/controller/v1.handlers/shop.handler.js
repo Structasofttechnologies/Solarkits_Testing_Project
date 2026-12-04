@@ -6605,6 +6605,20 @@ const reorder_against_epc_po = async (req, res) => {
       }));
     }
 
+    // ── Validate Delivery PIN Code against Admin-configured district pincodes ──
+    if (delivery_address?.pincode) {
+      const { validateCheckoutDistrictPincode } = require('../../../admin-panel/services/epc.offline.checkout.service');
+      try {
+        await validateCheckoutDistrictPincode({
+          ...delivery_address,
+          district_id: delivery_address.district_id || parentPo.district_id || null,
+          state_id: delivery_address.state_id || parentPo.state_id || null,
+        });
+      } catch (pinErr) {
+        return res.status(400).json({ success: false, status: 'error', message: pinErr.message });
+      }
+    }
+
     // ── Check if delivery state allows online orders ──
     let onlineAllowedForState = false;
     const stateIdToCheck = delivery_address?.state_id || parentPo.state_id;

@@ -40,6 +40,7 @@ import {
 } from 'react-icons/fi';
 import { FaRupeeSign } from 'react-icons/fa';
 import toast from 'react-hot-toast';
+import DistrictPincodeSelect from '@/Components/DistrictPincodeSelect';
 
 const STATUS_CONFIG = {
   DRAFT: { label: "Draft", bg: "bg-slate-100 dark:bg-slate-800", text: "text-slate-600 dark:text-slate-300", icon: FiFileText },
@@ -443,6 +444,12 @@ export default function EpcPoAllocations() {
     state_name: "",
     contact_name: "",
     contact_phone: "",
+  });
+  const [reorderPincodeMeta, setReorderPincodeMeta] = useState({
+    pincodes: [],
+    district: null,
+    hasConfiguredPincodes: false,
+    loading: false,
   });
 
   // Step 2: Payment Milestones & State-wise Online/Offline Option
@@ -889,6 +896,18 @@ export default function EpcPoAllocations() {
     setReorderModal(true);
   };
 
+  const handleReorderPincodesLoaded = useCallback((meta) => {
+    setReorderPincodeMeta(meta);
+    if (!meta.loading && meta.hasConfiguredPincodes && meta.pincodes.length > 0) {
+      setReorderAddress((prev) => {
+        const currentPin = (prev.pincode || "").trim();
+        if (!currentPin) return prev;
+        const isValid = meta.pincodes.some((p) => String(p.pincode).trim() === currentPin);
+        return isValid ? prev : { ...prev, pincode: "" };
+      });
+    }
+  }, []);
+
   const handleSubmitReorder = async (e) => {
     e.preventDefault();
     setReorderError("");
@@ -898,8 +917,18 @@ export default function EpcPoAllocations() {
       setReorderError("Please enter the Site Street Address / Plot / Industrial Area.");
       return;
     }
-    if (!reorderAddress.pincode.trim() || reorderAddress.pincode.trim().length < 6) {
-      setReorderError("Please enter a valid 6-digit Delivery PIN Code.");
+    const cleanReorderPin = reorderAddress.pincode.trim();
+    if (!cleanReorderPin || !/^[1-9][0-9]{5}$/.test(cleanReorderPin)) {
+      setReorderError("Please select or enter a valid 6-digit Delivery PIN Code.");
+      return;
+    }
+    if (
+      reorderPincodeMeta.hasConfiguredPincodes &&
+      !reorderPincodeMeta.pincodes.some((p) => String(p.pincode).trim() === cleanReorderPin)
+    ) {
+      setReorderError(
+        `PIN code ${cleanReorderPin} does not belong to ${reorderPincodeMeta.district?.name || reorderAddress.district_name || "the selected district"}.`
+      );
       return;
     }
     if (!reorderAddress.contact_phone.trim()) {
@@ -968,8 +997,10 @@ export default function EpcPoAllocations() {
         delivery_address: {
           line: reorderAddress.line.trim(),
           pincode: reorderAddress.pincode.trim(),
-          district_name: reorderAddress.district_name.trim(),
-          state_name: reorderAddress.state_name.trim(),
+          district_name: reorderAddress.district_name.trim() || reorderPincodeMeta.district?.name || "",
+          district_id: reorderPincodeMeta.district?.id || reorderOrder?.district_id || reorderOrder?.delivery_address?.district_id || null,
+          state_name: reorderAddress.state_name.trim() || reorderPincodeMeta.district?.state_name || "",
+          state_id: reorderPincodeMeta.district?.state_id || reorderOrder?.state_id || reorderOrder?.delivery_address?.state_id || null,
           contact_name: reorderAddress.contact_name.trim(),
           contact_phone: reorderAddress.contact_phone.trim(),
         },
@@ -2738,14 +2769,21 @@ export default function EpcPoAllocations() {
                                   <label className="block text-[11px] font-bold text-text-primary mb-1">
                                     Delivery PIN Code <span className="text-rose-500">*</span>
                                   </label>
-                                  <input
-                                    type="text"
+                                  <DistrictPincodeSelect
+                                    compact
                                     required
-                                    maxLength={6}
-                                    placeholder="e.g. 380001"
                                     value={reorderAddress.pincode}
-                                    onChange={(e) => setReorderAddress((prev) => ({ ...prev, pincode: e.target.value.replace(/\D/g, "") }))}
-                                    className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary font-mono font-bold text-xs outline-none focus:border-primary"
+                                    onChange={(pin) => setReorderAddress((prev) => ({ ...prev, pincode: pin }))}
+                                    districtId={
+                                      (reorderOrder?.district_name || reorderOrder?.delivery_address?.district_name || "").trim().toLowerCase() ===
+                                      (reorderAddress.district_name || "").trim().toLowerCase()
+                                        ? (reorderOrder?.district_id || reorderOrder?.delivery_address?.district_id || null)
+                                        : null
+                                    }
+                                    districtName={reorderAddress.district_name}
+                                    stateId={reorderOrder?.state_id || reorderOrder?.delivery_address?.state_id || null}
+                                    stateName={reorderAddress.state_name}
+                                    onPincodesLoaded={handleReorderPincodesLoaded}
                                   />
                                 </div>
 

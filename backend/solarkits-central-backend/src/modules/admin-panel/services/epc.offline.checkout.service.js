@@ -27,6 +27,7 @@ const {
   EpcQuoteActivity,
 } = require('../models/india_solarshop_db');
 const { CompanyWarehouse } = require('../models/company_warehouse_db');
+const { GeoLevel1, GeoLevel2 } = require('../models/geolocation_db');
 const { calculateCheckoutPrice } = require('./reseller.pricing.service');
 const { calculateCurrentItemStock } = require('./reseller.procurement.service');
 const { routeEpcOrderToReseller } = require('./epc.order.service');
@@ -89,6 +90,55 @@ function generateInvoiceNumber(orderId) {
   const year = new Date().getFullYear();
   const hexSuffix = String(orderId || Date.now()).slice(-5).toUpperCase();
   return `INV-SK-${year}-${hexSuffix}`;
+}
+
+/**
+ * Validates delivery_address.pincode against Admin-configured GeoLevel2 pincodes for the checkout district.
+ * Falls back gracefully if the district has no pincodes configured in Admin yet.
+ */
+async function validateCheckoutDistrictPincode(delivery_address = {}) {
+  const cleanPin = String(delivery_address?.pincode || '').trim();
+  if (!cleanPin) return;
+
+  if (!/^[1-9][0-9]{5}$/.test(cleanPin)) {
+    throw new Error('Please provide a valid 6-digit Indian PIN code.');
+  }
+
+  let distDoc = null;
+  const distId = delivery_address?.district_id;
+  if (distId && mongoose.Types.ObjectId.isValid(distId)) {
+    distDoc = await GeoLevel2.findOne({
+      _id: distId,
+      $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }],
+    }).select('name pincodes').lean();
+  } else if (delivery_address?.district_name) {
+    const esc = (s) => String(s).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const query = {
+      name: { $regex: new RegExp(`^${esc(delivery_address.district_name)}$`, 'i') },
+      $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }],
+    };
+    const stId = delivery_address?.state_id;
+    if (stId && mongoose.Types.ObjectId.isValid(stId)) {
+      query.level_1 = new mongoose.Types.ObjectId(stId);
+    } else if (delivery_address?.state_name) {
+      const stDoc = await GeoLevel1.findOne({
+        name: { $regex: new RegExp(`^${esc(delivery_address.state_name)}$`, 'i') },
+        $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }],
+      }).select('_id').lean();
+      if (stDoc) query.level_1 = stDoc._id;
+    }
+    distDoc = await GeoLevel2.findOne(query).select('name pincodes').lean();
+  }
+
+  if (!distDoc) return;
+
+  const activePins = (distDoc.pincodes || [])
+    .filter((p) => p && p.pincode && p.is_active !== false)
+    .map((p) => String(p.pincode).trim());
+
+  if (activePins.length > 0 && !activePins.includes(cleanPin)) {
+    throw new Error(`PIN code ${cleanPin} is not in Admin's serviceable PIN list for ${distDoc.name}.`);
+  }
 }
 
 /**
@@ -223,6 +273,8 @@ async function createEpcOfflineOrder({
   if (!items || items.length === 0) {
     throw new Error('Cart must contain at least one item');
   }
+
+  await validateCheckoutDistrictPincode(delivery_address);
 
   // Look up quotation if this checkout is for an official quote
   let quoteDoc = null;
@@ -1736,6 +1788,7 @@ async function checkWarehouseCapacityForMode({ fulfillment_mode, order_load_metr
 
   if (fulfillment_mode === 'epc_warehouse') {
     const { CompanyWarehouse } = require('../models/company_warehouse_db');
+const { GeoLevel1, GeoLevel2 } = require('../models/geolocation_db');
     const query = warehouse_id
       ? { _id: warehouse_id, is_active: true }
       : { is_active: true, warehouse_type: 'master' };
@@ -1976,6 +2029,7 @@ module.exports = {
   checkWarehouseStockAvailability,
   checkWarehouseCapacityForMode,
   createEpcOfflineOrder,
+  validateCheckoutDistrictPincode,
   resubmitEpcPaymentProof,
   reviewEpcOfflinePayment,
   updateEpcOrderDispatch,
