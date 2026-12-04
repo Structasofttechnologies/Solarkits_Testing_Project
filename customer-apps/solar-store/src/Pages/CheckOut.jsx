@@ -215,19 +215,11 @@ export default function CheckOut() {
 
   // ── Payment Milestone Configuration ───────────────────────────────────────
   const [milestoneConfig, setMilestoneConfig] = useState(null);
-  const [payFullAmount, setPayFullAmount] = useState(false);
 
   // Detect whether current checkout contains a trial kit order
   const isTrialOrder = useMemo(() => {
     return Boolean(checkoutItems?.some((item) => item?.is_trial_kit));
   }, [checkoutItems]);
-
-  // If trial kit order, strictly enforce 100% full upfront payment
-  useEffect(() => {
-    if (isTrialOrder) {
-      setPayFullAmount(true);
-    }
-  }, [isTrialOrder]);
 
   // Timer State
   const [timerEnabled, setTimerEnabled] = useState(true);
@@ -316,7 +308,17 @@ export default function CheckOut() {
     return Object.values(groups);
   }, [cart]);
 
-  // Restore Checkout Draft Continuity (deliveryAddress, utrNumber, payFullAmount)
+  // Delivery Address State
+  const [deliveryAddress, setDeliveryAddress] = useState({
+    line: "",
+    pincode: "",
+    district_name: "",
+    state_name: "",
+    contact_name: "",
+    contact_phone: "",
+  });
+
+  // Restore Checkout Draft Continuity (deliveryAddress, utrNumber)
   const draftKey = `checkout_draft_${user?._id || user?.id || "guest"}`;
   useEffect(() => {
     try {
@@ -330,7 +332,6 @@ export default function CheckOut() {
         }));
       }
       if (saved.utrNumber) setUtrNumber(saved.utrNumber);
-      if (typeof saved.payFullAmount === "boolean") setPayFullAmount(saved.payFullAmount);
     } catch (_) { }
   }, [draftKey]);
 
@@ -340,19 +341,9 @@ export default function CheckOut() {
       return;
     }
     try {
-      sessionStorage.setItem(draftKey, JSON.stringify({ deliveryAddress, utrNumber, payFullAmount }));
+      sessionStorage.setItem(draftKey, JSON.stringify({ deliveryAddress, utrNumber }));
     } catch (_) { }
-  }, [draftKey, deliveryAddress, utrNumber, payFullAmount, orderConfirmed]);
-
-  // Delivery Address State
-  const [deliveryAddress, setDeliveryAddress] = useState({
-    line: "",
-    pincode: "",
-    district_name: "",
-    state_name: "",
-    contact_name: "",
-    contact_phone: "",
-  });
+  }, [draftKey, deliveryAddress, utrNumber, orderConfirmed]);
 
   // ── Module 1.1: Fulfillment Modes & Live Warehouse Capacity Check ──────────
   const [fulfillmentMode, setFulfillmentMode] = useState("direct_site"); // 'direct_site' | 'epc_warehouse'
@@ -1047,16 +1038,16 @@ export default function CheckOut() {
     };
   }, [milestoneConfig, calculatedDiscounts.finalTotal, isTrialOrder]);
 
-  // Set default amount paid based on milestone advance or full amount
+  // Set default amount paid based on milestone advance (or 100% for trial orders)
   useEffect(() => {
     if (calculatedDiscounts.finalTotal > 0) {
-      if (isTrialOrder || payFullAmount) {
+      if (isTrialOrder) {
         setAmountPaid(String(calculatedDiscounts.finalTotal));
       } else if (milestoneBreakdown.advanceAmount > 0) {
         setAmountPaid(String(milestoneBreakdown.advanceAmount));
       }
     }
-  }, [calculatedDiscounts.finalTotal, milestoneBreakdown.advanceAmount, payFullAmount, isTrialOrder]);
+  }, [calculatedDiscounts.finalTotal, milestoneBreakdown.advanceAmount, isTrialOrder]);
 
   const handleCopyText = (text, fieldName) => {
     navigator.clipboard.writeText(text);
@@ -1366,7 +1357,7 @@ export default function CheckOut() {
                   ₹{(confirmedOrderData.offline_payment?.amount_paid || milestoneBreakdown.advanceAmount).toLocaleString("en-IN")} ({milestoneBreakdown.m1Pct}%)
                 </span>
               </div>
-              {milestoneBreakdown.remainingAmount > 0 && !payFullAmount && (
+              {milestoneBreakdown.remainingAmount > 0 && (
                 <div className="flex justify-between items-center text-xs">
                   <span className="text-text-secondary">Milestone 2 Due Before Dispatch:</span>
                   <span className="font-bold text-amber-600 dark:text-amber-400">
@@ -2092,7 +2083,7 @@ export default function CheckOut() {
                       {/* Milestone Stepper */}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                         {/* Milestone 1 (Advance) */}
-                        <div className={`p-3.5 rounded-xl border-2 transition-all ${!payFullAmount ? "bg-amber-500/10 border-amber-500 ring-2 ring-amber-500/20 shadow-sm" : "bg-surface border-border"}`}>
+                        <div className="p-3.5 rounded-xl border-2 transition-all bg-amber-500/10 border-amber-500 ring-2 ring-amber-500/20 shadow-sm">
                           <div className="flex items-center justify-between mb-1.5">
                             <span className="font-extrabold uppercase tracking-wider text-[11px] text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
                               <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
@@ -2110,9 +2101,9 @@ export default function CheckOut() {
                           </div>
                         </div>
 
-                        {/* Milestone 2 (Before Dispatch — Blurred/Locked until Milestone 1 is completed) */}
-                        <div className="relative">
-                          <div className={`p-3.5 rounded-xl border transition-all ${payFullAmount ? "bg-blue-500/10 border-blue-500 ring-2 ring-blue-500/20 shadow-sm" : "bg-surface border-border blur-[2.5px] opacity-55 pointer-events-none select-none"}`}>
+                        {/* Milestone 2 (Before Dispatch — Strictly locked until order reaches Ready for Dispatch) */}
+                        <div className="relative select-none pointer-events-none">
+                          <div className="p-3.5 rounded-xl border transition-all bg-surface border-border blur-[2.5px] opacity-55">
                             <div className="flex items-center justify-between mb-1.5">
                               <span className="font-extrabold uppercase tracking-wider text-[11px] text-blue-700 dark:text-blue-300 flex items-center gap-1.5">
                                 <span className="w-2 h-2 rounded-full bg-blue-500"></span>
@@ -2129,51 +2120,42 @@ export default function CheckOut() {
                               ○ Status: Due Before Warehouse Dispatch
                             </div>
                           </div>
-                          {!payFullAmount && (
-                            <div className="absolute inset-0 flex items-center justify-center">
-                              <span className="px-3 py-1.5 rounded-full bg-slate-900/85 text-white text-[11px] font-bold shadow-md">
-                                🔒 Unlocks for 2nd Payment (Before Dispatch)
-                              </span>
-                            </div>
-                          )}
+                          <div className="absolute inset-0 flex items-center justify-center">
+                            <span className="px-3 py-1.5 rounded-full bg-slate-900/85 text-white text-[11px] font-bold shadow-md flex items-center gap-1.5">
+                              <FiLock size={12} className="text-amber-400 shrink-0" />
+                              Unlocks for 2nd Payment (Before Dispatch)
+                            </span>
+                          </div>
                         </div>
                       </div>
 
-                      {/* Payment Selection Options */}
+                      {/* Milestone Checkout Payment Policy Summary (2nd Payment Locked Until Dispatch) */}
                       <div className="pt-2 border-t border-border/60 flex flex-col sm:flex-row gap-3">
-                        <label
-                          onClick={() => setPayFullAmount(false)}
-                          className={`flex-1 flex items-center gap-2.5 p-3 rounded-xl border cursor-pointer transition-all ${!payFullAmount ? "border-amber-500 bg-amber-500/5 font-bold text-amber-900 dark:text-amber-200" : "border-border bg-surface text-text-secondary"}`}
-                        >
-                          <input
-                            type="radio"
-                            name="payment_plan"
-                            checked={!payFullAmount}
-                            onChange={() => setPayFullAmount(false)}
-                            className="text-amber-600 focus:ring-amber-500"
-                          />
+                        <div className="flex-1 flex items-center gap-2.5 p-3 rounded-xl border border-amber-500 bg-amber-500/5 font-bold text-amber-900 dark:text-amber-200">
+                          <span className="w-4 h-4 rounded-full bg-amber-500 text-white flex items-center justify-center shrink-0">
+                            <FiCheck size={10} />
+                          </span>
                           <div className="text-xs">
-                            <span className="block font-bold">Pay {milestoneBreakdown.m1Pct}% Advance (₹{milestoneBreakdown.advanceAmount.toLocaleString("en-IN")})</span>
-                            <span className="text-[10px] font-normal opacity-80">Remaining ₹{milestoneBreakdown.remainingAmount.toLocaleString("en-IN")} payable before dispatch</span>
+                            <span className="block font-bold">Pay {milestoneBreakdown.m1Pct}% Advance Now (₹{milestoneBreakdown.advanceAmount.toLocaleString("en-IN")})</span>
+                            <span className="text-[10px] font-normal opacity-80">Required at checkout to confirm order & initiate procurement</span>
                           </div>
-                        </label>
+                        </div>
 
-                        <label
-                          onClick={() => setPayFullAmount(true)}
-                          className={`flex-1 flex items-center gap-2.5 p-3 rounded-xl border cursor-pointer transition-all ${payFullAmount ? "border-blue-500 bg-blue-500/5 font-bold text-blue-900 dark:text-blue-200" : "border-border bg-surface text-text-secondary"}`}
+                        <div
+                          aria-disabled="true"
+                          className="flex-1 flex items-center gap-2.5 p-3 rounded-xl border border-border bg-surface-hover/70 text-text-muted cursor-not-allowed opacity-80 select-none"
+                          title="2nd payment unlocks only when order reaches Ready for Dispatch stage"
                         >
-                          <input
-                            type="radio"
-                            name="payment_plan"
-                            checked={payFullAmount}
-                            onChange={() => setPayFullAmount(true)}
-                            className="text-blue-600 focus:ring-blue-500"
-                          />
+                          <FiLock size={15} className="text-amber-500 shrink-0" />
                           <div className="text-xs">
-                            <span className="block font-bold">Pay 100% Full Order (₹{milestoneBreakdown.totalAmount.toLocaleString("en-IN")})</span>
-                            <span className="text-[10px] font-normal opacity-80">Clear full payment now for direct express dispatch</span>
+                            <span className="block font-bold text-text-secondary">
+                              2nd Payment ({milestoneBreakdown.m2Pct}% — ₹{milestoneBreakdown.remainingAmount.toLocaleString("en-IN")}) Locked
+                            </span>
+                            <span className="text-[10px] font-normal opacity-85">
+                              Unlocks only after warehouse marks order Ready for Dispatch
+                            </span>
                           </div>
-                        </label>
+                        </div>
                       </div>
                     </div>
                   )}
@@ -2215,7 +2197,7 @@ export default function CheckOut() {
                       <p className="text-[10px] text-text-secondary mt-1">
                         {isTrialOrder
                           ? "✓ Locked at 100% Full Payment for Trial Kit (No balance due)."
-                          : `Amount is locked based on your selected preference (${!payFullAmount ? `${milestoneBreakdown.m1Pct}% Advance` : "100% Full Payment"}).`}
+                          : `Amount is locked based on Milestone 1 (${milestoneBreakdown.m1Pct}% Advance). Remaining ${milestoneBreakdown.m2Pct}% unlocks before dispatch.`}
                       </p>
                     </div>
 
@@ -2397,7 +2379,7 @@ export default function CheckOut() {
                       ₹{milestoneBreakdown.advanceAmount.toLocaleString("en-IN")}
                     </span>
                   </div>
-                  {!payFullAmount && (
+                  {milestoneBreakdown.remainingAmount > 0 && (
                     <div className="flex justify-between items-center text-[11px] text-text-secondary pt-1 border-t border-amber-500/10">
                       <span>Milestone 2 Before Dispatch ({milestoneBreakdown.m2Pct}%):</span>
                       <span className="font-bold text-text-primary dark:text-white">
@@ -2410,7 +2392,7 @@ export default function CheckOut() {
               <div className="flex justify-between items-baseline pt-1">
                 <span className="font-black text-text-primary dark:text-white">Amount Due Today:</span>
                 <span className="text-2xl font-black text-primary">
-                  ₹{(isTrialOrder || payFullAmount ? calculatedDiscounts.finalTotal : milestoneBreakdown.advanceAmount).toLocaleString("en-IN")}
+                  ₹{(isTrialOrder ? calculatedDiscounts.finalTotal : milestoneBreakdown.advanceAmount).toLocaleString("en-IN")}
                 </span>
               </div>
             </div>

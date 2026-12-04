@@ -1438,6 +1438,25 @@ async function submitEpcMilestonePayment({
     throw new Error('Order record not found or unauthorized access.');
   }
 
+  // Enforce dispatch-stage gate: Milestone 2 cannot be paid until order is ready for dispatch / dispatched
+  if (Number(milestone_number) === 2) {
+    const rawOrderStatus = String(order.order_status || order.status || '').toLowerCase();
+    const isDispatchStageReached = [
+      'ready_for_dispatch',
+      'dispatched',
+      'in_transit',
+      'reached_destination',
+      'delivered',
+      'completed',
+    ].includes(rawOrderStatus)
+      || Boolean(order.dispatch_tracking?.tracking_number)
+      || Boolean(order.dispatch_tracking?.dispatched_at);
+
+    if (!isDispatchStageReached) {
+      throw new Error("Milestone 2 (2nd payment) unlocks only after the order reaches 'Ready for Dispatch' stage.");
+    }
+  }
+
   const cleanUtr = utr_number ? utr_number.trim().toUpperCase() : null;
   if (!cleanUtr) {
     throw new Error('A valid UTR / Transaction Reference Number is required for payment submission.');
