@@ -68,17 +68,31 @@ const gstRateLimiter = buildLimiter({
 });
 
 /**
- * Rate limiter for OTP endpoints:
- *   POST /otp/send, POST /otp/verify
+ * Rate limiter for OTP send/resend endpoints:
+ *   POST /otp/send, POST /auth/send-otp, POST /auth/resend-otp
  *
  * Environment:
- *   RATE_LIMIT_OTP_WINDOW_MS  — window duration in ms  (default: 5 min)
- *   RATE_LIMIT_OTP_MAX        — max requests per window (default: 5)
+ *   RATE_LIMIT_OTP_WINDOW_MS  — window duration in ms  (default: 10 min)
+ *   RATE_LIMIT_OTP_MAX        — max requests per window (default: 15)
  */
 const otpRateLimiter = buildLimiter({
-  windowMs: parseInt(process.env.RATE_LIMIT_OTP_WINDOW_MS, 10) || 5 * 60 * 1000,
-  max:      parseInt(process.env.RATE_LIMIT_OTP_MAX,       10) || 5,
+  windowMs: parseInt(process.env.RATE_LIMIT_OTP_WINDOW_MS, 10) || 10 * 60 * 1000,
+  max:      parseInt(process.env.RATE_LIMIT_OTP_MAX,       10) || 15,
   name:     'OTP',
+});
+
+/**
+ * Rate limiter for OTP verification attempts:
+ *   POST /auth/verify-otp
+ *
+ * Environment:
+ *   RATE_LIMIT_OTP_VERIFY_WINDOW_MS — window duration in ms  (default: 15 min)
+ *   RATE_LIMIT_OTP_VERIFY_MAX       — max failed attempts per window (default: 20)
+ */
+const otpVerifyRateLimiter = buildLimiter({
+  windowMs: parseInt(process.env.RATE_LIMIT_OTP_VERIFY_WINDOW_MS, 10) || 15 * 60 * 1000,
+  max:      parseInt(process.env.RATE_LIMIT_OTP_VERIFY_MAX,       10) || 20,
+  name:     'OTP verification',
 });
 
 /**
@@ -95,5 +109,6 @@ module.exports = {
   authRateLimiter,
   gstRateLimiter,
   otpRateLimiter,
+  otpVerifyRateLimiter,
   globalRateLimiter,
 };
