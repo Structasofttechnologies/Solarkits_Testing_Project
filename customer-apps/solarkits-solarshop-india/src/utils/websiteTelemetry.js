@@ -197,11 +197,16 @@ let cachedCookieCfg = null;
 export const fetchCookieConsentConfig = async () => {
   if (cachedCookieCfg) return cachedCookieCfg;
   if (typeof window === 'undefined') return null;
-  const url = resolveTelemetryUrl().replace(/\/visit$/, '/cookie-config');
+  const s = ensureSessionState();
+  const baseUrl = resolveTelemetryUrl().replace(/\/visit$/, '/cookie-config');
+  const url = s?.visitor_id ? `${baseUrl}?visitor_id=${encodeURIComponent(s.visitor_id)}` : baseUrl;
   try {
     const res = await fetch(url, { method: 'GET', credentials: 'include', mode: 'cors' });
     const json = await res.json();
     if (json?.success && json?.data) {
+      if (json.data.visitor_id) {
+        syncCanonicalVisitorId(json.data.visitor_id, STORAGE_KEYS.visitorId);
+      }
       cachedCookieCfg = json.data;
       return cachedCookieCfg;
     }

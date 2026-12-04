@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   FaGlobeAsia,
   FaMapMarkedAlt,
@@ -8,7 +9,8 @@ import {
   FaTimes,
   FaBuilding,
   FaCheckCircle,
-  FaArrowRight
+  FaArrowRight,
+  FaBullhorn
 } from 'react-icons/fa';
 import LeadGeoMapVisualizer from '../components/LeadGeoMapVisualizer';
 import {
@@ -30,6 +32,7 @@ const DATE_PRESETS = [
 ];
 
 export default function GeographicalLeadMapPage() {
+  const navigate = useNavigate();
   const [meta, setMeta] = useState({
     subgroups: [],
     countries: [],
@@ -195,10 +198,78 @@ export default function GeographicalLeadMapPage() {
     }
   };
 
-  const openDistrictLeadModal = (title, matchingPredicate) => {
+  const openDistrictLeadModal = (title, matchingPredicate, scopeOverride = null) => {
     const allLeads = geoData?.filtered_leads || [];
     const matched = matchingPredicate ? allLeads.filter(matchingPredicate) : allLeads;
-    setLeadModalInfo({ title, leads: matched });
+    setLeadModalInfo({ title, leads: matched, scope: scopeOverride });
+  };
+
+  const handleRunCampaignForScope = (scopeOverrides = {}, label = '', leadsOverride = null) => {
+    const cleanVal = (v) => (v && v !== 'ALL' && !['Unspecified State', 'Unassigned Cluster', 'Unspecified District', 'Unspecified Country'].includes(v) ? v : '');
+    const countryName = cleanVal(scopeOverrides.country_name !== undefined ? scopeOverrides.country_name : filters.country_name);
+    const stateName = cleanVal(scopeOverrides.state_name !== undefined ? scopeOverrides.state_name : filters.state_name);
+    const clusterName = cleanVal(scopeOverrides.cluster_name !== undefined ? scopeOverrides.cluster_name : filters.cluster_name);
+    const districtName = cleanVal(scopeOverrides.district_name !== undefined ? scopeOverrides.district_name : filters.district_name);
+    const segKey = cleanVal(scopeOverrides.primary_segment_key !== undefined ? scopeOverrides.primary_segment_key : filters.primary_segment_key);
+    const subgroupId = scopeOverrides.subgroup_id !== undefined ? scopeOverrides.subgroup_id : filters.subgroup_id;
+    const groupName = cleanVal(scopeOverrides.group !== undefined ? scopeOverrides.group : filters.group);
+    const leadStatus = cleanVal(scopeOverrides.lead_status !== undefined ? scopeOverrides.lead_status : filters.lead_status);
+    const bdeId = cleanVal(scopeOverrides.assigned_bde_id !== undefined ? scopeOverrides.assigned_bde_id : filters.assigned_bde_id);
+
+    const matchedGroup = groupName
+      ? groupsCatalog.find((g) => String(g.name || '').trim().toLowerCase() === groupName.trim().toLowerCase())
+      : null;
+
+    const targetLeads = Array.isArray(leadsOverride)
+      ? leadsOverride
+      : (geoData?.filtered_leads || []).filter((l) => {
+          if (countryName && String(l.country_name || '').toLowerCase() !== countryName.toLowerCase()) return false;
+          if (stateName && String(l.state_name || '').toLowerCase() !== stateName.toLowerCase()) return false;
+          if (clusterName && String(l.cluster_name || '').toLowerCase() !== clusterName.toLowerCase()) return false;
+          if (districtName && String(l.district_name || '').toLowerCase() !== districtName.toLowerCase()) return false;
+          return true;
+        });
+
+    const recipientEmails = Array.from(
+      new Set(targetLeads.map((r) => String(r.email || '').trim().toLowerCase()).filter(Boolean))
+    );
+    const recipientLeadIds = targetLeads.map((r) => r._id || r.lead_id).filter(Boolean);
+
+    const autoLabel =
+      label ||
+      [districtName, clusterName, stateName, countryName].filter(Boolean).join(', ') ||
+      'Geo Filtered';
+
+    const prefill = {
+      country_name: countryName,
+      state_name: stateName,
+      cluster_name: clusterName,
+      district_name: districtName,
+      primary_segment_key: segKey,
+      subgroup_id: subgroupId || '',
+      group: groupName,
+      group_id: matchedGroup?._id || '',
+      group_name: matchedGroup?.name || groupName,
+      lead_status: leadStatus,
+      assigned_bde_id: bdeId,
+      recipient_emails: recipientEmails,
+      lead_ids: recipientLeadIds,
+      label: autoLabel
+    };
+
+    const qs = new URLSearchParams();
+    qs.set('create', '1');
+    if (prefill.country_name) qs.set('country_name', prefill.country_name);
+    if (prefill.state_name) qs.set('state_name', prefill.state_name);
+    if (prefill.cluster_name) qs.set('cluster_name', prefill.cluster_name);
+    if (prefill.district_name) qs.set('district_name', prefill.district_name);
+    if (prefill.primary_segment_key) qs.set('segment', prefill.primary_segment_key);
+    if (prefill.group_name) qs.set('group', prefill.group_name);
+
+    setLeadModalInfo(null);
+    navigate(`/lead-marketing-panel/campaigns?${qs.toString()}`, {
+      state: { territoryPrefill: prefill }
+    });
   };
 
   const countriesList = geoData?.countries || [];
@@ -383,13 +454,23 @@ export default function GeographicalLeadMapPage() {
             ))}
           </select>
 
-          <button
-            type="button"
-            onClick={() => openDistrictLeadModal('Currently Filtered Marketing Leads', null)}
-            className="px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold cursor-pointer flex items-center justify-center gap-1.5"
-          >
-            View Leads ({filteredLeads.length}) <FaArrowRight />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => openDistrictLeadModal('Currently Filtered Marketing Leads', null, {})}
+              className="flex-1 px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold cursor-pointer flex items-center justify-center gap-1.5"
+            >
+              View Leads ({filteredLeads.length}) <FaArrowRight />
+            </button>
+            <button
+              type="button"
+              onClick={() => handleRunCampaignForScope({}, 'Geo Filtered Leads', filteredLeads)}
+              className="flex-1 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer flex items-center justify-center gap-1.5"
+              title="Run Campaign on currently filtered leads"
+            >
+              <FaBullhorn /> Run Campaign
+            </button>
+          </div>
         </div>
       </div>
 
@@ -485,7 +566,8 @@ export default function GeographicalLeadMapPage() {
                 `${districtName}${stateName ? `, ${stateName}` : ''} — Leads`,
                 (l) =>
                   String(l.district_name || '').toLowerCase() === String(districtName).toLowerCase() &&
-                  (!stateName || String(l.state_name || '').toLowerCase() === String(stateName).toLowerCase())
+                  (!stateName || String(l.state_name || '').toLowerCase() === String(stateName).toLowerCase()),
+                { state_name: stateName || filters.state_name, district_name: districtName }
               );
             }}
           />
@@ -566,18 +648,33 @@ export default function GeographicalLeadMapPage() {
                 </div>
               )}
 
-              <button
-                type="button"
-                onClick={() =>
-                  openDistrictLeadModal(
-                    `${selectedStateStats.name} — Matching Leads`,
-                    (l) => String(l.state_name || '').toLowerCase() === String(selectedStateStats.name).toLowerCase()
-                  )
-                }
-                className="w-full py-2 rounded-xl bg-slate-900 dark:bg-teal-600 hover:opacity-90 text-white text-xs font-bold cursor-pointer"
-              >
-                Inspect State Leads ({selectedStateStats.unique_leads})
-              </button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    openDistrictLeadModal(
+                      `${selectedStateStats.name} — Matching Leads`,
+                      (l) => String(l.state_name || '').toLowerCase() === String(selectedStateStats.name).toLowerCase(),
+                      { state_name: selectedStateStats.name }
+                    )
+                  }
+                  className="w-full py-2 rounded-xl bg-slate-900 dark:bg-teal-600 hover:opacity-90 text-white text-xs font-bold cursor-pointer"
+                >
+                  Inspect State Leads ({selectedStateStats.unique_leads})
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleRunCampaignForScope(
+                      { state_name: selectedStateStats.name, cluster_name: 'ALL', district_name: 'ALL' },
+                      selectedStateStats.name
+                    )
+                  }
+                  className="w-full py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <FaBullhorn /> Run Campaign on State
+                </button>
+              </div>
             </div>
           ) : (
             <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 text-xs text-slate-500">
@@ -596,11 +693,31 @@ export default function GeographicalLeadMapPage() {
                     ? `${filters.state_name} Clusters (${clustersList.filter((c) => !filters.state_name || filters.state_name === 'ALL' || String(c.state_name || '').toLowerCase() === filters.state_name.toLowerCase()).length})`
                     : 'States (Click to view Clusters)'}
               </div>
-              {(filters.state_name !== 'ALL' || filters.cluster_name !== 'ALL') && (
-                <button type="button" onClick={handleResetFilters} className="text-[11px] font-bold text-teal-600 hover:underline cursor-pointer">
-                  All India
-                </button>
-              )}
+              <div className="flex items-center gap-2">
+                {(filters.cluster_name !== 'ALL' || filters.district_name !== 'ALL' || filters.state_name !== 'ALL') && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleRunCampaignForScope(
+                        {},
+                        filters.district_name !== 'ALL'
+                          ? `${filters.district_name} (${filters.state_name})`
+                          : filters.cluster_name !== 'ALL'
+                            ? filters.cluster_name
+                            : filters.state_name
+                      )
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold cursor-pointer"
+                  >
+                    <FaBullhorn /> Run Campaign
+                  </button>
+                )}
+                {(filters.state_name !== 'ALL' || filters.cluster_name !== 'ALL') && (
+                  <button type="button" onClick={handleResetFilters} className="text-[11px] font-bold text-teal-600 hover:underline cursor-pointer">
+                    All India
+                  </button>
+                )}
+              </div>
             </div>
 
             {filters.cluster_name !== 'ALL' ? (
@@ -733,24 +850,43 @@ export default function GeographicalLeadMapPage() {
                     <td className="px-4 py-2.5 text-right">{row.converted_franchisees}</td>
                     <td className="px-4 py-2.5 text-right">{row.buyer_epcs}</td>
                     <td className="px-4 py-2.5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (activeTab === 'states') {
-                            selectStateDrill(row.name);
-                          } else if (activeTab === 'districts') {
-                            setFilters((f) => ({ ...f, state_name: row.state_name || f.state_name, district_name: row.name }));
-                            setMapMode('district');
-                          } else if (activeTab === 'clusters') {
-                            selectClusterDrill(row.name, row.state_name);
-                          } else {
-                            setFilters((f) => ({ ...f, country_name: row.name }));
-                          }
-                        }}
-                        className="text-teal-600 dark:text-teal-400 font-bold hover:underline cursor-pointer"
-                      >
-                        Drilldown →
-                      </button>
+                      <div className="inline-flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (activeTab === 'states') {
+                              handleRunCampaignForScope({ state_name: row.name, cluster_name: 'ALL', district_name: 'ALL' }, row.name);
+                            } else if (activeTab === 'districts') {
+                              handleRunCampaignForScope({ state_name: row.state_name || filters.state_name, district_name: row.name }, row.name);
+                            } else if (activeTab === 'clusters') {
+                              handleRunCampaignForScope({ state_name: row.state_name || filters.state_name, cluster_name: row.name, district_name: 'ALL' }, row.name);
+                            } else {
+                              handleRunCampaignForScope({ country_name: row.name, state_name: 'ALL', cluster_name: 'ALL', district_name: 'ALL' }, row.name);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 font-bold cursor-pointer"
+                        >
+                          <FaBullhorn className="text-[10px]" /> Run Campaign
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (activeTab === 'states') {
+                              selectStateDrill(row.name);
+                            } else if (activeTab === 'districts') {
+                              setFilters((f) => ({ ...f, state_name: row.state_name || f.state_name, district_name: row.name }));
+                              setMapMode('district');
+                            } else if (activeTab === 'clusters') {
+                              selectClusterDrill(row.name, row.state_name);
+                            } else {
+                              setFilters((f) => ({ ...f, country_name: row.name }));
+                            }
+                          }}
+                          className="text-teal-600 dark:text-teal-400 font-bold hover:underline cursor-pointer"
+                        >
+                          Drilldown →
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -825,13 +961,30 @@ export default function GeographicalLeadMapPage() {
                   Showing {leadModalInfo.leads.length} matched unique leads
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setLeadModalInfo(null)}
-                className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
-              >
-                <FaTimes />
-              </button>
+              <div className="flex items-center gap-2">
+                {leadModalInfo.leads.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleRunCampaignForScope(
+                        leadModalInfo.scope || {},
+                        leadModalInfo.title,
+                        leadModalInfo.leads
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
+                  >
+                    <FaBullhorn /> Run Campaign on These Leads
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setLeadModalInfo(null)}
+                  className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                >
+                  <FaTimes />
+                </button>
+              </div>
             </div>
             <div className="overflow-auto flex-1">
               <table className="w-full text-xs text-left">

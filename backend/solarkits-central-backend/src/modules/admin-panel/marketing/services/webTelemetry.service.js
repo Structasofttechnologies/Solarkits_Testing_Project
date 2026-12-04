@@ -485,7 +485,7 @@ const recordVisitEvent = async (rawPayload, req = {}) => {
 /**
  * Dynamic Cookie Gate & Silent Detection configuration backed by MongoDB (`marketing_cookie_configs`).
  */
-const getCookieConsentConfig = async () => {
+const getCookieConsentConfig = async (req = null) => {
   const doc = await MarketingCookieConfig.findOneAndUpdate(
     { config_key: 'global' },
     { $setOnInsert: { config_key: 'global' } },
@@ -493,9 +493,59 @@ const getCookieConsentConfig = async () => {
   ).lean();
 
   const resolvedGoogleId = cleanString(doc?.google_one_tap_client_id || process.env.GOOGLE_CLIENT_ID, 200) || '';
+  let alreadySaved = false;
+  let visitorConsent = null;
+  let canonicalVisitorId = null;
+
+  if (req) {
+    try {
+      const vid =
+        sanitizeVisitorId(req.query?.visitor_id) ||
+        sanitizeVisitorId(req.cookies?.sk_visitor_id);
+
+      let profile = null;
+      if (vid) {
+        profile = await MarketingVisitorProfile.findOne({ visitor_id: vid })
+          .select('visitor_id cookie_consent')
+          .lean();
+      }
+      if (!profile) {
+        const clientIp = cleanString(extractClientIp(req), 80);
+        const userAgent = cleanString(req.headers?.['user-agent'], 300);
+        const fp = computeIdentityFingerprint({ clientIp, userAgent });
+        if (fp) {
+          profile = await MarketingVisitorProfile.findOne({
+            identity_fingerprint: fp,
+            'cookie_consent.status': { $in: ['accepted_all', 'essential_only', 'custom'] }
+          })
+            .sort({ last_seen_at: -1 })
+            .select('visitor_id cookie_consent')
+            .lean();
+        }
+      }
+
+      if (profile?.cookie_consent?.status && profile.cookie_consent.status !== 'pending') {
+        alreadySaved = true;
+        visitorConsent = {
+          necessary: true,
+          analytics: profile.cookie_consent.analytics !== false,
+          marketing: profile.cookie_consent.marketing !== false,
+          status: profile.cookie_consent.status,
+          updated_at: profile.cookie_consent.updated_at || null
+        };
+        canonicalVisitorId = profile.visitor_id;
+      }
+    } catch {
+      // non-fatal
+    }
+  }
+
   return {
     ...doc,
-    google_one_tap_client_id: resolvedGoogleId
+    google_one_tap_client_id: resolvedGoogleId,
+    already_saved: alreadySaved,
+    ...(visitorConsent ? { visitor_consent: visitorConsent } : {}),
+    ...(canonicalVisitorId ? { visitor_id: canonicalVisitorId } : {})
   };
 };
 
@@ -733,6 +783,12 @@ async function upsertDeduplicatedVisitorProfile(opts = {}) {
   const canonicalVisitorId = existing ? existing.visitor_id : safeVid;
 
   if (existing) {
+    const hasLockedConsent = Boolean(
+      existing.cookie_consent?.status && existing.cookie_consent.status !== 'pending'
+    );
+    const effectiveConsent = hasLockedConsent ? existing.cookie_consent : consent;
+    const effectiveEssentialOnly = effectiveConsent?.status === 'essential_only';
+
     const setFields = {
       last_site_key: websiteKey || existing.last_site_key,
       last_page_path: currentPath || existing.last_page_path,
@@ -740,11 +796,12 @@ async function upsertDeduplicatedVisitorProfile(opts = {}) {
       device_type: deviceType || existing.device_type
     };
 
-    if (consent?.status && (consent.status !== 'pending' || !existing.cookie_consent?.status)) {
+    // Lock cookie_consent once saved (never overwrite a previously saved non-pending choice)
+    if (!hasLockedConsent && consent?.status && (consent.status !== 'pending' || !existing.cookie_consent?.status)) {
       setFields.cookie_consent = consent;
     }
 
-    if (isEssentialOnly) {
+    if (effectiveEssentialOnly) {
       // Strip personal/marketing PII if visitor switches to Essential-Only mode
       setFields.utm_source = null;
       setFields.utm_medium = null;
@@ -807,7 +864,7 @@ async function upsertDeduplicatedVisitorProfile(opts = {}) {
     };
 
     await MarketingVisitorProfile.updateOne({ _id: existing._id }, updateOps);
-    return { canonicalVisitorId, deduplicated: isMergedFromAnotherVid };
+    return { canonicalVisitorId, deduplicated: isMergedFromAnotherVid, effectiveConsent };
   }
 
   try {
@@ -861,7 +918,7 @@ async function upsertDeduplicatedVisitorProfile(opts = {}) {
       ).catch(() => { });
     }
   }
-  return { canonicalVisitorId, deduplicated: false };
+  return { canonicalVisitorId, deduplicated: false, effectiveConsent: consent };
 }
 
 const maskIpAddress = (ip) => {

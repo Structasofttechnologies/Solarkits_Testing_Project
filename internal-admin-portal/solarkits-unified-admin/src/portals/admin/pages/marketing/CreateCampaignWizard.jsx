@@ -470,6 +470,9 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
               selectedDistricts: distName ? [distName] : prev.selectedDistricts,
               selectedEpcTypes: matchedEpcTypes.length > 0 ? matchedEpcTypes : prev.selectedEpcTypes,
               selectedGroupNames: matchedGroupNames.length > 0 ? matchedGroupNames : prev.selectedGroupNames,
+              selectedKitIds: Array.isArray(tPrefill?.selected_kit_ids) && tPrefill.selected_kit_ids.length > 0
+                ? tPrefill.selected_kit_ids.map(String)
+                : prev.selectedKitIds,
               selectedRecipientEmails: recEmails.length > 0 ? recEmails : prev.selectedRecipientEmails,
               include_imported_leads: true,
             }));
@@ -2834,12 +2837,20 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
               </div>
             )}
 
-            {/* Quick Toggle: Include "Fill Form" Lead Capture Button (Website Bulk / EPC Form) */}
+            {/* Quick Toggle: Include "Fill Form" Lead Capture Button (Website Bulk/EPC or Franchise Form) */}
             {(() => {
-              const fillFormUrl = 'https://store.solarkits.in/epc-lead-form';
-              const hasFillFormBtn = (formData.ctaButtons || []).some(
-                (b) => b.button_key === 'fill_epc_lead_form' || String(b.target_url || '').includes('/epc-lead-form')
-              );
+              const isFranchiseContext =
+                formData.objective === 'store_visits' ||
+                /franchise/i.test(String(formData.subHeading || ''));
+              const fillFormUrl = isFranchiseContext
+                ? 'https://franchise.solarkits.in/#partner-consultation'
+                : 'https://store.solarkits.in/#bulk-inquiry';
+              const isFillFormBtn = (b) =>
+                b.button_key === 'fill_epc_lead_form' ||
+                String(b.target_url || '').includes('#bulk-inquiry') ||
+                String(b.target_url || '').includes('#partner-consultation') ||
+                String(b.target_url || '').includes('/epc-lead-form');
+              const hasFillFormBtn = (formData.ctaButtons || []).some(isFillFormBtn);
               return (
                 <div className="mt-3 p-3 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-950/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
@@ -2848,7 +2859,9 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                       <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-bold uppercase">Live Lead Attribution</span>
                     </div>
                     <p className="text-[11px] text-emerald-700 dark:text-emerald-300 mt-0.5">
-                      EPCs clicking &quot;Fill Form&quot; open the Website Bulk/EPC Lead Form directly; submitted leads follow the Admin BDE flow &amp; report back to this campaign.
+                      {isFranchiseContext
+                        ? 'Franchise prospects clicking "Fill Form" open the Partner Consultation Form on franchise.solarkits.in directly.'
+                        : 'EPCs clicking "Fill Form" open the Bulk Order & EPC Inquiry Form on store.solarkits.in directly; submitted leads follow the Admin BDE flow & report back to this campaign.'}
                     </p>
                   </div>
                   <button
@@ -2856,16 +2869,14 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                     onClick={() =>
                       setFormData((prev) => {
                         const existing = Array.isArray(prev.ctaButtons) ? prev.ctaButtons : [];
-                        const already = existing.some(
-                          (b) => b.button_key === 'fill_epc_lead_form' || String(b.target_url || '').includes('/epc-lead-form')
-                        );
+                        const already = existing.some(isFillFormBtn);
                         const nextButtons = already
-                          ? existing.filter((b) => b.button_key !== 'fill_epc_lead_form' && !String(b.target_url || '').includes('/epc-lead-form'))
+                          ? existing.filter((b) => !isFillFormBtn(b))
                           : [
                             ...existing,
                             {
                               button_key: 'fill_epc_lead_form',
-                              label: 'Fill Form',
+                              label: isFranchiseContext ? 'Fill Franchise Lead Form' : 'Fill Form',
                               button_type: 'primary',
                               target_url: fillFormUrl,
                               link_source: 'website_form',
@@ -2876,11 +2887,11 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                         return {
                           ...prev,
                           ctaButtons: nextButtons,
-                          ...(already ? {} : { ctaText: 'Fill Form', destinationUrl: fillFormUrl }),
+                          ...(already ? {} : { ctaText: isFranchiseContext ? 'Fill Franchise Lead Form' : 'Fill Form', destinationUrl: fillFormUrl }),
                           customCreative: {
                             ...(prev.customCreative || {}),
                             ctaButtons: nextButtons,
-                            ...(already ? {} : { primaryCtaText: 'Fill Form', destinationUrl: fillFormUrl })
+                            ...(already ? {} : { primaryCtaText: isFranchiseContext ? 'Fill Franchise Lead Form' : 'Fill Form', destinationUrl: fillFormUrl })
                           }
                         };
                       })

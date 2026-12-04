@@ -25,7 +25,10 @@ import {
   FaMapMarkedAlt,
   FaGift,
   FaCoins,
-  FaDatabase
+  FaDatabase,
+  FaBoxes,
+  FaTrophy,
+  FaTag
 } from "react-icons/fa";
 
 /* ===================== EPC Marketing Module Pages ===================== */
@@ -53,7 +56,57 @@ const menus = [
       name: "EPC Marketing Dashboard",
       icon: <FaChartLine />,
       path: "/marketing-panel/dashboard",
-      unique_id: "MKT_DASH_OVERVIEW"
+      unique_id: "MKT_DASH_OVERVIEW",
+      subMenu: [
+        {
+          name: "01 Dashboard Overview",
+          icon: <FaChartLine />,
+          path: "/marketing-panel/dashboard?tab=overview",
+          unique_id: "MKT_DASH_OVERVIEW"
+        },
+        {
+          name: "02 Territory & Cluster Map",
+          icon: <FaMapMarkedAlt />,
+          path: "/marketing-panel/dashboard?tab=territory_map",
+          unique_id: "MKT_DASH_OVERVIEW"
+        },
+        {
+          name: "03 Campaigns Performance",
+          icon: <FaTrophy />,
+          path: "/marketing-panel/dashboard?tab=campaigns",
+          unique_id: "MKT_DASH_OVERVIEW"
+        },
+        {
+          name: "04 CTA & Click Analytics",
+          icon: <FaMousePointer />,
+          path: "/marketing-panel/dashboard?tab=cta_analytics",
+          unique_id: "MKT_DASH_OVERVIEW"
+        },
+        {
+          name: "05 Campaign Attributed Leads",
+          icon: <FaUsers />,
+          path: "/marketing-panel/dashboard?tab=attributed_leads",
+          unique_id: "MKT_DASH_OVERVIEW"
+        },
+        {
+          name: "06 Coupons & Discounts",
+          icon: <FaTag />,
+          path: "/marketing-panel/dashboard?tab=coupons",
+          unique_id: "MKT_DASH_OVERVIEW"
+        },
+        {
+          name: "07 Area-wise Conversions",
+          icon: <FaChartBar />,
+          path: "/marketing-panel/dashboard?tab=conversions",
+          unique_id: "MKT_DASH_OVERVIEW"
+        },
+        {
+          name: "08 Kit & Industry Preferences",
+          icon: <FaBoxes />,
+          path: "/marketing-panel/dashboard?tab=preferences",
+          unique_id: "MKT_DASH_OVERVIEW"
+        }
+      ]
     },
     {
       name: "Live Territory Campaign Map",

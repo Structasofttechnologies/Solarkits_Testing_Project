@@ -530,7 +530,7 @@ function NavigationDrawer({
   const renderMenuItems = (items, depth = 0) => {
     if (!Array.isArray(items)) return null;
     return (
-      <ul className={`${depth > 0 ? "ps-2 mt-1 space-y-1" : "px-2 space-y-1"}`}>
+      <ul className={`${depth > 0 ? "pl-3 ml-4 border-l-2 border-slate-200 dark:border-slate-700/80 mt-1 space-y-0.5" : "px-2 space-y-1"}`}>
         {items.map((item) => {
           if (!item) return null;
           const hasSub = Array.isArray(item.subMenu) && item.subMenu.length > 0;
@@ -601,21 +601,21 @@ function NavigationDrawer({
                       if (isMobile && setIsOpen) setIsOpen(false);
                     }}
                     title={item.name}
-                    className={`flex items-center justify-between w-full ${depth > 0 ? "px-3 py-2 pl-3.5 rounded-lg" : "px-3.5 py-2.5 rounded-xl"
+                    className={`flex items-center justify-between w-full ${depth > 0 ? "px-2.5 py-1.5 rounded-lg" : "px-3.5 py-2.5 rounded-xl"
                       } transition-all duration-200 whitespace-nowrap group cursor-pointer ${isLeafActive
                         ? "bg-gradient-to-r from-blue-700 to-indigo-800 text-white shadow-md shadow-blue-900/30 font-bold"
                         : "text-text-secondary bg-transparent hover:bg-primary/10 hover:text-primary dark:hover:bg-white/5"
                       }`}
                   >
-                    <div className="flex gap-2.5 items-center min-w-0 flex-1 mr-1.5 text-left">
+                    <div className="flex gap-2 items-center min-w-0 flex-1 mr-1.5 text-left">
                       <span
-                        className={`${depth > 0 ? "text-lg min-w-5" : "text-xl min-w-6"} flex justify-center transition-all ${isLeafActive ? "text-white" : "text-primary group-hover:text-primary group-hover:scale-110"
+                        className={`${depth > 0 ? "text-[13px] min-w-4" : "text-xl min-w-6"} flex justify-center transition-all ${isLeafActive ? "text-white" : "text-primary group-hover:text-primary group-hover:scale-110"
                           }`}
                       >
                         {item.icon}
                       </span>
                       <span
-                        className={`flex-1 ${depth > 0 ? "text-[13px]" : "text-[13.5px]"} tracking-tight truncate overflow-hidden text-ellipsis whitespace-nowrap text-left transition-colors ${isLeafActive ? "text-white font-bold" : "text-text-primary group-hover:text-primary font-semibold"
+                        className={`flex-1 ${depth > 0 ? "text-[11.5px]" : "text-[13.5px]"} tracking-tight truncate overflow-hidden text-ellipsis whitespace-nowrap text-left transition-colors ${isLeafActive ? "text-white font-bold" : "text-text-primary group-hover:text-primary font-semibold"
                           }`}
                       >
                         {item.name}

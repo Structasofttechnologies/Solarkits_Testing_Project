@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   FaChartLine,
   FaEnvelope,
@@ -35,6 +35,7 @@ import {
 } from 'react-icons/fa';
 import { MdTrendingUp, MdVisibility } from 'react-icons/md';
 import IndiaCampaignMap from './IndiaCampaignMap';
+import KitIndustryDemandSection from './KitIndustryDemandSection';
 import CampaignLifecycleButtons from './CampaignLifecycleButtons';
 import CampaignFullDetailModal from './components/CampaignFullDetailModal';
 import {
@@ -103,8 +104,11 @@ const EMPTY_DASHBOARD_DATA = {
 
 export default function MarketingDashboard() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeSubTab = searchParams.get('tab') || 'overview';
   const [loading, setLoading] = useState(true);
   const [dashboardTab, setDashboardTab] = useState('analytics'); // 'analytics' | 'map'
+  const [kitDemandSummary, setKitDemandSummary] = useState(null);
   const [queueStatus, setQueueStatus] = useState(null);
   const [copiedCode, setCopiedCode] = useState(null);
 
@@ -183,6 +187,12 @@ export default function MarketingDashboard() {
 
   useEffect(() => {
     fetchAnalytics();
+    marketingHttp
+      .get('/kit-demand-geo')
+      .then((res) => {
+        if (res.data?.success) setKitDemandSummary(res.data.data);
+      })
+      .catch(() => {});
   }, []);
 
   const handleCampaignAction = async (id, action) => {
@@ -333,11 +343,15 @@ export default function MarketingDashboard() {
         </div>
       </div>
 
-      {dashboardTab === 'map' ? (
+      {dashboardTab === 'map' || activeSubTab === 'territory_map' ? (
         <IndiaCampaignMap />
+      ) : activeSubTab === 'preferences' ? (
+        <KitIndustryDemandSection onOpenTerritoryMap={() => setSearchParams({ tab: 'territory_map' })} />
       ) : (
         <>
-          {/* ── Executive Numbers Cards (100% Dynamic Live DB Metrics) ── */}
+          {activeSubTab === 'overview' && (
+            <>
+              {/* ── Executive Numbers Cards (100% Dynamic Live DB Metrics) ── */}
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
 
             {/* 1. Active Campaigns */}
@@ -521,8 +535,11 @@ export default function MarketingDashboard() {
               )}
             </div>
           </div>
+            </>
+          )}
 
           {/* ===================== LIVE PLATFORM EPC & CLUSTER TERRITORY MAP (LEFT TABLES / RIGHT MAP) ===================== */}
+          {activeSubTab === 'territory_map' && (
           <div className="bg-white dark:bg-slate-800 rounded-3xl p-6 border border-slate-200/80 dark:border-slate-700 shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-700/60 pb-4">
               <div className="flex items-center gap-3">
@@ -547,8 +564,10 @@ export default function MarketingDashboard() {
             </div>
             <IndiaCampaignMap embedded />
           </div>
+          )}
 
           {/* ===================== SECTION 1: CAMPAIGNS PERFORMANCE RANKING HUB ===================== */}
+          {activeSubTab === 'campaigns' && (
           <div className="bg-white dark:bg-slate-800 rounded-3xl p-6 border border-slate-200/80 dark:border-slate-700 shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-700/60 pb-4">
               <div className="flex items-center gap-3">
@@ -776,8 +795,11 @@ export default function MarketingDashboard() {
               </table>
             </div>
           </div>
+          )}
 
           {/* ===================== SECTION 1B: LIVE CTA BUTTON & USER CLICK ANALYTICS ===================== */}
+          {activeSubTab === 'cta_analytics' && (
+          <>
           <div className="bg-white dark:bg-slate-800 rounded-3xl p-6 border border-slate-200/80 dark:border-slate-700 shadow-xs space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-700/60 pb-4">
               <div className="flex items-center gap-3">
@@ -985,8 +1007,11 @@ export default function MarketingDashboard() {
               </div>
             )}
           </div>
+          </>
+          )}
 
           {/* ===================== SECTION 1C: CAMPAIGN-ATTRIBUTED EPC LEADS (FROM FILL FORM / LINKS) ===================== */}
+          {activeSubTab === 'attributed_leads' && (
           <div className="bg-white dark:bg-slate-800 rounded-3xl p-6 border border-slate-200/80 dark:border-slate-700 shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-700/60 pb-4">
               <div>
@@ -1054,8 +1079,10 @@ export default function MarketingDashboard() {
               </div>
             )}
           </div>
+          )}
 
           {/* ===================== SECTION 2: ACTIVE COUPONS & DISCOUNT CODING HUB ===================== */}
+          {activeSubTab === 'coupons' && (
           <div className="bg-white dark:bg-slate-800 rounded-3xl p-6 border border-slate-200/80 dark:border-slate-700 shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-700/60 pb-4">
               <div className="flex items-center gap-3">
@@ -1141,8 +1168,10 @@ export default function MarketingDashboard() {
               )}
             </div>
           </div>
+          )}
 
           {/* ===================== SECTION 3: EPC LEADS & AREA-WISE ORDER CONVERSION SECTION ===================== */}
+          {activeSubTab === 'conversions' && (
           <div className="bg-white dark:bg-slate-800 rounded-3xl p-6 border border-slate-200/80 dark:border-slate-700 shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-700/60 pb-4">
               <div className="flex items-center gap-3">
@@ -1260,8 +1289,96 @@ export default function MarketingDashboard() {
               </table>
             </div>
           </div>
+          )}
 
-          {/* Quick Access Marketing Navigation Grid */}
+          {/* ===================== OVERVIEW: KIT & INDUSTRY PREFERENCES ANALYTICS SUMMARY + TERRITORY MAP BUTTON ===================== */}
+          {activeSubTab === 'overview' && (
+            <>
+              <div className="bg-white dark:bg-slate-800 rounded-3xl p-6 border border-slate-200/80 dark:border-slate-700 shadow-xs space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-700/60 pb-4">
+                  <div>
+                    <h3 className="text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
+                      <FaBuilding className="text-indigo-600" />
+                      <span>EPC Marketing Preferences · Kit &amp; Industry Demand Overview</span>
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Live summary of customer/EPC industry &amp; kit preferences across states and clusters.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSearchParams({ tab: 'preferences' })}
+                      className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer flex items-center gap-1.5"
+                    >
+                      <FaMapMarkedAlt /> Open Kit &amp; Territory Demand Map →
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/marketing-panel/campaign-map')}
+                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer flex items-center gap-1.5"
+                    >
+                      <FaMapMarkedAlt /> Live Territory Map
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                  <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-100 dark:border-slate-700">
+                    <div className="text-[11px] font-bold uppercase text-slate-500">EPCs with Preferences</div>
+                    <div className="text-2xl font-black text-slate-900 dark:text-white mt-1">
+                      {kitDemandSummary?.kpis?.total_epcs_with_prefs ?? 0}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-800/40">
+                    <div className="text-[11px] font-bold uppercase text-indigo-600 dark:text-indigo-300">Kits Demanded</div>
+                    <div className="text-2xl font-black text-indigo-700 dark:text-indigo-200 mt-1">
+                      {kitDemandSummary?.kpis?.total_kits_demanded ?? 0}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-800/40">
+                    <div className="text-[11px] font-bold uppercase text-emerald-600 dark:text-emerald-300">Industries Covered</div>
+                    <div className="text-2xl font-black text-emerald-700 dark:text-emerald-200 mt-1">
+                      {kitDemandSummary?.kpis?.total_industries ?? 0}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-100 dark:border-amber-800/40">
+                    <div className="text-[11px] font-bold uppercase text-amber-600 dark:text-amber-300">States / Clusters</div>
+                    <div className="text-2xl font-black text-amber-700 dark:text-amber-200 mt-1">
+                      {kitDemandSummary?.kpis?.states_covered ?? 0} / {kitDemandSummary?.kpis?.clusters_covered ?? 0}
+                    </div>
+                  </div>
+                </div>
+
+                {(kitDemandSummary?.by_kit?.length > 0 || kitDemandSummary?.by_industry?.length > 0) && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+                    <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-100 dark:border-slate-700/60">
+                      <div className="text-xs font-bold text-slate-700 dark:text-slate-200 mb-2">Top Demanded Kits</div>
+                      <div className="space-y-1.5">
+                        {(kitDemandSummary.by_kit || []).slice(0, 4).map((k) => (
+                          <div key={k.id} className="flex items-center justify-between text-xs">
+                            <span className="font-semibold truncate pr-2">{k.name}</span>
+                            <span className="font-black text-indigo-600 shrink-0">{k.epc_count} EPCs</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-100 dark:border-slate-700/60">
+                      <div className="text-xs font-bold text-slate-700 dark:text-slate-200 mb-2">Top Industry Preferences</div>
+                      <div className="space-y-1.5">
+                        {(kitDemandSummary.by_industry || []).slice(0, 4).map((ind) => (
+                          <div key={ind.id} className="flex items-center justify-between text-xs">
+                            <span className="font-semibold truncate pr-2">{ind.name}</span>
+                            <span className="font-black text-emerald-600 shrink-0">{ind.epc_count} EPCs</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Quick Access Marketing Navigation Grid */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div
               onClick={() => navigate('/marketing-panel/campaigns')}
@@ -1307,6 +1424,8 @@ export default function MarketingDashboard() {
               <p className="text-xs text-slate-500">UTM generation, forms mapping & CRM leads</p>
             </div>
           </div>
+            </>
+          )}
         </>
       )}
 

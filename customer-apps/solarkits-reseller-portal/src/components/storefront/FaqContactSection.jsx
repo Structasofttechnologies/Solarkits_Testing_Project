@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { FiHelpCircle, FiChevronDown } from "react-icons/fi";
 import PartnerConsultationForm from "./PartnerConsultationForm";
@@ -63,6 +63,16 @@ export default function FaqContactSection({ onOpenLeadModal, faqConfig }) {
 
   const [activeCategory, setActiveCategory] = useState(categoryNames[0] || "Complete SolarKits");
   const [openIndex, setOpenIndex] = useState(0);
+
+  useEffect(() => {
+    if (typeof window !== "undefined" && window.location.hash === "#partner-consultation") {
+      const timer = setTimeout(() => {
+        document.getElementById("partner-consultation")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 200);
+      return () => clearTimeout(timer);
+    }
+    return undefined;
+  }, []);
 
   const badgeText = faqConfig?.badge_text || "Frequently Asked Questions";
   const heading = faqConfig?.heading || "Everything You Need to Know About Solarkits & Dealerships";
@@ -164,7 +174,7 @@ export default function FaqContactSection({ onOpenLeadModal, faqConfig }) {
           </div>
 
           {/* Right Column: Callback & Consultation Form */}
-          <div className="lg:col-span-5">
+          <div id="partner-consultation" className="lg:col-span-5">
             <PartnerConsultationForm
               deskBadge={deskBadge}
               deskTitle={deskTitle}

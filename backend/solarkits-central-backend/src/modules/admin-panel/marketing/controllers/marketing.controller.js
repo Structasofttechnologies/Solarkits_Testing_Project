@@ -4492,10 +4492,389 @@ const resubscribeContact = async (req, res) => {
   }
 };
 
+const getKitDemandGeo = async (req, res) => {
+  try {
+    const {
+      industry_id = '',
+      category_id = '',
+      subcategory_id = '',
+      kit_id = '',
+      state_name = '',
+      cluster_name = '',
+      district_name = '',
+      consent_only = ''
+    } = req.query;
+
+    const prefQuery = {
+      deleted_at: null,
+      $or: [
+        { status: 'submitted' },
+        { 'selected_industry_ids.0': { $exists: true } },
+        { 'selected_kit_ids.0': { $exists: true } }
+      ]
+    };
+
+    const [prefs, clusters, geoResolver] = await Promise.all([
+      EpcPreference.find(prefQuery).lean(),
+      FranchiseeCluster.find({ deleted_at: null, is_active: true })
+        .select('cluster_name cluster_code state_name district_names')
+        .lean()
+        .catch(() => []),
+      buildGeoAndClusterResolver().catch(() => null)
+    ]);
+
+    const epcIds = Array.from(new Set(prefs.map((p) => p.epc_id).filter(Boolean)));
+    const epcAccounts = epcIds.length > 0
+      ? await EpcAccount.find({ _id: { $in: epcIds } })
+        .select('name company_name email whatsapp phone state_name district_name epc_type')
+        .lean()
+        .catch(() => [])
+      : [];
+
+    const epcMap = new Map(epcAccounts.map((e) => [String(e._id), e]));
+    const districtToCluster = new Map();
+    const districtClusterMap = {};
+    for (const cl of clusters) {
+      for (const dn of cl.district_names || []) {
+        const key = String(dn || '').trim().toLowerCase();
+        if (key) {
+          districtToCluster.set(key, cl.cluster_name);
+          districtClusterMap[key] = cl.cluster_name;
+        }
+      }
+    }
+
+    const industryOptionsMap = new Map();
+    const categoryOptionsMap = new Map();
+    const subcategoryOptionsMap = new Map();
+    const kitOptionsMap = new Map();
+    const stateOptionsSet = new Set();
+    const clusterOptionsMap = new Map();
+    const districtOptionsMap = new Map();
+
+    const enriched = [];
+    for (const pref of prefs) {
+      const acc = epcMap.get(String(pref.epc_id));
+      if (!acc) continue;
+
+      const resolved = geoResolver
+        ? geoResolver.resolve({ stateName: acc.state_name || '', districtName: acc.district_name || '' })
+        : { state: acc.state_name || '', district: acc.district_name || '', cluster_name: '' };
+
+      const st = resolved.state || acc.state_name || 'Unspecified State';
+      const dist = resolved.district || acc.district_name || 'Unspecified District';
+      const clu =
+        resolved.cluster_name ||
+        districtToCluster.get(String(dist).trim().toLowerCase()) ||
+        'Unassigned Cluster';
+
+      const indIds = (pref.selected_industry_ids || []).map(String);
+      const indNames = pref.selected_industry_names || [];
+      const catIds = (pref.selected_category_ids || []).map(String);
+      const catNames = pref.selected_category_names || [];
+      const subIds = (pref.selected_subcategory_ids || []).map(String);
+      const subNames = pref.selected_subcategory_names || [];
+      const kitIds = (pref.selected_kit_ids || []).map(String);
+      const kitNames = pref.selected_kit_names || [];
+
+      indIds.forEach((id, i) => {
+        if (id && !industryOptionsMap.has(id)) {
+          industryOptionsMap.set(id, { _id: id, name: indNames[i] || id });
+        }
+      });
+      catIds.forEach((id, i) => {
+        if (id && !categoryOptionsMap.has(id)) {
+          categoryOptionsMap.set(id, { _id: id, name: catNames[i] || id });
+        }
+      });
+      subIds.forEach((id, i) => {
+        if (id && !subcategoryOptionsMap.has(id)) {
+          subcategoryOptionsMap.set(id, { _id: id, name: subNames[i] || id });
+        }
+      });
+      kitIds.forEach((id, i) => {
+        if (id && !kitOptionsMap.has(id)) {
+          kitOptionsMap.set(id, { _id: id, name: kitNames[i] || id });
+        }
+      });
+
+      if (st && st !== 'Unspecified State') stateOptionsSet.add(st);
+      if (clu && clu !== 'Unassigned Cluster') {
+        clusterOptionsMap.set(`${st}::${clu}`, { name: clu, state_name: st });
+      }
+      if (dist && dist !== 'Unspecified District') {
+        districtOptionsMap.set(`${st}::${dist}`, { name: dist, state_name: st, cluster_name: clu });
+      }
+
+      enriched.push({
+        epc_id: String(acc._id),
+        company_name: acc.company_name || acc.name || 'Solar EPC',
+        contact_name: acc.name || '',
+        email: (acc.email || '').trim().toLowerCase(),
+        phone: acc.whatsapp || acc.phone || '',
+        epc_type: acc.epc_type || '',
+        state_name: st,
+        district_name: dist,
+        cluster_name: clu,
+        email_marketing_consent: Boolean(pref.email_marketing_consent),
+        whatsapp_marketing_consent: Boolean(pref.whatsapp_marketing_consent),
+        selected_industry_ids: indIds,
+        selected_industry_names: indNames,
+        selected_category_ids: catIds,
+        selected_category_names: catNames,
+        selected_subcategory_ids: subIds,
+        selected_subcategory_names: subNames,
+        selected_kit_ids: kitIds,
+        selected_kit_names: kitNames,
+        submitted_at: pref.submitted_at || pref.updated_at || pref.created_at
+      });
+    }
+
+    const norm = (v) => String(v || '').trim().toLowerCase();
+    const filtered = enriched.filter((r) => {
+      if (industry_id && !r.selected_industry_ids.includes(String(industry_id))) return false;
+      if (category_id && !r.selected_category_ids.includes(String(category_id))) return false;
+      if (subcategory_id && !r.selected_subcategory_ids.includes(String(subcategory_id))) return false;
+      if (kit_id && !r.selected_kit_ids.includes(String(kit_id))) return false;
+      if (state_name && state_name !== 'ALL' && norm(r.state_name) !== norm(state_name)) return false;
+      if (cluster_name && cluster_name !== 'ALL' && norm(r.cluster_name) !== norm(cluster_name)) return false;
+      if (district_name && district_name !== 'ALL' && norm(r.district_name) !== norm(district_name)) return false;
+      if (['true', '1'].includes(String(consent_only).toLowerCase())) {
+        if (!r.email_marketing_consent && !r.whatsapp_marketing_consent) return false;
+      }
+      return true;
+    });
+
+    const industryStats = new Map();
+    const kitStats = new Map();
+    const stateStats = new Map();
+    const clusterStats = new Map();
+    const districtStats = new Map();
+
+    const bumpCount = (mapObj, key) => {
+      mapObj.set(key, (mapObj.get(key) || 0) + 1);
+    };
+    const topEntries = (mapObj, limit = 5) =>
+      Array.from(mapObj.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, limit)
+        .map(([name, count]) => ({ name, count }));
+
+    for (const r of filtered) {
+      r.selected_industry_ids.forEach((id, i) => {
+        const name = r.selected_industry_names[i] || id;
+        if (!industryStats.has(id)) {
+          industryStats.set(id, { id, name, epc_count: 0, states: new Set(), kits: new Map() });
+        }
+        const stObj = industryStats.get(id);
+        stObj.epc_count += 1;
+        if (r.state_name !== 'Unspecified State') stObj.states.add(r.state_name);
+        r.selected_kit_names.forEach((kn) => bumpCount(stObj.kits, kn));
+      });
+
+      r.selected_kit_ids.forEach((id, i) => {
+        const name = r.selected_kit_names[i] || id;
+        if (!kitStats.has(id)) {
+          kitStats.set(id, { id, name, epc_count: 0, states: new Map(), clusters: new Map(), industries: new Map() });
+        }
+        const kObj = kitStats.get(id);
+        kObj.epc_count += 1;
+        if (r.state_name !== 'Unspecified State') bumpCount(kObj.states, r.state_name);
+        if (r.cluster_name !== 'Unassigned Cluster') bumpCount(kObj.clusters, r.cluster_name);
+        r.selected_industry_names.forEach((inm) => bumpCount(kObj.industries, inm));
+      });
+
+      if (!stateStats.has(r.state_name)) {
+        stateStats.set(r.state_name, { name: r.state_name, epc_count: 0, industries: new Map(), kits: new Map(), kit_ids: new Set() });
+      }
+      const sEntry = stateStats.get(r.state_name);
+      sEntry.epc_count += 1;
+      r.selected_industry_names.forEach((inm) => bumpCount(sEntry.industries, inm));
+      r.selected_kit_names.forEach((kn) => bumpCount(sEntry.kits, kn));
+      r.selected_kit_ids.forEach((kid) => sEntry.kit_ids.add(kid));
+
+      const clKey = `${r.state_name}::${r.cluster_name}`;
+      if (!clusterStats.has(clKey)) {
+        const clMaster = clusters.find((c) => norm(c.cluster_name) === norm(r.cluster_name));
+        clusterStats.set(clKey, {
+          name: r.cluster_name,
+          state_name: r.state_name,
+          district_names: clMaster?.district_names || [],
+          epc_count: 0,
+          industries: new Map(),
+          kits: new Map(),
+          kit_ids: new Set()
+        });
+      }
+      const cEntry = clusterStats.get(clKey);
+      cEntry.epc_count += 1;
+      r.selected_industry_names.forEach((inm) => bumpCount(cEntry.industries, inm));
+      r.selected_kit_names.forEach((kn) => bumpCount(cEntry.kits, kn));
+      r.selected_kit_ids.forEach((kid) => cEntry.kit_ids.add(kid));
+
+      const dKey = `${r.state_name}::${r.district_name}`;
+      if (!districtStats.has(dKey)) {
+        districtStats.set(dKey, {
+          name: r.district_name,
+          state_name: r.state_name,
+          cluster_name: r.cluster_name,
+          epc_count: 0,
+          industries: new Map(),
+          kits: new Map(),
+          kit_ids: new Set()
+        });
+      }
+      const dEntry = districtStats.get(dKey);
+      dEntry.epc_count += 1;
+      r.selected_industry_names.forEach((inm) => bumpCount(dEntry.industries, inm));
+      r.selected_kit_names.forEach((kn) => bumpCount(dEntry.kits, kn));
+      r.selected_kit_ids.forEach((kid) => dEntry.kit_ids.add(kid));
+    }
+
+    const statesList = Array.from(stateStats.values())
+      .map((s) => ({
+        name: s.name,
+        epc_count: s.epc_count,
+        unique_leads: s.epc_count,
+        top_industries: topEntries(s.industries, 4),
+        top_kits: topEntries(s.kits, 4),
+        kit_ids: Array.from(s.kit_ids)
+      }))
+      .sort((a, b) => b.epc_count - a.epc_count);
+
+    const clustersList = Array.from(clusterStats.values())
+      .map((c) => ({
+        name: c.name,
+        state_name: c.state_name,
+        district_names: c.district_names,
+        epc_count: c.epc_count,
+        unique_leads: c.epc_count,
+        top_industries: topEntries(c.industries, 4),
+        top_kits: topEntries(c.kits, 4),
+        kit_ids: Array.from(c.kit_ids)
+      }))
+      .sort((a, b) => b.epc_count - a.epc_count);
+
+    const districtsList = Array.from(districtStats.values())
+      .map((d) => ({
+        name: d.name,
+        state_name: d.state_name,
+        cluster_name: d.cluster_name,
+        epc_count: d.epc_count,
+        unique_leads: d.epc_count,
+        top_industries: topEntries(d.industries, 4),
+        top_kits: topEntries(d.kits, 4),
+        kit_ids: Array.from(d.kit_ids)
+      }))
+      .sort((a, b) => b.epc_count - a.epc_count);
+
+    const byIndustry = Array.from(industryStats.values())
+      .map((ind) => ({
+        id: ind.id,
+        name: ind.name,
+        epc_count: ind.epc_count,
+        state_count: ind.states.size,
+        top_kits: topEntries(ind.kits, 4)
+      }))
+      .sort((a, b) => b.epc_count - a.epc_count);
+
+    const byKit = Array.from(kitStats.values())
+      .map((k) => ({
+        id: k.id,
+        name: k.name,
+        epc_count: k.epc_count,
+        state_count: k.states.size,
+        top_states: topEntries(k.states, 4),
+        top_clusters: topEntries(k.clusters, 4),
+        top_industries: topEntries(k.industries, 3)
+      }))
+      .sort((a, b) => b.epc_count - a.epc_count);
+
+    return res.json({
+      success: true,
+      data: {
+        kpis: {
+          total_epcs_with_prefs: filtered.length,
+          total_industries: byIndustry.length,
+          total_kits_demanded: byKit.length,
+          states_covered: statesList.filter((s) => s.name !== 'Unspecified State').length,
+          clusters_covered: clustersList.filter((c) => c.name !== 'Unassigned Cluster').length,
+          districts_covered: districtsList.filter((d) => d.name !== 'Unspecified District').length,
+          email_consented: filtered.filter((r) => r.email_marketing_consent).length,
+          whatsapp_consented: filtered.filter((r) => r.whatsapp_marketing_consent).length
+        },
+        filter_options: {
+          industries: Array.from(industryOptionsMap.values()).sort((a, b) => a.name.localeCompare(b.name)),
+          categories: Array.from(categoryOptionsMap.values()).sort((a, b) => a.name.localeCompare(b.name)),
+          subcategories: Array.from(subcategoryOptionsMap.values()).sort((a, b) => a.name.localeCompare(b.name)),
+          kits: Array.from(kitOptionsMap.values()).sort((a, b) => a.name.localeCompare(b.name)),
+          states: Array.from(stateOptionsSet).sort(),
+          clusters: Array.from(clusterOptionsMap.values()).sort((a, b) => a.name.localeCompare(b.name)),
+          districts: Array.from(districtOptionsMap.values()).sort((a, b) => a.name.localeCompare(b.name))
+        },
+        by_industry: byIndustry,
+        by_kit: byKit,
+        states: statesList,
+        clusters: clustersList,
+        districts: districtsList,
+        district_cluster_map: districtClusterMap,
+        epcs: filtered
+      }
+    });
+  } catch (err) {
+    console.error('[marketing.getKitDemandGeo] Error:', err);
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+const requestCampaignCredits = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const campaign = await MarketingCampaign.findById(id).lean();
+    if (!campaign) {
+      return res.status(404).json({ success: false, message: 'Campaign not found' });
+    }
+
+    const stats = campaign.stats || {};
+    const clicks = Number(stats.link_clicks || 0);
+    const conversions = Number(stats.conversions || 0);
+    const leads = Number(stats.qualified_leads || stats.form_submissions || 0);
+    const sent = Number(stats.messages_sent || 0);
+
+    await sendAdminNotification({
+      title: `Priority Credit Request · ${campaign.campaign_name}`,
+      message: `EPC Marketing campaign "${campaign.campaign_name}" (${campaign.campaign_code || id}) achieved strong MIS performance (${clicks} clicks, ${conversions} buyers/conversions, ${leads} leads, ${sent} emails used). Please review and allocate priority credits to EPC Marketing Panel.`,
+      category: 'marketing',
+      priority: 'high',
+      action_url: '/admin-panel/email-management',
+      metadata: {
+        campaign_id: String(campaign._id),
+        campaign_code: campaign.campaign_code || '',
+        campaign_name: campaign.campaign_name,
+        panel: 'epc_marketing',
+        clicks,
+        conversions,
+        leads,
+        messages_sent: sent
+      }
+    });
+
+    return res.json({
+      success: true,
+      message: `Credit request notification sent to Admin for "${campaign.campaign_name}".`
+    });
+  } catch (err) {
+    console.error('[marketing.requestCampaignCredits] Error:', err);
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
 module.exports = {
   getMarketingResources,
   getDashboardAnalytics,
   getTerritoryMapAnalytics,
+  getKitDemandGeo,
+  requestCampaignCredits,
   getCampaigns,
   getCampaignById,
   createCampaign,

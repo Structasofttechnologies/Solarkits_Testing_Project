@@ -68,6 +68,16 @@ export default function BulkLeadEngagementManager() {
     return () => window.removeEventListener("sk:lead_submitted", onLeadDone);
   }, []);
 
+  // Open immediately when navigated with ?open_inquiry=1
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    if (params.get("open_inquiry") === "1" && isPublicEngagementRoute) {
+      suppressedRef.current = false;
+      setEligible(true);
+      setShowPopup(true);
+    }
+  }, [location.search, isPublicEngagementRoute]);
+
   // Show Bulk Material Order popup every 1 minute (60,000 ms) without auto-scrolling
   useEffect(() => {
     if (!eligible || suppressedRef.current || !isPublicEngagementRoute) return;

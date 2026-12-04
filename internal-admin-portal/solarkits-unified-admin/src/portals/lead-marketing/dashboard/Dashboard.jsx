@@ -27,7 +27,6 @@ import {
 const LeadOverviewPage = lazy(() => import("../pages/LeadOverviewPage"));
 const CentralLeadDatabasePage = lazy(() => import("../pages/CentralLeadDatabasePage"));
 const SegmentDashboardPage = lazy(() => import("../pages/SegmentDashboardPage"));
-const DynamicLeadUploadPage = lazy(() => import("../pages/DynamicLeadUploadPage"));
 const GeographicalLeadMapPage = lazy(() => import("../pages/GeographicalLeadMapPage"));
 const LeadEmailCampaignsPage = lazy(() => import("../pages/LeadEmailCampaignsPage"));
 const CreateCampaignWizard = lazy(() => import("../../admin/pages/marketing/CreateCampaignWizard"));
@@ -70,12 +69,6 @@ const menus = [
       icon: <FaShoppingCart />,
       path: "/lead-marketing-panel/epc-sales-leads",
       unique_id: "LM_EPC_SALES"
-    },
-    {
-      name: "06 Dynamic Lead Upload",
-      icon: <FaFileUpload />,
-      path: "/lead-marketing-panel/upload",
-      unique_id: "LM_UPLOAD"
     },
     {
       name: "07 Geographical Lead Map",
@@ -275,10 +268,6 @@ export default function LeadMarketingDashboardPortal() {
                         <SegmentDashboardPage key="epc_sales_leads" segmentKey="epc_sales_leads" />
                       </Suspense>
                     }
-                  />
-                  <Route
-                    path="/upload"
-                    element={<Suspense fallback={<Loader text="Loading Dynamic Lead Upload..." />}><DynamicLeadUploadPage /></Suspense>}
                   />
                   <Route
                     path="/geo-map"
