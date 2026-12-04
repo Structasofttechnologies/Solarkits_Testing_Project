@@ -85,6 +85,7 @@ export default function SignUp() {
   const [isVerified, setIsVerified] = useState(false);
   const [otpSent, setOtpSent] = useState(false);
   const [verificationAttempted, setVerificationAttempted] = useState(false);
+  const [verifyError, setVerifyError] = useState("");
   const [verifyingGst, setVerifyingGst] = useState(false);
   const [gstVerifyStatus, setGstVerifyStatus] = useState(null);
   const [showPolicyModal, setShowPolicyModal] = useState(false);
@@ -393,12 +394,13 @@ export default function SignUp() {
 
       if (emails.length === 1) {
         const epc = emails[0];
+        const cleanEmail = (epc.email || "").trim().toLowerCase();
         setFormData(prev => ({
           ...prev,
-          epcEmail: epc.email,
+          epcEmail: cleanEmail,
           epcId: epc.id
         }));
-        setSelectedEpcData(epc);
+        setSelectedEpcData({ ...epc, email: cleanEmail });
         setUserType('predefined');
         setShowEmailDropdown(false);
       } else {
@@ -557,6 +559,9 @@ export default function SignUp() {
     if (errors.emailOTP) {
       setErrors(prev => ({ ...prev, emailOTP: "" }));
     }
+    if (verifyError) {
+      setVerifyError("");
+    }
     if (isVerified) {
       setIsVerified(false);
     }
@@ -567,6 +572,9 @@ export default function SignUp() {
     setFormData(prev => ({ ...prev, whatsappOTP: otp }));
     if (errors.whatsappOTP) {
       setErrors(prev => ({ ...prev, whatsappOTP: "" }));
+    }
+    if (verifyError) {
+      setVerifyError("");
     }
     if (isVerified) {
       setIsVerified(false);
@@ -668,36 +676,40 @@ export default function SignUp() {
     startCountdown(whatsappExpiryRef, setWhatsappExpiryTimer, seconds);
   };
 
+  const buildOtpContactPayload = () => {
+    const cleanEmail = (formData.epcEmail || "").trim().toLowerCase();
+    const isManual = userType === "manual";
+    const useSame = isManual ? Boolean(useSameWhatsapp) : false;
+    const targetMobile = isManual && useSame
+      ? formData.registeredNumber
+      : formData.whatsappNumber;
+
+    return {
+      email: cleanEmail,
+      user_type: userType,
+      whatsapp: targetMobile,
+      mobile: targetMobile,
+      registered_whatsapp: isManual ? (formData.registeredNumber || targetMobile) : targetMobile,
+      registered_number: isManual ? formData.registeredNumber : "",
+      use_same_whatsapp: useSame,
+      use_registered_as_whatsapp: useSame
+    };
+  };
+
   // Send OTP API call
   const sendOTPs = async () => {
     setLoading(prev => ({ ...prev, sendOtp: true }));
+    setVerifyError("");
+    setVerificationAttempted(false);
 
     try {
-      const payload = {
-        email: formData.epcEmail,
-        user_type: userType,
-        use_same_whatsapp: useSameWhatsapp
-      };
-
-      if (userType === "predefined") {
-        payload.whatsapp = formData.whatsappNumber;
-      }
-
-      if (userType === "manual") {
-        payload.registered_number = formData.registeredNumber;
-
-        if (useSameWhatsapp) {
-          payload.whatsapp = formData.registeredNumber;
-        } else {
-          payload.whatsapp = formData.whatsappNumber;
-        }
-      }
-
+      const payload = buildOtpContactPayload();
       const response = await api.post('/india/v1/auth/send-otp', payload);
       const expirySeconds = response.data?.expires_in_seconds || DEFAULT_OTP_EXPIRY_SECONDS;
       const expiryMins = response.data?.expires_in_minutes || Math.round(expirySeconds / 60);
       const cooldownSeconds = response.data?.resend_cooldown_seconds || DEFAULT_RESEND_COOLDOWN_SECONDS;
 
+      setFormData(prev => ({ ...prev, emailOTP: "", whatsappOTP: "" }));
       setOtpSent(true);
       setOtpExpiryMinutes(expiryMins);
       startEmailTimer(cooldownSeconds);
@@ -706,15 +718,28 @@ export default function SignUp() {
       startWhatsappExpiryTimer(expirySeconds);
 
       const mobileNumber = payload.whatsapp;
-      dispatch(setAlert({
-        type: "success",
-        message: `Verification codes sent to ${formData.epcEmail} and mobile SMS ${mobileNumber} (valid for ${expiryMins} minutes)`
-      }));
+      const emailOk = response.data?.email_sent !== false;
+      const mobileOk = response.data?.sms_sent !== false || response.data?.whatsapp_sent === true;
+
+      if (!emailOk || !mobileOk) {
+        const failedParts = [];
+        if (!emailOk) failedParts.push(`Email (${payload.email})`);
+        if (!mobileOk) failedParts.push(`Mobile SMS (${mobileNumber})`);
+        dispatch(setAlert({
+          type: "warning",
+          message: `OTP generated, but delivery issue on ${failedParts.join(" & ")}. Please check spam/DND or use Resend OTP.`
+        }));
+      } else {
+        dispatch(setAlert({
+          type: "success",
+          message: `Verification codes sent to ${payload.email} and mobile SMS ${mobileNumber} (valid for ${expiryMins} minutes)`
+        }));
+      }
 
       setCurrentStep(2);
 
     } catch (error) {
-      console.error('Error sending OTPs:', error);
+      console.error('Error sending OTPs:', error.response?.data || error);
 
       let errorMessage = "Failed to send verification codes";
       if (error.response?.data?.message) {
@@ -734,40 +759,45 @@ export default function SignUp() {
 
   // Verify BOTH OTPs together in a single API call
   const verifyBothOTPs = async () => {
-    if (!formData.emailOTP || !formData.whatsappOTP) {
+    const cleanEmailOtp = String(formData.emailOTP || "").trim();
+    const cleanMobileOtp = String(formData.whatsappOTP || "").trim();
+
+    if (!cleanEmailOtp || !cleanMobileOtp) {
+      const msg = "Please enter both Email and Mobile SMS OTPs";
+      setVerifyError(msg);
       dispatch(setAlert({
         type: "error",
-        message: "Please enter both Email and Mobile SMS OTPs"
+        message: msg
       }));
       return;
     }
 
-    if (!/^[0-9]{6}$/.test(formData.emailOTP) || !/^[0-9]{6}$/.test(formData.whatsappOTP)) {
+    if (!/^[0-9]{6}$/.test(cleanEmailOtp) || !/^[0-9]{6}$/.test(cleanMobileOtp)) {
+      const msg = "Please enter valid 6-digit OTPs";
+      setVerifyError(msg);
       dispatch(setAlert({
         type: "error",
-        message: "Please enter valid 6-digit OTPs"
+        message: msg
       }));
       return;
     }
 
     setLoading(prev => ({ ...prev, verifyOtp: true }));
     setVerificationAttempted(true);
+    setVerifyError("");
 
     try {
-      const response = await api.post('/india/v1/auth/verify-otp', {
-        email: formData.epcEmail,
-        emailOtp: formData.emailOTP,
-        whatsapp: formData.whatsappNumber,
-        mobile: formData.whatsappNumber,
-        registered_whatsapp: formData.registeredNumber || formData.whatsappNumber,
-        registered_number: formData.registeredNumber,
-        use_same_whatsapp: useSameWhatsapp,
-        whatsappOtp: formData.whatsappOTP,
-        smsOtp: formData.whatsappOTP,
-        mobileOtp: formData.whatsappOTP
+      const contactPayload = buildOtpContactPayload();
+      await api.post('/india/v1/auth/verify-otp', {
+        ...contactPayload,
+        emailOtp: cleanEmailOtp,
+        whatsappOtp: cleanMobileOtp,
+        smsOtp: cleanMobileOtp,
+        mobileOtp: cleanMobileOtp
       });
 
       setIsVerified(true);
+      setVerifyError("");
 
       dispatch(setAlert({
         type: "success",
@@ -782,7 +812,7 @@ export default function SignUp() {
       if (whatsappExpiryRef.current) clearInterval(whatsappExpiryRef.current);
 
     } catch (error) {
-      console.error('Error verifying OTPs:', error);
+      console.error('Error verifying OTPs:', error.response?.data || error);
 
       let errorMessage = "OTP verification failed";
       if (error.response?.data?.message) {
@@ -791,6 +821,7 @@ export default function SignUp() {
         errorMessage = error.message;
       }
 
+      setVerifyError(errorMessage);
       dispatch(setAlert({
         type: "error",
         message: errorMessage
@@ -803,19 +834,14 @@ export default function SignUp() {
   // Resend OTP API call (channel-specific so the other channel's OTP stays valid)
   const resendOTP = async (type) => {
     setLoading(prev => ({ ...prev, resendOtp: true }));
+    setVerifyError("");
 
     try {
-      const whatsappTarget = formData.whatsappNumber || formData.registeredNumber;
+      const contactPayload = buildOtpContactPayload();
       const channel = type === 'email' ? 'email' : 'mobile';
       const response = await api.post('/india/v1/auth/resend-otp', {
-        channel,
-        email: formData.epcEmail,
-        whatsapp: whatsappTarget,
-        registered_whatsapp: formData.registeredNumber || whatsappTarget,
-        registered_number: formData.registeredNumber,
-        use_same_whatsapp: useSameWhatsapp,
-        use_registered_as_whatsapp: useSameWhatsapp,
-        user_type: userType
+        ...contactPayload,
+        channel
       });
 
       const expirySeconds = response.data?.expires_in_seconds || DEFAULT_OTP_EXPIRY_SECONDS;
@@ -827,17 +853,23 @@ export default function SignUp() {
         startEmailTimer(cooldownSeconds);
         startEmailExpiryTimer(expirySeconds);
         setFormData(prev => ({ ...prev, emailOTP: "" }));
+        const emailOk = response.data?.email_sent !== false;
         dispatch(setAlert({
-          type: "info",
-          message: `New verification code sent to ${formData.epcEmail} (valid for ${expiryMins} minutes)`
+          type: emailOk ? "info" : "warning",
+          message: emailOk
+            ? `New verification code sent to ${contactPayload.email} (valid for ${expiryMins} minutes)`
+            : `Email OTP regenerated, but SMTP delivery to ${contactPayload.email} reported an issue.`
         }));
       } else {
         startWhatsappTimer(cooldownSeconds);
         startWhatsappExpiryTimer(expirySeconds);
         setFormData(prev => ({ ...prev, whatsappOTP: "" }));
+        const mobileOk = response.data?.sms_sent !== false || response.data?.whatsapp_sent === true;
         dispatch(setAlert({
-          type: "info",
-          message: `New SMS verification code sent to ${whatsappTarget} (valid for ${expiryMins} minutes)`
+          type: mobileOk ? "info" : "warning",
+          message: mobileOk
+            ? `New SMS verification code sent to ${contactPayload.whatsapp} (valid for ${expiryMins} minutes)`
+            : `Mobile OTP regenerated, but SMS delivery to ${contactPayload.whatsapp} reported an issue.`
         }));
       }
 
@@ -845,7 +877,7 @@ export default function SignUp() {
       setVerificationAttempted(false);
 
     } catch (error) {
-      console.error('Error resending OTP:', error);
+      console.error('Error resending OTP:', error.response?.data || error);
 
       let errorMessage = "Failed to resend OTP";
       if (error.response?.data?.message) {
@@ -868,13 +900,12 @@ export default function SignUp() {
     setLoading(prev => ({ ...prev, createAccount: true }));
 
     try {
+      const contactPayload = buildOtpContactPayload();
       const payload = {
+        ...contactPayload,
         name: formData.epcName,
-        email: formData.epcEmail,
         password: formData.password,
         pin: formData.password,
-        user_type: userType,
-        use_same_whatsapp: useSameWhatsapp,
         state: formData.stateId,
         district: formData.districtId,
         company_id: formData.epcId || null,
@@ -883,17 +914,6 @@ export default function SignUp() {
         email_marketing_consent: Boolean(formData.emailMarketingConsent),
         whatsapp_marketing_consent: Boolean(formData.whatsappMarketingConsent)
       };
-
-      if (userType === "predefined") {
-        payload.whatsapp = formData.whatsappNumber;
-      }
-
-      if (userType === "manual") {
-        payload.registered_number = formData.registeredNumber;
-        payload.whatsapp = useSameWhatsapp
-          ? formData.registeredNumber
-          : formData.whatsappNumber;
-      }
 
       const response = await api.post('/india/v1/auth/create-account', payload);
 
@@ -1812,6 +1832,13 @@ export default function SignUp() {
                         )}
                       </div>
                     </div>
+
+                    {verifyError && !isVerified && (
+                      <div className="p-3 rounded-lg border border-danger/40 bg-danger/10 text-danger text-sm font-medium flex items-start gap-2">
+                        <FiInfo className="flex-shrink-0 mt-0.5" size={16} />
+                        <span>{verifyError}</span>
+                      </div>
+                    )}
 
                     <div className="mt-6">
                       <Button

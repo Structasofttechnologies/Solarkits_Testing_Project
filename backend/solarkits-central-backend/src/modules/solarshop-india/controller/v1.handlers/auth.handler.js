@@ -146,29 +146,50 @@ const normalizeSignupOtpChannel = (channel) => {
     return 'both';
 };
 
+const resolveSignupPhone = (body = {}) => {
+    let {
+        whatsapp,
+        mobile,
+        phone,
+        registered_whatsapp,
+        registered_number,
+        use_registered_as_whatsapp,
+        use_same_whatsapp,
+        user_type
+    } = body;
+
+    if (!whatsapp && (mobile || phone || registered_number || registered_whatsapp)) {
+        whatsapp = mobile || phone || registered_number || registered_whatsapp;
+    }
+    if (!registered_whatsapp && (registered_number || mobile || phone || whatsapp)) {
+        registered_whatsapp = registered_number || mobile || phone || whatsapp;
+    }
+    if (use_registered_as_whatsapp === undefined && use_same_whatsapp !== undefined) {
+        use_registered_as_whatsapp = use_same_whatsapp;
+    }
+
+    const useRegistered = user_type === 'predefined' ? false : Boolean(use_registered_as_whatsapp);
+    const rawPhone = useRegistered
+        ? (registered_whatsapp || registered_number || whatsapp || mobile || phone)
+        : (whatsapp || mobile || phone || registered_whatsapp || registered_number);
+
+    if (!rawPhone) {
+        return { finalWhatsapp: null, cleanMobile: null, registeredWhatsapp: registered_whatsapp || null, useRegistered };
+    }
+
+    const finalWhatsapp = String(rawPhone).trim();
+    const cleanMobile = finalWhatsapp.replace(/\D/g, '').slice(-10);
+    return {
+        finalWhatsapp,
+        cleanMobile,
+        registeredWhatsapp: registered_whatsapp ? String(registered_whatsapp).trim() : finalWhatsapp,
+        useRegistered
+    };
+};
+
 const dispatchSignupOtps = async (req, res, requestedChannel = 'both') => {
     try {
-        let {
-            email,
-            whatsapp,
-            mobile,
-            phone,
-            registered_whatsapp,
-            registered_number,
-            use_registered_as_whatsapp,
-            use_same_whatsapp
-        } = req.body;
-
-        // Sync with frontend names across all variations
-        if (!whatsapp && (mobile || phone || registered_number || registered_whatsapp)) {
-            whatsapp = mobile || phone || registered_number || registered_whatsapp;
-        }
-        if (!registered_whatsapp && (registered_number || mobile || phone || whatsapp)) {
-            registered_whatsapp = registered_number || mobile || phone || whatsapp;
-        }
-        if (use_registered_as_whatsapp === undefined && use_same_whatsapp !== undefined) {
-            use_registered_as_whatsapp = use_same_whatsapp;
-        }
+        let { email } = req.body;
 
         if (!email) {
             return res.status(400).json({
@@ -177,22 +198,17 @@ const dispatchSignupOtps = async (req, res, requestedChannel = 'both') => {
             });
         }
 
-        email = email.trim().toLowerCase();
+        email = String(email).trim().toLowerCase();
 
         // 🔥 Decide final phone / mobile number
-        const rawPhone = use_registered_as_whatsapp
-            ? (registered_whatsapp || whatsapp || registered_number || mobile || phone)
-            : (whatsapp || registered_whatsapp || registered_number || mobile || phone);
+        const { finalWhatsapp, cleanMobile, registeredWhatsapp } = resolveSignupPhone(req.body);
 
-        if (!rawPhone) {
+        if (!finalWhatsapp) {
             return res.status(400).json({
                 success: false,
                 message: "Mobile number is required",
             });
         }
-
-        const finalWhatsapp = String(rawPhone).trim();
-        const cleanMobile = finalWhatsapp.replace(/\D/g, '').slice(-10);
 
         if (!cleanMobile || cleanMobile.length !== 10) {
             return res.status(400).json({
@@ -213,7 +229,8 @@ const dispatchSignupOtps = async (req, res, requestedChannel = 'both') => {
                 { whatsapp: finalWhatsapp },
                 { whatsapp: cleanMobile },
                 { registered_whatsapp: finalWhatsapp },
-                { registered_whatsapp: cleanMobile }
+                { registered_whatsapp: cleanMobile },
+                ...(registeredWhatsapp ? [{ registered_whatsapp: registeredWhatsapp }] : [])
             ],
             deleted_at: null
         });
@@ -249,8 +266,14 @@ const dispatchSignupOtps = async (req, res, requestedChannel = 'both') => {
         const emailOtp = shouldSendEmail ? Math.floor(100000 + Math.random() * 900000).toString() : null;
         const mobileOtp = shouldSendMobile ? Math.floor(100000 + Math.random() * 900000).toString() : null;
 
+        let emailSent = false;
         let smsSent = false;
         let waSent = false;
+        const hasTwilioConfig = Boolean(
+            process.env.TWILIO_SID &&
+            process.env.TWILIO_AUTH_TOKEN &&
+            process.env.TWILIO_WHATSAPP_NUMBER
+        );
 
         // Dispatch requested channel(s) concurrently with bounded timeouts so slow providers never hang
         const dispatchTasks = [];
@@ -260,9 +283,13 @@ const dispatchSignupOtps = async (req, res, requestedChannel = 'both') => {
                     sendOTP(email, "Email Verification", "Use this OTP to verify your account:", "", emailOtp, expiryMinutes),
                     15000,
                     "Email SMTP"
-                ).catch((emailErr) => {
-                    console.warn(`[SIGNUP OTP FALLBACK] Email SMTP failed (${emailErr.message}). Using generated console OTP for ${email}: [${emailOtp}]`);
-                })
+                )
+                    .then(() => {
+                        emailSent = true;
+                    })
+                    .catch((emailErr) => {
+                        console.warn(`[SIGNUP OTP FALLBACK] Email SMTP failed (${emailErr.message}). Using generated console OTP for ${email}: [${emailOtp}]`);
+                    })
             );
         }
         if (shouldSendMobile) {
@@ -274,28 +301,56 @@ const dispatchSignupOtps = async (req, res, requestedChannel = 'both') => {
                     })
                     .catch((smsErr) => {
                         console.warn(`[SIGNUP OTP DISPATCH] YourBulkSMS warning for ${cleanMobile}:`, smsErr.message || String(smsErr));
-                    }),
-                withDispatchTimeout(sendWhatsAppOTP(cleanMobile, mobileOtp, expiryMinutes), 15000, "WhatsApp")
-                    .then(() => {
-                        waSent = true;
-                        console.log(`[SIGNUP OTP DISPATCH] WhatsApp sent to +91 ${cleanMobile}`);
-                    })
-                    .catch((waErr) => {
-                        console.warn(`[SIGNUP OTP DISPATCH] WhatsApp optional dispatch note:`, waErr.message || waErr);
                     })
             );
+            if (hasTwilioConfig) {
+                dispatchTasks.push(
+                    withDispatchTimeout(sendWhatsAppOTP(cleanMobile, mobileOtp, expiryMinutes), 15000, "WhatsApp")
+                        .then(() => {
+                            waSent = true;
+                            console.log(`[SIGNUP OTP DISPATCH] WhatsApp sent to +91 ${cleanMobile}`);
+                        })
+                        .catch((waErr) => {
+                            console.warn(`[SIGNUP OTP DISPATCH] WhatsApp optional dispatch note:`, waErr.message || waErr);
+                        })
+                );
+            }
         }
 
         await Promise.allSettled(dispatchTasks);
 
         console.log(`\n=================================================`);
         console.log(`[SIGNUP OTP DISPATCH SUMMARY] (Channel: ${normalizedChannel}, Expiry: ${expiryMinutes}m)`);
-        if (shouldSendEmail) console.log(`  To Email       : ${email} -> OTP: [${emailOtp}]`);
+        if (shouldSendEmail) console.log(`  To Email       : ${email} -> OTP: [${emailOtp}] (Email Sent: ${emailSent})`);
         if (shouldSendMobile) console.log(`  To Mobile (SMS): ${cleanMobile} -> OTP: [${mobileOtp}] (SMS Sent: ${smsSent}, WA Sent: ${waSent})`);
         console.log(`=================================================\n`);
 
+        // In production, fail explicitly if a requested channel failed across all configured providers
+        if (process.env.NODE_ENV === 'production') {
+            if (shouldSendEmail && !emailSent) {
+                return res.status(502).json({
+                    success: false,
+                    message: "Failed to deliver verification email. Please verify your email address and try again.",
+                    email_sent: emailSent,
+                    sms_sent: smsSent,
+                    whatsapp_sent: waSent
+                });
+            }
+            if (shouldSendMobile && !smsSent && !waSent) {
+                return res.status(502).json({
+                    success: false,
+                    message: "Failed to deliver mobile SMS OTP. Please verify your mobile number and try again.",
+                    email_sent: emailSent,
+                    sms_sent: smsSent,
+                    whatsapp_sent: waSent
+                });
+            }
+        }
+
         const recordsToCreate = [];
+        const invalidateFilters = [];
         if (shouldSendEmail) {
+            invalidateFilters.push({ target: email, channel: 'email', verified_at: null, deleted_at: null });
             const emailHash = await bcrypt.hash(emailOtp, 10);
             recordsToCreate.push({
                 otp: emailHash,
@@ -306,6 +361,13 @@ const dispatchSignupOtps = async (req, res, requestedChannel = 'both') => {
             });
         }
         if (shouldSendMobile) {
+            const mobileTargets = finalWhatsapp !== cleanMobile ? [cleanMobile, finalWhatsapp] : [cleanMobile];
+            invalidateFilters.push({
+                target: { $in: mobileTargets },
+                channel: { $in: ['sms', 'whatsapp', 'mobile'] },
+                verified_at: null,
+                deleted_at: null
+            });
             const mobileHash = await bcrypt.hash(mobileOtp, 10);
             recordsToCreate.push(
                 {
@@ -343,6 +405,14 @@ const dispatchSignupOtps = async (req, res, requestedChannel = 'both') => {
             }
         }
 
+        // Invalidate older unverified OTPs for the requested channel(s) while keeping them for rate-limit history
+        if (invalidateFilters.length > 0) {
+            await SignupVerification.updateMany(
+                { $or: invalidateFilters },
+                { $set: { deleted_at: new Date() } }
+            );
+        }
+
         // 🔥 Store OTPs in DB
         await SignupVerification.create(recordsToCreate);
 
@@ -360,6 +430,7 @@ const dispatchSignupOtps = async (req, res, requestedChannel = 'both') => {
             expires_in_minutes: expiryMinutes,
             expires_at: expiresAt.toISOString(),
             resend_cooldown_seconds: resendCooldownSeconds,
+            email_sent: emailSent,
             sms_sent: smsSent,
             whatsapp_sent: waSent
         });
@@ -382,55 +453,49 @@ const verify_signup_otp = async (req, res) => {
         let {
             email,
             emailOtp,
-            whatsapp,
-            mobile,
-            phone,
-            registered_whatsapp,
-            registered_number,
-            use_registered_as_whatsapp,
-            use_same_whatsapp,
             whatsappOtp,
             smsOtp,
             mobileOtp
         } = req.body;
 
-        if (use_registered_as_whatsapp === undefined && use_same_whatsapp !== undefined) {
-            use_registered_as_whatsapp = use_same_whatsapp;
-        }
+        const mobileCode = String(smsOtp || mobileOtp || whatsappOtp || '').trim();
+        const emailCode = String(emailOtp || '').trim();
 
-        const mobileCode = smsOtp || mobileOtp || whatsappOtp;
-
-        if (!email || !emailOtp || !mobileCode) {
+        if (!email || !emailCode || !mobileCode) {
+            console.warn("[VERIFY SIGNUP OTP 400] Missing email or OTP codes", {
+                hasEmail: Boolean(email),
+                hasEmailOtp: Boolean(emailCode),
+                hasMobileOtp: Boolean(mobileCode)
+            });
             return res.status(400).json({
                 success: false,
+                code: "MISSING_FIELDS",
                 message: "Email OTP and Mobile SMS OTP are required"
             });
         }
 
-        email = email.trim().toLowerCase();
+        email = String(email).trim().toLowerCase();
 
-        // 🔥 Decide final phone
-        let finalWhatsapp;
-        if (use_registered_as_whatsapp) {
-            finalWhatsapp = registered_whatsapp || registered_number || whatsapp || mobile || phone;
-        } else {
-            finalWhatsapp = whatsapp || mobile || phone || registered_whatsapp || registered_number;
-        }
+        // 🔥 Decide final phone using the exact same resolver as send-otp
+        const { finalWhatsapp, cleanMobile } = resolveSignupPhone(req.body);
 
-        if (!finalWhatsapp) {
+        if (!finalWhatsapp || !cleanMobile || cleanMobile.length !== 10) {
+            console.warn("[VERIFY SIGNUP OTP 400] Missing or invalid mobile number", { email });
             return res.status(400).json({
                 success: false,
-                message: "Mobile number is required"
+                code: "MISSING_MOBILE",
+                message: "Valid 10-digit mobile number is required"
             });
         }
 
-        const cleanMobile = String(finalWhatsapp).replace(/\D/g, '').slice(-10);
         const now = new Date();
+        const targetList = Array.from(new Set([email, finalWhatsapp, cleanMobile].filter(Boolean)));
 
         // 🔥 Get latest active OTPs
         const records = await SignupVerification.find({
-            target: { $in: [email, finalWhatsapp, cleanMobile] },
+            target: { $in: targetList },
             verified_at: null,
+            deleted_at: null,
             expires_at: { $gt: now }
         }).sort({ _id: -1 });
 
@@ -446,15 +511,22 @@ const verify_signup_otp = async (req, res) => {
             } else if (!mobileRecord) {
                 expiredMsg = "Mobile SMS OTP has expired or was not found. Please resend Mobile OTP.";
             }
+            console.warn("[VERIFY SIGNUP OTP 400] Missing/expired record:", {
+                email,
+                cleanMobile,
+                hasEmailRecord: Boolean(emailRecord),
+                hasMobileRecord: Boolean(mobileRecord)
+            });
             return res.status(400).json({
                 success: false,
+                code: "OTP_EXPIRED_OR_MISSING",
                 message: expiredMsg
             });
         }
 
         // 🔐 Compare
-        const isEmailValid = await bcrypt.compare(String(emailOtp).trim(), emailRecord.otp);
-        const isMobileValid = await bcrypt.compare(String(mobileCode).trim(), mobileRecord.otp);
+        const isEmailValid = await bcrypt.compare(emailCode, emailRecord.otp);
+        const isMobileValid = await bcrypt.compare(mobileCode, mobileRecord.otp);
 
         if (!isEmailValid || !isMobileValid) {
             const invalidMsg = !isEmailValid && !isMobileValid
@@ -462,15 +534,22 @@ const verify_signup_otp = async (req, res) => {
                 : !isEmailValid
                     ? "Invalid Email OTP entered. Please check and try again."
                     : "Invalid Mobile SMS OTP entered. Please check and try again.";
+            console.warn("[VERIFY SIGNUP OTP 400] OTP mismatch:", {
+                email,
+                cleanMobile,
+                isEmailValid,
+                isMobileValid
+            });
             return res.status(400).json({
                 success: false,
+                code: "INVALID_OTP",
                 message: invalidMsg
             });
         }
 
         // ✅ Mark verified
         await SignupVerification.updateMany(
-            { target: { $in: [email, finalWhatsapp, cleanMobile] }, verified_at: null },
+            { target: { $in: targetList }, verified_at: null, deleted_at: null },
             { verified_at: new Date() }
         );
 
@@ -544,32 +623,30 @@ const create_account = async (req, res) => {
 
         email = email.trim().toLowerCase();
 
-        // 🔥 Decide final phone
-        const rawPhone = use_registered_as_whatsapp
-            ? (registered_whatsapp || whatsapp || registered_number)
-            : (whatsapp || registered_whatsapp || registered_number);
+        // 🔥 Decide final phone using the shared resolver
+        const { finalWhatsapp, cleanMobile: cleanWhatsapp } = resolveSignupPhone(req.body);
 
-        if (!rawPhone) {
+        if (!finalWhatsapp) {
             await session.abortTransaction();
             return res.status(400).json({
                 success: false,
                 message: "Mobile number is required",
             });
         }
-        finalWhatsapp = String(rawPhone).trim();
 
         // 🔥 OTP Verification Check
-        const cleanWhatsapp = finalWhatsapp ? String(finalWhatsapp).replace(/\D/g, '').slice(-10) : null;
         const emailVerified = await SignupVerification.findOne({
             target: email,
             channel: 'email',
-            verified_at: { $ne: null }
+            verified_at: { $ne: null },
+            deleted_at: null
         }).sort({ _id: -1 });
 
         const waVerified = await SignupVerification.findOne({
             target: { $in: [finalWhatsapp, cleanWhatsapp].filter(Boolean) },
             channel: { $in: ['whatsapp', 'sms', 'mobile'] },
-            verified_at: { $ne: null }
+            verified_at: { $ne: null },
+            deleted_at: null
         }).sort({ _id: -1 });
 
         if (!emailVerified || !waVerified) {
@@ -585,11 +662,9 @@ const create_account = async (req, res) => {
         const dupOr = [
             { email: email },
             { whatsapp: finalWhatsapp },
-            { whatsapp: cleanMobile },
+            ...(cleanWhatsapp ? [{ whatsapp: cleanWhatsapp }, { mobile: cleanWhatsapp }, { registered_whatsapp: cleanWhatsapp }] : []),
             { mobile: finalWhatsapp },
-            { mobile: cleanMobile },
-            { registered_whatsapp: finalWhatsapp },
-            { registered_whatsapp: cleanMobile }
+            { registered_whatsapp: finalWhatsapp }
         ];
         if (cleanGstinDup) dupOr.push({ gstin: cleanGstinDup });
 
