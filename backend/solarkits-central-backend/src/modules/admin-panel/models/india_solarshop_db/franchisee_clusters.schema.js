@@ -252,10 +252,11 @@ const migrateLegacyUniqueIndexes = async () => {
   }
 };
 
-if (india_solarshop_db.readyState === 1) {
+const dbConn = india_solarshop_db.connection || india_solarshop_db;
+if (dbConn.readyState === 1) {
   migrateLegacyUniqueIndexes();
-} else {
-  india_solarshop_db.once('open', migrateLegacyUniqueIndexes);
+} else if (typeof dbConn.once === 'function') {
+  dbConn.once('open', migrateLegacyUniqueIndexes);
 }
 
 module.exports = FranchiseeCluster;
