@@ -76,8 +76,8 @@ const get_govt_tender_configs = async (req, res) => {
         tender_description: doc.tender_description,
         product_image: doc.product_image || kit.product_image || kit.kit_image || kit.image_url,
         product_video: doc.product_video,
-        display_tag: doc.display_tag || 'Govt. Tender',
-        secondary_tag: doc.secondary_tag || 'Bulk Supply',
+        display_tag: doc.display_tag !== undefined && doc.display_tag !== null ? doc.display_tag : 'Govt. Tender',
+        secondary_tag: doc.secondary_tag !== undefined && doc.secondary_tag !== null ? doc.secondary_tag : '',
         has_dcr_option: doc.has_dcr_option ?? true,
         priority: doc.priority || 1,
         is_active: doc.is_active,
@@ -255,6 +255,9 @@ const update_govt_tender_config = async (req, res) => {
     }
 
     const {
+      state_id,
+      state_name,
+      combo_kit_id,
       display_name,
       tagline,
       tender_description,
@@ -268,6 +271,20 @@ const update_govt_tender_config = async (req, res) => {
       notes
     } = req.body;
 
+    if (state_id !== undefined && state_id) {
+      if (!mongoose.Types.ObjectId.isValid(state_id)) {
+        return res.status(400).json({ status: 'error', message: 'Valid State ID is required.' });
+      }
+      config.state_id = state_id;
+    }
+    if (state_name !== undefined) config.state_name = String(state_name || '').trim();
+    if (combo_kit_id !== undefined && combo_kit_id) {
+      if (!mongoose.Types.ObjectId.isValid(combo_kit_id)) {
+        return res.status(400).json({ status: 'error', message: 'Valid Combo Kit ID is required.' });
+      }
+      config.combo_kit_id = combo_kit_id;
+    }
+
     if (display_name !== undefined) config.display_name = display_name?.trim();
     if (tagline !== undefined) config.tagline = tagline?.trim();
     if (tender_description !== undefined) config.tender_description = tender_description;
@@ -279,6 +296,19 @@ const update_govt_tender_config = async (req, res) => {
     if (priority !== undefined) config.priority = Math.max(1, parseInt(priority, 10) || 1);
     if (is_active !== undefined) config.is_active = Boolean(is_active);
     if (notes !== undefined) config.notes = notes;
+
+    const duplicate = await GovtTenderKit.findOne({
+      _id: { $ne: config._id },
+      state_id: config.state_id,
+      combo_kit_id: config.combo_kit_id,
+      deleted_at: null
+    });
+    if (duplicate) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Another Govt Tender Kit configuration already exists for this State and Combo Kit.'
+      });
+    }
 
     config.updated_at = new Date();
     await config.save();

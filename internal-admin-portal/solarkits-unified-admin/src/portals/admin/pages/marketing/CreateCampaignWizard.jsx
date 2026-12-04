@@ -105,7 +105,6 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
   const [leadSourcesList, setLeadSourcesList] = useState([]);
   const [showNumericLeadSources, setShowNumericLeadSources] = useState(false);
   const [groupsCatalogList, setGroupsCatalogList] = useState([]);
-  const [lmSubgroupsList, setLmSubgroupsList] = useState([]);
   const [epcTypesCatalogList, setEpcTypesCatalogList] = useState([]);
   const [govtTenderConfigsList, setGovtTenderConfigsList] = useState([]);
   const [queueStatus, setQueueStatus] = useState(null);
@@ -157,7 +156,6 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
     include_imported_leads: true,
     selectedLeadSources: [],
     selectedGroupNames: [],
-    selectedSubgroupIds: [],
     selectedEpcTypes: [],
     audienceGroups: {
       registered: true,
@@ -255,7 +253,6 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
             }
           });
           setGroupsCatalogList(Array.from(mergedMap.values()));
-          setLmSubgroupsList(Array.isArray(lmMetaRes?.data?.data?.subgroups) ? lmMetaRes.data.data.subgroups : []);
         } else {
           setGroupsCatalogList(baseGroups);
         }
@@ -874,7 +871,6 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
       group_ids: groupsCatalogList
         .filter((g) => (formData.selectedGroupNames || []).includes(g.name) && g._id)
         .map((g) => g._id),
-      subgroup_ids: Array.isArray(formData.selectedSubgroupIds) ? formData.selectedSubgroupIds : [],
       epc_types: Array.isArray(formData.selectedEpcTypes) ? formData.selectedEpcTypes : [],
       require_consent: Boolean(formData.require_consent),
       recipient_limit: formData.recipientLimit && Number(formData.recipientLimit) > 0 ? Number(formData.recipientLimit) : null,
@@ -901,7 +897,6 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
     formData.include_imported_leads,
     formData.selectedLeadSources,
     formData.selectedGroupNames,
-    formData.selectedSubgroupIds,
     formData.selectedEpcTypes,
     formData.require_consent,
     formData.recipientLimit,
@@ -930,19 +925,6 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
       return {
         ...prev,
         selectedGroupNames: exists ? current.filter((g) => g !== groupName) : [...current, groupName]
-      };
-    });
-  };
-
-  const handleToggleSubgroupId = (sgId) => {
-    if (!sgId) return;
-    const idStr = String(sgId);
-    setFormData((prev) => {
-      const current = prev.selectedSubgroupIds || [];
-      const exists = current.includes(idStr);
-      return {
-        ...prev,
-        selectedSubgroupIds: exists ? current.filter((id) => id !== idStr) : [...current, idStr]
       };
     });
   };
@@ -2250,50 +2232,6 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                     </div>
                   )}
                 </div>
-
-                {/* Lead Sub-Groups Filter (Lead Marketing Panel) */}
-                {isLeadMarketingPanel && lmSubgroupsList.length > 0 && (
-                  <div className="pt-3 border-t border-slate-100 dark:border-slate-700/60 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider block">
-                          Filter by Lead Sub-Group(s)
-                        </label>
-                        <p className="text-[11px] text-slate-500">
-                          Filter uploaded leads by the Sub-Groups tagged during bulk upload or lead creation.
-                        </p>
-                      </div>
-                      {(formData.selectedSubgroupIds || []).length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setFormData((prev) => ({ ...prev, selectedSubgroupIds: [] }))}
-                          className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200 cursor-pointer shrink-0"
-                        >
-                          Clear Sub-Groups ({formData.selectedSubgroupIds.length})
-                        </button>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      {lmSubgroupsList.map((sg) => {
-                        const sgId = String(sg._id || sg.id);
-                        const isSelected = (formData.selectedSubgroupIds || []).includes(sgId);
-                        return (
-                          <button
-                            key={sgId}
-                            type="button"
-                            onClick={() => handleToggleSubgroupId(sgId)}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer inline-flex items-center gap-1.5 ${isSelected
-                              ? 'bg-teal-600 text-white border-teal-600 shadow-xs'
-                              : 'bg-slate-50 dark:bg-slate-900/40 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-teal-400'
-                              }`}
-                          >
-                            <span>{sg.name}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
 
                 {/* Live Industry Preference Filter (DB Industries) */}
                 {!isLeadMarketingPanel && (

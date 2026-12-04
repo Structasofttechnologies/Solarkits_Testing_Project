@@ -17,6 +17,7 @@ export default function LeadMarketingBulkUploadModal({
   onImportSuccess,
 }) {
   const [fetchedMeta, setFetchedMeta] = useState(null);
+  const [segmentDraft, setSegmentDraft] = useState('');
 
   useEffect(() => {
     if (externalMeta?.primary_segments?.length > 0) return;
@@ -200,7 +201,7 @@ export default function LeadMarketingBulkUploadModal({
         epcType: false,
         leadSource: true,
         remarks: true,
-        groups: true,
+        groups: false,
       }}
       allowCustomColumns={true}
       customColumnsDefaultOn={true}
@@ -295,46 +296,110 @@ export default function LeadMarketingBulkUploadModal({
               <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1">
                 Secondary Segment (Create / Select Group for this Tab)
               </label>
-              <input
-                type="text"
-                value={(batchDefaults.default_group_names || [])[0] || ''}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  handleBatchDefaultChange({
-                    default_group_names: val ? [val] : [],
-                  });
-                }}
-                placeholder="e.g. 1 kW, 2 kW, Gujarat Solar Expo Batch 1"
-                className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-              />
-              {Array.isArray(activeMeta.groups) && activeMeta.groups.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 mt-1.5">
-                  {activeMeta.groups.slice(0, 12).map((grp) => {
-                    const gName = grp.name || grp;
-                    const isSelected = (batchDefaults.default_group_names || []).some(
-                      (n) => String(n).trim().toLowerCase() === String(gName).trim().toLowerCase()
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={segmentDraft}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSegmentDraft(val);
+                    const trimmed = val.trim();
+                    const existing = (batchDefaults.default_group_names || []).filter(
+                      (n) => n !== segmentDraft.trim()
                     );
-                    return (
-                      <button
-                        key={grp._id || gName}
-                        type="button"
-                        onClick={() =>
-                          handleBatchDefaultChange({
-                            default_group_names: isSelected ? [] : [gName],
-                          })
-                        }
-                        className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold cursor-pointer transition-colors ${
-                          isSelected
-                            ? 'bg-indigo-600 text-white border-indigo-600'
-                            : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
-                        }`}
-                      >
-                        {gName}
-                      </button>
+                    handleBatchDefaultChange({
+                      default_group_names: trimmed ? [...existing, trimmed] : existing,
+                    });
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      const clean = segmentDraft.trim();
+                      if (!clean) return;
+                      const current = Array.isArray(batchDefaults.default_group_names)
+                        ? batchDefaults.default_group_names
+                        : [];
+                      const exists = current.some(
+                        (n) => String(n).trim().toLowerCase() === clean.toLowerCase()
+                      );
+                      handleBatchDefaultChange({
+                        default_group_names: exists ? current : [...current, clean],
+                      });
+                      setSegmentDraft('');
+                    }
+                  }}
+                  placeholder="Type new segment name (e.g. Gujarat Solar Expo Batch 1)"
+                  className="flex-1 px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const clean = segmentDraft.trim();
+                    if (!clean) return;
+                    const current = Array.isArray(batchDefaults.default_group_names)
+                      ? batchDefaults.default_group_names
+                      : [];
+                    const exists = current.some(
+                      (n) => String(n).trim().toLowerCase() === clean.toLowerCase()
                     );
-                  })}
-                </div>
-              )}
+                    handleBatchDefaultChange({
+                      default_group_names: exists ? current : [...current, clean],
+                    });
+                    setSegmentDraft('');
+                  }}
+                  className="px-3 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shrink-0 cursor-pointer"
+                >
+                  + Add Segment
+                </button>
+              </div>
+              {(() => {
+                const selectedNames = Array.isArray(batchDefaults.default_group_names)
+                  ? batchDefaults.default_group_names
+                  : [];
+                const catalogNames = (activeMeta.groups || [])
+                  .filter((g) => g?.group_type !== 'kit')
+                  .map((g) => String(g?.name || g || '').trim())
+                  .filter(Boolean);
+                const chipMap = new Map();
+                [...selectedNames, ...catalogNames].forEach((n) => {
+                  const clean = String(n || '').trim();
+                  if (clean && !chipMap.has(clean.toLowerCase())) {
+                    chipMap.set(clean.toLowerCase(), clean);
+                  }
+                });
+                const allChips = Array.from(chipMap.values());
+                if (allChips.length === 0) return null;
+                return (
+                  <div className="flex flex-wrap gap-1.5 mt-2">
+                    {allChips.map((gName) => {
+                      const isSelected = selectedNames.some(
+                        (n) => String(n).trim().toLowerCase() === gName.toLowerCase()
+                      );
+                      return (
+                        <button
+                          key={gName}
+                          type="button"
+                          onClick={() => {
+                            const next = isSelected
+                              ? selectedNames.filter(
+                                  (n) => String(n).trim().toLowerCase() !== gName.toLowerCase()
+                                )
+                              : [...selectedNames, gName];
+                            handleBatchDefaultChange({ default_group_names: next });
+                          }}
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors ${
+                            isSelected
+                              ? 'bg-indigo-600 text-white border-indigo-600'
+                              : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                          }`}
+                        >
+                          {gName}
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
             </div>
           </div>
         );

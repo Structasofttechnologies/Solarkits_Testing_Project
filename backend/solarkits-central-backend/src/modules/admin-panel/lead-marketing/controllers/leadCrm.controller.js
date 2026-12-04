@@ -166,12 +166,14 @@ const getLeadMarketingMeta = async (req, res) => {
     });
 
     const mergedGroupsMap = new Map();
-    (Array.isArray(groups) ? groups : []).forEach((g) => {
-      const name = String(g?.name || g || '').trim();
-      if (name && !mergedGroupsMap.has(name.toLowerCase())) {
-        mergedGroupsMap.set(name.toLowerCase(), typeof g === 'object' ? g : { _id: name, name });
-      }
-    });
+    (Array.isArray(groups) ? groups : [])
+      .filter((g) => g?.group_type !== 'kit')
+      .forEach((g) => {
+        const name = String(g?.name || g || '').trim();
+        if (name && !mergedGroupsMap.has(name.toLowerCase())) {
+          mergedGroupsMap.set(name.toLowerCase(), typeof g === 'object' ? g : { _id: name, name });
+        }
+      });
     (Array.isArray(lmUploadedGroupNames) ? lmUploadedGroupNames : []).forEach((gName) => {
       const name = String(gName || '').trim();
       if (name && !mergedGroupsMap.has(name.toLowerCase())) {

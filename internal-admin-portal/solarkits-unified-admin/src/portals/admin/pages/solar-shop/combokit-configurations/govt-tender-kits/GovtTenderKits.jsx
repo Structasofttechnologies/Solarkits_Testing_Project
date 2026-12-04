@@ -243,8 +243,8 @@ export default function GovtTenderKits({ moduleUniqueId = MODULE_UID }) {
       tender_description: item.tender_description || "",
       product_image: item.product_image || "",
       product_video: item.product_video || "",
-      display_tag: item.display_tag || "Govt. Tender",
-      secondary_tag: item.secondary_tag || "Bulk Supply",
+      display_tag: item.display_tag ?? "",
+      secondary_tag: item.secondary_tag ?? "",
       has_dcr_option: item.has_dcr_option ?? true,
       priority: item.priority || 1,
       is_active: item.is_active,
@@ -549,10 +549,12 @@ export default function GovtTenderKits({ moduleUniqueId = MODULE_UID }) {
                     {/* Badges */}
                     <td className="py-3 px-4">
                       <div className="flex flex-col gap-1 items-start">
-                        <span className="inline-flex items-center gap-1 bg-gradient-to-r from-blue-700 to-indigo-800 text-white text-[9px] font-black px-2 py-0.5 rounded-md shadow-2xs uppercase">
-                          <FaLandmark size={8} className="text-amber-300" />
-                          {item.display_tag || "Govt. Tender"}
-                        </span>
+                        {item.display_tag && (
+                          <span className="inline-flex items-center gap-1 bg-gradient-to-r from-blue-700 to-indigo-800 text-white text-[9px] font-black px-2 py-0.5 rounded-md shadow-2xs uppercase">
+                            <FaLandmark size={8} className="text-amber-300" />
+                            {item.display_tag}
+                          </span>
+                        )}
                         {item.secondary_tag && (
                           <span className="inline-flex items-center gap-1 bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30 text-[9px] font-bold px-2 py-0.5 rounded-md">
                             {item.secondary_tag}
@@ -598,17 +600,21 @@ export default function GovtTenderKits({ moduleUniqueId = MODULE_UID }) {
                         <IconButton
                           variant="ghost"
                           size="sm"
-                          icon={<FaEdit size={13} className="text-primary" />}
                           onClick={() => openEditModal(item)}
+                          tooltip="Edit Configuration"
                           title="Edit Configuration"
-                        />
+                        >
+                          <FaEdit size={14} className="text-primary" />
+                        </IconButton>
                         <IconButton
                           variant="ghost"
                           size="sm"
-                          icon={<FaTrash size={13} className="text-red-500" />}
                           onClick={() => setDeleteConfirm(item)}
+                          tooltip="Remove from Govt Tenders"
                           title="Remove from Govt Tenders"
-                        />
+                        >
+                          <FaTrash size={14} className="text-red-500" />
+                        </IconButton>
                       </div>
                     </td>
                   </tr>

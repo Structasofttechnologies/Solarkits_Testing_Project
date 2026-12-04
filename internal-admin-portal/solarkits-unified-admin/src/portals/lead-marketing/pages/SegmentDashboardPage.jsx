@@ -172,13 +172,15 @@ export default function SegmentDashboardPage({ segmentKey }) {
             group_id: gIds[idx] ? String(gIds[idx]) : clean,
             count: 0,
             with_campaign: 0,
-            converted: 0
+            converted: 0,
+            leads: []
           });
         }
         const entry = map.get(key);
         entry.count += 1;
         if (l.has_campaign) entry.with_campaign += 1;
         if (l.is_converted_any) entry.converted += 1;
+        entry.leads.push(l);
       });
     });
     return Array.from(map.values()).sort((a, b) => b.count - a.count);
@@ -628,6 +630,111 @@ export default function SegmentDashboardPage({ segmentKey }) {
           <option value="financial_year">Financial Year</option>
         </select>
       </div>
+
+      {/* Secondary Segment-Wise Cards (Leads Inside Each Card) */}
+      {secondarySegmentRows.length > 0 && (
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
+              <FaLayerGroup className="text-indigo-500" />
+              <span>Secondary Segment Cards ({secondarySegmentRows.length})</span>
+            </h2>
+            <span className="text-[11px] text-slate-500">
+              Leads grouped inside their Secondary Segment cards
+            </span>
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {secondarySegmentRows.map((sg) => (
+              <div
+                key={sg.name}
+                className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 p-4 shadow-xs flex flex-col gap-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-700 pb-2.5">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-sm font-black text-indigo-700 dark:text-indigo-300">
+                        {sg.name}
+                      </h3>
+                      <span className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 text-[10px] font-extrabold">
+                        {sg.count} Leads
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      Campaign Run: <span className="font-bold text-slate-700 dark:text-slate-300">{sg.with_campaign}</span> • Converted:{' '}
+                      <span className="font-bold text-emerald-600">{sg.converted}</span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDrillScope({
+                          secondary_segment: sg.name,
+                          group_id: sg.group_id,
+                          state_name: '',
+                          cluster_name: '',
+                          district_name: ''
+                        });
+                        setDrillLevel('states');
+                      }}
+                      className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-600 text-[10px] font-bold hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
+                    >
+                      Drill States
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openScopeDetails({ secondary_segment: sg.name, group_id: sg.group_id }, sg.name)}
+                      className="px-2.5 py-1 rounded-lg border border-teal-200 dark:border-teal-700 text-teal-700 dark:text-teal-300 text-[10px] font-bold hover:bg-teal-50 dark:hover:bg-teal-950/40 cursor-pointer"
+                    >
+                      View All
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRunCampaignForScope({ secondary_segment: sg.name, group_id: sg.group_id }, sg.name)}
+                      className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[10px] font-bold hover:bg-indigo-700 cursor-pointer"
+                    >
+                      Run Campaign
+                    </button>
+                  </div>
+                </div>
+
+                <div className="max-h-56 overflow-y-auto border border-slate-100 dark:border-slate-700/70 rounded-xl">
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="bg-slate-50 dark:bg-slate-900/70 text-[10px] uppercase text-slate-500 sticky top-0">
+                      <tr>
+                        <th className="py-1.5 px-2.5">Lead</th>
+                        <th className="py-1.5 px-2.5">Contact</th>
+                        <th className="py-1.5 px-2.5">Location</th>
+                        <th className="py-1.5 px-2.5 text-right">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-700/60">
+                      {(sg.leads || []).map((l) => (
+                        <tr key={l._id} className="hover:bg-slate-50 dark:hover:bg-slate-700/30">
+                          <td className="py-1.5 px-2.5">
+                            <div className="font-bold text-slate-900 dark:text-white truncate max-w-[150px]">{l.company_name}</div>
+                            <div className="text-[10px] font-mono text-slate-400">{l.lead_id}</div>
+                          </td>
+                          <td className="py-1.5 px-2.5">
+                            <div className="text-slate-700 dark:text-slate-300 truncate max-w-[130px]">{l.contact_person || '—'}</div>
+                            <div className="text-[10px] text-slate-500 truncate max-w-[140px]">{l.email || l.mobile_number || '—'}</div>
+                          </td>
+                          <td className="py-1.5 px-2.5 text-slate-600 dark:text-slate-300">
+                            {[l.state_name, l.cluster_name].filter(Boolean).join(' / ') || '—'}
+                          </td>
+                          <td className="py-1.5 px-2.5 text-right font-semibold text-slate-700 dark:text-slate-200">
+                            {l.lead_status}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Interactive Secondary Segment -> State -> Cluster -> District Drill-Down */}
       <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 p-4 shadow-xs space-y-3">
