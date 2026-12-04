@@ -336,6 +336,7 @@ export default function TrialKitOrderModal({
         delivery_district: deliveryData.district_name || selectedDistrict?.name || "",
         delivery_state: deliveryData.state_name || "",
         delivery_estimated_days: deliveryData.estimated_timeline || "3-5 Business Days",
+        suppressPopup: Boolean(goToCheckout),
       })
     );
 

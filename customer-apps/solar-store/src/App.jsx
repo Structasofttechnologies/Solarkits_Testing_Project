@@ -2,6 +2,7 @@ import { BrowserRouter, Route, Routes } from "react-router-dom"
 import { Provider, useDispatch, useSelector } from "react-redux"
 import store from "./app/store"
 import Alert from "./Components/Alert"
+import AddToCartPopup from "./Components/AddToCartPopup"
 import { Toaster } from "react-hot-toast"
 import AuthDialog from "./Components/AuthDialog"
 import { Suspense, lazy, useEffect } from "react"
@@ -49,6 +50,7 @@ function AppContent() {
       <CookieConsentBanner privacyHref="/privacy-policy" />
       <BulkLeadEngagementManager />
       <Alert />
+      <AddToCartPopup />
       <Toaster position="top-right" />
       <AuthDialog />
       <Suspense fallback={<RouteFallback />}>
