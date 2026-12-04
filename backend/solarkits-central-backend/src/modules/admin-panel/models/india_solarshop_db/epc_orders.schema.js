@@ -457,10 +457,10 @@ const schema = new mongoose.Schema({
   toObject: { virtuals: true },
 });
 
+schema.index({ created_at: -1 });
+schema.index({ order_status: 1, created_at: -1 });
 schema.index({ reseller_id: 1, order_status: 1 });
 schema.index({ epc_id: 1, created_at: -1 });
-schema.index({ order_status: 1, created_at: -1 });
-schema.index({ created_at: -1 });
 schema.index({ 'delivery_address.state_name': 1 });
 schema.index({ 'offline_payment.verification_status': 1 });
 schema.index({ 'invoice.invoice_number': 1 }, { sparse: true });

@@ -770,7 +770,7 @@ const get_epcs = async (req, res) => {
         const {
             page = 1, limit = 10, search = '', sortBy = 'created_at', sortOrder = 'DESC',
             status = 'all', source = 'all', fromDate = '', toDate = '', ids = '', stateIds = '',
-            clusterId = '', clusterName = '', group = ''
+            clusterId = '', clusterName = '', group = '', stateScope = 'all'
         } = req.query;
 
         const pageNum = parseInt(page);
@@ -790,6 +790,11 @@ const get_epcs = async (req, res) => {
         if (status === 'valid') matchStage.email = { $regex: emailRegex };
         else if (status === 'invalid') matchStage.email = { $not: emailRegex };
         if (source !== 'all') matchStage.source = source;
+        if (stateScope === 'multi_state') {
+            matchStage['working_states.1'] = { $exists: true };
+        } else if (stateScope === 'single_state') {
+            matchStage['working_states.1'] = { $exists: false };
+        }
         if (fromDate || toDate) {
             matchStage.created_at = {};
             if (fromDate) matchStage.created_at.$gte = new Date(fromDate);
@@ -956,7 +961,10 @@ const get_epcs = async (req, res) => {
                         total_epcs: { $sum: 1 },
                         total_valid_emails: { $sum: { $cond: [{ $regexMatch: { input: { $ifNull: ["$email", ""] }, regex: "^[A-Za-z0-9._%+&-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$" } }, 1, 0] } },
                         total_invalid_emails: { $sum: { $cond: [{ $regexMatch: { input: { $ifNull: ["$email", ""] }, regex: "^[A-Za-z0-9._%+&-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$" } }, 0, 1] } },
-                        total_state_assignments: { $sum: { $size: { $ifNull: ["$working_states", []] } } }
+                        total_state_assignments: { $sum: { $size: { $ifNull: ["$working_states", []] } } },
+                        total_multi_state_epcs: { $sum: { $cond: [{ $gt: [{ $size: { $ifNull: ["$working_states", []] } }, 1] }, 1, 0] } },
+                        total_government: { $sum: { $cond: [{ $eq: [{ $ifNull: ["$source", "government"] }, "government"] }, 1, 0] } },
+                        total_other: { $sum: { $cond: [{ $ne: [{ $ifNull: ["$source", "government"] }, "government"] }, 1, 0] } }
                     }
                 }
             ]),
@@ -1000,6 +1008,7 @@ const get_epcs = async (req, res) => {
                 created_at: epc.created_at,
                 created_at_formatted: new Date(epc.created_at).toLocaleString(),
                 state_count: stateCount,
+                is_multi_state: stateCount > 1,
                 states: (epc.working_states || []).map(sid => ({
                     id: sid,
                     name: stateMap.get(sid.toString()) || 'Unknown'
@@ -1040,6 +1049,11 @@ const get_epcs = async (req, res) => {
                     total_valid_emails: overallStats.total_valid_emails,
                     total_invalid_emails: overallStats.total_invalid_emails,
                     total_state_assignments: overallStats.total_state_assignments,
+                    total_multi_state_epcs: overallStats.total_multi_state_epcs || 0,
+                    source_breakdown: {
+                        government: overallStats.total_government || 0,
+                        other: overallStats.total_other || 0
+                    },
                     avg_states_per_epc: overallStats.total_epcs > 0 ? (overallStats.total_state_assignments / overallStats.total_epcs).toFixed(1) : 0
                 }
             },

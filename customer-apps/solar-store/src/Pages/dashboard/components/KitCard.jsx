@@ -495,11 +495,8 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
   }, [kit?.description, kit?.summary, currentVariant?.description]);
 
   const displayKitName = useMemo(() => {
-    if (kit?.is_govt_tender && (kit?.govt_tender_name || kit?.govt_tender_display_name)) {
-      return kit.govt_tender_name || kit.govt_tender_display_name;
-    }
     return kit?.kitName || kit?.title || kit?.name || "Solar Module";
-  }, [kit?.is_govt_tender, kit?.govt_tender_name, kit?.govt_tender_display_name, kit?.kitName, kit?.title, kit?.name]);
+  }, [kit?.kitName, kit?.title, kit?.name]);
 
   // Use dynamic discount percent (tier price vs market price)
   const discountPercentage = useMemo(() => {

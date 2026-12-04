@@ -15,6 +15,11 @@ export default function QuotaManagement() {
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState(null);
   const [editingQuota, setEditingQuota] = useState(null);
+  const [totalCapInput, setTotalCapInput] = useState("");
+  const [leadAllocInput, setLeadAllocInput] = useState("");
+  const [epcAllocInput, setEpcAllocInput] = useState("");
+  const [splitEnabled, setSplitEnabled] = useState(false);
+  const [savingSplit, setSavingSplit] = useState(false);
   const [form, setForm] = useState({
     daily_limit: "",
     monthly_limit: "",
@@ -30,7 +35,18 @@ export default function QuotaManagement() {
       setLoading(true);
       const res = await getQuotas();
       if (res?.success) {
-        setQuotas(res.data);
+        const list = res.data || [];
+        setQuotas(list);
+        const primary =
+          list.find((c) => c.is_primary_active || (c.is_default && c.is_configured)) ||
+          list.find((c) => c.provider === "resend") ||
+          list[0];
+        if (primary) {
+          setTotalCapInput(String(primary.global_monthly_limit ?? primary.monthly?.limit ?? 0));
+          setLeadAllocInput(String(primary.panel_allocations?.lead_marketing?.allocated_limit ?? 0));
+          setEpcAllocInput(String(primary.panel_allocations?.epc_marketing?.allocated_limit ?? 0));
+          setSplitEnabled(Boolean(primary.is_panel_split_enabled));
+        }
       }
     } catch (err) {
       setMessage({ type: "error", text: err.message });
@@ -83,6 +99,46 @@ export default function QuotaManagement() {
     }
   };
 
+  const activePrimary =
+    quotas.find((c) => c.is_primary_active || (c.is_default && c.is_configured)) ||
+    quotas.find((c) => c.provider === "resend") ||
+    quotas[0];
+
+  const handleSaveSplit = async (e) => {
+    e.preventDefault();
+    if (!activePrimary?.provider) return;
+    const totalCap = Math.max(0, Number(totalCapInput || 0));
+    const lmAlloc = Math.max(0, Number(leadAllocInput || 0));
+    const epcAlloc = Math.max(0, Number(epcAllocInput || 0));
+    if (totalCap > 0 && lmAlloc + epcAlloc > totalCap) {
+      setMessage({
+        type: "error",
+        text: `Lead Marketing (${lmAlloc.toLocaleString()}) + EPC Marketing (${epcAlloc.toLocaleString()}) cannot exceed total limit (${totalCap.toLocaleString()}).`
+      });
+      return;
+    }
+    try {
+      setSavingSplit(true);
+      const res = await updateQuotaConfig(activePrimary.provider, {
+        is_panel_split_enabled: splitEnabled,
+        panel_allocations: {
+          lead_marketing: { allocated_limit: lmAlloc },
+          epc_marketing: { allocated_limit: epcAlloc }
+        }
+      });
+      if (res?.success) {
+        setMessage({ type: "success", text: `Panel quota split saved for ${activePrimary.provider_name}.` });
+        await fetchQuotas();
+      } else {
+        setMessage({ type: "error", text: res?.message || "Failed to save panel quota split." });
+      }
+    } catch (err) {
+      setMessage({ type: "error", text: err?.response?.data?.message || err.message || "Failed to save panel quota split." });
+    } finally {
+      setSavingSplit(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Top Header Card */}
@@ -112,6 +168,113 @@ export default function QuotaManagement() {
         >
           <span>{message.text}</span>
           <button onClick={() => setMessage(null)} className="text-slate-400 hover:text-slate-600">×</button>
+        </div>
+      )}
+
+      {/* Panel-Wise Quota Split & Analytics */}
+      {activePrimary && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-black text-slate-900">
+                Panel-Wise Email Quota Allocation &amp; Analytics ({activePrimary.provider_name})
+              </h3>
+              <p className="text-xs text-slate-500">
+                Allocate purchased {activePrimary.provider_name} credits separately between Lead Marketing and EPC Marketing. Each panel tracks its own usage and stops with a pop-up when exhausted.
+              </p>
+            </div>
+            <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer shrink-0">
+              <input
+                type="checkbox"
+                checked={splitEnabled}
+                onChange={(e) => setSplitEnabled(e.target.checked)}
+                className="rounded text-blue-600"
+              />
+              <span>Enforce Panel Quota Split</span>
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {[
+              { key: "lead_marketing", title: "Lead Marketing Panel", badge: "bg-teal-50 text-teal-700 border-teal-200" },
+              { key: "epc_marketing", title: "EPC Marketing Panel", badge: "bg-indigo-50 text-indigo-700 border-indigo-200" }
+            ].map((p) => {
+              const pData = activePrimary.panel_allocations?.[p.key] || {
+                allocated_limit: 0,
+                used_count: 0,
+                remaining_count: 0,
+                today_used: 0
+              };
+              return (
+                <div key={p.key} className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${p.badge}`}>
+                      {p.title}
+                    </span>
+                    <span className="text-xs font-bold text-slate-500">
+                      Today: {(pData.today_used || 0).toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 pt-1 text-center">
+                    <div className="bg-white p-2 rounded-lg border border-slate-200">
+                      <div className="text-[10px] uppercase font-bold text-slate-400">Allocated</div>
+                      <div className="text-sm font-black text-slate-900">{(pData.allocated_limit || 0).toLocaleString()}</div>
+                    </div>
+                    <div className="bg-white p-2 rounded-lg border border-slate-200">
+                      <div className="text-[10px] uppercase font-bold text-slate-400">Used</div>
+                      <div className="text-sm font-black text-amber-600">{(pData.used_count || 0).toLocaleString()}</div>
+                    </div>
+                    <div className="bg-white p-2 rounded-lg border border-slate-200">
+                      <div className="text-[10px] uppercase font-bold text-slate-400">Remaining</div>
+                      <div className={`text-sm font-black ${splitEnabled && (pData.remaining_count || 0) <= 0 ? "text-rose-600" : "text-emerald-600"}`}>
+                        {(pData.remaining_count || 0).toLocaleString()}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <form onSubmit={handleSaveSplit} className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end pt-2 border-t border-slate-100">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">Total Purchased Credits (Fixed)</label>
+              <input
+                type="number"
+                value={totalCapInput}
+                readOnly
+                disabled
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-100 text-slate-500 text-xs font-bold cursor-not-allowed"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-teal-700 mb-1">Lead Marketing Quota</label>
+              <input
+                type="number"
+                min="0"
+                value={leadAllocInput}
+                onChange={(e) => setLeadAllocInput(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-indigo-700 mb-1">EPC Marketing Quota</label>
+              <input
+                type="number"
+                min="0"
+                value={epcAllocInput}
+                onChange={(e) => setEpcAllocInput(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={savingSplit}
+              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+            >
+              {savingSplit ? "Saving..." : "Save Quota Split"}
+            </button>
+          </form>
         </div>
       )}
 

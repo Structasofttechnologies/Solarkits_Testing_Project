@@ -48,16 +48,26 @@ const { PurchaseIndent } = require('../../../account-panel/models/company_wareho
 const get_sidebar_counts = async (req, res) => {
   try {
     const isIndia = (req.query.country || 'india').toLowerCase() === 'india';
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
 
-    // 1. Approve New EPC / Website EPC Leads (pending inquiries & un-onboarded EPCs)
-    const epcApprovalPromise = Promise.all([
-      EpcSignupRequest.countDocuments({ status: 'pending' }).catch(() => 0),
+    // 1. Approve New EPC / Website EPC Leads (separate counts + today's new counts)
+    const [pendingEpcSignupsCount, newEpcSignupsCount, pendingWebsiteEpcLeadsCount, newWebsiteEpcLeadsCount] = await Promise.all([
+      EpcSignupRequest.countDocuments({ deleted_at: null, status: 'pending' }).catch(() => 0),
+      EpcSignupRequest.countDocuments({ deleted_at: null, status: 'pending', created_at: { $gte: todayStart } }).catch(() => 0),
       WebsiteEpcLead.countDocuments({
         deleted_at: null,
         status: { $nin: ['onboarded', 'converted'] },
         lead_status: { $nin: ['Onboarded', 'Converted', 'Assigned to Franchisee'] },
       }).catch(() => 0),
-    ]).then(([signups, leads]) => signups + leads).catch(() => 0);
+      WebsiteEpcLead.countDocuments({
+        deleted_at: null,
+        status: { $nin: ['onboarded', 'converted'] },
+        lead_status: { $nin: ['Onboarded', 'Converted', 'Assigned to Franchisee'] },
+        created_at: { $gte: todayStart },
+      }).catch(() => 0),
+    ]);
+    const epcApprovalPromise = Promise.resolve(pendingEpcSignupsCount + pendingWebsiteEpcLeadsCount);
 
     // 2. Solar Kit Configurations (total active configured combo kits)
     const kitConfigsPromise = IndiaComboKit.countDocuments({
@@ -241,6 +251,7 @@ const get_sidebar_counts = async (req, res) => {
     const storeOnboardingPromise = Reseller.countDocuments({ status: { $in: ['pending', 'under_review', 'kyc_submitted'] }, deleted_at: null, is_archived: { $ne: true } }).catch(() => 0);
     const franchiseLeadsPromise = FranchiseLead.countDocuments({ status: { $in: ['NEW', 'GST_VERIFIED', 'CONTACTED', 'IN_REVIEW'] }, deleted_at: null }).catch(() => 0);
     const franchiseeOrdersPromise = FpoOrder.countDocuments({ status: { $in: ['PENDING_APPROVAL', 'SUBMITTED', 'CONFIRMED'] } }).catch(() => 0);
+    const newFranchiseeOrdersPromise = FpoOrder.countDocuments({ status: { $in: ['PENDING_APPROVAL', 'SUBMITTED', 'CONFIRMED'] }, created_at: { $gte: todayStart } }).catch(() => 0);
     const franchiseePayoutsPromise = ResellerPayoutRequest.countDocuments({ status: { $in: ['pending', 'processing'] } }).catch(() => 0);
     const activeStoresPromise = Reseller.countDocuments({ status: 'active', deleted_at: null, is_archived: { $ne: true } }).catch(() => 0);
 
@@ -285,6 +296,7 @@ const get_sidebar_counts = async (req, res) => {
       storeOnboardingCount,
       franchiseLeadsCount,
       franchiseeOrdersCount,
+      newFranchiseeOrdersCount,
       franchiseePayoutsCount,
       activeStoresCount,
       overdueOrdersCount,
@@ -322,6 +334,7 @@ const get_sidebar_counts = async (req, res) => {
       storeOnboardingPromise,
       franchiseLeadsPromise,
       franchiseeOrdersPromise,
+      newFranchiseeOrdersPromise,
       franchiseePayoutsPromise,
       activeStoresPromise,
       overdueOrdersPromise,
@@ -329,10 +342,10 @@ const get_sidebar_counts = async (req, res) => {
 
     // Sub-menu breakdown counts mapped by last segment, unique_id, and badgeKey
     const sub_counts = {
-      // ── Website EPC Leads ────────────────────────────────────
-      "website-epc-leads": { count: epcApprovals, is_urgent: epcApprovals > 0, tooltip: `${epcApprovals} Website EPC Lead(s) pending onboarding` },
-      "approve-new-epc": { count: epcApprovals, is_urgent: epcApprovals > 0, tooltip: `${epcApprovals} Website EPC Lead(s) pending onboarding` },
-      "ADM_APPROVE_EPC": { count: epcApprovals, is_urgent: epcApprovals > 0, tooltip: `${epcApprovals} Website EPC Lead(s) pending onboarding` },
+      // ── Approve New EPC (Self-Registered vs Website Leads) ───
+      "approve-new-epc": { count: pendingEpcSignupsCount, new_count: newEpcSignupsCount, is_urgent: newEpcSignupsCount > 0, tooltip: `${pendingEpcSignupsCount} Self-Registered EPC(s) pending approval${newEpcSignupsCount > 0 ? ` (${newEpcSignupsCount} new today)` : ''}` },
+      "self-registered-epcs": { count: pendingEpcSignupsCount, new_count: newEpcSignupsCount, is_urgent: newEpcSignupsCount > 0, tooltip: `${pendingEpcSignupsCount} Self-Registered EPC(s) pending approval${newEpcSignupsCount > 0 ? ` (${newEpcSignupsCount} new today)` : ''}` },
+      "website-epc-leads": { count: pendingWebsiteEpcLeadsCount, new_count: newWebsiteEpcLeadsCount, is_urgent: newWebsiteEpcLeadsCount > 0, tooltip: `${pendingWebsiteEpcLeadsCount} Website EPC Lead(s) pending onboarding${newWebsiteEpcLeadsCount > 0 ? ` (${newWebsiteEpcLeadsCount} new today)` : ''}` },
       // ── Solar Kit Configurations ─────────────────────────────
       "combo-kits": { count: kitConfigs, is_urgent: false, tooltip: `${kitConfigs} standard combo kit(s) configured` },
       "ADM_COMBO_KITS": { count: kitConfigs, is_urgent: false, tooltip: `${kitConfigs} standard combo kit(s) configured` },
@@ -372,7 +385,7 @@ const get_sidebar_counts = async (req, res) => {
       // ── Franchisee Management ────────────────────────────────
       "onboarding": { count: storeOnboardingCount, is_urgent: storeOnboardingCount > 0, tooltip: `${storeOnboardingCount} store onboarding request(s) awaiting review` },
       "leads": { count: franchiseLeadsCount, is_urgent: false, tooltip: `${franchiseLeadsCount} franchise lead(s) in review` },
-      "orders": { count: franchiseeOrdersCount, is_urgent: true, tooltip: `${franchiseeOrdersCount} franchise order(s) in pipeline` },
+      "orders": { count: franchiseeOrdersCount, new_count: newFranchiseeOrdersCount, is_urgent: newFranchiseeOrdersCount > 0, tooltip: `${franchiseeOrdersCount} franchise order(s) in pipeline` },
       "wallet": { count: franchiseePayoutsCount, is_urgent: franchiseePayoutsCount > 0, tooltip: `${franchiseePayoutsCount} payout request(s) awaiting review` },
       "resellers": { count: activeStoresCount, is_urgent: false, tooltip: `${activeStoresCount} active franchise store(s)` },
 

@@ -4,7 +4,7 @@ import { MdMenu, MdSettings, MdLogin, MdLogout } from "react-icons/md";
 import { FaWarehouse, FaLock, FaExclamationTriangle } from "react-icons/fa";
 import { motion, AnimatePresence } from "framer-motion";
 import { HiUser, HiUserAdd } from "react-icons/hi";
-import { FiSun, FiMoon, FiShoppingCart, FiTrash2, FiChevronRight, FiMapPin, FiUsers, FiBriefcase, FiExternalLink } from "react-icons/fi";
+import { FiSun, FiMoon, FiShoppingCart, FiTrash2, FiChevronRight, FiMapPin, FiUsers, FiBriefcase, FiExternalLink, FiBell, FiCheckCircle, FiAlertCircle } from "react-icons/fi";
 import { useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { logout } from "@/features/auth.slice";
@@ -33,11 +33,21 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
   const { user, isAuthenticated, loading } = useSelector((state) => state.auth_slice);
   const [showPopup, setShowPopup] = useState(false);
   const [showCartDropdown, setShowCartDropdown] = useState(false);
+  const [showBellDropdown, setShowBellDropdown] = useState(false);
+  const [showBellHover, setShowBellHover] = useState(false);
+  const [epcNotifications, setEpcNotifications] = useState({
+    suggestions: [],
+    notifications: [],
+    unread_count: 0,
+    is_multi_state_registered: false,
+    pending_registered_states: [],
+  });
   const [statesList, setStatesList] = useState([]);
   const [districtsList, setDistrictsList] = useState([]);
   const [showLocationWarning, setShowLocationWarning] = useState(false);
   const popupRef = useRef(null);
   const cartDropdownRef = useRef(null);
+  const bellDropdownRef = useRef(null);
   const navigate = useNavigate();
   const dispatch = useDispatch();
 
@@ -227,10 +237,44 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
       if (cartDropdownRef.current && !cartDropdownRef.current.contains(event.target)) {
         setShowCartDropdown(false);
       }
+      if (bellDropdownRef.current && !bellDropdownRef.current.contains(event.target)) {
+        setShowBellDropdown(false);
+      }
     };
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
+
+  // Fetch dynamic EPC notifications & multi-state suggestions
+  useEffect(() => {
+    if (!isAuthenticated || !user) return;
+    let mounted = true;
+    const fetchEpcNotifications = async () => {
+      try {
+        const res = await axios.get(`${apiBase}/india/v1/shop/epc/notifications`, {
+          withCredentials: true,
+        });
+        if (mounted && res.data?.success) {
+          setEpcNotifications({
+            suggestions: res.data.suggestions || [],
+            notifications: res.data.notifications || [],
+            unread_count: res.data.unread_count || 0,
+            is_multi_state_registered: Boolean(res.data.is_multi_state_registered),
+            pending_registered_states: res.data.pending_registered_states || [],
+          });
+        }
+      } catch (err) {
+        // Silent fail to avoid disrupting header
+      }
+    };
+    fetchEpcNotifications();
+    const onRefresh = () => fetchEpcNotifications();
+    window.addEventListener("epc-notifications-refresh", onRefresh);
+    return () => {
+      mounted = false;
+      window.removeEventListener("epc-notifications-refresh", onRefresh);
+    };
+  }, [isAuthenticated, user, apiBase]);
 
   if (loading) {
     return (
@@ -389,6 +433,171 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
           >
             {isDark ? <FiSun className="text-warning text-lg" /> : <FiMoon className="text-primary dark:text-info text-lg" />}
           </IconButton>
+
+          {/* EPC Bell Notification & Multi-State Suggestion Center */}
+          {isAuthenticated && user && (
+            <div
+              className="relative flex items-center gap-1.5"
+              ref={bellDropdownRef}
+              onMouseEnter={() => setShowBellHover(true)}
+              onMouseLeave={() => setShowBellHover(false)}
+            >
+              {epcNotifications.suggestions.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowBellDropdown((prev) => !prev)}
+                  className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 text-[10px] font-extrabold transition-colors cursor-pointer animate-pulse"
+                  title="Multi-State EPC Onboarding Suggestion"
+                >
+                  <span>Multi-State Suggestion</span>
+                  <span className="px-1.5 py-0.2 rounded-full bg-indigo-600 text-white text-[9px] font-black">
+                    {epcNotifications.pending_registered_states.length}
+                  </span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowBellHover(false);
+                  setShowBellDropdown((prev) => !prev);
+                }}
+                className="relative flex items-center justify-center w-9 h-9 rounded-xl hover:bg-surface-hover transition-colors text-text-primary dark:text-info cursor-pointer"
+                aria-label="Notifications and Suggestions"
+              >
+                <FiBell size={19} />
+                {epcNotifications.unread_count > 0 && (
+                  <span className="absolute -top-1 -right-1 bg-indigo-600 text-white text-[10px] font-bold rounded-full min-w-4.5 h-4.5 px-1 flex items-center justify-center border-2 border-surface shadow-sm">
+                    {epcNotifications.unread_count > 9 ? "9+" : epcNotifications.unread_count}
+                  </span>
+                )}
+              </button>
+
+              {/* Hover Quick Suggestion Preview */}
+              {showBellHover && !showBellDropdown && (epcNotifications.suggestions.length > 0 || epcNotifications.notifications.length > 0) && (
+                <div className="hidden sm:block absolute right-0 top-[calc(100%+10px)] w-80 bg-surface border border-indigo-200 dark:border-indigo-800 rounded-2xl shadow-xl p-3.5 z-50 animate-in fade-in duration-150">
+                  {epcNotifications.suggestions.length > 0 ? (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                        <FiBell size={12} />
+                        <span>Multi-State Registered EPC Suggestion</span>
+                      </div>
+                      <p className="text-xs font-bold text-text-primary">
+                        {epcNotifications.suggestions[0].title}
+                      </p>
+                      <p className="text-[11px] text-text-secondary leading-relaxed">
+                        {epcNotifications.suggestions[0].message}
+                      </p>
+                      <p className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400">
+                        Click bell icon to view all steps & notifications →
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-1">
+                      <p className="text-xs font-bold text-text-primary">
+                        {epcNotifications.notifications[0]?.title}
+                      </p>
+                      <p className="text-[11px] text-text-secondary">
+                        {epcNotifications.notifications[0]?.message}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Click Dropdown: Suggestions + Guided Steps + All Notifications */}
+              {showBellDropdown && (
+                <div className="fixed sm:absolute right-3 sm:right-0 top-14 sm:top-[calc(100%+10px)] w-[min(24rem,calc(100vw-1.5rem))] bg-surface border border-border rounded-2xl shadow-2xl z-50 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-200">
+                  <div className="px-4 py-3 border-b border-border bg-surface-hover flex items-center justify-between">
+                    <span className="text-xs font-black uppercase tracking-wider text-text-primary flex items-center gap-1.5">
+                      <FiBell className="text-indigo-600" />
+                      Suggestions & Notifications
+                    </span>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
+                      {epcNotifications.suggestions.length + epcNotifications.notifications.length} Total
+                    </span>
+                  </div>
+
+                  <div className="max-h-96 overflow-y-auto divide-y divide-border">
+                    {/* Multi-State Suggestions & Step-by-Step Checklist */}
+                    {epcNotifications.suggestions.map((sug) => (
+                      <div key={sug.id} className="p-4 bg-indigo-50/60 dark:bg-indigo-950/25 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-600 text-white">
+                            {sug.badge || "Suggestion"}
+                          </span>
+                        </div>
+                        <div>
+                          <h4 className="text-xs font-black text-text-primary">{sug.title}</h4>
+                          <p className="text-[11px] text-text-secondary mt-0.5 leading-relaxed">{sug.message}</p>
+                        </div>
+                        {Array.isArray(sug.steps) && sug.steps.length > 0 && (
+                          <div className="bg-surface rounded-xl border border-indigo-200/70 dark:border-indigo-800/50 p-2.5 space-y-1.5">
+                            <p className="text-[10px] font-black uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+                              Steps to Activate:
+                            </p>
+                            {sug.steps.map((st) => (
+                              <div key={st.step} className="flex items-start gap-2 text-[11px] text-text-secondary">
+                                <span className="w-4 h-4 rounded-full bg-indigo-600 text-white text-[9px] font-black flex items-center justify-center shrink-0 mt-0.5">
+                                  {st.step}
+                                </span>
+                                <span>{st.title}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowBellDropdown(false);
+                            navigate(sug.action_path || "/profile?onboardState=1");
+                          }}
+                          className="w-full py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-colors cursor-pointer"
+                        >
+                          {sug.action_label || "Onboard State Now"}
+                        </button>
+                      </div>
+                    ))}
+
+                    {/* Other Dynamic EPC Notifications */}
+                    {epcNotifications.notifications.length > 0 ? (
+                      epcNotifications.notifications.map((notif) => (
+                        <div key={notif.id} className="p-3.5 hover:bg-surface-hover transition-colors space-y-1.5">
+                          <div className="flex items-start gap-2">
+                            {notif.priority === "high" ? (
+                              <FiAlertCircle className="text-amber-600 shrink-0 mt-0.5" size={14} />
+                            ) : (
+                              <FiCheckCircle className="text-primary shrink-0 mt-0.5" size={14} />
+                            )}
+                            <div className="flex-1 min-w-0">
+                              <p className="text-xs font-bold text-text-primary">{notif.title}</p>
+                              <p className="text-[11px] text-text-secondary mt-0.5 leading-relaxed">{notif.message}</p>
+                            </div>
+                          </div>
+                          {notif.action_path && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowBellDropdown(false);
+                                navigate(notif.action_path);
+                              }}
+                              className="text-[11px] font-bold text-primary hover:underline cursor-pointer pl-5"
+                            >
+                              {notif.action_label || "View Details"} →
+                            </button>
+                          )}
+                        </div>
+                      ))
+                    ) : epcNotifications.suggestions.length === 0 ? (
+                      <div className="p-6 text-center text-xs text-text-muted">
+                        You are all caught up! No new notifications.
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Cart Button + Dropdown */}
           <div className="relative" ref={cartDropdownRef}>

@@ -3320,26 +3320,43 @@ const get_gst_status = async (req, res) => {
 
     // 1. Check if GST record exists in EpcCompanyGst for this company and state_id
     let gstRecord = null;
+    let pendingGstRecord = null;
     if (account.company_id) {
       gstRecord = await EpcCompanyGst.findOne({
         company_id: account.company_id,
         state_id,
-        deleted_at: null
+        deleted_at: null,
+        verification_status: { $nin: ['pending_admin', 'rejected'] }
       }).lean();
+
+      if (!gstRecord) {
+        pendingGstRecord = await EpcCompanyGst.findOne({
+          company_id: account.company_id,
+          state_id,
+          deleted_at: null,
+          verification_status: 'pending_admin'
+        }).lean();
+      }
     }
 
-    // 2. Check if account itself has a verified GSTIN for this state
-    if (!gstRecord && account.gstin && account.is_gstin_active) {
+    // 2. Check if account itself has an Admin-verified GSTIN for this state
+    if (!gstRecord && account.gstin && account.is_gstin_active && ['verified_automatic', 'verified_admin'].includes(account.gst_verification_status)) {
       if (account.states && account.states.some(s => String(s) === String(state_id))) {
         gstRecord = { gst_number: account.gstin };
       }
     }
 
     if (!gstRecord || !gstRecord.gst_number) {
+      const isPendingAdmin = Boolean(pendingGstRecord) || (account.gst_verification_status === 'pending_admin' && Boolean(account.gstin));
       return res.status(200).json({
         success: true,
         verified: false,
-        message: "GST not verified for this state. GST is mandatory for checkout."
+        pending_admin: isPendingAdmin,
+        gst_number: pendingGstRecord?.gst_number || (isPendingAdmin ? account.gstin : null),
+        verification_context: pendingGstRecord?.verification_context || account.gst_verification_context || null,
+        message: isPendingAdmin
+          ? "Wait, your GSTIN verification for checkout is pending. After Admin verifies it, you will be able to checkout."
+          : "GST not verified for this state. GST is mandatory for checkout."
       });
     }
 
@@ -3621,47 +3638,60 @@ const gst_verify_otp = async (req, res) => {
       }
     }
 
-    // Save GST details in epc_company_gst
+    // Save GST details in epc_company_gst as pending_admin (NO auto-verify; Admin must verify)
     await EpcCompanyGst.findOneAndUpdate(
       { company_id: companyId, state_id: state_id },
-      { gst_number: formattedGst, deleted_at: null },
+      {
+        gst_number: formattedGst,
+        verification_status: 'pending_admin',
+        verification_context: 'checkout',
+        requested_by_account_id: account._id,
+        legal_name: legalName,
+        trade_name: tradeName,
+        deleted_at: null
+      },
       { upsert: true, new: true }
     );
 
-    // Update EpcAccount status & GSTIN
+    // Update EpcAccount GSTIN as pending Admin review (checkout blocked until Admin verifies)
     account.gstin = formattedGst;
-    account.is_gstin_active = true;
-    account.gstin_verified_at = new Date();
+    account.is_gstin_active = false;
     account.gstin_legal_name = legalName;
     account.gstin_trade_name = tradeName;
-    if (account.onboarding_source === 'database') {
-      account.gst_verification_status = 'verified_automatic';
-    } else {
-      account.gst_verification_status = 'verified_admin';
-    }
+    account.gst_verification_status = 'pending_admin';
+    account.gst_verification_context = 'checkout';
     await account.save();
 
+    // Send urgent Checkout-priority notification to Admin
     try {
-      await promoteMatchingSegmentLeads({
-        email: account.email,
-        phone: account.whatsapp,
-        gstin: formattedGst,
-        epcAccount: account,
-        legalName,
-        tradeName,
-        stateId: state_id
+      const { sendAdminNotification } = require("../../../admin-panel/services/admin.notification.service");
+      await sendAdminNotification({
+        title: `Urgent Checkout GST Verification: ${tradeName || legalName || account.name}`,
+        message: `${account.name} (${formattedGst}) submitted GSTIN at Checkout and is waiting to place an order. Please verify first.`,
+        type: 'epc_checkout_gst_verification',
+        priority: 'high',
+        meta: {
+          account_id: String(account._id),
+          company_id: String(companyId),
+          state_id: String(state_id),
+          gst_number: formattedGst,
+          context: 'checkout'
+        }
       });
-    } catch (promoErr) {
-      console.warn('[gst_verify_otp] Segment promotion notice:', promoErr.message);
+    } catch (notifErr) {
+      console.warn('[gst_verify_otp] Admin notification notice:', notifErr.message);
     }
 
     return res.status(200).json({
       success: true,
-      message: "GST verified and registered successfully!",
+      verified: false,
+      pending_admin: true,
+      message: "Wait, your GSTIN verification for checkout is pending. After Admin verifies it, you will be able to checkout.",
       data: {
         legal_name: legalName,
         trade_name: tradeName,
-        gst_number: formattedGst
+        gst_number: formattedGst,
+        verification_status: 'pending_admin'
       }
     });
 
@@ -6573,6 +6603,20 @@ const reorder_against_epc_po = async (req, res) => {
         unit_price_paise: lockedUnitPricePaise,
         gst_rate: lockedGstRate,
       }));
+    }
+
+    // ── Validate Delivery PIN Code against Admin-configured district pincodes ──
+    if (delivery_address?.pincode) {
+      const { validateCheckoutDistrictPincode } = require('../../../admin-panel/services/epc.offline.checkout.service');
+      try {
+        await validateCheckoutDistrictPincode({
+          ...delivery_address,
+          district_id: delivery_address.district_id || parentPo.district_id || null,
+          state_id: delivery_address.state_id || parentPo.state_id || null,
+        });
+      } catch (pinErr) {
+        return res.status(400).json({ success: false, status: 'error', message: pinErr.message });
+      }
     }
 
     // ── Check if delivery state allows online orders ──

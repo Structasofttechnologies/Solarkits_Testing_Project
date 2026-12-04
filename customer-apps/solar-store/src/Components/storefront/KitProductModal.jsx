@@ -340,9 +340,7 @@ export default function KitProductModal({
                   {kit.usageType || kit.category || "Residential Solar Power System"}
                 </span>
                 <h2 className="text-xl sm:text-2xl font-black text-text-primary mt-1 leading-snug">
-                  {kit.is_govt_tender && (kit.govt_tender_name || kit.govt_tender_display_name)
-                    ? (kit.govt_tender_name || kit.govt_tender_display_name)
-                    : kit.kitName}
+                  {kit.kitName}
                 </h2>
                 {kit.is_govt_tender && kit.govt_tender_tagline && (
                   <p className="text-xs font-semibold text-amber-600 dark:text-amber-400 italic mt-1 flex items-center gap-1.5">

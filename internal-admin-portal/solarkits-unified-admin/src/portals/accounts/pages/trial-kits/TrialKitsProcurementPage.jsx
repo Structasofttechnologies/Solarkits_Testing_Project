@@ -483,7 +483,7 @@ export default function TrialKitsProcurementPage() {
   }, [procurements, statusFilter, searchTerm]);
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto animate-in fade-in">
+    <div className="p-6 space-y-6 w-full animate-in fade-in">
       {/* ─────────────────────────────────────────────────────────────────────
           PAGE HEADER
       ───────────────────────────────────────────────────────────────────── */}

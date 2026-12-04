@@ -145,8 +145,8 @@ export default function EpcBuyingAnalytics() {
               key={tab.id}
               onClick={() => setDateRange(tab.id)}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all duration-200 cursor-pointer ${dateRange === tab.id
-                  ? "bg-primary text-white shadow-xs"
-                  : "bg-surface hover:bg-surface-hover text-text-secondary border border-border"
+                ? "bg-primary text-white shadow-xs"
+                : "bg-surface hover:bg-surface-hover text-text-secondary border border-border"
                 }`}
             >
               {tab.label}
@@ -167,8 +167,8 @@ export default function EpcBuyingAnalytics() {
                 key={f.id}
                 onClick={() => setOrderTypeFilter(f.id)}
                 className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${orderTypeFilter === f.id
-                    ? "bg-surface text-primary shadow-xs"
-                    : "text-text-muted hover:text-text-primary"
+                  ? "bg-surface text-primary shadow-xs"
+                  : "text-text-muted hover:text-text-primary"
                   }`}
               >
                 {f.label}
@@ -627,9 +627,9 @@ export default function EpcBuyingAnalytics() {
             <div
               style={{
                 width: `${quotations.total_generated > 0
-                    ? ((quotations.pending || 0) / quotations.total_generated) *
-                    100
-                    : 0
+                  ? ((quotations.pending || 0) / quotations.total_generated) *
+                  100
+                  : 0
                   }%`,
               }}
               className="bg-blue-400 h-full transition-all duration-500"
@@ -638,9 +638,9 @@ export default function EpcBuyingAnalytics() {
             <div
               style={{
                 width: `${quotations.total_generated > 0
-                    ? ((quotations.expired || 0) / quotations.total_generated) *
-                    100
-                    : 0
+                  ? ((quotations.expired || 0) / quotations.total_generated) *
+                  100
+                  : 0
                   }%`,
               }}
               className="bg-amber-400 h-full transition-all duration-500"

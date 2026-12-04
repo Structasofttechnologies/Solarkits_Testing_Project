@@ -570,7 +570,7 @@ export default function MarketingPurposeSettingsPage() {
   };
 
   return (
-    <div className="space-y-6 text-slate-800 dark:text-slate-100 max-w-7xl mx-auto pb-16">
+    <div className="space-y-6 text-slate-800 dark:text-slate-100 w-full pb-16">
       {/* Header Banner */}
       <div className="bg-surface border border-border rounded-2xl p-6 shadow-sm">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">

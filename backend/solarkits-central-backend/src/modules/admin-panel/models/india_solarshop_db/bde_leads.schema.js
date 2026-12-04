@@ -138,6 +138,7 @@ const schema = new mongoose.Schema({
   toObject: { virtuals: true },
 });
 
+schema.index({ created_at: -1 });
 schema.index({ lead_id: 1 }, { unique: true });
 schema.index({ current_bde_id: 1, lead_status: 1 });
 schema.index({ original_bde_id: 1 });

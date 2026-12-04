@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import * as d3Geo from 'd3-geo';
+import { loadIndiaDistrictsGeo } from './indiaGeoCache';
 import {
   FiMap,
   FiZoomIn,
@@ -52,6 +53,7 @@ const STATE_INFO = {
 };
 
 const clean = (s) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const EMPTY_ARR = [];
 
 // Safely calculate geometric centroid for a GeoJSON feature
 const getFeatureCentroid = (feat, pathGen, proj) => {
@@ -92,6 +94,9 @@ const METRICS = [
   { id: 'confirmedOrders', label: 'Confirmed Orders', unit: '' },
   { id: 'enquiries', label: 'Enquiries', unit: '' },
   { id: 'activeEpcs', label: 'Active EPCs', unit: '' },
+  { id: 'buyerEpcs', label: 'Buyer EPCs', unit: '' },
+  { id: 'verifiedEpcs', label: 'Verified EPCs', unit: '' },
+  { id: 'verificationPendingEpcs', label: 'Verification Pending', unit: '' },
   { id: 'registeredEpcs', label: 'Registered EPCs', unit: '' },
   { id: 'visitors', label: 'Visitors', unit: '' },
 ];
@@ -106,7 +111,7 @@ export default function DashboardMapSection({
   const [selectedMetric, setSelectedMetric] = useState('revenue');
   const [selectedState, setSelectedState] = useState('');
   const [showNumbers, setShowNumbers] = useState(true);
-  const [geoData, setGeoData] = useState(null);
+  const [geoBundle, setGeoBundle] = useState(null);
   const [loadingGeo, setLoadingGeo] = useState(true);
   const prevStateFilterRef = useRef(stateFilter);
 
@@ -128,23 +133,39 @@ export default function DashboardMapSection({
   useEffect(() => {
     if (epcStatusFilter === 'active') {
       setSelectedMetric('activeEpcs');
+    } else if (epcStatusFilter === 'buyer') {
+      setSelectedMetric('buyerEpcs');
+    } else if (epcStatusFilter === 'verified') {
+      setSelectedMetric('verifiedEpcs');
+    } else if (epcStatusFilter === 'verification_pending') {
+      setSelectedMetric('verificationPendingEpcs');
     } else if (epcStatusFilter === 'registered') {
       setSelectedMetric('registeredEpcs');
     }
   }, [epcStatusFilter]);
 
-  // Load GeoJSON on mount
+  // Load shared cached GeoJSON bundle (single 4MB fetch + precomputed SVG paths)
   useEffect(() => {
-    fetch('/geojson/india_districts.json')
-      .then((res) => res.json())
-      .then((json) => {
-        setGeoData(json);
-        setLoadingGeo(false);
-      })
-      .catch((err) => {
-        console.warn('Map GeoJSON fallback:', err);
-        setLoadingGeo(false);
-      });
+    let active = true;
+    const triggerLoad = () => {
+      loadIndiaDistrictsGeo()
+        .then((bundle) => {
+          if (active) {
+            setGeoBundle(bundle);
+            setLoadingGeo(false);
+          }
+        })
+        .catch((err) => {
+          console.warn('Map GeoJSON fallback:', err);
+          if (active) setLoadingGeo(false);
+        });
+    };
+
+    const timerId = setTimeout(triggerLoad, 120);
+    return () => {
+      active = false;
+      clearTimeout(timerId);
+    };
   }, []);
 
   // Map state data index
@@ -177,8 +198,14 @@ export default function DashboardMapSection({
     if (selectedMetric === 'estimatedDemandKw') {
       return `rgba(249, 115, 22, ${ratio * 0.85 + 0.15})`; // Orange
     }
-    if (selectedMetric === 'activeEpcs') {
+    if (selectedMetric === 'activeEpcs' || selectedMetric === 'verifiedEpcs') {
       return `rgba(16, 185, 129, ${ratio * 0.85 + 0.15})`; // Emerald
+    }
+    if (selectedMetric === 'verificationPendingEpcs') {
+      return `rgba(217, 119, 6, ${ratio * 0.85 + 0.15})`; // Amber
+    }
+    if (selectedMetric === 'buyerEpcs') {
+      return `rgba(20, 184, 166, ${ratio * 0.85 + 0.15})`; // Teal
     }
     if (selectedMetric === 'visitors') {
       return `rgba(124, 58, 237, ${ratio * 0.85 + 0.15})`; // Purple
@@ -186,25 +213,13 @@ export default function DashboardMapSection({
     return `rgba(37, 99, 235, ${ratio * 0.85 + 0.15})`; // Blue (confirmedOrders, enquiries, registeredEpcs)
   };
 
-  // D3 Projection
-  const { projection, pathGenerator } = useMemo(() => {
-    if (!geoData) return { projection: null, pathGenerator: null };
-    const proj = d3Geo.geoMercator().center([82.5, 22.5]).scale(1200).translate([width / 2, height / 2]);
-    const pathGen = d3Geo.geoPath().projection(proj);
-    return { projection: proj, pathGenerator: pathGen };
-  }, [geoData]);
-
-  // Filter district vs state features
-  const { districtFeatures, stateBoundaries } = useMemo(() => {
-    if (!geoData?.features) return { districtFeatures: [], stateBoundaries: [] };
-    const dists = [];
-    const states = [];
-    geoData.features.forEach((f) => {
-      if (f.properties?.district && f.properties.district.trim()) dists.push(f);
-      else states.push(f);
-    });
-    return { districtFeatures: dists, stateBoundaries: states };
-  }, [geoData]);
+  const geoData = geoBundle?.geoData || null;
+  const projection = geoBundle?.projection || null;
+  const pathGenerator = geoBundle?.pathGenerator || null;
+  const districtFeatures = geoBundle?.districtFeatures || EMPTY_ARR;
+  const stateBoundaries = geoBundle?.stateBoundaries || EMPTY_ARR;
+  const districtPaths = geoBundle?.districtPaths || EMPTY_ARR;
+  const stateBoundaryPaths = geoBundle?.stateBoundaryPaths || EMPTY_ARR;
 
   // Lookup index for district-wise data
   const districtDataMap = useMemo(() => {
@@ -218,6 +233,9 @@ export default function DashboardMapSection({
             ...d,
             state: st.state,
             registeredEpcs: Number(d.registeredEpcs) || 0,
+            verifiedEpcs: Number(d.verifiedEpcs) || 0,
+            verificationPendingEpcs: Number(d.verificationPendingEpcs) || 0,
+            buyerEpcs: Number(d.buyerEpcs) || 0,
             activeEpcs: Number(d.activeEpcs) || 0,
             visitors: Number(d.visitors) || 0,
           };
@@ -229,11 +247,13 @@ export default function DashboardMapSection({
     return map;
   }, [data]);
 
-  // Compute District EPC Badges for map display (respects activeEpcs vs registeredEpcs)
+  // Compute District EPC Badges for map display (respects active/buyer/verified/registered EPC metric)
   const districtEpcBadges = useMemo(() => {
     if (!pathGenerator || !districtFeatures.length) return [];
     const badges = [];
-    const useActive = selectedMetric === 'activeEpcs';
+    const epcMetricKey = ['activeEpcs', 'buyerEpcs', 'verifiedEpcs', 'verificationPendingEpcs', 'registeredEpcs'].includes(selectedMetric)
+      ? selectedMetric
+      : 'registeredEpcs';
 
     districtFeatures.forEach((feat) => {
       const distName = feat.properties?.district || '';
@@ -241,9 +261,7 @@ export default function DashboardMapSection({
       const dKey = clean(distName);
       const compositeKey = `${clean(stName)}_${dKey}`;
       const distInfo = districtDataMap.get(compositeKey) || districtDataMap.get(dKey);
-      const epcCount = useActive
-        ? (distInfo?.activeEpcs || 0)
-        : (distInfo?.registeredEpcs || 0);
+      const epcCount = Number(distInfo?.[epcMetricKey]) || 0;
 
       // Show if district has EPCs for the active metric, and if state is selected, match state
       if (epcCount > 0) {
@@ -255,6 +273,9 @@ export default function DashboardMapSection({
               state: stName,
               count: epcCount,
               activeCount: distInfo?.activeEpcs || 0,
+              buyerCount: distInfo?.buyerEpcs || 0,
+              verifiedCount: distInfo?.verifiedEpcs || 0,
+              verificationPendingCount: distInfo?.verificationPendingEpcs || 0,
               registeredCount: distInfo?.registeredEpcs || 0,
               cx: centroid[0],
               cy: centroid[1],
@@ -267,16 +288,16 @@ export default function DashboardMapSection({
     return badges;
   }, [districtFeatures, districtDataMap, selectedState, selectedMetric, pathGenerator, projection]);
 
-  // State-level EPC summary for national view (respects activeEpcs vs registeredEpcs)
+  // State-level EPC summary for national view
   const stateEpcBadges = useMemo(() => {
     if (!projection) return [];
     const badges = [];
-    const useActive = selectedMetric === 'activeEpcs';
+    const epcMetricKey = ['activeEpcs', 'buyerEpcs', 'verifiedEpcs', 'verificationPendingEpcs', 'registeredEpcs'].includes(selectedMetric)
+      ? selectedMetric
+      : 'registeredEpcs';
 
     (data || []).forEach((st) => {
-      const epcCount = useActive
-        ? (Number(st.activeEpcs) || 0)
-        : (Number(st.registeredEpcs) || 0);
+      const epcCount = Number(st[epcMetricKey]) || 0;
       const info = STATE_INFO[st.state];
       if (epcCount > 0 && info) {
         const center = projection(info.center);
@@ -395,14 +416,23 @@ export default function DashboardMapSection({
   const epcMetricColumnLabel =
     selectedMetric === 'activeEpcs'
       ? 'Active EPCs'
-      : selectedMetric === 'registeredEpcs'
-        ? 'Registered EPCs'
-        : selectedMetric === 'visitors'
-          ? 'Visitors'
-          : 'EPCs';
+      : selectedMetric === 'buyerEpcs'
+        ? 'Buyer EPCs'
+        : selectedMetric === 'verifiedEpcs'
+          ? 'Verified EPCs'
+          : selectedMetric === 'verificationPendingEpcs'
+            ? 'Pending GST'
+            : selectedMetric === 'registeredEpcs'
+              ? 'Registered EPCs'
+              : selectedMetric === 'visitors'
+                ? 'Visitors'
+                : 'EPCs';
 
   const getRowMetricCellValue = (row) => {
     if (selectedMetric === 'activeEpcs') return row?.activeEpcs ?? 0;
+    if (selectedMetric === 'buyerEpcs') return row?.buyerEpcs ?? 0;
+    if (selectedMetric === 'verifiedEpcs') return row?.verifiedEpcs ?? 0;
+    if (selectedMetric === 'verificationPendingEpcs') return row?.verificationPendingEpcs ?? 0;
     if (selectedMetric === 'visitors') return row?.visitors ?? 0;
     return row?.registeredEpcs ?? 0;
   };
@@ -526,7 +556,7 @@ export default function DashboardMapSection({
                     return (
                       <path
                         key={`dist-${idx}-${distName}`}
-                        d={pathGenerator(feat)}
+                        d={districtPaths[idx]}
                         fill={fill}
                         stroke={isHovered ? '#0f172a' : '#cbd5e1'}
                         strokeWidth={(isHovered ? 2 : 0.4) / zoom}
@@ -550,7 +580,7 @@ export default function DashboardMapSection({
                   {stateBoundaries.map((feat, idx) => (
                     <path
                       key={`st-bound-${idx}`}
-                      d={pathGenerator(feat)}
+                      d={stateBoundaryPaths[idx]}
                       fill="none"
                       stroke="#475569"
                       strokeWidth={1.2 / zoom}
@@ -584,6 +614,7 @@ export default function DashboardMapSection({
                     const pillH = 15 / Math.max(0.9, zoom * 0.7);
                     const fS = Math.max(8, 9.5 / Math.max(0.85, zoom * 0.65));
                     const isRegisteredView = selectedMetric === 'registeredEpcs';
+                    const isPendingView = selectedMetric === 'verificationPendingEpcs';
                     return (
                       <g key={`st-epc-${b.state}`} transform={`translate(${b.cx}, ${b.cy + 13 / Math.max(0.9, zoom * 0.7)})`} className="pointer-events-none select-none">
                         <rect
@@ -592,8 +623,8 @@ export default function DashboardMapSection({
                           width={pillW}
                           height={pillH}
                           rx={pillH / 2}
-                          fill={isRegisteredView ? '#1e3a8a' : '#065f46'}
-                          stroke={isRegisteredView ? '#60a5fa' : '#34d399'}
+                          fill={isPendingView ? '#78350f' : isRegisteredView ? '#1e3a8a' : '#065f46'}
+                          stroke={isPendingView ? '#f59e0b' : isRegisteredView ? '#60a5fa' : '#34d399'}
                           strokeWidth={0.8 / zoom}
                           opacity={0.96}
                         />
@@ -605,12 +636,13 @@ export default function DashboardMapSection({
                   })}
 
                   {/* District-wise Total EPC Numbers on Map (Always visible when state selected, zoomed in, or EPC metric) */}
-                  {showNumbers && (selectedState || zoom >= 1.6 || selectedMetric === 'activeEpcs' || selectedMetric === 'registeredEpcs') &&
+                  {showNumbers && (selectedState || zoom >= 1.6 || ['activeEpcs', 'buyerEpcs', 'verifiedEpcs', 'verificationPendingEpcs', 'registeredEpcs'].includes(selectedMetric)) &&
                     districtEpcBadges.map((b) => {
                       const pillW = (b.count >= 10 ? 28 : 22) / Math.max(0.7, zoom * 0.65);
                       const pillH = 16 / Math.max(0.7, zoom * 0.65);
                       const fS = Math.max(8, 10 / Math.max(0.7, zoom * 0.65));
                       const isRegisteredView = selectedMetric === 'registeredEpcs';
+                      const isPendingView = selectedMetric === 'verificationPendingEpcs';
 
                       return (
                         <g
@@ -624,8 +656,8 @@ export default function DashboardMapSection({
                             width={pillW}
                             height={pillH}
                             rx={pillH / 2}
-                            fill={isRegisteredView ? '#1e3a8a' : '#0f172a'}
-                            stroke={isRegisteredView ? '#60a5fa' : '#10b981'}
+                            fill={isPendingView ? '#78350f' : isRegisteredView ? '#1e3a8a' : '#0f172a'}
+                            stroke={isPendingView ? '#f59e0b' : isRegisteredView ? '#60a5fa' : '#10b981'}
                             strokeWidth={1.2 / zoom}
                             opacity={0.96}
                           />
@@ -633,7 +665,7 @@ export default function DashboardMapSection({
                             x={0}
                             y={fS * 0.35}
                             textAnchor="middle"
-                            fill={isRegisteredView ? '#ffffff' : '#34d399'}
+                            fill={isPendingView ? '#fcd34d' : isRegisteredView ? '#ffffff' : '#34d399'}
                             fontSize={fS}
                             fontWeight="800"
                             className="font-mono tracking-tight"

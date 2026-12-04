@@ -43,7 +43,11 @@ async function resolveEpcRegisteredGeoAndGst(accountDoc) {
       .sort({ is_primary: -1, created_at: 1 })
       .lean(),
     companyId
-      ? EpcCompanyGst.find({ company_id: companyId, deleted_at: null }).lean()
+      ? EpcCompanyGst.find({
+          company_id: companyId,
+          deleted_at: null,
+          verification_status: { $nin: ["pending_admin", "rejected"] }
+        }).lean()
       : Promise.resolve([]),
     companyId
       ? EpcCompany.findOne({ _id: companyId, deleted_at: null })
@@ -125,22 +129,22 @@ async function resolveEpcRegisteredGeoAndGst(accountDoc) {
     }
   }
 
-  if (accountDoc.gstin) {
+  const isAccountGstVerified =
+    Boolean(accountDoc.is_gstin_active) ||
+    Boolean(accountDoc.gstin_verified_at) ||
+    ["verified_automatic", "verified_admin"].includes(accountDoc.gst_verification_status);
+
+  if (accountDoc.gstin && isAccountGstVerified) {
     const accGst = String(accountDoc.gstin).trim().toUpperCase();
     if (accGst) {
       const stDoc = await resolveStateForGstRecord(null, accGst);
       if (stDoc) addRegisteredState(stDoc);
       if (!gstMap.has(accGst)) {
-        const isVerified =
-          Boolean(accountDoc.is_gstin_active) ||
-          Boolean(accountDoc.gstin_verified_at) ||
-          ["verified_automatic", "verified_admin"].includes(accountDoc.gst_verification_status) ||
-          accountDoc.status === "approved";
         gstMap.set(accGst, {
           gstin: accGst,
           state_id: stDoc ? stDoc._id.toString() : null,
           state_name: stDoc ? stDoc.name : getStateNameFromGstCode(accGst.slice(0, 2)) || null,
-          is_verified: isVerified,
+          is_verified: true,
           source: "account_login",
         });
       }

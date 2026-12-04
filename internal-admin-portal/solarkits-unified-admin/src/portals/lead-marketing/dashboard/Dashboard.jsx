@@ -27,9 +27,9 @@ import {
 const LeadOverviewPage = lazy(() => import("../pages/LeadOverviewPage"));
 const CentralLeadDatabasePage = lazy(() => import("../pages/CentralLeadDatabasePage"));
 const SegmentDashboardPage = lazy(() => import("../pages/SegmentDashboardPage"));
-const DynamicLeadUploadPage = lazy(() => import("../pages/DynamicLeadUploadPage"));
 const GeographicalLeadMapPage = lazy(() => import("../pages/GeographicalLeadMapPage"));
 const LeadEmailCampaignsPage = lazy(() => import("../pages/LeadEmailCampaignsPage"));
+const CreateCampaignWizard = lazy(() => import("../../admin/pages/marketing/CreateCampaignWizard"));
 const CampaignAnalyticsAndGeoPage = lazy(() => import("../pages/CampaignAnalyticsAndGeoPage"));
 const OverallConversionDashboardPage = lazy(() => import("../pages/OverallConversionDashboardPage"));
 const BdeFollowUpTrackingPage = lazy(() => import("../pages/BdeFollowUpTrackingPage"));
@@ -69,12 +69,6 @@ const menus = [
       icon: <FaShoppingCart />,
       path: "/lead-marketing-panel/epc-sales-leads",
       unique_id: "LM_EPC_SALES"
-    },
-    {
-      name: "06 Dynamic Lead Upload",
-      icon: <FaFileUpload />,
-      path: "/lead-marketing-panel/upload",
-      unique_id: "LM_UPLOAD"
     },
     {
       name: "07 Geographical Lead Map",
@@ -172,7 +166,7 @@ export default function LeadMarketingDashboardPortal() {
     let cancelled = false;
     const loadCounts = async () => {
       try {
-        const res = await leadMarketingHttp.get('/leads?limit=1');
+        const res = await leadMarketingHttp.get('/leads?limit=1&scope=lead_marketing');
         if (!cancelled && res.data?.success) {
           const segMap = {};
           (res.data.data?.segment_summary || []).forEach((s) => {
@@ -231,7 +225,7 @@ export default function LeadMarketingDashboardPortal() {
         <Header isOpen={isOpen} setIsOpen={setIsOpen} isMobile={isMobile} />
 
         <main className="flex-1 overflow-y-auto bg-surface-subtle p-3 md:p-6 transition-all duration-200">
-          <div className="max-w-7xl mx-auto w-full">
+          <div className="w-full">
             <AnimatePresence mode="wait">
               <MotionDiv
                 key={location.pathname}
@@ -276,16 +270,16 @@ export default function LeadMarketingDashboardPortal() {
                     }
                   />
                   <Route
-                    path="/upload"
-                    element={<Suspense fallback={<Loader text="Loading Dynamic Lead Upload..." />}><DynamicLeadUploadPage /></Suspense>}
-                  />
-                  <Route
                     path="/geo-map"
                     element={<Suspense fallback={<Loader text="Loading Geo Lead Map..." />}><GeographicalLeadMapPage /></Suspense>}
                   />
                   <Route
                     path="/campaigns"
                     element={<Suspense fallback={<Loader text="Loading Campaigns..." />}><LeadEmailCampaignsPage /></Suspense>}
+                  />
+                  <Route
+                    path="/create-campaign"
+                    element={<Suspense fallback={<Loader text="Loading Campaign Wizard..." />}><CreateCampaignWizard panelMode="lead_marketing" /></Suspense>}
                   />
                   <Route
                     path="/campaign-analytics"

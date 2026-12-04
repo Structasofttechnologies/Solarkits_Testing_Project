@@ -125,5 +125,10 @@ export default function ProtectedRoutes() {
     );
   }
 
+  const publicPaths = ["/login", "/verify", "/forgot-password", "/set-passcode"];
+  if (!publicPaths.includes(location.pathname) && (!auth || !user)) {
+    return <Loader />;
+  }
+
   return <Outlet />;
 }

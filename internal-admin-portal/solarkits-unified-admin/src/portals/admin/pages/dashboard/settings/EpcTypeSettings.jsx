@@ -231,7 +231,7 @@ export default function EpcTypeSettings() {
   });
 
   return (
-    <div className="space-y-6 pb-24 max-w-7xl mx-auto px-4 sm:px-6">
+    <div className="space-y-6 pb-24 w-full px-4 sm:px-6">
       {/* Header */}
       <PageHeader
         title="EPC Types Configuration"

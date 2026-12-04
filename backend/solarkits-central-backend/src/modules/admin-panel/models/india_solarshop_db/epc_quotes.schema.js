@@ -222,6 +222,8 @@ const schema = new mongoose.Schema(
 );
 
 // ── Indexes ────────────────────────────────────────────────────────────────────
+schema.index({ created_at: -1 });
+schema.index({ status: 1, created_at: -1 });
 schema.index({ franchisee_id: 1, status: 1, created_at: -1 });
 schema.index({ bde_id: 1, status: 1, created_at: -1 });
 schema.index({ epc_id: 1, created_at: -1 });
