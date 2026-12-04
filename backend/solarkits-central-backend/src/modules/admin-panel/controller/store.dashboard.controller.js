@@ -257,6 +257,7 @@ exports.get_store_analytics = async (req, res) => {
     const totalOrdersCount = allOrders.length;
     const aov = totalOrdersCount > 0 ? Math.round((totalRevenuePaise / 100) / totalOrdersCount) : 0;
     const avgRevPerKit = totalKitsSold > 0 ? Math.round((totalRevenuePaise / 100) / totalKitsSold) : 0;
+    const avgProfitPerKit = totalKitsSold > 0 ? Math.round((totalGrossProfitPaise / 100) / totalKitsSold) : 0;
     const profitMarginPct = totalRevenuePaise > 0 ? ((totalGrossProfitPaise / totalRevenuePaise) * 100).toFixed(1) : '0.0';
 
     // Build kitTableData
@@ -303,6 +304,9 @@ exports.get_store_analytics = async (req, res) => {
       totalKitsSold,
       aov: `₹${aov.toLocaleString('en-IN')}`,
       avgRevPerKit: `₹${avgRevPerKit.toLocaleString('en-IN')}`,
+      avgProfitPerKit: avgProfitPerKit < 0
+        ? `-₹${Math.abs(avgProfitPerKit).toLocaleString('en-IN')}`
+        : `₹${avgProfitPerKit.toLocaleString('en-IN')}`,
       kitTableData,
       rankedKits: rankByProfitAmount,
       rankByProfitAmount,

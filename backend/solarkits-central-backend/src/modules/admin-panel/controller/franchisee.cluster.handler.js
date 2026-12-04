@@ -233,8 +233,9 @@ exports.create_cluster = async (req, res) => {
     }
 
     // Check cluster name uniqueness
+    const safeNameRegex = cluster_name.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const existingName = await FranchiseeCluster.findOne({
-      cluster_name: { $regex: new RegExp(`^${cluster_name.trim()}$`, 'i') },
+      cluster_name: { $regex: new RegExp(`^${safeNameRegex}$`, 'i') },
       deleted_at: null,
     });
     if (existingName) {
@@ -374,6 +375,16 @@ exports.create_cluster = async (req, res) => {
     });
   } catch (err) {
     console.error('Error in create_cluster:', err);
+    if (err?.code === 11000) {
+      const dupField = Object.keys(err.keyPattern || {})[0] || 'cluster_name';
+      const dupValue = err.keyValue?.[dupField] || '';
+      return res.status(400).json({
+        status: 'error',
+        message: dupField === 'cluster_code'
+          ? `Cluster code "${dupValue}" already exists.`
+          : `Cluster name "${dupValue}" already exists.`,
+      });
+    }
     return res.status(500).json({ status: 'error', message: err.message || 'Internal server error.' });
   }
 };
@@ -549,9 +560,10 @@ exports.update_cluster = async (req, res) => {
     }
 
     if (cluster_name && cluster_name.trim() !== cluster.cluster_name) {
+      const safeNameRegex = cluster_name.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const existing = await FranchiseeCluster.findOne({
         _id: { $ne: cluster._id },
-        cluster_name: { $regex: new RegExp(`^${cluster_name.trim()}$`, 'i') },
+        cluster_name: { $regex: new RegExp(`^${safeNameRegex}$`, 'i') },
         deleted_at: null,
       });
       if (existing) {
@@ -610,6 +622,16 @@ exports.update_cluster = async (req, res) => {
     });
   } catch (err) {
     console.error('Error in update_cluster:', err);
+    if (err?.code === 11000) {
+      const dupField = Object.keys(err.keyPattern || {})[0] || 'cluster_name';
+      const dupValue = err.keyValue?.[dupField] || '';
+      return res.status(400).json({
+        status: 'error',
+        message: dupField === 'cluster_code'
+          ? `Cluster code "${dupValue}" already exists.`
+          : `Cluster name "${dupValue}" already exists.`,
+      });
+    }
     return res.status(500).json({ status: 'error', message: err.message || 'Internal server error.' });
   }
 };

@@ -28,14 +28,12 @@ const schema = new mongoose.Schema({
   cluster_name: {
     type: String,
     required: true,
-    unique: true,
     trim: true,
     maxlength: 150,
   },
   cluster_code: {
     type: String,
     required: true,
-    unique: true,
     trim: true,
     uppercase: true,
     maxlength: 50,
@@ -219,9 +217,45 @@ schema.pre('save', function () {
   }
 });
 
+schema.index(
+  { cluster_name: 1 },
+  { unique: true, partialFilterExpression: { deleted_at: null } }
+);
+schema.index(
+  { cluster_code: 1 },
+  { unique: true, partialFilterExpression: { deleted_at: null } }
+);
 schema.index({ state_id: 1, status: 1 });
 schema.index({ state_id: 1, deleted_at: 1, status: 1 });
 schema.index({ state_name: 1, deleted_at: 1 });
 schema.index({ district_ids: 1 });
 
-module.exports = india_solarshop_db.model('franchisee_clusters', schema);
+const FranchiseeCluster = india_solarshop_db.model('franchisee_clusters', schema);
+
+// Ensure legacy global unique indexes on cluster_name / cluster_code are replaced by partial indexes (deleted_at: null)
+const migrateLegacyUniqueIndexes = async () => {
+  try {
+    const indexes = await FranchiseeCluster.collection.indexes();
+    const legacyNames = ['cluster_name_1', 'cluster_code_1'];
+    let droppedAny = false;
+    for (const idx of indexes) {
+      if (legacyNames.includes(idx.name) && idx.unique && !idx.partialFilterExpression) {
+        await FranchiseeCluster.collection.dropIndex(idx.name);
+        droppedAny = true;
+      }
+    }
+    if (droppedAny) {
+      await FranchiseeCluster.syncIndexes();
+    }
+  } catch (err) {
+    // Non-fatal: index may not exist yet or connection may still be initializing
+  }
+};
+
+if (india_solarshop_db.readyState === 1) {
+  migrateLegacyUniqueIndexes();
+} else {
+  india_solarshop_db.once('open', migrateLegacyUniqueIndexes);
+}
+
+module.exports = FranchiseeCluster;
