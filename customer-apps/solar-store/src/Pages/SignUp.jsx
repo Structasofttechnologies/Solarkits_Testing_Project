@@ -11,6 +11,7 @@ import DropdownWithSearchInput from "../Components/DropdownWithSearchInput";
 import OTPInput from "../Components/OTPInput";
 import { setAlert } from "../features/alert.slice";
 import { getStorePolicies } from "../services/storeLandingService";
+import Seo from "../Components/Seo";
 
 // Create axios instance with base URL
 const api = axios.create({
@@ -1162,6 +1163,12 @@ export default function SignUp() {
 
   return (
     <div className="min-h-screen bg-gradient-bg-subtle">
+            <Seo
+        title="Sign Up | SolarKits"
+        description="Create a SolarKits account for your EPC company to buy solar kits online."
+        path="/auth/signup"
+        noindex
+      />
       <div className="bg-gradient-to-r from-primary to-primary-end rounded-b-3xl shadow-lg mb-8">
         <div className="max-w-7xl mx-auto px-4 py-8">
           <div className="text-center">

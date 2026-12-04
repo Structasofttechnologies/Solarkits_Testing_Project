@@ -27,6 +27,7 @@ import OurBestSellerSection from "@/Components/storefront/OurBestSellerSection";
 import PincodeLocationModal from "@/Components/PincodeLocationModal";
 import { FiMapPin, FiNavigation } from "react-icons/fi";
 import { fetchShopHierarchy } from "../../features/slice";
+import Seo from "../../Components/Seo";
 
 const SYSTEM_CAPACITIES = [
   { kw: 1, label: "1 kW", units: "~4-5 Units/Day", note: "Small Home / 1 BHK" },
@@ -37,7 +38,7 @@ const SYSTEM_CAPACITIES = [
   { kw: 15, label: "15 kW+", units: "~60+ Units/Day", note: "Industrial / Enterprise" },
 ];
 
-export default function PreconfiguredComboKit({ showBestSellers = true }) {
+export default function PreconfiguredComboKit({ showBestSellers = true, withSeo=true}) {
   const dispatch = useDispatch();
   const rawKits = useSelector((state) => state.slice?.availableKits);
   const availableKits = useMemo(() => (Array.isArray(rawKits) ? rawKits : []), [rawKits]);
@@ -1345,6 +1346,13 @@ export default function PreconfiguredComboKit({ showBestSellers = true }) {
 
   return (
     <div className="min-h-screen">
+            {withSeo && (
+        <Seo
+          title="Preconfigured Solar Combo Kits for EPCs | SolarKits"
+          description="Browse and compare preconfigured solar combo kits by capacity, brand and price. Complete kits ready for EPC projects."
+          path="/preconfigured-combo-kit"
+        />
+      )}
       {/* Header */}
       <div className="bg-gradient-to-r from-primary to-primary-end rounded-xl shadow-md mb-6">
         <div className="mx-auto px-4 py-6">

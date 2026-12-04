@@ -1,0 +1,27 @@
+User-agent: *
+Allow: /
+
+# Private / login-required pages
+Disallow: /dashboard
+Disallow: /cart
+Disallow: /checkout
+Disallow: /profile
+Disallow: /my-profile
+Disallow: /users
+Disallow: /create-users
+Disallow: /epc-catalogue
+Disallow: /po-orders
+Disallow: /po-allocations
+Disallow: /my-quotes
+Disallow: /epc-quotes
+Disallow: /bulk-buy
+Disallow: /request-order
+Disallow: /custom-combo-kit
+Disallow: /knowledge-center
+Disallow: /how-to-use
+Disallow: /tutorials
+Disallow: /track-status
+Disallow: /track-order
+Disallow: /order-status
+
+Sitemap: https://store.solarkits.in/sitemap.xml

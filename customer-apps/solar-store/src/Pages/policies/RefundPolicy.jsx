@@ -4,6 +4,7 @@ import { FiArrowLeft, FiDollarSign, FiFileText, FiShield, FiTruck, FiAlertTriang
 import Navbar from "../landingPage/Navbar";
 import Footer from "../landingPage/Footer";
 import { getStorePolicies } from "../../services/storeLandingService";
+import Seo from "../../Components/Seo";
 
 const DEFAULT_SECTIONS = [
   {
@@ -34,7 +35,7 @@ export default function RefundPolicy() {
 
   useEffect(() => {
     window.scrollTo(0, 0);
-    document.title = "Refund & Cancellation Policy — Solarkits.in";
+    
     getStorePolicies()
       .then((policies) => {
         if (policies?.refund_policy) {
@@ -51,6 +52,12 @@ export default function RefundPolicy() {
 
   return (
     <div style={{ background: "#f8fafc", color: "#0f172a", minHeight: "100vh", fontFamily: "'Inter', sans-serif" }}>
+      <Seo
+        title="Refund & Cancellation Policy | SolarKits"
+        description="Understand SolarKits refund, return and cancellation rules for solar kits."
+        path="/refund-policy"
+        noindex
+      />
       <Navbar />
 
       <div style={{ paddingTop: "110px", paddingBottom: "80px", maxWidth: "900px", margin: "0 auto", paddingLeft: "24px", paddingRight: "24px" }}>
