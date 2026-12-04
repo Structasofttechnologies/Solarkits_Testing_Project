@@ -1,7 +1,7 @@
 const express = require("express");
 const router = express.Router();
 // Phase R1: Rate limiting on auth endpoints
-const { authRateLimiter, otpRateLimiter } = require('../../../admin-panel/middlewares/rate.limit');
+const { authRateLimiter, otpRateLimiter, otpVerifyRateLimiter } = require('../../../admin-panel/middlewares/rate.limit');
 const {
   get_epcs_by_state,
   send_signup_otp,
@@ -24,9 +24,9 @@ const {
 } = require("../../controller/v1.handlers/auth.handler");
 
 router.get("/epcs-by-state", get_epcs_by_state);
-router.post("/send-otp",    otpRateLimiter,  send_signup_otp);
-router.post("/verify-otp",  otpRateLimiter,  verify_signup_otp);
-router.post("/resend-otp",  otpRateLimiter,  resend_signup_otp);
+router.post("/send-otp",    otpRateLimiter,        send_signup_otp);
+router.post("/verify-otp",  otpVerifyRateLimiter,  verify_signup_otp);
+router.post("/resend-otp",  otpRateLimiter,        resend_signup_otp);
 router.post("/verify-gst",  verify_gstin);
 router.post("/send-epc-otp",    otpRateLimiter,  send_epc_email_otp);
 router.post("/verify-epc-otp",  otpRateLimiter,  verify_epc_email_otp);
