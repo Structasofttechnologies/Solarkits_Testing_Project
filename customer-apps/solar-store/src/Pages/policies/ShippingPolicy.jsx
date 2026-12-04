@@ -4,6 +4,8 @@ import { FiArrowLeft, FiTruck, FiDollarSign, FiFileText, FiShield, FiAlertTriang
 import Navbar from "../landingPage/Navbar";
 import Footer from "../landingPage/Footer";
 import { getStorePolicies } from "../../services/storeLandingService";
+import Seo from "../../Components/Seo";
+
 
 const DEFAULT_SECTIONS = [
   {
@@ -51,6 +53,12 @@ export default function ShippingPolicy() {
 
   return (
     <div style={{ background: "#f8fafc", color: "#0f172a", minHeight: "100vh", fontFamily: "'Inter', sans-serif" }}>
+            <Seo
+        title="Shipping & Delivery Policy | SolarKits"
+        description="Details on SolarKits shipping and delivery of solar kits across India, including timelines and charges."
+        path="/shipping-policy"
+        noindex
+      />
       <Navbar />
 
       <div style={{ paddingTop: "110px", paddingBottom: "80px", maxWidth: "900px", margin: "0 auto", paddingLeft: "24px", paddingRight: "24px" }}>

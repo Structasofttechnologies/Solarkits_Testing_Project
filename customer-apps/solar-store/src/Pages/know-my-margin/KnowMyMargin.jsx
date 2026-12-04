@@ -18,6 +18,7 @@ import {
   resetWizard,
   setActiveStep,
 } from "../../features/estimator.slice";
+import Seo from "../../Components/Seo";
 
 export default function KnowMyMargin() {
   const dispatch = useDispatch();
@@ -41,6 +42,11 @@ export default function KnowMyMargin() {
 
   return (
     <div className="p-4 sm:p-8 max-w-[1600px] mx-auto space-y-8 min-h-screen">
+        <Seo
+        title="Know Your Margin: Solar Project Estimator | SolarKits"
+        description="Estimate solar project cost and your profit margin. Configure kits, then generate customer quotes."
+        path="/know-my-margin"
+      />
       {/* Top Banner */}
       <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6 pb-6 border-b border-slate-200 dark:border-slate-800">
         <div className="space-y-1">

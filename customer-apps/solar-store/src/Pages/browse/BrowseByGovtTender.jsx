@@ -30,6 +30,7 @@ import { MdOutlineFactory, MdAgriculture, MdOutlineAccountBalance } from "react-
 import Navbar from "../landingPage/Navbar";
 import Footer from "../landingPage/Footer";
 import MediaLightbox from "../../Components/MediaLightbox";
+import Seo from "../../Components/Seo";
 
 const rawApiUrl = import.meta.env.VITE_API_URL || "http://localhost:5000";
 const API_BASE = rawApiUrl.replace(/\/api\/?$/, "");
@@ -421,6 +422,11 @@ export default function BrowseByGovtTender() {
 
   return (
     <div className="min-h-screen bg-bg text-text-primary flex flex-col">
+            <Seo
+        title="Solar Kits for Government Tenders | SolarKits"
+        description="Explore solar kits configured for government tenders, PSU procurement and MNRE schemes. Filter by state, district and sector."
+        path="/browse/govt-tender"
+      />
       <Navbar />
 
       {/* Hero — amber/orange government tender theme */}
