@@ -13,15 +13,6 @@ const getCachedMeta = async (key, loader) => {
   return value;
 };
 
-const check_auth = async (req, res, next) => {
-  try {
-    let authHeader = req.headers["authorization"];
-    if (!authHeader && req.query.token) {
-      authHeader = `Bearer ${req.query.token}`;
-    }
-    if (!authHeader) {
-      return res.status(401).json({ status: "error", message: "Authorization header missing", auth: false });
-    }
 // Short-lived auth context cache + in-flight deduplication so burst dashboard
 // requests do not repeat 4-6 identical DB queries per request.
 const authContextCache = new NodeCache({ stdTTL: 20, checkperiod: 30, useClones: false });
@@ -97,12 +88,7 @@ const resolveAuthContext = async (userId, tokenVersion) => {
 
     const isSuperAdmin = role.name === 'Super Admin' || department.level === 'global';
 
-    // 5. Validate requested panel exists (cached 30s)
-    const requestedPanelPrefix = '/admin-panel';
-    const panel = await getCachedMeta(`panel:${requestedPanelPrefix}`, () =>
-      CmsPanel.findOne({ url_prefix: requestedPanelPrefix, is_deleted: false, is_active: true }).lean()
-    );
-    // 5. Validate requested panel exist
+    // 5. Validate requested panel exists
     if (!panel) {
       return { errorStatus: 404, body: { status: "error", message: "Requested panel not found or inactive.", auth: false } };
     }
@@ -116,13 +102,7 @@ const resolveAuthContext = async (userId, tokenVersion) => {
         ),
         getCachedMeta(`rp:${role._id}:${panel._id}`, () =>
           RolePanel.findOne({ role_id: role._id, panel_id: panel._id }).lean()
-        )
-
-      // 6 & 7. Validate panel assigned to department and role in parallel
-      const [deptPanelLink, rolePanelLink] = await Promise.all([
-        DepartmentPanel.findOne({ department_id: department._id, panel_id: panel._id }).lean(),
-        RolePanel.findOne({ role_id: role._id, panel_id: panel._id }).lean(),
-
+        ),
       ]);
       if (!deptPanelLink) {
         return { errorStatus: 403, body: { status: "error", message: "Department does not have access to this panel.", auth: false } };

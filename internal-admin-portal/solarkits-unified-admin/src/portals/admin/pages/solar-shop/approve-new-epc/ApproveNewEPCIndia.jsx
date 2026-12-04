@@ -236,15 +236,16 @@ export default function ApproveNewEPCIndia({ moduleUniqueId, countryId }) {
         serverTotal = response.data.pagination?.total ?? apiRequests.length;
         serverPages = response.data.pagination?.total_pages ?? Math.max(1, Math.ceil(serverTotal / itemsPerPage));
 
-        if (response.data.summary) {
+        const summary = response.data.summary;
+        if (summary) {
           setStats({
-            total: response.data.summary.total_requests ?? serverTotal,
-            today: response.data.summary.today_requests ?? 0,
-            thisWeek: response.data.summary.this_week_requests ?? 0
+            total: summary.pending_requests ?? summary.total_requests ?? serverTotal,
+            today: summary.today_requests ?? 0,
+            thisWeek: summary.this_week_requests ?? 0
           });
-        }
-        if (response.data.summary?.by_epc_type) {
-          setEpcTypeStats(response.data.summary.by_epc_type);
+          setEpcTypeStats(summary.by_epc_type || {});
+        } else {
+          setEpcTypeStats({});
         }
       }
     } catch (error) {
@@ -290,24 +291,27 @@ export default function ApproveNewEPCIndia({ moduleUniqueId, countryId }) {
     }
 
     setRequests(combined);
-    setTotalRecords(combined.length);
-    setTotalPages(Math.max(1, Math.ceil(combined.length / itemsPerPage)));
+    const extraLocalCount = Math.max(0, combined.length - apiRequests.length);
+    const effectiveTotal = serverTotal > 0 ? serverTotal + extraLocalCount : combined.length;
+    setTotalRecords(effectiveTotal);
+    setTotalPages(Math.max(1, Math.ceil(effectiveTotal / itemsPerPage)));
 
-    // Calculate stats from total records (unfiltered)
-    const todayStr = new Date().toISOString().split('T')[0];
-    setStats({
-      total: rawAll.filter((r) => (r.status || 'pending').toLowerCase() === 'pending').length,
-      today: rawAll.filter((r) => r.created_at?.startsWith(todayStr)).length,
-      thisWeek: rawAll.length
-    });
+    // Only compute stats client-side if backend API didn't return them (e.g. offline/local fallback)
+    if (apiRequests.length === 0 && serverTotal === 0 && localRequests.length > 0) {
+      const todayStr = new Date().toISOString().split('T')[0];
+      setStats({
+        total: rawAll.filter((r) => (r.status || 'pending').toLowerCase() === 'pending').length,
+        today: rawAll.filter((r) => r.created_at?.startsWith(todayStr)).length,
+        thisWeek: rawAll.length
+      });
 
-    // Calculate EPC Type breakdown counts across all requests
-    const countsByType = {};
-    rawAll.forEach((r) => {
-      const type = r.epc_type || "New EPC";
-      countsByType[type] = (countsByType[type] || 0) + 1;
-    });
-    setEpcTypeStats((prev) => ({ ...countsByType, ...prev, ...countsByType }));
+      const countsByType = {};
+      rawAll.forEach((r) => {
+        const type = r.epc_type || "New EPC";
+        countsByType[type] = (countsByType[type] || 0) + 1;
+      });
+      setEpcTypeStats(countsByType);
+    }
 
     setLoading(false);
   };

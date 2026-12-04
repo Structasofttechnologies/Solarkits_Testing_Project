@@ -30,6 +30,7 @@ export default function GstVerificationDialog({ isOpen, onClose, stateId, onVeri
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [companyDetails, setCompanyDetails] = useState(null);
+  const [isPendingAdmin, setIsPendingAdmin] = useState(false);
   const [resendTimer, setResendTimer] = useState(0);
 
   // ── Countdown timer for resend button ─────────────────────────────────────
@@ -119,8 +120,14 @@ export default function GstVerificationDialog({ isOpen, onClose, stateId, onVeri
 
       if (gstRes.data?.success || gstRes.data?.status === "success") {
         setCompanyDetails(gstRes.data.data);
-        setStep(3);
-        if (onVerified) onVerified(gstRes.data.data);
+        if (gstRes.data.pending_admin || gstRes.data.verified === false) {
+          setIsPendingAdmin(true);
+          setStep(3);
+        } else {
+          setIsPendingAdmin(false);
+          setStep(3);
+          if (onVerified) onVerified(gstRes.data.data);
+        }
       } else {
         setErrorMsg(gstRes.data?.message || "GST verification failed.");
       }
@@ -142,6 +149,7 @@ export default function GstVerificationDialog({ isOpen, onClose, stateId, onVeri
     setRequestId("");
     setErrorMsg("");
     setCompanyDetails(null);
+    setIsPendingAdmin(false);
     setResendTimer(0);
   };
 
@@ -387,15 +395,19 @@ export default function GstVerificationDialog({ isOpen, onClose, stateId, onVeri
         {/* ══════════════════════════════════════════════════════════════ */}
         {step === 3 && (
           <div className="text-center space-y-4 animate-in fade-in duration-300">
-            <div className="w-16 h-16 bg-success/15 text-success rounded-full flex items-center justify-center mx-auto mb-1 shadow-sm">
+            <div className={`w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-1 shadow-sm ${
+              isPendingAdmin ? "bg-amber-500/15 text-amber-600" : "bg-success/15 text-success"
+            }`}>
               <FiCheckCircle size={32} />
             </div>
             <div>
               <h3 className="text-lg font-black text-text-primary">
-                GST Verified Successfully!
+                {isPendingAdmin ? "GSTIN Verification Pending Admin Review" : "GST Verified Successfully!"}
               </h3>
               <p className="text-text-secondary text-sm mt-1">
-                Your business credentials are verified. You can now proceed to checkout.
+                {isPendingAdmin
+                  ? "Wait, your GSTIN verification for checkout is pending. After Admin verifies it, you will be able to checkout."
+                  : "Your business credentials are verified. You can now proceed to checkout."}
               </p>
             </div>
 
@@ -432,7 +444,7 @@ export default function GstVerificationDialog({ isOpen, onClose, stateId, onVeri
               leftIcon={<FiCheckCircle size={16} />}
               className="py-3 bg-gradient-to-r from-primary to-primary-end font-bold rounded-xl"
             >
-              Continue to Checkout
+              {isPendingAdmin ? "OK, I'll Wait for Admin Verification" : "Continue to Checkout"}
             </Button>
           </div>
         )}

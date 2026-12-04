@@ -38,6 +38,19 @@ export default function CookieConsentBanner({ privacyHref = '/privacy-policy' })
     fetchCookieConsentConfig().then((cfg) => {
       if (!active || !cfg) return;
       setPolicy(cfg);
+      if (cfg.already_saved && cfg.visitor_consent) {
+        const synced = saveCookieConsent({
+          analytics: cfg.visitor_consent.analytics,
+          marketing: cfg.visitor_consent.marketing,
+          forceSyncFromServer: true
+        });
+        setConsent(synced);
+        setAnalytics(synced.analytics);
+        setMarketing(synced.marketing);
+        setIsOpen(false);
+        setShowPrefs(false);
+        return;
+      }
       if (!getCookieConsent().hasSaved) {
         const aDef = cfg.categories?.find((c) => c.key === 'analytics')?.default_enabled ?? true;
         const mDef = cfg.categories?.find((c) => c.key === 'marketing')?.default_enabled ?? true;
@@ -107,7 +120,11 @@ export default function CookieConsentBanner({ privacyHref = '/privacy-policy' })
   }, [cfg.google_one_tap_client_id, consent.hasSaved, consent.analytics]);
 
   const persistChoice = (nextAnalytics, nextMarketing) => {
-    const saved = saveCookieConsent({ analytics: nextAnalytics, marketing: nextMarketing });
+    const saved = saveCookieConsent({
+      analytics: nextAnalytics,
+      marketing: nextMarketing,
+      forceSyncFromServer: true
+    });
     setConsent(saved);
     setAnalytics(saved.analytics);
     setMarketing(saved.marketing);

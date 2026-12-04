@@ -20,9 +20,9 @@ async function fetchUnifiedPlatformEpcs(query = {}) {
   const hasSearch = query.search && query.search.trim();
   const searchRegex = hasSearch ? new RegExp(esc(query.search.trim()), 'i') : null;
 
-  const epcAccFilter = { deleted_at: null };
-  const epcCompFilter = { deleted_at: null };
-  const webLeadFilter = { deleted_at: null };
+  const epcAccFilter = { deleted_at: null, is_archived: { $ne: true } };
+  const epcCompFilter = { deleted_at: null, is_archived: { $ne: true } };
+  const webLeadFilter = { deleted_at: null, is_archived: { $ne: true } };
   const lmFilter = {
     deleted_at: null,
     is_archived: { $ne: true },
@@ -92,6 +92,17 @@ async function fetchUnifiedPlatformEpcs(query = {}) {
     let resolvedState = String(stateName || '').trim();
     let resolvedDistrict = String(districtName || '').trim();
 
+    if (/^[a-f\d]{24}$/i.test(resolvedState)) {
+      resolvedState = stateIdToName.get(resolvedState) || '';
+    }
+    if (/^[a-f\d]{24}$/i.test(resolvedDistrict)) {
+      const dDoc = districtIdToDoc.get(resolvedDistrict);
+      resolvedDistrict = dDoc?.name || '';
+      if (!resolvedState && dDoc?.level_1) {
+        resolvedState = stateIdToName.get(String(dDoc.level_1)) || '';
+      }
+    }
+
     if (!resolvedDistrict && Array.isArray(districtIds) && districtIds.length > 0) {
       const dDoc = districtIdToDoc.get(String(districtIds[0]));
       if (dDoc) {
@@ -146,6 +157,7 @@ async function fetchUnifiedPlatformEpcs(query = {}) {
     const isVerified = a.gst_verification_status === 'verified_automatic' || a.gst_verification_status === 'verified_admin';
     pushUnique({
       _id: a._id,
+      entity_type: 'epc_account',
       lead_id: `EPC-${String(a._id).slice(-6).toUpperCase()}`,
       company_name: a.name || 'EPC Account',
       contact_person: a.name || '',
@@ -175,6 +187,7 @@ async function fetchUnifiedPlatformEpcs(query = {}) {
     });
     pushUnique({
       _id: c._id,
+      entity_type: 'epc_company',
       lead_id: `ADM-${String(c._id).slice(-6).toUpperCase()}`,
       company_name: c.company_name || c.name || 'EPC Company',
       contact_person: c.name || '',
@@ -204,6 +217,7 @@ async function fetchUnifiedPlatformEpcs(query = {}) {
     });
     pushUnique({
       _id: w._id,
+      entity_type: 'epc_lead',
       lead_id: `WEB-${String(w._id).slice(-6).toUpperCase()}`,
       company_name: w.company_name || w.name || 'Website EPC',
       contact_person: w.contact_person || w.name || '',
@@ -234,6 +248,7 @@ async function fetchUnifiedPlatformEpcs(query = {}) {
     pushUnique({
       ...l,
       ...geo,
+      entity_type: 'marketing_lead',
       source_label: 'Lead Marketing'
     });
   });
@@ -247,7 +262,12 @@ async function fetchUnifiedPlatformEpcs(query = {}) {
   }
   if (state_name && state_name !== 'ALL') {
     const target = state_name.trim().toLowerCase();
-    filtered = filtered.filter((i) => String(i.state_name || '').trim().toLowerCase() === target);
+    filtered = filtered.filter((i) =>
+      String(i.state_name || '')
+        .split(',')
+        .map((s) => s.trim().toLowerCase())
+        .includes(target)
+    );
   }
   if (cluster_name && cluster_name !== 'ALL') {
     const target = cluster_name.trim().toLowerCase();

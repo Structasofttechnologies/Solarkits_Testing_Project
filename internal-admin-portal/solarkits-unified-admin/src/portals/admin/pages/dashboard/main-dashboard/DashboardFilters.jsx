@@ -295,6 +295,7 @@ export default function DashboardFilters({
             <option value="all">All EPCs</option>
             <option value="registered">Registered EPC (DB Leads)</option>
             <option value="verified">Verified EPC (Admin GST)</option>
+            <option value="verification_pending">Verification Pending (GST Onboarding Pending)</option>
             <option value="buyer">Buyer EPC (1+ Orders)</option>
             <option value="active">Active EPC (Last {effectiveActiveEpcDays}d)</option>
           </select>

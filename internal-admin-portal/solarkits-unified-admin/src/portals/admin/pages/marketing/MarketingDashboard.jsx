@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   FaChartLine,
   FaEnvelope,
@@ -35,6 +35,7 @@ import {
 } from 'react-icons/fa';
 import { MdTrendingUp, MdVisibility } from 'react-icons/md';
 import IndiaCampaignMap from './IndiaCampaignMap';
+import KitIndustryDemandSection from './KitIndustryDemandSection';
 import CampaignLifecycleButtons from './CampaignLifecycleButtons';
 import CampaignFullDetailModal from './components/CampaignFullDetailModal';
 import {
@@ -96,13 +97,18 @@ const EMPTY_DASHBOARD_DATA = {
     pdfDownloadsCount: 0,
     topCtasGlobal: [],
     recentClicks: []
-  }
+  },
+  uniqueLinksReport: [],
+  campaignAttributedLeads: []
 };
 
 export default function MarketingDashboard() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeSubTab = searchParams.get('tab') || 'overview';
   const [loading, setLoading] = useState(true);
   const [dashboardTab, setDashboardTab] = useState('analytics'); // 'analytics' | 'map'
+  const [kitDemandSummary, setKitDemandSummary] = useState(null);
   const [queueStatus, setQueueStatus] = useState(null);
   const [copiedCode, setCopiedCode] = useState(null);
 
@@ -181,6 +187,12 @@ export default function MarketingDashboard() {
 
   useEffect(() => {
     fetchAnalytics();
+    marketingHttp
+      .get('/kit-demand-geo')
+      .then((res) => {
+        if (res.data?.success) setKitDemandSummary(res.data.data);
+      })
+      .catch(() => {});
   }, []);
 
   const handleCampaignAction = async (id, action) => {
@@ -331,11 +343,15 @@ export default function MarketingDashboard() {
         </div>
       </div>
 
-      {dashboardTab === 'map' ? (
+      {dashboardTab === 'map' || activeSubTab === 'territory_map' ? (
         <IndiaCampaignMap />
+      ) : activeSubTab === 'preferences' ? (
+        <KitIndustryDemandSection onOpenTerritoryMap={() => setSearchParams({ tab: 'territory_map' })} />
       ) : (
         <>
-          {/* ── Executive Numbers Cards (100% Dynamic Live DB Metrics) ── */}
+          {activeSubTab === 'overview' && (
+            <>
+              {/* ── Executive Numbers Cards (100% Dynamic Live DB Metrics) ── */}
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
 
             {/* 1. Active Campaigns */}
@@ -519,8 +535,11 @@ export default function MarketingDashboard() {
               )}
             </div>
           </div>
+            </>
+          )}
 
           {/* ===================== LIVE PLATFORM EPC & CLUSTER TERRITORY MAP (LEFT TABLES / RIGHT MAP) ===================== */}
+          {activeSubTab === 'territory_map' && (
           <div className="bg-white dark:bg-slate-800 rounded-3xl p-6 border border-slate-200/80 dark:border-slate-700 shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-700/60 pb-4">
               <div className="flex items-center gap-3">
@@ -545,8 +564,10 @@ export default function MarketingDashboard() {
             </div>
             <IndiaCampaignMap embedded />
           </div>
+          )}
 
           {/* ===================== SECTION 1: CAMPAIGNS PERFORMANCE RANKING HUB ===================== */}
+          {activeSubTab === 'campaigns' && (
           <div className="bg-white dark:bg-slate-800 rounded-3xl p-6 border border-slate-200/80 dark:border-slate-700 shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-700/60 pb-4">
               <div className="flex items-center gap-3">
@@ -774,8 +795,11 @@ export default function MarketingDashboard() {
               </table>
             </div>
           </div>
+          )}
 
           {/* ===================== SECTION 1B: LIVE CTA BUTTON & USER CLICK ANALYTICS ===================== */}
+          {activeSubTab === 'cta_analytics' && (
+          <>
           <div className="bg-white dark:bg-slate-800 rounded-3xl p-6 border border-slate-200/80 dark:border-slate-700 shadow-xs space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-700/60 pb-4">
               <div className="flex items-center gap-3">
@@ -907,7 +931,158 @@ export default function MarketingDashboard() {
             )}
           </div>
 
+          {/* ===================== SECTION 1B: UNIQUE CAMPAIGN LINKS & CLICK-TO-LEAD REPORT ===================== */}
+          <div className="bg-white dark:bg-slate-800 rounded-3xl p-6 border border-slate-200/80 dark:border-slate-700 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-700/60 pb-4">
+              <div>
+                <h3 className="text-lg font-black text-slate-900 dark:text-white">
+                  Unique Campaign Links &amp; Lead Attribution Report
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Live performance of every campaign&apos;s unique tracking link (/api/marketing/t/:code) — clicks, unique users, and leads submitted.
+                </p>
+              </div>
+              <span className="px-3 py-1.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 text-xs font-bold border border-blue-200 dark:border-blue-800">
+                {(data.uniqueLinksReport || []).length} Unique Campaign Links
+              </span>
+            </div>
+
+            {(data.uniqueLinksReport || []).length === 0 ? (
+              <div className="py-6 text-center text-xs text-slate-500 border border-dashed border-slate-200 dark:border-slate-700 rounded-2xl">
+                No campaign tracking links generated yet.
+              </div>
+            ) : (
+              <div className="overflow-x-auto border border-slate-200 dark:border-slate-700 rounded-2xl max-h-80 overflow-y-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 dark:bg-slate-900/60 text-slate-500 uppercase text-[10px] font-bold sticky top-0">
+                    <tr>
+                      <th className="py-2.5 px-3">Campaign</th>
+                      <th className="py-2.5 px-3">Unique Short Link</th>
+                      <th className="py-2.5 px-3">Clicks</th>
+                      <th className="py-2.5 px-3">Unique Users</th>
+                      <th className="py-2.5 px-3">Visits</th>
+                      <th className="py-2.5 px-3">Leads</th>
+                      <th className="py-2.5 px-3">Click → Lead</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {(data.uniqueLinksReport || []).map((row) => (
+                      <tr key={row.campaign_id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        <td className="py-2.5 px-3">
+                          <div className="font-bold text-slate-900 dark:text-white">{row.campaign_name}</div>
+                          <div className="text-[10px] font-mono text-slate-400">{row.campaign_code} • {row.objective}</div>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          {row.short_url ? (
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono text-[11px] text-indigo-600 dark:text-indigo-400 truncate max-w-[220px]" title={row.short_url}>
+                                {row.short_url}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard.writeText(row.short_url);
+                                  setCopiedCode(row.short_code);
+                                  setTimeout(() => setCopiedCode(null), 2000);
+                                }}
+                                className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 cursor-pointer"
+                                title="Copy Unique Link"
+                              >
+                                {copiedCode === row.short_code ? <FaCheck className="text-emerald-600 w-3 h-3" /> : <FaCopy className="w-3 h-3" />}
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-slate-400">-</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 font-bold text-indigo-600">{row.clicks}</td>
+                        <td className="py-2.5 px-3 font-semibold">{row.unique_clickers}</td>
+                        <td className="py-2.5 px-3 font-semibold">{row.website_visits}</td>
+                        <td className="py-2.5 px-3 font-bold text-emerald-600">{row.leads_generated}</td>
+                        <td className="py-2.5 px-3 font-bold text-slate-700 dark:text-slate-200">{row.click_to_lead_rate}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+          </>
+          )}
+
+          {/* ===================== SECTION 1C: CAMPAIGN-ATTRIBUTED EPC LEADS (FROM FILL FORM / LINKS) ===================== */}
+          {activeSubTab === 'attributed_leads' && (
+          <div className="bg-white dark:bg-slate-800 rounded-3xl p-6 border border-slate-200/80 dark:border-slate-700 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-700/60 pb-4">
+              <div>
+                <h3 className="text-lg font-black text-slate-900 dark:text-white">
+                  Campaign-Attributed EPC Leads (Fill Form &amp; Link Conversions)
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Every EPC contractor who clicked a campaign link or &quot;Fill Form&quot; button and submitted the Website Lead Form.
+                </p>
+              </div>
+              <span className="px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-bold border border-emerald-200 dark:border-emerald-800">
+                {(data.campaignAttributedLeads || []).length} Attributed Leads
+              </span>
+            </div>
+
+            {(data.campaignAttributedLeads || []).length === 0 ? (
+              <div className="py-6 text-center text-xs text-slate-500 border border-dashed border-slate-200 dark:border-slate-700 rounded-2xl">
+                No campaign-attributed EPC leads submitted yet. Leads submitted via campaign &quot;Fill Form&quot; links will appear here live.
+              </div>
+            ) : (
+              <div className="overflow-x-auto border border-slate-200 dark:border-slate-700 rounded-2xl max-h-80 overflow-y-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 dark:bg-slate-900/60 text-slate-500 uppercase text-[10px] font-bold sticky top-0">
+                    <tr>
+                      <th className="py-2.5 px-3">Lead ID &amp; EPC</th>
+                      <th className="py-2.5 px-3">Contact &amp; State</th>
+                      <th className="py-2.5 px-3">Campaign</th>
+                      <th className="py-2.5 px-3">Link / CTA Clicked</th>
+                      <th className="py-2.5 px-3">Status</th>
+                      <th className="py-2.5 px-3">Submitted</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {(data.campaignAttributedLeads || []).map((lead) => (
+                      <tr key={lead._id || lead.lead_id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                        <td className="py-2.5 px-3">
+                          <div className="font-bold text-slate-900 dark:text-white">{lead.company_name || lead.name}</div>
+                          <div className="text-[10px] font-mono text-indigo-600">{lead.lead_id}</div>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <div className="font-mono text-[11px]">{lead.phone}</div>
+                          <div className="text-[10px] text-slate-500">{lead.state_name}{lead.gst_number ? ` • ${lead.gst_number}` : ''}</div>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <div className="font-semibold text-slate-800 dark:text-slate-200">{lead.campaign_name}</div>
+                          {lead.campaign_code && <div className="text-[10px] font-mono text-slate-400">{lead.campaign_code}</div>}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[10px] font-bold">
+                            {lead.clicked_cta_label || 'Fill Form'}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold">
+                            {lead.lead_status || 'New'}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 text-[10.5px] text-slate-500 whitespace-nowrap">
+                          {lead.created_at ? new Date(lead.created_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '-'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+          )}
+
           {/* ===================== SECTION 2: ACTIVE COUPONS & DISCOUNT CODING HUB ===================== */}
+          {activeSubTab === 'coupons' && (
           <div className="bg-white dark:bg-slate-800 rounded-3xl p-6 border border-slate-200/80 dark:border-slate-700 shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-700/60 pb-4">
               <div className="flex items-center gap-3">
@@ -993,8 +1168,10 @@ export default function MarketingDashboard() {
               )}
             </div>
           </div>
+          )}
 
           {/* ===================== SECTION 3: EPC LEADS & AREA-WISE ORDER CONVERSION SECTION ===================== */}
+          {activeSubTab === 'conversions' && (
           <div className="bg-white dark:bg-slate-800 rounded-3xl p-6 border border-slate-200/80 dark:border-slate-700 shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-700/60 pb-4">
               <div className="flex items-center gap-3">
@@ -1112,8 +1289,96 @@ export default function MarketingDashboard() {
               </table>
             </div>
           </div>
+          )}
 
-          {/* Quick Access Marketing Navigation Grid */}
+          {/* ===================== OVERVIEW: KIT & INDUSTRY PREFERENCES ANALYTICS SUMMARY + TERRITORY MAP BUTTON ===================== */}
+          {activeSubTab === 'overview' && (
+            <>
+              <div className="bg-white dark:bg-slate-800 rounded-3xl p-6 border border-slate-200/80 dark:border-slate-700 shadow-xs space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-700/60 pb-4">
+                  <div>
+                    <h3 className="text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
+                      <FaBuilding className="text-indigo-600" />
+                      <span>EPC Marketing Preferences · Kit &amp; Industry Demand Overview</span>
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Live summary of customer/EPC industry &amp; kit preferences across states and clusters.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSearchParams({ tab: 'preferences' })}
+                      className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer flex items-center gap-1.5"
+                    >
+                      <FaMapMarkedAlt /> Open Kit &amp; Territory Demand Map →
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigate('/marketing-panel/campaign-map')}
+                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer flex items-center gap-1.5"
+                    >
+                      <FaMapMarkedAlt /> Live Territory Map
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                  <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-100 dark:border-slate-700">
+                    <div className="text-[11px] font-bold uppercase text-slate-500">EPCs with Preferences</div>
+                    <div className="text-2xl font-black text-slate-900 dark:text-white mt-1">
+                      {kitDemandSummary?.kpis?.total_epcs_with_prefs ?? 0}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-800/40">
+                    <div className="text-[11px] font-bold uppercase text-indigo-600 dark:text-indigo-300">Kits Demanded</div>
+                    <div className="text-2xl font-black text-indigo-700 dark:text-indigo-200 mt-1">
+                      {kitDemandSummary?.kpis?.total_kits_demanded ?? 0}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-800/40">
+                    <div className="text-[11px] font-bold uppercase text-emerald-600 dark:text-emerald-300">Industries Covered</div>
+                    <div className="text-2xl font-black text-emerald-700 dark:text-emerald-200 mt-1">
+                      {kitDemandSummary?.kpis?.total_industries ?? 0}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-100 dark:border-amber-800/40">
+                    <div className="text-[11px] font-bold uppercase text-amber-600 dark:text-amber-300">States / Clusters</div>
+                    <div className="text-2xl font-black text-amber-700 dark:text-amber-200 mt-1">
+                      {kitDemandSummary?.kpis?.states_covered ?? 0} / {kitDemandSummary?.kpis?.clusters_covered ?? 0}
+                    </div>
+                  </div>
+                </div>
+
+                {(kitDemandSummary?.by_kit?.length > 0 || kitDemandSummary?.by_industry?.length > 0) && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+                    <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-100 dark:border-slate-700/60">
+                      <div className="text-xs font-bold text-slate-700 dark:text-slate-200 mb-2">Top Demanded Kits</div>
+                      <div className="space-y-1.5">
+                        {(kitDemandSummary.by_kit || []).slice(0, 4).map((k) => (
+                          <div key={k.id} className="flex items-center justify-between text-xs">
+                            <span className="font-semibold truncate pr-2">{k.name}</span>
+                            <span className="font-black text-indigo-600 shrink-0">{k.epc_count} EPCs</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-100 dark:border-slate-700/60">
+                      <div className="text-xs font-bold text-slate-700 dark:text-slate-200 mb-2">Top Industry Preferences</div>
+                      <div className="space-y-1.5">
+                        {(kitDemandSummary.by_industry || []).slice(0, 4).map((ind) => (
+                          <div key={ind.id} className="flex items-center justify-between text-xs">
+                            <span className="font-semibold truncate pr-2">{ind.name}</span>
+                            <span className="font-black text-emerald-600 shrink-0">{ind.epc_count} EPCs</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Quick Access Marketing Navigation Grid */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div
               onClick={() => navigate('/marketing-panel/campaigns')}
@@ -1159,6 +1424,8 @@ export default function MarketingDashboard() {
               <p className="text-xs text-slate-500">UTM generation, forms mapping & CRM leads</p>
             </div>
           </div>
+            </>
+          )}
         </>
       )}
 

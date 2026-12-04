@@ -375,7 +375,7 @@ export default function Home() {
         onSaveActiveEpcDays={handleSaveActiveEpcDays}
       />
 
-      {/* 2. Overview: 15 KPI Cards Grid */}
+      {/* 2. Overview: 16 KPI Cards Grid */}
       <div id="section-overview" className="scroll-mt-20 mb-6">
         <div className="flex items-center justify-between gap-2 mb-3">
           <h2 className="text-xs font-bold uppercase tracking-wider text-text-secondary dark:text-text-secondary-dark flex items-center gap-1.5">
@@ -383,7 +383,7 @@ export default function Home() {
           </h2>
           <span className="text-[11px] text-text-secondary">Click any card to drill down</span>
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4 gap-3">
           {overviewKpis.map((card) => (
             <DashboardKpiCard
               key={card.id}

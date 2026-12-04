@@ -3,19 +3,28 @@ import { FiArrowRight, FiPhone } from "react-icons/fi";
 import { FaSolarPanel } from "react-icons/fa";
 
 export default function CtaBanner({ ctaConfig }) {
-  const handleRegister = () => {
-    window.open("http://localhost:5178", "_blank", "noopener,noreferrer");
-  };
-
-  const handleContact = () => {
-    window.location.href = `mailto:${ctaConfig?.email || "support@solarkits.in"}`;
-  };
-
   const badgeText = ctaConfig?.badge_text || "GET STARTED TODAY";
   const heading = ctaConfig?.heading || "Ready to Power Your Home with Clean Solar Energy?";
   const subtitle = ctaConfig?.subtitle || "Get pre-configured solar kits delivered directly to your doorstep. Free sizing assistance from certified solar engineers.";
   const buttonText = ctaConfig?.button_text || "Request Free Consultation";
   const phone = ctaConfig?.phone || "+91 77779 39842";
+  const whatsappDigits = (ctaConfig?.whatsapp_number || phone).replace(/\D/g, "") || "917777939842";
+
+  const handleConsultation = () => {
+    if (ctaConfig?.consultation_url) {
+      window.open(ctaConfig.consultation_url, "_blank", "noopener,noreferrer");
+      return;
+    }
+    const message = encodeURIComponent(
+      "Hello SolarKits, I would like to request a free solar consultation."
+    );
+    window.open(`https://wa.me/${whatsappDigits}?text=${message}`, "_blank", "noopener,noreferrer");
+  };
+
+  const handleCall = () => {
+    const telHref = `tel:+${whatsappDigits}`;
+    window.location.href = telHref;
+  };
 
   return (
     <section
@@ -94,7 +103,7 @@ export default function CtaBanner({ ctaConfig }) {
         {/* Actions */}
         <div style={{ display: "flex", gap: "16px", justifyContent: "center", flexWrap: "wrap" }}>
           <motion.button
-            onClick={handleRegister}
+            onClick={handleConsultation}
             whileHover={{ scale: 1.04, boxShadow: "0 16px 40px rgba(244,146,34,0.5)" }}
             whileTap={{ scale: 0.97 }}
             style={{
@@ -111,7 +120,7 @@ export default function CtaBanner({ ctaConfig }) {
           </motion.button>
 
           <motion.button
-            onClick={handleContact}
+            onClick={handleCall}
             whileHover={{ scale: 1.04, background: "rgba(255,255,255,0.2)" }}
             whileTap={{ scale: 0.97 }}
             style={{

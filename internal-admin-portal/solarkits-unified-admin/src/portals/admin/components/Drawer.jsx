@@ -110,7 +110,7 @@ function NavigationDrawer({
   const navigate = useNavigate();
   const { pipelineStatus, sidebarCounts } = usePipelineStatus();
 
-  const getItemBadgeInfo = (item) => {
+  const getItemBadgeInfo = (item, isSubItem = false) => {
     if (!item) return null;
 
     // 1. Explicit badge provided on item
@@ -129,7 +129,7 @@ function NavigationDrawer({
       let subPending = 0;
       let hasUrgent = false;
       for (const sub of item.subMenu) {
-        const subInfo = getItemBadgeInfo(sub);
+        const subInfo = getItemBadgeInfo(sub, true);
         if (subInfo) {
           subTotal += Number(subInfo.total ?? subInfo.count ?? 0);
           subPending += Number(subInfo.pending ?? (subInfo.isUrgent ? subInfo.count : 0));
@@ -206,6 +206,17 @@ function NavigationDrawer({
               tooltip = `${count} active item(s)`;
             } else if (data && typeof data === "object" && Number(data.count) > 0) {
               count = Number(data.count);
+              if (data.new_count !== undefined && data.new_count !== null) {
+                const newCount = Number(data.new_count) || 0;
+                return {
+                  total: count,
+                  pending: newCount,
+                  count,
+                  hasPendingDot: newCount > 0,
+                  isUrgent: newCount > 0,
+                  tooltip: data.tooltip || `${count} total${newCount > 0 ? ` • ${newCount} new` : ""}`,
+                };
+              }
               isUrgent = Boolean(data.is_urgent);
               tooltip = data.tooltip || `${count} active item(s)`;
             }
@@ -214,8 +225,8 @@ function NavigationDrawer({
         }
       }
 
-      // 3B. If not resolved from sub_counts, check top-level module keys
-      if (count === 0) {
+      // 3B. If not resolved from sub_counts, check top-level module keys (ONLY for top-level items, never subMenu children)
+      if (count === 0 && !isSubItem) {
         const key = item.step || item.badgeKey;
         const n = item.name?.toLowerCase() || "";
         const p = item.path?.toLowerCase() || "";
@@ -519,7 +530,7 @@ function NavigationDrawer({
   const renderMenuItems = (items, depth = 0) => {
     if (!Array.isArray(items)) return null;
     return (
-      <ul className={`${depth > 0 ? "ps-2 mt-1 space-y-1" : "px-2 space-y-1"}`}>
+      <ul className={`${depth > 0 ? "pl-3 ml-4 border-l-2 border-slate-200 dark:border-slate-700/80 mt-1 space-y-0.5" : "px-2 space-y-1"}`}>
         {items.map((item) => {
           if (!item) return null;
           const hasSub = Array.isArray(item.subMenu) && item.subMenu.length > 0;
@@ -527,7 +538,7 @@ function NavigationDrawer({
           const isLeafActive = !hasSub && activeLeafItem && (activeLeafItem.path === item.path && activeLeafItem.name === item.name);
           const isParentActive = hasSub && isParentOfActive(item);
           const targetPath = hasSub ? "" : getTargetPath(item.path);
-          const badgeInfo = getItemBadgeInfo(item);
+          const badgeInfo = getItemBadgeInfo(item, depth > 0);
 
           return (
             <div key={item.name || Math.random()}>
@@ -590,21 +601,21 @@ function NavigationDrawer({
                       if (isMobile && setIsOpen) setIsOpen(false);
                     }}
                     title={item.name}
-                    className={`flex items-center justify-between w-full ${depth > 0 ? "px-3 py-2 pl-3.5 rounded-lg" : "px-3.5 py-2.5 rounded-xl"
+                    className={`flex items-center justify-between w-full ${depth > 0 ? "px-2.5 py-1.5 rounded-lg" : "px-3.5 py-2.5 rounded-xl"
                       } transition-all duration-200 whitespace-nowrap group cursor-pointer ${isLeafActive
                         ? "bg-gradient-to-r from-blue-700 to-indigo-800 text-white shadow-md shadow-blue-900/30 font-bold"
                         : "text-text-secondary bg-transparent hover:bg-primary/10 hover:text-primary dark:hover:bg-white/5"
                       }`}
                   >
-                    <div className="flex gap-2.5 items-center min-w-0 flex-1 mr-1.5 text-left">
+                    <div className="flex gap-2 items-center min-w-0 flex-1 mr-1.5 text-left">
                       <span
-                        className={`${depth > 0 ? "text-lg min-w-5" : "text-xl min-w-6"} flex justify-center transition-all ${isLeafActive ? "text-white" : "text-primary group-hover:text-primary group-hover:scale-110"
+                        className={`${depth > 0 ? "text-[13px] min-w-4" : "text-xl min-w-6"} flex justify-center transition-all ${isLeafActive ? "text-white" : "text-primary group-hover:text-primary group-hover:scale-110"
                           }`}
                       >
                         {item.icon}
                       </span>
                       <span
-                        className={`flex-1 ${depth > 0 ? "text-[13px]" : "text-[13.5px]"} tracking-tight truncate overflow-hidden text-ellipsis whitespace-nowrap text-left transition-colors ${isLeafActive ? "text-white font-bold" : "text-text-primary group-hover:text-primary font-semibold"
+                        className={`flex-1 ${depth > 0 ? "text-[11.5px]" : "text-[13.5px]"} tracking-tight truncate overflow-hidden text-ellipsis whitespace-nowrap text-left transition-colors ${isLeafActive ? "text-white font-bold" : "text-text-primary group-hover:text-primary font-semibold"
                           }`}
                       >
                         {item.name}
@@ -676,8 +687,8 @@ function NavigationDrawer({
             exit={{ x: isMobile ? "-100%" : 0 }}
             transition={{ duration: 0.3, ease: [0.4, 0, 0.2, 1] }}
             className={`shadow-xl flex flex-col transition-colors duration-300 ${isMobile
-                ? "fixed top-0 left-0 h-screen z-1000 bg-surface w-72"
-                : "h-screen w-72 bg-surface border-r border-border shrink-0"
+              ? "fixed top-0 left-0 h-screen z-1000 bg-surface w-72"
+              : "h-screen w-72 bg-surface border-r border-border shrink-0"
               }`}
 
           >

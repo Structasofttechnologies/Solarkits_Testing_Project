@@ -144,7 +144,7 @@ export default function StatutoryRegistersHub() {
   const currentSubObj = currentCategoryObj.subRegisters.find(s => s.key === activeSubRegister) || currentCategoryObj.subRegisters[0];
 
   return (
-    <div className="space-y-5 max-w-7xl mx-auto">
+    <div className="space-y-5 w-full">
       {/* ── TOP HEADER ──────────────────────────────────────────────────────── */}
       <div className="bg-slate-900 text-white rounded-2xl p-5 shadow-md border border-slate-800">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">

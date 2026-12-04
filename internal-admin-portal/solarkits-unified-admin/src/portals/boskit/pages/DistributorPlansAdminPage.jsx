@@ -376,7 +376,7 @@ export default function DistributorPlansAdminPage() {
   const archivedCount = plans.filter((p) => p.status === "archived").length;
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto pb-16">
+    <div className="space-y-6 w-full pb-16">
       
       {/* Toast Alert */}
       {toastMessage && (

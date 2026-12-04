@@ -266,7 +266,7 @@ export default function WhatsAppTemplatesPage() {
   };
 
   return (
-    <div className="space-y-6 text-slate-800 dark:text-slate-100 max-w-6xl mx-auto">
+    <div className="space-y-6 text-slate-800 dark:text-slate-100 w-full">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-bold uppercase tracking-wider mb-2">

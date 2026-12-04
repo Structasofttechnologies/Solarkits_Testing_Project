@@ -39,6 +39,8 @@ const leadCampaignSchema = new mongoose.Schema(
       { type: String, enum: ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads'] }
     ],
     target_subgroup_ids: [{ type: mongoose.Schema.Types.ObjectId, ref: 'lm_subgroups' }],
+    target_group_ids: [{ type: mongoose.Schema.Types.ObjectId, ref: 'marketing_groups' }],
+    target_group_names: [{ type: String, trim: true }],
     country_names: [{ type: String, trim: true }],
     state_names: [{ type: String, trim: true }],
     district_names: [{ type: String, trim: true }],

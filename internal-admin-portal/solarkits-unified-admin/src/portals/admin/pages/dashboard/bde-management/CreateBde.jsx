@@ -277,7 +277,7 @@ export default function CreateBde({ moduleUniqueId = 'ADM_BDE_MGMT' }) {
   };
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto text-slate-900 font-sans">
+    <div className="space-y-6 w-full text-slate-900 font-sans">
       {/* Top Bar */}
       <div className="flex items-center justify-between">
         <button

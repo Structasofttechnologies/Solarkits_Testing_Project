@@ -23,7 +23,7 @@ const sendOTP = async (country, to, customOtp = null) => {
             DLT_TE_ID: dltTeId,
         };
 
-        const response = await axios.get(SMS_API_URL, { params });
+        const response = await axios.get(SMS_API_URL, { params, timeout: 15000 });
         let resData = response.data;
         if (typeof resData === "string") {
             try {

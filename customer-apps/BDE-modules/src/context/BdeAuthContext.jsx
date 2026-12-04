@@ -51,6 +51,15 @@ export function BdeAuthProvider({ children }) {
       }
     } catch (err) {
       console.error('Failed to fetch profile', err);
+      const status = err?.response?.status;
+      if (status === 401 || status === 403) {
+        localStorage.removeItem('bde_token');
+        localStorage.removeItem('bde_user');
+        localStorage.removeItem('bde_profile');
+        setToken(null);
+        setUser(null);
+        setProfile(null);
+      }
     } finally {
       setLoading(false);
     }

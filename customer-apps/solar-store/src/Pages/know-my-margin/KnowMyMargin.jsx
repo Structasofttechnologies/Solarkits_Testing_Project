@@ -61,7 +61,7 @@ export default function KnowMyMargin() {
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        {/* <div className="flex items-center gap-3">
           <button
             type="button"
             onClick={handleStartNew}
@@ -70,7 +70,7 @@ export default function KnowMyMargin() {
             <FiPlus className="w-4 h-4" />
             <span>New Estimate</span>
           </button>
-        </div>
+        </div> */}
       </div>
 
       {/* Quick KPI Stats Cards */}
@@ -121,11 +121,10 @@ export default function KnowMyMargin() {
         <button
           type="button"
           onClick={() => setActiveTab("wizard")}
-          className={`flex items-center gap-2 px-5 py-3 text-xs sm:text-sm font-bold border-b-2 transition cursor-pointer ${
-            activeTab === "wizard"
+          className={`flex items-center gap-2 px-5 py-3 text-xs sm:text-sm font-bold border-b-2 transition cursor-pointer ${activeTab === "wizard"
               ? "border-primary text-primary dark:text-blue-400"
               : "border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-          }`}
+            }`}
         >
           <FiSliders className="w-4 h-4" />
           <span>Estimator Wizard</span>
@@ -134,11 +133,10 @@ export default function KnowMyMargin() {
         <button
           type="button"
           onClick={() => setActiveTab("saved")}
-          className={`flex items-center gap-2 px-5 py-3 text-xs sm:text-sm font-bold border-b-2 transition cursor-pointer ${
-            activeTab === "saved"
+          className={`flex items-center gap-2 px-5 py-3 text-xs sm:text-sm font-bold border-b-2 transition cursor-pointer ${activeTab === "saved"
               ? "border-primary text-primary dark:text-blue-400"
               : "border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-          }`}
+            }`}
         >
           <FiFileText className="w-4 h-4" />
           <span>Saved Estimates</span>
@@ -152,11 +150,10 @@ export default function KnowMyMargin() {
         <button
           type="button"
           onClick={() => setActiveTab("compare")}
-          className={`flex items-center gap-2 px-5 py-3 text-xs sm:text-sm font-bold border-b-2 transition cursor-pointer ${
-            activeTab === "compare"
+          className={`flex items-center gap-2 px-5 py-3 text-xs sm:text-sm font-bold border-b-2 transition cursor-pointer ${activeTab === "compare"
               ? "border-primary text-primary dark:text-blue-400"
               : "border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-          }`}
+            }`}
         >
           <FiColumns className="w-4 h-4" />
           <span>Compare Solutions</span>

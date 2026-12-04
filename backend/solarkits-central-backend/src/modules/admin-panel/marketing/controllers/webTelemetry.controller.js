@@ -45,7 +45,7 @@ exports.track_website_visit = async (req, res) => {
  */
 exports.get_cookie_config = async (req, res) => {
   try {
-    const config = await webTelemetryService.getCookieConsentConfig();
+    const config = await webTelemetryService.getCookieConsentConfig(req);
     return res.status(200).json({ success: true, data: config });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
@@ -54,7 +54,7 @@ exports.get_cookie_config = async (req, res) => {
 
 /**
  * POST /api/india/v1/telemetry/consent
- * Persists cookie consent choice on .solarkits.in & updates MarketingVisitorProfile in MongoDB.
+ * Persists cookie consent choice once on .solarkits.in & locks it in MarketingVisitorProfile in MongoDB.
  */
 exports.save_cookie_consent = async (req, res) => {
   try {
@@ -64,42 +64,47 @@ exports.save_cookie_consent = async (req, res) => {
       webTelemetryService.sanitizeVisitorId(req.cookies?.sk_visitor_id) ||
       `vid_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
 
-    res.cookie(
-      'sk_cookie_consent',
-      JSON.stringify({
-        necessary: true,
-        analytics: consent.analytics,
-        marketing: consent.marketing,
-        status: consent.status,
-        updated_at: new Date().toISOString()
-      }),
-      buildCookieOptions(req, 180 * 24 * 60 * 60 * 1000, { httpOnly: false, crossSite: true })
-    );
-
-    if (consent.status === 'essential_only') {
-      res.clearCookie('sk_mkt_attr', buildClearCookieOptions(req, { httpOnly: true, crossSite: true }));
-      clearKnownUserCookie(req, res);
-    } else {
-      res.cookie(
-        'sk_visitor_id',
-        visitorId,
-        buildCookieOptions(req, 365 * 24 * 60 * 60 * 1000, { httpOnly: false, crossSite: true })
-      );
-    }
-
     const sync = await webTelemetryService.upsertDeduplicatedVisitorProfile({
       visitorId,
       websiteKey: req.body?.website_key || 'solarkits_main',
       currentPath: req.body?.current_path || '/',
       consent,
+      clientIp: req.ip || req.headers?.['x-forwarded-for'] || null,
+      userAgent: req.headers?.['user-agent'] || null,
       isPageView: false
     });
+
+    const finalConsent = sync?.effectiveConsent || consent;
+    const finalVisitorId = sync?.canonicalVisitorId || visitorId;
+
+    res.cookie(
+      'sk_cookie_consent',
+      JSON.stringify({
+        necessary: true,
+        analytics: finalConsent.analytics,
+        marketing: finalConsent.marketing,
+        status: finalConsent.status,
+        updated_at: finalConsent.updated_at || new Date().toISOString()
+      }),
+      buildCookieOptions(req, 180 * 24 * 60 * 60 * 1000, { httpOnly: false, crossSite: true })
+    );
+
+    if (finalConsent.status === 'essential_only') {
+      res.clearCookie('sk_mkt_attr', buildClearCookieOptions(req, { httpOnly: true, crossSite: true }));
+      clearKnownUserCookie(req, res);
+    } else {
+      res.cookie(
+        'sk_visitor_id',
+        finalVisitorId,
+        buildCookieOptions(req, 365 * 24 * 60 * 60 * 1000, { httpOnly: false, crossSite: true })
+      );
+    }
 
     return res.status(200).json({
       success: true,
       data: {
-        visitor_id: sync.canonicalVisitorId,
-        consent
+        visitor_id: finalVisitorId,
+        consent: finalConsent
       }
     });
   } catch (error) {
@@ -125,5 +130,18 @@ exports.verify_google_one_tap = async (req, res) => {
     return res.status(200).json({ success: true, data: { identified: true, visitor_id: out.canonicalVisitorId } });
   } catch (error) {
     return res.status(400).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * GET /api/india/v1/telemetry/lead-prompt-status
+ * Checks if visitor IP / cookie / account has already submitted a lead or signed up.
+ */
+exports.get_lead_prompt_status = async (req, res) => {
+  try {
+    const result = await webTelemetryService.checkLeadPromptEligibility(req);
+    return res.status(200).json({ success: true, data: result });
+  } catch (error) {
+    return res.status(200).json({ success: true, data: { show_prompt: true, reason: 'eligible' } });
   }
 };

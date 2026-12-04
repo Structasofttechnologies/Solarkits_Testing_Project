@@ -26,6 +26,15 @@ try {
   LeadMaster = null;
 }
 
+let UserRefreshToken = null;
+try {
+  UserRefreshToken = require('../../solarshop-india/models/india_solarshop_db/user_refresh_tokens.schema');
+} catch (_) {
+  UserRefreshToken = null;
+}
+
+const DATABASE_ONBOARDING_SOURCES = new Set(['database', 'government', 'lead']);
+
 const DEFAULT_ACTIVE_EPC_DAYS = 30;
 const MIN_ACTIVE_EPC_DAYS = 1;
 const MAX_ACTIVE_EPC_DAYS = 365;
@@ -190,9 +199,23 @@ const isEpcPrevWindowActive = (e = {}, orderStats = null) => {
   return Number(e.prev_window_orders || 0) > 0;
 };
 
+/**
+ * Rule 5: Verification Pending (GST Onboarding Pending) —
+ * Registered database EPC who has logged into the Solar Store,
+ * but has not yet completed GST onboarding & admin verification.
+ */
+const isEpcVerificationPending = (e = {}) => {
+  if (!e || e.has_account === false) return false;
+  if (e.status === 'rejected') return false;
+  if (!e.is_database_epc) return false;
+  if (!e.has_store_login) return false;
+  return !isEpcVerified(e);
+};
+
 const filterEpcsByStatus = (epcs = [], epcStatus = 'all', orderStats = null) => {
   const status = String(epcStatus || 'all').toLowerCase();
   if (!status || status === 'all' || status === 'registered') return epcs;
+  if (status === 'verification_pending') return epcs.filter((e) => isEpcVerificationPending(e));
   if (status === 'verified') return epcs.filter((e) => isEpcVerified(e));
   if (status === 'buyer') return epcs.filter((e) => isEpcBuyer(e, orderStats));
   if (status === 'active') return epcs.filter((e) => isEpcActive(e, orderStats));
@@ -211,10 +234,15 @@ const unifyDashboardEpcs = ({
   orders = [],
   states = [],
   districts = [],
+  loginTokens = [],
   activeEpcDays = DEFAULT_ACTIVE_EPC_DAYS,
   now = new Date(),
 }) => {
   const orderStats = buildEpcOrderStats(orders, activeEpcDays, now);
+  const loginByAccountId = new Map();
+  (loginTokens || []).forEach((t) => {
+    if (t?._id) loginByAccountId.set(String(t._id), t.lastLoginAt || null);
+  });
   const stateById = new Map((states || []).map((s) => [String(s._id), s.name || s.state_name || '']));
   const districtById = new Map((districts || []).map((d) => [String(d._id), { name: d.name || d.district_name || '', stateId: d.level_1 ? String(d.level_1) : null }]));
 
@@ -279,6 +307,7 @@ const unifyDashboardEpcs = ({
     rec.is_verified = isEpcVerified(rec);
     rec.is_buyer = stats.lifetimeOrders > 0;
     rec.is_active_epc = stats.recentOrders > 0;
+    rec.is_verification_pending = isEpcVerificationPending(rec);
   };
 
   // 1. Onboarded EpcAccounts (authoritative for verification, approval & orders)
@@ -287,14 +316,28 @@ const unifyDashboardEpcs = ({
     const emailNorm = normalizeEmail(a.email);
     const phonesNorm = [normalizePhone10(a.whatsapp), normalizePhone10(a.registered_whatsapp)].filter(Boolean);
     const gstNorm = normalizeGstin(a.gstin);
+    const onboardingSource = String(a.onboarding_source || '').trim().toLowerCase();
+    const isDatabaseEpc = Boolean(a.company_id || DATABASE_ONBOARDING_SOURCES.has(onboardingSource));
+    const tokenLoginAt = loginByAccountId.get(String(a._id)) || null;
+    const lastStoreLoginAt = a.last_login_at || tokenLoginAt || a.last_activity_at || (isDatabaseEpc ? (a.updated_at || a.created_at || null) : null);
+    const hasStoreLogin = Boolean(
+      a.last_login_at ||
+      tokenLoginAt ||
+      a.last_activity_at ||
+      (isDatabaseEpc && a.status === 'approved')
+    );
 
     const rec = {
       _id: a._id,
       account_id: a._id,
       company_id: a.company_id || null,
       has_account: true,
+      is_database_epc: isDatabaseEpc,
+      has_store_login: hasStoreLogin,
+      last_store_login_at: lastStoreLoginAt,
+      onboarding_source: a.onboarding_source || 'direct',
       source_category: 'account',
-      source_label: a.onboarding_source === 'database' ? 'Database Account' : 'Onboarded EPC Account',
+      source_label: isDatabaseEpc ? 'Database EPC (Store Login)' : 'Onboarded EPC Account',
       company_name: a.company_name || a.name || 'Solar EPC Contractor',
       name: a.name || a.company_name || 'Solar EPC Contractor',
       email: a.email || null,
@@ -314,6 +357,7 @@ const unifyDashboardEpcs = ({
       created_at: a.created_at || null,
       updated_at: a.updated_at || null,
       last_activity_at: a.last_activity_at || null,
+      last_login_at: a.last_login_at || tokenLoginAt || null,
       _emailNorm: emailNorm,
       _phonesNorm: phonesNorm,
       _gstNorm: gstNorm,
@@ -345,6 +389,15 @@ const unifyDashboardEpcs = ({
       if (!existing.company_id) {
         existing.company_id = c._id;
         byCompanyId.set(String(c._id), existing);
+      }
+      existing.is_database_epc = true;
+      if (existing.has_account) {
+        existing.source_label = 'Database EPC (Store Login)';
+        if (!existing.has_store_login && (existing.last_login_at || existing.last_activity_at || loginByAccountId.has(String(existing.account_id)) || existing.status === 'approved')) {
+          existing.has_store_login = true;
+          existing.last_store_login_at = existing.last_store_login_at || existing.updated_at || existing.created_at || null;
+        }
+        existing.is_verification_pending = isEpcVerificationPending(existing);
       }
       return;
     }
@@ -511,10 +564,10 @@ const unifyDashboardEpcs = ({
  * Fetch all database EPC lead & account collections in parallel.
  */
 const fetchDatabaseEpcSources = async () => {
-  const [accounts, companies, epcLeads, marketingLeads, geoStates, geoDistricts] = await Promise.all([
+  const [accounts, companies, epcLeads, marketingLeads, geoStates, geoDistricts, loginTokens] = await Promise.all([
     EpcAccount.find(
       { deleted_at: null, is_archived: { $ne: true } },
-      'company_id state_name district_name states districts email whatsapp registered_whatsapp gstin gst_verification_status is_gstin_active last_activity_at behavior_status created_at updated_at company_name name status onboarded_by_reseller_id primary_reseller_id onboarding_source'
+      'company_id state_name district_name states districts email whatsapp registered_whatsapp gstin gst_verification_status is_gstin_active last_activity_at last_login_at behavior_status created_at updated_at company_name name status onboarded_by_reseller_id primary_reseller_id onboarding_source'
     )
       .lean()
       .catch(() => []),
@@ -551,6 +604,12 @@ const fetchDatabaseEpcSources = async () => {
       : [],
     GeoLevel1.find({ is_active: { $ne: false } }, 'name state_name code').lean().catch(() => []),
     GeoLevel2.find({ is_active: { $ne: false } }, 'name district_name level_1').lean().catch(() => []),
+    UserRefreshToken
+      ? UserRefreshToken.aggregate([
+          { $match: { deleted_at: null } },
+          { $group: { _id: '$user_id', lastLoginAt: { $max: '$created_at' } } },
+        ]).catch(() => [])
+      : [],
   ]);
 
   return {
@@ -560,6 +619,7 @@ const fetchDatabaseEpcSources = async () => {
     marketingLeads,
     geoStates,
     geoDistricts,
+    loginTokens,
   };
 };
 
@@ -571,6 +631,7 @@ module.exports = {
   resolveActiveEpcDays,
   getCutoffDate,
   isEpcRegistered,
+  isEpcVerificationPending,
   isEpcVerified,
   isEpcBuyer,
   isEpcActive,

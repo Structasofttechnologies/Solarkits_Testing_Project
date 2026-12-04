@@ -73,8 +73,8 @@ export default function MyTerritories() {
                   key={c._id || c.id || idx}
                   onClick={() => setSelectedClusterIndex(idx)}
                   className={`px-4 py-2 rounded-2xl text-xs font-black transition-all flex items-center gap-2 ${selectedClusterIndex === idx
-                      ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20 scale-[1.02]'
-                      : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
+                    ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20 scale-[1.02]'
+                    : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
                     }`}
                 >
                   <FiLayers size={14} />
@@ -130,10 +130,10 @@ export default function MyTerritories() {
                       <FiFileText className="text-blue-600" size={14} /> Franchise Agreement
                     </span>
                     <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase tracking-wider ${agreement?.agreement_status === 'active'
-                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                        : agreement?.agreement_status === 'expiring_soon'
-                          ? 'bg-amber-100 text-amber-800 border border-amber-300'
-                          : 'bg-slate-100 text-slate-700'
+                      ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                      : agreement?.agreement_status === 'expiring_soon'
+                        ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                        : 'bg-slate-100 text-slate-700'
                       }`}>
                       {agreement?.agreement_status?.replace(/_/g, ' ') || 'Active'}
                     </span>
@@ -296,8 +296,8 @@ export default function MyTerritories() {
                   <div className="text-[11px] font-bold text-slate-500">Payment Status</div>
                   <div className="text-xs font-black uppercase mt-2">
                     <span className={`px-2 py-0.5 rounded-full ${activeCluster.fee_structure.payment_status === 'paid'
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : 'bg-amber-100 text-amber-800'
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-amber-100 text-amber-800'
                       }`}>
                       {activeCluster.fee_structure.payment_status || 'Pending'}
                     </span>

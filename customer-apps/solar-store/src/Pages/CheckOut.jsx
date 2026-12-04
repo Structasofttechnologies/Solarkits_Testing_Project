@@ -12,6 +12,7 @@ import { setAlert } from "@/features/alert.slice";
 import Button from "@/Components/Button";
 import Loader from "@/Components/Loader";
 import CustomInput from "@/Components/CustomInput";
+import DistrictPincodeSelect from "@/Components/DistrictPincodeSelect";
 import GstVerificationDialog from "@/Components/GstVerificationDialog";
 import { hasPermission } from "@/utils/permissions";
 
@@ -67,6 +68,7 @@ export default function CheckOut() {
   const quoteIdParam = searchParams.get("quote_id");
   const cart = useSelector((state) => state.slice.cart);
   const selectedDistrict = useSelector((state) => state.slice.selectedDistrict);
+  const selectedPincode = useSelector((state) => state.slice.selectedPincode);
   const { user } = useSelector((state) => state.auth_slice);
 
   // Official Quotation State
@@ -180,6 +182,8 @@ export default function CheckOut() {
   const selectedState = useSelector((state) => state.slice.selectedState);
   const [showGstDialog, setShowGstDialog] = useState(false);
   const [gstStateId, setGstStateId] = useState("");
+  const [gstPendingAdmin, setGstPendingAdmin] = useState(false);
+  const [gstPendingMsg, setGstPendingMsg] = useState("");
   const [verifiedGstInfo, setVerifiedGstInfo] = useState(null);
 
   // Company Bank Details
@@ -212,19 +216,11 @@ export default function CheckOut() {
 
   // ── Payment Milestone Configuration ───────────────────────────────────────
   const [milestoneConfig, setMilestoneConfig] = useState(null);
-  const [payFullAmount, setPayFullAmount] = useState(false);
 
   // Detect whether current checkout contains a trial kit order
   const isTrialOrder = useMemo(() => {
     return Boolean(checkoutItems?.some((item) => item?.is_trial_kit));
   }, [checkoutItems]);
-
-  // If trial kit order, strictly enforce 100% full upfront payment
-  useEffect(() => {
-    if (isTrialOrder) {
-      setPayFullAmount(true);
-    }
-  }, [isTrialOrder]);
 
   // Timer State
   const [timerEnabled, setTimerEnabled] = useState(true);
@@ -322,6 +318,39 @@ export default function CheckOut() {
     contact_name: "",
     contact_phone: "",
   });
+  const [districtPincodeMeta, setDistrictPincodeMeta] = useState({
+    pincodes: [],
+    district: null,
+    hasConfiguredPincodes: false,
+    loading: false,
+  });
+
+  // Restore Checkout Draft Continuity (deliveryAddress, utrNumber)
+  const draftKey = `checkout_draft_${user?._id || user?.id || "guest"}`;
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem(draftKey);
+      if (!raw) return;
+      const saved = JSON.parse(raw);
+      if (saved.deliveryAddress && !quoteData?.delivery_address_snapshot) {
+        setDeliveryAddress((prev) => ({
+          ...prev,
+          ...saved.deliveryAddress,
+        }));
+      }
+      if (saved.utrNumber) setUtrNumber(saved.utrNumber);
+    } catch (_) { }
+  }, [draftKey]);
+
+  useEffect(() => {
+    if (orderConfirmed) {
+      try { sessionStorage.removeItem(draftKey); } catch (_) { }
+      return;
+    }
+    try {
+      sessionStorage.setItem(draftKey, JSON.stringify({ deliveryAddress, utrNumber }));
+    } catch (_) { }
+  }, [draftKey, deliveryAddress, utrNumber, orderConfirmed]);
 
   // ── Module 1.1: Fulfillment Modes & Live Warehouse Capacity Check ──────────
   const [fulfillmentMode, setFulfillmentMode] = useState("direct_site"); // 'direct_site' | 'epc_warehouse'
@@ -402,16 +431,131 @@ export default function CheckOut() {
     if (quoteData && quoteData.delivery_address_snapshot) return; // Keep official quotation delivery address
     if (user || selectedState || selectedDistrict || cart.length > 0) {
       const pinFromCart = cart.find((k) => k.delivery_pincode)?.delivery_pincode;
+      const defaultPin = selectedPincode || pinFromCart || user?.pincode || user?.primaryLocation?.pincode || "";
       setDeliveryAddress((prev) => ({
         line: prev.line || user?.address || "",
-        pincode: pinFromCart || prev.pincode || user?.pincode || "",
-        district_name: prev.district_name || selectedDistrict?.name || user?.district_name || "",
-        state_name: prev.state_name || selectedState?.name || user?.state_name || "",
+        pincode: prev.pincode || defaultPin,
+        district_name: selectedDistrict?.name || prev.district_name || user?.district_name || "",
+        state_name: selectedState?.name || prev.state_name || user?.state_name || "",
         contact_name: prev.contact_name || user?.name || "EPC Contractor",
         contact_phone: prev.contact_phone || user?.whatsapp || user?.mobile || "",
       }));
     }
-  }, [user, selectedState, selectedDistrict, cart, quoteData]);
+  }, [user, selectedState, selectedDistrict, selectedPincode, cart, quoteData]);
+
+  // Helper: validate UTR / Transaction Reference Number (12-22 alphanumeric, >=1 digit, not repeated chars)
+  const utrValidationError = useMemo(() => {
+    const clean = (utrNumber || "").trim().toUpperCase();
+    if (!clean) return null;
+    if (!/^[A-Z0-9]{12,22}$/.test(clean)) {
+      return "UTR / Ref No. must be 12 to 22 alphanumeric characters (no spaces or special characters).";
+    }
+    if (!/\d/.test(clean)) {
+      return "UTR / Ref No. must contain digits (e.g., HDFC0001928374 or 239847192834).";
+    }
+    if (/^(.)\1+$/.test(clean)) {
+      return "Please enter a valid bank UTR / Transaction Reference Number.";
+    }
+    return null;
+  }, [utrNumber]);
+
+  // Active checkout districtId for fetching Admin-configured pincodes
+  const checkoutDistrictId = useMemo(() => {
+    const knownName = (
+      quoteData?.territory?.district_name ||
+      selectedDistrict?.name ||
+      checkoutItems.find((k) => k.districtName)?.districtName ||
+      ""
+    ).trim().toLowerCase();
+    const currentName = (deliveryAddress.district_name || "").trim().toLowerCase();
+    // If user typed a different district name, resolve by district_name + state_name instead
+    if (knownName && currentName && knownName !== currentName) {
+      return null;
+    }
+    return (
+      quoteData?.territory?.district_id ||
+      selectedDistrict?.id ||
+      selectedDistrict?._id ||
+      checkoutItems.find((k) => k.districtId && k.districtId !== "default")?.districtId ||
+      null
+    );
+  }, [quoteData, selectedDistrict, checkoutItems, deliveryAddress.district_name]);
+
+  const checkoutStateId = useMemo(() => {
+    const knownState = (quoteData?.territory?.state_name || selectedState?.name || "").trim().toLowerCase();
+    const currentState = (deliveryAddress.state_name || "").trim().toLowerCase();
+    if (knownState && currentState && knownState !== currentState) {
+      return null;
+    }
+    return quoteData?.territory?.state_id || selectedState?.id || selectedState?._id || null;
+  }, [quoteData, selectedState, deliveryAddress.state_name]);
+
+  const handleDistrictPincodesLoaded = useMemo(
+    () => (meta) => {
+      setDistrictPincodeMeta(meta);
+      if (!meta.loading && meta.hasConfiguredPincodes && meta.pincodes.length > 0) {
+        setDeliveryAddress((prev) => {
+          const currentPin = (prev.pincode || "").trim();
+          if (!currentPin) return prev;
+          const isValidForDistrict = meta.pincodes.some((p) => String(p.pincode).trim() === currentPin);
+          return isValidForDistrict ? prev : { ...prev, pincode: "" };
+        });
+      }
+    },
+    []
+  );
+
+  // Helper: validate 6-digit PIN code against Admin district pincodes (or fallback to state prefix ranges)
+  const pincodeValidationError = useMemo(() => {
+    const pin = (deliveryAddress.pincode || "").trim();
+    if (!pin) return null;
+    if (!/^[1-9][0-9]{5}$/.test(pin)) {
+      return "Enter a valid 6-digit Indian PIN code.";
+    }
+    if (districtPincodeMeta.hasConfiguredPincodes) {
+      const isAllowed = districtPincodeMeta.pincodes.some((p) => String(p.pincode).trim() === pin);
+      if (!isAllowed) {
+        const distLabel = districtPincodeMeta.district?.name || deliveryAddress.district_name || selectedDistrict?.name || "selected district";
+        return `PIN code ${pin} does not belong to ${distLabel}. Please select from the district's PIN codes.`;
+      }
+      return null;
+    }
+    const stateLower = (deliveryAddress.state_name || selectedState?.name || "").trim().toLowerCase();
+    const prefix2 = parseInt(pin.slice(0, 2), 10);
+    const STATE_PIN_RANGES = {
+      "delhi": [[11, 11]],
+      "haryana": [[12, 13]],
+      "punjab": [[14, 16]],
+      "himachal pradesh": [[17, 17]],
+      "jammu and kashmir": [[18, 19]],
+      "ladakh": [[19, 19]],
+      "uttar pradesh": [[20, 28]],
+      "uttarakhand": [[24, 26]],
+      "rajasthan": [[30, 34]],
+      "gujarat": [[36, 39]],
+      "dadra and nagar haveli and daman and diu": [[39, 39]],
+      "maharashtra": [[40, 44]],
+      "goa": [[40, 40]],
+      "madhya pradesh": [[45, 48]],
+      "chhattisgarh": [[49, 49]],
+      "andhra pradesh": [[51, 53]],
+      "telangana": [[50, 50]],
+      "karnataka": [[56, 59]],
+      "tamil nadu": [[60, 64]],
+      "puducherry": [[60, 60]],
+      "kerala": [[67, 69]],
+      "west bengal": [[70, 74]],
+      "odisha": [[75, 77]],
+      "assam": [[78, 78]],
+      "bihar": [[80, 85]],
+      "jharkhand": [[81, 83]],
+    };
+    const ranges = STATE_PIN_RANGES[stateLower];
+    if (ranges && !ranges.some(([min, max]) => prefix2 >= min && prefix2 <= max)) {
+      return `PIN code ${pin} does not belong to ${deliveryAddress.state_name || selectedState?.name}.`;
+    }
+    return null;
+  }, [deliveryAddress.pincode, deliveryAddress.state_name, deliveryAddress.district_name, selectedState?.name, selectedDistrict?.name, districtPincodeMeta]);
 
   // Fetch ICICI Virtual Account details and listen for real-time payment confirmation
   useEffect(() => {
@@ -575,7 +719,18 @@ export default function CheckOut() {
       const res = await axios.get(`${API_URL}/india/v1/shop/gst/status?state_id=${stateId}`, { withCredentials: true });
       if (res.data?.success && !res.data.verified) {
         setGstStateId(stateId);
-        setShowGstDialog(true);
+        if (res.data.pending_admin) {
+          setGstPendingAdmin(true);
+          setGstPendingMsg(res.data.message || "Wait, your GSTIN verification for checkout is pending. After Admin verifies it, you will be able to checkout.");
+          setShowGstDialog(false);
+        } else {
+          setGstPendingAdmin(false);
+          setGstPendingMsg("");
+          setShowGstDialog(true);
+        }
+      } else if (res.data?.verified) {
+        setGstPendingAdmin(false);
+        setGstPendingMsg("");
       }
     } catch (err) {
       console.error("Failed to check GST status:", err);
@@ -802,8 +957,8 @@ export default function CheckOut() {
       const applicableItems =
         appliedCoupon.products_applicable && appliedCoupon.products_applicable.length > 0
           ? checkoutItems.filter((item) =>
-              appliedCoupon.products_applicable.some((pId) => pId.toString() === item.id.toString())
-            )
+            appliedCoupon.products_applicable.some((pId) => pId.toString() === item.id.toString())
+          )
           : checkoutItems;
       const applicableSubtotal = applicableItems.reduce((sum, item) => sum + item.qty * item.ourPrice, 0);
       const applicableQty = applicableItems.reduce((sum, item) => sum + item.qty, 0);
@@ -944,16 +1099,16 @@ export default function CheckOut() {
     };
   }, [milestoneConfig, calculatedDiscounts.finalTotal, isTrialOrder]);
 
-  // Set default amount paid based on milestone advance or full amount
+  // Set default amount paid based on milestone advance (or 100% for trial orders)
   useEffect(() => {
     if (calculatedDiscounts.finalTotal > 0) {
-      if (isTrialOrder || payFullAmount) {
+      if (isTrialOrder) {
         setAmountPaid(String(calculatedDiscounts.finalTotal));
       } else if (milestoneBreakdown.advanceAmount > 0) {
         setAmountPaid(String(milestoneBreakdown.advanceAmount));
       }
     }
-  }, [calculatedDiscounts.finalTotal, milestoneBreakdown.advanceAmount, payFullAmount, isTrialOrder]);
+  }, [calculatedDiscounts.finalTotal, milestoneBreakdown.advanceAmount, isTrialOrder]);
 
   const handleCopyText = (text, fieldName) => {
     navigator.clipboard.writeText(text);
@@ -1011,8 +1166,8 @@ export default function CheckOut() {
   const handleSubmitOfflineOrder = async (e) => {
     e.preventDefault();
 
-    if (!utrNumber.trim()) {
-      dispatch(setAlert({ type: "error", message: "Please enter the UTR / Transaction Reference Number." }));
+    if (!utrNumber.trim() || utrValidationError) {
+      dispatch(setAlert({ type: "error", message: utrValidationError || "Please enter a valid UTR / Transaction Reference Number." }));
       return;
     }
 
@@ -1084,8 +1239,8 @@ export default function CheckOut() {
         dispatch(setAlert({ type: "error", message: "Please provide Delivery / Installation Site Address." }));
         return;
       }
-      if (!deliveryAddress.pincode || deliveryAddress.pincode.trim().length < 6) {
-        dispatch(setAlert({ type: "error", message: "Please enter a valid 6-digit Delivery PIN Code." }));
+      if (!deliveryAddress.pincode || deliveryAddress.pincode.trim().length < 6 || pincodeValidationError) {
+        dispatch(setAlert({ type: "error", message: pincodeValidationError || "Please select a valid 6-digit Delivery PIN Code." }));
         return;
       }
 
@@ -1093,10 +1248,10 @@ export default function CheckOut() {
         line: deliveryAddress.line.trim(),
         address_line: deliveryAddress.line.trim(),
         pincode: deliveryAddress.pincode.trim(),
-        district_name: deliveryAddress.district_name?.trim() || selectedDistrict?.name || "",
-        district_id: selectedDistrict?.id || selectedDistrict?._id || null,
-        state_name: deliveryAddress.state_name?.trim() || selectedState?.name || "",
-        state_id: selectedState?.id || selectedState?._id || null,
+        district_name: deliveryAddress.district_name?.trim() || districtPincodeMeta.district?.name || selectedDistrict?.name || "",
+        district_id: districtPincodeMeta.district?.id || selectedDistrict?.id || selectedDistrict?._id || null,
+        state_name: deliveryAddress.state_name?.trim() || districtPincodeMeta.district?.state_name || selectedState?.name || "",
+        state_id: districtPincodeMeta.district?.state_id || selectedState?.id || selectedState?._id || null,
         contact_name: deliveryAddress.contact_name?.trim() || user?.name || "EPC Contractor",
         contact_phone: deliveryAddress.contact_phone?.trim() || user?.whatsapp || user?.mobile || "",
       };
@@ -1263,7 +1418,7 @@ export default function CheckOut() {
                   ₹{(confirmedOrderData.offline_payment?.amount_paid || milestoneBreakdown.advanceAmount).toLocaleString("en-IN")} ({milestoneBreakdown.m1Pct}%)
                 </span>
               </div>
-              {milestoneBreakdown.remainingAmount > 0 && !payFullAmount && (
+              {milestoneBreakdown.remainingAmount > 0 && (
                 <div className="flex justify-between items-center text-xs">
                   <span className="text-text-secondary">Milestone 2 Due Before Dispatch:</span>
                   <span className="font-bold text-amber-600 dark:text-amber-400">
@@ -1508,641 +1663,683 @@ export default function CheckOut() {
           </div>
 
           {/* ── Region-wise Payment Gateway Selection ───────────────────────────── */}
-          <div className="space-y-4">
-            {/* Mode Switcher Tabs (Shown when mode is 'both') */}
-            {effectivePaymentMode === "both" && (
-              <div className="bg-surface p-2 rounded-2xl border border-border shadow-sm flex flex-col sm:flex-row gap-2">
+          {gstPendingAdmin ? (
+            <div className="bg-amber-50 border-2 border-amber-300 rounded-2xl p-6 text-center space-y-3 shadow-sm">
+              <div className="w-12 h-12 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center mx-auto">
+                <FiAlertTriangle size={24} />
+              </div>
+              <h3 className="text-base font-black text-amber-900">
+                Checkout Paused — GSTIN Verification Pending
+              </h3>
+              <p className="text-xs text-amber-800 max-w-md mx-auto leading-relaxed">
+                {gstPendingMsg || "Wait, your GSTIN verification for checkout is pending. After Admin verifies it, you will be able to checkout."}
+              </p>
+              <div className="pt-2 flex items-center justify-center gap-3">
                 <button
                   type="button"
-                  onClick={() => setSelectedPaymentMethod("online")}
-                  className={`flex-1 py-3 px-4 rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-all ${selectedPaymentMethod === "online"
-                    ? "bg-[#264baa] text-white shadow-md shadow-[#264baa]/30"
-                    : "text-text-secondary hover:text-text-primary hover:bg-surface-hover"
-                    }`}
+                  onClick={checkGstStatus}
+                  className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer"
                 >
-                  <FiDollarSign className="text-base" />
-                  <span>Instant Online Transfer (ICICI VAN)</span>
+                  Refresh Verification Status
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSelectedPaymentMethod("offline")}
-                  className={`flex-1 py-3 px-4 rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-all ${selectedPaymentMethod === "offline"
-                    ? "bg-primary text-white shadow-md shadow-primary/30"
-                    : "text-text-secondary hover:text-text-primary hover:bg-surface-hover"
-                    }`}
+                  onClick={() => navigate("/cart")}
+                  className="px-4 py-2 rounded-xl border border-amber-300 text-amber-900 hover:bg-amber-100 text-xs font-bold cursor-pointer"
                 >
-                  <FiUploadCloud className="text-base" />
-                  <span>Offline Bank Transfer (UTR + Receipt)</span>
+                  Back to Cart
                 </button>
               </div>
-            )}
+            </div>
+          ) : (
+            <>
+              <div className="space-y-4">
+                {/* Mode Switcher Tabs (Shown when mode is 'both') */}
+                {effectivePaymentMode === "both" && (
+                  <div className="bg-surface p-2 rounded-2xl border border-border shadow-sm flex flex-col sm:flex-row gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPaymentMethod("online")}
+                      className={`flex-1 py-3 px-4 rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-all ${selectedPaymentMethod === "online"
+                        ? "bg-[#264baa] text-white shadow-md shadow-[#264baa]/30"
+                        : "text-text-secondary hover:text-text-primary hover:bg-surface-hover"
+                        }`}
+                    >
+                      <FiDollarSign className="text-base" />
+                      <span>Instant Online Transfer (ICICI VAN)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPaymentMethod("offline")}
+                      className={`flex-1 py-3 px-4 rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-all ${selectedPaymentMethod === "offline"
+                        ? "bg-primary text-white shadow-md shadow-primary/30"
+                        : "text-text-secondary hover:text-text-primary hover:bg-surface-hover"
+                        }`}
+                    >
+                      <FiUploadCloud className="text-base" />
+                      <span>Offline Bank Transfer (UTR + Receipt)</span>
+                    </button>
+                  </div>
+                )}
 
-            {/* Online ICICI Virtual Account (VAN) Details Card */}
-            {(effectivePaymentMode === "online" || (effectivePaymentMode === "both" && selectedPaymentMethod === "online")) && (
-              <div className="bg-gradient-to-br from-[#264baa]/10 via-surface to-[#264baa]/5 p-5 sm:p-6 rounded-2xl border-2 border-[#264baa]/40 shadow-md space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#264baa]/20 pb-3.5">
-                  <div>
-                    <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider px-2.5 py-1 bg-[#264baa]/15 text-[#264baa] dark:text-blue-300 rounded-md border border-[#264baa]/25">
-                      <span className="flex h-1.5 w-1.5 relative">
-                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#264baa] opacity-75"></span>
-                        <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#264baa]"></span>
+                {/* Online ICICI Virtual Account (VAN) Details Card */}
+                {(effectivePaymentMode === "online" || (effectivePaymentMode === "both" && selectedPaymentMethod === "online")) && (
+                  <div className="bg-gradient-to-br from-[#264baa]/10 via-surface to-[#264baa]/5 p-5 sm:p-6 rounded-2xl border-2 border-[#264baa]/40 shadow-md space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#264baa]/20 pb-3.5">
+                      <div>
+                        <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider px-2.5 py-1 bg-[#264baa]/15 text-[#264baa] dark:text-blue-300 rounded-md border border-[#264baa]/25">
+                          <span className="flex h-1.5 w-1.5 relative">
+                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#264baa] opacity-75"></span>
+                            <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#264baa]"></span>
+                          </span>
+                          Official ICICI Bank eCollection Virtual Account (VAN)
+                        </span>
+                        <h3 className="text-lg sm:text-xl font-black text-text-primary dark:text-white mt-1.5 flex items-center gap-2">
+                          <FiDollarSign className="text-[#264baa] dark:text-blue-400" /> Transfer to ICICI Virtual Account
+                        </h3>
+                      </div>
+                      <span className="text-xs font-bold text-[#264baa] dark:text-blue-300 bg-[#264baa]/10 px-3 py-1.5 rounded-lg border border-[#264baa]/30 shadow-sm">
+                        Zero Gateway Fees • Real-Time Auto Confirmation
                       </span>
-                      Official ICICI Bank eCollection Virtual Account (VAN)
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 text-xs">
+                      <div className="bg-surface p-3.5 rounded-xl border border-border flex justify-between items-center">
+                        <div>
+                          <span className="text-text-muted block text-[11px] font-medium">Beneficiary Name</span>
+                          <span className="font-bold text-text-primary dark:text-white text-sm">
+                            {iciciVanDetails?.beneficiary_name || "SolarKits Technologies Pvt Ltd"}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyText(iciciVanDetails?.beneficiary_name || "SolarKits Technologies Pvt Ltd", "name")}
+                          className="p-1.5 text-text-secondary hover:text-[#264baa] rounded-lg hover:bg-surface-hover transition-colors"
+                          title="Copy Beneficiary Name"
+                        >
+                          {copiedField === "name" ? <FiCheck className="text-emerald-500" /> : <FiCopy />}
+                        </button>
+                      </div>
+
+                      <div className="bg-surface p-3.5 rounded-xl border border-border flex justify-between items-center">
+                        <div>
+                          <span className="text-text-muted block text-[11px] font-medium">Bank & Branch</span>
+                          <span className="font-bold text-text-primary dark:text-white text-sm">
+                            {iciciVanDetails?.bank_name || "ICICI Bank"}, {iciciVanDetails?.branch_name || "CMS Branch, Mumbai"}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="bg-[#264baa]/10 dark:bg-[#264baa]/20 p-4 rounded-xl border-2 border-[#264baa]/50 flex justify-between items-center shadow-sm md:col-span-2">
+                        <div>
+                          <span className="text-[#264baa] dark:text-blue-300 block text-[11px] font-extrabold uppercase tracking-wide">
+                            Your Unique Virtual Account No (VAN)
+                          </span>
+                          <span className="font-mono font-black text-[#264baa] dark:text-blue-200 text-lg tracking-wider">
+                            {iciciVanDetails?.virtual_account_number || `SLRK${(user?.whatsapp || user?.mobile || '7777939842').slice(-10)}`}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyText(iciciVanDetails?.virtual_account_number || `SLRK${(user?.whatsapp || user?.mobile || '7777939842').slice(-10)}`, "van")}
+                          className="px-3 py-2 bg-[#264baa] hover:bg-[#1f3f91] text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-md shadow-[#264baa]/30 transition-all active:scale-95"
+                        >
+                          {copiedField === "van" ? <FiCheck /> : <FiCopy />}
+                          <span>{copiedField === "van" ? "Copied" : "Copy VAN"}</span>
+                        </button>
+                      </div>
+
+                      <div className="bg-surface p-3.5 rounded-xl border border-border flex justify-between items-center md:col-span-2">
+                        <div>
+                          <span className="text-text-muted block text-[11px] font-medium">IFSC Code</span>
+                          <span className="font-mono font-black text-text-primary dark:text-white text-base">
+                            {iciciVanDetails?.ifsc_code || "ICIC0000104"}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyText(iciciVanDetails?.ifsc_code || "ICIC0000104", "ifsc")}
+                          className="p-1.5 text-text-secondary hover:text-[#264baa] rounded-lg hover:bg-surface-hover transition-colors"
+                          title="Copy IFSC Code"
+                        >
+                          {copiedField === "ifsc" ? <FiCheck className="text-emerald-500" /> : <FiCopy />}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Real-time SSE Listening Notice */}
+                    <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl flex items-center gap-3 text-xs text-emerald-800 dark:text-emerald-300">
+                      <span className="flex h-2.5 w-2.5 relative shrink-0">
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-75"></span>
+                        <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-600"></span>
+                      </span>
+                      <span>
+                        <strong>Real-time Payment Listener Active:</strong> Transfer ₹{calculatedDiscounts.finalTotal.toLocaleString("en-IN")} directly from your net banking / UPI app to the VAN above. Your order will be detected and confirmed automatically.
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Offline Company Bank Transfer Details Card */}
+                {(effectivePaymentMode === "offline" || (effectivePaymentMode === "both" && selectedPaymentMethod === "offline")) && (
+                  <div className="bg-surface p-5 sm:p-6 rounded-2xl border border-border shadow-sm space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+                      <div>
+                        <h3 className="text-lg font-black text-text-primary dark:text-white flex items-center gap-2">
+                          <FiUploadCloud className="text-primary" /> Company Escrow Bank Account Details
+                        </h3>
+                        <p className="text-xs text-text-secondary mt-0.5">
+                          Transfer exact order amount to our verified current account via RTGS / NEFT / IMPS
+                        </p>
+                      </div>
+                      <span className="text-xs font-bold text-amber-600 dark:text-amber-400 bg-amber-500/10 px-3 py-1 rounded-lg border border-amber-500/20">
+                        Accounts Team Verification Required
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 text-xs">
+                      <div className="bg-surface-hover p-3.5 rounded-xl border border-border flex justify-between items-center">
+                        <div>
+                          <span className="text-text-muted block text-[11px] font-medium">Beneficiary Name (Account Holder)</span>
+                          <span className="font-bold text-text-primary dark:text-white text-sm">{bankDetails.account_name}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyText(bankDetails.account_name, "acc_name")}
+                          className="p-1.5 text-text-secondary hover:text-primary rounded-lg transition-colors"
+                        >
+                          {copiedField === "acc_name" ? <FiCheck className="text-emerald-500" /> : <FiCopy />}
+                        </button>
+                      </div>
+
+                      {bankDetails.bank_name ? (
+                        <div className="bg-surface-hover p-3.5 rounded-xl border border-border flex justify-between items-center">
+                          <div>
+                            <span className="text-text-muted block text-[11px] font-medium">Bank Name</span>
+                            <span className="font-bold text-text-primary dark:text-white text-sm">{bankDetails.bank_name}</span>
+                          </div>
+                        </div>
+                      ) : null}
+
+                      <div className="bg-surface-hover p-3.5 rounded-xl border border-border flex justify-between items-center">
+                        <div>
+                          <span className="text-text-muted block text-[11px] font-medium">Account Number</span>
+                          <span className="font-mono font-black text-text-primary dark:text-white text-base">
+                            {bankDetails.account_number}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyText(bankDetails.account_number, "acc_no")}
+                          className="p-1.5 text-text-secondary hover:text-primary rounded-lg transition-colors"
+                        >
+                          {copiedField === "acc_no" ? <FiCheck className="text-emerald-500" /> : <FiCopy />}
+                        </button>
+                      </div>
+
+                      <div className="bg-surface-hover p-3.5 rounded-xl border border-border flex justify-between items-center">
+                        <div>
+                          <span className="text-text-muted block text-[11px] font-medium">IFSC Code</span>
+                          <span className="font-mono font-black text-text-primary dark:text-white text-base">
+                            {bankDetails.ifsc_code}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyText(bankDetails.ifsc_code, "ifsc_offline")}
+                          className="p-1.5 text-text-secondary hover:text-primary rounded-lg transition-colors"
+                        >
+                          {copiedField === "ifsc_offline" ? <FiCheck className="text-emerald-500" /> : <FiCopy />}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Checkout Submission Form */}
+              <form onSubmit={handleSubmitOfflineOrder} className="space-y-6">
+                {/* Step 1: Delivery & Installation Site Address */}
+                <div className="bg-surface p-6 rounded-2xl border border-border shadow-sm space-y-4">
+                  <div className="border-b border-border pb-3 flex items-center justify-between">
+                    <div>
+                      <h3 className="text-lg font-black text-text-primary dark:text-white flex items-center gap-2">
+                        <FiMapPin className="text-primary" /> Step 1: Delivery Site Address
+                      </h3>
+                      <p className="text-xs text-text-secondary mt-0.5">
+                        Physical site location where the solar kit equipment will be dispatched and delivered.
+                      </p>
+                    </div>
+                    <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 bg-primary/10 text-primary rounded-md">
+                      Required
                     </span>
-                    <h3 className="text-lg sm:text-xl font-black text-text-primary dark:text-white mt-1.5 flex items-center gap-2">
-                      <FiDollarSign className="text-[#264baa] dark:text-blue-400" /> Transfer to ICICI Virtual Account
-                    </h3>
                   </div>
-                  <span className="text-xs font-bold text-[#264baa] dark:text-blue-300 bg-[#264baa]/10 px-3 py-1.5 rounded-lg border border-[#264baa]/30 shadow-sm">
-                    Zero Gateway Fees • Real-Time Auto Confirmation
-                  </span>
+
+                  <div className="space-y-4">
+                    {/* ── Module 1.1: Fulfillment Modes Selection ── */}
+                    <div className="space-y-3 pb-3 border-b border-border">
+                      <label className="block text-xs font-black uppercase tracking-wider text-text-secondary">
+                        Select Delivery Fulfillment Mode <span className="text-red-500">*</span>
+                      </label>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {/* Mode 1: Direct Site Address / Pincode Delivery */}
+                        <div
+                          onClick={() => setFulfillmentMode("direct_site")}
+                          className={`p-4 rounded-2xl border-2 transition-all cursor-pointer relative flex flex-col justify-between ${fulfillmentMode === "direct_site"
+                            ? "border-primary bg-primary/5 shadow-md ring-2 ring-primary/20"
+                            : "border-border bg-surface hover:border-primary/50"
+                            }`}
+                        >
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between">
+                              <span className="text-2xl">🚚</span>
+                              <span className={`w-4 h-4 rounded-full border flex items-center justify-center ${fulfillmentMode === "direct_site" ? "border-primary bg-primary text-white" : "border-border"
+                                }`}>
+                                {fulfillmentMode === "direct_site" && <FiCheck size={10} />}
+                              </span>
+                            </div>
+                            <h4 className="font-extrabold text-sm text-text-primary">Direct Site Delivery</h4>
+                            <p className="text-[11px] text-text-secondary leading-relaxed">
+                              Transport directly unloaded at the installation site address or pincode.
+                            </p>
+                          </div>
+                          <div className="mt-3 pt-2 border-t border-border/60 text-[10px] text-emerald-600 font-bold flex items-center gap-1">
+                            <FiCheckCircle /> Site Pincode Delivery
+                          </div>
+                        </div>
+
+                        {/* Mode 2: EPC Warehouse / Self Warehouse */}
+                        <div
+                          onClick={() => setFulfillmentMode("epc_warehouse")}
+                          className={`p-4 rounded-2xl border-2 transition-all cursor-pointer relative flex flex-col justify-between ${fulfillmentMode === "epc_warehouse"
+                            ? "border-primary bg-primary/5 shadow-md ring-2 ring-primary/20"
+                            : "border-border bg-surface hover:border-primary/50"
+                            }`}
+                        >
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between">
+                              <span className="text-2xl">🏭</span>
+                              <span className={`w-4 h-4 rounded-full border flex items-center justify-center ${fulfillmentMode === "epc_warehouse" ? "border-primary bg-primary text-white" : "border-border"
+                                }`}>
+                                {fulfillmentMode === "epc_warehouse" && <FiCheck size={10} />}
+                              </span>
+                            </div>
+                            <h4 className="font-extrabold text-sm text-text-primary">EPC Warehouse / Self Depot</h4>
+                            <p className="text-[11px] text-text-secondary leading-relaxed">
+                              Direct bulk dispatch to your company depot or contractor warehouse.
+                            </p>
+                          </div>
+                          <div className="mt-3 pt-2 border-t border-border/60 text-[10px] text-text-muted">
+                            Central Direct Dispatch
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Capacity Warning Banner if EPC Warehouse is full */}
+                      {fulfillmentMode === "epc_warehouse" && capacityResult?.allowed === false && (
+                        <div className="p-3 bg-amber-500/10 border-2 border-amber-500/30 rounded-xl text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2 animate-in fade-in duration-200">
+                          <FiAlertTriangle className="text-amber-600 text-base shrink-0 mt-0.5" />
+                          <div>
+                            <strong className="block font-bold">EPC Warehouse at capacity limit.</strong>
+                            <span>
+                              {capacityResult?.reason || "Current stored inventory and incoming reserved commitments have reached storage limits."} Please select <strong>Direct Site Delivery</strong> above.
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Order Load Metrics Pill */}
+                      <div className="bg-surface-hover/60 p-2.5 rounded-xl border border-border flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="text-text-muted font-medium">Order Load Metrics:</span>
+                        <div className="flex items-center gap-3 font-semibold text-text-primary">
+                          <span>📦 <strong>{orderLoadMetrics.total_kits}</strong> Kits</span>
+                          <span>⚡ <strong>{orderLoadMetrics.total_kw.toFixed(1)}</strong> kW</span>
+                          <span>⚖️ <strong>{orderLoadMetrics.total_weight_kg.toFixed(0)}</strong> kg Payload</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
+                        Site Street Address / Plot / Industrial Area <span className="text-red-500">*</span>
+                      </label>
+                      <CustomInput
+                        placeholder="e.g. Survey No. 42, GIDC Industrial Estate, Ring Road"
+                        value={deliveryAddress.line}
+                        onChange={(e) => setDeliveryAddress((prev) => ({ ...prev, line: e.target.value }))}
+                        required
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
+                          Delivery PIN Code <span className="text-red-500">*</span>
+                        </label>
+                        <DistrictPincodeSelect
+                          value={deliveryAddress.pincode}
+                          onChange={(pin) => setDeliveryAddress((prev) => ({ ...prev, pincode: pin }))}
+                          districtId={checkoutDistrictId}
+                          districtName={deliveryAddress.district_name || selectedDistrict?.name || ""}
+                          stateId={checkoutStateId}
+                          stateName={deliveryAddress.state_name || selectedState?.name || ""}
+                          onPincodesLoaded={handleDistrictPincodesLoaded}
+                          error={pincodeValidationError}
+                          required
+                        />
+                        {pincodeValidationError && (
+                          <p className="text-[11px] font-bold text-red-600 mt-1">{pincodeValidationError}</p>
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
+                          District / City
+                        </label>
+                        <CustomInput
+                          placeholder="e.g. Ahmedabad"
+                          value={deliveryAddress.district_name}
+                          onChange={(e) => setDeliveryAddress((prev) => ({ ...prev, district_name: e.target.value }))}
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
+                          State
+                        </label>
+                        <CustomInput
+                          placeholder="e.g. Gujarat"
+                          value={deliveryAddress.state_name}
+                          onChange={(e) => setDeliveryAddress((prev) => ({ ...prev, state_name: e.target.value }))}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
+                          Site Contact Person
+                        </label>
+                        <CustomInput
+                          placeholder="Receiver / Site Engineer Name"
+                          value={deliveryAddress.contact_name}
+                          onChange={(e) => setDeliveryAddress((prev) => ({ ...prev, contact_name: e.target.value }))}
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
+                          Site Contact Phone / WhatsApp <span className="text-red-500">*</span>
+                        </label>
+                        <CustomInput
+                          placeholder="e.g. 7777939842"
+                          value={deliveryAddress.contact_phone}
+                          onChange={(e) => setDeliveryAddress((prev) => ({ ...prev, contact_phone: e.target.value }))}
+                          required
+                        />
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 text-xs">
-                  <div className="bg-surface p-3.5 rounded-xl border border-border flex justify-between items-center">
-                    <div>
-                      <span className="text-text-muted block text-[11px] font-medium">Beneficiary Name</span>
-                      <span className="font-bold text-text-primary dark:text-white text-sm">
-                        {iciciVanDetails?.beneficiary_name || "SolarKits Technologies Pvt Ltd"}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleCopyText(iciciVanDetails?.beneficiary_name || "SolarKits Technologies Pvt Ltd", "name")}
-                      className="p-1.5 text-text-secondary hover:text-[#264baa] rounded-lg hover:bg-surface-hover transition-colors"
-                      title="Copy Beneficiary Name"
-                    >
-                      {copiedField === "name" ? <FiCheck className="text-emerald-500" /> : <FiCopy />}
-                    </button>
-                  </div>
-
-                  <div className="bg-surface p-3.5 rounded-xl border border-border flex justify-between items-center">
-                    <div>
-                      <span className="text-text-muted block text-[11px] font-medium">Bank & Branch</span>
-                      <span className="font-bold text-text-primary dark:text-white text-sm">
-                        {iciciVanDetails?.bank_name || "ICICI Bank"}, {iciciVanDetails?.branch_name || "CMS Branch, Mumbai"}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="bg-[#264baa]/10 dark:bg-[#264baa]/20 p-4 rounded-xl border-2 border-[#264baa]/50 flex justify-between items-center shadow-sm md:col-span-2">
-                    <div>
-                      <span className="text-[#264baa] dark:text-blue-300 block text-[11px] font-extrabold uppercase tracking-wide">
-                        Your Unique Virtual Account No (VAN)
-                      </span>
-                      <span className="font-mono font-black text-[#264baa] dark:text-blue-200 text-lg tracking-wider">
-                        {iciciVanDetails?.virtual_account_number || `SLRK${(user?.whatsapp || user?.mobile || '7777939842').slice(-10)}`}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleCopyText(iciciVanDetails?.virtual_account_number || `SLRK${(user?.whatsapp || user?.mobile || '7777939842').slice(-10)}`, "van")}
-                      className="px-3 py-2 bg-[#264baa] hover:bg-[#1f3f91] text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-md shadow-[#264baa]/30 transition-all active:scale-95"
-                    >
-                      {copiedField === "van" ? <FiCheck /> : <FiCopy />}
-                      <span>{copiedField === "van" ? "Copied" : "Copy VAN"}</span>
-                    </button>
-                  </div>
-
-                  <div className="bg-surface p-3.5 rounded-xl border border-border flex justify-between items-center md:col-span-2">
-                    <div>
-                      <span className="text-text-muted block text-[11px] font-medium">IFSC Code</span>
-                      <span className="font-mono font-black text-text-primary dark:text-white text-base">
-                        {iciciVanDetails?.ifsc_code || "ICIC0000104"}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleCopyText(iciciVanDetails?.ifsc_code || "ICIC0000104", "ifsc")}
-                      className="p-1.5 text-text-secondary hover:text-[#264baa] rounded-lg hover:bg-surface-hover transition-colors"
-                      title="Copy IFSC Code"
-                    >
-                      {copiedField === "ifsc" ? <FiCheck className="text-emerald-500" /> : <FiCopy />}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Real-time SSE Listening Notice */}
-                <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl flex items-center gap-3 text-xs text-emerald-800 dark:text-emerald-300">
-                  <span className="flex h-2.5 w-2.5 relative shrink-0">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-600"></span>
-                  </span>
-                  <span>
-                    <strong>Real-time Payment Listener Active:</strong> Transfer ₹{calculatedDiscounts.finalTotal.toLocaleString("en-IN")} directly from your net banking / UPI app to the VAN above. Your order will be detected and confirmed automatically.
-                  </span>
-                </div>
-              </div>
-            )}
-
-            {/* Offline Company Bank Transfer Details Card */}
-            {(effectivePaymentMode === "offline" || (effectivePaymentMode === "both" && selectedPaymentMethod === "offline")) && (
-              <div className="bg-surface p-5 sm:p-6 rounded-2xl border border-border shadow-sm space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
-                  <div>
+                {/* Step 2: Payment Receipt Upload & UTR Submission Form */}
+                <div className="bg-surface p-6 rounded-2xl border border-border shadow-sm space-y-5">
+                  <div className="border-b border-border pb-3">
                     <h3 className="text-lg font-black text-text-primary dark:text-white flex items-center gap-2">
-                      <FiUploadCloud className="text-primary" /> Company Escrow Bank Account Details
+                      <FiUploadCloud className="text-primary" /> {isTrialOrder ? "Step 2: Full Payment & Receipt Upload (Trial Order)" : "Step 2: Payment Milestones & Receipt Upload"}
                     </h3>
                     <p className="text-xs text-text-secondary mt-0.5">
-                      Transfer exact order amount to our verified current account via RTGS / NEFT / IMPS
+                      {isTrialOrder
+                        ? "Trial kit orders require 100% upfront payment (materials + freight). Payment milestones do not apply."
+                        : "Admin-configured payment milestones applied. Pay advance to confirm order; remaining balance due before warehouse dispatch."}
                     </p>
                   </div>
-                  <span className="text-xs font-bold text-amber-600 dark:text-amber-400 bg-amber-500/10 px-3 py-1 rounded-lg border border-amber-500/20">
-                    Accounts Team Verification Required
-                  </span>
-                </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 text-xs">
-                  <div className="bg-surface-hover p-3.5 rounded-xl border border-border flex justify-between items-center">
-                    <div>
-                      <span className="text-text-muted block text-[11px] font-medium">Beneficiary Name (Account Holder)</span>
-                      <span className="font-bold text-text-primary dark:text-white text-sm">{bankDetails.account_name}</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleCopyText(bankDetails.account_name, "acc_name")}
-                      className="p-1.5 text-text-secondary hover:text-primary rounded-lg transition-colors"
-                    >
-                      {copiedField === "acc_name" ? <FiCheck className="text-emerald-500" /> : <FiCopy />}
-                    </button>
-                  </div>
-
-                  {bankDetails.bank_name ? (
-                    <div className="bg-surface-hover p-3.5 rounded-xl border border-border flex justify-between items-center">
-                      <div>
-                        <span className="text-text-muted block text-[11px] font-medium">Bank Name</span>
-                        <span className="font-bold text-text-primary dark:text-white text-sm">{bankDetails.bank_name}</span>
-                      </div>
-                    </div>
-                  ) : null}
-
-                  <div className="bg-surface-hover p-3.5 rounded-xl border border-border flex justify-between items-center">
-                    <div>
-                      <span className="text-text-muted block text-[11px] font-medium">Account Number</span>
-                      <span className="font-mono font-black text-text-primary dark:text-white text-base">
-                        {bankDetails.account_number}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleCopyText(bankDetails.account_number, "acc_no")}
-                      className="p-1.5 text-text-secondary hover:text-primary rounded-lg transition-colors"
-                    >
-                      {copiedField === "acc_no" ? <FiCheck className="text-emerald-500" /> : <FiCopy />}
-                    </button>
-                  </div>
-
-                  <div className="bg-surface-hover p-3.5 rounded-xl border border-border flex justify-between items-center">
-                    <div>
-                      <span className="text-text-muted block text-[11px] font-medium">IFSC Code</span>
-                      <span className="font-mono font-black text-text-primary dark:text-white text-base">
-                        {bankDetails.ifsc_code}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleCopyText(bankDetails.ifsc_code, "ifsc_offline")}
-                      className="p-1.5 text-text-secondary hover:text-primary rounded-lg transition-colors"
-                    >
-                      {copiedField === "ifsc_offline" ? <FiCheck className="text-emerald-500" /> : <FiCopy />}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Checkout Submission Form */}
-          <form onSubmit={handleSubmitOfflineOrder} className="space-y-6">
-            {/* Step 1: Delivery & Installation Site Address */}
-            <div className="bg-surface p-6 rounded-2xl border border-border shadow-sm space-y-4">
-              <div className="border-b border-border pb-3 flex items-center justify-between">
-                <div>
-                  <h3 className="text-lg font-black text-text-primary dark:text-white flex items-center gap-2">
-                    <FiMapPin className="text-primary" /> Step 1: Delivery Site Address
-                  </h3>
-                  <p className="text-xs text-text-secondary mt-0.5">
-                    Physical site location where the solar kit equipment will be dispatched and delivered.
-                  </p>
-                </div>
-                <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 bg-primary/10 text-primary rounded-md">
-                  Required
-                </span>
-              </div>
-
-              <div className="space-y-4">
-                {/* ── Module 1.1: Fulfillment Modes Selection ── */}
-                <div className="space-y-3 pb-3 border-b border-border">
-                  <label className="block text-xs font-black uppercase tracking-wider text-text-secondary">
-                    Select Delivery Fulfillment Mode <span className="text-red-500">*</span>
-                  </label>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    {/* Mode 1: Direct Site Address / Pincode Delivery */}
-                    <div
-                      onClick={() => setFulfillmentMode("direct_site")}
-                      className={`p-4 rounded-2xl border-2 transition-all cursor-pointer relative flex flex-col justify-between ${fulfillmentMode === "direct_site"
-                        ? "border-primary bg-primary/5 shadow-md ring-2 ring-primary/20"
-                        : "border-border bg-surface hover:border-primary/50"
-                        }`}
-                    >
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between">
-                          <span className="text-2xl">🚚</span>
-                          <span className={`w-4 h-4 rounded-full border flex items-center justify-center ${fulfillmentMode === "direct_site" ? "border-primary bg-primary text-white" : "border-border"
-                            }`}>
-                            {fulfillmentMode === "direct_site" && <FiCheck size={10} />}
+                  {/* ── Payment Policy Card: Trial Kit (100% Full) vs Milestone Breakdown ── */}
+                  {isTrialOrder ? (
+                    <div className="bg-gradient-to-br from-emerald-500/10 via-surface to-amber-500/10 p-4 sm:p-5 rounded-2xl border border-emerald-500/30 space-y-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-1 bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 rounded-md border border-emerald-500/30 flex items-center gap-1.5">
+                            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                            Trial Kit Order Policy • 100% Upfront Payment
                           </span>
                         </div>
-                        <h4 className="font-extrabold text-sm text-text-primary">Direct Site Delivery</h4>
-                        <p className="text-[11px] text-text-secondary leading-relaxed">
-                          Transport directly unloaded at the installation site address or pincode.
-                        </p>
+                        <span className="text-xs font-bold text-text-secondary bg-surface px-3 py-1 rounded-lg border border-border">
+                          Total Order Value: <strong className="text-text-primary dark:text-white">₹{milestoneBreakdown.totalAmount.toLocaleString("en-IN")}</strong>
+                        </span>
                       </div>
-                      <div className="mt-3 pt-2 border-t border-border/60 text-[10px] text-emerald-600 font-bold flex items-center gap-1">
-                        <FiCheckCircle /> Site Pincode Delivery
-                      </div>
-                    </div>
 
-                    {/* Mode 2: EPC Warehouse / Self Warehouse */}
-                    <div
-                      onClick={() => setFulfillmentMode("epc_warehouse")}
-                      className={`p-4 rounded-2xl border-2 transition-all cursor-pointer relative flex flex-col justify-between ${fulfillmentMode === "epc_warehouse"
-                        ? "border-primary bg-primary/5 shadow-md ring-2 ring-primary/20"
-                        : "border-border bg-surface hover:border-primary/50"
-                        }`}
-                    >
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between">
-                          <span className="text-2xl">🏭</span>
-                          <span className={`w-4 h-4 rounded-full border flex items-center justify-center ${fulfillmentMode === "epc_warehouse" ? "border-primary bg-primary text-white" : "border-border"
-                            }`}>
-                            {fulfillmentMode === "epc_warehouse" && <FiCheck size={10} />}
-                          </span>
+                      <div className="p-4 rounded-xl bg-surface border border-emerald-500/20 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                        <div>
+                          <h4 className="text-sm font-extrabold text-text-primary dark:text-white flex items-center gap-1.5">
+                            <span className="text-emerald-600 dark:text-emerald-400">✓</span> Single Full Payment (No Milestone Split)
+                          </h4>
+                          <p className="text-xs text-text-secondary mt-1 max-w-xl">
+                            Trial kit orders are shipped directly from warehouse buffer stock for field quality testing. As per policy, partial milestone payments are not applicable. 100% payment is collected upfront for immediate dispatch clearance.
+                          </p>
                         </div>
-                        <h4 className="font-extrabold text-sm text-text-primary">EPC Warehouse / Self Depot</h4>
-                        <p className="text-[11px] text-text-secondary leading-relaxed">
-                          Direct bulk dispatch to your company depot or contractor warehouse.
-                        </p>
+                        <div className="text-right shrink-0 bg-emerald-500/10 border border-emerald-500/30 px-3.5 py-2 rounded-xl">
+                          <span className="text-[10px] uppercase font-bold text-emerald-700 dark:text-emerald-300 block">Payable Today</span>
+                          <span className="text-base font-black text-emerald-800 dark:text-emerald-200">
+                            ₹{milestoneBreakdown.totalAmount.toLocaleString("en-IN")}
+                          </span>
+                          <span className="text-[10px] text-text-muted block">Zero balance due later</span>
+                        </div>
                       </div>
-                      <div className="mt-3 pt-2 border-t border-border/60 text-[10px] text-text-muted">
-                        Central Direct Dispatch
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Capacity Warning Banner if EPC Warehouse is full */}
-                  {fulfillmentMode === "epc_warehouse" && capacityResult?.allowed === false && (
-                    <div className="p-3 bg-amber-500/10 border-2 border-amber-500/30 rounded-xl text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2 animate-in fade-in duration-200">
-                      <FiAlertTriangle className="text-amber-600 text-base shrink-0 mt-0.5" />
-                      <div>
-                        <strong className="block font-bold">EPC Warehouse at capacity limit.</strong>
-                        <span>
-                          {capacityResult?.reason || "Current stored inventory and incoming reserved commitments have reached storage limits."} Please select <strong>Direct Site Delivery</strong> above.
-                        </span>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Order Load Metrics Pill */}
-                  <div className="bg-surface-hover/60 p-2.5 rounded-xl border border-border flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="text-text-muted font-medium">Order Load Metrics:</span>
-                    <div className="flex items-center gap-3 font-semibold text-text-primary">
-                      <span>📦 <strong>{orderLoadMetrics.total_kits}</strong> Kits</span>
-                      <span>⚡ <strong>{orderLoadMetrics.total_kw.toFixed(1)}</strong> kW</span>
-                      <span>⚖️ <strong>{orderLoadMetrics.total_weight_kg.toFixed(0)}</strong> kg Payload</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
-                    Site Street Address / Plot / Industrial Area <span className="text-red-500">*</span>
-                  </label>
-                  <CustomInput
-                    placeholder="e.g. Survey No. 42, GIDC Industrial Estate, Ring Road"
-                    value={deliveryAddress.line}
-                    onChange={(e) => setDeliveryAddress((prev) => ({ ...prev, line: e.target.value }))}
-                    required
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
-                      Delivery PIN Code <span className="text-red-500">*</span>
-                    </label>
-                    <CustomInput
-                      placeholder="e.g. 380001"
-                      value={deliveryAddress.pincode}
-                      maxLength={6}
-                      onChange={(e) => setDeliveryAddress((prev) => ({ ...prev, pincode: e.target.value.replace(/\D/g, '') }))}
-                      required
-                      className="font-mono font-bold"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
-                      District / City
-                    </label>
-                    <CustomInput
-                      placeholder="e.g. Ahmedabad"
-                      value={deliveryAddress.district_name}
-                      onChange={(e) => setDeliveryAddress((prev) => ({ ...prev, district_name: e.target.value }))}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
-                      State
-                    </label>
-                    <CustomInput
-                      placeholder="e.g. Gujarat"
-                      value={deliveryAddress.state_name}
-                      onChange={(e) => setDeliveryAddress((prev) => ({ ...prev, state_name: e.target.value }))}
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
-                      Site Contact Person
-                    </label>
-                    <CustomInput
-                      placeholder="Receiver / Site Engineer Name"
-                      value={deliveryAddress.contact_name}
-                      onChange={(e) => setDeliveryAddress((prev) => ({ ...prev, contact_name: e.target.value }))}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
-                      Site Contact Phone / WhatsApp <span className="text-red-500">*</span>
-                    </label>
-                    <CustomInput
-                      placeholder="e.g. 7777939842"
-                      value={deliveryAddress.contact_phone}
-                      onChange={(e) => setDeliveryAddress((prev) => ({ ...prev, contact_phone: e.target.value }))}
-                      required
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Step 2: Payment Receipt Upload & UTR Submission Form */}
-            <div className="bg-surface p-6 rounded-2xl border border-border shadow-sm space-y-5">
-              <div className="border-b border-border pb-3">
-                <h3 className="text-lg font-black text-text-primary dark:text-white flex items-center gap-2">
-                  <FiUploadCloud className="text-primary" /> {isTrialOrder ? "Step 2: Full Payment & Receipt Upload (Trial Order)" : "Step 2: Payment Milestones & Receipt Upload"}
-                </h3>
-                <p className="text-xs text-text-secondary mt-0.5">
-                  {isTrialOrder
-                    ? "Trial kit orders require 100% upfront payment (materials + freight). Payment milestones do not apply."
-                    : "Admin-configured payment milestones applied. Pay advance to confirm order; remaining balance due before warehouse dispatch."}
-                </p>
-              </div>
-
-              {/* ── Payment Policy Card: Trial Kit (100% Full) vs Milestone Breakdown ── */}
-              {isTrialOrder ? (
-                <div className="bg-gradient-to-br from-emerald-500/10 via-surface to-amber-500/10 p-4 sm:p-5 rounded-2xl border border-emerald-500/30 space-y-3.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-1 bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 rounded-md border border-emerald-500/30 flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                        Trial Kit Order Policy • 100% Upfront Payment
-                      </span>
-                    </div>
-                    <span className="text-xs font-bold text-text-secondary bg-surface px-3 py-1 rounded-lg border border-border">
-                      Total Order Value: <strong className="text-text-primary dark:text-white">₹{milestoneBreakdown.totalAmount.toLocaleString("en-IN")}</strong>
-                    </span>
-                  </div>
-
-                  <div className="p-4 rounded-xl bg-surface border border-emerald-500/20 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-                    <div>
-                      <h4 className="text-sm font-extrabold text-text-primary dark:text-white flex items-center gap-1.5">
-                        <span className="text-emerald-600 dark:text-emerald-400">✓</span> Single Full Payment (No Milestone Split)
-                      </h4>
-                      <p className="text-xs text-text-secondary mt-1 max-w-xl">
-                        Trial kit orders are shipped directly from warehouse buffer stock for field quality testing. As per policy, partial milestone payments are not applicable. 100% payment is collected upfront for immediate dispatch clearance.
-                      </p>
-                    </div>
-                    <div className="text-right shrink-0 bg-emerald-500/10 border border-emerald-500/30 px-3.5 py-2 rounded-xl">
-                      <span className="text-[10px] uppercase font-bold text-emerald-700 dark:text-emerald-300 block">Payable Today</span>
-                      <span className="text-base font-black text-emerald-800 dark:text-emerald-200">
-                        ₹{milestoneBreakdown.totalAmount.toLocaleString("en-IN")}
-                      </span>
-                      <span className="text-[10px] text-text-muted block">Zero balance due later</span>
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="bg-gradient-to-br from-amber-500/10 via-surface to-blue-500/10 p-4 sm:p-5 rounded-2xl border border-amber-500/30 space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3">
-                    <div>
-                      <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 bg-amber-500/20 text-amber-700 dark:text-amber-300 rounded-md">
-                        Official Payment Milestone Policy
-                      </span>
-                      <h4 className="text-sm font-black text-text-primary dark:text-white mt-1">
-                        {milestoneConfig?.rule_name || "Product Payment Milestone Schedule"}
-                      </h4>
-                    </div>
-                    <span className="text-xs font-bold text-text-secondary bg-surface px-2.5 py-1 rounded-lg border border-border">
-                      Total Order Value: <strong className="text-text-primary dark:text-white">₹{milestoneBreakdown.totalAmount.toLocaleString("en-IN")}</strong>
-                    </span>
-                  </div>
-
-                  {/* Milestone Stepper */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                    {/* Milestone 1 (Advance) */}
-                    <div className={`p-3.5 rounded-xl border-2 transition-all ${!payFullAmount ? "bg-amber-500/10 border-amber-500 ring-2 ring-amber-500/20 shadow-sm" : "bg-surface border-border"}`}>
-                      <div className="flex items-center justify-between mb-1.5">
-                        <span className="font-extrabold uppercase tracking-wider text-[11px] text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
-                          <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
-                          {milestoneBreakdown.m1Title} ({milestoneBreakdown.m1Pct}%)
-                        </span>
-                        <span className="font-black text-amber-800 dark:text-amber-200 text-sm">
-                          ₹{milestoneBreakdown.advanceAmount.toLocaleString("en-IN")}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-text-secondary leading-relaxed">
-                        {milestoneBreakdown.m1Desc}
-                      </p>
-                      <div className="mt-2 text-[10px] font-bold text-amber-700 dark:text-amber-400">
-                        ● Status: Due Now at Order Placement
-                      </div>
-                    </div>
-
-                    {/* Milestone 2 (Before Dispatch) */}
-                    <div className={`p-3.5 rounded-xl border transition-all ${payFullAmount ? "bg-blue-500/10 border-blue-500 ring-2 ring-blue-500/20 shadow-sm" : "bg-surface border-border"}`}>
-                      <div className="flex items-center justify-between mb-1.5">
-                        <span className="font-extrabold uppercase tracking-wider text-[11px] text-blue-700 dark:text-blue-300 flex items-center gap-1.5">
-                          <span className="w-2 h-2 rounded-full bg-blue-500"></span>
-                          {milestoneBreakdown.m2Title} ({milestoneBreakdown.m2Pct}%)
-                        </span>
-                        <span className="font-black text-blue-800 dark:text-blue-200 text-sm">
-                          ₹{milestoneBreakdown.remainingAmount.toLocaleString("en-IN")}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-text-secondary leading-relaxed">
-                        {milestoneBreakdown.m2Desc}
-                      </p>
-                      <div className="mt-2 text-[10px] font-bold text-blue-700 dark:text-blue-400">
-                        ○ Status: Due Before Warehouse Dispatch
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Payment Selection Options */}
-                  <div className="pt-2 border-t border-border/60 flex flex-col sm:flex-row gap-3">
-                    <label
-                      onClick={() => setPayFullAmount(false)}
-                      className={`flex-1 flex items-center gap-2.5 p-3 rounded-xl border cursor-pointer transition-all ${!payFullAmount ? "border-amber-500 bg-amber-500/5 font-bold text-amber-900 dark:text-amber-200" : "border-border bg-surface text-text-secondary"}`}
-                    >
-                      <input
-                        type="radio"
-                        name="payment_plan"
-                        checked={!payFullAmount}
-                        onChange={() => setPayFullAmount(false)}
-                        className="text-amber-600 focus:ring-amber-500"
-                      />
-                      <div className="text-xs">
-                        <span className="block font-bold">Pay {milestoneBreakdown.m1Pct}% Advance (₹{milestoneBreakdown.advanceAmount.toLocaleString("en-IN")})</span>
-                        <span className="text-[10px] font-normal opacity-80">Remaining ₹{milestoneBreakdown.remainingAmount.toLocaleString("en-IN")} payable before dispatch</span>
-                      </div>
-                    </label>
-
-                    <label
-                      onClick={() => setPayFullAmount(true)}
-                      className={`flex-1 flex items-center gap-2.5 p-3 rounded-xl border cursor-pointer transition-all ${payFullAmount ? "border-blue-500 bg-blue-500/5 font-bold text-blue-900 dark:text-blue-200" : "border-border bg-surface text-text-secondary"}`}
-                    >
-                      <input
-                        type="radio"
-                        name="payment_plan"
-                        checked={payFullAmount}
-                        onChange={() => setPayFullAmount(true)}
-                        className="text-blue-600 focus:ring-blue-500"
-                      />
-                      <div className="text-xs">
-                        <span className="block font-bold">Pay 100% Full Order (₹{milestoneBreakdown.totalAmount.toLocaleString("en-IN")})</span>
-                        <span className="text-[10px] font-normal opacity-80">Clear full payment now for direct express dispatch</span>
-                      </div>
-                    </label>
-                  </div>
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
-                    UTR / Transaction Ref No. <span className="text-red-500">*</span>
-                  </label>
-                  <CustomInput
-                    placeholder="e.g. HDFC0001928374 or 239847192834"
-                    value={utrNumber}
-                    onChange={(e) => setUtrNumber(e.target.value.toUpperCase())}
-                    required
-                    className="font-mono uppercase font-bold"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="block text-xs font-bold text-text-primary dark:text-white">
-                      Amount Paid (₹) <span className="text-red-500">*</span>
-                    </label>
-                    <span className="text-[10px] text-text-muted font-bold flex items-center gap-1">
-                      🔒 Fixed / System Calculated
-                    </span>
-                  </div>
-                  <CustomInput
-                    type="number"
-                    placeholder="Order Total Amount"
-                    value={amountPaid}
-                    readOnly
-                    className="font-bold font-mono"
-                  />
-                  <p className="text-[10px] text-text-secondary mt-1">
-                    {isTrialOrder
-                      ? "✓ Locked at 100% Full Payment for Trial Kit (No balance due)."
-                      : `Amount is locked based on your selected preference (${!payFullAmount ? `${milestoneBreakdown.m1Pct}% Advance` : "100% Full Payment"}).`}
-                  </p>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
-                    Payment Date <span className="text-red-500">*</span>
-                  </label>
-                  <CustomInput
-                    type="date"
-                    value={paymentDate}
-                    onChange={(e) => setPaymentDate(e.target.value)}
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
-                    Sender Bank Name
-                  </label>
-                  <CustomInput
-                    placeholder="e.g. State Bank of India / ICICI"
-                    value={senderBankName}
-                    onChange={(e) => setSenderBankName(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              {/* Receipt Upload Box */}
-              <div className="space-y-2">
-                <label className="block text-xs font-bold text-text-primary dark:text-white">
-                  Upload Payment Transfer Receipt / Screenshot <span className="text-red-500">*</span>
-                </label>
-
-                <div className="border-2 border-dashed border-border hover:border-primary rounded-2xl p-5 text-center transition-colors bg-surface-hover cursor-pointer relative">
-                  <input
-                    type="file"
-                    accept="image/*,application/pdf"
-                    onChange={handleFileChange}
-                    required={!receiptFile}
-                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                  />
-                  {receiptPreview ? (
-                    <div className="space-y-2">
-                      <img src={receiptPreview} alt="Receipt preview" className="max-h-36 mx-auto rounded-lg object-contain border border-border" />
-                      <p className="text-xs font-bold text-primary">{receiptFile?.name}</p>
-                      <p className="text-[11px] text-text-muted">Click to change receipt file</p>
-                    </div>
-                  ) : receiptFile ? (
-                    <div className="flex items-center justify-center gap-2 text-primary font-bold text-sm">
-                      <FiFileText size={24} />
-                      <span>{receiptFile.name} (Ready to upload)</span>
                     </div>
                   ) : (
-                    <div className="space-y-1.5">
-                      <FiUploadCloud size={32} className="mx-auto text-primary" />
-                      <p className="text-xs font-bold text-text-primary dark:text-white">
-                        Drag & Drop payment receipt or <span className="text-primary underline">browse</span>
-                      </p>
-                      <p className="text-[11px] text-text-muted">Supports JPG, PNG, PDF (Max 10MB)</p>
+                    <div className="bg-gradient-to-br from-amber-500/10 via-surface to-blue-500/10 p-4 sm:p-5 rounded-2xl border border-amber-500/30 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3">
+                        <div>
+                          <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 bg-amber-500/20 text-amber-700 dark:text-amber-300 rounded-md">
+                            Official Payment Milestone Policy
+                          </span>
+                          <h4 className="text-sm font-black text-text-primary dark:text-white mt-1">
+                            {milestoneConfig?.rule_name || "Product Payment Milestone Schedule"}
+                          </h4>
+                        </div>
+                        <span className="text-xs font-bold text-text-secondary bg-surface px-2.5 py-1 rounded-lg border border-border">
+                          Total Order Value: <strong className="text-text-primary dark:text-white">₹{milestoneBreakdown.totalAmount.toLocaleString("en-IN")}</strong>
+                        </span>
+                      </div>
+
+                      {/* Milestone Stepper */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                        {/* Milestone 1 (Advance) */}
+                        <div className="p-3.5 rounded-xl border-2 transition-all bg-amber-500/10 border-amber-500 ring-2 ring-amber-500/20 shadow-sm">
+                          <div className="flex items-center justify-between mb-1.5">
+                            <span className="font-extrabold uppercase tracking-wider text-[11px] text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+                              <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
+                              {milestoneBreakdown.m1Title} ({milestoneBreakdown.m1Pct}%)
+                            </span>
+                            <span className="font-black text-amber-800 dark:text-amber-200 text-sm">
+                              ₹{milestoneBreakdown.advanceAmount.toLocaleString("en-IN")}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-text-secondary leading-relaxed">
+                            {milestoneBreakdown.m1Desc}
+                          </p>
+                          <div className="mt-2 text-[10px] font-bold text-amber-700 dark:text-amber-400">
+                            ● Status: Due Now at Order Placement
+                          </div>
+                        </div>
+
+                        {/* Milestone 2 (Before Dispatch — Strictly locked until order reaches Ready for Dispatch) */}
+                        <div className="relative select-none pointer-events-none">
+                          <div className="p-3.5 rounded-xl border transition-all bg-surface border-border blur-[2.5px] opacity-55">
+                            <div className="flex items-center justify-between mb-1.5">
+                              <span className="font-extrabold uppercase tracking-wider text-[11px] text-blue-700 dark:text-blue-300 flex items-center gap-1.5">
+                                <span className="w-2 h-2 rounded-full bg-blue-500"></span>
+                                {milestoneBreakdown.m2Title} ({milestoneBreakdown.m2Pct}%)
+                              </span>
+                              <span className="font-black text-blue-800 dark:text-blue-200 text-sm">
+                                ₹{milestoneBreakdown.remainingAmount.toLocaleString("en-IN")}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-text-secondary leading-relaxed">
+                              {milestoneBreakdown.m2Desc}
+                            </p>
+                            <div className="mt-2 text-[10px] font-bold text-blue-700 dark:text-blue-400">
+                              ○ Status: Due Before Warehouse Dispatch
+                            </div>
+                          </div>
+                          <div className="absolute inset-0 flex items-center justify-center">
+                            <span className="px-3 py-1.5 rounded-full bg-slate-900/85 text-white text-[11px] font-bold shadow-md flex items-center gap-1.5">
+                              <FiLock size={12} className="text-amber-400 shrink-0" />
+                              Unlocks for 2nd Payment (Before Dispatch)
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Milestone Checkout Payment Policy Summary (2nd Payment Locked Until Dispatch) */}
+                      <div className="pt-2 border-t border-border/60 flex flex-col sm:flex-row gap-3">
+                        <div className="flex-1 flex items-center gap-2.5 p-3 rounded-xl border border-amber-500 bg-amber-500/5 font-bold text-amber-900 dark:text-amber-200">
+                          <span className="w-4 h-4 rounded-full bg-amber-500 text-white flex items-center justify-center shrink-0">
+                            <FiCheck size={10} />
+                          </span>
+                          <div className="text-xs">
+                            <span className="block font-bold">Pay {milestoneBreakdown.m1Pct}% Advance Now (₹{milestoneBreakdown.advanceAmount.toLocaleString("en-IN")})</span>
+                            <span className="text-[10px] font-normal opacity-80">Required at checkout to confirm order & initiate procurement</span>
+                          </div>
+                        </div>
+
+                        <div
+                          aria-disabled="true"
+                          className="flex-1 flex items-center gap-2.5 p-3 rounded-xl border border-border bg-surface-hover/70 text-text-muted cursor-not-allowed opacity-80 select-none"
+                          title="2nd payment unlocks only when order reaches Ready for Dispatch stage"
+                        >
+                          <FiLock size={15} className="text-amber-500 shrink-0" />
+                          <div className="text-xs">
+                            <span className="block font-bold text-text-secondary">
+                              2nd Payment ({milestoneBreakdown.m2Pct}% — ₹{milestoneBreakdown.remainingAmount.toLocaleString("en-IN")}) Locked
+                            </span>
+                            <span className="text-[10px] font-normal opacity-85">
+                              Unlocks only after warehouse marks order Ready for Dispatch
+                            </span>
+                          </div>
+                        </div>
+                      </div>
                     </div>
                   )}
-                </div>
-              </div>
 
-              <Button
-                type="submit"
-                variant="primary"
-                size="lg"
-                fullWidth
-                loading={submitting}
-                className="py-4 shadow-lg font-black text-base"
-              >
-                Submit Payment for Accounts Verification
-              </Button>
-            </div>
-          </form>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
+                        UTR / Transaction Ref No. <span className="text-red-500">*</span>
+                      </label>
+                      <CustomInput
+                        placeholder="e.g. HDFC0001928374 or 239847192834"
+                        value={utrNumber}
+                        maxLength={22}
+                        onChange={(e) => setUtrNumber(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
+                        required
+                        className={`font-mono uppercase font-bold ${utrValidationError ? "border-red-500" : ""}`}
+                      />
+                      {utrValidationError && (
+                        <p className="text-[11px] font-bold text-red-600 mt-1">{utrValidationError}</p>
+                      )}
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="block text-xs font-bold text-text-primary dark:text-white">
+                          Amount Paid (₹) <span className="text-red-500">*</span>
+                        </label>
+                        <span className="text-[10px] text-text-muted font-bold flex items-center gap-1">
+                          🔒 Fixed / System Calculated
+                        </span>
+                      </div>
+                      <CustomInput
+                        type="number"
+                        placeholder="Order Total Amount"
+                        value={amountPaid}
+                        readOnly
+                        className="font-bold font-mono"
+                      />
+                      <p className="text-[10px] text-text-secondary mt-1">
+                        {isTrialOrder
+                          ? "✓ Locked at 100% Full Payment for Trial Kit (No balance due)."
+                          : `Amount is locked based on Milestone 1 (${milestoneBreakdown.m1Pct}% Advance). Remaining ${milestoneBreakdown.m2Pct}% unlocks before dispatch.`}
+                      </p>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
+                        Payment Date <span className="text-red-500">*</span>
+                      </label>
+                      <CustomInput
+                        type="date"
+                        value={paymentDate}
+                        onChange={(e) => setPaymentDate(e.target.value)}
+                        required
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-text-primary dark:text-white mb-1.5">
+                        Sender Bank Name
+                      </label>
+                      <CustomInput
+                        placeholder="e.g. State Bank of India / ICICI"
+                        value={senderBankName}
+                        onChange={(e) => setSenderBankName(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Receipt Upload Box */}
+                  <div className="space-y-2">
+                    <label className="block text-xs font-bold text-text-primary dark:text-white">
+                      Upload Payment Transfer Receipt / Screenshot <span className="text-red-500">*</span>
+                    </label>
+
+                    <div className="border-2 border-dashed border-border hover:border-primary rounded-2xl p-5 text-center transition-colors bg-surface-hover cursor-pointer relative">
+                      <input
+                        type="file"
+                        accept="image/*,application/pdf"
+                        onChange={handleFileChange}
+                        required={!receiptFile}
+                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                      />
+                      {receiptPreview ? (
+                        <div className="space-y-2">
+                          <img src={receiptPreview} alt="Receipt preview" className="max-h-36 mx-auto rounded-lg object-contain border border-border" />
+                          <p className="text-xs font-bold text-primary">{receiptFile?.name}</p>
+                          <p className="text-[11px] text-text-muted">Click to change receipt file</p>
+                        </div>
+                      ) : receiptFile ? (
+                        <div className="flex items-center justify-center gap-2 text-primary font-bold text-sm">
+                          <FiFileText size={24} />
+                          <span>{receiptFile.name} (Ready to upload)</span>
+                        </div>
+                      ) : (
+                        <div className="space-y-1.5">
+                          <FiUploadCloud size={32} className="mx-auto text-primary" />
+                          <p className="text-xs font-bold text-text-primary dark:text-white">
+                            Drag & Drop payment receipt or <span className="text-primary underline">browse</span>
+                          </p>
+                          <p className="text-[11px] text-text-muted">Supports JPG, PNG, PDF (Max 10MB)</p>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="lg"
+                    fullWidth
+                    loading={submitting}
+                    className="py-4 shadow-lg font-black text-base"
+                  >
+                    Submit Payment for Accounts Verification
+                  </Button>
+                </div>
+              </form>
+            </>
+          )}
         </div>
 
         {/* Right Column: Totals Summary & Coupon */}
@@ -2246,7 +2443,7 @@ export default function CheckOut() {
                       ₹{milestoneBreakdown.advanceAmount.toLocaleString("en-IN")}
                     </span>
                   </div>
-                  {!payFullAmount && (
+                  {milestoneBreakdown.remainingAmount > 0 && (
                     <div className="flex justify-between items-center text-[11px] text-text-secondary pt-1 border-t border-amber-500/10">
                       <span>Milestone 2 Before Dispatch ({milestoneBreakdown.m2Pct}%):</span>
                       <span className="font-bold text-text-primary dark:text-white">
@@ -2259,7 +2456,7 @@ export default function CheckOut() {
               <div className="flex justify-between items-baseline pt-1">
                 <span className="font-black text-text-primary dark:text-white">Amount Due Today:</span>
                 <span className="text-2xl font-black text-primary">
-                  ₹{(isTrialOrder || payFullAmount ? calculatedDiscounts.finalTotal : milestoneBreakdown.advanceAmount).toLocaleString("en-IN")}
+                  ₹{(isTrialOrder ? calculatedDiscounts.finalTotal : milestoneBreakdown.advanceAmount).toLocaleString("en-IN")}
                 </span>
               </div>
             </div>
@@ -2327,10 +2524,13 @@ export default function CheckOut() {
         isOpen={showGstDialog}
         onClose={() => {
           setShowGstDialog(false);
-          navigate("/cart");
+          checkGstStatus();
         }}
         stateId={gstStateId}
-        onVerified={() => setShowGstDialog(false)}
+        onVerified={() => {
+          setShowGstDialog(false);
+          checkGstStatus();
+        }}
       />
     </div>
   );

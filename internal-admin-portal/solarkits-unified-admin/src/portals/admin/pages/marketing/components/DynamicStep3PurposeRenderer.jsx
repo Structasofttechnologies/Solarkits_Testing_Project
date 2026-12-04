@@ -647,13 +647,40 @@ function DatasheetBrochureWidget({
 
 function OnboardingChecklistWidget({ widget, step3Payload = {}, onUpdateStep3Field }) {
   const configuredItems = Array.isArray(widget.config?.checklist_items) ? widget.config.checklist_items : [];
-  const savedItems = Array.isArray(step3Payload?.[widget.widget_key]?.items)
-    ? step3Payload[widget.widget_key].items
-    : configuredItems.map((label, i) => ({ id: `chk_${i}`, label, checked: true }));
+  const widgetState = step3Payload?.[widget.widget_key] || {};
+  const resolveItemKey = (label = '', idx = 0) => {
+    const s = String(label || '').toLowerCase();
+    if (s.includes('kyc') && s.includes('gst')) return 'kyc_gst_verification';
+    if (s.includes('bde')) return 'regional_bde_support';
+    return `chk_${idx}`;
+  };
+  const savedItems = Array.isArray(widgetState.items)
+    ? widgetState.items
+    : configuredItems.map((label, i) => ({
+        id: `chk_${i}`,
+        key: resolveItemKey(label, i),
+        label,
+        checked: false
+      }));
   const [newItemText, setNewItemText] = React.useState('');
 
-  const updateItems = (next) =>
-    onUpdateStep3Field?.(widget.widget_key, { ...(step3Payload?.[widget.widget_key] || {}), items: next });
+  const defaultKycUrl = widget.config?.default_kyc_url || 'https://store.solarkits.in/auth/signup';
+  const kycVerificationUrl =
+    typeof widgetState.kyc_verification_url === 'string'
+      ? widgetState.kyc_verification_url
+      : defaultKycUrl;
+
+  const isKycChecked = savedItems.some(
+    (it) => Boolean(it.checked) && (it.key === 'kyc_gst_verification' || /kyc.*gst|gst.*verification/i.test(String(it.label || '')))
+  );
+  const isBdeChecked = savedItems.some(
+    (it) => Boolean(it.checked) && (it.key === 'regional_bde_support' || /bde/i.test(String(it.label || '')))
+  );
+
+  const updateWidgetState = (patch) =>
+    onUpdateStep3Field?.(widget.widget_key, { ...widgetState, items: savedItems, ...patch });
+
+  const updateItems = (next) => updateWidgetState({ items: next });
 
   const toggleItem = (id) => {
     updateItems(savedItems.map((it) => (it.id === id ? { ...it, checked: !it.checked } : it)));
@@ -662,7 +689,7 @@ function OnboardingChecklistWidget({ widget, step3Payload = {}, onUpdateStep3Fie
   const addItem = () => {
     const clean = newItemText.trim();
     if (!clean) return;
-    updateItems([...savedItems, { id: `chk_${Date.now()}`, label: clean, checked: true }]);
+    updateItems([...savedItems, { id: `chk_${Date.now()}`, key: resolveItemKey(clean, savedItems.length), label: clean, checked: false }]);
     setNewItemText('');
   };
 
@@ -711,6 +738,27 @@ function OnboardingChecklistWidget({ widget, step3Payload = {}, onUpdateStep3Fie
           </div>
         ))}
       </div>
+
+      {isKycChecked && (
+        <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 space-y-1.5">
+          <label className="block text-[11px] font-bold text-emerald-800 dark:text-emerald-300">
+            KYC &amp; GSTIN Verification Link (included in Email / WhatsApp when checked ON)
+          </label>
+          <input
+            type="url"
+            value={kycVerificationUrl}
+            onChange={(e) => updateWidgetState({ kyc_verification_url: e.target.value })}
+            placeholder="https://store.solarkits.in/auth/signup"
+            className="w-full px-3 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 text-xs font-mono"
+          />
+        </div>
+      )}
+
+      {isBdeChecked && (
+        <div className="px-3 py-2 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 text-[11px] text-indigo-800 dark:text-indigo-300 font-medium">
+          Regional Cluster BDE Support is ON — each recipient&apos;s assigned/cluster BDE details will be included in the message &amp; unassigned leads will auto-assign on submission.
+        </div>
+      )}
 
       <div className="flex gap-2">
         <input

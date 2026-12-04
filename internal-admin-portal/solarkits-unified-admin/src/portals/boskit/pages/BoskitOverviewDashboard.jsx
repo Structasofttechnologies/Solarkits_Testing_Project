@@ -71,7 +71,7 @@ export default function BoskitOverviewDashboard() {
   ];
 
   return (
-    <div className="space-y-8 max-w-7xl mx-auto">
+    <div className="space-y-8 w-full">
       
       {/* Top Welcome Banner */}
       <div className="p-6 sm:p-8 rounded-2xl bg-surface border border-border shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-6">

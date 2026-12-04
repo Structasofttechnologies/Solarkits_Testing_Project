@@ -1,5 +1,10 @@
-import React, { lazy, Suspense } from "react";
+import React, { lazy, Suspense, useEffect } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
+import { Provider, useDispatch } from "react-redux";
+import store from "../admin/app/store";
+import { ensureValidAccessToken, setAuthToken } from "../admin/features/auth.slice.jsx";
+import ProtectedRoutes from "../admin/components/ProtectedRoutes";
+import { ms_conversion } from "../admin/utils/msConversion.jsx";
 import BoskitAdminLayout from "./layout/BoskitAdminLayout";
 
 // Operations & Core
@@ -38,10 +43,32 @@ function SubLoader() {
   );
 }
 
-export default function BoskitAdminPortalApp() {
+function BoskitAdminPortalInner() {
+  const dispatch = useDispatch();
+
+  useEffect(() => {
+    dispatch(ensureValidAccessToken());
+    const id = setInterval(() => {
+      dispatch(ensureValidAccessToken());
+    }, ms_conversion(import.meta.env.VITE_AUTH_TIMEOUT));
+
+    const handleTokenRefreshed = (e) => {
+      if (e.detail) {
+        dispatch(setAuthToken(e.detail));
+      }
+    };
+    window.addEventListener("token_refreshed", handleTokenRefreshed);
+
+    return () => {
+      clearInterval(id);
+      window.removeEventListener("token_refreshed", handleTokenRefreshed);
+    };
+  }, [dispatch]);
+
   return (
     <Routes>
-      <Route element={<BoskitAdminLayout />}>
+      <Route element={<ProtectedRoutes basePath="/boskit-admin" />}>
+        <Route element={<BoskitAdminLayout />}>
         <Route index element={<Navigate to="dashboard" replace />} />
         
         {/* Operations & Core */}
@@ -213,7 +240,16 @@ export default function BoskitAdminPortalApp() {
         />
 
         <Route path="*" element={<Navigate to="dashboard" replace />} />
+        </Route>
       </Route>
     </Routes>
+  );
+}
+
+export default function BoskitAdminPortalApp() {
+  return (
+    <Provider store={store}>
+      <BoskitAdminPortalInner />
+    </Provider>
   );
 }

@@ -5,6 +5,7 @@ import WebsiteTelemetryTracker from "./components/WebsiteTelemetryTracker";
 import CookieConsentBanner from "./components/CookieConsentBanner";
 
 const LandingPage = lazy(() => import("./pages/LandingPage"));
+const HowItWorksPage = lazy(() => import("./pages/HowItWorksPage"));
 const IndustriesPage = lazy(() => import("./pages/IndustriesPage"));
 const PrivacyPolicy = lazy(() => import("./pages/policies/PrivacyPolicy"));
 const TermsOfService = lazy(() => import("./pages/policies/TermsOfService"));
@@ -24,6 +25,7 @@ function App() {
         <Routes>
           {/* Public landing page */}
           <Route path="/" element={<LandingPage />} />
+          <Route path="/how-it-works" element={<HowItWorksPage />} />
 
           {/* Industry Solutions & Media Showcase */}
           <Route path="/industries" element={<IndustriesPage />} />

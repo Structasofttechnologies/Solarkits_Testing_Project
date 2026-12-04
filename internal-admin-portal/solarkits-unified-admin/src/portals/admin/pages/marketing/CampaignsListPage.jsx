@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { API_BASE_URL } from './services/marketingDataService';
 import {
   FaBullhorn, FaPlus, FaTrash, FaCopy,
   FaEnvelope, FaWhatsapp, FaFilter, FaSearch, FaCheckCircle,
-  FaClock, FaBan, FaListAlt, FaTimes, FaExclamationTriangle, FaMousePointer
+  FaClock, FaBan, FaListAlt, FaTimes, FaExclamationTriangle, FaMousePointer,
+  FaTrophy, FaCoins, FaRedo
 } from 'react-icons/fa';
 import { marketingHttp, buildShortTrackingUrl, extractApiError } from './services/marketingApi';
 import CampaignLifecycleButtons from './CampaignLifecycleButtons';
@@ -24,6 +25,64 @@ export default function CampaignsListPage() {
   const [logsModal, setLogsModal] = useState(null);
   const [logsModalTab, setLogsModalTab] = useState('delivery'); // 'delivery' | 'cta'
   const [logsLoading, setLogsLoading] = useState(false);
+  const [requestingCreditsId, setRequestingCreditsId] = useState(null);
+
+  const isGoalAchieved = (c) => {
+    const s = c?.stats || {};
+    const conv = Number(s.conversions || 0);
+    const leads = Number(s.qualified_leads || s.form_submissions || 0);
+    const rev = Number(s.revenue_generated || 0);
+    const visits = Number(s.website_visits || 0);
+    const sent = Number(s.messages_sent || 0);
+    const clicks = Number(s.link_clicks || 0);
+
+    if (Number(c?.target_conversions || 0) > 0) return conv >= Number(c.target_conversions);
+    if (Number(c?.target_leads || 0) > 0) return leads >= Number(c.target_leads);
+    if (Number(c?.target_revenue || 0) > 0) return rev >= Number(c.target_revenue);
+    if (Number(c?.target_website_visits || 0) > 0) return visits >= Number(c.target_website_visits);
+    if (Number(c?.target_messages || 0) > 0) return sent >= Number(c.target_messages);
+
+    return conv > 0 || leads > 0 || (c?.status === 'completed' && sent > 0 && clicks > 0);
+  };
+
+  const kpiSummary = useMemo(() => {
+    const runningCount = campaigns.filter((c) => c.status === 'running').length;
+    const pausedCount = campaigns.filter((c) => c.status === 'paused').length;
+    const rerunCount = campaigns.filter((c) => Number(c.run_count || 0) > 1).length;
+    const goalAchievedCount = campaigns.filter((c) => isGoalAchieved(c)).length;
+    const totalEmailsUsed = campaigns.reduce((sum, c) => sum + Number(c.stats?.messages_sent || 0), 0);
+    const mostClicked = campaigns.reduce((best, c) => {
+      const clicks = Number(c.stats?.link_clicks || 0);
+      if (!best || clicks > best.clicks) {
+        return { name: c.campaign_name, clicks };
+      }
+      return best;
+    }, null);
+
+    return {
+      runningCount,
+      pausedCount,
+      rerunCount,
+      goalAchievedCount,
+      totalEmailsUsed,
+      mostClicked: mostClicked && mostClicked.clicks > 0 ? mostClicked : null
+    };
+  }, [campaigns]);
+
+  const handleRequestCredits = async (c) => {
+    setRequestingCreditsId(c._id);
+    setBanner(null);
+    try {
+      const res = await marketingHttp.post(`/campaigns/${c._id}/request-credits`);
+      if (res.data?.success) {
+        setBanner({ type: 'success', text: res.data.message || `Credit request sent to Admin for "${c.campaign_name}".` });
+      }
+    } catch (err) {
+      setBanner({ type: 'error', text: extractApiError(err, 'Failed to send credit request to Admin') });
+    } finally {
+      setRequestingCreditsId(null);
+    }
+  };
 
   const fetchCampaigns = async ({ silent = false } = {}) => {
     if (!silent) setLoading(true);
@@ -169,6 +228,65 @@ export default function CampaignsListPage() {
         </div>
       )}
 
+      {/* Top Live KPI Summary Cards */}
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+        <div className="p-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xs">
+          <div className="text-[11px] font-bold uppercase text-slate-500 flex items-center gap-1.5">
+            <FaBullhorn className="text-emerald-500" /> Running
+          </div>
+          <div className="text-2xl font-black text-slate-900 dark:text-white mt-1">
+            {kpiSummary.runningCount}
+          </div>
+          <div className="text-[11px] text-slate-400">of {campaigns.length} total campaigns</div>
+        </div>
+
+        <div className="p-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xs">
+          <div className="text-[11px] font-bold uppercase text-slate-500 flex items-center gap-1.5">
+            <FaMousePointer className="text-indigo-500" /> Most Clicked
+          </div>
+          <div className="text-sm font-black text-indigo-600 dark:text-indigo-400 mt-1 truncate" title={kpiSummary.mostClicked?.name || ''}>
+            {kpiSummary.mostClicked ? kpiSummary.mostClicked.name : '—'}
+          </div>
+          <div className="text-[11px] text-slate-400">
+            {kpiSummary.mostClicked ? `${kpiSummary.mostClicked.clicks.toLocaleString()} clicks` : 'No clicks yet'}
+          </div>
+        </div>
+
+        <div className="p-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xs">
+          <div className="text-[11px] font-bold uppercase text-slate-500 flex items-center gap-1.5">
+            <FaClock className="text-amber-500" /> Paused
+          </div>
+          <div className="text-2xl font-black text-amber-600 mt-1">{kpiSummary.pausedCount}</div>
+          <div className="text-[11px] text-slate-400">Temporarily paused</div>
+        </div>
+
+        <div className="p-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xs">
+          <div className="text-[11px] font-bold uppercase text-slate-500 flex items-center gap-1.5">
+            <FaRedo className="text-blue-500" /> Rerun Campaigns
+          </div>
+          <div className="text-2xl font-black text-blue-600 mt-1">{kpiSummary.rerunCount}</div>
+          <div className="text-[11px] text-slate-400">Ran more than once</div>
+        </div>
+
+        <div className="p-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xs">
+          <div className="text-[11px] font-bold uppercase text-slate-500 flex items-center gap-1.5">
+            <FaTrophy className="text-emerald-600" /> Goal Achieved
+          </div>
+          <div className="text-2xl font-black text-emerald-600 mt-1">{kpiSummary.goalAchievedCount}</div>
+          <div className="text-[11px] text-slate-400">MIS targets achieved</div>
+        </div>
+
+        <div className="p-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xs">
+          <div className="text-[11px] font-bold uppercase text-slate-500 flex items-center gap-1.5">
+            <FaEnvelope className="text-violet-500" /> Emails Used
+          </div>
+          <div className="text-2xl font-black text-slate-900 dark:text-white mt-1">
+            {kpiSummary.totalEmailsUsed.toLocaleString('en-IN')}
+          </div>
+          <div className="text-[11px] text-slate-400">Total messages sent</div>
+        </div>
+      </div>
+
       {/* Live Status Summary Filter Strip */}
       <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
         {[
@@ -264,9 +382,9 @@ export default function CampaignsListPage() {
                   <th className="py-3.5 px-4">Channel</th>
                   <th className="py-3.5 px-4">Audience / Sent / Failed</th>
                   <th className="py-3.5 px-4">Schedule</th>
-                  <th className="py-3.5 px-4">Budget</th>
+                  <th className="py-3.5 px-4">Emails Used</th>
                   <th className="py-3.5 px-4">Owner</th>
-                  <th className="py-3.5 px-4">Status</th>
+                  <th className="py-3.5 px-4">Status &amp; Goal</th>
                   <th className="py-3.5 px-4 text-right">Actions</th>
                 </tr>
               </thead>
@@ -341,15 +459,33 @@ export default function CampaignsListPage() {
                       <div className="text-slate-400 text-[10px]">to {c.end_date ? new Date(c.end_date).toLocaleDateString('en-IN') : 'No End'}</div>
                     </td>
 
-                    <td className="py-3.5 px-4 font-bold text-slate-800 dark:text-slate-200">
-                      ₹{Number(c.budget || 0).toLocaleString('en-IN')}
+                    <td className="py-3.5 px-4 text-xs">
+                      <div className="font-bold text-slate-800 dark:text-slate-200">
+                        {Number(c.stats?.messages_sent || 0).toLocaleString('en-IN')} used
+                      </div>
+                      <div className="text-[10px] text-slate-400">
+                        {Number(c.stats?.delivered || 0).toLocaleString('en-IN')} delivered
+                      </div>
                     </td>
 
                     <td className="py-3.5 px-4 text-xs text-slate-600 dark:text-slate-300">
                       {c.assigned_manager?.name || 'Admin'}
                     </td>
 
-                    <td className="py-3.5 px-4">{getStatusBadge(c.status)}</td>
+                    <td className="py-3.5 px-4">
+                      <div className="flex flex-col gap-1 items-start">
+                        {getStatusBadge(c.status)}
+                        {isGoalAchieved(c) ? (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800 w-max">
+                            ✓ Goal Achieved
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700 w-max">
+                            Not Achieved
+                          </span>
+                        )}
+                      </div>
+                    </td>
 
                     <td className="py-3.5 px-4 text-right">
                       <div className="flex flex-wrap items-center justify-end gap-1.5">
@@ -359,6 +495,18 @@ export default function CampaignsListPage() {
                           disabled={actingId === c._id}
                           onAction={handleLifecycleAction}
                         />
+                        {(isGoalAchieved(c) || Number(c.stats?.link_clicks || 0) > 0 || Number(c.stats?.conversions || 0) > 0) && (
+                          <button
+                            type="button"
+                            disabled={requestingCreditsId === c._id}
+                            onClick={() => handleRequestCredits(c)}
+                            title="Notify Admin to allocate priority credits for this high-performing campaign"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800 text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            <FaCoins className="w-2.5 h-2.5 shrink-0" />
+                            <span>{requestingCreditsId === c._id ? 'Sending...' : 'Request Credits'}</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => openLogsDrawer(c, 'cta')}

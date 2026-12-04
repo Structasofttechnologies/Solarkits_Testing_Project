@@ -111,6 +111,8 @@ const getLeadMarketingMeta = async (req, res) => {
       primarySegments,
       subgroups,
       groups,
+      lmUploadedGroupNames,
+      lmUploadedEpcTypes,
       settings,
       customFields,
       lookups,
@@ -129,6 +131,19 @@ const getLeadMarketingMeta = async (req, res) => {
       LeadPrimarySegment.find({ is_active: true }).sort({ sort_order: 1 }).lean(),
       LeadSubgroup.find({ deleted_at: null, is_active: true }).sort({ sort_order: 1, name: 1 }).lean(),
       listAllGroups({ scope: 'all' }).catch(() => []),
+      LeadMaster.distinct('group_names', {
+        deleted_at: null,
+        is_archived: { $ne: true },
+        $or: [
+          { lead_source: { $in: ['upload', 'manual', 'csv', 'excel', 'bulk_upload', 'csv_import', 'excel_import'] } },
+          { 'import_batch_ids.0': { $exists: true } }
+        ]
+      }).catch(() => []),
+      LeadMaster.distinct('epc_type', {
+        deleted_at: null,
+        is_archived: { $ne: true },
+        epc_type: { $nin: [null, ''] }
+      }).catch(() => []),
       LeadMarketingSettings.findOne({ key: 'global' }).lean(),
       LeadCustomField.find({ is_active: true }).sort({ created_at: 1 }).lean(),
       buildMasterLookups(),
@@ -150,12 +165,32 @@ const getLeadMarketingMeta = async (req, res) => {
       if (k?._id) kitsMap.set(String(k._id), { ...k, id: String(k._id), source_type: 'combo_kit' });
     });
 
+    const mergedGroupsMap = new Map();
+    (Array.isArray(groups) ? groups : []).forEach((g) => {
+      const name = String(g?.name || g || '').trim();
+      if (name && !mergedGroupsMap.has(name.toLowerCase())) {
+        mergedGroupsMap.set(name.toLowerCase(), typeof g === 'object' ? g : { _id: name, name });
+      }
+    });
+    (Array.isArray(lmUploadedGroupNames) ? lmUploadedGroupNames : []).forEach((gName) => {
+      const name = String(gName || '').trim();
+      if (name && !mergedGroupsMap.has(name.toLowerCase())) {
+        mergedGroupsMap.set(name.toLowerCase(), { _id: name, name, source: 'uploaded' });
+      }
+    });
+
+    const epcTypesList = (Array.isArray(lmUploadedEpcTypes) ? lmUploadedEpcTypes : [])
+      .map((t) => String(t || '').trim())
+      .filter(Boolean)
+      .map((name) => ({ _id: name, name }));
+
     res.json({
       success: true,
       data: {
         primary_segments: primarySegments,
         subgroups,
-        groups,
+        groups: Array.from(mergedGroupsMap.values()),
+        epc_types: epcTypesList,
         settings,
         custom_fields: customFields,
         countries: lookups.countries,
@@ -249,6 +284,20 @@ const buildLeadFilterQuery = (params = {}) => {
   const dateRange = buildDateRangeFilter(params.date_preset, params.start_date, params.end_date);
   if (dateRange) q.created_at = dateRange;
 
+  if (params.scope === 'lead_marketing') {
+    q.$and = [
+      ...(q.$and || []),
+      {
+        $or: [
+          { lead_source: { $in: ['upload', 'manual', 'csv', 'excel', 'bulk_upload', 'csv_import', 'excel_import'] } },
+          { 'import_batch_ids.0': { $exists: true } }
+        ]
+      },
+      {
+        lead_source: { $nin: ['epc_signup', 'store_signup', 'admin_panel', 'admin_epc', 'website_epc', 'epc_sales'] }
+      }
+    ];
+  }
   if (params.search && String(params.search).trim()) {
     const rx = new RegExp(String(params.search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
     q.$or = [
@@ -295,7 +344,7 @@ const listLeads = async (req, res) => {
         .lean(),
       LeadMaster.countDocuments(filter),
       LeadMaster.aggregate([
-        { $match: { deleted_at: null, is_archived: { $ne: true } } },
+        { $match: filter },
         {
           $group: {
             _id: '$primary_segment_key',
@@ -633,13 +682,24 @@ const updateLead = async (req, res) => {
  */
 const bulkUpdateLeads = async (req, res) => {
   try {
-    const { lead_ids = [], action, value } = req.body || {};
-    const validIds = (Array.isArray(lead_ids) ? lead_ids : [])
-      .filter((id) => mongoose.Types.ObjectId.isValid(String(id)))
-      .map((id) => new mongoose.Types.ObjectId(String(id)));
+    const { lead_ids = [], items = [], action, value, scope = '' } = req.body || {};
+    const normalizedItems = Array.isArray(items) && items.length > 0
+      ? items
+        .filter((it) => it && mongoose.Types.ObjectId.isValid(String(it.id || it._id)))
+        .map((it) => ({
+          id: new mongoose.Types.ObjectId(String(it.id || it._id)),
+          entity_type: String(it.entity_type || 'marketing_lead')
+        }))
+      : (Array.isArray(lead_ids) ? lead_ids : [])
+        .filter((id) => mongoose.Types.ObjectId.isValid(String(id)))
+        .map((id) => ({
+          id: new mongoose.Types.ObjectId(String(id)),
+          entity_type: 'marketing_lead'
+        }));
 
+    const validIds = normalizedItems.map((it) => it.id);
     if (validIds.length === 0) {
-      return res.status(400).json({ success: false, message: 'Select at least one lead.' });
+      return res.status(400).json({ success: false, message: 'Select at least one record.' });
     }
     const actorName = req.user?.name || 'Admin';
     let modified = 0;
@@ -684,17 +744,56 @@ const bulkUpdateLeads = async (req, res) => {
       modified = r.modifiedCount;
     } else if (action === 'archive') {
       const { createArchiveRequestForEntity } = require('../../controller/archive.management.handler');
-      const reason = value ? String(value).trim() : 'Archived from Lead / EPC Marketing';
-      for (const lid of validIds) {
+      const reason = value ? String(value).trim() : 'Archived from Central Lead Database';
+      const reqRole = scope === 'epc_marketing' ? 'epc_marketing' : 'lead_marketing';
+      for (const it of normalizedItems) {
         await createArchiveRequestForEntity({
-          entityType: 'marketing_lead',
-          id: lid,
+          entityType: it.entity_type || 'marketing_lead',
+          id: it.id,
           requestedById: req.user?.id || null,
-          requestedByRole: 'lead_marketing',
+          requestedByRole: reqRole,
           requestedByName: actorName,
           reason,
         }).catch(() => null);
         modified += 1;
+      }
+    } else if (action === 'delete') {
+      const { EpcAccount, WebsiteEpcLead, ArchiveRequest } = require('../../models/india_solarshop_db');
+      const { EpcCompany } = require('../../models/india_core_db');
+      const byType = {
+        marketing_lead: [],
+        epc_account: [],
+        epc_company: [],
+        epc_lead: []
+      };
+      for (const it of normalizedItems) {
+        if (byType[it.entity_type]) byType[it.entity_type].push(it.id);
+        else byType.marketing_lead.push(it.id);
+      }
+
+      if (byType.marketing_lead.length > 0) {
+        const delRes = await LeadMaster.deleteMany({ _id: { $in: byType.marketing_lead } });
+        await Promise.all([
+          LeadSegmentMapping.deleteMany({ lead_id: { $in: byType.marketing_lead } }).catch(() => { }),
+          LeadBdeMapping.deleteMany({ lead_id: { $in: byType.marketing_lead } }).catch(() => { }),
+          LeadActivityLog.deleteMany({ lead_id: { $in: byType.marketing_lead } }).catch(() => { })
+        ]);
+        modified += delRes.deletedCount || 0;
+      }
+      if (byType.epc_account.length > 0 && EpcAccount) {
+        const delRes = await EpcAccount.deleteMany({ _id: { $in: byType.epc_account } });
+        modified += delRes.deletedCount || 0;
+      }
+      if (byType.epc_company.length > 0 && EpcCompany) {
+        const delRes = await EpcCompany.deleteMany({ _id: { $in: byType.epc_company } });
+        modified += delRes.deletedCount || 0;
+      }
+      if (byType.epc_lead.length > 0 && WebsiteEpcLead) {
+        const delRes = await WebsiteEpcLead.deleteMany({ _id: { $in: byType.epc_lead } });
+        modified += delRes.deletedCount || 0;
+      }
+      if (ArchiveRequest) {
+        await ArchiveRequest.deleteMany({ entity_id: { $in: validIds } }).catch(() => { });
       }
     } else if (action === 'add_subgroups' && Array.isArray(value)) {
       const docs = await LeadMaster.find({ _id: { $in: validIds }, deleted_at: null });

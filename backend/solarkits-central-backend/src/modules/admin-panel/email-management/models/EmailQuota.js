@@ -34,7 +34,18 @@ const schema = new mongoose.Schema(
     period_end: { type: Date },
     low_quota_threshold: { type: Number, default: 1000 },
     is_low_quota_alert_sent: { type: Boolean, default: false },
-    last_synced_at: { type: Date, default: Date.now }
+    last_synced_at: { type: Date, default: Date.now },
+    is_panel_split_enabled: { type: Boolean, default: false },
+    panel_allocations: {
+      lead_marketing: {
+        allocated_limit: { type: Number, default: 0 },
+        used_count: { type: Number, default: 0 }
+      },
+      epc_marketing: {
+        allocated_limit: { type: Number, default: 0 },
+        used_count: { type: Number, default: 0 }
+      }
+    }
   },
   {
     collection: 'email_quotas',

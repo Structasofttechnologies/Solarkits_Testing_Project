@@ -559,30 +559,98 @@ const search_pincodes = async (req, res) => {
 };
 
 /**
+ * Escape special regex characters in user-supplied strings.
+ */
+const escapeRegex = (val = '') => String(val).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Normalize, deduplicate, filter active, and sort pincodes from GeoLevel2.
+ */
+const normalizeDistrictPincodes = (rawPincodes = []) => {
+    const seen = new Map();
+    for (const p of rawPincodes) {
+        if (!p || !p.pincode || p.is_active === false) continue;
+        const pinStr = String(p.pincode).trim();
+        if (!pinStr) continue;
+        if (!seen.has(pinStr)) {
+            seen.set(pinStr, {
+                pincode: pinStr,
+                locality: (p.locality || '').trim(),
+                lat: p.lat || 0,
+                lng: p.lng || 0,
+                is_active: true
+            });
+        }
+    }
+    return Array.from(seen.values()).sort((a, b) => a.pincode.localeCompare(b.pincode));
+};
+
+/**
  * GET /india/v1/geo/district-pincodes/:district_id
- * Returns all pincodes for a specific district
+ * GET /india/v1/geo/district-pincodes?district_id=... | ?district_name=...&state_name=...
+ * Returns all admin-configured active pincodes for a specific district
  */
 const get_district_pincodes = async (req, res) => {
     try {
         const districtId = req.params?.district_id || req.query?.district_id;
-        if (!districtId || !mongoose.Types.ObjectId.isValid(districtId)) {
-            return res.status(400).json({ success: false, message: "Valid district_id is required." });
+        const districtName = (req.query?.district_name || '').toString().trim();
+        const stateId = (req.query?.state_id || '').toString().trim();
+        const stateName = (req.query?.state_name || '').toString().trim();
+
+        let dist = null;
+
+        if (districtId && mongoose.Types.ObjectId.isValid(districtId)) {
+            dist = await GeoLevel2.findOne({
+                _id: districtId,
+                $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }]
+            })
+                .select('name pincodes level_1 is_active')
+                .populate('level_1', 'name')
+                .lean();
+        } else if (districtName) {
+            const query = {
+                name: { $regex: new RegExp(`^${escapeRegex(districtName)}$`, 'i') },
+                $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }]
+            };
+
+            if (stateId && mongoose.Types.ObjectId.isValid(stateId)) {
+                query.level_1 = new mongoose.Types.ObjectId(stateId);
+            } else if (stateName) {
+                const stateDoc = await GeoLevel1.findOne({
+                    name: { $regex: new RegExp(`^${escapeRegex(stateName)}$`, 'i') },
+                    $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }]
+                }).select('_id').lean();
+                if (stateDoc) {
+                    query.level_1 = stateDoc._id;
+                }
+            }
+
+            dist = await GeoLevel2.findOne(query)
+                .select('name pincodes level_1 is_active')
+                .populate('level_1', 'name')
+                .lean();
+        } else {
+            return res.status(400).json({ success: false, message: "Valid district_id or district_name is required." });
         }
 
-        const dist = await GeoLevel2.findById(districtId).select('name pincodes level_1 is_active').populate('level_1', 'name').lean();
         if (!dist) {
             return res.status(404).json({ success: false, message: "District not found." });
         }
+
+        const pincodes = normalizeDistrictPincodes(dist.pincodes || []);
 
         return res.status(200).json({
             success: true,
             district: {
                 id: dist._id.toString(),
+                _id: dist._id.toString(),
                 name: dist.name,
+                state_id: dist.level_1?._id ? dist.level_1._id.toString() : (dist.level_1 ? dist.level_1.toString() : ''),
                 state_name: dist.level_1?.name || '',
-                pincodes: dist.pincodes || []
+                pincodes_count: pincodes.length,
+                pincodes
             },
-            pincodes: dist.pincodes || []
+            pincodes
         });
     } catch (error) {
         console.error('get_district_pincodes error:', error);

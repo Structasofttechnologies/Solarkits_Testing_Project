@@ -83,9 +83,9 @@ const STARTER_PLATFORM_LINKS = [
   {
     link_key: 'store_bulk_inquiry',
     group_name: 'Main Website & Lead Magnets',
-    label: 'Bulk Order & EPC Inquiry Form (store.solarkits.in)',
-    url: 'https://store.solarkits.in',
-    description: 'B2B store landing page with Bulk Order & EPC Inquiry lead form',
+    label: 'Bulk Order & EPC Inquiry Form (store.solarkits.in/#bulk-inquiry)',
+    url: 'https://store.solarkits.in/#bulk-inquiry',
+    description: 'Direct B2B Bulk Order & EPC Onboarding Lead Form (100% attributed)',
     applicable_panels: ['epc_marketing', 'lead_marketing'],
     is_active: true,
     sort_order: 6
@@ -123,12 +123,22 @@ const STARTER_PLATFORM_LINKS = [
   {
     link_key: 'franchise_portal',
     group_name: 'Franchise & Regional Hubs',
-    label: 'Apply for Authorized SolarKits Franchise & Regional Hub (franchise.solarkits.in)',
+    label: 'SolarKits Franchise Website (franchise.solarkits.in)',
     url: 'https://franchise.solarkits.in',
-    description: 'Authorized franchise application form, store directory & territory partner portal',
+    description: 'Authorized franchise website, store directory & territory partner portal',
     applicable_panels: ['epc_marketing', 'lead_marketing'],
     is_active: true,
     sort_order: 8
+  },
+  {
+    link_key: 'franchise_lead_form',
+    group_name: 'Franchise & Regional Hubs',
+    label: 'Franchise Partner Consultation & Lead Form (franchise.solarkits.in/#partner-consultation)',
+    url: 'https://franchise.solarkits.in/#partner-consultation',
+    description: 'Direct Franchise Lead & Partner Consultation Form on franchise.solarkits.in',
+    applicable_panels: ['epc_marketing', 'lead_marketing'],
+    is_active: true,
+    sort_order: 9
   },
   {
     link_key: 'whatsapp_quote_desk',
@@ -573,24 +583,42 @@ const DEFAULT_PURPOSE_CONFIGS = [
       'Zero hidden procurement headaches — single verified dispatch',
       'Direct WhatsApp engineering assistance (+91 77779 39842)'
     ],
-    cta_text: 'Register & Request Partner Quote',
-    destination_url: 'https://solarkits.in/solar-kits?utm_source=solarkits_marketing',
+    cta_text: 'Fill EPC Bulk & Lead Form',
+    destination_url: 'https://store.solarkits.in/#bulk-inquiry',
     cta_buttons: [
       {
-        button_key: 'request_partner_quote',
-        label: 'Register & Request Partner Quote',
+        button_key: 'bulk_order_inquiry_form',
+        label: 'Fill EPC Bulk & Lead Form',
         button_type: 'primary',
-        target_url: 'https://solarkits.in/solar-kits?utm_source=solarkits_marketing',
+        target_url: 'https://store.solarkits.in/#bulk-inquiry',
         link_source: 'website_form',
         open_in_new_tab: true,
         is_default: true
       },
       {
-        button_key: 'bulk_order_inquiry_form',
-        label: 'Send Bulk Order & EPC Inquiry',
+        button_key: 'request_partner_quote',
+        label: 'Visit EPC & SolarKits Store',
         button_type: 'secondary',
         target_url: 'https://store.solarkits.in',
+        link_source: 'platform_link',
+        open_in_new_tab: true,
+        is_default: false
+      },
+      {
+        button_key: 'franchise_lead_form',
+        label: 'Fill Franchise Lead Form',
+        button_type: 'primary',
+        target_url: 'https://franchise.solarkits.in/#partner-consultation',
         link_source: 'website_form',
+        open_in_new_tab: true,
+        is_default: false
+      },
+      {
+        button_key: 'franchise_website',
+        label: 'Visit Franchise Website',
+        button_type: 'secondary',
+        target_url: 'https://franchise.solarkits.in',
+        link_source: 'platform_link',
         open_in_new_tab: true,
         is_default: false
       },
@@ -683,6 +711,15 @@ const DEFAULT_PURPOSE_CONFIGS = [
         is_default: false
       },
       {
+        button_key: 'fill_epc_lead_form',
+        label: 'Fill Form',
+        button_type: 'primary',
+        target_url: 'https://store.solarkits.in/#bulk-inquiry',
+        link_source: 'website_form',
+        open_in_new_tab: true,
+        is_default: false
+      },
+      {
         button_key: 'kyc_whatsapp',
         label: 'Need KYC Help? Chat on WhatsApp',
         button_type: 'whatsapp',
@@ -705,11 +742,10 @@ const DEFAULT_PURPOSE_CONFIGS = [
           discount_label: 'First-Order / KYC Wallet Bonus (₹)',
           default_code: 'KYCVERIFIED1000',
           default_bonus: 1000,
+          default_kyc_url: 'https://store.solarkits.in/auth/signup',
           checklist_items: [
             'Automated KYC & GST Verification Link Included',
-            'Dedicated Regional Cluster BDE Support Assigned',
-            'Downloadable B2B Product & Pricing Catalog Attached',
-            'Physical Welcome Swatch & Solar Cable Sample Kit Dispatched'
+            'Dedicated Regional Cluster BDE Support Assigned'
           ]
         },
         is_enabled: true,
@@ -750,23 +786,23 @@ const DEFAULT_PURPOSE_CONFIGS = [
       'Book same-day pickup or local delivery directly at the counter'
     ],
     cta_text: 'Book Depot / Store Walk-in Visit',
-    destination_url: 'https://franchise.solarkits.in/?utm_source=solarkits_store_visit',
+    destination_url: 'https://franchise.solarkits.in',
     cta_buttons: [
       {
         button_key: 'book_store_visit',
-        label: 'Book Depot / Store Walk-in Visit',
+        label: 'Visit Franchise Website',
         button_type: 'primary',
-        target_url: 'https://franchise.solarkits.in/?utm_source=solarkits_store_visit',
+        target_url: 'https://franchise.solarkits.in',
         link_source: 'platform_link',
         open_in_new_tab: true,
         is_default: true
       },
       {
         button_key: 'apply_authorized_franchise',
-        label: 'Apply for Authorized SolarKits Franchise',
+        label: 'Fill Franchise Lead Form',
         button_type: 'secondary',
-        target_url: 'https://franchise.solarkits.in',
-        link_source: 'platform_link',
+        target_url: 'https://franchise.solarkits.in/#partner-consultation',
+        link_source: 'website_form',
         open_in_new_tab: true,
         is_default: false
       },
@@ -1194,19 +1230,72 @@ const ensureDefaultPurposeConfigs = async () => {
         if (!Array.isArray(doc.applicable_lead_segments) || doc.applicable_lead_segments.length === 0) {
           patch.applicable_lead_segments = def.applicable_lead_segments;
         }
-        // Non-destructively ensure new screenshot CTAs exist if not already present by URL/key
+        // Non-destructively ensure new screenshot CTAs exist & migrate legacy /epc-lead-form or old franchise URLs
         if (Array.isArray(doc.cta_buttons) && doc.cta_buttons.length > 0 && Array.isArray(def.cta_buttons)) {
           const normUrl = (u) => String(u || '').trim().replace(/\/+$/, '').toLowerCase();
-          const existingKeys = new Set(doc.cta_buttons.map((b) => b.button_key));
-          const existingUrls = new Set(doc.cta_buttons.map((b) => normUrl(b.target_url)));
+          let updatedButtons = doc.cta_buttons.map((b) => {
+            const urlStr = String(b.target_url || '');
+            if (urlStr.includes('/epc-lead-form')) {
+              return { ...b, target_url: 'https://store.solarkits.in/#bulk-inquiry' };
+            }
+            if (
+              doc.purpose_id === 'store_visits' &&
+              b.button_key === 'apply_authorized_franchise' &&
+              normUrl(urlStr) === 'https://franchise.solarkits.in'
+            ) {
+              return { ...b, target_url: 'https://franchise.solarkits.in/#partner-consultation' };
+            }
+            if (doc.purpose_id === 'lead_generation' && b.button_key === 'request_partner_quote' && urlStr.includes('solarkits.in/solar-kits')) {
+              return { ...b, label: 'Visit EPC & SolarKits Store', target_url: 'https://store.solarkits.in' };
+            }
+            if (doc.purpose_id === 'lead_generation' && b.button_key === 'bulk_order_inquiry_form' && normUrl(urlStr) === 'https://store.solarkits.in') {
+              return { ...b, label: 'Fill EPC Bulk & Lead Form', target_url: 'https://store.solarkits.in/#bulk-inquiry' };
+            }
+            return b;
+          });
+
+          const existingKeys = new Set(updatedButtons.map((b) => b.button_key));
+          const existingUrls = new Set(updatedButtons.map((b) => normUrl(b.target_url)));
           const additions = def.cta_buttons.filter(
             (b) =>
-              ['bulk_order_inquiry_form', 'epc_signup_portal', 'apply_authorized_franchise'].includes(b.button_key) &&
+              ['bulk_order_inquiry_form', 'epc_signup_portal', 'apply_authorized_franchise', 'fill_epc_lead_form', 'franchise_lead_form', 'franchise_website'].includes(b.button_key) &&
               !existingKeys.has(b.button_key) &&
               !existingUrls.has(normUrl(b.target_url))
           );
           if (additions.length > 0) {
-            patch.cta_buttons = [...doc.cta_buttons, ...additions];
+            updatedButtons = [...updatedButtons, ...additions];
+          }
+          if (JSON.stringify(updatedButtons) !== JSON.stringify(doc.cta_buttons)) {
+            patch.cta_buttons = updatedButtons;
+          }
+        }
+        if (doc.purpose_id === 'lead_generation' && String(doc.destination_url || '').includes('solarkits.in/solar-kits')) {
+          patch.destination_url = 'https://store.solarkits.in/#bulk-inquiry';
+        }
+        // Sync onboarding_kyc_incentives checklist_items to the 2 active items if old 4-item defaults are still stored
+        if (Array.isArray(doc.step3_widgets) && doc.step3_widgets.length > 0 && Array.isArray(def.step3_widgets)) {
+          const defKycWidget = def.step3_widgets.find((w) => w.widget_key === 'onboarding_kyc_incentives');
+          const hasOldRemoved = doc.step3_widgets.some(
+            (w) =>
+              w.widget_key === 'onboarding_kyc_incentives' &&
+              Array.isArray(w.config?.checklist_items) &&
+              w.config.checklist_items.some((lbl) =>
+                /Downloadable B2B Product & Pricing Catalog Attached|Physical Welcome Swatch & Solar Cable Sample Kit Dispatched/i.test(String(lbl || ''))
+              )
+          );
+          if (defKycWidget && hasOldRemoved) {
+            patch.step3_widgets = doc.step3_widgets.map((w) =>
+              w.widget_key === 'onboarding_kyc_incentives'
+                ? {
+                  ...w,
+                  config: {
+                    ...(w.config || {}),
+                    default_kyc_url: w.config?.default_kyc_url || defKycWidget.config?.default_kyc_url || 'https://store.solarkits.in/auth/signup',
+                    checklist_items: defKycWidget.config.checklist_items
+                  }
+                }
+                : w
+            );
           }
         }
         if (Object.keys(patch).length > 0) {

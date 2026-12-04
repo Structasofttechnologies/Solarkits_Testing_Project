@@ -2,15 +2,17 @@ import { BrowserRouter, Route, Routes } from "react-router-dom"
 import { Provider, useDispatch, useSelector } from "react-redux"
 import store from "./app/store"
 import Alert from "./Components/Alert"
+import AddToCartPopup from "./Components/AddToCartPopup"
 import { Toaster } from "react-hot-toast"
 import AuthDialog from "./Components/AuthDialog"
 import { Suspense, lazy, useEffect } from "react"
 import { checkAuth } from "./features/auth.slice"
 import { fetchCart } from "./features/slice"
 import WebsiteTelemetryTracker from "./Components/WebsiteTelemetryTracker"
-import CookieConsentBanner from "./Components/CookieConsentBanner"
+import BulkLeadEngagementManager from "./Components/BulkLeadEngagementManager"
 
 const LandingPage = lazy(() => import("./Pages/LandingPage.jsx"))
+const EpcLeadFormPage = lazy(() => import("./Pages/EpcLeadFormPage.jsx"))
 const ShopPage = lazy(() => import("./Pages/ShopPage.jsx"))
 const BrowseByIndustry = lazy(() => import("./Pages/browse/BrowseByIndustry.jsx"))
 const BrowseByGovtTender = lazy(() => import("./Pages/browse/BrowseByGovtTender.jsx"))
@@ -44,14 +46,16 @@ function AppContent() {
   return (
     <>
       <WebsiteTelemetryTracker />
-      <CookieConsentBanner privacyHref="/privacy-policy" />
+      <BulkLeadEngagementManager />
       <Alert />
+      <AddToCartPopup />
       <Toaster position="top-right" />
       <AuthDialog />
       <Suspense fallback={<RouteFallback />}>
       <Routes>
         {/* Public landing and shop pages */}
         <Route path="/" element={<LandingPage />} />
+        <Route path="/epc-lead-form" element={<EpcLeadFormPage />} />
         <Route path="/shop" element={<ShopPage />} />
 
         {/* Public Browse pages */}

@@ -25,7 +25,10 @@ import {
   FaMapMarkedAlt,
   FaGift,
   FaCoins,
-  FaDatabase
+  FaDatabase,
+  FaBoxes,
+  FaTrophy,
+  FaTag
 } from "react-icons/fa";
 
 /* ===================== EPC Marketing Module Pages ===================== */
@@ -53,7 +56,57 @@ const menus = [
       name: "EPC Marketing Dashboard",
       icon: <FaChartLine />,
       path: "/marketing-panel/dashboard",
-      unique_id: "MKT_DASH_OVERVIEW"
+      unique_id: "MKT_DASH_OVERVIEW",
+      subMenu: [
+        {
+          name: "01 Dashboard Overview",
+          icon: <FaChartLine />,
+          path: "/marketing-panel/dashboard?tab=overview",
+          unique_id: "MKT_DASH_OVERVIEW"
+        },
+        {
+          name: "02 Territory & Cluster Map",
+          icon: <FaMapMarkedAlt />,
+          path: "/marketing-panel/dashboard?tab=territory_map",
+          unique_id: "MKT_DASH_OVERVIEW"
+        },
+        {
+          name: "03 Campaigns Performance",
+          icon: <FaTrophy />,
+          path: "/marketing-panel/dashboard?tab=campaigns",
+          unique_id: "MKT_DASH_OVERVIEW"
+        },
+        {
+          name: "04 CTA & Click Analytics",
+          icon: <FaMousePointer />,
+          path: "/marketing-panel/dashboard?tab=cta_analytics",
+          unique_id: "MKT_DASH_OVERVIEW"
+        },
+        {
+          name: "05 Campaign Attributed Leads",
+          icon: <FaUsers />,
+          path: "/marketing-panel/dashboard?tab=attributed_leads",
+          unique_id: "MKT_DASH_OVERVIEW"
+        },
+        {
+          name: "06 Coupons & Discounts",
+          icon: <FaTag />,
+          path: "/marketing-panel/dashboard?tab=coupons",
+          unique_id: "MKT_DASH_OVERVIEW"
+        },
+        {
+          name: "07 Area-wise Conversions",
+          icon: <FaChartBar />,
+          path: "/marketing-panel/dashboard?tab=conversions",
+          unique_id: "MKT_DASH_OVERVIEW"
+        },
+        {
+          name: "08 Kit & Industry Preferences",
+          icon: <FaBoxes />,
+          path: "/marketing-panel/dashboard?tab=preferences",
+          unique_id: "MKT_DASH_OVERVIEW"
+        }
+      ]
     },
     {
       name: "Live Territory Campaign Map",
@@ -182,13 +235,13 @@ export default function MarketingDashboardPortal() {
     let cancelled = false;
     const loadCount = () => {
       leadMarketingHttp
-        .get('/leads?limit=1')
+        .get('/leads?limit=1&scope=epc_marketing')
         .then((res) => {
           if (!cancelled && res.data?.success) {
             setCentralLeadCount(res.data.data?.pagination?.total || 0);
           }
         })
-        .catch(() => {});
+        .catch(() => { });
     };
     loadCount();
     window.addEventListener('lead-marketing-counts-refresh', loadCount);
@@ -228,7 +281,7 @@ export default function MarketingDashboardPortal() {
         />
 
         <main className="flex-1 overflow-y-auto bg-surface-subtle p-3 md:p-6 transition-all duration-200">
-          <div className="max-w-7xl mx-auto w-full">
+          <div className="w-full">
             <AnimatePresence mode="wait">
               <motion.div
                 key={location.pathname}

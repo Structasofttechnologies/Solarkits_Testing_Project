@@ -22,8 +22,7 @@ export default function ProtectedRoutes({ basePath } = {}) {
   const [fetchCompleted, setFetchCompleted] = useState(false);
 
   useEffect(() => {
-    if (hasFetchedUser.current) return;
-    hasFetchedUser.current = true;
+    if (fetchCompleted) return;
 
     let mounted = true;
 
@@ -77,7 +76,7 @@ export default function ProtectedRoutes({ basePath } = {}) {
         retryInterval.current = null;
       }
     };
-  }, [dispatch]);
+  }, [dispatch, fetchCompleted]);
 
   // Proactive silent token refresh before JWT expiry (prevents unexpected 10-17 min logouts)
   useEffect(() => {
@@ -128,13 +127,17 @@ export default function ProtectedRoutes({ basePath } = {}) {
         ? '/lead-marketing-panel'
         : location.pathname.startsWith('/marketing-panel')
           ? '/marketing-panel'
-          : '/admin-panel');
+          : location.pathname.startsWith('/boskit-admin')
+            ? '/boskit-admin'
+            : '/admin-panel');
     const defaultHomePath =
       resolvedBasePath === '/lead-marketing-panel'
         ? '/lead-marketing-panel/dashboard'
         : resolvedBasePath === '/marketing-panel'
           ? '/marketing-panel/dashboard'
-          : `${resolvedBasePath}/home`;
+          : resolvedBasePath === '/boskit-admin'
+            ? '/boskit-admin/dashboard'
+            : `${resolvedBasePath}/home`;
 
     // Check for a saved intended redirect (e.g. deep-link opened in new tab)
     const intendedRedirect = sessionStorage.getItem('intended_redirect');
@@ -159,7 +162,7 @@ export default function ProtectedRoutes({ basePath } = {}) {
     }
   }, [fetchCompleted, auth, user, serverError, loading, basePath, location.pathname, navigate]);
 
-  if (loading && !fetchCompleted && status === 'idle' && status === 'loading') return <Loader />;
+  if (!fetchCompleted || loading) return <Loader />;
 
   if (serverError) {
     return (
@@ -169,6 +172,8 @@ export default function ProtectedRoutes({ basePath } = {}) {
       </div>
     );
   }
+
+  if (!auth || !user) return <Loader />;
 
   return <Outlet />;
 }

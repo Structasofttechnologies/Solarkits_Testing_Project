@@ -1102,8 +1102,8 @@ export default function PreConfiguredKitOrderCart() {
                                         disabled={!canCheckout}
                                         leftIcon={canCheckout ? <FiShoppingCart size={20} /> : <FiLock size={20} />}
                                         className={`shadow-lg px-8 py-4 ${canCheckout
-                                                ? "btn-primary"
-                                                : "opacity-60 cursor-not-allowed bg-slate-700 text-slate-300 border-slate-600"
+                                            ? "btn-primary"
+                                            : "opacity-60 cursor-not-allowed bg-slate-700 text-slate-300 border-slate-600"
                                             }`}
                                     >
                                         {canCheckout

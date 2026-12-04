@@ -182,6 +182,13 @@ const slice = createSlice({
     showAuthDialog: false,
     // location change warning: pending district change info
     pendingLocationChange: null, // { selectedState, selectedDistrict }
+    // Add-to-cart confirmation popup state
+    cartPopup: {
+      isOpen: false,
+      timestamp: 0,
+      cartRoute: "/cart",
+      item: null,
+    },
     alert: { status: "", message: "", undoItem: null },
     status: 'idle',
     error: null,
@@ -242,8 +249,11 @@ const slice = createSlice({
           ],
         };
 
+        const qtyAdded = payload.qty || 1;
+        let totalItemQty = qtyAdded;
         if (exists) {
-          exists.qty += (payload.qty || 1);
+          exists.qty += qtyAdded;
+          totalItemQty = exists.qty;
         } else {
           state.cart.push({
             id: payload.id || payload.listing_id,
@@ -264,7 +274,7 @@ const slice = createSlice({
             wattage: payload.wattage || (cap ? cap * 1000 : 550),
             is_catalogue_item: true,
             is_custom: true,
-            qty: payload.qty || 1,
+            qty: qtyAdded,
             availableStock: payload.stock_quantity || 99,
             productTier: payload.sku_code || payload.productTier || 'Tier-1 High Efficiency',
             tierColor: '#0575B8',
@@ -294,6 +304,26 @@ const slice = createSlice({
           message: `${payload.title || payload.name || "Product"} added to cart.`,
           undoItem: null,
         };
+        if (!payload?.suppressPopup) {
+          state.cartPopup = {
+            isOpen: true,
+            timestamp: Date.now(),
+            cartRoute: "/cart",
+            item: {
+              id: payload.id || payload.listing_id,
+              name: payload.title || payload.name || "Solar Module",
+              image: img,
+              productTier: payload.sku_code || payload.productTier || "Tier-1 High Efficiency",
+              capacityKW: cap,
+              qtyAdded,
+              totalItemQty,
+              unitPrice: price,
+              lineTotal: price * qtyAdded,
+              isBulk: false,
+              isTrial: false,
+            },
+          };
+        }
         return;
       }
 
@@ -421,15 +451,21 @@ const slice = createSlice({
         // skip stock validation so 200/500/1000+ qty orders can be added.
         const isBulkOrderQty = orderQuantities.length > 0;
 
+        let wasAddedOrUpdated = false;
+        let finalTotalQty = requestedQty;
+        let finalUnitPrice = effectiveOurPrice;
+
         if (exists) {
           if (payload?.future_intent) {
             exists.future_intent = payload.future_intent;
           }
           if (replaceQty) {
             exists.qty = requestedQty;
+            wasAddedOrUpdated = true;
           } else {
             if (isBulkOrderQty || currentCartQtySum + requestedQty <= liveAvailable) {
               exists.qty += requestedQty;
+              wasAddedOrUpdated = true;
             }
           }
           // Re-evaluate tier pricing for the updated quantity
@@ -442,9 +478,12 @@ const slice = createSlice({
             exists.taxes_and_charges_inr = Math.max(0, updatedTierPrice - exists.price_before_tax_inr);
             exists.gstIncluded = exists.taxes_and_charges_inr;
           }
+          finalTotalQty = exists.qty;
+          finalUnitPrice = exists.ourPrice;
         } else {
           if (isBulkOrderQty || (requestedQty <= liveAvailable && liveAvailable > 0)) {
             state.cart.push(cartItem);
+            wasAddedOrUpdated = true;
             // Record the district when first item was added
             if (state.cart.length === 1) {
               state.cartDistrictId = districtId;
@@ -452,13 +491,36 @@ const slice = createSlice({
           }
         }
 
-        state.alert = {
-          status: "success",
-          message: isTrialKit
-            ? `${requestedQty} Trial Kits for ${kit.kitName} added to cart (PIN ${deliveryPincode || 'Specified'}).`
-            : `${kit.kitName} (${currentVariant.productTier}) added to cart.`,
-          undoItem: null,
-        };
+        if (wasAddedOrUpdated) {
+          state.alert = {
+            status: "success",
+            message: isTrialKit
+              ? `${requestedQty} Trial Kits for ${kit.kitName} added to cart (PIN ${deliveryPincode || 'Specified'}).`
+              : `${kit.kitName} (${currentVariant.productTier}) added to cart.`,
+            undoItem: null,
+          };
+
+          if (!payload?.suppressPopup) {
+            state.cartPopup = {
+              isOpen: true,
+              timestamp: Date.now(),
+              cartRoute: "/cart",
+              item: {
+                id: kit.id,
+                name: kit.kitName || kit.title || kit.name || "Solar Combo Kit",
+                image: currentVariant.image || kit.kitImage || kit.image_url || kit.panel?.panelImage || null,
+                productTier: currentVariant.productTier,
+                capacityKW: currentVariant.capacityKW ?? kit.capacityKW ?? null,
+                qtyAdded: requestedQty,
+                totalItemQty: finalTotalQty,
+                unitPrice: finalUnitPrice,
+                lineTotal: finalUnitPrice * requestedQty,
+                isBulk: false,
+                isTrial: isTrialKit,
+              },
+            };
+          }
+        }
       }
     },
 
@@ -579,6 +641,8 @@ const slice = createSlice({
           inStock: currentVariant.inStock, availableStock: currentVariant.availableStock,
           bulkPack: kit.bulkPack,
         };
+        let wasBulkAdded = false;
+        let bulkTotalQty = requestedQty;
         if (exists) {
           if (payload?.future_intent) {
             exists.future_intent = payload.future_intent;
@@ -586,17 +650,45 @@ const slice = createSlice({
           if (replaceQty) {
             // Directly set the qty (used when switching between order quantity tiers)
             exists.qty = requestedQty;
+            wasBulkAdded = true;
           } else {
             let maxAllowedPacks = 10;
             if (exists.bulkPack?.tiers?.length > 0) {
               maxAllowedPacks = Math.max(...exists.bulkPack.tiers.map(t => t.quantity));
             }
-            if (exists.qty < maxAllowedPacks) exists.qty += 1;
+            if (exists.qty < maxAllowedPacks) {
+              exists.qty += 1;
+              wasBulkAdded = true;
+            }
           }
+          bulkTotalQty = exists.qty;
         } else {
           state.bulkCart.push(bulkCartItem);
+          wasBulkAdded = true;
         }
-        state.alert = { status: "success", message: `${kit.kitName} (${currentVariant.productTier}) added to bulk cart.`, undoItem: null };
+        if (wasBulkAdded) {
+          state.alert = { status: "success", message: `${kit.kitName} (${currentVariant.productTier}) added to bulk cart.`, undoItem: null };
+          if (!payload?.suppressPopup) {
+            state.cartPopup = {
+              isOpen: true,
+              timestamp: Date.now(),
+              cartRoute: "/request-order",
+              item: {
+                id: kit.id,
+                name: kit.kitName || kit.title || kit.name || "Bulk Solar Kit",
+                image: currentVariant.image || kit.kitImage || kit.image_url || null,
+                productTier: currentVariant.productTier,
+                capacityKW: currentVariant.capacityKW ?? kit.capacityKW ?? null,
+                qtyAdded: requestedQty,
+                totalItemQty: bulkTotalQty,
+                unitPrice: currentVariant.ourPrice || 0,
+                lineTotal: (currentVariant.ourPrice || 0) * requestedQty,
+                isBulk: true,
+                isTrial: false,
+              },
+            };
+          }
+        }
       }
     },
 
@@ -678,6 +770,15 @@ const slice = createSlice({
       state.alert = { status: "", message: "", undoItem: null };
     },
 
+    closeCartPopup: (state) => {
+      state.cartPopup = {
+        isOpen: false,
+        timestamp: 0,
+        cartRoute: "/cart",
+        item: null,
+      };
+    },
+
     updateCartVariant: (state, action) => {
       const { oldCartItemId, newVariantIndex } = action.payload;
       const oldItem = state.cart.find(c => c.cartItemId === oldCartItemId);
@@ -715,6 +816,28 @@ const slice = createSlice({
         message: `${customKit.kitName} added to cart.`,
         undoItem: null,
       };
+      if (!customKit?.suppressPopup) {
+        const qtyAdded = customKit.qty || 1;
+        const unitPrice = Number(customKit.ourPrice || 0);
+        state.cartPopup = {
+          isOpen: true,
+          timestamp: Date.now(),
+          cartRoute: "/cart",
+          item: {
+            id: customKit.id,
+            name: customKit.kitName || "Custom Combo Kit",
+            image: customKit.kitImage || customKit.image_url || null,
+            productTier: customKit.productTier || "Customized",
+            capacityKW: customKit.capacityKW ?? null,
+            qtyAdded,
+            totalItemQty: qtyAdded,
+            unitPrice,
+            lineTotal: unitPrice * qtyAdded,
+            isBulk: false,
+            isTrial: false,
+          },
+        };
+      }
     },
 
     clearCart: (state) => {
@@ -938,6 +1061,13 @@ export const selectCartSavings = (state) => {
 };
 export const selectLiveStock = (state) => state.slice.liveStock;
 export const selectCartExpiryTime = (state) => state.slice.cartExpiryTime;
+export const selectCartPopup = (state) => state.slice.cartPopup;
+export const selectBulkCartTotalItems = (state) => {
+  return (state.slice.bulkCart || []).reduce((sum, item) => sum + (item.qty || 0), 0);
+};
+export const selectBulkCartTotal = (state) => {
+  return (state.slice.bulkCart || []).reduce((sum, item) => sum + ((item.qty || 0) * (item.ourPrice || 0)), 0);
+};
 
 export const selectCartGroupedByMilestones = (state) => {
   const cart = state.slice?.cart || [];
@@ -1003,6 +1133,7 @@ export const {
   decreaseQty,
   undoRemove,
   clearAlert,
+  closeCartPopup,
   updateCartVariant,
   addToBulkCart,
   removeFromBulkCart,

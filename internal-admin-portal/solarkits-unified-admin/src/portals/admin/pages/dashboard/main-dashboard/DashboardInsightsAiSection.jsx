@@ -472,6 +472,7 @@ export default function DashboardInsightsAiSection({ data = {}, activeEpcDays = 
                     <th className="py-2.5 px-3 font-bold text-center" title="Deduplicated database EPC leads & prospects">MIS Potential</th>
                     <th className="py-2.5 px-3 font-bold text-center" title="Database EPC leads">Registered</th>
                     <th className="py-2.5 px-3 font-bold text-center" title="GST onboarded & verified by admin">Verified</th>
+                    <th className="py-2.5 px-3 font-bold text-center text-amber-700 dark:text-amber-400" title="Store-logged DB EPCs with GST onboarding pending">Verification Pending</th>
                     <th className="py-2.5 px-3 font-bold text-center" title="Bought at least 1 time">Buyer EPCs</th>
                     <th className="py-2.5 px-3 font-bold text-center" title={`Bought in last ${days} days`}>Active EPCs ({days}d)</th>
                     <th className="py-2.5 px-3 font-bold">Franchisee</th>
@@ -518,6 +519,11 @@ export default function DashboardInsightsAiSection({ data = {}, activeEpcDays = 
                         {/* Verified */}
                         <td className="py-2.5 px-3 text-center font-bold text-emerald-600 dark:text-emerald-400">
                           {row.verifiedEpcs}
+                        </td>
+
+                        {/* Verification Pending (GST Onboarding Pending) */}
+                        <td className="py-2.5 px-3 text-center font-bold text-amber-600 dark:text-amber-400">
+                          {row.verificationPendingEpcs ?? 0}
                         </td>
 
                         {/* Buyer EPCs */}
@@ -607,7 +613,7 @@ export default function DashboardInsightsAiSection({ data = {}, activeEpcDays = 
                     ))
                   ) : (
                     <tr>
-                      <td colSpan={11} className="py-8 text-center text-text-secondary">
+                      <td colSpan={12} className="py-8 text-center text-text-secondary">
                         No clusters found matching your filter.
                       </td>
                     </tr>
@@ -658,8 +664,8 @@ export default function DashboardInsightsAiSection({ data = {}, activeEpcDays = 
                       </span>
                     </div>
 
-                    {/* Metrics 5-Pack */}
-                    <div className="grid grid-cols-5 gap-2 mb-3 text-center">
+                    {/* Metrics 6-Pack */}
+                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 mb-3 text-center">
                       <div className="bg-white dark:bg-card-dark p-2 rounded-lg border border-border/60">
                         <span className="text-[10px] text-text-secondary block">Registered</span>
                         <span className="text-xs font-bold text-text-primary">{item.registeredEpcs}</span>
@@ -667,6 +673,10 @@ export default function DashboardInsightsAiSection({ data = {}, activeEpcDays = 
                       <div className="bg-white dark:bg-card-dark p-2 rounded-lg border border-border/60">
                         <span className="text-[10px] text-text-secondary block">Verified</span>
                         <span className="text-xs font-bold text-emerald-600">{item.verifiedEpcs}</span>
+                      </div>
+                      <div className="bg-amber-50/70 dark:bg-amber-950/30 p-2 rounded-lg border border-amber-200/80 dark:border-amber-800/40">
+                        <span className="text-[10px] text-amber-800 dark:text-amber-300 block">Pending GST</span>
+                        <span className="text-xs font-bold text-amber-600 dark:text-amber-400">{item.verificationPendingEpcs ?? 0}</span>
                       </div>
                       <div className="bg-white dark:bg-card-dark p-2 rounded-lg border border-border/60">
                         <span className="text-[10px] text-text-secondary block">Buyer</span>

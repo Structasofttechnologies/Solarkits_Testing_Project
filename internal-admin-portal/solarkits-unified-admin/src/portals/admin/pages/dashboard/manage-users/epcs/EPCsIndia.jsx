@@ -105,6 +105,7 @@ export default function EPCsIndia({ moduleUniqueId }) {
     const [searchQuery, setSearchQuery] = useState("");
     const [statusFilter, setStatusFilter] = useState("all");
     const [sourceFilter, setSourceFilter] = useState("all");
+    const [stateScopeFilter, setStateScopeFilter] = useState("all");
     const [stateFilter, setStateFilter] = useState([]);
     const [clusterFilter, setClusterFilter] = useState("all");
     const [groupFilter, setGroupFilter] = useState("all");
@@ -153,6 +154,12 @@ export default function EPCsIndia({ moduleUniqueId }) {
         { text: "All Sources", value: "all" },
         { text: "Government", value: "government" },
         { text: "Other", value: "other" },
+    ];
+
+    const stateScopeOptions = [
+        { text: "All EPC Types", value: "all" },
+        { text: "Multi-State EPC (>1 State)", value: "multi_state" },
+        { text: "Single-State EPC", value: "single_state" },
     ];
 
     const sortOptions = [
@@ -205,6 +212,7 @@ export default function EPCsIndia({ moduleUniqueId }) {
                 sortOrder: sortOrder,
                 status: statusFilter,
                 source: sourceFilter,
+                ...(stateScopeFilter && stateScopeFilter !== "all" && { stateScope: stateScopeFilter }),
                 ...(searchValue && { search: searchValue }),
                 ...(dateFrom && { fromDate: dateFrom }),
                 ...(dateTo && { toDate: dateTo }),
@@ -293,6 +301,7 @@ export default function EPCsIndia({ moduleUniqueId }) {
         sortOrder,
         statusFilter,
         sourceFilter,
+        stateScopeFilter,
         stateFilter,
         clusterFilter,
         groupFilter,
@@ -619,6 +628,7 @@ export default function EPCsIndia({ moduleUniqueId }) {
         setSearchQuery("");
         setStatusFilter("all");
         setSourceFilter("all");
+        setStateScopeFilter("all");
         setStateFilter([]);
         setClusterFilter("all");
         setGroupFilter("all");
@@ -713,229 +723,51 @@ export default function EPCsIndia({ moduleUniqueId }) {
                     { label: "Assignments", value: summary.total_state_assignments, description: "State territories" }
                 ]}
                 actions={
-                    <Button
-                        onClick={() => setShowSingleEPCForm(true)}
-                        variant="primary"
-                        leftIcon={<FaPlus />}
-                    >
-                        Add Single EPC
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                            onClick={() => setShowSingleEPCForm(true)}
+                            variant="primary"
+                            leftIcon={<FaPlus />}
+                        >
+                            Add Single EPC
+                        </Button>
+                        <Button
+                            onClick={() => setShowBulkUploadModal(true)}
+                            variant="secondary"
+                            leftIcon={<FaUpload />}
+                        >
+                            Bulk Upload EPCs
+                        </Button>
+                    </div>
                 }
             />
 
-            {/* Source Breakdown & Quick Stats */}
+            {/* Source Breakdown & Quick Stats (Slim Strip) */}
             <div className="card group overflow-hidden">
-                <div className="p-6">
-                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-                        <div className="flex items-center gap-4">
-                            <div className="w-12 h-12 rounded-2xl bg-primary/10 text-primary flex items-center justify-center shadow-inner group-hover:scale-110 transition-transform duration-500">
-                                <FaChartBar size={24} />
+                <div className="px-5 py-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-3">
+                            <div className="w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
+                                <FaChartBar size={18} />
                             </div>
                             <div>
                                 <h2 className="font-black text-text-primary uppercase tracking-widest text-xs">Operational Intelligence</h2>
-                                <p className="text-text-secondary text-[10px] font-bold tracking-widest uppercase mt-0.5">Source & Data Integrity</p>
+                                <p className="text-text-secondary text-[10px] font-bold tracking-widest uppercase">Source & Data Integrity</p>
                             </div>
                         </div>
 
-                        <div className="flex flex-wrap gap-4">
-                            <div className="px-4 py-2 bg-surface-hover rounded-xl border border-border/50 flex items-center gap-3">
+                        <div className="flex flex-wrap gap-3">
+                            <div className="px-3.5 py-1.5 bg-surface-hover rounded-xl border border-border/50 flex items-center gap-2">
                                 <span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse"></span>
-                                <span className="text-sm font-bold text-text-primary">Government: {summary.source_breakdown?.government || 0}</span>
+                                <span className="text-xs font-bold text-text-primary">Government: {summary.source_breakdown?.government || 0}</span>
                             </div>
-                            <div className="px-4 py-2 bg-surface-hover rounded-xl border border-border/50 flex items-center gap-3">
+                            <div className="px-3.5 py-1.5 bg-surface-hover rounded-xl border border-border/50 flex items-center gap-2">
                                 <span className="w-2 h-2 rounded-full bg-slate-400"></span>
-                                <span className="text-sm font-bold text-text-primary">Other: {summary.source_breakdown?.other || 0}</span>
+                                <span className="text-xs font-bold text-text-primary">Other: {summary.source_breakdown?.other || 0}</span>
                             </div>
-                            <div className="px-4 py-2 bg-danger/5 rounded-xl border border-danger/20 flex items-center gap-3">
+                            <div className="px-3.5 py-1.5 bg-danger/5 rounded-xl border border-danger/20 flex items-center gap-2">
                                 <span className="w-2 h-2 rounded-full bg-danger animate-ping"></span>
-                                <span className="text-sm font-bold text-danger">Invalid Emails: {summary.total_invalid_emails}</span>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            {/* ============ CARD 2: ADD EPC (SINGLE FORM & EXCEL UPLOAD) ============ */}
-            <div className="card shadow-sm hover:shadow-md transition-all duration-300">
-                <div className="px-6 py-4 border-b border-border flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                        <FaPlus className="text-primary" />
-                        <h2 className="font-semibold text-text-primary">Add New EPC</h2>
-                    </div>
-                    <div className="flex items-center gap-2">
-                        <span className="text-xs bg-primary/10 text-primary px-2 py-1 rounded-full flex items-center gap-1">
-                            <FaClock size={10} />
-                            {new Date().toLocaleDateString()}
-                        </span>
-                    </div>
-                </div>
-
-                <div className="p-6">
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                        {/* Single EPC Form Section */}
-                        <div className="border-r border-border lg:pr-6">
-                            <div className="flex items-center justify-between mb-4">
-                                <h3 className="font-medium text-text-primary flex items-center gap-2">
-                                    <FaSave className="text-primary" />
-                                    Add Single EPC
-                                </h3>
-                                {!showSingleEPCForm && (
-                                    <Button
-                                        onClick={() => setShowSingleEPCForm(true)}
-                                        variant="primary"
-                                        size="sm"
-                                        leftIcon={<FaPlus size={12} />}
-                                    >
-                                        New Form
-                                    </Button>
-                                )}
-                            </div>
-
-                            {showSingleEPCForm ? (
-                                <div className="bg-primary/5 rounded-lg p-4 border border-primary/20">
-                                    <form onSubmit={handleSingleSubmit} className="space-y-4">
-                                        <div>
-                                            <CustomInput
-                                                name="epc_name"
-                                                label="EPC Name *"
-                                                placeholder="Enter EPC company name"
-                                                type="text"
-                                                value={singleEPCFormData.epc_name}
-                                                onChange={handleSingleChange}
-                                                onBlur={handleSingleBlur}
-                                                className="w-full"
-                                                disabled={isSubmittingSingle}
-                                            />
-                                            {singleEPCTouched.epc_name && singleEPCErrors.epc_name && (
-                                                <p className="mt-1 text-sm text-red-600 flex items-center gap-1">
-                                                    <span className="text-xs">⚠</span>
-                                                    {singleEPCErrors.epc_name}
-                                                </p>
-                                            )}
-                                        </div>
-
-                                        <div>
-                                            <CustomInput
-                                                name="email"
-                                                label="Email Address *"
-                                                placeholder="Enter email address"
-                                                type="email"
-                                                value={singleEPCFormData.email}
-                                                onChange={handleSingleChange}
-                                                onBlur={handleSingleBlur}
-                                                className="w-full"
-                                                disabled={isSubmittingSingle}
-                                            />
-                                            {singleEPCTouched.email && singleEPCErrors.email && (
-                                                <p className="mt-1 text-sm text-red-600 flex items-center gap-1">
-                                                    <span className="text-xs">⚠</span>
-                                                    {singleEPCErrors.email}
-                                                </p>
-                                            )}
-                                        </div>
-
-                                        <div>
-                                            <label className="block text-sm font-medium text-text-secondary mb-1">
-                                                Working States * <span className="text-xs text-text-muted">(Select one or more)</span>
-                                            </label>
-                                            <MultiSelectDropdownWithSearchInput
-                                                values={singleEPCFormData.states}
-                                                onChange={handleStatesChange}
-                                                options={states}
-                                                disabled={isSubmittingSingle || loadingStates}
-                                                className="w-full"
-                                                placeholder={loadingStates ? "Loading states..." : "Search states..."}
-                                                onBlur={handleStatesBlur}
-                                            />
-                                            {singleEPCTouched.states && singleEPCErrors.states && (
-                                                <p className="mt-1 text-sm text-red-600 flex items-center gap-1">
-                                                    <span className="text-xs">⚠</span>
-                                                    {singleEPCErrors.states}
-                                                </p>
-                                            )}
-                                        </div>
-
-                                        <div className="p-3 bg-white rounded-lg border border-primary/20">
-                                            <p className="text-xs text-text-secondary flex items-start gap-2">
-                                                <FaLightbulb className="text-primary shrink-0 mt-0.5" size={16} />
-                                                <span className="flex-1">
-                                                    <strong className="text-primary block mb-1">Quick Tips:</strong>
-                                                    • Email format will be validated automatically<br />
-                                                    • Source will be set to 'government' automatically<br />
-                                                    • Same EPC can work in multiple states<br />
-                                                    • Duplicate name+email+state combinations are not allowed
-                                                </span>
-                                            </p>
-                                        </div>
-
-                                        <div className="flex gap-3">
-                                            <Button
-                                                type="submit"
-                                                disabled={isSubmittingSingle}
-                                                loading={isSubmittingSingle}
-                                                variant="primary"
-                                                leftIcon={<FaSave />}
-                                                fullWidth
-                                            >
-                                                {isSubmittingSingle ? 'Adding...' : 'Save EPC'}
-                                            </Button>
-                                            <Button
-                                                type="button"
-                                                onClick={handleSingleCancel}
-                                                disabled={isSubmittingSingle}
-                                                variant="secondary"
-                                                leftIcon={<FaTimes />}
-                                                fullWidth
-                                            >
-                                                Cancel
-                                            </Button>
-                                        </div>
-                                    </form>
-
-                                    {Object.keys(singleEPCErrors).length === 0 &&
-                                        singleEPCFormData.epc_name.trim() !== "" &&
-                                        singleEPCFormData.email.trim() !== "" &&
-                                        singleEPCFormData.states.length > 0 && (
-                                            <div className="mt-4 px-4 py-3 bg-success-soft border border-success/20 rounded-lg flex items-center gap-2">
-                                                <FaCheckCircle className="text-success" />
-                                                <span className="text-sm text-success font-medium">
-                                                    ✓ Form is valid and ready to submit with {singleEPCFormData.states.length} state(s)
-                                                </span>
-                                            </div>
-                                        )}
-                                </div>
-                            ) : (
-                                <div className="bg-surface-hover rounded-xl p-8 text-center border-2 border-dashed border-border transition-colors">
-                                    <FaSave className="text-text-muted/30 text-4xl mx-auto mb-3" />
-                                    <p className="text-text-secondary text-sm font-medium">Click "New Form" to add a single EPC</p>
-                                </div>
-                            )}
-                        </div>
-
-                        {/* Dynamic BDE-Style Bulk Upload Section */}
-                        <div className="lg:pl-6">
-                            <h3 className="font-semibold text-text-primary flex items-center gap-2 mb-4">
-                                <FaFileExcel className="text-success" />
-                                Dynamic Bulk Upload (Excel / CSV)
-                            </h3>
-
-                            <div className="space-y-4 rounded-xl border-2 border-dashed border-primary/30 bg-primary/5 p-6 text-center">
-                                <FaUpload className="text-primary text-3xl mx-auto" />
-                                <div>
-                                    <p className="text-sm font-bold text-text-primary">
-                                        BDE-Style Dynamic Field Selection & Inline Correction
-                                    </p>
-                                    <p className="text-xs text-text-secondary mt-1">
-                                        Tick required/optional fields, load .xlsx or .csv, auto-translate renamed headers into DB fields, apply live DB batch defaults, and fix invalid rows inline before saving.
-                                    </p>
-                                </div>
-                                <Button
-                                    onClick={() => setShowBulkUploadModal(true)}
-                                    variant="primary"
-                                    leftIcon={<FaUpload />}
-                                >
-                                    Open Bulk Upload EPCs
-                                </Button>
+                                <span className="text-xs font-bold text-danger">Invalid Emails: {summary.total_invalid_emails}</span>
                             </div>
                         </div>
                     </div>
@@ -970,131 +802,139 @@ export default function EPCsIndia({ moduleUniqueId }) {
                     </div>
                 </div>
 
-                <div className="p-6">
-                    {/* Search Bar */}
-                    <div className="mb-4">
-                        <div className="relative">
+                <div className="p-5">
+                    {/* Single-Line Search & Filters Bar */}
+                    <div className="mb-4 flex flex-wrap lg:flex-nowrap items-center gap-2.5">
+                        <div className="relative flex-1 min-w-[200px]">
                             <input
                                 type="text"
                                 value={searchQuery}
                                 onChange={handleSearchChange}
                                 placeholder="Search by EPC name or email..."
-                                className="w-full bg-surface border border-border rounded-lg px-4 py-2 pl-10 pr-10 focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-colors"
+                                className="w-full bg-surface border border-border rounded-lg px-3.5 py-2 pl-9 pr-9 text-sm focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-colors"
                             />
-                            <FaSearch className="absolute left-3 top-1/2 transform -translate-y-1/2 text-text-secondary" />
-
+                            <FaSearch className="absolute left-3 top-1/2 transform -translate-y-1/2 text-text-secondary text-xs" />
                             {searchQuery && (
-                                <>
-                                    {isSearchTyping ? (
-                                        <div className="absolute right-3 top-1/2 transform -translate-y-1/2">
-                                            <FaSpinner className="animate-spin text-primary" size={14} />
-                                        </div>
-                                    ) : (
-                                        <button
-                                            onClick={clearSearch}
-                                            className="absolute right-3 top-1/2 transform -translate-y-1/2 text-text-secondary hover:text-primary transition-colors"
-                                        >
-                                            ×
-                                        </button>
-                                    )}
-                                </>
+                                isSearchTyping ? (
+                                    <div className="absolute right-3 top-1/2 transform -translate-y-1/2">
+                                        <FaSpinner className="animate-spin text-primary" size={14} />
+                                    </div>
+                                ) : (
+                                    <button
+                                        onClick={clearSearch}
+                                        className="absolute right-3 top-1/2 transform -translate-y-1/2 text-text-secondary hover:text-primary transition-colors"
+                                    >
+                                        ×
+                                    </button>
+                                )
                             )}
                         </div>
+
+                        <div className="w-36 shrink-0">
+                            <Dropdown
+                                value={statusFilter}
+                                onChange={handleStatusFilterChange}
+                                options={statusOptions}
+                                className="w-full"
+                            />
+                        </div>
+
+                        <div className="w-36 shrink-0">
+                            <Dropdown
+                                value={sourceFilter}
+                                onChange={handleSourceFilterChange}
+                                options={sourceOptions}
+                                className="w-full"
+                            />
+                        </div>
+
+                        <div className="w-52 shrink-0">
+                            <Dropdown
+                                value={stateScopeFilter}
+                                onChange={(val) => {
+                                    setStateScopeFilter(val);
+                                    setCurrentPage(1);
+                                }}
+                                options={stateScopeOptions}
+                                className="w-full"
+                            />
+                        </div>
+
+                        <div className="w-44 shrink-0">
+                            <MultiSelectDropdownWithSearchInput
+                                values={stateFilter}
+                                onChange={handleStateFilterChange}
+                                options={states}
+                                className="w-full"
+                                placeholder="Filter states..."
+                                disabled={loadingStates}
+                            />
+                        </div>
+
+                        <Button
+                            onClick={() => setShowFilters(!showFilters)}
+                            variant="ghost"
+                            size="sm"
+                            leftIcon={<FaFilter />}
+                            className="shrink-0"
+                        >
+                            {showFilters ? 'Less' : 'More'}
+                        </Button>
+
+                        {(searchQuery || statusFilter !== 'all' || sourceFilter !== 'all' || stateScopeFilter !== 'all' || stateFilter.length > 0 || clusterFilter !== 'all' || dateFrom || dateTo) && (
+                            <Button
+                                onClick={clearFilters}
+                                variant="ghost"
+                                size="sm"
+                                leftIcon={<FaTimes />}
+                                className="shrink-0 text-danger"
+                            >
+                                Clear
+                            </Button>
+                        )}
                     </div>
 
-                    {/* Filter Toggle */}
-                    <Button
-                        onClick={() => setShowFilters(!showFilters)}
-                        variant="ghost"
-                        size="sm"
-                        leftIcon={<FaFilter />}
-                        className="mb-4"
-                    >
-                        {showFilters ? 'Hide Filters' : 'Show Filters'}
-                    </Button>
-
-                    {/* Filter Panel */}
+                    {/* Extra Sort & Date Filters (Optional Collapsible Row) */}
                     {showFilters && (
-                        <div className="p-4 bg-primary/5 rounded-lg border border-primary/20 mb-4">
-                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-                                <div>
-                                    <label className="text-xs font-medium text-text-secondary mb-1 block">Status</label>
-                                    <Dropdown
-                                        value={statusFilter}
-                                        onChange={handleStatusFilterChange}
-                                        options={statusOptions}
-                                        className="w-full"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="text-xs font-medium text-text-secondary mb-1 block">Source</label>
-                                    <Dropdown
-                                        value={sourceFilter}
-                                        onChange={handleSourceFilterChange}
-                                        options={sourceOptions}
-                                        className="w-full"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="text-xs font-medium text-text-secondary mb-1 block">Sort By</label>
-                                    <Dropdown
-                                        value={sortBy}
-                                        onChange={handleSortChange}
-                                        options={sortOptions}
-                                        className="w-full"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="text-xs font-medium text-text-secondary mb-1 block">Sort Order</label>
-                                    <Button
-                                        onClick={toggleSortOrder}
-                                        variant="secondary"
-                                        size="sm"
-                                        className="w-full justify-between"
-                                        rightIcon={sortOrder === "ASC" ? <FaSortUp /> : <FaSortDown />}
-                                    >
-                                        {sortOrder === "ASC" ? "Ascending" : "Descending"}
-                                    </Button>
-                                </div>
-                                <div>
-                                    <label className="text-xs font-medium text-text-secondary mb-1 block">State Filter</label>
-                                    <MultiSelectDropdownWithSearchInput
-                                        values={stateFilter}
-                                        onChange={handleStateFilterChange}
-                                        options={states}
-                                        className="w-full"
-                                        placeholder="Filter by states..."
-                                        disabled={loadingStates}
-                                    />
-                                </div>
-                                <div>
-                                    <label className="text-xs font-medium text-text-secondary mb-1 block">From Date</label>
-                                    <input
-                                        type="date"
-                                        value={dateFrom}
-                                        onChange={(e) => setDateFrom(e.target.value)}
-                                        className="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="text-xs font-medium text-text-secondary mb-1 block">To Date</label>
-                                    <input
-                                        type="date"
-                                        value={dateTo}
-                                        onChange={(e) => setDateTo(e.target.value)}
-                                        className="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
-                                    />
-                                </div>
+                        <div className="p-3 bg-primary/5 rounded-lg border border-primary/20 mb-4 flex flex-wrap items-end gap-3">
+                            <div className="w-44">
+                                <label className="text-xs font-medium text-text-secondary mb-1 block">Sort By</label>
+                                <Dropdown
+                                    value={sortBy}
+                                    onChange={handleSortChange}
+                                    options={sortOptions}
+                                    className="w-full"
+                                />
                             </div>
-                            <div className="flex justify-end mt-4">
+                            <div className="w-36">
+                                <label className="text-xs font-medium text-text-secondary mb-1 block">Sort Order</label>
                                 <Button
-                                    onClick={clearFilters}
-                                    variant="ghost"
+                                    onClick={toggleSortOrder}
+                                    variant="secondary"
                                     size="sm"
-                                    leftIcon={<FaTimes />}
+                                    className="w-full justify-between"
+                                    rightIcon={sortOrder === "ASC" ? <FaSortUp /> : <FaSortDown />}
                                 >
-                                    Clear Filters
+                                    {sortOrder === "ASC" ? "Ascending" : "Descending"}
                                 </Button>
+                            </div>
+                            <div className="w-40">
+                                <label className="text-xs font-medium text-text-secondary mb-1 block">From Date</label>
+                                <input
+                                    type="date"
+                                    value={dateFrom}
+                                    onChange={(e) => setDateFrom(e.target.value)}
+                                    className="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                                />
+                            </div>
+                            <div className="w-40">
+                                <label className="text-xs font-medium text-text-secondary mb-1 block">To Date</label>
+                                <input
+                                    type="date"
+                                    value={dateTo}
+                                    onChange={(e) => setDateTo(e.target.value)}
+                                    className="w-full bg-surface border border-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                                />
                             </div>
                         </div>
                     )}
@@ -1253,10 +1093,20 @@ export default function EPCsIndia({ moduleUniqueId }) {
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-border">
-                                        {epcs.map((epc) => (
-                                            <tr key={epc.id} className="hover:bg-primary/5 transition-colors">
+                                        {epcs.map((epc) => {
+                                            const isMultiState = Boolean(epc.is_multi_state || (Array.isArray(epc.states) && epc.states.length > 1));
+                                            const stCount = epc.state_count || (Array.isArray(epc.states) ? epc.states.length : 0);
+                                            return (
+                                            <tr key={epc.id} className={`hover:bg-primary/5 transition-colors ${isMultiState ? 'bg-indigo-50/40 dark:bg-indigo-950/20 border-l-4 border-l-indigo-500' : ''}`}>
                                                 <td className="py-3 px-4 text-text-primary font-medium capitalize">
-                                                    {epc.name}
+                                                    <div className="flex flex-col gap-1">
+                                                        <span>{epc.name}</span>
+                                                        {isMultiState && (
+                                                            <span className="inline-flex items-center gap-1 w-fit px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-300">
+                                                                Multi-State EPC • {stCount} States
+                                                            </span>
+                                                        )}
+                                                    </div>
                                                 </td>
                                                 <td className="py-3 px-4 text-text-secondary">
                                                     {epc.email || '—'}
@@ -1336,7 +1186,8 @@ export default function EPCsIndia({ moduleUniqueId }) {
                                                     </button>
                                                 </td>
                                             </tr>
-                                        ))}
+                                            );
+                                        })}
                                     </tbody>
                                 </table>
                             </div>

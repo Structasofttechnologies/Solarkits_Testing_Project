@@ -92,7 +92,13 @@ export function getCookieConsent() {
   }
 }
 
-export function saveCookieConsent({ analytics = true, marketing = true } = {}) {
+export function saveCookieConsent({ analytics = true, marketing = true, forceSyncFromServer = false } = {}) {
+  if (!forceSyncFromServer) {
+    const existing = getCookieConsent();
+    if (existing.hasSaved) {
+      return existing;
+    }
+  }
   const status = analytics && marketing ? 'accepted_all' : !analytics && !marketing ? 'essential_only' : 'custom';
   const payload = {
     necessary: true,

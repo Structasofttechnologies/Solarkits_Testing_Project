@@ -1,7 +1,17 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 
-export default function OTPInput({ length = 6, onChange }) {
+export default function OTPInput({ length = 6, value, onChange, disabled = false }) {
   const inputs = useRef([]);
+
+  useEffect(() => {
+    if (value === undefined) return;
+    const normalized = String(value || "").replace(/[^0-9]/g, "").slice(0, length);
+    for (let i = 0; i < length; i++) {
+      if (inputs.current[i] && inputs.current[i].value !== (normalized[i] || "")) {
+        inputs.current[i].value = normalized[i] || "";
+      }
+    }
+  }, [value, length]);
 
   const handleChange = (e, index) => {
     const value = e.target.value.replace(/[^0-9]/g, "");
@@ -49,6 +59,7 @@ export default function OTPInput({ length = 6, onChange }) {
           pattern="[0-9]*"
           maxLength="1"
           ref={(el) => (inputs.current[i] = el)}
+          disabled={disabled}
           onChange={(e) => handleChange(e, i)}
           onKeyDown={(e) => handleKeyDown(e, i)}
           onPaste={handlePaste}
@@ -58,6 +69,7 @@ export default function OTPInput({ length = 6, onChange }) {
             text-text-primary bg-surface
             focus:outline-none focus:ring-2 focus:ring-ring focus:border-primary
             transition hover:bg-surface-hover
+            disabled:opacity-50 disabled:cursor-not-allowed
           "
         />
       ))}

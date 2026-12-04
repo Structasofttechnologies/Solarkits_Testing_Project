@@ -410,7 +410,7 @@ export default function EmailStudio({
           emailSubject: t.subject || '',
           emailPreviewText: t.preview_text || '',
           ctaText: t.blocks_json?.ctaText || 'Get SolarKits Pricing Today →',
-          destinationUrl: t.blocks_json?.destinationUrl || 'https://solarkits.in/solar-kits',
+          destinationUrl: t.blocks_json?.destinationUrl || 'https://store.solarkits.in',
           hasCoupon: Boolean(t.blocks_json?.hasCoupon),
           couponCode: t.blocks_json?.couponCode || '',
           selectedProductIds: t.blocks_json?.selectedProductIds || [],
@@ -992,7 +992,7 @@ export default function EmailStudio({
       emailSubject: subject,
       emailPreviewText: previewText,
       ctaText: formData.ctaText || 'Get SolarKits Pricing Today →',
-      destinationUrl: formData.destinationUrl || 'https://solarkits.in/solar-kits',
+      destinationUrl: formData.destinationUrl || 'https://store.solarkits.in',
       hasCoupon: formData.hasCoupon,
       couponCode: formData.couponCode,
       selectedProductIds,
@@ -3357,7 +3357,7 @@ export default function EmailStudio({
                       />
                       <DestinationLinkPicker
                         platformLinkGroups={effectivePlatformLinkGroups}
-                        value={creative.secondaryCtaUrl ?? 'https://solarkits.in/'}
+                        value={creative.secondaryCtaUrl ?? 'https://store.solarkits.in'}
                         isPdf={Boolean(creative.secondaryCtaIsPdf)}
                         uploadFieldKey="dual_right_pdf"
                         uploadingAssetField={uploadingAssetField}
