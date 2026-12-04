@@ -8,7 +8,6 @@ import { Suspense, lazy, useEffect } from "react"
 import { checkAuth } from "./features/auth.slice"
 import { fetchCart } from "./features/slice"
 import WebsiteTelemetryTracker from "./Components/WebsiteTelemetryTracker"
-import CookieConsentBanner from "./Components/CookieConsentBanner"
 import BulkLeadEngagementManager from "./Components/BulkLeadEngagementManager"
 
 const LandingPage = lazy(() => import("./Pages/LandingPage.jsx"))
@@ -46,7 +45,6 @@ function AppContent() {
   return (
     <>
       <WebsiteTelemetryTracker />
-      <CookieConsentBanner privacyHref="/privacy-policy" />
       <BulkLeadEngagementManager />
       <Alert />
       <Toaster position="top-right" />

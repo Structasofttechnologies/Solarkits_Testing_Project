@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import EpcBulkLeadForm from "../../Components/EpcBulkLeadForm";
 import {
@@ -18,6 +19,16 @@ const SHOP_LINKS = [
 
 export default function Footer({ footerConfig }) {
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (typeof window !== "undefined" && window.location.hash === "#bulk-inquiry") {
+      const timer = setTimeout(() => {
+        document.getElementById("bulk-inquiry")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 200);
+      return () => clearTimeout(timer);
+    }
+    return undefined;
+  }, []);
 
   const boxBadge = footerConfig?.consultation_box?.badge || "BULK ORDER & EPC INQUIRY";
   const boxHeading = footerConfig?.consultation_box?.heading || "Want to Order Bulk Solar Kits? Send Query to Us";
@@ -40,7 +51,7 @@ export default function Footer({ footerConfig }) {
 
       <div className="w-full px-4 pt-8 sm:px-6 lg:px-8">
         {/* Bulk Solar Kits EPC Inquiry Banner */}
-        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-primary-600 via-primary-500 to-navy-800 px-6 py-8 shadow-2xl shadow-black/20 md:px-10">
+        <div id="bulk-inquiry" className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-primary-600 via-primary-500 to-navy-800 px-6 py-8 shadow-2xl shadow-black/20 md:px-10">
           <div className="absolute -right-16 -top-20 h-64 w-64 rounded-full border-[40px] border-white/10 pointer-events-none" />
           <div className="absolute -left-10 -bottom-16 h-48 w-48 rounded-full bg-accent/15 blur-2xl pointer-events-none" />
 

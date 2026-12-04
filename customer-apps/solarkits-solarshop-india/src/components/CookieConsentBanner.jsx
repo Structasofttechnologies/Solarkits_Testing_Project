@@ -38,6 +38,19 @@ export default function CookieConsentBanner({ privacyHref = '/privacy-policy' })
     fetchCookieConsentConfig().then((cfg) => {
       if (!active || !cfg) return;
       setPolicy(cfg);
+      if (cfg.already_saved && cfg.visitor_consent) {
+        const synced = saveCookieConsent({
+          analytics: cfg.visitor_consent.analytics,
+          marketing: cfg.visitor_consent.marketing,
+          forceSyncFromServer: true
+        });
+        setConsent(synced);
+        setAnalytics(synced.analytics);
+        setMarketing(synced.marketing);
+        setIsOpen(false);
+        setShowPrefs(false);
+        return;
+      }
       if (!getCookieConsent().hasSaved) {
         const aDef = cfg.categories?.find((c) => c.key === 'analytics')?.default_enabled ?? true;
         const mDef = cfg.categories?.find((c) => c.key === 'marketing')?.default_enabled ?? true;
@@ -107,6 +120,13 @@ export default function CookieConsentBanner({ privacyHref = '/privacy-policy' })
   }, [cfg.google_one_tap_client_id, consent.hasSaved, consent.analytics]);
 
   const persistChoice = (nextAnalytics, nextMarketing) => {
+    const current = getCookieConsent();
+    if (current.hasSaved) {
+      setConsent(current);
+      setIsOpen(false);
+      setShowPrefs(false);
+      return;
+    }
     const saved = saveCookieConsent({ analytics: nextAnalytics, marketing: nextMarketing });
     setConsent(saved);
     setAnalytics(saved.analytics);
@@ -116,18 +136,8 @@ export default function CookieConsentBanner({ privacyHref = '/privacy-policy' })
     sendCookieConsentToBackend(saved);
   };
 
-  if (!isOpen) {
-    return (
-      <button
-        type="button"
-        onClick={() => setIsOpen(true)}
-        title="Manage Cookie Preferences"
-        className="fixed bottom-4 left-4 z-40 px-3 py-1.5 rounded-full bg-slate-900/90 hover:bg-slate-800 text-white text-[11px] font-semibold shadow-lg border border-white/15 backdrop-blur-xs flex items-center gap-1.5 cursor-pointer transition-all"
-      >
-        <span aria-hidden="true">🍪</span>
-        <span>{cfg.reopen_pill_label || 'Cookies'}</span>
-      </button>
-    );
+  if (!isOpen || consent.hasSaved) {
+    return null;
   }
 
   const bottomBannerCard = (

@@ -55,6 +55,7 @@ router.get('/delivery-logs', controller.getDeliveryLogs);
 // Dashboard & Analytics
 router.get('/analytics', controller.getDashboardAnalytics);
 router.get('/territory-map', controller.getTerritoryMapAnalytics);
+router.get('/kit-demand-geo', controller.getKitDemandGeo);
 router.get('/reports', controller.getReports);
 
 // Campaigns Lifecycle & Test Dispatch
@@ -71,6 +72,7 @@ router.post('/campaigns/:id/pause', controller.pauseCampaign);
 router.post('/campaigns/:id/cancel', controller.cancelCampaign);
 router.post('/campaigns/:id/draft', controller.draftCampaign);
 router.post('/campaigns/:id/rerun', controller.rerunCampaign);
+router.post('/campaigns/:id/request-credits', controller.requestCampaignCredits);
 
 // Audience Hub, CSV Import, Segments & Suppression
 router.get('/audience/list', controller.getAudienceList);

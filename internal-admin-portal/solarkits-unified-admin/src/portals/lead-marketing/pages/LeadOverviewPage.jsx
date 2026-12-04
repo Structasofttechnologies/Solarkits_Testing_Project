@@ -276,13 +276,6 @@ export default function LeadOverviewPage() {
           </button>
           <button
             type="button"
-            onClick={() => navigate('/lead-marketing-panel/upload')}
-            className="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-          >
-            <FaFileUpload /> Upload Excel / CSV
-          </button>
-          <button
-            type="button"
             onClick={() => navigate('/lead-marketing-panel/campaigns')}
             className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
           >
@@ -796,7 +789,7 @@ export default function LeadOverviewPage() {
               {(data?.recent_leads || []).length === 0 && (
                 <tr>
                   <td colSpan={6} className="py-6 text-center text-slate-400">
-                    No leads in Central Lead Database yet. Upload via <strong>Dynamic Lead Upload</strong> or add manually.
+                    No leads in Central Lead Database yet. Add leads via Central Lead Database or lead capture forms.
                   </td>
                 </tr>
               )}

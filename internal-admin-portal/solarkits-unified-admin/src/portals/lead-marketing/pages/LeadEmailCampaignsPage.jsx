@@ -194,6 +194,7 @@ export default function LeadEmailCampaignsPage() {
           const isCreateFromTerr = searchParams.get('create') === '1' || Boolean(tPrefill);
           if (isCreateFromTerr) {
             appliedTerritoryPrefillRef.current = true;
+            const cntName = tPrefill?.country_name || searchParams.get('country_name') || '';
             const stName = tPrefill?.state_name || searchParams.get('state_name') || '';
             const clName = tPrefill?.cluster_name || searchParams.get('cluster_name') || '';
             const distName = tPrefill?.district_name || searchParams.get('district_name') || '';
@@ -204,6 +205,9 @@ export default function LeadEmailCampaignsPage() {
             const lStatus = tPrefill?.lead_status || '';
             const bdeId = tPrefill?.assigned_bde_id || '';
 
+            const matchedCountry = cntName
+              ? (md.countries || []).find((c) => String(c.name || '').trim().toLowerCase() === cntName.trim().toLowerCase())?.name || cntName
+              : '';
             const matchedState = stName
               ? (md.states || []).find((s) => String(s.name || '').trim().toLowerCase() === stName.trim().toLowerCase())?.name || stName
               : '';
@@ -225,6 +229,7 @@ export default function LeadEmailCampaignsPage() {
               ...prev,
               campaign_name: prev.campaign_name || (tPrefill?.label ? `${tPrefill.label} Lead Campaign` : ''),
               audience_mode: 'dynamic',
+              country_names: matchedCountry ? [matchedCountry] : prev.country_names,
               state_names: matchedState ? [matchedState] : prev.state_names,
               cluster_names: matchedCluster ? [matchedCluster] : prev.cluster_names,
               district_names: matchedDistrict ? [matchedDistrict] : prev.district_names,

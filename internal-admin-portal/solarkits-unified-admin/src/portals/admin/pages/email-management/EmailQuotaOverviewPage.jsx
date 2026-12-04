@@ -11,6 +11,8 @@ const ADMIN_API_BASE = (
 ).replace(/\/+$/, "");
 
 export default function EmailQuotaOverviewPage({ panelLabel = "Marketing" }) {
+  const isLeadOnly = panelLabel === "Lead Marketing";
+  const isEpcOnly = panelLabel === "EPC Marketing";
   const [cards, setCards] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -272,11 +274,17 @@ export default function EmailQuotaOverviewPage({ panelLabel = "Marketing" }) {
             </label>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className={`grid grid-cols-1 ${(isLeadOnly || isEpcOnly) ? "" : "md:grid-cols-2"} gap-4`}>
             {[
               { key: "lead_marketing", title: "Lead Marketing Panel", badge: "bg-teal-50 text-teal-700 border-teal-200" },
               { key: "epc_marketing", title: "EPC Marketing Panel", badge: "bg-indigo-50 text-indigo-700 border-indigo-200" }
-            ].map((p) => {
+            ]
+              .filter((p) => {
+                if (isLeadOnly) return p.key === "lead_marketing";
+                if (isEpcOnly) return p.key === "epc_marketing";
+                return true;
+              })
+              .map((p) => {
               const pData = activePrimary.panel_allocations?.[p.key] || {
                 allocated_limit: 0,
                 used_count: 0,
@@ -321,7 +329,7 @@ export default function EmailQuotaOverviewPage({ panelLabel = "Marketing" }) {
             </div>
           )}
 
-          <form onSubmit={handleSavePanelAllocation} className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end pt-2 border-t border-slate-100">
+          <form onSubmit={handleSavePanelAllocation} className={`grid grid-cols-1 ${(isLeadOnly || isEpcOnly) ? "sm:grid-cols-3" : "sm:grid-cols-4"} gap-3 items-end pt-2 border-t border-slate-100`}>
             <div>
               <label className="block text-[11px] font-bold text-slate-600 mb-1">Total Purchased Credits (Fixed)</label>
               <input
@@ -332,39 +340,43 @@ export default function EmailQuotaOverviewPage({ panelLabel = "Marketing" }) {
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-100 text-slate-500 text-xs font-bold cursor-not-allowed"
               />
             </div>
-            <div>
-              <label className="block text-[11px] font-bold text-teal-700 mb-1">Lead Marketing Quota</label>
-              <input
-                type="number"
-                min="0"
-                value={leadAllocInput}
-                onChange={(e) => setLeadAllocInput(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-bold text-indigo-700 mb-1">EPC Marketing Quota</label>
-              <input
-                type="number"
-                min="0"
-                value={epcAllocInput}
-                onChange={(e) => setEpcAllocInput(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold"
-              />
-            </div>
+            {!isEpcOnly && (
+              <div>
+                <label className="block text-[11px] font-bold text-teal-700 mb-1">Lead Marketing Quota</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={leadAllocInput}
+                  onChange={(e) => setLeadAllocInput(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold"
+                />
+              </div>
+            )}
+            {!isLeadOnly && (
+              <div>
+                <label className="block text-[11px] font-bold text-indigo-700 mb-1">EPC Marketing Quota</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={epcAllocInput}
+                  onChange={(e) => setEpcAllocInput(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold"
+                />
+              </div>
+            )}
             <button
               type="submit"
               disabled={savingAlloc}
               className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
             >
-              {savingAlloc ? "Saving..." : "Save Quota Split"}
+              {savingAlloc ? "Saving..." : (isLeadOnly || isEpcOnly) ? "Save Panel Quota" : "Save Quota Split"}
             </button>
           </form>
         </div>
       )}
 
-      {/* Per-Provider Quota Cards */}
-      <ProviderQuotaCards providers={cards} />
+      {/* Per-Provider Quota Cards (Admin only) */}
+      {!isLeadOnly && !isEpcOnly && <ProviderQuotaCards providers={cards} />}
     </div>
   );
 }

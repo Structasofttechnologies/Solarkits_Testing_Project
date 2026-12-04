@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import {
   FaFileAlt, FaPlus, FaSearch, FaEye, FaEdit, FaTrash,
-  FaTag, FaMobileAlt, FaDesktop, FaTimes, FaPaperPlane, FaExclamationTriangle, FaCheckCircle
+  FaTag, FaMobileAlt, FaDesktop, FaTimes, FaPaperPlane, FaExclamationTriangle, FaCheckCircle,
+  FaDownload, FaCopy, FaLink, FaExternalLinkAlt
 } from 'react-icons/fa';
 import EmailStudio from './components/EmailStudio';
 import {
@@ -51,7 +52,194 @@ export default function EmailTemplatesPage() {
 
   const [testTargetEmail, setTestTargetEmail] = useState('');
   const [testingId, setTestingId] = useState(null);
+  const [copyingId, setCopyingId] = useState(null);
   const [banner, setBanner] = useState(null);
+
+  // Live CTA Inspector & Quick Link Editor state
+  const [ctaModalTemplate, setCtaModalTemplate] = useState(null);
+  const [ctaDraft, setCtaDraft] = useState(null);
+  const [savingCtas, setSavingCtas] = useState(false);
+
+  const extractHtmlCtas = (html = '') => {
+    if (!html || typeof DOMParser === 'undefined') return [];
+    try {
+      const doc = new DOMParser().parseFromString(String(html), 'text/html');
+      return Array.from(doc.querySelectorAll('a[href]')).map((a, idx) => ({
+        index: idx + 1,
+        slot: a.getAttribute('data-cta-slot') || '-',
+        label: a.getAttribute('data-cta-label') || '-',
+        text: (a.textContent || '').replace(/\s+/g, ' ').trim(),
+        href: a.getAttribute('href') || ''
+      }));
+    } catch {
+      return [];
+    }
+  };
+
+  const slugifyName = (raw = 'template') =>
+    String(raw || 'template')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'email-template';
+
+  const triggerFileDownload = (content, filename, mimeType = 'text/html;charset=utf-8') => {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadHtml = (tmpl) => {
+    const html = tmpl?.html_content || '<p>No HTML content</p>';
+    triggerFileDownload(html, `${slugifyName(tmpl?.name)}.html`, 'text/html;charset=utf-8');
+    setBanner({ type: 'success', text: `Downloaded "${tmpl?.name}.html".` });
+  };
+
+  const handleDownloadAllBundle = () => {
+    const list = filtered.length > 0 ? filtered : templates;
+    const bundle = list.map((t) => ({
+      _id: t._id,
+      name: t.name,
+      purpose: t.purpose,
+      sub_heading: t.sub_heading,
+      subject: t.subject,
+      preview_text: t.preview_text,
+      ctas: extractHtmlCtas(t.html_content),
+      blocks_json: t.blocks_json,
+      html_content: t.html_content
+    }));
+    triggerFileDownload(
+      JSON.stringify(bundle, null, 2),
+      `solarkits-email-templates-${new Date().toISOString().slice(0, 10)}.json`,
+      'application/json;charset=utf-8'
+    );
+    setBanner({ type: 'success', text: `Exported ${bundle.length} email templates with CTA audit.` });
+  };
+
+  const handleSaveCopyInPlatform = async (tmpl) => {
+    setCopyingId(tmpl._id);
+    setBanner(null);
+    try {
+      const blocks = tmpl.blocks_json || {};
+      const copyName = `${tmpl.name || 'Email Template'} (Copy)`;
+      const payload = {
+        name: copyName,
+        channel: 'email',
+        purpose: tmpl.purpose || blocks.purpose || 'product_promotion',
+        sub_heading: tmpl.sub_heading || blocks.sub_heading || 'Marketing & Promotional',
+        type: tmpl.type || (/transactional/i.test(tmpl.sub_heading || '') ? 'utility' : 'marketing'),
+        tags: Array.isArray(tmpl.tags) ? tmpl.tags : [],
+        subject: tmpl.subject || copyName,
+        preview_text: tmpl.preview_text || '',
+        html_content: tmpl.html_content || '',
+        banner_url: tmpl.banner_url || blocks?.customCreative?.heroImageUrl || '',
+        blocks_json: { ...blocks, templateName: copyName },
+        dynamic_variables: tmpl.dynamic_variables || []
+      };
+      await marketingHttp.post('/templates', payload);
+      setBanner({ type: 'success', text: `Saved copy "${copyName}" in platform (MongoDB).` });
+      await loadTemplates();
+    } catch (err) {
+      setBanner({ type: 'error', text: extractApiError(err, 'Failed to save template copy') });
+    } finally {
+      setCopyingId(null);
+    }
+  };
+
+  const openCtaModal = (tmpl) => {
+    const blocks = tmpl.blocks_json || {};
+    const cr = blocks.customCreative || {};
+    const primaryText = blocks.ctaText || cr.primaryCtaText || '';
+    const primaryUrl = blocks.destinationUrl || cr.destinationUrl || '';
+    const existingButtons = Array.isArray(blocks.ctaButtons) && blocks.ctaButtons.length > 0
+      ? blocks.ctaButtons
+      : [];
+    const extraButtons = existingButtons.length > 1 ? existingButtons.slice(1) : [];
+
+    setCtaModalTemplate(tmpl);
+    setCtaDraft({
+      primaryText,
+      primaryUrl,
+      dualLeftText: cr.primaryDualCtaText || '',
+      dualLeftUrl: cr.primaryDualCtaUrl || '',
+      dualRightText: cr.secondaryCtaText || '',
+      dualRightUrl: cr.secondaryCtaUrl || '',
+      systemTiers: Array.isArray(cr.systemTiers) ? cr.systemTiers.map((tier) => ({ ...tier })) : [],
+      extraButtons: extraButtons.map((b) => ({ text: b.text || '', url: b.url || '', isPdf: Boolean(b.isPdf) }))
+    });
+  };
+
+  const handleSaveCtaChanges = async () => {
+    if (!ctaModalTemplate || !ctaDraft) return;
+    setSavingCtas(true);
+    setBanner(null);
+    try {
+      const prevBlocks = ctaModalTemplate.blocks_json || {};
+      const prevCr = prevBlocks.customCreative || {};
+      const nextCtaButtons = [
+        { text: ctaDraft.primaryText, url: ctaDraft.primaryUrl },
+        ...ctaDraft.extraButtons.filter((b) => b.text?.trim() || b.url?.trim())
+      ];
+      const nextBlocks = {
+        ...DEFAULT_MODAL_DATA,
+        ...prevBlocks,
+        templateName: ctaModalTemplate.name || prevBlocks.templateName || '',
+        purpose: ctaModalTemplate.purpose || prevBlocks.purpose || 'product_promotion',
+        sub_heading: ctaModalTemplate.sub_heading || prevBlocks.sub_heading || 'Marketing & Promotional',
+        emailSubject: ctaModalTemplate.subject || prevBlocks.emailSubject || '',
+        emailPreviewText: ctaModalTemplate.preview_text || prevBlocks.emailPreviewText || '',
+        ctaText: ctaDraft.primaryText,
+        destinationUrl: ctaDraft.primaryUrl,
+        ctaButtons: nextCtaButtons,
+        customCreative: {
+          ...DEFAULT_EXECUTIVE_CREATIVE,
+          ...prevCr,
+          primaryCtaText: ctaDraft.primaryText,
+          destinationUrl: ctaDraft.primaryUrl,
+          primaryDualCtaText: ctaDraft.dualLeftText,
+          primaryDualCtaUrl: ctaDraft.dualLeftUrl,
+          secondaryCtaText: ctaDraft.dualRightText,
+          secondaryCtaUrl: ctaDraft.dualRightUrl,
+          systemTiers: ctaDraft.systemTiers
+        }
+      };
+
+      const html_content = generateResponsiveEmailHtml({
+        ...nextBlocks,
+        emailSubject: ctaModalTemplate.subject || ctaModalTemplate.name
+      });
+
+      const payload = {
+        name: ctaModalTemplate.name,
+        channel: 'email',
+        purpose: nextBlocks.purpose,
+        sub_heading: nextBlocks.sub_heading,
+        type: ctaModalTemplate.type || 'marketing',
+        tags: ctaModalTemplate.tags || [],
+        subject: ctaModalTemplate.subject,
+        preview_text: ctaModalTemplate.preview_text || '',
+        html_content,
+        banner_url: ctaModalTemplate.banner_url || nextBlocks.customCreative.heroImageUrl || '',
+        blocks_json: nextBlocks,
+        dynamic_variables: ctaModalTemplate.dynamic_variables || []
+      };
+
+      await marketingHttp.put(`/templates/${ctaModalTemplate._id}`, payload);
+      setBanner({ type: 'success', text: `Updated CTA links for "${ctaModalTemplate.name}".` });
+      setCtaModalTemplate(null);
+      setCtaDraft(null);
+      await loadTemplates();
+    } catch (err) {
+      setBanner({ type: 'error', text: extractApiError(err, 'Failed to update CTA links') });
+    } finally {
+      setSavingCtas(false);
+    }
+  };
 
   const loadTemplates = async () => {
     setLoading(true);
@@ -248,12 +436,22 @@ export default function EmailTemplatesPage() {
           <p className="text-sm text-slate-500">Design, persist, preview, and test live responsive HTML templates in MongoDB.</p>
         </div>
 
-        <button
-          onClick={openCreateModal}
-          className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-2 cursor-pointer shadow-md shadow-blue-500/20"
-        >
-          <FaPlus /> Design New Email Template
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={handleDownloadAllBundle}
+            disabled={templates.length === 0}
+            className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-2 cursor-pointer border border-slate-200 dark:border-slate-700 disabled:opacity-50"
+          >
+            <FaDownload className="w-3.5 h-3.5 text-emerald-600" /> Download All ({filtered.length})
+          </button>
+          <button
+            onClick={openCreateModal}
+            className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-2 cursor-pointer shadow-md shadow-blue-500/20"
+          >
+            <FaPlus /> Design New Email Template
+          </button>
+        </div>
       </div>
 
       {banner && (
@@ -373,13 +571,40 @@ export default function EmailTemplatesPage() {
                 )}
               </div>
 
-              <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-700 gap-2">
-                <button
-                  onClick={() => { setSelectedTemplate(t); setShowModal(true); }}
-                  className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <FaEye className="text-blue-600" /> Preview
-                </button>
+              <div className="flex flex-wrap items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-700 gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    onClick={() => { setSelectedTemplate(t); setShowModal(true); }}
+                    className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <FaEye className="text-blue-600" /> Preview
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openCtaModal(t)}
+                    title="Inspect & Edit All CTA Links"
+                    className="px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <FaLink className="w-3 h-3" /> CTAs ({extractHtmlCtas(t.html_content).length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadHtml(t)}
+                    title="Download HTML Template"
+                    className="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <FaDownload className="w-3 h-3" /> HTML
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSaveCopyInPlatform(t)}
+                    disabled={copyingId === t._id}
+                    title="Save a Copy in Platform (MongoDB)"
+                    className="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 text-xs font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  >
+                    <FaCopy className="w-3 h-3" /> {copyingId === t._id ? '...' : 'Save Copy'}
+                  </button>
+                </div>
                 <div className="flex items-center gap-1.5">
                   <button
                     onClick={() => handleTestTemplate(t)}
@@ -428,13 +653,20 @@ export default function EmailTemplatesPage() {
                     .replace(/\{\{\s*company_name\s*\}\}/gi, 'SunVolt Solar Solutions')
                     .replace(/\{\{\s*kit_name\s*\}\}/gi, '3 kW Commercial Solar Kit')
                     .replace(/\{\{\s*(campaign_price|price)\s*\}\}/gi, '₹1,35,000')
-                    .replace(/\{\{\s*tracking_url\s*\}\}/gi, 'https://solarkits.in/solar-kits')
+                    .replace(/\{\{\s*tracking_url\s*\}\}/gi, 'https://store.solarkits.in')
                     .replace(/\{\{\s*unsubscribe_url\s*\}\}/gi, '#unsubscribe')
                 }} />
               </div>
             </div>
 
             <div className="mt-4 flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => handleDownloadHtml(selectedTemplate)}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <FaDownload className="w-3 h-3" /> Download .html
+              </button>
               <button onClick={() => setShowModal(false)} className="px-4 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 text-xs font-bold cursor-pointer">Close</button>
             </div>
           </div>
@@ -549,6 +781,218 @@ export default function EmailTemplatesPage() {
           </div>
         </div>
       )}
+
+      {/* CTA Inspector & Quick Link Editor Modal */}
+      {ctaModalTemplate && ctaDraft && (() => {
+        const liveCtas = extractHtmlCtas(ctaModalTemplate.html_content);
+        return (
+          <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+            <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 max-w-4xl w-full max-h-[92vh] overflow-y-auto p-6 shadow-2xl space-y-5">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+                <div>
+                  <h3 className="text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
+                    <FaLink className="text-indigo-600" /> CTA Links &amp; Destinations ({liveCtas.length})
+                  </h3>
+                  <p className="text-xs text-slate-500">{ctaModalTemplate.name} — Edit existing CTA URLs or add new CTA buttons</p>
+                </div>
+                <button type="button" onClick={() => { setCtaModalTemplate(null); setCtaDraft(null); }} className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 flex items-center justify-center cursor-pointer">
+                  <FaTimes />
+                </button>
+              </div>
+
+              {/* Editable CTA Controls */}
+              <div className="space-y-4">
+                <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
+                  <div className="text-xs font-extrabold uppercase tracking-wider text-indigo-600">Primary CTA &amp; Dual Action Buttons</div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Primary CTA Button Text</label>
+                      <input
+                        type="text"
+                        value={ctaDraft.primaryText}
+                        onChange={(e) => setCtaDraft({ ...ctaDraft, primaryText: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Primary CTA Destination URL</label>
+                      <input
+                        type="url"
+                        value={ctaDraft.primaryUrl}
+                        onChange={(e) => setCtaDraft({ ...ctaDraft, primaryUrl: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Dual Left Button Text</label>
+                      <input
+                        type="text"
+                        value={ctaDraft.dualLeftText}
+                        onChange={(e) => setCtaDraft({ ...ctaDraft, dualLeftText: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Dual Left Destination URL</label>
+                      <input
+                        type="url"
+                        value={ctaDraft.dualLeftUrl}
+                        onChange={(e) => setCtaDraft({ ...ctaDraft, dualLeftUrl: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Dual Right Button Text</label>
+                      <input
+                        type="text"
+                        value={ctaDraft.dualRightText}
+                        onChange={(e) => setCtaDraft({ ...ctaDraft, dualRightText: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Dual Right Destination URL</label>
+                      <input
+                        type="url"
+                        value={ctaDraft.dualRightUrl}
+                        onChange={(e) => setCtaDraft({ ...ctaDraft, dualRightUrl: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Additional Custom CTAs */}
+                <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="text-xs font-extrabold uppercase tracking-wider text-indigo-600">Additional Custom CTAs ({ctaDraft.extraButtons.length})</div>
+                    <button
+                      type="button"
+                      onClick={() => setCtaDraft({ ...ctaDraft, extraButtons: [...ctaDraft.extraButtons, { text: '', url: 'https://store.solarkits.in/' }] })}
+                      className="px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      <FaPlus className="w-2.5 h-2.5" /> Add CTA Link
+                    </button>
+                  </div>
+                  {ctaDraft.extraButtons.length === 0 ? (
+                    <p className="text-xs text-slate-500">No additional CTAs added yet. Click "+ Add CTA Link" to add another action button.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {ctaDraft.extraButtons.map((btn, idx) => (
+                        <div key={idx} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
+                          <input
+                            type="text"
+                            placeholder="Button Label"
+                            value={btn.text}
+                            onChange={(e) => {
+                              const next = [...ctaDraft.extraButtons];
+                              next[idx] = { ...next[idx], text: e.target.value };
+                              setCtaDraft({ ...ctaDraft, extraButtons: next });
+                            }}
+                            className="md:col-span-5 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                          />
+                          <input
+                            type="url"
+                            placeholder="https://..."
+                            value={btn.url}
+                            onChange={(e) => {
+                              const next = [...ctaDraft.extraButtons];
+                              next[idx] = { ...next[idx], url: e.target.value };
+                              setCtaDraft({ ...ctaDraft, extraButtons: next });
+                            }}
+                            className="md:col-span-6 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setCtaDraft({ ...ctaDraft, extraButtons: ctaDraft.extraButtons.filter((_, i) => i !== idx) })}
+                            className="md:col-span-1 p-2 text-rose-500 hover:text-rose-700 cursor-pointer flex justify-center"
+                            title="Remove CTA"
+                          >
+                            <FaTrash />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Kit Card Links */}
+                {ctaDraft.systemTiers.length > 0 && (
+                  <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
+                    <div className="text-xs font-extrabold uppercase tracking-wider text-indigo-600">Kit Showcase Card Links ({ctaDraft.systemTiers.length})</div>
+                    {ctaDraft.systemTiers.map((tier, idx) => (
+                      <div key={idx} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
+                        <div className="md:col-span-4 text-xs font-semibold truncate">{tier.title || `Kit #${idx + 1}`}</div>
+                        <input
+                          type="url"
+                          value={tier.ctaUrl || ''}
+                          onChange={(e) => {
+                            const next = [...ctaDraft.systemTiers];
+                            next[idx] = { ...next[idx], ctaUrl: e.target.value };
+                            setCtaDraft({ ...ctaDraft, systemTiers: next });
+                          }}
+                          className="md:col-span-8 px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Live HTML CTAs Table */}
+              <div className="space-y-2">
+                <div className="text-xs font-extrabold uppercase tracking-wider text-slate-500">All Live HTML Links in This Template ({liveCtas.length})</div>
+                <div className="max-h-56 overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-700">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-100 dark:bg-slate-800 text-[11px] uppercase text-slate-500 sticky top-0">
+                      <tr>
+                        <th className="px-3 py-2">#</th>
+                        <th className="px-3 py-2">Slot</th>
+                        <th className="px-3 py-2">Text / Label</th>
+                        <th className="px-3 py-2">Opens At (href)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {liveCtas.map((c) => (
+                        <tr key={c.index} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                          <td className="px-3 py-1.5 text-slate-400">{c.index}</td>
+                          <td className="px-3 py-1.5 font-mono text-[11px] text-indigo-600">{c.slot}</td>
+                          <td className="px-3 py-1.5">{c.text || c.label}</td>
+                          <td className="px-3 py-1.5 font-mono text-[11px] break-all">
+                            {/^https?:\/\//i.test(c.href) ? (
+                              <a href={c.href} target="_blank" rel="noreferrer" className="text-blue-600 hover:underline inline-flex items-center gap-1">
+                                {c.href} <FaExternalLinkAlt className="w-2.5 h-2.5 shrink-0" />
+                              </a>
+                            ) : c.href}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => { setCtaModalTemplate(null); setCtaDraft(null); }}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={savingCtas}
+                  onClick={handleSaveCtaChanges}
+                  className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {savingCtas ? 'Saving CTAs...' : 'Save CTA Changes to MongoDB'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
