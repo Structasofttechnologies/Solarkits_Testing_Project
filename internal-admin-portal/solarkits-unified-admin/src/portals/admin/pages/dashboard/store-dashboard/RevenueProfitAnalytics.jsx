@@ -28,6 +28,7 @@ export default function RevenueProfitAnalytics({
     totalKitsSold = 0,
     aov = '₹0',
     avgRevPerKit = '₹0',
+    avgProfitPerKit = '₹0',
     rankedKits = [],
     byOrderType = {},
     byOrderOrigin = [],
@@ -36,7 +37,7 @@ export default function RevenueProfitAnalytics({
   return (
     <div className="space-y-4">
       {/* Top Financial KPI Strip */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3">
         <div className="bg-surface rounded-2xl border border-border p-4 shadow-xs">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-bold text-text-muted uppercase tracking-wider">Total Revenue</span>
@@ -101,6 +102,17 @@ export default function RevenueProfitAnalytics({
           </div>
           <div className="mt-2 text-xl font-black text-text">{avgRevPerKit}</div>
           <span className="text-[11px] text-text-muted">Unit realization</span>
+        </div>
+
+        <div className="bg-surface rounded-2xl border border-border p-4 shadow-xs">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-text-muted uppercase tracking-wider">Avg Profit / Kit</span>
+            <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-600">
+              <FiTrendingUp size={18} />
+            </div>
+          </div>
+          <div className="mt-2 text-xl font-black text-emerald-600">{avgProfitPerKit}</div>
+          <span className="text-[11px] text-text-muted">Net margin per unit</span>
         </div>
       </div>
 
