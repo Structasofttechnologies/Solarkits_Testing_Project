@@ -79,6 +79,15 @@ const leadMasterSchema = new mongoose.Schema(
       default: null,
       index: true
     },
+    wa_opted_out: {
+      type: Boolean,
+      default: false,
+      index: true
+    },
+    wa_opted_out_at: {
+      type: Date,
+      default: null
+    },
     country_id: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'geolocation_level_0',

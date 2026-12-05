@@ -293,33 +293,7 @@ const prepareEmailHtmlWithTracking = (
 /**
  * Build WhatsApp Meta template body components dynamically from template placeholders & variables.
  */
-const buildWhatsAppComponents = (waTemplate, vars) => {
-  const bodyText = waTemplate?.body_text || '';
-  const orderedFallback = [
-    vars.name || 'Solar Partner',
-    vars.kit_name || 'Solar Combo Kit',
-    vars.campaign_price || vars.coupon_code || 'Wholesale Price',
-    vars.tracking_url || 'https://solarkits.in'
-  ];
-
-  // Match {{1}}, {{2}} or named {{name}} tokens in order of appearance
-  const tokens = bodyText.match(/\{\{[^}]+\}\}/g) || [];
-  if (tokens.length === 0) {
-    return [];
-  }
-
-  const parameters = tokens.map((rawToken, idx) => {
-    const key = rawToken.replace(/[{}]/g, '').trim();
-    if (/^\d+$/.test(key)) {
-      const nIdx = parseInt(key, 10) - 1;
-      return { type: 'text', text: String(orderedFallback[nIdx] || orderedFallback[idx] || 'SolarKits') };
-    }
-    const mapped = vars[key] || orderedFallback[idx] || '';
-    return { type: 'text', text: String(mapped || 'SolarKits') };
-  });
-
-  return [{ type: 'body', parameters }];
-};
+// Uses shared whatsappService.buildWhatsAppComponents
 
 /**
  * Atomic Campaign Launch Execution (supports initial launch and resume from paused).
@@ -695,7 +669,7 @@ const enqueueCampaignDispatch = async (campaign, pendingIndices, options = {}) =
               to: recipient.phone,
               templateName: waTemplate.wa_template_name,
               language: waTemplate.language || 'en',
-              components: buildWhatsAppComponents(waTemplate, vars),
+              components: whatsappService.buildWhatsAppComponents(waTemplate, vars),
               campaignId: campaign._id,
               templateId: waTemplate._id,
               epcId: recipient.epc_id || null,

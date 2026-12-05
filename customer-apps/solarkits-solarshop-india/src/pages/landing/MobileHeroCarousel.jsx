@@ -8,7 +8,7 @@ const getStoreUrl = (kw, isFranchise) => {
     typeof window !== "undefined" &&
     (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
   if (isFranchise) {
-    return isLocal ? "http://localhost:5178" : "https://franchise.solarkits.in";
+    return import.meta.env.VITE_FRANCHISE_URL || "https://franchise.solarkits.in";
   }
   const base = isLocal ? "http://localhost:5179" : "https://store.solarkits.in";
   return kw ? `${base}/preconfigured-combo-kit?kw=${kw}` : `${base}/preconfigured-combo-kit`;
@@ -21,67 +21,9 @@ const getApiBaseUrl = () => {
   return import.meta.env.VITE_BACKEND_URL || "http://localhost:5000";
 };
 
-const SLIDE_DETAILS_BY_ID = {
-  "1kw": {
-    badge: "PM SURYA GHAR SUBSIDY • UP TO ₹45,000",
-    heading: "1 kW On-Grid DCR Solar Kit",
-    subHeading: "2 × 540Wp Panels + Smart Inverter + BOSkit",
-    bullets: [
-      "Ideal for 1–2 BHK Homes & Small Offices",
-      "100% Certified DCR & MNRE Approved Components",
-      "Pre-Wired AC/DC Protection Box & MC4 Leads",
-      "25 Years Module Performance Warranty",
-    ],
-  },
-  "2kw": {
-    badge: "PM SURYA GHAR SUBSIDY • UP TO ₹66,000",
-    heading: "2 kW On-Grid DCR Solar Kit",
-    subHeading: "4 × 500Wp Panels + Smart Inverter + BOSkit",
-    bullets: [
-      "Most Popular Choice for 2–3 BHK Homes",
-      "100% Certified DCR & MNRE Approved Components",
-      "Complete Pre-Wired AC/DC BOSkit & MC4 Leads",
-      "25 Years Module Performance Warranty",
-    ],
-  },
-  "3kw": {
-    badge: "PM SURYA GHAR SUBSIDY • UP TO ₹78,000",
-    heading: "3 kW On-Grid DCR Solar Kit",
-    subHeading: "6 × 500Wp Panels + Smart Inverter + BOSkit",
-    bullets: [
-      "Maximum Govt. Subsidy Benefit for 3 BHK + AC",
-      "Tier-1 Bifacial / TOPCon DCR Solar Modules",
-      "Smart Wi-Fi String / Micro Inverter Options",
-      "25 Years Module Performance Warranty",
-    ],
-  },
-  "1_2_3kw": {
-    badge: "PM SURYA GHAR SUBSIDY • UP TO ₹78,000",
-    heading: "On-Grid DCR Solar Kits (1–3 kW)",
-    subHeading: "Complete Plug & Play Solar Kits in One Box",
-    bullets: [
-      "High-Efficiency 500W+ Bifacial / TOPCon Panels",
-      "Smart Wi-Fi String & Micro Inverters Included",
-      "Certified SolarKits BOSkit & Mounting Hardware",
-      "25 Years Performance Warranty & Direct Dispatch",
-    ],
-  },
-  franchise: {
-    badge: "AUTHORISED REGIONAL FRANCHISE PARTNERSHIP",
-    heading: "Become a SolarKits Franchisee",
-    subHeading: "Exclusive Territory Rights & High B2B Margin",
-    bullets: [
-      "Protected District Pin-Codes & Territory Rights",
-      "Direct Factory Supply on 1kW–100kW Solar Kits",
-      "Pre-Qualified B2B EPC Leads in Your Region",
-      "Dedicated Portal with Real-Time Margin Ledger",
-    ],
-  },
-};
-
 /**
  * Mobile (<768px) stacked two-box layout & Tablet (768px-1023px) 2-column hero carousel.
- * Desktop (>=1024px) continues using the full-width horizontal banner carousel unchanged.
+ * Desktop (>=1024px) continues using the full-width horizontal banner carousel.
  */
 export default function MobileHeroCarousel({ slides = [] }) {
   const [index, setIndex] = useState(0);
@@ -115,16 +57,6 @@ export default function MobileHeroCarousel({ slides = [] }) {
 
   const enrichedSlides = useMemo(() => {
     return slides.map((slide) => {
-      const meta = SLIDE_DETAILS_BY_ID[slide.id] || {
-        badge: "CERTIFIED SOLAR COMBO KIT",
-        heading: slide.title || "SolarKits DCR Solar System",
-        subHeading: "Panels + Smart Inverter + Pre-Wired BOSkit",
-        bullets: [
-          "100% Certified DCR & MNRE Approved Hardware",
-          "Fast Pan-India Delivery with Transit Insurance",
-        ],
-      };
-
       const matchedKit = slide.kw
         ? liveKits.find(
             (k) =>
@@ -136,14 +68,15 @@ export default function MobileHeroCarousel({ slides = [] }) {
 
       return {
         ...slide,
-        badge: meta.badge,
-        heading: matchedKit?.kitName || matchedKit?.name || meta.heading,
+        badge: slide.badge || "",
+        heading: slide.heading || slide.title || matchedKit?.kitName || matchedKit?.name || "",
         subHeading:
-          matchedKit?.panel?.technologyType && matchedKit?.inverter?.category
+          slide.subHeading ||
+          (matchedKit?.panel?.technologyType && matchedKit?.inverter?.category
             ? `${matchedKit.panel.quantity || ""} × ${matchedKit.panel.technologyType} + ${matchedKit.inverter.category} + BOSkit`
-            : meta.subHeading,
-        bullets: meta.bullets,
-        ctaHref: getStoreUrl(slide.kw, slide.isFranchise),
+            : ""),
+        bullets: Array.isArray(slide.bullets) ? slide.bullets.filter(Boolean) : [],
+        ctaHref: slide.ctaUrl || getStoreUrl(slide.kw, slide.isFranchise),
       };
     });
   }, [slides, liveKits]);

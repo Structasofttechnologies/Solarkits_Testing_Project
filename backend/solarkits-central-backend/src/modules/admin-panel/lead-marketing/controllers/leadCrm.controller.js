@@ -147,8 +147,8 @@ const getLeadMarketingMeta = async (req, res) => {
       LeadMarketingSettings.findOne({ key: 'global' }).lean(),
       LeadCustomField.find({ is_active: true }).sort({ created_at: 1 }).lean(),
       buildMasterLookups(),
-      MarketingSender ? MarketingSender.find({}).select('name email_provider sender_email sender_name from_email from_name type status is_active is_default').lean().catch(() => []) : [],
-      MarketingTemplate ? MarketingTemplate.find({ channel: 'email', is_active: true }).select('name subject preview_text type tags purpose sub_heading html_content banner_url brochure_pdf_url blocks_json').sort({ created_at: -1 }).lean().catch(() => []) : [],
+      MarketingSender ? MarketingSender.find({}).select('name email_provider sender_email sender_name from_email from_name wa_business_name wa_number phone_number_id type status is_active is_default').lean().catch(() => []) : [],
+      MarketingTemplate ? MarketingTemplate.find({ is_active: true }).select('channel name subject preview_text wa_template_name language body_text type tags purpose sub_heading html_content banner_url brochure_pdf_url blocks_json').sort({ created_at: -1 }).lean().catch(() => []) : [],
       purposeConfigService.getPurposeConfigs({ activeOnly: true, panel: 'lead_marketing' }).catch(() => []),
       purposeConfigService.getPlatformConfig().catch(() => null),
       purposeConfigService.getPlatformMarketingProfile().catch(() => null),
@@ -166,12 +166,14 @@ const getLeadMarketingMeta = async (req, res) => {
     });
 
     const mergedGroupsMap = new Map();
-    (Array.isArray(groups) ? groups : []).forEach((g) => {
-      const name = String(g?.name || g || '').trim();
-      if (name && !mergedGroupsMap.has(name.toLowerCase())) {
-        mergedGroupsMap.set(name.toLowerCase(), typeof g === 'object' ? g : { _id: name, name });
-      }
-    });
+    (Array.isArray(groups) ? groups : [])
+      .filter((g) => g?.group_type !== 'kit')
+      .forEach((g) => {
+        const name = String(g?.name || g || '').trim();
+        if (name && !mergedGroupsMap.has(name.toLowerCase())) {
+          mergedGroupsMap.set(name.toLowerCase(), typeof g === 'object' ? g : { _id: name, name });
+        }
+      });
     (Array.isArray(lmUploadedGroupNames) ? lmUploadedGroupNames : []).forEach((gName) => {
       const name = String(gName || '').trim();
       if (name && !mergedGroupsMap.has(name.toLowerCase())) {
@@ -199,7 +201,9 @@ const getLeadMarketingMeta = async (req, res) => {
         clusters: lookups.clusters,
         bdes: lookups.bdes,
         email_senders: senders.filter((s) => s.type === 'email' || !s.type),
-        email_templates: templates,
+        email_templates: templates.filter((t) => t.channel === 'email' || !t.channel),
+        whatsapp_senders: senders.filter((s) => s.type === 'whatsapp'),
+        whatsapp_templates: templates.filter((t) => t.channel === 'whatsapp'),
         purposes,
         platform_links: platformConfig?.platform_links || [],
         platform_profile: platformProfile,

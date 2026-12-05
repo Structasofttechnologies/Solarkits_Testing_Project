@@ -260,22 +260,15 @@ exports.create_cluster = async (req, res) => {
     const stateDoc = await StateLevel.findById(state_id).lean();
     const state_name = stateDoc ? stateDoc.name : 'Unknown State';
 
-    // Warehouse-First Prerequisite: A regional warehouse must exist for this state before creating clusters
+    // Optional regional warehouse lookup (cluster creation is independent of state warehouse)
     const { CompanyWarehouse } = require('../models/company_warehouse_db');
     const existingWarehouse = await CompanyWarehouse.findOne({
       level_1: state_id,
       deleted_at: null,
     }).lean();
 
-    if (!existingWarehouse) {
-      return res.status(400).json({
-        status: 'error',
-        message: `A regional warehouse must be established for ${state_name} before creating clusters. Please create a warehouse for this state first.`
-      });
-    }
-
-    // Auto-inherit warehouse staff if warehouse already has staff assigned
-    const warehouseStaff = existingWarehouse.assigned_staff_users || [];
+    // Auto-inherit warehouse staff if a state warehouse already has staff assigned
+    const warehouseStaff = existingWarehouse?.assigned_staff_users || [];
     const isStaffed = warehouseStaff.length > 0;
 
     const districtDocs = await DistrictLevel.find({ _id: { $in: district_ids } }).lean();
