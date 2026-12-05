@@ -1,5 +1,5 @@
 const axios = require('axios');
-const { MarketingSender, MarketingDeliveryLog } = require('../models');
+const { MarketingSender, MarketingDeliveryLog, MarketingUnsubscribe } = require('../models');
 const { decryptSecret } = require('../utils/crypto.util');
 
 const META_BASE_URL = 'https://graph.facebook.com';
@@ -389,9 +389,133 @@ const sendTextMessage = async ({
   }
 };
 
+/**
+ * Build Meta Cloud API template body parameters from {{1}}, {{2}} or named {{key}} tokens.
+ */
+const buildWhatsAppComponents = (waTemplate, vars = {}) => {
+  const bodyText = waTemplate?.body_text || '';
+  const orderedFallback = [
+    vars.name || 'Solar Partner',
+    vars.kit_name || vars.company_name || 'Solar Combo Kit',
+    vars.campaign_price || vars.coupon_code || vars.state || 'Wholesale Price',
+    vars.tracking_url || 'https://solarkits.in'
+  ];
+
+  const tokens = bodyText.match(/\{\{[^}]+\}\}/g) || [];
+  if (tokens.length === 0) {
+    return [];
+  }
+
+  const parameters = tokens.map((rawToken, idx) => {
+    const key = rawToken.replace(/[{}]/g, '').trim();
+    if (/^\d+$/.test(key)) {
+      const nIdx = parseInt(key, 10) - 1;
+      return { type: 'text', text: String(orderedFallback[nIdx] || orderedFallback[idx] || 'SolarKits') };
+    }
+    const mapped = vars[key] || orderedFallback[idx] || '';
+    return { type: 'text', text: String(mapped || 'SolarKits') };
+  });
+
+  return [{ type: 'body', parameters }];
+};
+
+/**
+ * Process incoming Meta WhatsApp Cloud API webhook events (delivery/read/failed statuses & STOP opt-outs).
+ */
+const processWhatsAppWebhookPayload = async (payload = {}) => {
+  const entries = Array.isArray(payload.entry) ? payload.entry : [];
+  let statusesUpdated = 0;
+  let optOutsRecorded = 0;
+
+  let LeadCampaignRecipient = null;
+  let LeadMaster = null;
+  try {
+    ({ LeadCampaignRecipient } = require('../../lead-marketing/models/LeadCampaignAndAnalytics.schema'));
+    ({ LeadMaster } = require('../../lead-marketing/models/LeadMaster.schema'));
+  } catch (_) {
+    // Lead marketing models optional if module not loaded
+  }
+
+  for (const entry of entries) {
+    const changes = Array.isArray(entry.changes) ? entry.changes : [];
+    for (const change of changes) {
+      const val = change?.value || {};
+
+      // 1. Delivery / Read / Failed status updates
+      const statuses = Array.isArray(val.statuses) ? val.statuses : [];
+      for (const st of statuses) {
+        const msgId = st.id;
+        if (!msgId) continue;
+        const rawStatus = String(st.status || '').toLowerCase();
+        const mappedStatus =
+          rawStatus === 'read' || rawStatus === 'delivered'
+            ? 'delivered'
+            : rawStatus === 'failed'
+              ? 'failed'
+              : 'sent';
+
+        const errObj = Array.isArray(st.errors) && st.errors.length ? st.errors[0] : null;
+        const updateDoc = {
+          status: mappedStatus,
+          ...(errObj ? { error_code: `META_${errObj.code || 'ERR'}`, error_message: errObj.title || errObj.message || 'Meta delivery failed' } : {}),
+          provider_response: st
+        };
+
+        const logRes = await MarketingDeliveryLog.updateMany({ message_id: msgId }, { $set: updateDoc });
+        statusesUpdated += logRes.modifiedCount || 0;
+
+        if (LeadCampaignRecipient) {
+          const leadUpdate = {
+            wa_status: rawStatus || mappedStatus,
+            ...(rawStatus === 'delivered' ? { wa_delivered_at: new Date() } : {}),
+            ...(rawStatus === 'read' ? { wa_read_at: new Date(), wa_delivered_at: new Date() } : {}),
+            ...(errObj ? { wa_error: errObj.title || errObj.message || 'Meta delivery failed' } : {})
+          };
+          await LeadCampaignRecipient.updateMany({ wa_message_id: msgId }, { $set: leadUpdate });
+        }
+      }
+
+      // 2. Inbound user replies (auto opt-out on STOP / UNSUBSCRIBE)
+      const messages = Array.isArray(val.messages) ? val.messages : [];
+      for (const msg of messages) {
+        const fromDigits = String(msg.from || '').replace(/\D/g, '');
+        const last10 = fromDigits.slice(-10);
+        const textBody = String(msg.text?.body || msg.button?.text || '').trim().toUpperCase();
+        if (last10.length === 10 && /^(STOP|UNSUBSCRIBE|OPT\s*OUT|CANCEL|REMOVE)$/i.test(textBody)) {
+          if (MarketingUnsubscribe) {
+            await MarketingUnsubscribe.updateOne(
+              { phone: last10 },
+              {
+                $set: {
+                  phone: last10,
+                  channel: 'whatsapp',
+                  reason: `User replied "${textBody}" on WhatsApp`,
+                  unsubscribed_at: new Date()
+                }
+              },
+              { upsert: true }
+            ).catch(() => {});
+          }
+          if (LeadMaster) {
+            await LeadMaster.updateMany(
+              { $or: [{ mobile_number: { $regex: `${last10}$` } }, { whatsapp_number: { $regex: `${last10}$` } }] },
+              { $set: { wa_opted_out: true, wa_opted_out_at: new Date() } }
+            ).catch(() => {});
+          }
+          optOutsRecorded += 1;
+        }
+      }
+    }
+  }
+
+  return { statusesUpdated, optOutsRecorded };
+};
+
 module.exports = {
   getWhatsAppSender,
   verifyWhatsAppConnection,
   sendTemplateMessage,
-  sendTextMessage
+  sendTextMessage,
+  buildWhatsAppComponents,
+  processWhatsAppWebhookPayload
 };

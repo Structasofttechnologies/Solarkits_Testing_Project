@@ -1234,14 +1234,31 @@ const update_cms_user = async (req, res) => {
 
         // Validate new role/department if changed
         if (role_id || department_id) {
-            const dept = await CmsDepartment.findOne({ _id: department_id || user.department_id, deleted_at: null });
-            if (!dept) return res.status(404).json({ status: "error", message: 'Department not found' });
-            const role = await CmsRole.findOne({ _id: role_id || user.role_id, department_id: department_id || user.department_id, deleted_at: null }).populate('level_id').lean();
-            if (!role) return res.status(404).json({ status: "error", message: 'Role mismatch with department' });
+            const targetDeptId = department_id || user.department_id;
+            const targetRoleId = role_id || user.role_id;
+            let role = await CmsRole.findOne({ _id: targetRoleId, deleted_at: null }).populate('level_id').lean();
+            if (!role) return res.status(404).json({ status: "error", message: 'Role not found' });
+
+            if (targetDeptId) {
+                const dept = await CmsDepartment.findOne({ _id: targetDeptId, deleted_at: null });
+                if (!dept) return res.status(404).json({ status: "error", message: 'Department not found' });
+
+                const sameDept = String(role.department_id) === String(dept._id);
+                if (!sameDept) {
+                    const roleDept = await CmsDepartment.findOne({ _id: role.department_id, deleted_at: null }).lean();
+                    const isUnifiedWhDel = (dName) => {
+                        const n = String(dName || '').toLowerCase();
+                        return n.includes('warehouse') || n.includes('deliver');
+                    };
+                    if (!(isUnifiedWhDel(dept.name) && isUnifiedWhDel(roleDept?.name))) {
+                        return res.status(404).json({ status: "error", message: 'Role mismatch with department' });
+                    }
+                }
+            }
 
             if (!isSuperAdmin) {
                 const dRoleIds = await getDescendantRoleIds(req.user.role_id);
-                if (!dRoleIds.some(rid => rid.toString() === (role_id || user.role_id).toString())) {
+                if (!dRoleIds.some(rid => rid.toString() === targetRoleId.toString())) {
                     return res.status(403).json({ status: "error", message: 'Unauthorized role assignment' });
                 }
             }

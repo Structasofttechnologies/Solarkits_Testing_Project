@@ -22,8 +22,19 @@ export default function HeroSection({ heroConfig }) {
         secondaryButtonLabel: s.secondaryButtonLabel || "",
         secondaryButtonUrl: s.secondaryButtonUrl || heroConfig?.cta_secondary?.href || "",
         kw: s.kw ? Number(s.kw) : null,
-        isFranchise: Boolean(s.isFranchise),
+        isFranchise:
+          Boolean(s.isFranchise) ||
+          /franchise/i.test(`${s.title || ""} ${s.heading || ""} ${s.ctaUrl || ""}`),
         ctaUrl: s.ctaUrl || "",
+      }))
+      .map((s) => ({
+        ...s,
+        buttonLabel:
+          s.buttonLabel && s.buttonLabel.trim()
+            ? s.buttonLabel
+            : s.isFranchise
+            ? "BECOME A FRANCHISEE"
+            : "BUY KITS",
       }))
       .filter((s) => s.url || s.title);
   }, [heroConfig]);
@@ -174,7 +185,7 @@ export default function HeroSection({ heroConfig }) {
                   left: 0,
                   width: "100%",
                   height: "100%",
-                  objectFit: "fill",
+                  objectFit: "contain",
                   objectPosition: "center",
                   display: "block",
                 }}
@@ -241,19 +252,83 @@ export default function HeroSection({ heroConfig }) {
           >
             <FiChevronRight size={22} />
           </button>
-        </div>
+          {/* Overlaid Interactive Action Buttons (Old Position over Banner) */}
+          {(activeSlide.buttonLabel || activeSlide.secondaryButtonLabel) && (
+            <div className="hero-cta-wrap" onClick={(e) => e.stopPropagation()}>
+              {activeSlide.buttonLabel && (
+                <motion.button
+                  onClick={handleCtaClick}
+                  className="hero-cta-btn"
+                  whileHover={{ scale: 1.05, boxShadow: "0 10px 25px rgba(244, 146, 34, 0.45)" }}
+                  whileTap={{ scale: 0.96 }}
+                  style={{
+                    background: "linear-gradient(135deg, #F59E0B 0%, #EA580C 100%)",
+                    color: "#ffffff",
+                    borderRadius: "10px",
+                    fontWeight: 800,
+                    cursor: "pointer",
+                    border: "1px solid rgba(255, 255, 255, 0.25)",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "10px",
+                    boxShadow: "0 6px 20px rgba(234, 88, 12, 0.4)",
+                    fontFamily: "inherit",
+                    letterSpacing: "0.4px",
+                  }}
+                >
+                  <span>{activeSlide.buttonLabel}</span>
+                  <FiArrowRight style={{ strokeWidth: 2.8 }} />
+                </motion.button>
+              )}
+              {activeSlide.secondaryButtonLabel && (
+                <motion.button
+                  onClick={() => {
+                    const target = activeSlide.secondaryButtonUrl;
+                    if (!target) return;
+                    if (target.startsWith("#")) {
+                      const el = document.querySelector(target);
+                      if (el) el.scrollIntoView({ behavior: "smooth" });
+                      return;
+                    }
+                    window.open(target, "_blank", "noopener,noreferrer");
+                  }}
+                  className="hero-cta-btn"
+                  whileHover={{ scale: 1.05 }}
+                  whileTap={{ scale: 0.96 }}
+                  style={{
+                    background: "rgba(15, 23, 42, 0.75)",
+                    backdropFilter: "blur(12px)",
+                    color: "#ffffff",
+                    borderRadius: "10px",
+                    fontWeight: 800,
+                    cursor: "pointer",
+                    border: "1px solid rgba(255, 255, 255, 0.3)",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "10px",
+                    fontFamily: "inherit",
+                    letterSpacing: "0.4px",
+                  }}
+                >
+                  <span>{activeSlide.secondaryButtonLabel}</span>
+                  <FiArrowRight style={{ strokeWidth: 2.8 }} />
+                </motion.button>
+              )}
+            </div>
+          )}
 
-        {/* Bottom Control & Editable CTA Bar (Cleanly below banner, never overlaps content) */}
-        <div className="hero-bottom-bar">
-          {/* Controls: Play/Pause + Slide Dots + Counter */}
+          {/* Bottom Floating Control Bar (Dots + Play/Pause) */}
           <div
             className="hero-controls-bar"
+            onClick={(e) => e.stopPropagation()}
             style={{
-              background: "rgba(255, 255, 255, 0.08)",
-              border: "1px solid rgba(255, 255, 255, 0.16)",
+              background: "rgba(15, 23, 42, 0.65)",
+              backdropFilter: "blur(16px)",
+              border: "1px solid rgba(255, 255, 255, 0.2)",
               borderRadius: "50px",
               display: "flex",
               alignItems: "center",
+              boxShadow: "0 10px 30px rgba(0, 0, 0, 0.4)",
             }}
           >
             <button
@@ -297,70 +372,6 @@ export default function HeroSection({ heroConfig }) {
               {currentIndex + 1} / {slides.length}
             </span>
           </div>
-
-          {/* Real Interactive Action Buttons */}
-          {(activeSlide.buttonLabel || activeSlide.secondaryButtonLabel) && (
-            <div className="hero-cta-wrap">
-              {activeSlide.buttonLabel && (
-                <motion.button
-                  onClick={handleCtaClick}
-                  className="hero-cta-btn"
-                  whileHover={{ scale: 1.03, boxShadow: "0 8px 22px rgba(234, 88, 12, 0.45)" }}
-                  whileTap={{ scale: 0.96 }}
-                  style={{
-                    background: "linear-gradient(135deg, #F59E0B 0%, #EA580C 100%)",
-                    color: "#ffffff",
-                    borderRadius: "999px",
-                    fontWeight: 800,
-                    cursor: "pointer",
-                    border: "1px solid rgba(255, 255, 255, 0.25)",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "8px",
-                    boxShadow: "0 6px 18px rgba(234, 88, 12, 0.35)",
-                    fontFamily: "inherit",
-                    letterSpacing: "0.3px",
-                  }}
-                >
-                  <span>{activeSlide.buttonLabel}</span>
-                  <FiArrowRight style={{ strokeWidth: 2.8 }} />
-                </motion.button>
-              )}
-              {activeSlide.secondaryButtonLabel && (
-                <motion.button
-                  onClick={() => {
-                    const target = activeSlide.secondaryButtonUrl;
-                    if (!target) return;
-                    if (target.startsWith("#")) {
-                      const el = document.querySelector(target);
-                      if (el) el.scrollIntoView({ behavior: "smooth" });
-                      return;
-                    }
-                    window.open(target, "_blank", "noopener,noreferrer");
-                  }}
-                  className="hero-cta-btn"
-                  whileHover={{ scale: 1.03 }}
-                  whileTap={{ scale: 0.96 }}
-                  style={{
-                    background: "rgba(255, 255, 255, 0.1)",
-                    color: "#ffffff",
-                    borderRadius: "999px",
-                    fontWeight: 800,
-                    cursor: "pointer",
-                    border: "1px solid rgba(255, 255, 255, 0.3)",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "8px",
-                    fontFamily: "inherit",
-                    letterSpacing: "0.3px",
-                  }}
-                >
-                  <span>{activeSlide.secondaryButtonLabel}</span>
-                  <FiArrowRight style={{ strokeWidth: 2.8 }} />
-                </motion.button>
-              )}
-            </div>
-          )}
         </div>
 
           {/* Top Auto-Slide Progress Bar */}

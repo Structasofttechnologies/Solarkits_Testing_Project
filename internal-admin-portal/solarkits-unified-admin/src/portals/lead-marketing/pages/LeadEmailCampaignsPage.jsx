@@ -60,6 +60,12 @@ const buildDefaultLeadForm = () => ({
   manual_lead_ids: [],
   email_sender_id: '',
   email_template_id: '',
+  channel: 'email', // 'email' | 'whatsapp' | 'both'
+  whatsapp_sender_id: '',
+  whatsapp_template_id: '',
+  wa_template_name: '',
+  wa_template_language: 'en',
+  whatsapp_body_override: '',
   subject: '',
   preview_text: '',
   cta_text: '',
@@ -98,6 +104,8 @@ export default function LeadEmailCampaignsPage() {
     bdes: [],
     email_senders: [],
     email_templates: [],
+    whatsapp_senders: [],
+    whatsapp_templates: [],
     purposes: [],
     platform_links: [],
     platform_profile: null,
@@ -128,8 +136,9 @@ export default function LeadEmailCampaignsPage() {
   const [manualCandidates, setManualCandidates] = useState([]);
   const [selectedManualLeads, setSelectedManualLeads] = useState([]);
 
-  // Test Email & Submit State
+  // Test Email / WhatsApp & Submit State
   const [testEmailTo, setTestEmailTo] = useState('');
+  const [testPhoneTo, setTestPhoneTo] = useState('');
   const [sendingTest, setSendingTest] = useState(false);
   const [savingCampaign, setSavingCampaign] = useState(false);
 
@@ -416,34 +425,63 @@ export default function LeadEmailCampaignsPage() {
   };
 
   const handleSendTest = async () => {
-    if (!testEmailTo) {
+    const channel = form.channel || 'email';
+    if (channel !== 'whatsapp' && !testEmailTo.trim()) {
       setBanner({ type: 'error', text: 'Enter a test recipient email address first.' });
+      return;
+    }
+    if (channel !== 'email' && !testPhoneTo.trim()) {
+      setBanner({ type: 'error', text: 'Enter a test WhatsApp phone number first.' });
       return;
     }
     setSendingTest(true);
     setBanner(null);
     try {
-      const res = await leadMarketingHttp.post('/campaigns/test-send', {
-        to: testEmailTo,
-        subject: form.subject,
-        html_content: generatedHtml,
-        email_sender_id: form.email_sender_id || undefined
-      });
-      if (res.data?.success) {
-        setBanner({ type: 'success', text: `Test email dispatched to ${testEmailTo}.` });
-      } else {
-        setBanner({ type: 'error', text: res.data?.error || 'Test send returned error' });
+      const results = [];
+      if (channel === 'email' || channel === 'both') {
+        const res = await leadMarketingHttp.post('/campaigns/test-send', {
+          channel: 'email',
+          to: testEmailTo,
+          subject: form.subject,
+          html_content: generatedHtml,
+          email_sender_id: form.email_sender_id || undefined
+        });
+        if (!res.data?.success) throw new Error(res.data?.error || 'Test email failed');
+        results.push(`Email sent to ${testEmailTo}`);
       }
+      if (channel === 'whatsapp' || channel === 'both') {
+        const res = await leadMarketingHttp.post('/campaigns/test-send', {
+          channel: 'whatsapp',
+          test_phone: testPhoneTo,
+          whatsapp_sender_id: form.whatsapp_sender_id || undefined,
+          whatsapp_template_id: form.whatsapp_template_id || undefined,
+          wa_template_name: form.wa_template_name || undefined,
+          wa_template_language: form.wa_template_language || 'en',
+          whatsapp_body_override: form.whatsapp_body_override || undefined
+        });
+        if (!res.data?.success) throw new Error(res.data?.error || 'Test WhatsApp failed');
+        results.push(`WhatsApp sent to ${testPhoneTo}`);
+      }
+      setBanner({ type: 'success', text: results.join(' • ') });
     } catch (err) {
-      setBanner({ type: 'error', text: extractError(err, 'Failed sending test email') });
+      setBanner({ type: 'error', text: extractError(err, 'Failed sending test message') });
     } finally {
       setSendingTest(false);
     }
   };
 
   const handleCreateCampaign = async () => {
-    if (!form.campaign_name.trim() || !form.subject.trim()) {
-      setBanner({ type: 'error', text: 'Campaign Name and Subject Line are required.' });
+    const channel = form.channel || 'email';
+    if (!form.campaign_name.trim()) {
+      setBanner({ type: 'error', text: 'Campaign Name is required.' });
+      return;
+    }
+    if (channel !== 'whatsapp' && !form.subject.trim()) {
+      setBanner({ type: 'error', text: 'Email Subject Line is required.' });
+      return;
+    }
+    if (channel !== 'email' && !form.whatsapp_template_id && !form.wa_template_name.trim() && !form.whatsapp_body_override.trim()) {
+      setBanner({ type: 'error', text: 'Select a WhatsApp Template or enter a WhatsApp message.' });
       return;
     }
     setSavingCampaign(true);
@@ -451,6 +489,7 @@ export default function LeadEmailCampaignsPage() {
     try {
       const payload = {
         campaign_name: form.campaign_name.trim(),
+        channel,
         purpose_id: form.purpose_id || null,
         campaign_objective: form.campaign_objective,
         campaign_category: form.campaign_category,
@@ -469,6 +508,11 @@ export default function LeadEmailCampaignsPage() {
         manual_lead_ids: form.audience_mode === 'manual' ? form.manual_lead_ids : [],
         email_sender_id: form.email_sender_id || null,
         email_template_id: form.email_template_id || null,
+        whatsapp_sender_id: form.whatsapp_sender_id || null,
+        whatsapp_template_id: form.whatsapp_template_id || null,
+        wa_template_name: form.wa_template_name || '',
+        wa_template_language: form.wa_template_language || 'en',
+        whatsapp_body_override: form.whatsapp_body_override || '',
         subject: form.subject.trim(),
         preview_text: form.preview_text,
         html_content: generatedHtml,
@@ -512,8 +556,14 @@ export default function LeadEmailCampaignsPage() {
     setEditingCampaignId(String(camp._id));
     setForm((prev) => ({
       ...buildDefaultLeadForm(),
+      channel: camp.channel || 'email',
       email_sender_id: String(camp.email_sender_id || prev.email_sender_id || ''),
       email_template_id: String(camp.email_template_id || ''),
+      whatsapp_sender_id: String(camp.whatsapp_sender_id || ''),
+      whatsapp_template_id: String(camp.whatsapp_template_id || ''),
+      wa_template_name: camp.wa_template_name || '',
+      wa_template_language: camp.wa_template_language || 'en',
+      whatsapp_body_override: camp.whatsapp_body_override || '',
       campaign_name: camp.campaign_name || '',
       purpose_id: camp.purpose_id || prev.purpose_id || '',
       campaign_objective: camp.campaign_objective || prev.campaign_objective,
@@ -1350,25 +1400,133 @@ export default function LeadEmailCampaignsPage() {
             <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 text-xs">
               <div className="xl:col-span-5 bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-4">
                 <div>
-                  <label className="block font-bold mb-1">Email Sender Profile *</label>
-                  <select
-                    value={form.email_sender_id}
-                    onChange={(e) => setForm((f) => ({ ...f, email_sender_id: e.target.value }))}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900"
-                  >
-                    <option value="">Auto-Select Default Sender</option>
-                    {meta.email_senders.map((s) => (
-                      <option key={s._id} value={s._id}>
-                        {s.from_name || s.name} &lt;{s.from_email}&gt; {s.is_active ? '' : '(Inactive)'}
-                      </option>
+                  <label className="block font-bold mb-1">Delivery Channel *</label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { id: 'email', label: 'Email Only' },
+                      { id: 'whatsapp', label: 'WhatsApp Only' },
+                      { id: 'both', label: 'Email + WhatsApp' }
+                    ].map((ch) => (
+                      <button
+                        key={ch.id}
+                        type="button"
+                        onClick={() => setForm((f) => ({ ...f, channel: ch.id }))}
+                        className={`px-2.5 py-2 rounded-xl border font-bold cursor-pointer ${form.channel === ch.id
+                            ? 'bg-teal-600 text-white border-teal-600'
+                            : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700'
+                          }`}
+                      >
+                        {ch.label}
+                      </button>
                     ))}
-                  </select>
-                  {meta.email_senders.length === 0 && (
-                    <div className="mt-1.5 p-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
-                      <FaExclamationTriangle /> No active sender found in Marketing Email Settings. Configure a sender before launching.
-                    </div>
-                  )}
+                  </div>
                 </div>
+
+                {(form.channel === 'whatsapp' || form.channel === 'both') && (
+                  <div className="p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800 space-y-3">
+                    <div className="font-black text-emerald-800 dark:text-emerald-300">WhatsApp Cloud API Settings</div>
+                    <div>
+                      <label className="block font-bold mb-1">WhatsApp Sender</label>
+                      <select
+                        value={form.whatsapp_sender_id}
+                        onChange={(e) => setForm((f) => ({ ...f, whatsapp_sender_id: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900"
+                      >
+                        <option value="">Auto-Select Default WhatsApp Sender</option>
+                        {(meta.whatsapp_senders || []).map((s) => (
+                          <option key={s._id} value={s._id}>
+                            {s.wa_business_name || s.name} ({s.wa_number || s.phone_number_id || 'Meta API'})
+                          </option>
+                        ))}
+                      </select>
+                      {(meta.whatsapp_senders || []).length === 0 && (
+                        <div className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">
+                          No WhatsApp sender found. Configure it in Marketing → WhatsApp Settings (or via .env).
+                        </div>
+                      )}
+                    </div>
+                    <div>
+                      <label className="block font-bold mb-1">Meta Approved Template</label>
+                      <select
+                        value={form.whatsapp_template_id}
+                        onChange={(e) => {
+                          const tplId = e.target.value;
+                          const tpl = (meta.whatsapp_templates || []).find((t) => String(t._id) === tplId);
+                          setForm((f) => ({
+                            ...f,
+                            whatsapp_template_id: tplId,
+                            wa_template_name: tpl?.wa_template_name || f.wa_template_name,
+                            wa_template_language: tpl?.language || f.wa_template_language || 'en',
+                            whatsapp_body_override: tpl?.body_text || f.whatsapp_body_override
+                          }));
+                        }}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900"
+                      >
+                        <option value="">-- Select Saved WhatsApp Template --</option>
+                        {(meta.whatsapp_templates || []).map((t) => (
+                          <option key={t._id} value={t._id}>
+                            {t.name} ({t.wa_template_name || 'no-meta-slug'})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block font-bold mb-1">Meta Template Name</label>
+                        <input
+                          type="text"
+                          placeholder="e.g. lead_promo_v1"
+                          value={form.wa_template_name}
+                          onChange={(e) => setForm((f) => ({ ...f, wa_template_name: e.target.value }))}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-bold mb-1">Language Code</label>
+                        <input
+                          type="text"
+                          placeholder="en"
+                          value={form.wa_template_language}
+                          onChange={(e) => setForm((f) => ({ ...f, wa_template_language: e.target.value }))}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block font-bold mb-1">Message Preview / Fallback Text (24h window)</label>
+                      <textarea
+                        rows={3}
+                        placeholder="Hello {{name}}, check out SolarKits offers: {{tracking_url}}"
+                        value={form.whatsapp_body_override}
+                        onChange={(e) => setForm((f) => ({ ...f, whatsapp_body_override: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {(form.channel === 'email' || form.channel === 'both') && (
+                  <div>
+                    <label className="block font-bold mb-1">Email Sender Profile *</label>
+                    <select
+                      value={form.email_sender_id}
+                      onChange={(e) => setForm((f) => ({ ...f, email_sender_id: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900"
+                    >
+                      <option value="">Auto-Select Default Sender</option>
+                      {meta.email_senders.map((s) => (
+                        <option key={s._id} value={s._id}>
+                          {s.from_name || s.name} &lt;{s.from_email}&gt; {s.is_active ? '' : '(Inactive)'}
+                        </option>
+                      ))}
+                    </select>
+                    {meta.email_senders.length === 0 && (
+                      <div className="mt-1.5 p-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+                        <FaExclamationTriangle /> No active sender found in Marketing Email Settings. Configure a sender before launching.
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <div>
                   <label className="block font-bold mb-1">Apply Creative from Admin Purpose</label>
@@ -1585,14 +1743,25 @@ export default function LeadEmailCampaignsPage() {
               <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-4">
                 <h3 className="text-sm font-black">1. Send QA Test Email</h3>
                 <p className="text-slate-500">Verify formatting, CTA links, and sender credentials before targeting {audiencePreview.eligible_count} unique leads.</p>
-                <div className="flex gap-2">
-                  <input
-                    type="email"
-                    value={testEmailTo}
-                    onChange={(e) => setTestEmailTo(e.target.value)}
-                    placeholder="qa@solarkits.in"
-                    className="flex-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900"
-                  />
+                <div className="flex flex-wrap gap-2">
+                  {(form.channel === 'email' || form.channel === 'both') && (
+                    <input
+                      type="email"
+                      value={testEmailTo}
+                      onChange={(e) => setTestEmailTo(e.target.value)}
+                      placeholder="qa@solarkits.in"
+                      className="flex-1 min-w-[180px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900"
+                    />
+                  )}
+                  {(form.channel === 'whatsapp' || form.channel === 'both') && (
+                    <input
+                      type="tel"
+                      value={testPhoneTo}
+                      onChange={(e) => setTestPhoneTo(e.target.value)}
+                      placeholder="10-digit WhatsApp (e.g. 9876543210)"
+                      className="flex-1 min-w-[180px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900"
+                    />
+                  )}
                   <button
                     type="button"
                     disabled={sendingTest}

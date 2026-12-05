@@ -1998,6 +1998,28 @@ const deleteCampaign = async (req, res) => {
   }
 };
 
+const verifyWhatsAppWebhook = (req, res) => {
+  const mode = req.query['hub.mode'];
+  const token = req.query['hub.verify_token'];
+  const challenge = req.query['hub.challenge'];
+  const expectedToken = process.env.META_WEBHOOK_VERIFY_TOKEN || 'solarkits_wa_verify_token';
+
+  if (mode === 'subscribe' && token === expectedToken) {
+    return res.status(200).send(challenge);
+  }
+  return res.status(403).json({ success: false, message: 'Webhook verification failed' });
+};
+
+const handleWhatsAppWebhook = async (req, res) => {
+  // Acknowledge Meta immediately to prevent retries
+  res.status(200).send('EVENT_RECEIVED');
+  try {
+    await whatsappService.processWhatsAppWebhookPayload(req.body || {});
+  } catch (err) {
+    console.error('❌ [WA_WEBHOOK_ERROR]', err.message);
+  }
+};
+
 const triggerLaunchCampaign = async (req, res) => {
   try {
     const result = await campaignService.launchCampaign(req.params.id, { req });
@@ -4964,5 +4986,7 @@ module.exports = {
   getUnsubscribedList,
   suppressContact,
   resubscribeContact,
+  verifyWhatsAppWebhook,
+  handleWhatsAppWebhook,
   ...segmentGroupsController
 };

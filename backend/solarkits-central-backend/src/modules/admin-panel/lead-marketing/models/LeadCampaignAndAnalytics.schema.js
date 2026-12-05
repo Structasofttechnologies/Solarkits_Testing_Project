@@ -50,7 +50,13 @@ const leadCampaignSchema = new mongoose.Schema(
     target_bde_ids: [{ type: mongoose.Schema.Types.ObjectId, ref: 'bde_profiles' }],
     manual_lead_ids: [{ type: mongoose.Schema.Types.ObjectId, ref: 'lm_marketing_leads' }],
 
-    // Email Configuration
+    // Channel & Email / WhatsApp Configuration
+    channel: {
+      type: String,
+      enum: ['email', 'whatsapp', 'both'],
+      default: 'email',
+      index: true
+    },
     email_sender_id: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'marketing_senders',
@@ -61,7 +67,27 @@ const leadCampaignSchema = new mongoose.Schema(
       ref: 'marketing_templates',
       default: null
     },
-    subject: { type: String, required: true, trim: true },
+    whatsapp_sender_id: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'marketing_senders',
+      default: null
+    },
+    whatsapp_template_id: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'marketing_templates',
+      default: null
+    },
+    wa_template_name: { type: String, trim: true, default: '' },
+    wa_template_language: { type: String, trim: true, default: 'en' },
+    whatsapp_body_override: { type: String, trim: true, default: '' },
+    subject: {
+      type: String,
+      required: function () {
+        return this.channel !== 'whatsapp';
+      },
+      trim: true,
+      default: ''
+    },
     preview_text: { type: String, trim: true, default: '' },
     html_content: { type: String, default: '' },
     cta_text: { type: String, trim: true, default: 'Learn More' },
@@ -152,6 +178,7 @@ const leadCampaignRecipientSchema = new mongoose.Schema(
     company_name: { type: String, trim: true, default: '' },
     contact_person: { type: String, trim: true, default: '' },
     email: { type: String, trim: true, lowercase: true, default: '' },
+    phone: { type: String, trim: true, default: '' },
     primary_segment_key: {
       type: String,
       enum: ['franchisee_leads', 'epc_signup_leads', 'epc_sales_leads'],
@@ -174,6 +201,11 @@ const leadCampaignRecipientSchema = new mongoose.Schema(
     tracking_token: { type: String, trim: true, unique: true, sparse: true },
     provider_message_id: { type: String, trim: true, default: null },
     error_message: { type: String, trim: true, default: null },
+    wa_status: { type: String, trim: true, default: null },
+    wa_message_id: { type: String, trim: true, default: null, index: true },
+    wa_delivered_at: { type: Date, default: null },
+    wa_read_at: { type: Date, default: null },
+    wa_error: { type: String, trim: true, default: null },
 
     sent_at: { type: Date, default: null },
     delivered_at: { type: Date, default: null },
@@ -219,7 +251,7 @@ const leadCampaignEmailEventSchema = new mongoose.Schema(
     },
     event_type: {
       type: String,
-      enum: ['sent', 'delivered', 'bounced', 'open', 'click', 'inquiry', 'quote', 'unsubscribe'],
+      enum: ['sent', 'delivered', 'bounced', 'open', 'click', 'inquiry', 'quote', 'unsubscribe', 'whatsapp_sent', 'whatsapp_failed'],
       required: true,
       index: true
     },
