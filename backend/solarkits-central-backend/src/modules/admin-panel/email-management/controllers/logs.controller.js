@@ -1,71 +1,14 @@
 const { EmailLog, EmailAttempt } = require('../models');
+const { getUnifiedLogs } = require('../services/liveTelemetry.service');
+const { MarketingDeliveryLog, MarketingSender } = require('../../marketing/models');
 
 class LogsController {
   static async getLogs(req, res) {
     try {
-      const {
-        page = 1,
-        limit = 15,
-        search = '',
-        provider = '',
-        status = '',
-        purpose = '',
-        startDate = '',
-        endDate = ''
-      } = req.query;
-
-      const filter = {};
-
-      if (search) {
-        filter.$or = [
-          { recipient: { $regex: search.trim(), $options: 'i' } },
-          { subject: { $regex: search.trim(), $options: 'i' } },
-          { message_id: { $regex: search.trim(), $options: 'i' } }
-        ];
-      }
-
-      if (provider && provider !== 'all') {
-        filter.provider = provider;
-      }
-
-      if (status && status !== 'all') {
-        filter.status = status;
-      }
-
-      if (purpose && purpose !== 'all') {
-        filter.purpose = purpose;
-      }
-
-      if (startDate || endDate) {
-        filter.created_at = {};
-        if (startDate) filter.created_at.$gte = new Date(startDate);
-        if (endDate) {
-          const end = new Date(endDate);
-          end.setHours(23, 59, 59, 999);
-          filter.created_at.$lte = end;
-        }
-      }
-
-      const pageNum = Math.max(1, parseInt(page, 10));
-      const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10)));
-      const skip = (pageNum - 1) * limitNum;
-
-      const [logs, total] = await Promise.all([
-        EmailLog.find(filter).sort({ created_at: -1 }).skip(skip).limit(limitNum).lean(),
-        EmailLog.countDocuments(filter)
-      ]);
-
+      const data = await getUnifiedLogs(req.query || {});
       return res.status(200).json({
         success: true,
-        data: {
-          logs,
-          pagination: {
-            page: pageNum,
-            limit: limitNum,
-            total,
-            pages: Math.ceil(total / limitNum) || 1
-          }
-        }
+        data
       });
     } catch (err) {
       return res.status(500).json({ success: false, message: err.message });
@@ -76,17 +19,38 @@ class LogsController {
     try {
       const { id } = req.params;
       const log = await EmailLog.findById(id).lean();
-      if (!log) {
-        return res.status(404).json({ success: false, message: 'Email log entry not found.' });
+      if (log) {
+        const attempts = await EmailAttempt.find({ email_log_id: id }).sort({ attempt_number: 1 }).lean();
+        return res.status(200).json({ success: true, data: { log, attempts } });
       }
 
-      const attempts = await EmailAttempt.find({ email_log_id: id }).sort({ attempt_number: 1 }).lean();
-
+      const mktLog = await MarketingDeliveryLog.findById(id).lean();
+      if (!mktLog) {
+        return res.status(404).json({ success: false, message: 'Email log entry not found.' });
+      }
+      const sender = mktLog.sender_id ? await MarketingSender.findById(mktLog.sender_id).lean().catch(() => null) : null;
       return res.status(200).json({
         success: true,
         data: {
-          log,
-          attempts
+          log: {
+            ...mktLog,
+            recipient: mktLog.recipient_email || '-',
+            subject: mktLog.subject_or_template || 'Marketing Email',
+            from_email: sender?.sender_email || '',
+            from_name: sender?.sender_name || sender?.name || '',
+            purpose: mktLog.source_type || 'marketing',
+            status: mktLog.status === 'sent' ? 'delivered' : mktLog.status
+          },
+          attempts: [
+            {
+              _id: mktLog._id,
+              attempt_number: mktLog.attempt || 1,
+              provider: mktLog.provider || sender?.email_provider || 'resend',
+              status: mktLog.status === 'failed' ? 'failed' : 'success',
+              error: mktLog.error_message || null,
+              created_at: mktLog.dispatched_at || mktLog.created_at
+            }
+          ]
         }
       });
     } catch (err) {
@@ -97,17 +61,14 @@ class LogsController {
   static async exportCsv(req, res) {
     try {
       const { provider, status } = req.query;
-      const filter = {};
-      if (provider && provider !== 'all') filter.provider = provider;
-      if (status && status !== 'all') filter.status = status;
+      const { logs } = await getUnifiedLogs({ page: 1, limit: 1000, provider, status });
 
-      const logs = await EmailLog.find(filter).sort({ created_at: -1 }).limit(1000).lean();
-
-      let csv = 'ID,Date,Recipient,Subject,Provider,Purpose,Status,Attempts,MessageID,Error\n';
+      let csv = 'ID,Date,FromEmail,Recipient,Subject,Provider,Purpose,Status,MessageID,Error\n';
       logs.forEach(l => {
         const safeSubject = (l.subject || '').replace(/"/g, '""');
         const safeError = (l.error_message || '').replace(/"/g, '""');
-        csv += `"${l._id}","${l.created_at?.toISOString()}","${l.recipient}","${safeSubject}","${l.provider}","${l.purpose}","${l.status}",${l.attempts_count},"${l.message_id || ''}","${safeError}"\n`;
+        const dt = l.created_at ? new Date(l.created_at).toISOString() : '';
+        csv += `"${l._id}","${dt}","${l.from_email || ''}","${l.recipient}","${safeSubject}","${l.provider}","${l.purpose}","${l.status}","${l.message_id || ''}","${safeError}"\n`;
       });
 
       res.setHeader('Content-Type', 'text/csv');

@@ -44,6 +44,10 @@ const verify_reseller_auth = async (req, res, next) => {
       return res.status(401).json({ status: 'error', message: 'Reseller account not found', auth: false });
     }
 
+    if (reseller.is_archived) {
+      return res.status(403).json({ status: 'error', message: 'Reseller account has been archived', auth: false });
+    }
+
     if (!reseller.is_active) {
       return res.status(403).json({ status: 'error', message: 'Reseller account is deactivated', auth: false });
     }

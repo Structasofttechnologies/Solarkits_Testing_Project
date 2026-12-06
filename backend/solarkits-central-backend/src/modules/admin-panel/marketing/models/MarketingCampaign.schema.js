@@ -5,7 +5,11 @@ const recipientSchema = new mongoose.Schema(
   {
     epc_id: { type: mongoose.Schema.Types.ObjectId, ref: 'epc_accounts', default: null },
     lead_id: { type: mongoose.Schema.Types.ObjectId, ref: 'website_epc_leads', default: null },
-    source_type: { type: String, enum: ['epc', 'lead', 'segment'], default: 'epc' },
+    source_type: {
+      type: String,
+      enum: ['epc', 'epc_account', 'epc_company', 'lead', 'website_lead', 'bde_epc_lead', 'converted_lead', 'csv_import', 'segment', 'segment_contact'],
+      default: 'epc_account'
+    },
     segment_id: { type: mongoose.Schema.Types.ObjectId, ref: 'marketing_segments', default: null },
     segment_contact_id: { type: mongoose.Schema.Types.ObjectId, ref: 'marketing_segment_contacts', default: null },
     custom_fields: { type: mongoose.Schema.Types.Mixed, default: {} },
@@ -18,14 +22,29 @@ const recipientSchema = new mongoose.Schema(
       enum: ['queued', 'sent', 'delivered', 'read', 'opened', 'clicked', 'visited', 'submitted_form', 'converted', 'failed', 'unsubscribed', 'skipped_unsubscribed'],
       default: 'queued'
     },
+    email_provider: { type: String, default: null },
+    wa_provider: { type: String, default: null },
     wa_message_id: { type: String, default: null },
     email_message_id: { type: String, default: null },
     sent_at: { type: Date, default: null },
     delivered_at: { type: Date, default: null },
     read_at: { type: Date, default: null },
     clicked_at: { type: Date, default: null },
+    last_clicked_at: { type: Date, default: null },
+    click_count: { type: Number, default: 0 },
+    cta_clicks: [
+      {
+        _id: false,
+        cta_label: { type: String, trim: true },
+        cta_slot: { type: String, trim: true },
+        target_url: { type: String },
+        device_type: { type: String, default: null },
+        clicked_at: { type: Date, default: Date.now }
+      }
+    ],
     visited_at: { type: Date, default: null },
     converted_at: { type: Date, default: null },
+    error_code: { type: String, default: null },
     error_message: { type: String, default: null }
   },
   { _id: true }
@@ -53,26 +72,25 @@ const campaignSchema = new mongoose.Schema(
     campaign_type: { type: String, enum: ['email', 'whatsapp', 'both'], required: true, default: 'both' },
     campaign_objective: {
       type: String,
-      enum: [
-        'lead_generation',
-        'sales',
-        'epc_onboarding',
-        'epc_signup',
-        'coupon_discount',
-        'franchisee_onboarding',
-        'product_promotion',
-        'awareness',
-        'engagement',
-        'store_visits',
-        'add_to_cart',
-        'orders',
-        'epc_activation',
-        'govt_tender_promotion'
-      ],
+      trim: true,
       default: 'lead_generation'
     },
     target_audience_summary: { type: String, default: '' },
     assigned_manager: { type: mongoose.Schema.Types.ObjectId, ref: 'cms_users', default: null },
+    owner_name: { type: String, trim: true, default: 'Ravi Harsoda' },
+    owner_email: { type: String, trim: true, lowercase: true, default: 'ravi.s@sunnovative.com' },
+    sender_email: { type: String, trim: true, lowercase: true, default: 'marketing@solarkits.in' },
+    run_count: { type: Number, default: 0 },
+    last_run_at: { type: Date, default: null },
+    run_history: [
+      {
+        _id: false,
+        run_number: { type: Number, default: 1 },
+        run_type: { type: String, enum: ['launch', 'resume', 'rerun'], default: 'launch' },
+        started_at: { type: Date, default: Date.now },
+        recipients_count: { type: Number, default: 0 }
+      }
+    ],
 
     status: {
       type: String,
@@ -102,8 +120,8 @@ const campaignSchema = new mongoose.Schema(
     // Step 2: EPC Audience selection & overlap handling
     epc_groups: {
       registered_epc: { type: Boolean, default: true },
-      verified_epc:   { type: Boolean, default: false },
-      buyer_epc:      { type: Boolean, default: false }
+      verified_epc: { type: Boolean, default: false },
+      buyer_epc: { type: Boolean, default: false }
     },
     segment_ids: [{ type: mongoose.Schema.Types.ObjectId, ref: 'marketing_segments' }],
     segment_state_filter: { type: String, trim: true, default: '' },
@@ -119,33 +137,23 @@ const campaignSchema = new mongoose.Schema(
     purchase_qty_max: { type: Number, default: 0 },
 
     // Step 3: Campaign Area
-    area_type: { type: String, enum: ['all_india', 'state', 'cluster', 'warehouse', 'store'], default: 'all_india' },
+    area_type: { type: String, enum: ['all_india', 'state', 'cluster', 'warehouse', 'store', 'imported_batch', 'custom_selection'], default: 'all_india' },
     warehouse_ids: [{ type: mongoose.Schema.Types.ObjectId, ref: 'company_warehouses' }],
     state_ids: [{ type: mongoose.Schema.Types.ObjectId, ref: 'geolocation_level_1' }],
     cluster_ids: [{ type: mongoose.Schema.Types.ObjectId, ref: 'geolocation_clusters' }],
+    cluster_codes: [{ type: String, trim: true }],
     district_ids: [{ type: mongoose.Schema.Types.ObjectId, ref: 'geolocation_level_2' }],
     store_ids: [{ type: mongoose.Schema.Types.ObjectId, ref: 'franchisee_stores' }],
     location_basis: { type: String, enum: ['registered', 'delivery'], default: 'registered' },
 
-    // Step 4: Purpose selection & 10 Dynamic Modes
+    // Step 4: Dynamic Purpose selection configured by Admin Panel
     purpose: {
       type: String,
-      enum: [
-        'store_visits',
-        'kit_sales',
-        'new_kit',
-        'popular_kit',
-        'reward_kit_foreign_trip',
-        'coupon_kit',
-        'offer_announcement',
-        'sample_to_bulk',
-        'inactive_reactivation',
-        'govt_tender_promotion',
-        'custom'
-      ],
+      trim: true,
       default: 'kit_sales'
     },
     purpose_data: { type: mongoose.Schema.Types.Mixed, default: {} },
+    step3_payload: { type: mongoose.Schema.Types.Mixed, default: {} },
 
     // Step 5: Kit Campaign Configuration
     kit_selection_method: { type: String, enum: ['manual', 'favourite', 'last_purchased', 'popular', 'recommended'], default: 'manual' },
@@ -157,10 +165,11 @@ const campaignSchema = new mongoose.Schema(
     campaign_price: { type: Number, default: 0 },
     call_to_action: {
       type: String,
-      enum: ['view_kit', 'add_to_cart', 'buy_now', 'request_quote', 'book_visit', 'view_reward_progress'],
+      trim: true,
       default: 'view_kit'
     },
-    destination_url: { type: String, default: 'https://solarkits.in' },
+    cta_buttons: { type: [mongoose.Schema.Types.Mixed], default: [] },
+    destination_url: { type: String, trim: true, default: 'https://store.solarkits.in/preconfigured-combo-kit' },
 
     // Step 6: Achievement Targets & MIS Linkage
     goal_level: { type: String, enum: ['company', 'state', 'cluster', 'store'], default: 'cluster' },
@@ -180,6 +189,39 @@ const campaignSchema = new mongoose.Schema(
     email_html_content: { type: String, default: '' },
     whatsapp_sender_id: { type: mongoose.Schema.Types.ObjectId, ref: 'marketing_senders', default: null },
     whatsapp_template_id: { type: mongoose.Schema.Types.ObjectId, ref: 'marketing_templates', default: null },
+    email_subject_override: { type: String, default: null },
+    email_html_override: { type: String, default: null },
+    whatsapp_body_override: { type: String, default: null },
+
+    // Dynamic audience & offer linkage
+    state_names: [{ type: String, trim: true }],
+    cluster_names: [{ type: String, trim: true }],
+    district_names: [{ type: String, trim: true }],
+    warehouse_names: [{ type: String, trim: true }],
+    selected_recipient_emails: [{ type: String, trim: true, lowercase: true }],
+    recipient_limit: { type: Number, default: null },
+    import_batch_id: { type: String, trim: true, default: null },
+    industry_ids: [{ type: mongoose.Schema.Types.ObjectId }],
+    subcategory_ids: [{ type: mongoose.Schema.Types.ObjectId }],
+    kit_ids: [{ type: mongoose.Schema.Types.ObjectId }],
+    segment_id: { type: mongoose.Schema.Types.ObjectId, ref: 'marketing_segments', default: null },
+    coupon_offer_id: { type: mongoose.Schema.Types.ObjectId, ref: 'offer_masters', default: null },
+    coupon_code: { type: String, default: null, trim: true },
+    require_consent: { type: Boolean, default: true },
+    include_imported_leads: { type: Boolean, default: true },
+    lead_sources: [{ type: String, trim: true }],
+    group_ids: [{ type: mongoose.Schema.Types.ObjectId }],
+    group_names: [{ type: String, trim: true }],
+    paused_at: { type: Date, default: null },
+    cancelled_at: { type: Date, default: null },
+    last_error: { type: String, default: null },
+    delivery_summary: {
+      email_sent: { type: Number, default: 0 },
+      email_failed: { type: Number, default: 0 },
+      wa_sent: { type: Number, default: 0 },
+      wa_failed: { type: Number, default: 0 },
+      skipped_unsubscribed: { type: Number, default: 0 }
+    },
 
     // Step 7: Automation & Follow-up Rules
     followup_rules: [followupRuleSchema],
@@ -246,5 +288,11 @@ campaignSchema.pre('validate', function () {
     this.utm_campaign = this.campaign_code.toLowerCase().replace(/[^a-z0-9]/g, '_');
   }
 });
+
+campaignSchema.index({ status: 1, created_at: -1 });
+campaignSchema.index({ campaign_type: 1, created_at: -1 });
+campaignSchema.index({ campaign_objective: 1, created_at: -1 });
+campaignSchema.index({ 'recipients.epc_id': 1 });
+campaignSchema.index({ 'recipients.email': 1 });
 
 module.exports = db.model('marketing_campaigns', campaignSchema);

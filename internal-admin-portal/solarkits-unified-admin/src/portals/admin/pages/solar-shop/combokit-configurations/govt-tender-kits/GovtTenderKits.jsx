@@ -12,6 +12,7 @@ import ConfirmationPopup from "@/components/ConfirmationPopup";
 import DropdownWithSearchInput from "@/components/DropdownWithSearchInput";
 import Pagination from "@/components/Pagination";
 import Dialog from "@/components/Dialog";
+import CustomFilePicker from "@/components/CustomFilePicker";
 
 import {
   FaLandmark,
@@ -73,6 +74,7 @@ export default function GovtTenderKits({ moduleUniqueId = MODULE_UID }) {
   const [editingItem, setEditingItem] = useState(null);
   const [modalLoading, setModalLoading] = useState(false);
   const [selectedKitIds, setSelectedKitIds] = useState([]);
+  const [productImageFile, setProductImageFile] = useState(null);
   const [formData, setFormData] = useState({
     state_id: "",
     state_name: "",
@@ -181,8 +183,7 @@ export default function GovtTenderKits({ moduleUniqueId = MODULE_UID }) {
     setFormData((prev) => ({
       ...prev,
       combo_kit_id: kitId,
-      display_name: prev.display_name && prev.display_name !== "" ? prev.display_name : autoName,
-      product_image: prev.product_image || selectedKit?.product_image || selectedKit?.image_url || ""
+      display_name: prev.display_name && prev.display_name !== "" ? prev.display_name : autoName
     }));
   };
 
@@ -210,6 +211,7 @@ export default function GovtTenderKits({ moduleUniqueId = MODULE_UID }) {
   const openAddModal = () => {
     setEditingItem(null);
     setSelectedKitIds([]);
+    setProductImageFile(null);
     setFormData({
       state_id: filterState || "",
       state_name: states.find((s) => String(s._id || s.id) === String(filterState))?.name || "",
@@ -232,6 +234,7 @@ export default function GovtTenderKits({ moduleUniqueId = MODULE_UID }) {
   // Open Edit Modal
   const openEditModal = (item) => {
     setEditingItem(item);
+    setProductImageFile(null);
     const kId = String(item.combo_kit_id?._id || item.combo_kit_id || "");
     setSelectedKitIds(kId ? [kId] : []);
     setFormData({
@@ -271,24 +274,43 @@ export default function GovtTenderKits({ moduleUniqueId = MODULE_UID }) {
 
     setModalLoading(true);
     try {
-      const payload = {
-        ...formData,
-        combo_kit_ids: !editingItem ? selectedKitIds : [formData.combo_kit_id],
-        combo_kit_id: (!editingItem ? selectedKitIds[0] : formData.combo_kit_id) || formData.combo_kit_id
-      };
+      const kitIdsToSend = !editingItem ? selectedKitIds : [formData.combo_kit_id];
+      const primaryKitId = (!editingItem ? selectedKitIds[0] : formData.combo_kit_id) || formData.combo_kit_id;
+
+      let requestData;
+      const requestHeaders = { ...authHeaderObj() };
+
+      if (productImageFile) {
+        const fd = new FormData();
+        Object.entries(formData).forEach(([key, val]) => {
+          if (val !== undefined && val !== null) {
+            fd.append(key, String(val));
+          }
+        });
+        fd.set("combo_kit_id", primaryKitId || "");
+        fd.set("combo_kit_ids", JSON.stringify(kitIdsToSend));
+        fd.append("product_image_file", productImageFile);
+        requestData = fd;
+      } else {
+        requestData = {
+          ...formData,
+          combo_kit_ids: kitIdsToSend,
+          combo_kit_id: primaryKitId
+        };
+      }
 
       if (editingItem) {
         await axios.put(
           `${API_URL}/govt-tender-configs/${editingItem._id || editingItem.id}?unique_id=${moduleUniqueId}&req_for=edit`,
-          payload,
-          { headers: authHeaderObj() }
+          requestData,
+          { headers: requestHeaders }
         );
         dispatch(setAlert({ type: "success", message: "Tender configuration updated successfully." }));
       } else {
         await axios.post(
           `${API_URL}/govt-tender-configs?unique_id=${moduleUniqueId}&req_for=add`,
-          payload,
-          { headers: authHeaderObj() }
+          requestData,
+          { headers: requestHeaders }
         );
         dispatch(setAlert({ type: "success", message: `${selectedKitIds.length} Govt Tender Kit(s) configured successfully.` }));
       }
@@ -534,7 +556,7 @@ export default function GovtTenderKits({ moduleUniqueId = MODULE_UID }) {
                     <td className="py-3 px-4">
                       <div className="flex items-center gap-2">
                         <img
-                          src={item.product_image || DEFAULT_KIT_IMAGE}
+                          src={item.display_image || item.product_image || DEFAULT_KIT_IMAGE}
                           alt={item.combo_kit_name}
                           className="w-9 h-9 rounded-lg object-contain bg-slate-50 border border-border p-0.5 shrink-0"
                           onError={(e) => { e.target.src = DEFAULT_KIT_IMAGE; }}
@@ -598,17 +620,21 @@ export default function GovtTenderKits({ moduleUniqueId = MODULE_UID }) {
                         <IconButton
                           variant="ghost"
                           size="sm"
-                          icon={<FaEdit size={13} className="text-primary" />}
                           onClick={() => openEditModal(item)}
+                          tooltip="Edit Configuration"
                           title="Edit Configuration"
-                        />
+                        >
+                          <FaEdit size={14} className="text-primary" />
+                        </IconButton>
                         <IconButton
                           variant="ghost"
                           size="sm"
-                          icon={<FaTrash size={13} className="text-red-500" />}
                           onClick={() => setDeleteConfirm(item)}
+                          tooltip="Remove from Govt Tenders"
                           title="Remove from Govt Tenders"
-                        />
+                        >
+                          <FaTrash size={14} className="text-red-500" />
+                        </IconButton>
                       </div>
                     </td>
                   </tr>
@@ -827,17 +853,50 @@ export default function GovtTenderKits({ moduleUniqueId = MODULE_UID }) {
             </div>
           </div>
 
-          {/* Media Links */}
+          {/* Media Links & Upload */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-bold text-text-primary mb-1">
-                Product / Banner Image URL
+            <div className="space-y-2">
+              <label className="block text-xs font-bold text-text-primary">
+                Product / Banner Image <span className="text-[10px] font-normal text-text-muted">(Optional override)</span>
               </label>
+              <CustomFilePicker
+                name="govt_product_image_file"
+                accept="image/*"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) setProductImageFile(file);
+                }}
+              />
+              {(productImageFile || formData.product_image) && (
+                <div className="flex items-center justify-between gap-2 p-2 rounded-xl border border-border bg-slate-50/70 dark:bg-slate-800/40">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <img
+                      src={productImageFile ? URL.createObjectURL(productImageFile) : formData.product_image}
+                      alt="Preview"
+                      className="w-10 h-10 rounded-lg object-contain bg-white border border-border shrink-0"
+                      onError={(e) => { e.target.src = DEFAULT_KIT_IMAGE; }}
+                    />
+                    <span className="text-[11px] font-medium text-text-secondary truncate">
+                      {productImageFile ? productImageFile.name : "Custom URL image"}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProductImageFile(null);
+                      setFormData((prev) => ({ ...prev, product_image: "" }));
+                    }}
+                    className="text-[11px] font-bold text-red-500 hover:text-red-600 px-2 py-1 shrink-0 cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
               <input
                 type="text"
                 value={formData.product_image}
                 onChange={(e) => setFormData({ ...formData, product_image: e.target.value })}
-                placeholder="https://..."
+                placeholder="Or paste image URL (leave blank to use Combo Kit cover image)"
                 className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary text-xs font-medium focus:outline-hidden focus:ring-2 focus:ring-primary/40"
               />
             </div>

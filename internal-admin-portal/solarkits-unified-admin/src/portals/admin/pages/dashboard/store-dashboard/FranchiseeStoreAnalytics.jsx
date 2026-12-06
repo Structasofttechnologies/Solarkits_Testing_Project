@@ -5,8 +5,9 @@
  */
 
 import React, { useState } from 'react';
-import { FiCheckCircle, FiXCircle, FiTrendingUp, FiSearch, FiArrowRight } from 'react-icons/fi';
+import { FiCheckCircle, FiXCircle, FiTrendingUp, FiSearch, FiArrowRight, FiArchive } from 'react-icons/fi';
 import { FaStore } from 'react-icons/fa';
+import ArchiveEntityModal from '../../../components/ArchiveEntityModal';
 
 const formatLocation = (loc) => {
   if (!loc) return 'N/A';
@@ -35,7 +36,8 @@ const formatText = (val, fallback = 'N/A') => {
   return String(val);
 };
 
-export default function FranchiseeStoreAnalytics({ franchiseeData = {}, onSelectFranchisee }) {
+export default function FranchiseeStoreAnalytics({ franchiseeData = {}, onSelectFranchisee, onArchived }) {
+  const [archiveTarget, setArchiveTarget] = useState(null);
   const {
     totalStores = 0,
     activeStores = 0,
@@ -170,9 +172,23 @@ export default function FranchiseeStoreAnalytics({ franchiseeData = {}, onSelect
                     <td className="py-3 px-4 font-semibold text-primary">{formatText(s.conversionRatio, '0.0%')}</td>
                     <td className="py-3 px-4 text-center font-bold text-text">{s.repeatOrders ?? 0}</td>
                     <td className="py-3 px-4 text-right text-primary font-semibold">
-                      <span className="inline-flex items-center gap-1 group-hover:translate-x-1 transition-transform">
-                        Store Profile <FiArrowRight size={12} />
-                      </span>
+                      <div className="inline-flex items-center gap-2">
+                        <span className="inline-flex items-center gap-1 group-hover:translate-x-1 transition-transform">
+                          Store Profile <FiArrowRight size={12} />
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setArchiveTarget(s);
+                          }}
+                          className="px-2 py-1 rounded-lg bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-600 hover:text-white text-[11px] font-bold inline-flex items-center gap-1 transition-colors"
+                          title="Archive Franchisee Store"
+                        >
+                          <FiArchive size={11} />
+                          Archive
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -187,6 +203,16 @@ export default function FranchiseeStoreAnalytics({ franchiseeData = {}, onSelect
           </table>
         </div>
       </div>
+
+      <ArchiveEntityModal
+        open={!!archiveTarget}
+        onClose={() => setArchiveTarget(null)}
+        entityType="reseller"
+        entityId={archiveTarget?.id || archiveTarget?._id}
+        entityName={archiveTarget?.name}
+        entityLabel="Franchisee"
+        onArchived={() => onArchived && onArchived()}
+      />
     </div>
   );
 }

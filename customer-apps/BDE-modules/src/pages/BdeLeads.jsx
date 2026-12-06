@@ -28,10 +28,12 @@ import {
   Zap,
   Image as ImageIcon,
   Lock,
+  Archive,
 } from 'lucide-react';
 import api from '../services/api';
 import { useBdeAuth } from '../context/BdeAuthContext';
 import BdeFranchiseOnboardingModal from '../components/BdeFranchiseOnboardingModal';
+import ArchiveEpcModal from '../components/ArchiveEpcModal';
 
 export default function BdeLeads() {
   const { canOnboardFranchise, canOnboardEpc } = useBdeAuth();
@@ -46,6 +48,7 @@ export default function BdeLeads() {
 
   // Modals & Drawers
   const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [archiveTarget, setArchiveTarget] = useState(null);
   const [selectedLead, setSelectedLead] = useState(null);
   const [leadDetailLoading, setLeadDetailLoading] = useState(false);
   const [activityNote, setActivityNote] = useState('');
@@ -495,6 +498,15 @@ export default function BdeLeads() {
                       </td>
 
                       <td className="py-3.5 px-4 text-right space-x-2">
+                        <button
+                          type="button"
+                          onClick={() => setArchiveTarget(lead)}
+                          title="Archive Franchisee Lead"
+                          className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 font-bold rounded-xl text-[11px] transition-all inline-flex items-center gap-1"
+                        >
+                          <Archive className="w-3 h-3" />
+                          Archive
+                        </button>
                         {lead.lead_status === 'new_lead' || lead.lead_status === 'contacted' || lead.lead_status === 'interested' ? (
                           <button
                             onClick={() => handleStartSignup(lead._id)}
@@ -696,7 +708,7 @@ export default function BdeLeads() {
                   <ImageIcon className="w-3.5 h-3.5 text-blue-600" />
                   Verified Storefront & Premises Photos ({selectedLead.lead.shop_photos.length})
                 </span>
-                <div className="grid grid-cols-4 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {selectedLead.lead.shop_photos.map((photo, pIdx) => (
                     <a
                       key={pIdx}
@@ -831,6 +843,14 @@ export default function BdeLeads() {
           </div>
         </div>
       )}
+
+      <ArchiveEpcModal
+        epc={archiveTarget}
+        onClose={() => setArchiveTarget(null)}
+        onArchived={() => fetchLeadsAndPipeline()}
+        endpointPrefix="/leads"
+        entityLabel="Franchisee Lead"
+      />
     </div>
   );
 }

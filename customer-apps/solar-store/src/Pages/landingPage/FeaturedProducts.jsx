@@ -105,10 +105,8 @@ const PRODUCTS = [
 
 function ProductCard({ product, fieldVisibility = {}, onCtaClick }) {
   const navigate = useNavigate();
-  const [wished, setWished] = useState(false);
   const price = Number(product.price) || 0;
   const mrp = Number(product.mrp) || price;
-  const discount = product.discount || (mrp > price ? Math.round(((mrp - price) / mrp) * 100) : 0);
   const savings = mrp > price ? mrp - price : 0;
 
   // Field visibility checks (per-product setting takes priority over global settings, fallback to true)
@@ -117,10 +115,6 @@ function ProductCard({ product, fieldVisibility = {}, onCtaClick }) {
   const showBrandCategory = product.show_brand_category ?? fieldVisibility.show_brand_category ?? true;
   const showPrice = product.show_price ?? fieldVisibility.show_price ?? true;
   const showMrp = product.show_mrp ?? fieldVisibility.show_mrp ?? true;
-  const showDiscount = product.show_discount ?? fieldVisibility.show_discount ?? true;
-  const showRating = product.show_rating ?? fieldVisibility.show_rating ?? true;
-  const showReviews = product.show_reviews ?? fieldVisibility.show_reviews ?? true;
-  const showStock = product.show_stock_status ?? fieldVisibility.show_stock_status ?? true;
   const showCta = product.show_cta ?? fieldVisibility.show_cta ?? true;
   const showQuickView = product.show_quick_view ?? fieldVisibility.show_quick_view ?? true;
 
@@ -135,28 +129,6 @@ function ProductCard({ product, fieldVisibility = {}, onCtaClick }) {
             {product.badge}
           </span>
         )}
-
-        {showDiscount && discount > 0 && (
-          <span className="absolute right-16 top-4 z-20 rounded-full bg-red-50 px-3 py-1.5 text-xs font-bold text-red-500">
-            {discount}% OFF
-          </span>
-        )}
-
-        <button
-          type="button"
-          onClick={() => setWished((current) => !current)}
-          aria-label={
-            wished ? "Remove from wishlist" : "Add product to wishlist"
-          }
-          className="absolute right-4 top-4 z-20 grid h-10 w-10 place-items-center rounded-full bg-white shadow-md transition-transform hover:scale-110"
-        >
-          <FiHeart
-            className={`text-lg ${wished
-              ? "fill-red-500 text-red-500"
-              : "text-gray-500"
-              }`}
-          />
-        </button>
 
         <img
           src={product.img || imgKit}
@@ -190,34 +162,11 @@ function ProductCard({ product, fieldVisibility = {}, onCtaClick }) {
           {product.name}
         </h3>
 
-        {(showWatt || showRating) && (
+        {showWatt && (
           <div className="mb-4 flex items-center justify-between">
-            {showWatt ? (
-              <span className="rounded-full bg-primary-50 px-3 py-1 text-xs font-bold text-primary-600">
-                {product.watt || "Complete Kit"}
-              </span>
-            ) : <span />}
-
-            {showRating && (
-              <div className="flex items-center gap-1.5">
-                <FiStar className="fill-orange-400 text-orange-400" />
-                <span className="text-sm font-bold text-gray-700">
-                  {product.rating || 4.8}
-                </span>
-                {showReviews && (
-                  <span className="text-xs text-gray-400">
-                    ({product.reviews || 120})
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
-        {showStock && product.stock_status && (
-          <div className="mb-3 flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-            <span>{product.stock_status}</span>
+            <span className="rounded-full bg-primary-50 px-3 py-1 text-xs font-bold text-primary-600">
+              {product.watt || "Complete Kit"}
+            </span>
           </div>
         )}
 
@@ -279,6 +228,7 @@ export default function FeaturedProducts({ productsConfig }) {
   const [pincodeError, setPincodeError] = useState("");
   const [resolvedLoc, setResolvedLoc] = useState(null);
   const [areaKits, setAreaKits] = useState([]);
+  const [isAreaSearchActive, setIsAreaSearchActive] = useState(false);
 
   // Regional Dropdown Selector States
   const [filterMode, setFilterMode] = useState("pincode"); // "pincode" | "dropdown"
@@ -364,10 +314,13 @@ export default function FeaturedProducts({ productsConfig }) {
     }
   }, [selectedPincode]);
 
-  // Load area kits whenever selectedPincode or selectedDistrict changes
+  // Load area kits whenever user explicitly activates area search
   useEffect(() => {
     let isMounted = true;
     const fetchAreaBestSellers = async () => {
+      if (!isAreaSearchActive) {
+        return;
+      }
       const pin = selectedPincode;
       const distId = selectedDistrict?.id || selectedDistrict?._id;
       if (!pin && !distId) {
@@ -394,7 +347,7 @@ export default function FeaturedProducts({ productsConfig }) {
 
     fetchAreaBestSellers();
     return () => { isMounted = false; };
-  }, [selectedPincode, selectedDistrict?.id, selectedDistrict?._id]);
+  }, [isAreaSearchActive, selectedPincode, selectedDistrict?.id, selectedDistrict?._id]);
 
   // Handle direct pincode submit
   const handlePincodeSubmit = async (e, directPin) => {
@@ -434,6 +387,7 @@ export default function FeaturedProducts({ productsConfig }) {
         setSelectedDropdownState(stName);
         setSelectedDropdownDistrict(distName);
         setSelectedDropdownPincode(pin);
+        setIsAreaSearchActive(true);
       } else {
         setPincodeError(`No active district found for PIN ${pin}. Please verify.`);
       }
@@ -457,6 +411,7 @@ export default function FeaturedProducts({ productsConfig }) {
     setSelectedDropdownPincode("");
     setResolvedLoc(null);
     setAreaKits([]);
+    setIsAreaSearchActive(false);
     setPincodeError("");
   };
 
@@ -479,6 +434,7 @@ export default function FeaturedProducts({ productsConfig }) {
         state_name: selectedDropdownState,
         locality: ""
       });
+      setIsAreaSearchActive(true);
     }
   };
 
@@ -501,14 +457,15 @@ export default function FeaturedProducts({ productsConfig }) {
 
   // Compute final items to show in Swiper
   const displayItems = useMemo(() => {
-    // If area best sellers were fetched for this pincode / district
-    if ((selectedPincode || selectedDistrict) && areaKits.length > 0) {
+    // If user explicitly searched by pincode / district in the area finder
+    if (isAreaSearchActive && (selectedPincode || selectedDistrict) && areaKits.length > 0) {
       const locLabel = resolvedLoc?.district_name || selectedDistrict?.name || "your area";
       return areaKits.map((k, idx) => {
         const v = k.variants?.[0] || {};
         const price = Number(v.ourPrice || k.base_price_cached || k.price || 48000);
-        const mrp = Number(v.marketPrice || k.marketPrice || Math.round(price * 1.25));
-        const discount = v.discountPercent || (mrp > price ? Math.round(((mrp - price) / mrp) * 100) : 0);
+        const rawMrp = Number(v.marketPrice || k.marketPrice || 0);
+        const mrp = rawMrp > price ? rawMrp : Math.round(price * 1.25);
+        const discount = v.discountPercent > 0 ? v.discountPercent : (mrp > price ? Math.round(((mrp - price) / mrp) * 100) : 0);
 
         return {
           id: k.id || k._id,
@@ -530,9 +487,9 @@ export default function FeaturedProducts({ productsConfig }) {
       });
     }
 
-    // Default National scope: use configured products
+    // Default National scope: use configured products from Admin
     return configuredItems;
-  }, [selectedPincode, selectedDistrict, areaKits, resolvedLoc, configuredItems]);
+  }, [isAreaSearchActive, selectedPincode, selectedDistrict, areaKits, resolvedLoc, configuredItems]);
 
   return (
     <section
@@ -600,7 +557,7 @@ export default function FeaturedProducts({ productsConfig }) {
 
             {/* Form / Resolved Location Pill */}
             <div className="shrink-0 w-full lg:w-auto">
-              {selectedPincode ? (
+              {isAreaSearchActive && (selectedPincode || resolvedLoc) ? (
                 <div className="flex flex-col sm:flex-row sm:items-center gap-3 bg-white/10 backdrop-blur-md p-4 rounded-2xl border border-white/15">
                   <div className="flex items-center gap-3">
                     <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0 border border-emerald-400/30">
@@ -615,9 +572,11 @@ export default function FeaturedProducts({ productsConfig }) {
                         {resolvedLoc?.district_name || selectedDistrict?.name || 'Area'},{" "}
                         <span className="text-amber-400">{resolvedLoc?.state_name || selectedState?.name || 'India'}</span>
                       </p>
-                      <span className="text-[11px] font-bold text-blue-200">
-                        PIN: {selectedPincode}
-                      </span>
+                      {selectedPincode && (
+                        <span className="text-[11px] font-bold text-blue-200">
+                          PIN: {selectedPincode}
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -648,18 +607,16 @@ export default function FeaturedProducts({ productsConfig }) {
                     <button
                       type="button"
                       onClick={() => setFilterMode("pincode")}
-                      className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                        filterMode === "pincode" ? "bg-amber-500 text-slate-950 shadow-xs" : "text-blue-200 hover:text-white"
-                      }`}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${filterMode === "pincode" ? "bg-amber-500 text-slate-950 shadow-xs" : "text-blue-200 hover:text-white"
+                        }`}
                     >
                       📍 By Pincode
                     </button>
                     <button
                       type="button"
                       onClick={() => setFilterMode("dropdown")}
-                      className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                        filterMode === "dropdown" ? "bg-amber-500 text-slate-950 shadow-xs" : "text-blue-200 hover:text-white"
-                      }`}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${filterMode === "dropdown" ? "bg-amber-500 text-slate-950 shadow-xs" : "text-blue-200 hover:text-white"
+                        }`}
                     >
                       🏛️ Select State & District
                     </button>
@@ -673,7 +630,7 @@ export default function FeaturedProducts({ productsConfig }) {
                         <input
                           type="text"
                           maxLength={6}
-                          placeholder="Enter 6-digit Pincode (e.g. 302001)"
+                          placeholder="Enter 6-digit Pincode"
                           value={pincodeInput}
                           onChange={(e) => {
                             setPincodeInput(e.target.value.replace(/\D/g, ""));
@@ -758,30 +715,6 @@ export default function FeaturedProducts({ productsConfig }) {
                       {pincodeError}
                     </p>
                   )}
-
-                  {/* Popular hub quick suggestions */}
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-blue-200/80">
-                    <span className="text-[10px] uppercase font-bold text-white/50 mr-1">Popular Hubs:</span>
-                    {[
-                      { city: "Jaipur", pin: "302001" },
-                      { city: "Rajkot", pin: "360001" },
-                      { city: "Ahmedabad", pin: "380001" },
-                      { city: "Surat", pin: "395001" },
-                      { city: "Pune", pin: "411001" },
-                    ].map((hub) => (
-                      <button
-                        key={hub.pin}
-                        type="button"
-                        onClick={() => {
-                          setPincodeInput(hub.pin);
-                          handlePincodeSubmit(null, hub.pin);
-                        }}
-                        className="px-2 py-0.5 rounded-md bg-white/10 hover:bg-white/20 text-amber-300 font-semibold cursor-pointer text-[10px] transition-colors"
-                      >
-                        {hub.city} ({hub.pin})
-                      </button>
-                    ))}
-                  </div>
                 </div>
               )}
             </div>

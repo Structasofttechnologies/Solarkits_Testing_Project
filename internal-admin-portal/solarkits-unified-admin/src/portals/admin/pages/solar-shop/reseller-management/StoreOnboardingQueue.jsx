@@ -372,7 +372,7 @@ export default function StoreOnboardingQueue() {
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 p-6 text-slate-800 dark:text-slate-100">
       {/* Top Header */}
-      <div className="max-w-7xl mx-auto mb-6">
+      <div className="w-full mb-6">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="p-3 rounded-2xl bg-gradient-to-tr from-amber-500 to-orange-500 text-white shadow-lg shadow-amber-500/20">
@@ -522,7 +522,7 @@ export default function StoreOnboardingQueue() {
       </div>
 
       {/* Store List Cards */}
-      <div className="max-w-7xl mx-auto">
+      <div className="w-full">
         {loading ? (
           <div className="py-24 text-center bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800">
             <FiLoader className="text-4xl text-amber-500 animate-spin mx-auto mb-3" />

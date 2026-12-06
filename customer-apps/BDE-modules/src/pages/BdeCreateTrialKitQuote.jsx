@@ -882,7 +882,7 @@ export default function BdeCreateTrialKitQuote() {
   }, [kitList, kitSearch, quickFilters]);
 
   return (
-    <div className="max-w-7xl mx-auto px-4 py-6 space-y-6">
+    <div className="px-2 py-4 space-y-6 w-full">
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200">
         <div>

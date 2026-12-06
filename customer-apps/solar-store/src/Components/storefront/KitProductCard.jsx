@@ -202,7 +202,7 @@ export default function KitProductCard({
         }`}
       >
         <img
-          src={resolveImageUrl(kit.kitImage)}
+          src={resolveImageUrl(kit.govt_tender_image || kit.kitImage)}
           alt={kit.kitName}
           className="w-full h-full object-contain drop-shadow-sm transition-transform duration-500 group-hover:scale-108"
           loading="lazy"
@@ -244,9 +244,9 @@ export default function KitProductCard({
             <h3
               onClick={() => onQuickView && onQuickView(kit, selectedVariantIndex)}
               className="text-sm font-bold text-text-primary group-hover:text-primary transition-colors line-clamp-2 leading-snug cursor-pointer mt-0.5"
-              title={kit.govt_tender_name || kit.kitName}
+              title={kit.kitName}
             >
-              {kit.govt_tender_name || kit.kitName}
+              {kit.kitName}
             </h3>
           </div>
 

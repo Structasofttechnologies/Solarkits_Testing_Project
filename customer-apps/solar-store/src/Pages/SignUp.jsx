@@ -3,7 +3,7 @@ import { useState, useEffect, useMemo, useRef } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { useDispatch } from "react-redux";
 import axios from "axios";
-import { FiEye, FiEyeOff, FiArrowRight, FiArrowLeft, FiPhone, FiMail, FiPackage, FiTrendingUp, FiShield, FiCheckCircle, FiInfo, FiSmartphone, FiMessageSquare } from "react-icons/fi";
+import { FiEye, FiEyeOff, FiArrowRight, FiArrowLeft, FiPhone, FiMail, FiPackage, FiTrendingUp, FiShield, FiCheckCircle, FiInfo, FiSmartphone, FiMessageSquare, FiClock } from "react-icons/fi";
 import Button from "../Components/Button";
 import CustomInput from "../Components/CustomInput";
 import IconButton from "../Components/IconButton";
@@ -12,9 +12,13 @@ import OTPInput from "../Components/OTPInput";
 import { setAlert } from "../features/alert.slice";
 import { getStorePolicies } from "../services/storeLandingService";
 
+const DEFAULT_OTP_EXPIRY_SECONDS = 30 * 60;
+const DEFAULT_RESEND_COOLDOWN_SECONDS = 30;
+
 // Create axios instance with base URL
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL || "http://localhost:5000/api",
+  timeout: 30000,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -63,11 +67,16 @@ export default function SignUp() {
   const [loadingEpcs, setLoadingEpcs] = useState(false);
   const [loadingDistricts, setLoadingDistricts] = useState(false);
 
-  // Timer states
+  // Timer states (resend cooldown + OTP expiry countdown)
   const [emailTimer, setEmailTimer] = useState(0);
   const [whatsappTimer, setWhatsappTimer] = useState(0);
+  const [emailExpiryTimer, setEmailExpiryTimer] = useState(0);
+  const [whatsappExpiryTimer, setWhatsappExpiryTimer] = useState(0);
+  const [otpExpiryMinutes, setOtpExpiryMinutes] = useState(30);
   const emailTimerRef = useRef(null);
   const whatsappTimerRef = useRef(null);
+  const emailExpiryRef = useRef(null);
+  const whatsappExpiryRef = useRef(null);
 
   // Enhanced flow states
   const [userType, setUserType] = useState(null); //"predefined" or"manual"
@@ -76,6 +85,7 @@ export default function SignUp() {
   const [isVerified, setIsVerified] = useState(false);
   const [otpSent, setOtpSent] = useState(false);
   const [verificationAttempted, setVerificationAttempted] = useState(false);
+  const [verifyError, setVerifyError] = useState("");
   const [verifyingGst, setVerifyingGst] = useState(false);
   const [gstVerifyStatus, setGstVerifyStatus] = useState(null);
   const [showPolicyModal, setShowPolicyModal] = useState(false);
@@ -140,6 +150,8 @@ export default function SignUp() {
     return () => {
       if (emailTimerRef.current) clearInterval(emailTimerRef.current);
       if (whatsappTimerRef.current) clearInterval(whatsappTimerRef.current);
+      if (emailExpiryRef.current) clearInterval(emailExpiryRef.current);
+      if (whatsappExpiryRef.current) clearInterval(whatsappExpiryRef.current);
     };
   }, []);
 
@@ -382,12 +394,13 @@ export default function SignUp() {
 
       if (emails.length === 1) {
         const epc = emails[0];
+        const cleanEmail = (epc.email || "").trim().toLowerCase();
         setFormData(prev => ({
           ...prev,
-          epcEmail: epc.email,
+          epcEmail: cleanEmail,
           epcId: epc.id
         }));
-        setSelectedEpcData(epc);
+        setSelectedEpcData({ ...epc, email: cleanEmail });
         setUserType('predefined');
         setShowEmailDropdown(false);
       } else {
@@ -546,6 +559,9 @@ export default function SignUp() {
     if (errors.emailOTP) {
       setErrors(prev => ({ ...prev, emailOTP: "" }));
     }
+    if (verifyError) {
+      setVerifyError("");
+    }
     if (isVerified) {
       setIsVerified(false);
     }
@@ -556,6 +572,9 @@ export default function SignUp() {
     setFormData(prev => ({ ...prev, whatsappOTP: otp }));
     if (errors.whatsappOTP) {
       setErrors(prev => ({ ...prev, whatsappOTP: "" }));
+    }
+    if (verifyError) {
+      setVerifyError("");
     }
     if (isVerified) {
       setIsVerified(false);
@@ -614,15 +633,16 @@ export default function SignUp() {
     }
   };
 
-  // Start email timer
-  const startEmailTimer = () => {
-    setEmailTimer(30);
-    if (emailTimerRef.current) clearInterval(emailTimerRef.current);
+  const startCountdown = (timerRef, setter, seconds) => {
+    const duration = Math.max(0, Math.floor(Number(seconds) || 0));
+    setter(duration);
+    if (timerRef.current) clearInterval(timerRef.current);
+    if (duration <= 0) return;
 
-    emailTimerRef.current = setInterval(() => {
-      setEmailTimer(prev => {
+    timerRef.current = setInterval(() => {
+      setter(prev => {
         if (prev <= 1) {
-          clearInterval(emailTimerRef.current);
+          clearInterval(timerRef.current);
           return 0;
         }
         return prev - 1;
@@ -630,63 +650,96 @@ export default function SignUp() {
     }, 1000);
   };
 
-  // Start whatsapp timer
-  const startWhatsappTimer = () => {
-    setWhatsappTimer(30);
-    if (whatsappTimerRef.current) clearInterval(whatsappTimerRef.current);
+  const formatCountdown = (totalSeconds) => {
+    const secs = Math.max(0, Math.floor(totalSeconds || 0));
+    const mins = Math.floor(secs / 60);
+    const rem = secs % 60;
+    return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+  };
 
-    whatsappTimerRef.current = setInterval(() => {
-      setWhatsappTimer(prev => {
-        if (prev <= 1) {
-          clearInterval(whatsappTimerRef.current);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+  // Start email resend cooldown timer
+  const startEmailTimer = (seconds = DEFAULT_RESEND_COOLDOWN_SECONDS) => {
+    startCountdown(emailTimerRef, setEmailTimer, seconds);
+  };
+
+  // Start mobile SMS resend cooldown timer
+  const startWhatsappTimer = (seconds = DEFAULT_RESEND_COOLDOWN_SECONDS) => {
+    startCountdown(whatsappTimerRef, setWhatsappTimer, seconds);
+  };
+
+  // Start email & mobile OTP expiry countdowns
+  const startEmailExpiryTimer = (seconds = DEFAULT_OTP_EXPIRY_SECONDS) => {
+    startCountdown(emailExpiryRef, setEmailExpiryTimer, seconds);
+  };
+
+  const startWhatsappExpiryTimer = (seconds = DEFAULT_OTP_EXPIRY_SECONDS) => {
+    startCountdown(whatsappExpiryRef, setWhatsappExpiryTimer, seconds);
+  };
+
+  const buildOtpContactPayload = () => {
+    const cleanEmail = (formData.epcEmail || "").trim().toLowerCase();
+    const isManual = userType === "manual";
+    const useSame = isManual ? Boolean(useSameWhatsapp) : false;
+    const targetMobile = isManual && useSame
+      ? formData.registeredNumber
+      : formData.whatsappNumber;
+
+    return {
+      email: cleanEmail,
+      user_type: userType,
+      whatsapp: targetMobile,
+      mobile: targetMobile,
+      registered_whatsapp: isManual ? (formData.registeredNumber || targetMobile) : targetMobile,
+      registered_number: isManual ? formData.registeredNumber : "",
+      use_same_whatsapp: useSame,
+      use_registered_as_whatsapp: useSame
+    };
   };
 
   // Send OTP API call
   const sendOTPs = async () => {
     setLoading(prev => ({ ...prev, sendOtp: true }));
+    setVerifyError("");
+    setVerificationAttempted(false);
 
     try {
-      const payload = {
-        email: formData.epcEmail,
-        user_type: userType,
-        use_same_whatsapp: useSameWhatsapp
-      };
-
-      if (userType === "predefined") {
-        payload.whatsapp = formData.whatsappNumber;
-      }
-
-      if (userType === "manual") {
-        payload.registered_number = formData.registeredNumber;
-
-        if (useSameWhatsapp) {
-          payload.whatsapp = formData.registeredNumber;
-        } else {
-          payload.whatsapp = formData.whatsappNumber;
-        }
-      }
-
+      const payload = buildOtpContactPayload();
       const response = await api.post('/india/v1/auth/send-otp', payload);
+      const expirySeconds = response.data?.expires_in_seconds || DEFAULT_OTP_EXPIRY_SECONDS;
+      const expiryMins = response.data?.expires_in_minutes || Math.round(expirySeconds / 60);
+      const cooldownSeconds = response.data?.resend_cooldown_seconds || DEFAULT_RESEND_COOLDOWN_SECONDS;
 
+      setFormData(prev => ({ ...prev, emailOTP: "", whatsappOTP: "" }));
       setOtpSent(true);
-      startEmailTimer();
-      startWhatsappTimer();
+      setOtpExpiryMinutes(expiryMins);
+      startEmailTimer(cooldownSeconds);
+      startWhatsappTimer(cooldownSeconds);
+      startEmailExpiryTimer(expirySeconds);
+      startWhatsappExpiryTimer(expirySeconds);
 
       const mobileNumber = payload.whatsapp;
-      dispatch(setAlert({
-        type: "success",
-        message: `Verification codes sent to ${formData.epcEmail} and mobile SMS ${mobileNumber}`
-      }));
+      const emailOk = response.data?.email_sent !== false;
+      const mobileOk = response.data?.sms_sent !== false || response.data?.whatsapp_sent === true;
+
+      if (!emailOk || !mobileOk) {
+        const failedParts = [];
+        if (!emailOk) failedParts.push(`Email (${payload.email})`);
+        if (!mobileOk) failedParts.push(`Mobile SMS (${mobileNumber})`);
+        dispatch(setAlert({
+          type: "warning",
+          message: `OTP generated, but delivery issue on ${failedParts.join(" & ")}. Please check spam/DND or use Resend OTP.`
+        }));
+      } else {
+        dispatch(setAlert({
+          type: "success",
+          message: `Verification codes sent to ${payload.email} and mobile SMS ${mobileNumber} (valid for ${expiryMins} minutes)`
+        }));
+      }
 
       setCurrentStep(2);
 
     } catch (error) {
-      console.error('Error sending OTPs:', error);
+      console.error('Error sending OTPs:', error.response?.data || error);
 
       let errorMessage = "Failed to send verification codes";
       if (error.response?.data?.message) {
@@ -706,40 +759,45 @@ export default function SignUp() {
 
   // Verify BOTH OTPs together in a single API call
   const verifyBothOTPs = async () => {
-    if (!formData.emailOTP || !formData.whatsappOTP) {
+    const cleanEmailOtp = String(formData.emailOTP || "").trim();
+    const cleanMobileOtp = String(formData.whatsappOTP || "").trim();
+
+    if (!cleanEmailOtp || !cleanMobileOtp) {
+      const msg = "Please enter both Email and Mobile SMS OTPs";
+      setVerifyError(msg);
       dispatch(setAlert({
         type: "error",
-        message: "Please enter both Email and Mobile SMS OTPs"
+        message: msg
       }));
       return;
     }
 
-    if (!/^[0-9]{6}$/.test(formData.emailOTP) || !/^[0-9]{6}$/.test(formData.whatsappOTP)) {
+    if (!/^[0-9]{6}$/.test(cleanEmailOtp) || !/^[0-9]{6}$/.test(cleanMobileOtp)) {
+      const msg = "Please enter valid 6-digit OTPs";
+      setVerifyError(msg);
       dispatch(setAlert({
         type: "error",
-        message: "Please enter valid 6-digit OTPs"
+        message: msg
       }));
       return;
     }
 
     setLoading(prev => ({ ...prev, verifyOtp: true }));
     setVerificationAttempted(true);
+    setVerifyError("");
 
     try {
-      const response = await api.post('/india/v1/auth/verify-otp', {
-        email: formData.epcEmail,
-        emailOtp: formData.emailOTP,
-        whatsapp: formData.whatsappNumber,
-        mobile: formData.whatsappNumber,
-        registered_whatsapp: formData.registeredNumber || formData.whatsappNumber,
-        registered_number: formData.registeredNumber,
-        use_same_whatsapp: useSameWhatsapp,
-        whatsappOtp: formData.whatsappOTP,
-        smsOtp: formData.whatsappOTP,
-        mobileOtp: formData.whatsappOTP
+      const contactPayload = buildOtpContactPayload();
+      await api.post('/india/v1/auth/verify-otp', {
+        ...contactPayload,
+        emailOtp: cleanEmailOtp,
+        whatsappOtp: cleanMobileOtp,
+        smsOtp: cleanMobileOtp,
+        mobileOtp: cleanMobileOtp
       });
 
       setIsVerified(true);
+      setVerifyError("");
 
       dispatch(setAlert({
         type: "success",
@@ -750,9 +808,11 @@ export default function SignUp() {
 
       if (emailTimerRef.current) clearInterval(emailTimerRef.current);
       if (whatsappTimerRef.current) clearInterval(whatsappTimerRef.current);
+      if (emailExpiryRef.current) clearInterval(emailExpiryRef.current);
+      if (whatsappExpiryRef.current) clearInterval(whatsappExpiryRef.current);
 
     } catch (error) {
-      console.error('Error verifying OTPs:', error);
+      console.error('Error verifying OTPs:', error.response?.data || error);
 
       let errorMessage = "OTP verification failed";
       if (error.response?.data?.message) {
@@ -761,6 +821,7 @@ export default function SignUp() {
         errorMessage = error.message;
       }
 
+      setVerifyError(errorMessage);
       dispatch(setAlert({
         type: "error",
         message: errorMessage
@@ -770,47 +831,53 @@ export default function SignUp() {
     }
   };
 
-  // Resend OTP API call
+  // Resend OTP API call (channel-specific so the other channel's OTP stays valid)
   const resendOTP = async (type) => {
     setLoading(prev => ({ ...prev, resendOtp: true }));
+    setVerifyError("");
 
     try {
-      const whatsappTarget = formData.whatsappNumber || formData.registeredNumber;
+      const contactPayload = buildOtpContactPayload();
+      const channel = type === 'email' ? 'email' : 'mobile';
       const response = await api.post('/india/v1/auth/resend-otp', {
-        email: formData.epcEmail,
-        whatsapp: whatsappTarget,
-        registered_whatsapp: formData.registeredNumber || whatsappTarget,
-        registered_number: formData.registeredNumber,
-        use_same_whatsapp: useSameWhatsapp,
-        use_registered_as_whatsapp: useSameWhatsapp,
-        user_type: userType
+        ...contactPayload,
+        channel
       });
 
-      if (type === 'email') {
-        startEmailTimer();
-        dispatch(setAlert({
-          type: "info",
-          message: `New verification code sent to ${formData.epcEmail}`
-        }));
-      } else {
-        startWhatsappTimer();
-        dispatch(setAlert({
-          type: "info",
-          message: `New SMS verification code sent to ${whatsappTarget}`
-        }));
-      }
+      const expirySeconds = response.data?.expires_in_seconds || DEFAULT_OTP_EXPIRY_SECONDS;
+      const expiryMins = response.data?.expires_in_minutes || Math.round(expirySeconds / 60);
+      const cooldownSeconds = response.data?.resend_cooldown_seconds || DEFAULT_RESEND_COOLDOWN_SECONDS;
+      setOtpExpiryMinutes(expiryMins);
 
       if (type === 'email') {
+        startEmailTimer(cooldownSeconds);
+        startEmailExpiryTimer(expirySeconds);
         setFormData(prev => ({ ...prev, emailOTP: "" }));
+        const emailOk = response.data?.email_sent !== false;
+        dispatch(setAlert({
+          type: emailOk ? "info" : "warning",
+          message: emailOk
+            ? `New verification code sent to ${contactPayload.email} (valid for ${expiryMins} minutes)`
+            : `Email OTP regenerated, but SMTP delivery to ${contactPayload.email} reported an issue.`
+        }));
       } else {
+        startWhatsappTimer(cooldownSeconds);
+        startWhatsappExpiryTimer(expirySeconds);
         setFormData(prev => ({ ...prev, whatsappOTP: "" }));
+        const mobileOk = response.data?.sms_sent !== false || response.data?.whatsapp_sent === true;
+        dispatch(setAlert({
+          type: mobileOk ? "info" : "warning",
+          message: mobileOk
+            ? `New SMS verification code sent to ${contactPayload.whatsapp} (valid for ${expiryMins} minutes)`
+            : `Mobile OTP regenerated, but SMS delivery to ${contactPayload.whatsapp} reported an issue.`
+        }));
       }
 
       setIsVerified(false);
       setVerificationAttempted(false);
 
     } catch (error) {
-      console.error('Error resending OTP:', error);
+      console.error('Error resending OTP:', error.response?.data || error);
 
       let errorMessage = "Failed to resend OTP";
       if (error.response?.data?.message) {
@@ -833,13 +900,12 @@ export default function SignUp() {
     setLoading(prev => ({ ...prev, createAccount: true }));
 
     try {
+      const contactPayload = buildOtpContactPayload();
       const payload = {
+        ...contactPayload,
         name: formData.epcName,
-        email: formData.epcEmail,
         password: formData.password,
         pin: formData.password,
-        user_type: userType,
-        use_same_whatsapp: useSameWhatsapp,
         state: formData.stateId,
         district: formData.districtId,
         company_id: formData.epcId || null,
@@ -848,17 +914,6 @@ export default function SignUp() {
         email_marketing_consent: Boolean(formData.emailMarketingConsent),
         whatsapp_marketing_consent: Boolean(formData.whatsappMarketingConsent)
       };
-
-      if (userType === "predefined") {
-        payload.whatsapp = formData.whatsappNumber;
-      }
-
-      if (userType === "manual") {
-        payload.registered_number = formData.registeredNumber;
-        payload.whatsapp = useSameWhatsapp
-          ? formData.registeredNumber
-          : formData.whatsappNumber;
-      }
 
       const response = await api.post('/india/v1/auth/create-account', payload);
 
@@ -1639,7 +1694,7 @@ export default function SignUp() {
                         <p className="text-sm font-medium text-text-primary dark:text-info">Verify Both Channels Together</p>
                         <p className="text-xs text-text-secondary mt-1">
                           Enter the 6-digit codes sent to {formData.epcEmail} and {getWhatsAppDisplayNumber()}.
-                          Both OTPs must be verified together in a single step.
+                          Both OTPs must be verified together in a single step and remain valid for {otpExpiryMinutes} minutes.
                         </p>
                       </div>
                     </div>
@@ -1650,7 +1705,7 @@ export default function SignUp() {
                         ? "border-danger/30 bg-danger/5"
                         : "border-border"
                       }`}>
-                      <div className="flex items-center justify-between mb-3">
+                      <div className="flex items-center justify-between mb-3 gap-2 flex-wrap">
                         <div className="flex items-center gap-2">
                           <FiMail className="text-primary dark:text-info" size={18} />
                           <span className="font-medium text-text-primary dark:text-info">Email Verification</span>
@@ -1661,9 +1716,21 @@ export default function SignUp() {
                           )}
                         </div>
                         {otpSent && (
-                          <span className="text-xs text-text-secondary">
-                            Code sent to {formData.epcEmail}
-                          </span>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs text-text-secondary">
+                              Code sent to {formData.epcEmail}
+                            </span>
+                            {!isVerified && (
+                              <span className={`text-xs font-medium px-2 py-0.5 rounded-full flex items-center gap-1 ${
+                                emailExpiryTimer > 0
+                                  ? "bg-primary/10 text-primary dark:text-info"
+                                  : "bg-danger/10 text-danger"
+                              }`}>
+                                <FiClock size={12} />
+                                {emailExpiryTimer > 0 ? `Valid ${formatCountdown(emailExpiryTimer)}` : "Expired"}
+                              </span>
+                            )}
+                          </div>
                         )}
                       </div>
 
@@ -1675,8 +1742,10 @@ export default function SignUp() {
                       />
 
                       <div className="flex items-center justify-between mt-3">
-                        <p className="text-sm text-text-secondary">
-                          Didn't receive code?
+                        <p className={`text-sm ${otpSent && emailExpiryTimer === 0 && !isVerified ? "text-danger font-medium" : "text-text-secondary"}`}>
+                          {otpSent && emailExpiryTimer === 0 && !isVerified
+                            ? "Email OTP expired. Please request a new code."
+                            : "Didn't receive code?"}
                         </p>
                         {emailTimer === 0 ? (
                           <Button
@@ -1703,7 +1772,7 @@ export default function SignUp() {
                         ? "border-danger/30 bg-danger/5"
                         : "border-border"
                       }`}>
-                      <div className="flex items-center justify-between mb-3">
+                      <div className="flex items-center justify-between mb-3 gap-2 flex-wrap">
                         <div className="flex items-center gap-2">
                           <FiSmartphone className="text-primary dark:text-info" size={18} />
                           <span className="font-medium text-text-primary dark:text-info">Mobile SMS Verification</span>
@@ -1714,9 +1783,21 @@ export default function SignUp() {
                           )}
                         </div>
                         {otpSent && (
-                          <span className="text-xs text-text-secondary">
-                            SMS code sent to {getWhatsAppDisplayNumber()}
-                          </span>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs text-text-secondary">
+                              SMS code sent to {getWhatsAppDisplayNumber()}
+                            </span>
+                            {!isVerified && (
+                              <span className={`text-xs font-medium px-2 py-0.5 rounded-full flex items-center gap-1 ${
+                                whatsappExpiryTimer > 0
+                                  ? "bg-primary/10 text-primary dark:text-info"
+                                  : "bg-danger/10 text-danger"
+                              }`}>
+                                <FiClock size={12} />
+                                {whatsappExpiryTimer > 0 ? `Valid ${formatCountdown(whatsappExpiryTimer)}` : "Expired"}
+                              </span>
+                            )}
+                          </div>
                         )}
                       </div>
 
@@ -1728,8 +1809,10 @@ export default function SignUp() {
                       />
 
                       <div className="flex items-center justify-between mt-3">
-                        <p className="text-sm text-text-secondary">
-                          Didn't receive code?
+                        <p className={`text-sm ${otpSent && whatsappExpiryTimer === 0 && !isVerified ? "text-danger font-medium" : "text-text-secondary"}`}>
+                          {otpSent && whatsappExpiryTimer === 0 && !isVerified
+                            ? "Mobile SMS OTP expired. Please request a new code."
+                            : "Didn't receive code?"}
                         </p>
                         {whatsappTimer === 0 ? (
                           <Button
@@ -1749,6 +1832,13 @@ export default function SignUp() {
                         )}
                       </div>
                     </div>
+
+                    {verifyError && !isVerified && (
+                      <div className="p-3 rounded-lg border border-danger/40 bg-danger/10 text-danger text-sm font-medium flex items-start gap-2">
+                        <FiInfo className="flex-shrink-0 mt-0.5" size={16} />
+                        <span>{verifyError}</span>
+                      </div>
+                    )}
 
                     <div className="mt-6">
                       <Button

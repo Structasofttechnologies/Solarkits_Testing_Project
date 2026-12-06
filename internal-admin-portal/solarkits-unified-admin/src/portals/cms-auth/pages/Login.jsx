@@ -241,11 +241,11 @@ export default function Login() {
         if (allowedPanels.length > 1) {
           navigate('/choose-panel');
         } else if (allowedPanels.length === 1) {
-          window.location.replace(`${allowedPanels[0].url_prefix}/`);
+          navigate(`${allowedPanels[0].url_prefix}/`, { replace: true });
         } else {
           const panel = payload.url_prefix || null;
           if (panel) {
-            window.location.replace(`${panel}/`);
+            navigate(`${panel}/`, { replace: true });
           } else {
             dispatch(setAlert({ type: 'error', message: 'No panel access found for this user.' }));
           }
@@ -286,11 +286,11 @@ export default function Login() {
         if (allowedPanels.length > 1) {
           navigate('/choose-panel');
         } else if (allowedPanels.length === 1) {
-          window.location.replace(`${allowedPanels[0].url_prefix}/`);
+          navigate(`${allowedPanels[0].url_prefix}/`, { replace: true });
         } else {
           const panel = payload.url_prefix || null;
           if (panel) {
-            window.location.replace(`${panel}/`);
+            navigate(`${panel}/`, { replace: true });
           } else {
             dispatch(setAlert({ type: 'error', message: 'No panel access found for this user.' }));
           }

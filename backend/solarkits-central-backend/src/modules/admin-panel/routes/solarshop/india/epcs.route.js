@@ -9,5 +9,7 @@ const uploadReferenceImage = upload_files("public/uploads/epc_reference_images",
 
 router.get('/requests', check_auth, check_permissions([{ unique_code: 'ADM_APPROVE_EPC', permissions: ['view'] }]),epcs_handler.get_epc_requests);
 router.post('/update-status', check_auth, check_permissions([{ unique_code: 'ADM_APPROVE_EPC', permissions: ['edit'] }]),uploadReferenceImage,epcs_handler.update_epc_request_status);
+router.get('/gst-verifications', check_auth, check_permissions([{ unique_code: 'ADM_APPROVE_EPC', permissions: ['view'] }]), epcs_handler.get_pending_gst_verifications);
+router.post('/gst-verifications/action', check_auth, check_permissions([{ unique_code: 'ADM_APPROVE_EPC', permissions: ['edit'] }]), epcs_handler.verify_or_reject_gst);
 
 module.exports = router;

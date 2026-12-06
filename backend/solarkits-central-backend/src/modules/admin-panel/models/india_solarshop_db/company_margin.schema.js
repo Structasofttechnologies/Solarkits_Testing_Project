@@ -37,4 +37,7 @@ schema.virtual('id').get(function () { return this._id; });
 
 schema.index({ warehouse_id: 1, combo_kit_id: 1, deleted_at: 1 }, { unique: true });
 
+schema.index({ warehouse_id: 1, combo_kit_id: 1, deleted_at: 1 });
+schema.index({ country_id: 1, deleted_at: 1 });
+
 module.exports = db.model('company_margins', schema);

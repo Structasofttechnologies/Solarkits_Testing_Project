@@ -9,6 +9,7 @@ import {
   FiLayers,
   FiShield,
   FiUser,
+  FiX,
 } from 'react-icons/fi';
 
 // ── State Code & Center Mapping for All 36 States/UTs of India ─────────────
@@ -100,6 +101,11 @@ export default function IndiaChoroplethMap({
   onDistrictClick,
   showClusterNumbering = false,
   showKitCounts = false,
+  showTerritoryCounts = false,
+  countLabel = 'EPCs',
+  stateCounts = [],
+  clusterCounts = [],
+  activeTerritoryTab = 'states',
 }) {
   const [geoData, setGeoData] = useState(null);
   const [loadingGeo, setLoadingGeo] = useState(true);
@@ -114,6 +120,7 @@ export default function IndiaChoroplethMap({
   // Hover Tooltip state
   const [hoveredDistrict, setHoveredDistrict] = useState(null);
   const [tooltipPos, setTooltipPos] = useState({ x: 0, y: 0 });
+  const [isLegendOpen, setIsLegendOpen] = useState(false);
 
   const svgRef = useRef(null);
   const containerRef = useRef(null);
@@ -351,40 +358,99 @@ export default function IndiaChoroplethMap({
     return result;
   }, [geoData, projection, pathGenerator, showClusterNumbering, showKitCounts, clustersList, districtFeatures, getDistrictMatch]);
 
-  // Auto-focus / zoom when selectedState changes
+  // Helper: check if a GeoJSON feature belongs to selectedState
+  const isFeatureInSelectedState = useCallback(
+    (feature) => {
+      if (!selectedState) return true;
+      const st = feature?.properties?.st_nm || '';
+      return clean(st) === clean(selectedState) || (STATE_INFO[st] && clean(STATE_INFO[st].code) === clean(selectedState));
+    },
+    [selectedState]
+  );
+
+  // Helper: check if a district match belongs to selectedCluster (supports ID, name, or code)
+  const isMatchInSelectedCluster = useCallback(
+    (match) => {
+      if (!selectedCluster || !match) return false;
+      const sel = String(selectedCluster).trim().toLowerCase();
+      return (
+        (match.cluster_id && String(match.cluster_id).trim().toLowerCase() === sel) ||
+        (match.cluster_name && String(match.cluster_name).trim().toLowerCase() === sel) ||
+        (match.cluster_code && String(match.cluster_code).trim().toLowerCase() === sel)
+      );
+    },
+    [selectedCluster]
+  );
+
+  // Helper: check if a GeoJSON feature matches searchDistrict
+  const isFeatureSearchedDistrict = useCallback(
+    (feature) => {
+      if (!searchDistrict) return false;
+      if (selectedState && !isFeatureInSelectedState(feature)) return false;
+      const dClean = clean(feature?.properties?.district);
+      const sClean = clean(searchDistrict);
+      return dClean === sClean || (sClean.length >= 3 && dClean.includes(sClean));
+    },
+    [searchDistrict, selectedState, isFeatureInSelectedState]
+  );
+
+  // Auto-focus / zoom when selectedState, selectedCluster, or searchDistrict changes
   useEffect(() => {
     if (!geoData || !projection) return;
 
-    if (!selectedState) {
-      // Reset to whole India
+    let targetFeatures = [];
+    let minScale = 1.8;
+    let maxScale = 6;
+
+    if (searchDistrict) {
+      targetFeatures = districtFeatures.filter((f) => isFeatureSearchedDistrict(f));
+      minScale = 3.5;
+      maxScale = 9.5;
+    } else if (selectedCluster) {
+      targetFeatures = districtFeatures.filter((f) => {
+        if (selectedState && !isFeatureInSelectedState(f)) return false;
+        return isMatchInSelectedCluster(getDistrictMatch(f));
+      });
+      minScale = 2.5;
+      maxScale = 7.5;
+    } else if (selectedState) {
+      targetFeatures = districtFeatures.filter((f) => isFeatureInSelectedState(f));
+      minScale = 1.8;
+      maxScale = 6;
+    } else {
       setZoom(1);
       setPan({ x: 0, y: 0 });
       return;
     }
 
-    // Filter features for this state from genuine district features
-    const stateFeatures = districtFeatures.filter((f) => {
-      const st = f.properties?.st_nm || '';
-      return clean(st) === clean(selectedState) || (STATE_INFO[st] && clean(STATE_INFO[st].code) === clean(selectedState));
-    });
-
-    if (stateFeatures.length > 0) {
-      const bounds = d3Geo.geoBounds({ type: 'FeatureCollection', features: stateFeatures });
+    if (targetFeatures.length > 0) {
+      const bounds = d3Geo.geoBounds({ type: 'FeatureCollection', features: targetFeatures });
       const [[x0, y0], [x1, y1]] = [projection(bounds[0]), projection(bounds[1])];
 
-      const dx = Math.abs(x1 - x0);
-      const dy = Math.abs(y1 - y0);
+      const dx = Math.abs(x1 - x0) || 10;
+      const dy = Math.abs(y1 - y0) || 10;
       const midX = (x0 + x1) / 2;
       const midY = (y0 + y1) / 2;
 
-      const targetScale = Math.min(6, Math.max(1.8, 0.85 / Math.max(dx / width, dy / height)));
+      const targetScale = Math.min(maxScale, Math.max(minScale, 0.78 / Math.max(dx / width, dy / height)));
       const targetPanX = width / 2 - targetScale * midX;
       const targetPanY = height / 2 - targetScale * midY;
 
       setZoom(targetScale);
       setPan({ x: targetPanX, y: targetPanY });
     }
-  }, [selectedState, geoData, projection, districtFeatures]);
+  }, [
+    selectedState,
+    selectedCluster,
+    searchDistrict,
+    geoData,
+    projection,
+    districtFeatures,
+    getDistrictMatch,
+    isFeatureInSelectedState,
+    isMatchInSelectedCluster,
+    isFeatureSearchedDistrict,
+  ]);
 
   // Handle Pan & Zoom Controls
   const handleZoomIn = () => setZoom((prev) => Math.min(prev * 1.35, 12));
@@ -436,15 +502,15 @@ export default function IndiaChoroplethMap({
     (feature) => {
       const match = getDistrictMatch(feature);
 
-      // Search match highlight
-      if (searchDistrict && clean(feature.properties?.district).includes(clean(searchDistrict))) {
-        return '#f97316'; // Vibrant orange for search highlight
+      // Search / selected district match highlight
+      if (isFeatureSearchedDistrict(feature)) {
+        return '#f97316'; // Vibrant orange for selected/searched district highlight
       }
 
       // Selected Cluster highlight
-      if (selectedCluster && match?.cluster_id && String(match.cluster_id) === String(selectedCluster)) {
+      if (isMatchInSelectedCluster(match)) {
         if (mapViewMode === 'clusters') {
-          return match.cluster_color || match.color || getClusterTheme(match.cluster_id).fill;
+          return match.cluster_color || match.color || getClusterTheme(match.cluster_id || match.cluster_name).fill;
         }
         return match.color || '#ea580c';
       }
@@ -456,6 +522,9 @@ export default function IndiaChoroplethMap({
       if (mapViewMode === 'clusters') {
         if (match?.cluster_id) {
           return match.cluster_color || match.color || getClusterTheme(match.cluster_id).fill;
+        }
+        if (showTerritoryCounts && selectedState && isFeatureInSelectedState(feature)) {
+          return (match?.epc_count || 0) > 0 ? '#99f6e4' : '#e2e8f0';
         }
         // Unassigned districts stay neutral white/slate
         return '#f8fafc';
@@ -483,23 +552,27 @@ export default function IndiaChoroplethMap({
       // 4. Default: Black & White / Grayscale unassigned district
       return '#f8fafc';
     },
-    [getDistrictMatch, searchDistrict, selectedCluster, mapViewMode]
+    [getDistrictMatch, isFeatureSearchedDistrict, isMatchInSelectedCluster, isFeatureInSelectedState, showTerritoryCounts, selectedState, mapViewMode]
   );
 
   // Render District Boundary Stroke Color:
   const getDistrictStroke = useCallback(
     (feature, isHovered) => {
       if (isHovered) return '#0f172a';
+      if (isFeatureSearchedDistrict(feature)) return '#0f172a';
       const match = getDistrictMatch(feature);
-      const isSelectedCluster = selectedCluster && match?.cluster_id && String(match.cluster_id) === String(selectedCluster);
+      const isSelectedClusterMatch = isMatchInSelectedCluster(match);
 
-      if (isSelectedCluster) {
+      if (isSelectedClusterMatch) {
         return '#0f172a'; // Bold dark border for active selection
       }
 
       if (mapViewMode === 'clusters') {
         if (match?.cluster_id) {
           return match.cluster_color || getClusterTheme(match.cluster_id).border;
+        }
+        if (showTerritoryCounts && selectedState && isFeatureInSelectedState(feature)) {
+          return '#0f766e';
         }
         return '#cbd5e1';
       }
@@ -516,8 +589,110 @@ export default function IndiaChoroplethMap({
       }
       return '#cbd5e1'; // Crisp monochrome boundary
     },
-    [getDistrictMatch, selectedCluster, mapViewMode]
+    [getDistrictMatch, isFeatureSearchedDistrict, isMatchInSelectedCluster, isFeatureInSelectedState, showTerritoryCounts, selectedState, mapViewMode]
   );
+
+  // ── Precompute Territory Count Badges (State, Cluster, District) ──────────
+  const stateCountLookup = useMemo(() => {
+    const map = new Map();
+    (stateCounts || []).forEach((s) => {
+      if (s?.name) map.set(clean(s.name), Number(s.unique_leads ?? s.count ?? 0));
+    });
+    return map;
+  }, [stateCounts]);
+
+  const territoryClusterBadges = useMemo(() => {
+    if (!showTerritoryCounts || !geoData || !projection || !pathGenerator) return [];
+    const countMap = new Map();
+    (clusterCounts || []).forEach((c) => {
+      const k = clean(c.name || c.cluster_name);
+      if (k) countMap.set(k, Number(c.unique_leads ?? c.count ?? 0));
+    });
+
+    const grouped = new Map();
+    districtFeatures.forEach((feat) => {
+      if (selectedState && !isFeatureInSelectedState(feat)) return;
+      const match = getDistrictMatch(feat);
+      if (!match?.cluster_name && !match?.cluster_id) return;
+      const key = String(match.cluster_id || clean(match.cluster_name));
+      let entry = grouped.get(key);
+      if (!entry) {
+        const cCount = countMap.get(clean(match.cluster_name)) ?? 0;
+        entry = {
+          key,
+          cluster_id: match.cluster_id,
+          cluster_name: match.cluster_name,
+          cluster_code: match.cluster_code,
+          state_name: match.state_name || feat.properties?.st_nm || '',
+          color: match.cluster_color || getClusterTheme(match.cluster_id || match.cluster_name).fill,
+          count: cCount,
+          points: [],
+        };
+        grouped.set(key, entry);
+      }
+      try {
+        const pt = pathGenerator.centroid(feat);
+        if (pt && !isNaN(pt[0]) && !isNaN(pt[1])) entry.points.push(pt);
+      } catch {
+        // ignore invalid geometry centroid
+      }
+    });
+
+    const res = [];
+    grouped.forEach((entry) => {
+      if (entry.points.length === 0) return;
+      const cx = entry.points.reduce((a, p) => a + p[0], 0) / entry.points.length;
+      const cy = entry.points.reduce((a, p) => a + p[1], 0) / entry.points.length;
+      res.push({ ...entry, cx, cy });
+    });
+    return res;
+  }, [showTerritoryCounts, geoData, projection, pathGenerator, clusterCounts, districtFeatures, selectedState, isFeatureInSelectedState, getDistrictMatch]);
+
+  const territoryDistrictBadges = useMemo(() => {
+    if (!showTerritoryCounts || !geoData || !projection || !pathGenerator) return [];
+    if (!selectedState && !selectedCluster && !searchDistrict && activeTerritoryTab !== 'districts') return [];
+    const list = [];
+    districtFeatures.forEach((feat, idx) => {
+      if (selectedState && !isFeatureInSelectedState(feat)) return;
+      const match = getDistrictMatch(feat);
+      if (selectedCluster && !isMatchInSelectedCluster(match)) return;
+      if (searchDistrict && !isFeatureSearchedDistrict(feat)) return;
+      const cnt = Number(match?.epc_count ?? 0);
+      if (cnt <= 0 && !isFeatureSearchedDistrict(feat)) return;
+      try {
+        const pt = pathGenerator.centroid(feat);
+        if (pt && !isNaN(pt[0]) && !isNaN(pt[1])) {
+          list.push({
+            key: `dist-cnt-${idx}-${feat.properties?.district}`,
+            cx: pt[0],
+            cy: pt[1],
+            count: cnt,
+            district_name: feat.properties?.district || '',
+            state_name: feat.properties?.st_nm || '',
+            cluster_name: match?.cluster_name || '',
+            isSelected: isFeatureSearchedDistrict(feat),
+          });
+        }
+      } catch {
+        // ignore invalid geometry centroid
+      }
+    });
+    return list;
+  }, [
+    showTerritoryCounts,
+    geoData,
+    projection,
+    pathGenerator,
+    selectedState,
+    selectedCluster,
+    searchDistrict,
+    activeTerritoryTab,
+    districtFeatures,
+    isFeatureInSelectedState,
+    getDistrictMatch,
+    isMatchInSelectedCluster,
+    isFeatureSearchedDistrict,
+  ]);
 
   if (loadingGeo) {
     return (
@@ -636,18 +811,27 @@ export default function IndiaChoroplethMap({
             const fill = getDistrictFill(feature);
             const isHovered = hoveredDistrict?.feature === feature;
             const strokeColor = getDistrictStroke(feature, isHovered);
+            const isSelectedDist = isFeatureSearchedDistrict(feature);
+            const isSelectedClu = isMatchInSelectedCluster(match);
+            const inSelState = isFeatureInSelectedState(feature);
+
+            const isDimmed =
+              (selectedState && !inSelState) ||
+              (selectedCluster && !isSelectedClu && inSelState) ||
+              (searchDistrict && !isSelectedDist && inSelState);
 
             return (
               <path
                 key={`district-${idx}-${dName}`}
                 d={pathGenerator(feature)}
                 fill={fill}
+                fillOpacity={isDimmed ? 0.22 : 1}
                 stroke={strokeColor}
                 strokeWidth={
-                  isHovered
+                  isHovered || isSelectedDist
                     ? 2.5 / zoom
-                    : selectedCluster && match?.cluster_id && String(match.cluster_id) === String(selectedCluster)
-                      ? 2.5 / zoom
+                    : isSelectedClu
+                      ? 2.2 / zoom
                       : mapViewMode === 'clusters' && match?.cluster_id
                         ? 1.2 / zoom
                         : match?.is_allotted
@@ -659,7 +843,7 @@ export default function IndiaChoroplethMap({
                     ? `${3 / zoom},${2 / zoom}`
                     : undefined
                 }
-                strokeOpacity={1}
+                strokeOpacity={isDimmed ? 0.25 : 1}
                 className="transition-colors duration-150 cursor-pointer outline-none"
                 onMouseEnter={() => {
                   setHoveredDistrict({
@@ -671,8 +855,17 @@ export default function IndiaChoroplethMap({
                 }}
                 onClick={(e) => {
                   e.stopPropagation();
-                  if (match && match.id && onDistrictClick) {
-                    onDistrictClick(match.id);
+                  if (!onDistrictClick) return;
+                  if (match && match.id) {
+                    onDistrictClick(match.id, match);
+                  } else {
+                    onDistrictClick({
+                      state_name: match?.state_name || sName,
+                      district_name: match?.district_name || dName,
+                      cluster_name: match?.cluster_name || '',
+                      cluster_id: match?.cluster_id || '',
+                      epc_count: match?.epc_count ?? 0,
+                    });
                   }
                 }}
               />
@@ -680,28 +873,39 @@ export default function IndiaChoroplethMap({
           })}
 
           {/* 2. Outer State Boundaries Overlay (fill="none" so they never obscure district colors!) */}
-          {stateBoundaries.map((feature, idx) => (
-            <path
-              key={`state-outline-${idx}-${feature.properties?.st_nm || idx}`}
-              d={pathGenerator(feature)}
-              fill="none"
-              stroke="#64748b"
-              strokeWidth={1.2 / zoom}
-              strokeOpacity={0.4}
-              className="pointer-events-none"
-            />
-          ))}
+          {stateBoundaries.map((feature, idx) => {
+            const isSelSt = selectedState && isFeatureInSelectedState(feature);
+            return (
+              <path
+                key={`state-outline-${idx}-${feature.properties?.st_nm || idx}`}
+                d={pathGenerator(feature)}
+                fill="none"
+                stroke={isSelSt ? '#0f766e' : '#64748b'}
+                strokeWidth={(isSelSt ? 2.6 : 1.2) / zoom}
+                strokeOpacity={isSelSt ? 0.95 : 0.35}
+                className="pointer-events-none"
+              />
+            );
+          })}
 
-          {/* 3. State 2-Letter Code Badges (GJ, MH, MP, RJ, etc.) */}
+          {/* 3. State 2-Letter Code Badges (GJ, MH, MP, RJ, etc.) + Optional State EPC/Lead Count */}
           {Object.entries(STATE_INFO).map(([stateName, info]) => {
             if (!projection) return null;
             const [cx, cy] = projection(info.center) || [];
             if (cx === undefined || cy === undefined) return null;
+            if (selectedState && clean(stateName) !== clean(selectedState) && clean(info.code) !== clean(selectedState)) {
+              if (showTerritoryCounts) return null;
+            }
+            if (showTerritoryCounts && (selectedCluster || searchDistrict)) return null;
 
-            // Only show labels if reasonably visible
-            const badgeW = 24 / Math.max(0.9, zoom * 0.7);
-            const badgeH = 15 / Math.max(0.9, zoom * 0.7);
-            const fontSize = Math.max(8, 11 / Math.max(0.85, zoom * 0.65));
+            const stCount = stateCountLookup.get(clean(stateName));
+            const showCount = showTerritoryCounts && stCount !== undefined && stCount > 0 && (!selectedState || activeTerritoryTab === 'states');
+
+            const scaleF = Math.max(0.85, zoom * 0.65);
+            const labelText = showCount ? `${info.code} • ${stCount.toLocaleString('en-IN')}` : info.code;
+            const badgeW = (showCount ? Math.max(48, labelText.length * 6.5 + 10) : 24) / Math.max(0.9, zoom * 0.7);
+            const badgeH = (showCount ? 17 : 15) / Math.max(0.9, zoom * 0.7);
+            const fontSize = Math.max(7.5, (showCount ? 10 : 11) / scaleF);
 
             return (
               <g
@@ -709,33 +913,164 @@ export default function IndiaChoroplethMap({
                 transform={`translate(${cx}, ${cy})`}
                 className="pointer-events-none select-none"
               >
-                {/* High Contrast Background Pill */}
                 <rect
                   x={-badgeW / 2}
                   y={-badgeH / 2}
                   width={badgeW}
                   height={badgeH}
-                  rx={3 / zoom}
-                  fill="#ffffff"
-                  stroke="#0f172a"
-                  strokeWidth={0.8 / zoom}
-                  opacity={0.95}
+                  rx={4 / zoom}
+                  fill={showCount ? '#0f766e' : '#ffffff'}
+                  stroke={showCount ? '#ffffff' : '#0f172a'}
+                  strokeWidth={0.9 / zoom}
+                  opacity={0.96}
                 />
                 <text
                   x={0}
                   y={fontSize * 0.35}
                   textAnchor="middle"
-                  fill="#0f172a"
+                  fill={showCount ? '#ffffff' : '#0f172a'}
                   fontSize={fontSize}
                   fontWeight="900"
-                  letterSpacing="0.05em"
+                  letterSpacing="0.03em"
                   className="font-mono"
                 >
-                  {info.code}
+                  {labelText}
                 </text>
               </g>
             );
           })}
+
+          {/* 3b. Territory Cluster Count Badges (Marketing Panels) */}
+          {showTerritoryCounts &&
+            !searchDistrict &&
+            (activeTerritoryTab === 'clusters' || (selectedCluster && activeTerritoryTab !== 'districts')) &&
+            territoryClusterBadges.map((cb) => {
+              const isSel = isMatchInSelectedCluster(cb);
+              const s = 1 / Math.max(0.75, zoom * 0.68);
+              const label = `${cb.cluster_code || cb.cluster_name.slice(0, 10)}: ${cb.count.toLocaleString('en-IN')}`;
+              const pillW = Math.max(66, label.length * 5.8 + 18) * s;
+              const pillH = 20 * s;
+
+              return (
+                <g
+                  key={`terr-clu-${cb.key}`}
+                  transform={`translate(${cb.cx}, ${cb.cy})`}
+                  className="cursor-pointer select-none"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (onDistrictClick) {
+                      onDistrictClick({
+                        state_name: cb.state_name,
+                        cluster_name: cb.cluster_name,
+                        cluster_id: cb.cluster_id,
+                        district_name: '',
+                        epc_count: cb.count,
+                      });
+                    }
+                  }}
+                  onMouseEnter={() => {
+                    setHoveredDistrict({
+                      feature: null,
+                      match: {
+                        cluster_id: cb.cluster_id,
+                        cluster_name: cb.cluster_name,
+                        cluster_code: cb.cluster_code,
+                        epc_count: cb.count,
+                      },
+                      districtName: cb.cluster_name,
+                      stateName: cb.state_name,
+                    });
+                  }}
+                >
+                  <rect
+                    x={-pillW / 2}
+                    y={-pillH / 2}
+                    width={pillW}
+                    height={pillH}
+                    rx={10 * s}
+                    fill={isSel ? '#0f172a' : '#ffffff'}
+                    stroke={isSel ? '#f97316' : cb.color || '#334155'}
+                    strokeWidth={(isSel ? 2 : 1.2) * s}
+                    filter="drop-shadow(0 2px 4px rgba(0,0,0,0.22))"
+                  />
+                  <circle cx={-pillW / 2 + 9 * s} cy={0} r={4 * s} fill={cb.color || '#0f766e'} />
+                  <text
+                    x={4 * s}
+                    y={3.2 * s}
+                    textAnchor="middle"
+                    fill={isSel ? '#ffffff' : '#0f172a'}
+                    fontSize={8.8 * s}
+                    fontWeight="800"
+                    fontFamily="monospace"
+                  >
+                    {label}
+                  </text>
+                </g>
+              );
+            })}
+
+          {/* 3c. Territory District Count Badges (Marketing Panels) */}
+          {showTerritoryCounts &&
+            (activeTerritoryTab === 'districts' || selectedCluster || searchDistrict) &&
+            territoryDistrictBadges.map((db) => {
+              const s = 1 / Math.max(0.8, zoom * 0.72);
+              const txt = db.count.toLocaleString('en-IN');
+              const pillW = Math.max(24, txt.length * 6.5 + 10) * s;
+              const pillH = 16 * s;
+
+              return (
+                <g
+                  key={db.key}
+                  transform={`translate(${db.cx}, ${db.cy})`}
+                  className="cursor-pointer select-none"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (onDistrictClick) {
+                      onDistrictClick({
+                        state_name: db.state_name,
+                        cluster_name: db.cluster_name,
+                        district_name: db.district_name,
+                        epc_count: db.count,
+                      });
+                    }
+                  }}
+                  onMouseEnter={() => {
+                    setHoveredDistrict({
+                      feature: null,
+                      match: {
+                        cluster_name: db.cluster_name,
+                        epc_count: db.count,
+                      },
+                      districtName: db.district_name,
+                      stateName: db.state_name,
+                    });
+                  }}
+                >
+                  <rect
+                    x={-pillW / 2}
+                    y={-pillH / 2}
+                    width={pillW}
+                    height={pillH}
+                    rx={8 * s}
+                    fill={db.isSelected ? '#0f172a' : '#0f766e'}
+                    stroke="#ffffff"
+                    strokeWidth={1.1 * s}
+                    filter="drop-shadow(0 1px 3px rgba(0,0,0,0.25))"
+                  />
+                  <text
+                    x={0}
+                    y={3 * s}
+                    textAnchor="middle"
+                    fill="#ffffff"
+                    fontSize={8.5 * s}
+                    fontWeight="900"
+                    fontFamily="monospace"
+                  >
+                    {txt}
+                  </text>
+                </g>
+              );
+            })}
 
           {/* 4. Cluster Numbering & Active Kits Badges Overlay */}
           {(showClusterNumbering || showKitCounts) &&
@@ -870,17 +1205,59 @@ export default function IndiaChoroplethMap({
         </g>
       </svg>
 
-      {/* ── Mode 1 / Mode 2 Dynamic Legend (Bottom Left) ─────────────────── */}
-      {mapViewMode === 'clusters' ? (
-        <div className="absolute bottom-4 left-4 z-20 bg-white/95 backdrop-blur-md p-3.5 rounded-2xl border border-orange-200/90 shadow-lg max-w-[320px] text-xs">
-          <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-100">
-            <div className="flex items-center gap-1.5 font-black text-slate-800">
-              <FiLayers size={14} className="text-orange-500" />
-              <span>Created Clusters Territory Key</span>
+      {/* ── Mode 1 / Mode 2 Dynamic Legend (Bottom Left, Collapsible) ────── */}
+      {!isLegendOpen ? (
+        <button
+          type="button"
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={() => setIsLegendOpen(true)}
+          title={mapViewMode === 'clusters' ? 'Open Created Clusters Territory Key' : 'Open Franchisee Territory Key'}
+          className={`absolute bottom-3 left-3 z-20 flex items-center gap-2 bg-white/95 backdrop-blur-md px-3 py-1.5 rounded-xl border shadow-md text-xs font-extrabold text-slate-800 hover:bg-white transition-all cursor-pointer ${
+            mapViewMode === 'clusters' ? 'border-orange-200/90 hover:border-orange-300' : 'border-emerald-200/90 hover:border-emerald-300'
+          }`}
+        >
+          {mapViewMode === 'clusters' ? (
+            <>
+              <FiLayers size={13} className="text-orange-500 shrink-0" />
+              <span>Territory Key</span>
+              <span className="text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-orange-100 text-orange-700 font-mono">
+                {createdClustersLegends.length}
+              </span>
+            </>
+          ) : (
+            <>
+              <FiShield size={13} className="text-emerald-600 shrink-0" />
+              <span>Territory Key</span>
+              <span className="text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 font-mono">
+                {activeFranchiseeLegends.length}
+              </span>
+            </>
+          )}
+        </button>
+      ) : mapViewMode === 'clusters' ? (
+        <div
+          onMouseDown={(e) => e.stopPropagation()}
+          className="absolute bottom-3 left-3 z-20 bg-white/95 backdrop-blur-md p-3 rounded-2xl border border-orange-200/90 shadow-lg max-w-[275px] text-xs"
+        >
+          <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-slate-100">
+            <div className="flex items-center gap-1.5 font-black text-slate-800 min-w-0">
+              <FiLayers size={14} className="text-orange-500 shrink-0" />
+              <span className="truncate">Created Clusters Territory Key</span>
             </div>
-            <span className="text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-orange-100 text-orange-700 font-mono">
-              {createdClustersLegends.length} Clusters
-            </span>
+            <div className="flex items-center gap-1 shrink-0">
+              <span className="text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-orange-100 text-orange-700 font-mono">
+                {createdClustersLegends.length}
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsLegendOpen(false)}
+                title="Close Territory Key"
+                aria-label="Close Territory Key"
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                <FiX size={14} />
+              </button>
+            </div>
           </div>
 
           {/* Monochrome vs Colored Baseline Key */}
@@ -897,7 +1274,7 @@ export default function IndiaChoroplethMap({
 
           {/* Dynamic Created Clusters */}
           {createdClustersLegends.length > 0 ? (
-            <div className="pt-2 max-h-[160px] overflow-y-auto space-y-1.5 pr-1">
+            <div className="pt-2 max-h-[130px] overflow-y-auto space-y-1.5 pr-1">
               <div className="text-[10px] font-bold uppercase text-slate-400 tracking-wider">
                 Configured Clusters
               </div>
@@ -934,15 +1311,29 @@ export default function IndiaChoroplethMap({
           )}
         </div>
       ) : (
-        <div className="absolute bottom-4 left-4 z-20 bg-white/95 backdrop-blur-md p-3.5 rounded-2xl border border-emerald-200/90 shadow-lg max-w-[320px] text-xs">
-          <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-100">
-            <div className="flex items-center gap-1.5 font-black text-slate-800">
-              <FiShield size={14} className="text-emerald-600" />
-              <span>Franchisee Territory Key</span>
+        <div
+          onMouseDown={(e) => e.stopPropagation()}
+          className="absolute bottom-3 left-3 z-20 bg-white/95 backdrop-blur-md p-3 rounded-2xl border border-emerald-200/90 shadow-lg max-w-[275px] text-xs"
+        >
+          <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-slate-100">
+            <div className="flex items-center gap-1.5 font-black text-slate-800 min-w-0">
+              <FiShield size={14} className="text-emerald-600 shrink-0" />
+              <span className="truncate">Franchisee Territory Key</span>
             </div>
-            <span className="text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 font-mono">
-              {activeFranchiseeLegends.length} Onboarded
-            </span>
+            <div className="flex items-center gap-1 shrink-0">
+              <span className="text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 font-mono">
+                {activeFranchiseeLegends.length}
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsLegendOpen(false)}
+                title="Close Territory Key"
+                aria-label="Close Territory Key"
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                <FiX size={14} />
+              </button>
+            </div>
           </div>
 
           {/* Operational Baseline Key */}
@@ -967,7 +1358,7 @@ export default function IndiaChoroplethMap({
 
           {/* Dynamic Active Franchisees */}
           {activeFranchiseeLegends.length > 0 ? (
-            <div className="pt-2 max-h-[160px] overflow-y-auto space-y-1.5 pr-1">
+            <div className="pt-2 max-h-[130px] overflow-y-auto space-y-1.5 pr-1">
               <div className="text-[10px] font-bold uppercase text-slate-400 tracking-wider">
                 Live Franchisee Stores
               </div>
@@ -1040,6 +1431,15 @@ export default function IndiaChoroplethMap({
                       {hoveredDistrict.match.cluster_name || 'Unassigned District'}
                     </span>
                   </div>
+
+                  {hoveredDistrict.match.epc_count !== undefined && (
+                    <div className="text-[11px] text-slate-300 font-medium flex items-center justify-between bg-teal-500/15 border border-teal-500/30 rounded-lg px-2 py-1">
+                      <span className="text-teal-300 font-semibold">Total {countLabel}:</span>
+                      <span className="font-mono text-teal-300 font-black text-xs">
+                        {Number(hoveredDistrict.match.epc_count || 0).toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                  )}
 
                   {hoveredDistrict.match.cluster_code && (
                     <div className="text-[11px] text-slate-300 font-medium flex items-center justify-between">

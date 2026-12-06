@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { FaHome, FaUserCheck, FaUsers, FaUserShield, FaLayerGroup, FaFileInvoiceDollar, FaCoins, FaToggleOn, FaWallet, FaBoxes, FaStore, FaPercent, FaTruck, FaAward, FaHandshake, FaFilePdf, FaGraduationCap, FaBook, FaExchangeAlt, FaReceipt, FaClipboardCheck, FaMoneyBillWave, FaWarehouse, FaChartLine, FaCreditCard, FaClipboardList, FaLandmark } from "react-icons/fa";
+import { FaHome, FaUserCheck, FaUsers, FaUserShield, FaLayerGroup, FaFileInvoiceDollar, FaCoins, FaToggleOn, FaWallet, FaBoxes, FaStore, FaPercent, FaTruck, FaAward, FaHandshake, FaFilePdf, FaGraduationCap, FaBook, FaExchangeAlt, FaReceipt, FaClipboardCheck, FaMoneyBillWave, FaWarehouse, FaChartLine, FaCreditCard, FaClipboardList, FaLandmark, FaGlobe } from "react-icons/fa";
 import { HiCube } from "react-icons/hi";
 import { useSelector, useDispatch } from "react-redux";
 import { setAlert } from "../features/alert.slice";
@@ -34,6 +34,7 @@ const StoreCreationWizard = lazy(() => import("../pages/solar-shop/reseller-mana
 const QuoteSettingsAdmin = lazy(() => import("../pages/solar-shop/quote-settings/QuoteSettings"));
 const WarrantyOptionsAdmin = lazy(() => import("../pages/solar-shop/quote-settings/WarrantyOptions"));
 const QuoteAnalyticsAdmin = lazy(() => import("../pages/solar-shop/quote-settings/QuoteAnalytics"));
+const EpcPoQuoteRequestsAdmin = lazy(() => import("../pages/solar-shop/quote-settings/EpcPoQuoteRequests"));
 
 // ── Know My Margin (KMM) Estimator Module ────────────────────────────────────
 const ProjectBomSettingsAdmin = lazy(() => import("../pages/solar-shop/project-bom-settings/ProjectBomSettings"));
@@ -83,6 +84,7 @@ const KitDisplayChecklist = lazy(() => import("../pages/solar-shop/order-managem
 const OrderOverdueSettings = lazy(() => import("../pages/solar-shop/order-management-settings/OrderOverdueSettings"));
 const OrderJourneyDashboard = lazy(() => import("../pages/solar-shop/order-management-settings/OrderJourneyDashboard"));
 const InvoiceDoSettings = lazy(() => import("../pages/solar-shop/order-management-settings/InvoiceDoSettings"));
+const DeliveryDocumentsSettings = lazy(() => import("../pages/solar-shop/order-management-settings/DeliveryDocumentsSettings"));
 const AdminOrderApprovalDashboard = lazy(() => import("../pages/solar-shop/order-approvals/AdminOrderApprovalDashboard"));
 const AccountingOverview = lazy(() => import("../pages/accounting/AccountingOverview"));
 const AccountingModule = lazy(() => import("../../accounts/pages/accounting/AccountingModule"));
@@ -165,7 +167,30 @@ const menus = [
 
     ],
     [
-        { step: "02", badgeKey: "02", name: "Approve New EPC", icon: <FaUsers />, path: "/admin-panel/solar-shop/approve-new-epc", unique_id: "ADM_APPROVE_EPC" },
+        {
+            step: "02",
+            badgeKey: "02",
+            name: "Approve New EPC",
+            icon: <FaUsers />,
+            path: "/admin-panel/solar-shop/approve-new-epc",
+            unique_id: "ADM_APPROVE_EPC",
+            subMenu: [
+                {
+                    name: "Self-Registered EPCs",
+                    icon: <FaUserCheck />,
+                    path: "/admin-panel/solar-shop/approve-new-epc",
+                    unique_id: "ADM_APPROVE_EPC",
+                    badgeKey: "approve-new-epc"
+                },
+                {
+                    name: "Website EPC Leads & Inquiries",
+                    icon: <FaGlobe />,
+                    path: "/admin-panel/solar-shop/website-epc-leads",
+                    unique_id: "ADM_APPROVE_EPC",
+                    badgeKey: "website-epc-leads"
+                }
+            ]
+        },
         {
             step: "03",
             badgeKey: "03",
@@ -305,6 +330,13 @@ const menus = [
                     path: "/admin-panel/solar-shop/delivery-management/approval-queue",
                     unique_id: "ADM_DELIVERY_MGMT",
                     badgeKey: "approval-queue"
+                },
+                {
+                    name: "9. Delivery Documents Settings",
+                    icon: <FiSliders />,
+                    path: "/admin-panel/solar-shop/delivery-management/documents-settings",
+                    unique_id: "ADM_DELIVERY_MGMT",
+                    badgeKey: "delivery-docs"
                 }
             ]
         },
@@ -398,13 +430,24 @@ const menus = [
                     unique_id: "ADM_ORDER_SETTINGS",
                     badgeKey: "overdue-settings"
                 },
-                // {
-                //     name: "Order Journey Dashboard",
-                //     icon: <FiBarChart2 />,
-                //     path: "/admin-panel/solar-shop/order-management-settings/journey-dashboard",
-                //     unique_id: "ADM_ORDER_SETTINGS"
-                // },
-
+                {
+                    name: "Order Journey Dashboard",
+                    icon: <FiBarChart2 />,
+                    path: "/admin-panel/solar-shop/order-management-settings/journey-dashboard",
+                    unique_id: "ADM_ORDER_SETTINGS"
+                },
+                {
+                    name: "Invoice & DO Settings",
+                    icon: <FaFileInvoiceDollar />,
+                    path: "/admin-panel/solar-shop/order-management-settings/invoice-do-settings",
+                    unique_id: "ADM_ORDER_SETTINGS"
+                },
+                {
+                    name: "Delivery Documents Settings",
+                    icon: <FaFileInvoiceDollar />,
+                    path: "/admin-panel/solar-shop/order-management-settings/delivery-documents-settings",
+                    unique_id: "ADM_ORDER_SETTINGS"
+                }
             ]
         },
         // ── Trial Kit Management Module ─────────────────────────────────────
@@ -488,12 +531,13 @@ const menus = [
                 //     path: "/admin-panel/solar-shop/reseller-management/territories",
                 //     unique_id: "RSL_TERRITORY"
                 // },
-                {
-                    name: "Kit Cluster Authorizations",
-                    icon: <FiPackage />,
-                    path: "/admin-panel/solar-shop/reseller-management/product-auth",
-                    unique_id: "RSL_PROD_AUTH"
-                },
+                // Moved to Order Management Settings -> Cluster Warehouse Routing
+                // {
+                //     name: "Kit Cluster Authorizations",
+                //     icon: <FiPackage />,
+                //     path: "/admin-panel/solar-shop/reseller-management/product-auth",
+                //     unique_id: "RSL_PROD_AUTH"
+                // },
                 {
                     name: "Commission Settings",
                     icon: <FiDollarSign />,
@@ -662,6 +706,12 @@ const menus = [
                     name: "Quote Analytics",
                     icon: <FiBarChart2 />,
                     path: "/admin-panel/solar-shop/quote-settings/analytics",
+                    unique_id: "00000000"
+                },
+                {
+                    name: "EPC PO Quote Requests",
+                    icon: <FiFileText />,
+                    path: "/admin-panel/solar-shop/quote-settings/po-quotes",
                     unique_id: "00000000"
                 },
             ]
@@ -1404,6 +1454,16 @@ export default function SolarShopDashboard() {
                                         }
                                     />
                                     <Route
+                                        path="/order-management-settings/delivery-documents-settings"
+                                        element={
+                                            <PermissionGuard requiredUniqueId="ADM_ORDER_SETTINGS">
+                                                <Suspense fallback={<Loader text="Loading Delivery Documents Settings..." />}>
+                                                    <DeliveryDocumentsSettings />
+                                                </Suspense>
+                                            </PermissionGuard>
+                                        }
+                                    />
+                                    <Route
                                         path="/:countryName/order-management-settings"
                                         element={
                                             <PermissionGuard requiredUniqueId="ADM_ORDER_SETTINGS">
@@ -1499,6 +1559,16 @@ export default function SolarShopDashboard() {
                                             <PermissionGuard requiredUniqueId="ADM_ORDER_SETTINGS">
                                                 <Suspense fallback={<Loader text="Loading Invoice & DO Settings..." />}>
                                                     <InvoiceDoSettings />
+                                                </Suspense>
+                                            </PermissionGuard>
+                                        }
+                                    />
+                                    <Route
+                                        path="/:countryName/order-management-settings/delivery-documents-settings"
+                                        element={
+                                            <PermissionGuard requiredUniqueId="ADM_ORDER_SETTINGS">
+                                                <Suspense fallback={<Loader text="Loading Delivery Documents Settings..." />}>
+                                                    <DeliveryDocumentsSettings />
                                                 </Suspense>
                                             </PermissionGuard>
                                         }
@@ -1729,6 +1799,22 @@ export default function SolarShopDashboard() {
                                             </Suspense>
                                         }
                                     />
+                                    <Route
+                                        path="/quote-settings/po-quotes"
+                                        element={
+                                            <Suspense fallback={<Loader text="Loading EPC PO Quote Requests..." />}>
+                                                <EpcPoQuoteRequestsAdmin />
+                                            </Suspense>
+                                        }
+                                    />
+                                    <Route
+                                        path="/:countryName/quote-settings/po-quotes"
+                                        element={
+                                            <Suspense fallback={<Loader text="Loading EPC PO Quote Requests..." />}>
+                                                <EpcPoQuoteRequestsAdmin />
+                                            </Suspense>
+                                        }
+                                    />
 
                                     {/* ── Know My Margin (KMM) Estimator Module ────────────────── */}
                                     <Route
@@ -1870,6 +1956,16 @@ export default function SolarShopDashboard() {
                                             </PermissionGuard>
                                         }
                                     />
+                                    <Route
+                                        path="/delivery-management/documents-settings"
+                                        element={
+                                            <PermissionGuard requiredUniqueId="ADM_DELIVERY_MGMT">
+                                                <Suspense fallback={<Loader text="Loading Delivery Documents Settings..." />}>
+                                                    <DeliveryDocumentsSettings />
+                                                </Suspense>
+                                            </PermissionGuard>
+                                        }
+                                    />
 
                                     {/* Country-prefixed Paths */}
                                     <Route
@@ -1972,6 +2068,16 @@ export default function SolarShopDashboard() {
                                             <PermissionGuard requiredUniqueId="ADM_DELIVERY_MGMT">
                                                 <Suspense fallback={<Loader text="Loading Delivery Approval Queue..." />}>
                                                     <DeliveryApprovalQueue />
+                                                </Suspense>
+                                            </PermissionGuard>
+                                        }
+                                    />
+                                    <Route
+                                        path="/:countryName/delivery-management/documents-settings"
+                                        element={
+                                            <PermissionGuard requiredUniqueId="ADM_DELIVERY_MGMT">
+                                                <Suspense fallback={<Loader text="Loading Delivery Documents Settings..." />}>
+                                                    <DeliveryDocumentsSettings />
                                                 </Suspense>
                                             </PermissionGuard>
                                         }

@@ -1,18 +1,25 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import Navbar from "./landingPage/Navbar";
 import Footer from "./landingPage/Footer";
 import PreconfiguredComboKit from "./dashboard/PreconfiguredComboKit";
 import { fetchShopHierarchy, getAvailableKitData, fetchLiveInventory } from "../features/slice";
+import { getStoreLandingContent } from "../services/storeLandingService";
 
 export default function ShopPage() {
   const dispatch = useDispatch();
   const selectedDistrict = useSelector((state) => state.slice.selectedDistrict);
   const selectedState = useSelector((state) => state.slice.selectedState);
+  const [dynamicContent, setDynamicContent] = useState(null);
 
   useEffect(() => {
     window.scrollTo(0, 0);
     document.title = "Solar Shop — Complete Solar Combo Kits | SolarKits";
+    getStoreLandingContent()
+      .then((data) => {
+        if (data) setDynamicContent(data.sections || data);
+      })
+      .catch(() => {});
   }, []);
 
   // Fetch shop hierarchy, admin combo kits, and live inventory
@@ -28,20 +35,20 @@ export default function ShopPage() {
     }
   }, [selectedDistrict?.id, selectedDistrict?._id, selectedState?.id, selectedState?._id, dispatch]);
 
-  const whatsappNumber = "917777939842";
+  const whatsappNumber = dynamicContent?.footer?.floating_whatsapp?.number || "917777939842";
 
   return (
     <div className="min-h-screen bg-solarbg text-text-primary flex flex-col selection:bg-primary-500 selection:text-white">
       {/* Public Website Sticky Navbar */}
-      <Navbar />
+      <Navbar headerConfig={dynamicContent?.header} />
 
       {/* Main Shop Container — Full Width Outside the ERP Dashboard */}
-      <main className="flex-1 w-full max-w-[1480px] mx-auto px-3 sm:px-5 lg:px-6 xl:px-8 py-6 space-y-12">
+      <main className="flex-1 w-full px-4 sm:px-6 lg:px-8 py-5 space-y-10">
         <PreconfiguredComboKit />
       </main>
 
       {/* Public Website Footer */}
-      <Footer />
+      <Footer footerConfig={dynamicContent?.footer} />
 
       {/* WhatsApp Floating Assistance Button */}
       <a

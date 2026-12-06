@@ -5,6 +5,7 @@ import { FaTimes } from "react-icons/fa";
 import { motion, AnimatePresence } from "framer-motion";
 import logo from "@/assets/images/logo.png";
 import usePipelineStatus from "../hooks/usePipelineStatus";
+import SidebarCountBadge from "../../../components/SidebarCountBadge";
 
 const MotionLink = typeof motion.create === "function" ? motion.create(Link) : motion(Link);
 
@@ -109,7 +110,7 @@ function NavigationDrawer({
   const navigate = useNavigate();
   const { pipelineStatus, sidebarCounts } = usePipelineStatus();
 
-  const getItemBadgeInfo = (item) => {
+  const getItemBadgeInfo = (item, isSubItem = false) => {
     if (!item) return null;
 
     // 1. Explicit badge provided on item
@@ -125,26 +126,32 @@ function NavigationDrawer({
     // 2. Parent item with subMenu: Roll up sub-items count first
     if (Array.isArray(item.subMenu) && item.subMenu.length > 0) {
       let subTotal = 0;
+      let subPending = 0;
       let hasUrgent = false;
       for (const sub of item.subMenu) {
-        const subInfo = getItemBadgeInfo(sub);
-        if (subInfo?.count) {
-          subTotal += subInfo.count;
-          if (subInfo.isUrgent) hasUrgent = true;
+        const subInfo = getItemBadgeInfo(sub, true);
+        if (subInfo) {
+          subTotal += Number(subInfo.total ?? subInfo.count ?? 0);
+          subPending += Number(subInfo.pending ?? (subInfo.isUrgent ? subInfo.count : 0));
+          if (subInfo.isUrgent || subPending > 0) hasUrgent = true;
         }
       }
-      if (subTotal > 0) {
+      if (subTotal > 0 || subPending > 0) {
         return {
+          total: subTotal,
+          pending: subPending,
           count: subTotal,
           hasPendingDot: hasUrgent,
           isUrgent: hasUrgent,
-          tooltip: `${subTotal} active item(s) in ${item.name}`,
+          tooltip: `${subTotal} total • ${subPending} new/pending in ${item.name}`,
         };
       }
       // If subTotal is 0, check if parent has a direct count in sidebarCounts
       const key = item.step || item.badgeKey;
       if (key && sidebarCounts && Number(sidebarCounts[key]) > 0) {
         return {
+          total: Number(sidebarCounts[key]),
+          pending: 0,
           count: Number(sidebarCounts[key]),
           hasPendingDot: false,
           isUrgent: false,
@@ -154,8 +161,25 @@ function NavigationDrawer({
       return null;
     }
 
+    // 2B. Check extended sidebarCounts.tabs[item.path]
+    if (item.path && sidebarCounts?.tabs?.[item.path]) {
+      const tab = sidebarCounts.tabs[item.path];
+      if (Number(tab.total) > 0 || Number(tab.pending) > 0) {
+        return {
+          total: Number(tab.total || 0),
+          pending: Number(tab.pending || 0),
+          count: Number(tab.total || 0),
+          hasPendingDot: Number(tab.pending) > 0,
+          isUrgent: Number(tab.pending) > 0,
+          tooltip: tab.label || `${tab.total} total • ${tab.pending} new`,
+        };
+      }
+    }
+
     // 3. Leaf item resolution (check sub_counts first, then top-level sidebarCounts)
-    if (sidebarCounts) {
+    const isMarketingOrLeadPortal =
+      item.path?.startsWith("/lead-marketing-panel") || item.path?.startsWith("/marketing-panel");
+    if (sidebarCounts && !isMarketingOrLeadPortal) {
       let count = 0;
       let tooltip = "";
       let isUrgent = false;
@@ -182,6 +206,17 @@ function NavigationDrawer({
               tooltip = `${count} active item(s)`;
             } else if (data && typeof data === "object" && Number(data.count) > 0) {
               count = Number(data.count);
+              if (data.new_count !== undefined && data.new_count !== null) {
+                const newCount = Number(data.new_count) || 0;
+                return {
+                  total: count,
+                  pending: newCount,
+                  count,
+                  hasPendingDot: newCount > 0,
+                  isUrgent: newCount > 0,
+                  tooltip: data.tooltip || `${count} total${newCount > 0 ? ` • ${newCount} new` : ""}`,
+                };
+              }
               isUrgent = Boolean(data.is_urgent);
               tooltip = data.tooltip || `${count} active item(s)`;
             }
@@ -190,8 +225,8 @@ function NavigationDrawer({
         }
       }
 
-      // 3B. If not resolved from sub_counts, check top-level module keys
-      if (count === 0) {
+      // 3B. If not resolved from sub_counts, check top-level module keys (ONLY for top-level items, never subMenu children)
+      if (count === 0 && !isSubItem) {
         const key = item.step || item.badgeKey;
         const n = item.name?.toLowerCase() || "";
         const p = item.path?.toLowerCase() || "";
@@ -495,7 +530,7 @@ function NavigationDrawer({
   const renderMenuItems = (items, depth = 0) => {
     if (!Array.isArray(items)) return null;
     return (
-      <ul className={`${depth > 0 ? "ps-2 mt-1 space-y-1" : "px-2 space-y-1"}`}>
+      <ul className={`${depth > 0 ? "pl-3 ml-4 border-l-2 border-slate-200 dark:border-slate-700/80 mt-1 space-y-0.5" : "px-2 space-y-1"}`}>
         {items.map((item) => {
           if (!item) return null;
           const hasSub = Array.isArray(item.subMenu) && item.subMenu.length > 0;
@@ -503,7 +538,7 @@ function NavigationDrawer({
           const isLeafActive = !hasSub && activeLeafItem && (activeLeafItem.path === item.path && activeLeafItem.name === item.name);
           const isParentActive = hasSub && isParentOfActive(item);
           const targetPath = hasSub ? "" : getTargetPath(item.path);
-          const badgeInfo = getItemBadgeInfo(item);
+          const badgeInfo = getItemBadgeInfo(item, depth > 0);
 
           return (
             <div key={item.name || Math.random()}>
@@ -534,26 +569,19 @@ function NavigationDrawer({
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5 ml-auto shrink-0">
-                      {badgeInfo?.count > 0 && (
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10.5px] font-mono font-black shrink-0 transition-all ${isParentActive
-                              ? "bg-primary text-white shadow-xs"
-                              : badgeInfo.isUrgent
-                                ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30"
-                                : "bg-primary/15 text-primary border border-primary/25"
-                            }`}
-                          title={badgeInfo.tooltip}
-                        >
-                          {badgeInfo.count}
-                        </span>
+                      {(badgeInfo?.count > 0 || badgeInfo?.pending > 0) && (
+                        <SidebarCountBadge
+                          total={badgeInfo.total ?? (badgeInfo.isUrgent ? null : badgeInfo.count)}
+                          pending={badgeInfo.pending ?? (badgeInfo.isUrgent ? badgeInfo.count : 0)}
+                          label={badgeInfo.tooltip}
+                        />
                       )}
-                      {badgeInfo?.hasPendingDot && (
+                      {badgeInfo?.hasPendingDot && !badgeInfo?.isUrgent && !badgeInfo?.pending && (
                         <span
-                          className="relative flex items-center justify-center shrink-0 mr-0.5"
+                          className="px-1.5 py-0.5 text-[9px] font-black rounded-full bg-orange-500 text-white leading-none shrink-0"
                           title={badgeInfo.tooltip}
                         >
-                          <span className="animate-ping absolute inline-flex h-2.5 w-2.5 rounded-full bg-amber-400 opacity-75"></span>
-                          <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500 shadow-sm shadow-amber-500/50"></span>
+                          New
                         </span>
                       )}
                       <span
@@ -573,51 +601,40 @@ function NavigationDrawer({
                       if (isMobile && setIsOpen) setIsOpen(false);
                     }}
                     title={item.name}
-                    className={`flex items-center justify-between w-full ${
-                      depth > 0 ? "px-3 py-2 pl-3.5 rounded-lg" : "px-3.5 py-2.5 rounded-xl"
-                    } transition-all duration-200 whitespace-nowrap group cursor-pointer ${
-                      isLeafActive
+                    className={`flex items-center justify-between w-full ${depth > 0 ? "px-2.5 py-1.5 rounded-lg" : "px-3.5 py-2.5 rounded-xl"
+                      } transition-all duration-200 whitespace-nowrap group cursor-pointer ${isLeafActive
                         ? "bg-gradient-to-r from-blue-700 to-indigo-800 text-white shadow-md shadow-blue-900/30 font-bold"
                         : "text-text-secondary bg-transparent hover:bg-primary/10 hover:text-primary dark:hover:bg-white/5"
-                    }`}
+                      }`}
                   >
-                    <div className="flex gap-2.5 items-center min-w-0 flex-1 mr-1.5 text-left">
+                    <div className="flex gap-2 items-center min-w-0 flex-1 mr-1.5 text-left">
                       <span
-                        className={`${depth > 0 ? "text-lg min-w-5" : "text-xl min-w-6"} flex justify-center transition-all ${
-                          isLeafActive ? "text-white" : "text-primary group-hover:text-primary group-hover:scale-110"
-                        }`}
+                        className={`${depth > 0 ? "text-[13px] min-w-4" : "text-xl min-w-6"} flex justify-center transition-all ${isLeafActive ? "text-white" : "text-primary group-hover:text-primary group-hover:scale-110"
+                          }`}
                       >
                         {item.icon}
                       </span>
                       <span
-                        className={`flex-1 ${depth > 0 ? "text-[13px]" : "text-[13.5px]"} tracking-tight truncate overflow-hidden text-ellipsis whitespace-nowrap text-left transition-colors ${
-                          isLeafActive ? "text-white font-bold" : "text-text-primary group-hover:text-primary font-semibold"
-                        }`}
+                        className={`flex-1 ${depth > 0 ? "text-[11.5px]" : "text-[13.5px]"} tracking-tight truncate overflow-hidden text-ellipsis whitespace-nowrap text-left transition-colors ${isLeafActive ? "text-white font-bold" : "text-text-primary group-hover:text-primary font-semibold"
+                          }`}
                       >
                         {item.name}
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5 ml-auto shrink-0">
-                      {badgeInfo?.count > 0 && (
-                        <span
-                          className={`px-2 py-0.5 rounded-full ${depth > 0 ? "text-[10px]" : "text-[10.5px]"} font-mono font-black shrink-0 transition-all ${isLeafActive
-                              ? "bg-white text-primary shadow-xs"
-                              : badgeInfo.isUrgent
-                                ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30"
-                                : "bg-primary/15 text-primary border border-primary/25"
-                            }`}
-                          title={badgeInfo.tooltip}
-                        >
-                          {badgeInfo.count}
-                        </span>
+                      {(badgeInfo?.count > 0 || badgeInfo?.pending > 0) && (
+                        <SidebarCountBadge
+                          total={badgeInfo.total ?? (badgeInfo.isUrgent ? null : badgeInfo.count)}
+                          pending={badgeInfo.pending ?? (badgeInfo.isUrgent ? badgeInfo.count : 0)}
+                          label={badgeInfo.tooltip}
+                        />
                       )}
-                      {badgeInfo?.hasPendingDot && !isLeafActive && (
+                      {badgeInfo?.hasPendingDot && !badgeInfo?.isUrgent && !badgeInfo?.pending && !isLeafActive && (
                         <span
-                          className="relative flex items-center justify-center shrink-0"
+                          className="px-1.5 py-0.5 text-[9px] font-black rounded-full bg-orange-500 text-white leading-none shrink-0"
                           title={badgeInfo.tooltip}
                         >
-                          <span className="animate-ping absolute inline-flex h-2.5 w-2.5 rounded-full bg-amber-400 opacity-75"></span>
-                          <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500 shadow-sm shadow-amber-500/50"></span>
+                          New
                         </span>
                       )}
                     </div>
@@ -669,12 +686,11 @@ function NavigationDrawer({
             animate={{ x: 0 }}
             exit={{ x: isMobile ? "-100%" : 0 }}
             transition={{ duration: 0.3, ease: [0.4, 0, 0.2, 1] }}
-            className={`shadow-xl flex flex-col transition-colors duration-300 ${
-              isMobile
-                ? "fixed top-0 left-0 h-screen z-1000 bg-surface w-72"
-                : "h-screen w-72 bg-surface border-r border-border shrink-0"
-            }`}
- 
+            className={`shadow-xl flex flex-col transition-colors duration-300 ${isMobile
+              ? "fixed top-0 left-0 h-screen z-1000 bg-surface w-72"
+              : "h-screen w-72 bg-surface border-r border-border shrink-0"
+              }`}
+
           >
             {/* Logo */}
             <div className="flex items-center justify-center p-6 border-b border-border min-h-[100px] bg-gradient-to-b from-primary/5 to-transparent">

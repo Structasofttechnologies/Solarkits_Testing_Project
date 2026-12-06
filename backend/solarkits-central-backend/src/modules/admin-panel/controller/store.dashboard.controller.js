@@ -111,10 +111,12 @@ exports.get_store_analytics = async (req, res) => {
 
     // ── Execute Real Database Queries in Parallel ────────────────────────────
     const [
-      allOrders,
-      allQuotes,
+      rawOrders,
+      rawQuotes,
       allResellers,
       allEpcs,
+      archivedResellers,
+      archivedEpcs,
       allCheckoutLogs,
       allKits,
       allClusters,
@@ -124,12 +126,31 @@ exports.get_store_analytics = async (req, res) => {
         .populate('epc_id', 'company_name name mobile_number')
         .lean(),
       EpcQuote.find({ deleted_at: null, ...buildDateFilter(dateRange, 'created_at') }).lean().catch(() => []),
-      Reseller.find({ deleted_at: null }).lean().catch(() => []),
-      EpcAccount.find({ deleted_at: null }).lean().catch(() => []),
+      Reseller.find({ deleted_at: null, is_archived: { $ne: true } }).lean().catch(() => []),
+      EpcAccount.find({ deleted_at: null, is_archived: { $ne: true } }).lean().catch(() => []),
+      Reseller.find({ is_archived: true }).select('_id').lean().catch(() => []),
+      EpcAccount.find({ is_archived: true }).select('_id').lean().catch(() => []),
       EpcCheckoutLog ? EpcCheckoutLog.find({ ...buildDateFilter(dateRange, 'created_at') }).lean().catch(() => []) : Promise.resolve([]),
       WarehouseComboKit ? WarehouseComboKit.find({ deleted_at: null }).lean().catch(() => []) : Promise.resolve([]),
       FranchiseeCluster ? FranchiseeCluster.find({ deleted_at: null }).lean().catch(() => []) : Promise.resolve([]),
     ]);
+
+    const archivedResellerSet = new Set(archivedResellers.map((r) => String(r._id)));
+    const archivedEpcSet = new Set(archivedEpcs.map((e) => String(e._id)));
+
+    const allOrders = rawOrders.filter((ord) => {
+      const rId = ord.reseller_id?._id || ord.reseller_id;
+      const eId = ord.epc_id?._id || ord.epc_id;
+      if (rId && archivedResellerSet.has(String(rId))) return false;
+      if (eId && archivedEpcSet.has(String(eId))) return false;
+      return true;
+    });
+
+    const allQuotes = rawQuotes.filter((q) => {
+      if (q.franchisee_id && archivedResellerSet.has(String(q.franchisee_id))) return false;
+      if (q.epc_id && archivedEpcSet.has(String(q.epc_id))) return false;
+      return true;
+    });
 
     // ─────────────────────────────────────────────────────────────────────────
     // C. REAL REVENUE, PROFIT & KIT SALES ANALYTICS
@@ -236,6 +257,7 @@ exports.get_store_analytics = async (req, res) => {
     const totalOrdersCount = allOrders.length;
     const aov = totalOrdersCount > 0 ? Math.round((totalRevenuePaise / 100) / totalOrdersCount) : 0;
     const avgRevPerKit = totalKitsSold > 0 ? Math.round((totalRevenuePaise / 100) / totalKitsSold) : 0;
+    const avgProfitPerKit = totalKitsSold > 0 ? Math.round((totalGrossProfitPaise / 100) / totalKitsSold) : 0;
     const profitMarginPct = totalRevenuePaise > 0 ? ((totalGrossProfitPaise / totalRevenuePaise) * 100).toFixed(1) : '0.0';
 
     // Build kitTableData
@@ -282,6 +304,9 @@ exports.get_store_analytics = async (req, res) => {
       totalKitsSold,
       aov: `₹${aov.toLocaleString('en-IN')}`,
       avgRevPerKit: `₹${avgRevPerKit.toLocaleString('en-IN')}`,
+      avgProfitPerKit: avgProfitPerKit < 0
+        ? `-₹${Math.abs(avgProfitPerKit).toLocaleString('en-IN')}`
+        : `₹${avgProfitPerKit.toLocaleString('en-IN')}`,
       kitTableData,
       rankedKits: rankByProfitAmount,
       rankByProfitAmount,

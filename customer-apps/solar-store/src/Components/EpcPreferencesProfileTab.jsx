@@ -47,8 +47,7 @@ export default function EpcPreferencesProfileTab() {
   const [selectedCategoryIds, setSelectedCategoryIds] = useState([]);
   const [selectedSubcategoryIds, setSelectedSubcategoryIds] = useState([]);
   const [selectedKitIds, setSelectedKitIds] = useState([]);
-  const [emailConsent, setEmailConsent] = useState(false);
-  const [whatsappConsent, setWhatsappConsent] = useState(false);
+  // Preferences loaded via /preferences/epc-details
   const [lastUpdated, setLastUpdated] = useState(null);
 
   // Active industry viewed in the tab
@@ -81,8 +80,7 @@ export default function EpcPreferencesProfileTab() {
           setSelectedCategoryIds(pref.selected_category_ids || []);
           setSelectedSubcategoryIds(pref.selected_subcategory_ids || []);
           setSelectedKitIds(pref.selected_kit_ids || []);
-          setEmailConsent(Boolean(pref.email_marketing_consent));
-          setWhatsappConsent(Boolean(pref.whatsapp_marketing_consent));
+          // Marketing communication consents are captured strictly at login/signup and preserved in DB
           if (pref.updated_at || pref.created_at) {
             setLastUpdated(new Date(pref.updated_at || pref.created_at).toLocaleDateString("en-IN", {
               day: "numeric",
@@ -172,8 +170,6 @@ export default function EpcPreferencesProfileTab() {
           selected_category_ids: selectedCategoryIds,
           selected_subcategory_ids: selectedSubcategoryIds,
           selected_kit_ids: selectedKitIds,
-          email_marketing_consent: emailConsent,
-          whatsapp_marketing_consent: whatsappConsent,
           consent_source: "epc_profile_page"
         },
         { withCredentials: true }
@@ -433,76 +429,6 @@ export default function EpcPreferencesProfileTab() {
           </div>
         </div>
       )}
-
-      {/* ── SECTION: MARKETING COMMUNICATION CONSENTS ─────────── */}
-      <div className="bg-surface p-6 rounded-2xl border border-border shadow-xs space-y-4">
-        <div>
-          <h3 className="text-xs font-black text-text-primary uppercase tracking-wider flex items-center gap-2">
-            <span className="w-5 h-5 rounded-md bg-emerald-500 text-white flex items-center justify-center text-xs">2</span>
-            Marketing Communication Preferences
-          </h3>
-          <p className="text-xs text-text-secondary mt-1">
-            Choose separately how SOLARKITS may contact you about kit discounts, exclusive wholesale prices, product updates, and promotional campaigns.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
-          <label
-            className={`p-4 rounded-xl border-2 flex items-start gap-3.5 cursor-pointer transition-all ${
-              emailConsent
-                ? "border-emerald-500 bg-emerald-500/5 dark:bg-emerald-500/10"
-                : "border-border hover:border-border/80 bg-surface-hover/30"
-            }`}
-          >
-            <input
-              type="checkbox"
-              checked={emailConsent}
-              onChange={(e) => setEmailConsent(e.target.checked)}
-              className="mt-1 w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer"
-            />
-            <div className="space-y-1">
-              <span className="text-xs font-black text-text-primary flex items-center gap-1.5">
-                <FiMail className="text-emerald-500" />
-                Promotional Email Notifications
-              </span>
-              <p className="text-[11px] text-text-secondary leading-relaxed">
-                Receive promotional emails from SOLARKITS about relevant solar kits, special discounts, product updates, and marketing campaigns.
-              </p>
-            </div>
-          </label>
-
-          <label
-            className={`p-4 rounded-xl border-2 flex items-start gap-3.5 cursor-pointer transition-all ${
-              whatsappConsent
-                ? "border-emerald-500 bg-emerald-500/5 dark:bg-emerald-500/10"
-                : "border-border hover:border-border/80 bg-surface-hover/30"
-            }`}
-          >
-            <input
-              type="checkbox"
-              checked={whatsappConsent}
-              onChange={(e) => setWhatsappConsent(e.target.checked)}
-              className="mt-1 w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer"
-            />
-            <div className="space-y-1">
-              <span className="text-xs font-black text-text-primary flex items-center gap-1.5">
-                <FiMessageSquare className="text-emerald-500" />
-                Promotional WhatsApp Broadcasts
-              </span>
-              <p className="text-[11px] text-text-secondary leading-relaxed">
-                Receive promotional WhatsApp messages from SOLARKITS about relevant solar kits, special discounts, product updates, and marketing campaigns.
-              </p>
-            </div>
-          </label>
-        </div>
-
-        <div className="bg-surface-hover/60 p-3.5 rounded-xl border border-border/80 text-[11px] text-text-muted flex items-start gap-2">
-          <FiInfo className="w-4 h-4 text-primary shrink-0 mt-0.5" />
-          <p>
-            You can change your preferences or withdraw consent at any time. Consent is optional and is not required to purchase from SOLARKITS.
-          </p>
-        </div>
-      </div>
 
       {/* ── BOTTOM ACTION BAR ──────────────────────────────────── */}
       <div className="flex justify-end pt-2">

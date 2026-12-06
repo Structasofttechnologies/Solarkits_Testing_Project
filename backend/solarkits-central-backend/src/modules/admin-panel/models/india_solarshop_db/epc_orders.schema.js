@@ -422,6 +422,34 @@ const schema = new mongoose.Schema({
   delivered_at:           { type: Date, default: null },
   cancelled_at:           { type: Date, default: null },
   cancellation_reason:    { type: String, default: null },
+
+  // ── Delivery Documents & Dual Verification Tracking ───────────────────────
+  delivery_documents: [{
+    document_code:      { type: String, required: true },
+    document_title:     { type: String, required: true },
+    party_type:         { type: String, enum: ['system', 'driver', 'buyer', 'joint'], default: 'system' },
+    status:             { type: String, enum: ['pending', 'generated', 'uploaded', 'verified'], default: 'pending' },
+    file_url:           { type: String, default: '' },
+    secondary_file_url: { type: String, default: '' },
+    notes:              { type: String, default: '' },
+    metadata:           { type: mongoose.Schema.Types.Mixed, default: {} },
+    uploaded_by_name:   { type: String, default: '' },
+    uploaded_by_role:   { type: String, default: '' },
+    uploaded_at:        { type: Date, default: null },
+    verified_at:        { type: Date, default: null },
+  }],
+  delivery_verification: {
+    verification_mode:    { type: String, enum: ['otp', 'manual_photo', ''], default: '' },
+    otp_verified:         { type: Boolean, default: false },
+    otp_verified_at:      { type: Date, default: null },
+    manual_photo_verified:{ type: Boolean, default: false },
+    site_cargo_photo_url: { type: String, default: '' },
+    signed_pod_photo_url: { type: String, default: '' },
+    otp_bypass_reason:    { type: String, default: '' },
+    receiver_name:        { type: String, default: '' },
+    receiver_phone:       { type: String, default: '' },
+    confirmed_at:         { type: Date, default: null },
+  },
 }, {
   collection: 'epc_orders',
   timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' },
@@ -429,8 +457,11 @@ const schema = new mongoose.Schema({
   toObject: { virtuals: true },
 });
 
+schema.index({ created_at: -1 });
+schema.index({ order_status: 1, created_at: -1 });
 schema.index({ reseller_id: 1, order_status: 1 });
 schema.index({ epc_id: 1, created_at: -1 });
+schema.index({ 'delivery_address.state_name': 1 });
 schema.index({ 'offline_payment.verification_status': 1 });
 schema.index({ 'invoice.invoice_number': 1 }, { sparse: true });
 

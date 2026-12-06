@@ -76,6 +76,7 @@ router.get('/store-setup/master-checklist', handler.get_master_store_setup_check
 
 router.post('/epc-buyers/register', verify_reseller_auth, handler.register_epc_buyer);
 router.get('/epc-buyers/list', verify_reseller_auth, handler.list_my_epc_buyers);
+router.post('/epc-buyers/:id/archive', verify_reseller_auth, handler.archive_epc_buyer_by_reseller);
 router.get('/epc-orders/list', verify_reseller_auth, handler.list_my_epc_orders);
 router.get('/epc-orders/:id/tracking', verify_reseller_auth, handler.get_epc_order_live_tracking);
 router.post('/checkout/validate', verify_reseller_auth, require('../../../admin-panel/controller/reseller.checkout.handler').validate_checkout);
@@ -94,6 +95,14 @@ router.post('/po/:id/request-refund', verify_reseller_auth, handler.request_po_r
 router.post('/po/upload-receipt',    verify_reseller_auth, poReceiptUpload, handler.upload_po_receipt);
 router.post('/po/:id/reorder',        verify_reseller_auth, handler.reorder_against_po);
 router.get('/goals/my-goal',          verify_reseller_auth, handler.get_my_goal_progress);
+
+// ── Franchisee PO Quote Requests (Admin-Approved PO Quote Flow) ────────────────
+const epcPoQuotesHandler = require('../../controller/epc.po.quotes.handler');
+router.get('/po-quotes/preview-terms', verify_reseller_auth, epcPoQuotesHandler.preview_po_terms);
+router.post('/po-quotes/request',      verify_reseller_auth, epcPoQuotesHandler.submit_po_quote_request);
+router.get('/po-quotes',               verify_reseller_auth, epcPoQuotesHandler.list_my_po_quote_requests);
+router.get('/po-quotes/:id',           verify_reseller_auth, epcPoQuotesHandler.get_po_quote_request_detail);
+router.get('/po-quotes/:id/pdf',       verify_reseller_auth, epcPoQuotesHandler.download_po_quote_pdf);
 
 // Bank Details Routes (commission payout account management)
 router.get('/profile/bank-details',  verify_reseller_auth, handler.get_reseller_bank_details);
@@ -162,6 +171,7 @@ router.get('/epc/service-tickets/:id',                 verify_auth, serviceTicke
 router.post('/epc/service-tickets/:id/confirm-delivery', verify_auth, serviceTicketHandler.confirm_epc_replacement);
 
 // ── EPC Quotation & Follow-up Module ──────────────────────────────────────
+router.get('/sidebar-counts', verify_reseller_auth, handler.get_reseller_sidebar_counts);
 router.use('/quotes', require('./reseller.quotes.route'));
 
 module.exports = router;

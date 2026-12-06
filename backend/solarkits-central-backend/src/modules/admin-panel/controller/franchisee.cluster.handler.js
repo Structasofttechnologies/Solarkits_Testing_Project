@@ -233,8 +233,9 @@ exports.create_cluster = async (req, res) => {
     }
 
     // Check cluster name uniqueness
+    const safeNameRegex = cluster_name.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const existingName = await FranchiseeCluster.findOne({
-      cluster_name: { $regex: new RegExp(`^${cluster_name.trim()}$`, 'i') },
+      cluster_name: { $regex: new RegExp(`^${safeNameRegex}$`, 'i') },
       deleted_at: null,
     });
     if (existingName) {
@@ -259,22 +260,15 @@ exports.create_cluster = async (req, res) => {
     const stateDoc = await StateLevel.findById(state_id).lean();
     const state_name = stateDoc ? stateDoc.name : 'Unknown State';
 
-    // Warehouse-First Prerequisite: A regional warehouse must exist for this state before creating clusters
+    // Optional regional warehouse lookup (clusters are independent of warehouse existence)
     const { CompanyWarehouse } = require('../models/company_warehouse_db');
     const existingWarehouse = await CompanyWarehouse.findOne({
       level_1: state_id,
       deleted_at: null,
     }).lean();
 
-    if (!existingWarehouse) {
-      return res.status(400).json({
-        status: 'error',
-        message: `A regional warehouse must be established for ${state_name} before creating clusters. Please create a warehouse for this state first.`
-      });
-    }
-
-    // Auto-inherit warehouse staff if warehouse already has staff assigned
-    const warehouseStaff = existingWarehouse.assigned_staff_users || [];
+    // Auto-inherit warehouse staff if a regional warehouse already exists and has staff assigned
+    const warehouseStaff = existingWarehouse?.assigned_staff_users || [];
     const isStaffed = warehouseStaff.length > 0;
 
     const districtDocs = await DistrictLevel.find({ _id: { $in: district_ids } }).lean();
@@ -331,32 +325,34 @@ exports.create_cluster = async (req, res) => {
 
     await cluster.save();
 
-    // Automatically link new cluster to the regional warehouse mapping
-    try {
-      const { WarehouseClusterMapping } = require('../models/core_db');
-      await WarehouseClusterMapping.updateMany(
-        {
-          $or: [
-            { warehouse_id: existingWarehouse._id },
-            { warehouse_code: existingWarehouse.warehouse_code }
-          ],
-          deleted_at: null
-        },
-        {
-          $addToSet: {
-            franchise_cluster_ids: cluster._id,
-            franchise_clusters: {
-              cluster_id: cluster._id,
-              cluster_code: cluster.cluster_code,
-              cluster_name: cluster.cluster_name,
-              state_name: cluster.state_name,
-              district_names: cluster.district_names
+    // Automatically link new cluster to the regional warehouse mapping if a warehouse exists
+    if (existingWarehouse) {
+      try {
+        const { WarehouseClusterMapping } = require('../models/core_db');
+        await WarehouseClusterMapping.updateMany(
+          {
+            $or: [
+              { warehouse_id: existingWarehouse._id },
+              { warehouse_code: existingWarehouse.warehouse_code }
+            ],
+            deleted_at: null
+          },
+          {
+            $addToSet: {
+              franchise_cluster_ids: cluster._id,
+              franchise_clusters: {
+                cluster_id: cluster._id,
+                cluster_code: cluster.cluster_code,
+                cluster_name: cluster.cluster_name,
+                state_name: cluster.state_name,
+                district_names: cluster.district_names
+              }
             }
           }
-        }
-      );
-    } catch (mapErr) {
-      console.warn('Note: Mapping sync on cluster creation:', mapErr.message);
+        );
+      } catch (mapErr) {
+        console.warn('Note: Mapping sync on cluster creation:', mapErr.message);
+      }
     }
 
     if (goal_config) {
@@ -374,6 +370,16 @@ exports.create_cluster = async (req, res) => {
     });
   } catch (err) {
     console.error('Error in create_cluster:', err);
+    if (err?.code === 11000) {
+      const dupField = Object.keys(err.keyPattern || {})[0] || 'cluster_name';
+      const dupValue = err.keyValue?.[dupField] || '';
+      return res.status(400).json({
+        status: 'error',
+        message: dupField === 'cluster_code'
+          ? `Cluster code "${dupValue}" already exists.`
+          : `Cluster name "${dupValue}" already exists.`,
+      });
+    }
     return res.status(500).json({ status: 'error', message: err.message || 'Internal server error.' });
   }
 };
@@ -493,6 +499,7 @@ exports.update_cluster = async (req, res) => {
       is_shared_territory_allowed,
       agreement_period_years,
       color_code,
+      setup_fee_config,
       reason, // Required if active franchisee exists and territory changes
       goal_config,
     } = req.body;
@@ -548,9 +555,10 @@ exports.update_cluster = async (req, res) => {
     }
 
     if (cluster_name && cluster_name.trim() !== cluster.cluster_name) {
+      const safeNameRegex = cluster_name.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const existing = await FranchiseeCluster.findOne({
         _id: { $ne: cluster._id },
-        cluster_name: { $regex: new RegExp(`^${cluster_name.trim()}$`, 'i') },
+        cluster_name: { $regex: new RegExp(`^${safeNameRegex}$`, 'i') },
         deleted_at: null,
       });
       if (existing) {
@@ -566,6 +574,12 @@ exports.update_cluster = async (req, res) => {
     if (support_bde_ids !== undefined) cluster.support_bde_ids = support_bde_ids;
     if (is_shared_territory_allowed !== undefined) cluster.is_shared_territory_allowed = is_shared_territory_allowed;
     if (agreement_period_years) cluster.setup_fee_config.agreement_duration_years = agreement_period_years;
+    if (setup_fee_config && typeof setup_fee_config === 'object') {
+      cluster.setup_fee_config = {
+        ...(cluster.setup_fee_config?.toObject ? cluster.setup_fee_config.toObject() : cluster.setup_fee_config || {}),
+        ...setup_fee_config,
+      };
+    }
 
     cluster.updated_by = req.user?._id || null;
 
@@ -603,6 +617,16 @@ exports.update_cluster = async (req, res) => {
     });
   } catch (err) {
     console.error('Error in update_cluster:', err);
+    if (err?.code === 11000) {
+      const dupField = Object.keys(err.keyPattern || {})[0] || 'cluster_name';
+      const dupValue = err.keyValue?.[dupField] || '';
+      return res.status(400).json({
+        status: 'error',
+        message: dupField === 'cluster_code'
+          ? `Cluster code "${dupValue}" already exists.`
+          : `Cluster name "${dupValue}" already exists.`,
+      });
+    }
     return res.status(500).json({ status: 'error', message: err.message || 'Internal server error.' });
   }
 };

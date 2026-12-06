@@ -6,11 +6,15 @@ const transporter = nodemailer.createTransport({
     user: process.env.EMAIL_USER,
     pass: process.env.EMAIL_PASS,
   },
+  connectionTimeout: 10000,
+  greetingTimeout: 10000,
+  socketTimeout: 15000,
 });
 
-const sendOTP = async (to, title = "Your Verification Code", message = "Use this OTP to verify your account:", companyName = "", customOtp = null) => {
+const sendOTP = async (to, title = "Your Verification Code", message = "Use this OTP to verify your account:", companyName = "", customOtp = null, expiryMinutes = 5) => {
   try {
     const otp = customOtp || Math.floor(100000 + Math.random() * 900000).toString();
+    const validMinutes = Number.isFinite(Number(expiryMinutes)) && Number(expiryMinutes) > 0 ? Number(expiryMinutes) : 5;
 
     const senderName = companyName ? `${companyName} (via SolarKits)` : "SolarKits Solar Ecosystem";
     const subjectLine = companyName ? `🔐 ${companyName} - OTP Access Code: ${otp}` : `SolarKits - Your 6-Digit Email Verification Code: ${otp}`;
@@ -55,7 +59,7 @@ const sendOTP = async (to, title = "Your Verification Code", message = "Use this
 
               <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px; margin-top: 8px;">
                 <p style="font-size: 12px; color: #64748b; margin: 0; font-weight: 500;">
-                  ⏳ This OTP code expires in <strong>5 minutes</strong>. Please do not share this code with anyone.
+                  ⏳ This OTP code expires in <strong>${validMinutes} minutes</strong>. Please do not share this code with anyone.
                 </p>
               </div>
             </div>

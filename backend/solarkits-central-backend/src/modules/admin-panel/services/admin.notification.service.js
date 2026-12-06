@@ -10,7 +10,6 @@ const sseClients = new Set();
  */
 const addSseClient = (res) => {
   sseClients.add(res);
-  console.log(`[Admin Notifications SSE] Client connected. Total active clients: ${sseClients.size}`);
 };
 
 /**
@@ -18,7 +17,6 @@ const addSseClient = (res) => {
  */
 const removeSseClient = (res) => {
   sseClients.delete(res);
-  console.log(`[Admin Notifications SSE] Client disconnected. Total active clients: ${sseClients.size}`);
 };
 
 /**

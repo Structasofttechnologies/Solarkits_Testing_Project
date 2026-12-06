@@ -92,6 +92,10 @@ const schema = new mongoose.Schema({
   toObject: { virtuals: true }
 });
 
+schema.index({ warehouse_id: 1, status: 1, created_at: -1 });
+schema.index({ supplier_id: 1, status: 1 });
+schema.index({ status: 1, created_at: -1 });
+
 schema.virtual('id').get(function () { return this._id; });
 
 module.exports = db.model('purchase_orders', schema);

@@ -41,10 +41,40 @@ const DEFAULT_PRODUCTS = [
   },
 ];
 
+const getStoreBaseUrl = () => {
+  const isLocal =
+    typeof window !== "undefined" &&
+    (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
+  return import.meta.env.VITE_STORE_URL || (isLocal ? "http://localhost:5179" : "https://store.solarkits.in");
+};
+
+const resolveKitStoreUrl = (item) => {
+  const storeBase = getStoreBaseUrl();
+  if (item?.store_url) return item.store_url;
+
+  const text = `${item?.name || ""} ${item?.tag || ""}`.toLowerCase();
+  if (text.includes("on-grid") || text.includes("on grid") || text.includes("rooftop")) {
+    return `${storeBase}/shop?category=${encodeURIComponent("On-Grid")}`;
+  }
+  if (text.includes("off-grid") || text.includes("off grid") || text.includes("battery")) {
+    return `${storeBase}/shop?category=${encodeURIComponent("Off-Grid")}`;
+  }
+  if (text.includes("hybrid")) {
+    return `${storeBase}/shop?category=${encodeURIComponent("Hybrid")}`;
+  }
+  if (text.includes("bos") || text.includes("mounting")) {
+    return `${storeBase}/shop?category=${encodeURIComponent("BOS")}`;
+  }
+  if (item?.name) {
+    return `${storeBase}/shop?search=${encodeURIComponent(item.name)}`;
+  }
+  return `${storeBase}/shop`;
+};
+
 function ProductCard({ item, index, active }) {
-  const scrollToSteps = () => {
-    const el = document.getElementById("how-it-works");
-    if (el) el.scrollIntoView({ behavior: "smooth" });
+  const openKitInStore = () => {
+    const targetUrl = resolveKitStoreUrl(item);
+    window.open(targetUrl, "_blank", "noopener,noreferrer");
   };
 
   const icons = ["🏠", "🔋", "⚡", "📦", "🏭", "🌾"];
@@ -67,10 +97,11 @@ function ProductCard({ item, index, active }) {
         boxShadow: "0 2px 16px rgba(0,0,0,0.06)",
         border: "1.5px solid #f1f5f9",
         transition: "all 0.3s ease",
-        cursor: "default",
+        cursor: "pointer",
         display: "flex",
         flexDirection: "column",
       }}
+      onClick={openKitInStore}
       onMouseEnter={(e) => {
         e.currentTarget.style.transform = "translateY(-6px)";
         e.currentTarget.style.boxShadow = "0 20px 50px rgba(26,59,139,0.12)";
@@ -108,12 +139,15 @@ function ProductCard({ item, index, active }) {
         </div>
       )}
       <div
-        onClick={scrollToSteps}
+        onClick={(e) => {
+          e.stopPropagation();
+          openKitInStore();
+        }}
         style={{ display: "flex", alignItems: "center", gap: "6px", color: "#253880", fontSize: "0.85rem", fontWeight: 700, transition: "gap 0.2s", cursor: "pointer" }}
         onMouseEnter={(e) => e.currentTarget.style.gap = "10px"}
         onMouseLeave={(e) => e.currentTarget.style.gap = "6px"}
       >
-        Learn How It Works <FiArrowRight />
+        Explore in Solar Store <FiArrowRight />
       </div>
     </motion.div>
   );
@@ -145,7 +179,7 @@ export default function ProductsSection({ productsConfig }) {
     <section
       id="products"
       ref={sectionRef}
-      style={{ background: "#f0f6ff", padding: "96px 28px", position: "relative", overflow: "hidden" }}
+      style={{ background: "#f0f6ff", padding: "clamp(48px, 7vw, 96px) clamp(16px, 4vw, 28px)", position: "relative", overflow: "hidden" }}
     >
       {/* Decorative circles */}
       <div style={{ position: "absolute", top: "-80px", right: "-80px", width: "300px", height: "300px", borderRadius: "50%", background: "rgba(26,59,139,0.05)", pointerEvents: "none" }} />
@@ -174,12 +208,12 @@ export default function ProductsSection({ productsConfig }) {
           </p>
         </motion.div>
 
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "20px", marginBottom: "48px" }}>
-          {items.map((item, i) => (
-            <ProductCard key={item.name || i} item={item} index={i} active={active} />
-          ))}
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 260px), 1fr))", gap: "20px", marginBottom: "48px" }}>
+            {items.map((item, i) => (
+              <ProductCard key={item.name || i} item={item} index={i} active={active} />
+            ))}
+          </div>
         </div>
-      </div>
     </section>
   );
 }

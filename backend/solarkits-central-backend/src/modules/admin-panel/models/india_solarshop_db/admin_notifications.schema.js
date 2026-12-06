@@ -6,7 +6,7 @@ const schema = new mongoose.Schema({
   message: { type: String, required: true, trim: true, maxlength: 1000 },
   category: {
     type: String,
-    enum: ['configuration', 'orders', 'payments', 'inventory', 'service_tickets', 'system', 'general', 'epc', 'bde', 'leads'],
+    enum: ['configuration', 'orders', 'payments', 'inventory', 'service_tickets', 'system', 'general', 'epc', 'bde', 'leads', 'marketing'],
     default: 'general',
     index: true,
   },
@@ -26,6 +26,8 @@ const schema = new mongoose.Schema({
   toJSON: { virtuals: true },
   toObject: { virtuals: true },
 });
+
+schema.index({ 'metadata.alert_type': 1, 'metadata.cluster_id': 1, is_read: 1, deleted_at: 1 });
 
 schema.virtual('id').get(function () {
   return this._id;

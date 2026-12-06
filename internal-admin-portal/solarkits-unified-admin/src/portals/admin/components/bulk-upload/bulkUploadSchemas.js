@@ -3,7 +3,7 @@
  * and specialized module requirements across Admin & Marketing.
  */
 
-const EMAIL_RX = /^[A-Za-z0-9._%+&-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
+import { validateLeadEmail, validateLeadPhone } from './parseSpreadsheetFile';
 
 export const EPC_DIRECTORY_FIELD_OPTIONS = [
   {
@@ -13,7 +13,7 @@ export const EPC_DIRECTORY_FIELD_OPTIONS = [
     required: true,
     category: 'Required',
     sample: 'Apex Solar Solutions',
-    aliases: ['company', 'company_name', 'firm_name', 'epc_name', 'business_name', 'organization'],
+    aliases: ['company', 'company_name', 'firm_name', 'firm', 'epc_name', 'business_name', 'organization', 'vendor', 'vendor_firm', 'vendor_name'],
   },
   {
     key: 'email',
@@ -22,10 +22,11 @@ export const EPC_DIRECTORY_FIELD_OPTIONS = [
     required: true,
     category: 'Required',
     sample: 'contact@apexsolar.in',
-    aliases: ['email_id', 'email_address', 'mail', 'e_mail'],
+    aliases: ['email_id', 'email_address', 'listed_email', 'vendor_email', 'mail', 'e_mail'],
     validate: (val, _row, _defaults, fieldMeta) => {
       if (!val) return fieldMeta?.required ? 'Email Address is required' : '';
-      return EMAIL_RX.test(val) ? '' : 'Invalid email format';
+      const check = validateLeadEmail(val);
+      return check.valid ? '' : check.reason;
     },
   },
   {
@@ -36,7 +37,7 @@ export const EPC_DIRECTORY_FIELD_OPTIONS = [
     category: 'Required',
     defaultKey: 'default_state',
     sample: 'Maharashtra',
-    aliases: ['state', 'working_states', 'states', 'province'],
+    aliases: ['state', 'working_states', 'states', 'province', 'state_ut_roster', 'state_ut', 'state_roster'],
   },
   {
     key: 'mobile_number',
@@ -45,7 +46,7 @@ export const EPC_DIRECTORY_FIELD_OPTIONS = [
     required: false,
     category: 'Contact',
     sample: '9823012345',
-    aliases: ['phone', 'phone_number', 'mobile', 'whatsapp', 'whatsapp_number', 'contact_no'],
+    aliases: ['phone', 'phone_number', 'mobile', 'listed_mobile', 'listed_phone', 'vendor_mobile', 'whatsapp', 'whatsapp_number', 'contact_no'],
   },
   {
     key: 'gst_number',
@@ -125,6 +126,15 @@ export const EPC_DIRECTORY_FIELD_OPTIONS = [
     aliases: ['lead_source', 'channel'],
   },
   {
+    key: 'group',
+    label: 'Kit / Lead Group',
+    description: 'Optional kit-wise or custom group (e.g. 1 kW Group, 3 kW Group)',
+    required: false,
+    category: 'Classification',
+    sample: '3 kW Group',
+    aliases: ['group_name', 'groups', 'kit_group', 'kit_capacity'],
+  },
+  {
     key: 'remarks',
     label: 'Campaign Note / Remarks',
     description: 'Custom note (or default)',
@@ -174,11 +184,17 @@ export const EPC_LEAD_FIELD_OPTIONS = [
   {
     key: 'email',
     label: 'Email Address',
-    description: 'Contractor email (optional check)',
+    description: 'Contractor email (validates fake/invalid emails)',
     required: false,
+    alwaysValidate: true,
     category: 'Optional',
     sample: 'info@suntechsolar.in',
     aliases: ['email_id', 'email_address', 'mail', 'e_mail'],
+    validate: (val, _row, _defaults, fieldMeta) => {
+      if (!val) return fieldMeta?.required ? 'Email Address is required' : '';
+      const check = validateLeadEmail(val);
+      return check.valid ? '' : check.reason;
+    },
   },
   {
     key: 'contact_person',
@@ -248,6 +264,15 @@ export const EPC_LEAD_FIELD_OPTIONS = [
     defaultKey: 'default_epc_type',
     sample: 'Verified EPC',
     aliases: ['type', 'category', 'classification', 'classification_type'],
+  },
+  {
+    key: 'group',
+    label: 'Kit / Custom Group',
+    description: 'Optional group tag (e.g. 1 kW Group, 3 kW Group)',
+    required: false,
+    category: 'Classification',
+    sample: '3 kW Group',
+    aliases: ['group_name', 'kit_group', 'kit_size', 'kw_group', 'groups'],
   },
   {
     key: 'lead_source',
@@ -358,11 +383,17 @@ export const SEGMENT_LEAD_FIELD_OPTIONS = [
   {
     key: 'email',
     label: 'Email Address',
-    description: 'Lead email address (optional)',
+    description: 'Lead email address (validates fake/invalid emails)',
     required: false,
+    alwaysValidate: true,
     category: 'Contact',
     sample: 'mahadev@solar.in',
     aliases: ['email_id', 'email_address', 'mail', 'e_mail'],
+    validate: (val, _row, _defaults, fieldMeta) => {
+      if (!val) return fieldMeta?.required ? 'Email Address is required' : '';
+      const check = validateLeadEmail(val);
+      return check.valid ? '' : check.reason;
+    },
   },
   {
     key: 'company_name',
@@ -464,5 +495,204 @@ export const SEGMENT_LEAD_PRESETS = [
     id: 'all',
     label: 'All Fields',
     keys: SEGMENT_LEAD_FIELD_OPTIONS.map((f) => f.key),
+  },
+];
+
+export const LEAD_MARKETING_FIELD_OPTIONS = [
+  {
+    key: 'company_name',
+    label: 'Company / Firm Name',
+    description: 'Company, EPC, or Franchise prospect name',
+    required: true,
+    category: 'Required',
+    sample: 'SunTech Solar Energy',
+    aliases: ['company', 'name', 'firm_name', 'epc_name', 'business_name', 'organization', 'enterprise', 'party_name'],
+  },
+  {
+    key: 'contact_person',
+    label: 'Contact Person',
+    description: 'Proprietor, director, or primary contact name',
+    required: false,
+    category: 'Contact',
+    sample: 'Karan Patel',
+    aliases: ['full_name', 'contact_name', 'owner_name', 'owner', 'proprietor', 'person', 'director'],
+  },
+  {
+    key: 'mobile_number',
+    label: 'Mobile Number',
+    description: 'Contact mobile / WhatsApp number (or provide Email)',
+    required: false,
+    alwaysValidate: true,
+    category: 'Contact',
+    sample: '9825012345',
+    aliases: ['phone', 'phone_number', 'mobile', 'mob', 'whatsapp', 'whatsapp_number', 'contact_no', 'tel'],
+    validate: (val, row, defaults, fieldMeta) => {
+      const cleanVal = String(val || '').trim();
+      const emailCheck = validateLeadEmail(row?.email);
+      if (!cleanVal) {
+        if (fieldMeta?.required) return 'Mobile Number is required';
+        if (!emailCheck.valid) return 'Provide valid Mobile Number or Email Address';
+        return '';
+      }
+      const country = String(row?.country_name || defaults?.default_country || 'India').trim();
+      const check = validateLeadPhone(cleanVal, { country });
+      return check.valid ? '' : check.reason;
+    },
+  },
+  {
+    key: 'email',
+    label: 'Email Address',
+    description: 'Lead email address (required if Mobile is empty)',
+    required: false,
+    alwaysValidate: true,
+    category: 'Contact',
+    sample: 'info@suntechsolar.in',
+    aliases: ['email_id', 'email_address', 'mail', 'e_mail'],
+    validate: (val, _row, _defaults, fieldMeta) => {
+      const cleanVal = String(val || '').trim();
+      if (!cleanVal) return fieldMeta?.required ? 'Email Address is required' : '';
+      const check = validateLeadEmail(cleanVal);
+      return check.valid ? '' : check.reason;
+    },
+  },
+  {
+    key: 'country_code',
+    label: 'Country Code',
+    description: 'Dial code (default: +91)',
+    required: false,
+    category: 'Contact',
+    sample: '+91',
+    aliases: ['dial_code', 'isd', 'phone_code', 'code'],
+  },
+  {
+    key: 'gst_number',
+    label: 'GSTIN / GST Number',
+    description: '15-char Tax ID (Extract & Validate)',
+    required: false,
+    category: 'Tax / GST',
+    highlight: true,
+    sample: '24AAECS1234B1Z5',
+    aliases: ['gstin', 'gst', 'gst_no', 'tax_id'],
+  },
+  {
+    key: 'country_name',
+    label: 'Country',
+    description: 'Lead country (fallback: Step 2 Default Country)',
+    required: false,
+    category: 'Territory',
+    defaultKey: 'default_country',
+    sample: 'India',
+    aliases: ['country', 'nation'],
+  },
+  {
+    key: 'state_name',
+    label: 'State',
+    description: 'State (auto-inferred from District or Step 2 default)',
+    required: false,
+    category: 'Territory',
+    defaultKey: 'default_state',
+    sample: 'Gujarat',
+    aliases: ['state', 'province', 'pradesh', 'region'],
+  },
+  {
+    key: 'district_name',
+    label: 'District / City',
+    description: 'District, city, or taluka (auto-resolves Cluster & State)',
+    required: false,
+    category: 'Territory',
+    defaultKey: 'default_district',
+    sample: 'Surat',
+    aliases: ['district', 'city', 'dist', 'taluka', 'town', 'tehsil', 'location'],
+  },
+  {
+    key: 'cluster_name',
+    label: 'Solarkits Cluster',
+    description: 'Auto-assigned from District & State (or Step 2 default)',
+    required: false,
+    category: 'Territory',
+    defaultKey: 'default_cluster',
+    sample: 'Surat Region',
+    aliases: ['cluster', 'cluster_code', 'territory_cluster', 'zone'],
+  },
+  {
+    key: 'pincode',
+    label: 'Pincode / Postal',
+    description: '6-digit postal code',
+    required: false,
+    category: 'Location',
+    sample: '395001',
+    aliases: ['pin', 'postal_code', 'zip', 'zipcode'],
+  },
+  {
+    key: 'address_line',
+    label: 'Office / Shop Address',
+    description: 'Premises street or landmark',
+    required: false,
+    category: 'Location',
+    sample: 'Ring Road, Surat',
+    aliases: ['address', 'street', 'shop_address', 'office_address'],
+  },
+  {
+    key: 'assigned_bde',
+    label: 'Assigned BDE',
+    description: 'BDE name, email, or code (or Step 2 default)',
+    required: false,
+    category: 'Ownership',
+    defaultKey: 'default_bde_name',
+    sample: 'Rahul Sharma',
+    aliases: ['bde', 'assigned_bde_name', 'assigned_bde_id', 'bde_name', 'sales', 'executive', 'representative'],
+  },
+  {
+    key: 'lead_source',
+    label: 'Lead Source',
+    description: 'e.g. upload, website, exhibition (or default)',
+    required: false,
+    category: 'Source',
+    defaultKey: 'default_lead_source',
+    sample: 'upload',
+    aliases: ['source', 'platform', 'channel', 'campaign_name', 'origin'],
+  },
+  {
+    key: 'lead_status',
+    label: 'Lead Status',
+    description: 'Pipeline stage (e.g. New, Contacted, Interested)',
+    required: false,
+    category: 'Pipeline',
+    defaultKey: 'default_lead_status',
+    sample: 'New',
+    aliases: ['status', 'stage', 'disposition'],
+  },
+  {
+    key: 'remarks',
+    label: 'Remarks / Notes',
+    description: 'Campaign note or inquiry summary',
+    required: false,
+    category: 'Notes',
+    defaultKey: 'default_remarks',
+    sample: 'Interested in Franchise / Bulk Solar Kits',
+    aliases: ['notes', 'comment', 'query_message', 'description'],
+  },
+];
+
+export const LEAD_MARKETING_PRESETS = [
+  {
+    id: 'core',
+    label: 'Core CRM + Geo',
+    keys: ['company_name', 'contact_person', 'mobile_number', 'email', 'state_name', 'district_name', 'cluster_name'],
+  },
+  {
+    id: 'with_gst_bde',
+    label: 'With GST & BDE',
+    keys: ['company_name', 'contact_person', 'mobile_number', 'email', 'gst_number', 'state_name', 'district_name', 'cluster_name', 'assigned_bde', 'lead_source'],
+  },
+  {
+    id: 'minimal',
+    label: 'Minimal (Company + Contact)',
+    keys: ['company_name', 'mobile_number', 'email'],
+  },
+  {
+    id: 'all',
+    label: 'All Fields',
+    keys: LEAD_MARKETING_FIELD_OPTIONS.map((f) => f.key),
   },
 ];

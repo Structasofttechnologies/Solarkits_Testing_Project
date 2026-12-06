@@ -118,8 +118,8 @@ function StarRating({ rating, size = "text-sm" }) {
         <FiStar
           key={index}
           className={`${size} ${index < rating
-              ? "fill-orange-400 text-orange-400"
-              : "fill-gray-100 text-gray-200"
+            ? "fill-orange-400 text-orange-400"
+            : "fill-gray-100 text-gray-200"
             }`}
         />
       ))}
@@ -135,14 +135,12 @@ function TestimonialCard({ testimonial }) {
       viewport={{ once: true, amount: 0.2 }}
       whileHover={{ y: -8 }}
       transition={{ duration: 0.35 }}
-      className="group relative flex h-full min-h-[440px] flex-col overflow-hidden rounded-3xl border border-gray-100 bg-white p-6 shadow-md transition-shadow duration-300 hover:shadow-2xl md:p-7"
+      className="group relative flex h-full min-h-[340px] sm:min-h-[410px] flex-col overflow-hidden rounded-3xl border border-gray-100 bg-white p-5 sm:p-6 shadow-md transition-shadow duration-300 hover:shadow-2xl md:p-7"
     >
       {/* Decorative quote icon */}
       <RiDoubleQuotesL className="absolute right-5 top-4 text-7xl text-primary-50 transition-transform duration-300 group-hover:rotate-6 group-hover:scale-110" />
 
-      <div className="relative z-10 mb-6 flex items-center justify-between">
-        <StarRating rating={testimonial.rating} size="text-base" />
-
+      <div className="relative z-10 mb-6 flex items-center justify-end">
         <span className="flex items-center gap-1 rounded-full bg-green-50 px-3 py-1.5 text-[11px] font-bold text-green-600">
           <FiCheckCircle />
           Verified
@@ -165,26 +163,27 @@ function TestimonialCard({ testimonial }) {
             {testimonial.system}
           </span>
         </div>
-
-        <div className="flex items-center justify-between gap-3 rounded-xl bg-green-50 px-3.5 py-2.5">
-          <span className="flex items-center gap-1.5 text-xs font-semibold text-gray-500">
-            <FiTrendingDown className="text-green-600" />
-            Monthly savings
-          </span>
-
-          <span className="text-xs font-extrabold text-green-600">
-            {testimonial.savings}
-          </span>
-        </div>
       </div>
 
       {/* Customer information */}
       <div className="flex items-center gap-3 border-t border-gray-100 pt-5">
-        <div
-          className={`grid h-12 w-12 flex-shrink-0 place-items-center rounded-full bg-gradient-to-br text-sm font-extrabold text-white shadow-md ${testimonial.color}`}
-        >
-          {testimonial.initials}
-        </div>
+        {testimonial.image ? (
+          <img
+            src={
+              testimonial.image.startsWith("http") || testimonial.image.startsWith("data:")
+                ? testimonial.image
+                : `${import.meta.env.VITE_API_URL?.replace(/\/api\/?$/, "") || import.meta.env.VITE_BACKEND_URL || "http://localhost:5000"}${testimonial.image.startsWith("/") ? "" : "/"}${testimonial.image}`
+            }
+            alt={testimonial.name || "Customer"}
+            className="h-12 w-12 flex-shrink-0 rounded-full object-cover border border-primary-100 shadow-md"
+          />
+        ) : (
+          <div
+            className={`grid h-12 w-12 flex-shrink-0 place-items-center rounded-full bg-gradient-to-br text-sm font-extrabold text-white shadow-md ${testimonial.color || "from-blue-500 to-indigo-600"}`}
+          >
+            {testimonial.initials || (testimonial.name ? testimonial.name.split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase() : "SK")}
+          </div>
+        )}
 
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
@@ -249,63 +248,9 @@ export default function TestimonialsSection({ testimonialsConfig }) {
           </p>
         </motion.div>
 
-        {/* Overall ratings */}
-        <motion.div
-          initial={{ opacity: 0, y: 25 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true, amount: 0.2 }}
-          transition={{ duration: 0.6 }}
-          className="mb-12 rounded-3xl border border-white bg-white/80 p-6 shadow-lg backdrop-blur-sm md:p-8"
-        >
-          <div className="flex flex-col items-center gap-8 lg:flex-row">
-            <div className="flex-shrink-0 text-center lg:w-52">
-              <div className="font-heading text-6xl font-extrabold leading-none text-navy">
-                {overallRating}
-              </div>
-
-              <div className="my-2 flex justify-center">
-                <StarRating rating={5} size="text-xl" />
-              </div>
-
-              <p className="text-xs font-medium text-gray-400">
-                {reviewCount}
-              </p>
-            </div>
-
-            <div className="hidden h-24 w-px bg-gray-200 lg:block" />
-
-            <div className="grid w-full grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {platforms.map((item, idx) => (
-                <div
-                  key={item.platform || idx}
-                  className="rounded-2xl border border-gray-100 bg-white p-4 text-center transition-all duration-300 hover:-translate-y-1 hover:shadow-md"
-                >
-                  <p
-                    className={`mx-auto mb-2 w-fit rounded-full px-3 py-1 text-xs font-bold ${item.color || "bg-blue-50 text-blue-600"}`}
-                  >
-                    {item.platform}
-                  </p>
-
-                  <div className="flex items-center justify-center gap-1">
-                    <span className="text-xl font-extrabold text-navy">
-                      {item.rating}
-                    </span>
-
-                    <FiStar className="fill-orange-400 text-orange-400" />
-                  </div>
-
-                  <p className="mt-1 text-[11px] text-gray-400">
-                    {item.reviews}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </motion.div>
-
         {/* Testimonials slider */}
         <Swiper
-          key={items.map((t, i) => `${t.id || i}-${t.name}`).join('_')}
+          key={items.map((t, i) => `${t.id || i}-${t.name}-${t.image || ""}`).join('_')}
           modules={[Autoplay, Pagination]}
           loop={items.length > 2}
           grabCursor

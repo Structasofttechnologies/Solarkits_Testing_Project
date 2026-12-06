@@ -14,6 +14,7 @@ const schema = new mongoose.Schema({
   epc_type_id:     { type: mongoose.Schema.Types.ObjectId, ref: 'epc_types', default: null },
   reviewed_by:     { type: mongoose.Schema.Types.ObjectId, default: null }, 
   reviewed_at:     { type: Date, default: null },
+  signup_ip:       { type: String, default: null, trim: true, index: true },
   deleted_at:      { type: Date, default: null }
 }, { 
   collection: 'epc_signup_requests', 

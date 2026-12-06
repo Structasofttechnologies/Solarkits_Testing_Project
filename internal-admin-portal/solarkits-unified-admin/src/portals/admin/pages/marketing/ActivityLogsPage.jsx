@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   FaHistory,
   FaSearch,
@@ -12,87 +12,46 @@ import {
   FaEye,
   FaTimes
 } from 'react-icons/fa';
+import { fetchMarketingActivityLogs } from './services/marketingDataService';
 
 export default function ActivityLogsPage() {
   const [search, setSearch] = useState('');
   const [selectedAction, setSelectedAction] = useState('ALL');
   const [selectedLog, setSelectedLog] = useState(null);
+  const [logs, setLogs] = useState([]);
 
-  const [logs] = useState([
-    {
-      _id: 'log-001',
-      timestamp: '18 Nov 2026, 08:30 PM',
-      user: { name: 'Rahil Sunnovative', role: 'Super Admin', initials: 'RS' },
-      action: 'Campaign Launched',
-      target: 'Diwali 3kW EPC Wholesale Flash Sale (CMP-2026-11-001)',
-      ipAddress: '103.21.58.14',
-      location: 'Mumbai, MH',
-      status: 'Success',
-      details: 'Dispatched 9,840 deduplicated messages across Bhiwandi & Pune clusters via WhatsApp API and SMTP Sender #1.'
-    },
-    {
-      _id: 'log-002',
-      timestamp: '18 Nov 2026, 06:15 PM',
-      user: { name: 'Pooja Verma', role: 'Campaign Manager', initials: 'PV' },
-      action: 'Template Approved & Saved',
-      target: 'Commercial Kit 3kW Diwali Slashed Price',
-      ipAddress: '49.36.120.45',
-      location: 'Pune, MH',
-      status: 'Success',
-      details: 'Updated HTML markup with verified solar kit pricing: ₹1,35,000 and updated tracking URL.'
-    },
-    {
-      _id: 'log-003',
-      timestamp: '18 Nov 2026, 04:45 PM',
-      user: { name: 'Amitabh Sen', role: 'Operations Head', initials: 'AS' },
-      action: 'Sender Added',
-      target: 'WhatsApp Business Number (+91 98200 12345)',
-      ipAddress: '115.111.45.9',
-      location: 'Bhiwandi, MH',
-      status: 'Success',
-      details: 'Registered Meta Cloud API Phone Number ID: 109283746519283 with high-volume tier.'
-    },
-    {
-      _id: 'log-004',
-      timestamp: '18 Nov 2026, 02:10 PM',
-      user: { name: 'Rahil Sunnovative', role: 'Super Admin', initials: 'RS' },
-      action: 'Form Mapping Updated',
-      target: 'Become Solar EPC Partner Form (#FRM-EPC-01)',
-      ipAddress: '103.21.58.14',
-      location: 'Mumbai, MH',
-      status: 'Success',
-      details: 'Mapped UTM parameters utm_source, utm_campaign, and set SLA routing to Bhiwandi BDE desk.'
-    },
-    {
-      _id: 'log-005',
-      timestamp: '17 Nov 2026, 11:20 PM',
-      user: { name: 'System Scheduler', role: 'Cron Daemon', initials: 'SYS' },
-      action: 'Auto-Pause Triggered',
-      target: 'Rajasthan Solar Subsidy Push (CMP-2026-11-004)',
-      ipAddress: '127.0.0.1 (Local)',
-      location: 'Server Core',
-      status: 'Warning',
-      details: 'Bounce rate reached 5.2% due to invalid mobile list from external vendor. Dispatch automatically halted.'
-    },
-    {
-      _id: 'log-006',
-      timestamp: '17 Nov 2026, 05:40 PM',
-      user: { name: 'Pooja Verma', role: 'Campaign Manager', initials: 'PV' },
-      action: 'MIS Report Exported',
-      target: 'Campaign Performance & Conversion Analytics (XLSX)',
-      ipAddress: '49.36.120.45',
-      location: 'Pune, MH',
-      status: 'Success',
-      details: 'Downloaded full 6-stage funnel attribution report for FY 2026-27 Q3 management review.'
-    }
-  ]);
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      try {
+        const res = await fetchMarketingActivityLogs();
+        const items = Array.isArray(res) ? res : (res?.logs || res?.data || []);
+        if (mounted) {
+          setLogs(items.map((l, idx) => ({
+            _id: l._id || `log-${idx}`,
+            timestamp: l.timestamp || (l.created_at ? new Date(l.created_at).toLocaleString('en-IN') : ''),
+            user: l.user || { name: l.actor_name || 'System', role: l.actor_role || 'Admin', initials: (l.actor_name || 'SY').slice(0, 2).toUpperCase() },
+            action: l.action || '',
+            target: l.target || '',
+            ipAddress: l.ipAddress || l.ip_address || '-',
+            location: l.location || '-',
+            status: l.status || 'Success',
+            details: l.details || ''
+          })));
+        }
+      } catch (err) {
+        console.error('Failed to load marketing activity logs:', err);
+      }
+    })();
+    return () => { mounted = false; };
+  }, []);
 
   const filtered = logs.filter(item => {
     const matchesSearch =
-      item.action.toLowerCase().includes(search.toLowerCase()) ||
-      item.target.toLowerCase().includes(search.toLowerCase()) ||
-      item.user.name.toLowerCase().includes(search.toLowerCase()) ||
-      item.ipAddress.includes(search);
+      (item.action || '').toLowerCase().includes(search.toLowerCase()) ||
+      (item.target || '').toLowerCase().includes(search.toLowerCase()) ||
+      (item.user?.name || '').toLowerCase().includes(search.toLowerCase()) ||
+      (item.ipAddress || '').includes(search);
 
     const matchesAction =
       selectedAction === 'ALL' ||

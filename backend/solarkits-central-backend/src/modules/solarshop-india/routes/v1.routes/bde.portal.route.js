@@ -14,6 +14,7 @@ const { verify_bde_auth } = require('../../middlewares/verify_bde_auth');
 const handler = require('../../controller/bde.portal.handler');
 const employeeHandler = require('../../../admin-panel/controller/store.setup.employee.handler');
 const epcTypesHandler = require('../../../admin-panel/controller/epc.types.handler');
+const groupCatalogCtrl = require('../../../admin-panel/marketing/controllers/groupCatalog.controller');
 const { upload_any_files } = require('../../../admin-panel/utils/upload.files');
 
 const proofUpload = upload_any_files('public/uploads/store_setup', 10);
@@ -54,6 +55,7 @@ router.post('/store-setup/:id/delay-request', verify_bde_auth, proofUpload, empl
 // ── Franchisee Pipeline (Legacy / Store Prospect Leads) ───────────────────────
 router.post('/leads/create', verify_bde_auth, handler.create_bde_lead);
 router.get('/leads/list', verify_bde_auth, handler.list_bde_leads);
+router.post('/leads/:id/archive', verify_bde_auth, handler.archive_bde_lead);
 router.get('/leads/detail/:id', verify_bde_auth, handler.get_bde_lead_detail);
 router.put('/leads/update/:id', verify_bde_auth, handler.update_bde_lead);
 router.get('/leads/activity/:id', verify_bde_auth, handler.get_lead_activities);
@@ -65,10 +67,13 @@ router.get('/pipeline', verify_bde_auth, handler.get_bde_pipeline);
 
 // ── 1 & 2. EPC Leads Management & Master Classification Types ────────────────
 router.get('/epc-types/active', epcTypesHandler.list_active_epc_types);
+router.get('/epc-leads/groups', verify_bde_auth, groupCatalogCtrl.getGroups);
+router.post('/epc-leads/groups', verify_bde_auth, groupCatalogCtrl.createGroup);
 router.post('/epc-leads/create', verify_bde_auth, handler.create_epc_lead);
 router.post('/epc-leads/bulk-create', verify_bde_auth, handler.bulk_create_epc_leads);
 router.get('/epc-leads/clusters', verify_bde_auth, handler.get_epc_lead_clusters);
 router.get('/epc-leads/list', verify_bde_auth, handler.list_epc_leads);
+router.post('/epc-leads/:id/archive', verify_bde_auth, handler.archive_epc_lead);
 router.get('/epc-leads/detail/:id', verify_bde_auth, handler.get_epc_lead_detail);
 router.put('/epc-leads/update/:id', verify_bde_auth, handler.update_epc_lead);
 router.post('/epc-leads/follow-up/:id', verify_bde_auth, handler.schedule_epc_follow_up);
@@ -77,12 +82,14 @@ router.put('/epc-leads/status/:id', verify_bde_auth, handler.update_epc_lead_sta
 // ── 3 & 4. GST-Based EPC Onboarding & Franchisee Assignment ───────────────────
 router.post('/epc/verify-gst', verify_bde_auth, handler.verify_epc_gstin);
 router.post('/epc/onboard-with-gst', verify_bde_auth, handler.onboard_epc_with_gst);
+router.post('/epc/share-credentials', verify_bde_auth, handler.share_epc_credentials);
 router.get('/epc/eligible-franchisees', verify_bde_auth, handler.get_eligible_franchisees_for_epc);
 router.post('/epc/assign-franchisee', verify_bde_auth, handler.assign_epc_to_franchisee);
 
 // Legacy EPC endpoints (backward-compatible)
 router.get('/epc/stats', verify_bde_auth, handler.get_bde_epc_stats);
 router.get('/epc/list', verify_bde_auth, handler.get_bde_epc_list);
+router.post('/epc/:id/archive', verify_bde_auth, handler.archive_epc_by_bde);
 router.post('/epc/onboard', verify_bde_auth, handler.onboard_epc);
 router.get('/epc/franchise-partners', verify_bde_auth, handler.get_bde_franchise_partners);
 router.post('/epc/assign-partner', verify_bde_auth, handler.assign_franchise_partner);
@@ -90,6 +97,7 @@ router.post('/epc/assign-partner', verify_bde_auth, handler.assign_franchise_par
 // ── 5 & 6. Franchisee Network, Goal vs Achievement & Performance ──────────────
 router.get('/franchisees', verify_bde_auth, handler.get_my_franchisees);
 router.get('/franchisees/performance', verify_bde_auth, handler.get_franchisee_performance);
+router.post('/franchisees/:id/archive', verify_bde_auth, handler.archive_franchisee_by_bde);
 
 // ── 7. Franchisee Order History ───────────────────────────────────────────────
 router.get('/franchisees/:id/orders', verify_bde_auth, handler.get_franchisee_order_history);
@@ -118,6 +126,14 @@ router.post('/po/:id/validate', verify_bde_auth, handler.validate_bde_po);
 router.post('/po/:id/reorder', verify_bde_auth, handler.reorder_bde_po);
 router.get('/po/detail/:id', verify_bde_auth, handler.get_bde_po_detail);
 router.get('/shop-hierarchy', verify_bde_auth, require('../../controller/v1.handlers/shop.handler').get_shop_hierarchy);
+
+// ── 13B. BDE PO Quote Requests (Admin-Approved PO Quote Flow) ─────────────────
+const epcPoQuotesHandler = require('../../controller/epc.po.quotes.handler');
+router.get('/po-quotes/preview-terms', verify_bde_auth, epcPoQuotesHandler.preview_po_terms);
+router.post('/po-quotes/request', verify_bde_auth, epcPoQuotesHandler.submit_po_quote_request);
+router.get('/po-quotes', verify_bde_auth, epcPoQuotesHandler.list_my_po_quote_requests);
+router.get('/po-quotes/:id', verify_bde_auth, epcPoQuotesHandler.get_po_quote_request_detail);
+router.get('/po-quotes/:id/pdf', verify_bde_auth, epcPoQuotesHandler.download_po_quote_pdf);
 
 // ── 14. EPC Customer Store Behavior Analytics & Profile Behavior ──────────────
 const epcAnalyticsController = require('../../../admin-panel/controller/epc.analytics.controller');

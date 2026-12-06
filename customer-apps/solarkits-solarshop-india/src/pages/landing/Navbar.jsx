@@ -22,7 +22,7 @@ const NAV_SECTIONS = [
   { label: "Industry Solutions", href: "/industries", icon: FiGrid, badge: "Showcase" },
   { label: "Products", href: "#products", icon: FiLayers },
   { label: "Why SolarKits", href: "#why-choose", icon: FiCheckCircle },
-  { label: "How It Works", href: "#how-it-works", icon: FiHelpCircle },
+  { label: "How It Works", href: "/how-it-works", icon: FiHelpCircle },
 ];
 
 const EXTERNAL_LINKS = [
@@ -60,6 +60,10 @@ export default function Navbar() {
         setActiveSection("industries");
         return;
       }
+      if (location.pathname === "/how-it-works") {
+        setActiveSection("how-it-works");
+        return;
+      }
 
       // Simple active section detector
       const sections = ["hero", "products", "why-choose", "how-it-works"];
@@ -76,6 +80,8 @@ export default function Navbar() {
 
     if (location.pathname === "/industries" || location.pathname.startsWith("/industries/")) {
       setActiveSection("industries");
+    } else if (location.pathname === "/how-it-works") {
+      setActiveSection("how-it-works");
     }
 
     window.addEventListener("scroll", handleScroll, { passive: true });
@@ -171,23 +177,19 @@ export default function Navbar() {
         }}
       >
         <div
+          className="px-4 sm:px-7 h-16 md:h-[74px]"
           style={{
             maxWidth: "1440px",
             margin: "0 auto",
-            padding: "0 28px",
-            height: "74px",
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
-            gap: "20px",
+            gap: "12px",
           }}
         >
           {/* Brand Logo */}
           <div
-            onClick={() => {
-              setMenuOpen(false);
-              window.scrollTo({ top: 0, behavior: "smooth" });
-            }}
+            onClick={() => handleNavClick("/")}
             style={{
               display: "flex",
               alignItems: "center",
@@ -200,11 +202,8 @@ export default function Navbar() {
             <img
               src={logo}
               alt="SolarKits India"
+              className="h-7 sm:h-9 w-auto object-contain block"
               style={{
-                height: "36px",
-                width: "auto",
-                objectFit: "contain",
-                display: "block",
                 transition: "transform 0.2s ease",
               }}
               onMouseEnter={(e) => (e.currentTarget.style.transform = "scale(1.03)")}
@@ -226,6 +225,7 @@ export default function Navbar() {
             {NAV_SECTIONS.map((link) => {
               const isCurrent =
                 (link.href === "/industries" && (location.pathname === "/industries" || location.pathname.startsWith("/industries/"))) ||
+                (link.href === "/how-it-works" && location.pathname === "/how-it-works") ||
                 (link.href === "/" && location.pathname === "/" && activeSection === "hero") ||
                 (link.href.startsWith("#") && location.pathname === "/" && activeSection === link.href.substring(1));
 

@@ -14,6 +14,9 @@ const permissiveAuth = (req, res, next) => {
 // 1. Filter Bootstrap Options (States, Districts, EPC Types, BDEs, Kits, Campaigns)
 router.get('/bootstrap', permissiveAuth, controller.get_dashboard_bootstrap);
 
+// 1B. Consolidated Dashboard Summary (Single-request batch for all sections)
+router.get('/summary', permissiveAuth, controller.get_dashboard_summary);
+
 // 2. Overview 14 KPI Cards (Current vs Previous Period Comparison)
 router.get('/overview', permissiveAuth, controller.get_overview_kpis);
 
@@ -52,5 +55,9 @@ router.get('/drill-down', permissiveAuth, controller.get_drill_down_records);
 
 // 13. Insights & Suggestive AI
 router.get('/insights-ai', permissiveAuth, controller.get_insights_ai);
+
+// 14. Admin EPC Active Window Settings
+router.get('/epc-settings', permissiveAuth, controller.get_epc_settings);
+router.put('/epc-settings', permissiveAuth, controller.update_epc_settings);
 
 module.exports = router;

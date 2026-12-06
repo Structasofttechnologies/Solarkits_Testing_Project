@@ -1,17 +1,19 @@
 import { useState } from "react";
 import { useSelector } from "react-redux";
-import { 
-    HiUser, HiLockClosed, HiBell, HiColorSwatch, HiChevronRight, 
-    HiOutlineMail, HiOutlinePhone, HiOutlineUserCircle, HiShieldCheck 
+import {
+    HiUser, HiLockClosed, HiBell, HiColorSwatch, HiChevronRight,
+    HiOutlineMail, HiOutlinePhone, HiOutlineUserCircle, HiShieldCheck
 } from 'react-icons/hi';
 import { MdOutlineSecurity, MdOutlineDisplaySettings } from "react-icons/md";
 import Button from "../components/Button";
 import CustomInput from "../components/CustomInput";
 import PageHeader from "../components/PageHeader";
+import SelfPasswordResetModal from "../../../components/SelfPasswordResetModal";
 
 export default function AccountSettings() {
     const { user } = useSelector((state) => state.user_slice);
     const [activeTab, setActiveTab] = useState('profile');
+    const [resetModalOpen, setResetModalOpen] = useState(false);
 
     const tabs = [
         { id: 'profile', name: 'Profile', icon: HiUser },
@@ -38,11 +40,10 @@ export default function AccountSettings() {
                             <button
                                 key={tab.id}
                                 onClick={() => setActiveTab(tab.id)}
-                                className={`w-full flex items-center justify-between px-5 py-3 rounded-2xl transition-all duration-300 group ${
-                                    isActive 
-                                    ? 'bg-primary text-white shadow-xl shadow-primary/20 scale-[1.02]' 
-                                    : 'bg-surface hover:bg-primary/5 text-text-secondary border border-border/50'
-                                }`}
+                                className={`w-full flex items-center justify-between px-5 py-3 rounded-2xl transition-all duration-300 group ${isActive
+                                        ? 'bg-primary text-white shadow-xl shadow-primary/20 scale-[1.02]'
+                                        : 'bg-surface hover:bg-primary/5 text-text-secondary border border-border/50'
+                                    }`}
                             >
                                 <div className="flex items-center gap-4">
                                     <div className={`p-2 rounded-xl transition-colors ${isActive ? 'bg-white/20' : 'bg-primary/10 text-primary'}`}>
@@ -64,9 +65,9 @@ export default function AccountSettings() {
                                 <div className="flex flex-col md:flex-row items-center gap-8 border-b border-border pb-8">
                                     <div className="relative group">
                                         <div className="w-32 h-32 rounded-[2rem] overflow-hidden border-4 border-white shadow-2xl bg-linear-120 from-primary/10 to-primary/5 p-1">
-                                            <img 
-                                                src={`https://ui-avatars.com/api/?background=263880&color=fff&name=${encodeURIComponent(user?.name || 'User')}&bold=true&size=128`} 
-                                                alt="Avatar" 
+                                            <img
+                                                src={`https://ui-avatars.com/api/?background=263880&color=fff&name=${encodeURIComponent(user?.name || 'User')}&bold=true&size=128`}
+                                                alt="Avatar"
                                                 className="w-full h-full object-cover rounded-[1.75rem]"
                                             />
                                         </div>
@@ -126,10 +127,10 @@ export default function AccountSettings() {
                                             </div>
                                             <div>
                                                 <h4 className="font-bold text-text-primary">Change Password</h4>
-                                                <p className="text-xs text-text-secondary mt-1">Last changed 3 months ago.</p>
+                                                <p className="text-xs text-text-secondary mt-1">Reset your own password via Email or SMS OTP.</p>
                                             </div>
                                         </div>
-                                        <Button variant="ghost" className="rounded-xl border border-border">Update</Button>
+                                        <Button variant="ghost" onClick={() => setResetModalOpen(true)} className="rounded-xl border border-border">Update</Button>
                                     </div>
                                 </div>
                             </div>
@@ -148,6 +149,12 @@ export default function AccountSettings() {
                     </div>
                 </div>
             </div>
+
+            <SelfPasswordResetModal
+                open={resetModalOpen}
+                onClose={() => setResetModalOpen(false)}
+                user={user}
+            />
         </div>
     );
 }

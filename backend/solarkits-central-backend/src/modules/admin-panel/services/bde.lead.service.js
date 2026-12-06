@@ -688,8 +688,8 @@ async function getBdeDashboardMetrics(bdeId) {
     goals,
     allLeads,
   ] = await Promise.all([
-    BDELead.countDocuments({ current_bde_id: bdeId, deleted_at: null }),
-    BDELead.countDocuments({ current_bde_id: bdeId, lead_status: 'new_lead', deleted_at: null }),
+    BDELead.countDocuments({ current_bde_id: bdeId, deleted_at: null, is_archived: { $ne: true } }),
+    BDELead.countDocuments({ current_bde_id: bdeId, lead_status: 'new_lead', deleted_at: null, is_archived: { $ne: true } }),
     BDEFollowUp.countDocuments({
       bde_id: bdeId,
       follow_up_date: { $gte: startOfDay, $lte: endOfDay },
@@ -720,12 +720,12 @@ async function getBdeDashboardMetrics(bdeId) {
       lead_status: { $in: ['fee_paid', 'completed', 'converted', 'onboarded'] },
       deleted_at: null,
     }),
-    Reseller.find({ bde_id: bdeId })
+    Reseller.find({ bde_id: bdeId, deleted_at: null, is_archived: { $ne: true } })
       .sort({ created_at: -1 })
       .limit(5)
       .lean(),
     BDEGoal.find({ bde_id: bdeId, status: 'active' }).lean(),
-    BDELead.find({ current_bde_id: bdeId, deleted_at: null }).lean(),
+    BDELead.find({ current_bde_id: bdeId, deleted_at: null, is_archived: { $ne: true } }).lean(),
   ]);
 
   // Conversion Funnel Stage Counts

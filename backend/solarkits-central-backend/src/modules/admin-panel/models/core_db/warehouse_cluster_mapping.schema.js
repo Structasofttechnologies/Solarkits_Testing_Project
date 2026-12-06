@@ -38,4 +38,9 @@ schema.virtual('id').get(function () {
   return this._id;
 });
 
+schema.index({ deleted_at: 1, status: 1 });
+schema.index({ warehouse_id: 1, deleted_at: 1 });
+schema.index({ warehouse_code: 1, deleted_at: 1 });
+schema.index({ franchise_cluster_ids: 1, deleted_at: 1 });
+
 module.exports = db.model('warehouse_cluster_mappings', schema);

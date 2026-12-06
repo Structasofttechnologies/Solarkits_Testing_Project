@@ -187,7 +187,7 @@ export default function OfflineBankAccountSettings() {
   };
 
   return (
-    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6 text-slate-800 dark:text-slate-100">
+    <div className="p-4 sm:p-6 w-full space-y-6 text-slate-800 dark:text-slate-100">
       {/* ── Top Header & Breadcrumb ─────────────────────────────────────── */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
         <div>

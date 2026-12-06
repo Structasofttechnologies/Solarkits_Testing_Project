@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from "react";
 import axiosInstance from "@/utils/axiosInstance";
 import { useSelector, useDispatch } from "react-redux";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useLocation } from "react-router-dom";
 import {
   FiMapPin,
   FiShield,
@@ -29,6 +29,7 @@ import {
 } from "react-icons/fi";
 // Note: EPC Buying Behavior & Analytics moved to Unified Admin Portal EpcProfileDrawer
 import { setAlert } from "@/features/alert.slice";
+import { checkAuth } from "@/features/auth.slice";
 import Button from "@/Components/Button";
 import Dialog from "@/Components/Dialog";
 import Loader from "@/Components/Loader";
@@ -44,11 +45,14 @@ const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 export default function EpcProfile() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
+  const location = useLocation();
   const { user } = useSelector((state) => state.auth_slice);
 
   const [loading, setLoading] = useState(true);
   const [profileData, setProfileData] = useState(null);
   const [allStates, setAllStates] = useState([]);
+  const [stateClusters, setStateClusters] = useState([]);
+  const [loadingClusters, setLoadingClusters] = useState(false);
   const [stateDistricts, setStateDistricts] = useState([]);
   const [loadingDistricts, setLoadingDistricts] = useState(false);
 
@@ -79,6 +83,7 @@ export default function EpcProfile() {
   // Add Office Form
   const [newOfficeForm, setNewOfficeForm] = useState({
     state_id: "",
+    cluster_id: "",
     district_id: "",
     office_name: "",
     address: "",
@@ -114,10 +119,10 @@ export default function EpcProfile() {
     }
   };
 
-  // Fetch all states for dropdown
+  // Fetch all active states for multi-state onboarding dropdown
   const fetchAllStates = async () => {
     try {
-      const res = await axiosInstance.get(`${API_URL}/india/v1/geo/states`);
+      const res = await axiosInstance.get(`${API_URL}/india/v1/geo/states?scope=all`);
       if (res.data?.states) {
         setAllStates(res.data.states);
       }
@@ -126,22 +131,38 @@ export default function EpcProfile() {
     }
   };
 
-  // Fetch districts when state changes in Add Office modal
+  // Fetch franchise clusters and districts when state changes in Add Office modal
   const fetchDistrictsForState = async (stateId) => {
     if (!stateId) {
+      setStateClusters([]);
       setStateDistricts([]);
       return;
     }
     try {
+      setLoadingClusters(true);
       setLoadingDistricts(true);
-      const res = await axiosInstance.get(`${API_URL}/india/v1/geo/districts?state_id=${stateId}`);
-      if (res.data?.districts) {
-        setStateDistricts(res.data.districts);
+      const [clustersRes, districtsRes] = await Promise.allSettled([
+        axiosInstance.get(`${API_URL}/india/v1/franchise-clusters/list?state_id=${stateId}`),
+        axiosInstance.get(`${API_URL}/india/v1/geo/districts?state_id=${stateId}&scope=all`),
+      ]);
+
+      if (clustersRes.status === "fulfilled" && Array.isArray(clustersRes.value.data?.data)) {
+        setStateClusters(clustersRes.value.data.data);
+      } else {
+        setStateClusters([]);
+      }
+
+      if (districtsRes.status === "fulfilled" && districtsRes.value.data?.districts) {
+        setStateDistricts(districtsRes.value.data.districts);
+      } else {
+        setStateDistricts([]);
       }
     } catch (err) {
-      console.error("Failed to fetch districts:", err);
+      console.error("Failed to fetch clusters/districts:", err);
+      setStateClusters([]);
       setStateDistricts([]);
     } finally {
+      setLoadingClusters(false);
       setLoadingDistricts(false);
     }
   };
@@ -150,6 +171,15 @@ export default function EpcProfile() {
     fetchProfile();
     fetchAllStates();
   }, []);
+
+  // Auto-open Onboard State modal if navigated with ?onboardState=1
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    if (params.get("onboardState") === "1") {
+      setStateOtpStep(1);
+      setShowAddStateModal(true);
+    }
+  }, [location.search]);
 
   // Filtered offices by state tab
   const filteredOffices = useMemo(() => {
@@ -160,14 +190,81 @@ export default function EpcProfile() {
     );
   }, [profileData?.offices, selectedStateFilter]);
 
-  // States available for new onboarding (exclude already onboarded)
+  // Districts filtered by selected Franchise Cluster (or all cluster districts / state districts)
+  const filteredOfficeDistricts = useMemo(() => {
+    if (newOfficeForm.cluster_id && stateClusters.length > 0) {
+      const matchedCluster = stateClusters.find(
+        (c) => (c._id || c.id)?.toString() === newOfficeForm.cluster_id.toString()
+      );
+      if (matchedCluster && Array.isArray(matchedCluster.district_ids)) {
+        return matchedCluster.district_ids
+          .map((d) => ({
+            id: (d._id || d.id || d).toString(),
+            name: d.name || "",
+          }))
+          .filter((d) => d.name)
+          .sort((a, b) => a.name.localeCompare(b.name));
+      }
+    }
+    if (stateClusters.length > 0) {
+      const seen = new Map();
+      for (const clu of stateClusters) {
+        for (const d of clu.district_ids || []) {
+          const id = (d._id || d.id || d).toString();
+          if (d.name && !seen.has(id)) {
+            seen.set(id, { id, name: d.name });
+          }
+        }
+      }
+      if (seen.size > 0) {
+        return Array.from(seen.values()).sort((a, b) => a.name.localeCompare(b.name));
+      }
+    }
+    return stateDistricts;
+  }, [stateClusters, newOfficeForm.cluster_id, stateDistricts]);
+
+  // States available for new onboarding (exclude already onboarded & pending admin verification)
   const availableStatesForOnboarding = useMemo(() => {
-    if (!profileData?.onboarded_states) return allStates;
-    const onboardedIds = new Set(
-      profileData.onboarded_states.map((s) => s.state_id?.toString())
+    const excludedIds = new Set([
+      ...(profileData?.onboarded_states || []).map((s) => s.state_id?.toString()),
+      ...(profileData?.pending_verification_states || []).map((s) => s.state_id?.toString()),
+    ]);
+    return allStates.filter((s) => !excludedIds.has(s.id?.toString()));
+  }, [allStates, profileData?.onboarded_states, profileData?.pending_verification_states]);
+
+  // Split available states into Govt-Registered (Recommended) vs Other Indian States
+  const { recommendedStatesForOnboarding, otherStatesForOnboarding } = useMemo(() => {
+    const pendingRegIds = new Set(
+      (profileData?.pending_registered_states || []).map((s) => s.state_id?.toString())
     );
-    return allStates.filter((s) => !onboardedIds.has(s.id?.toString()));
-  }, [allStates, profileData?.onboarded_states]);
+    const recommended = [];
+    const others = [];
+    for (const s of availableStatesForOnboarding) {
+      if (pendingRegIds.has(s.id?.toString())) {
+        recommended.push(s);
+      } else {
+        others.push(s);
+      }
+    }
+    return {
+      recommendedStatesForOnboarding: recommended,
+      otherStatesForOnboarding: others,
+    };
+  }, [availableStatesForOnboarding, profileData?.pending_registered_states]);
+
+  // Check if entered GSTIN is already used in another onboarded/pending state
+  const duplicateGstInOwnAccount = useMemo(() => {
+    const cleanGst = (newStateForm.gst_number || "").trim().toUpperCase();
+    if (!cleanGst) return null;
+    const existingList = [
+      ...(profileData?.onboarded_states || []),
+      ...(profileData?.pending_verification_states || []),
+    ];
+    const match = existingList.find(
+      (s) => String(s.gst_number || "").trim().toUpperCase() === cleanGst
+    );
+    return match ? `This GSTIN is already used for ${match.state_name}. Please enter a different GSTIN registered in the selected state.` : null;
+  }, [newStateForm.gst_number, profileData?.onboarded_states, profileData?.pending_verification_states]);
 
   // Selected state object for onboarding
   const selectedOnboardState = useMemo(() => {
@@ -270,6 +367,11 @@ export default function EpcProfile() {
       return;
     }
 
+    if (duplicateGstInOwnAccount) {
+      dispatch(setAlert({ type: "error", message: duplicateGstInOwnAccount }));
+      return;
+    }
+
     // ── REQUIREMENT 1: Cross-check first 2 digits of GST against selected State ──
     if (gstStateValidation && !gstStateValidation.isValid) {
       dispatch(
@@ -314,6 +416,8 @@ export default function EpcProfile() {
         setGstFetchError(null);
         setStateOtpStep(1);
         fetchProfile();
+        dispatch(checkAuth());
+        window.dispatchEvent(new Event("epc-notifications-refresh"));
       }
     } catch (err) {
       console.error("Onboard state error:", err);
@@ -385,6 +489,7 @@ export default function EpcProfile() {
         setShowAddOfficeModal(false);
         setNewOfficeForm({
           state_id: "",
+          cluster_id: "",
           district_id: "",
           office_name: "",
           address: "",
@@ -396,6 +501,7 @@ export default function EpcProfile() {
           photo_preview: null,
         });
         fetchProfile();
+        dispatch(checkAuth());
       }
     } catch (err) {
       console.error("Add office error:", err);
@@ -426,6 +532,7 @@ export default function EpcProfile() {
           })
         );
         fetchProfile();
+        dispatch(checkAuth());
       }
     } catch (err) {
       console.error("Set home office error:", err);
@@ -457,6 +564,7 @@ export default function EpcProfile() {
           })
         );
         fetchProfile();
+        dispatch(checkAuth());
       }
     } catch (err) {
       console.error("Delete office error:", err);
@@ -513,6 +621,12 @@ export default function EpcProfile() {
                   <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-500/20 text-amber-200 border border-amber-300/30 backdrop-blur-sm" title="Admin-Verified EPC Classification Type">
                     <FiAward size={13} className="text-amber-300" />
                     <span>{account.epc_type}</span>
+                  </span>
+                )}
+                {profileData?.is_multi_state_registered && (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-indigo-500/30 text-indigo-100 border border-indigo-300/40 backdrop-blur-sm" title="Registered in Government Records across multiple states">
+                    <FiMapPin size={13} className="text-indigo-200" />
+                    <span>Multi-State Registered EPC</span>
                   </span>
                 )}
               </div>
@@ -715,6 +829,83 @@ export default function EpcProfile() {
               <span>Onboard Another State</span>
             </button>
           </div>
+
+          {/* Multi-State Govt-Registered Pending Onboarding Suggestion Banner */}
+          {profileData?.pending_registered_states?.length > 0 && (
+            <div className="bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-black uppercase tracking-wider">
+                    Multi-State Registered EPC
+                  </span>
+                  <span className="text-xs font-bold text-indigo-900 dark:text-indigo-200">
+                    {profileData.pending_registered_states.length} More Registered State{profileData.pending_registered_states.length > 1 ? "s" : ""} Available to Activate
+                  </span>
+                </div>
+                <p className="text-xs text-indigo-800 dark:text-indigo-300">
+                  Your company is registered in government records in{" "}
+                  <strong>{profileData.pending_registered_states.map((s) => s.state_name).join(", ")}</strong>.
+                  Verify your state-specific GSTIN (submitted to Admin for approval) to unlock ordering there.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setStateOtpStep(1);
+                  setShowAddStateModal(true);
+                }}
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shrink-0 cursor-pointer"
+              >
+                Verify & Onboard State
+              </button>
+            </div>
+          )}
+
+          {/* Pending Admin Verification States */}
+          {profileData?.pending_verification_states?.length > 0 && (
+            <div className="bg-amber-50 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800 rounded-2xl p-4 space-y-2">
+              <p className="text-xs font-black text-amber-900 dark:text-amber-200 uppercase tracking-wider">
+                Pending Admin GST Verification ({profileData.pending_verification_states.length})
+              </p>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                {profileData.pending_verification_states.map((pst) => (
+                  <div key={pst.id || pst.state_id} className="bg-surface rounded-xl border border-amber-300 p-3 flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-bold text-text-primary">{pst.state_name}</p>
+                      <p className="text-[11px] font-mono text-text-secondary">{pst.gst_number}</p>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
+                      Pending Admin
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Unverified Primary GSTIN Notice (e.g., Legacy / Unverified Account) */}
+          {account.gstin && !account.is_gstin_active && account.gst_verification_status === "unverified" && (
+            <div className="bg-amber-50 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <p className="text-xs font-black text-amber-900 dark:text-amber-200 uppercase tracking-wider">
+                  GSTIN Not Yet Admin-Verified ({account.gstin})
+                </p>
+                <p className="text-xs text-amber-800 dark:text-amber-300">
+                  Your GSTIN <strong className="font-mono">{account.gstin}</strong> is currently unverified. Submit it at Checkout or via "Onboard Another State" for Admin verification to activate ordering.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setStateOtpStep(1);
+                  setShowAddStateModal(true);
+                }}
+                className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shrink-0 cursor-pointer"
+              >
+                Verify GSTIN Now
+              </button>
+            </div>
+          )}
 
           {/* Onboarded States Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -1124,11 +1315,24 @@ export default function EpcProfile() {
               className="w-full px-3.5 py-2.5 bg-surface border border-border rounded-xl text-sm font-bold text-text-primary focus:outline-none focus:border-primary"
             >
               <option value="">-- Choose State --</option>
-              {availableStatesForOnboarding.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
+              {recommendedStatesForOnboarding.length > 0 && (
+                <optgroup label="⭐ Registered in Your Company Profile (Govt. Records)">
+                  {recommendedStatesForOnboarding.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} (Registered — Verify GSTIN)
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {otherStatesForOnboarding.length > 0 && (
+                <optgroup label={recommendedStatesForOnboarding.length > 0 ? "Other Indian States" : "All Indian States"}>
+                  {otherStatesForOnboarding.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
           </div>
 
@@ -1184,6 +1388,14 @@ export default function EpcProfile() {
                 </div>
               )}
             </div>
+
+            {/* Duplicate GSTIN in own account warning */}
+            {duplicateGstInOwnAccount && (
+              <div className="mt-1.5 text-xs p-2 rounded-lg flex items-start gap-1.5 bg-danger/10 text-danger border border-danger/20 font-bold">
+                <FiAlertCircle size={14} className="shrink-0 mt-0.5" />
+                <span>{duplicateGstInOwnAccount}</span>
+              </div>
+            )}
 
             {/* Real-time State Code Match / Mismatch Feedback Banner */}
             {gstStateValidation && (
@@ -1343,7 +1555,7 @@ export default function EpcProfile() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             {/* State Selection */}
             <div>
               <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-1.5">
@@ -1356,6 +1568,7 @@ export default function EpcProfile() {
                   setNewOfficeForm((prev) => ({
                     ...prev,
                     state_id: sId,
+                    cluster_id: "",
                     district_id: "",
                   }));
                   fetchDistrictsForState(sId);
@@ -1372,6 +1585,38 @@ export default function EpcProfile() {
               </select>
             </div>
 
+            {/* Franchise Cluster Selection (State-wise from Admin Panel) */}
+            <div>
+              <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-1.5">
+                Franchise Cluster
+              </label>
+              <select
+                value={newOfficeForm.cluster_id}
+                onChange={(e) =>
+                  setNewOfficeForm((prev) => ({
+                    ...prev,
+                    cluster_id: e.target.value,
+                    district_id: "",
+                  }))
+                }
+                disabled={!newOfficeForm.state_id || loadingClusters}
+                className="w-full px-3.5 py-2.5 bg-surface border border-border rounded-xl text-sm font-bold text-text-primary focus:outline-none focus:border-primary disabled:opacity-50"
+              >
+                <option value="">
+                  {loadingClusters
+                    ? "Loading Clusters..."
+                    : stateClusters.length > 0
+                    ? `-- All Clusters (${stateClusters.length}) --`
+                    : "-- No Clusters Configured --"}
+                </option>
+                {stateClusters.map((clu) => (
+                  <option key={clu._id || clu.id} value={clu._id || clu.id}>
+                    {clu.cluster_name} {clu.cluster_code ? `(${clu.cluster_code})` : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             {/* District Selection */}
             <div>
               <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-1.5">
@@ -1379,12 +1624,19 @@ export default function EpcProfile() {
               </label>
               <select
                 value={newOfficeForm.district_id}
-                onChange={(e) =>
+                onChange={(e) => {
+                  const distId = e.target.value;
+                  const matchingCluster = stateClusters.find((c) =>
+                    (c.district_ids || []).some(
+                      (d) => (d._id || d.id || d)?.toString() === distId
+                    )
+                  );
                   setNewOfficeForm((prev) => ({
                     ...prev,
-                    district_id: e.target.value,
-                  }))
-                }
+                    district_id: distId,
+                    cluster_id: prev.cluster_id || (matchingCluster ? (matchingCluster._id || matchingCluster.id) : ""),
+                  }));
+                }}
                 disabled={!newOfficeForm.state_id || loadingDistricts}
                 required
                 className="w-full px-3.5 py-2.5 bg-surface border border-border rounded-xl text-sm font-bold text-text-primary focus:outline-none focus:border-primary disabled:opacity-50"
@@ -1394,7 +1646,7 @@ export default function EpcProfile() {
                     ? "Loading Districts..."
                     : "-- Choose District --"}
                 </option>
-                {stateDistricts.map((d) => (
+                {filteredOfficeDistricts.map((d) => (
                   <option key={d.id} value={d.id}>
                     {d.name}
                   </option>

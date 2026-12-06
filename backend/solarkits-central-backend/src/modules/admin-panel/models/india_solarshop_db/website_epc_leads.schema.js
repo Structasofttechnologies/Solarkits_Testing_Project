@@ -111,6 +111,9 @@ const schema = new mongoose.Schema({
     enum: ['verified_automatic', 'verified_admin', 'pending_admin', 'unverified'],
     default: 'pending_admin',
   },
+  group_ids: [{ type: mongoose.Schema.Types.ObjectId }],
+  group_names: [{ type: String, trim: true }],
+  kit_capacity_kw: { type: Number, default: null },
   query_message: {
     type: String,
     default: null,
@@ -172,6 +175,27 @@ const schema = new mongoose.Schema({
     default: 'solar-store-bulk-banner',
     trim: true,
   },
+  campaign_id: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'MarketingCampaign',
+    default: null,
+    index: true,
+  },
+  campaign_code: {
+    type: String,
+    default: null,
+    trim: true,
+    uppercase: true,
+  },
+  utm_source: { type: String, default: null, trim: true },
+  utm_medium: { type: String, default: null, trim: true },
+  utm_campaign: { type: String, default: null, trim: true, index: true },
+  utm_content: { type: String, default: null, trim: true },
+  clicked_cta_label: { type: String, default: null, trim: true },
+  submitted_ip: { type: String, default: null, trim: true, index: true },
+  website_key: { type: String, default: null, trim: true },
+  site_domain: { type: String, default: null, trim: true },
+  visitor_session_id: { type: String, default: null, trim: true },
   deleted_at: {
     type: Date,
     default: null,
@@ -189,6 +213,8 @@ schema.index({ deleted_at: 1, status: 1, created_at: -1 });
 schema.index({ deleted_at: 1, lead_status: 1, created_at: -1 });
 schema.index({ deleted_at: 1, assigned_bde_id: 1, created_at: -1 });
 schema.index({ deleted_at: 1, state_name: 1, created_at: -1 });
+schema.index({ campaign_id: 1, deleted_at: 1, created_at: -1 });
+schema.index({ submitted_ip: 1, deleted_at: 1 });
 schema.index({ created_at: -1 });
 schema.index({ company_name: 1 });
 

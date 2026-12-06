@@ -277,6 +277,9 @@ By digitally signing below, the Franchise Partner certifies that they have read,
     updated_by: { type: mongoose.Schema.Types.ObjectId, ref: 'cms_users', default: null },
   },
 
+  // ── Main Dashboard: Active EPC Window (Days) ───────────────────────────────
+  active_epc_days: { type: Number, default: 30, min: 1, max: 365 },
+
   created_at: { type: Date, default: Date.now },
   updated_at: { type: Date, default: Date.now },
 }, {

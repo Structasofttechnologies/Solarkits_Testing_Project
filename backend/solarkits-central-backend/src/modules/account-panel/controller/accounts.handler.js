@@ -4877,8 +4877,20 @@ const list_procurement_groups = async (req, res) => {
  */
 const get_sidebar_badge_counts = async (req, res) => {
   try {
-    const { EpcOrder, FpoOrder } = require('../../admin-panel/models/india_solarshop_db');
-    const { ProcurementGroup, PurchaseIndent, PurchaseOrder } = require('../models/company_warehouse_db');
+    const {
+      EpcOrder,
+      FpoOrder,
+      DeliveryOrder,
+      TrialKitOrder,
+      SolarKitsServiceTicket,
+    } = require('../../admin-panel/models/india_solarshop_db');
+    const {
+      ProcurementGroup,
+      PurchaseIndent,
+      PurchaseOrder,
+      WarehouseInward,
+      WarehouseStock,
+    } = require('../models/company_warehouse_db');
 
     // 1. Fetch all order IDs that are already included in active or completed procurement groups
     const activeGroups = await ProcurementGroup.find({}).select('order_ids').lean();
@@ -4903,9 +4915,33 @@ const get_sidebar_badge_counts = async (req, res) => {
       fpoFilter._id = { $nin: groupedArray };
     }
 
-    const [epcCount, fpoCount, procurementCount, pendingPiPayments, pendingPoPayments] = await Promise.all([
-      EpcOrder.countDocuments(epcFilter),
-      FpoOrder.countDocuments(fpoFilter),
+    const [
+      epcCount,
+      fpoCount,
+      procurementCount,
+      procurementTotal,
+      pendingPiPayments,
+      totalPiPayments,
+      pendingPoPayments,
+      totalPoCount,
+      totalEpcOrders,
+      totalFpoOrders,
+      totalDeliveries,
+      pendingDeliveries,
+      outForDeliveryCount,
+      trackDeliveryCount,
+      totalInwards,
+      pendingInwards,
+      totalTrialKits,
+      pendingTrialKits,
+      totalLooseOrders,
+      pendingLooseOrders,
+      totalTickets,
+      openTickets,
+      totalStockItems,
+    ] = await Promise.all([
+      EpcOrder.countDocuments(epcFilter).catch(() => 0),
+      FpoOrder.countDocuments(fpoFilter).catch(() => 0),
       ProcurementGroup.countDocuments({
         status: {
           $in: [
@@ -4916,19 +4952,62 @@ const get_sidebar_badge_counts = async (req, res) => {
             'Awaiting Warehouse Inward',
           ],
         },
-      }),
+      }).catch(() => 0),
+      ProcurementGroup.countDocuments({}).catch(() => 0),
       PurchaseIndent.countDocuments({
         'payment.payment_status': {
           $nin: ['Paid', 'Rejected', 'Payment Failed', 'Rejected / Returned'],
         },
-      }),
+      }).catch(() => 0),
+      PurchaseIndent.countDocuments({}).catch(() => 0),
       PurchaseOrder.countDocuments({
         status: { $in: ['pending', 'accepted', 'invoiced', 'pending_price_approval'] },
-      }),
+      }).catch(() => 0),
+      PurchaseOrder.countDocuments({}).catch(() => 0),
+      EpcOrder.countDocuments({ deleted_at: null }).catch(() => 0),
+      FpoOrder.countDocuments({ deleted_at: null }).catch(() => 0),
+      DeliveryOrder.countDocuments({ deleted_at: null }).catch(() => 0),
+      DeliveryOrder.countDocuments({ deleted_at: null, current_stage: { $in: ['new_order', 'pending', 'stock_allocation'] } }).catch(() => 0),
+      DeliveryOrder.countDocuments({ deleted_at: null, current_stage: { $in: ['ready_for_dispatch', 'vehicle_assigned', 'out_for_delivery'] } }).catch(() => 0),
+      DeliveryOrder.countDocuments({ deleted_at: null, current_stage: { $in: ['in_transit', 'dispatched'] } }).catch(() => 0),
+      WarehouseInward.countDocuments({}).catch(() => 0),
+      WarehouseInward.countDocuments({ status: { $in: ['pending', 'pending_approval', 'partial'] } }).catch(() => 0),
+      TrialKitOrder.countDocuments({ order_status: { $ne: 'cancelled' }, 'cancellation.is_cancelled': { $ne: true } }).catch(() => 0),
+      TrialKitOrder.countDocuments({ order_status: { $in: ['pending', 'placed', 'processing', 'confirmed'] }, 'cancellation.is_cancelled': { $ne: true } }).catch(() => 0),
+      FpoOrder.countDocuments({ deleted_at: null, is_loose: true }).catch(() => 0),
+      FpoOrder.countDocuments({ deleted_at: null, is_loose: true, status: { $in: ['PENDING_APPROVAL', 'SUBMITTED', 'CONFIRMED', 'PROCESSING'] } }).catch(() => 0),
+      SolarKitsServiceTicket.countDocuments({ deleted_at: null }).catch(() => 0),
+      SolarKitsServiceTicket.countDocuments({ deleted_at: null, status: { $in: ['open', 'in_progress', 'pending_verification'] } }).catch(() => 0),
+      WarehouseStock.countDocuments({}).catch(() => 0),
     ]);
 
     const newOrdersTotal = (Number(epcCount) || 0) + (Number(fpoCount) || 0);
     const supplierPaymentsTotal = (Number(pendingPiPayments) || 0) + (Number(pendingPoPayments) || 0);
+    const allOrdersTotal = (Number(totalEpcOrders) || 0) + (Number(totalFpoOrders) || 0);
+
+    const accounts_tabs = {
+      '/account-panel/home': { total: allOrdersTotal, pending: newOrdersTotal },
+      '/account-panel/new-orders': { total: newOrdersTotal, pending: newOrdersTotal },
+      '/account-panel/trial-kits': { total: totalTrialKits, pending: pendingTrialKits },
+      '/account-panel/procurement': { total: procurementTotal, pending: procurementCount },
+      '/account-panel/purchase-orders': { total: totalPoCount, pending: pendingPoPayments },
+      '/account-panel/supplier-payments': { total: totalPiPayments + totalPoCount, pending: supplierPaymentsTotal },
+      '/account-panel/inventory-inward': { total: totalInwards, pending: pendingInwards },
+      '/account-panel/eway-bill': { total: totalDeliveries, pending: outForDeliveryCount },
+      '/account-panel/customer-invoice': { total: allOrdersTotal, pending: newOrdersTotal },
+    };
+
+    const warehouse_tabs = {
+      '/warehouse-management-panel/home': { total: totalDeliveries, pending: pendingDeliveries },
+      '/warehouse-management-panel/new-orders': { total: totalDeliveries, pending: pendingDeliveries },
+      '/warehouse-management-panel/material-inward': { total: totalInwards, pending: pendingInwards },
+      '/warehouse-management-panel/out-for-delivery': { total: totalDeliveries, pending: outForDeliveryCount },
+      '/warehouse-management-panel/track-delivery': { total: totalDeliveries, pending: trackDeliveryCount },
+      '/warehouse-management-panel/loose-orders': { total: totalLooseOrders, pending: pendingLooseOrders },
+      '/warehouse-management-panel/service-tickets': { total: totalTickets, pending: openTickets },
+      '/warehouse-management-panel/inventory-transfer': { total: totalStockItems, pending: 0 },
+      '/warehouse-management-panel/trial-kits': { total: totalTrialKits, pending: pendingTrialKits },
+    };
 
     return res.status(200).json({
       status: 'success',
@@ -4937,6 +5016,8 @@ const get_sidebar_badge_counts = async (req, res) => {
         procurement: Number(procurementCount) || 0,
         supplier_payments: supplierPaymentsTotal,
         purchase_orders: Number(pendingPoPayments) || 0,
+        accounts_tabs,
+        warehouse_tabs,
       },
     });
   } catch (err) {

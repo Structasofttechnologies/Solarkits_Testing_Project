@@ -10,11 +10,11 @@ import {
 export default function EmailSettings({ onNavigateTab }) {
   const [saved, setSaved] = useState(false);
   const [routingRules, setRoutingRules] = useState({
-    transactionalProvider: "aws_ses",
-    marketingProvider: "sender",
+    transactionalProvider: "resend",
+    marketingProvider: "resend",
     alertProvider: "smtp",
     autoFallback: true,
-    alertEmail: "admin@solarkits.in",
+    alertEmail: "marketing@solarkits.in",
     lowQuotaAlertActive: true
   });
 
@@ -61,9 +61,9 @@ export default function EmailSettings({ onNavigateTab }) {
                 onChange={(e) => setRoutingRules({ ...routingRules, transactionalProvider: e.target.value })}
                 className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white focus:outline-none"
               >
+                <option value="resend">Resend API</option>
                 <option value="aws_ses">AWS SES (High Delivery Speed)</option>
                 <option value="smtp">Dedicated SMTP</option>
-                <option value="sender">Sender.net</option>
               </select>
             </div>
 
@@ -76,7 +76,7 @@ export default function EmailSettings({ onNavigateTab }) {
                 onChange={(e) => setRoutingRules({ ...routingRules, marketingProvider: e.target.value })}
                 className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white focus:outline-none"
               >
-                <option value="sender">Sender.net (Optimized Bulk API)</option>
+                <option value="resend">Resend API (Active Primary Dispatcher)</option>
                 <option value="aws_ses">AWS SES</option>
                 <option value="smtp">Dedicated SMTP</option>
               </select>
@@ -92,8 +92,8 @@ export default function EmailSettings({ onNavigateTab }) {
                 className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white focus:outline-none"
               >
                 <option value="smtp">Dedicated SMTP Relay</option>
+                <option value="resend">Resend API</option>
                 <option value="aws_ses">AWS SES</option>
-                <option value="sender">Sender.net</option>
               </select>
             </div>
           </div>

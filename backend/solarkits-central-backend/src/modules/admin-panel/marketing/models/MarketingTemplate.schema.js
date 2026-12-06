@@ -15,6 +15,8 @@ const schema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true },
     channel: { type: String, enum: ['email', 'whatsapp'], required: true },
+    purpose: { type: String, trim: true, index: true, default: 'product_promotion' },
+    sub_heading: { type: String, trim: true, index: true, default: 'Marketing & Promotional' },
     type: { type: String, enum: ['marketing', 'utility', 'promotional', 'followup'], default: 'marketing' },
     tags: [{ type: String }],
     is_active: { type: Boolean, default: true },
@@ -41,10 +43,15 @@ const schema = new mongoose.Schema(
 
     // Dynamic variable tokens: e.g. ['{{name}}', '{{company}}', '{{kit_name}}', '{{price}}']
     dynamic_variables: [{ type: String }],
+    blocks_json: { type: mongoose.Schema.Types.Mixed, default: null },
+    thumbnail_url: { type: String, default: null },
 
     sent_count: { type: Number, default: 0 },
     opened_or_read_count: { type: Number, default: 0 },
     click_count: { type: Number, default: 0 },
+    last_tested_at: { type: Date, default: null },
+    last_test_target: { type: String, default: null },
+    last_error: { type: String, default: null },
 
     created_by: { type: mongoose.Schema.Types.ObjectId, ref: 'cms_users', default: null }
   },
@@ -55,6 +62,8 @@ const schema = new mongoose.Schema(
     toObject: { virtuals: true }
   }
 );
+
+schema.index({ channel: 1, purpose: 1, sub_heading: 1 });
 
 schema.virtual('id').get(function () {
   return this._id;

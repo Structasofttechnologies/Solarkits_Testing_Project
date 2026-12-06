@@ -1,4 +1,5 @@
-const EMAIL_RX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+import { validateLeadEmail, validateLeadPhone } from './parseSpreadsheetFile';
+
 const GST_RX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
 
 export const BDE_EPC_LEADS_FIELD_OPTIONS = [
@@ -28,7 +29,10 @@ export const BDE_EPC_LEADS_FIELD_OPTIONS = [
     aliases: ['mobile', 'mobilenumber', 'phone', 'phonenumber', 'contactno', 'contactnumber', 'whatsapp', 'cell'],
     validate: (val, _row, _defaults, fieldMeta) => {
       if (fieldMeta?.required && !val) return 'Mobile Number is required';
-      if (val && !/^[6-9]\d{9}$/.test(val)) return 'Invalid 10-digit Indian mobile (starts 6-9)';
+      if (val) {
+        const res = validateLeadPhone(val, { country: 'india' });
+        if (!res.valid) return res.reason;
+      }
       return null;
     },
   },
@@ -52,13 +56,17 @@ export const BDE_EPC_LEADS_FIELD_OPTIONS = [
     label: 'Email Address',
     desc: 'Contractor email (optional check)',
     required: false,
+    alwaysValidate: true,
     tag: 'Optional',
     tagColor: 'bg-blue-100 text-blue-800 border-blue-200',
     sample: 'contact@apexsolar.in',
     aliases: ['email', 'emailid', 'emailaddress', 'mail'],
     validate: (val, _row, _defaults, fieldMeta) => {
       if (fieldMeta?.required && !val) return 'Email is required';
-      if (val && !EMAIL_RX.test(val)) return 'Invalid email format';
+      if (val) {
+        const res = validateLeadEmail(val);
+        if (!res.valid) return res.reason;
+      }
       return null;
     },
   },
@@ -198,6 +206,16 @@ export const BDE_EPC_LEADS_FIELD_OPTIONS = [
     tagColor: 'bg-slate-100 text-slate-700 border-slate-200',
     sample: 'Interested in 50kW solar inverters',
     aliases: ['remarks', 'remark', 'notes', 'note', 'comment', 'requirement'],
+  },
+  {
+    key: 'group',
+    label: 'Kit / Custom Group',
+    desc: 'e.g. 1 kW Group, 3 kW Group, Custom',
+    required: false,
+    tag: 'Group',
+    tagColor: 'bg-indigo-100 text-indigo-800 border-indigo-200',
+    sample: '3 kW Group',
+    aliases: ['group', 'groupname', 'kitgroup', 'kitsize', 'kwgroup', 'groups'],
   },
 ];
 

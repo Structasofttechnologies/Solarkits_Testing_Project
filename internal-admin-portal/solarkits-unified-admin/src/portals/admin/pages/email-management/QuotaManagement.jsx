@@ -8,20 +8,45 @@ import {
   FaRedo
 } from "react-icons/fa";
 import { getQuotas, updateQuotaConfig, resetQuotaUsage } from "../../api/emailManagementApi";
+import ProviderQuotaCards from "../../components/email/ProviderQuotaCards";
 
 export default function QuotaManagement() {
   const [quotas, setQuotas] = useState([]);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState(null);
   const [editingQuota, setEditingQuota] = useState(null);
-  const [form, setForm] = useState({ allocated_limit: "", low_quota_threshold: "", reset_period: "monthly" });
+  const [totalCapInput, setTotalCapInput] = useState("");
+  const [leadAllocInput, setLeadAllocInput] = useState("");
+  const [epcAllocInput, setEpcAllocInput] = useState("");
+  const [splitEnabled, setSplitEnabled] = useState(false);
+  const [savingSplit, setSavingSplit] = useState(false);
+  const [form, setForm] = useState({
+    daily_limit: "",
+    monthly_limit: "",
+    low_quota_threshold: "",
+    reset_period: "monthly",
+    plan_tier: "free",
+    topup_url: "",
+    plan_name: ""
+  });
 
   const fetchQuotas = async () => {
     try {
       setLoading(true);
       const res = await getQuotas();
       if (res?.success) {
-        setQuotas(res.data);
+        const list = res.data || [];
+        setQuotas(list);
+        const primary =
+          list.find((c) => c.is_primary_active || (c.is_default && c.is_configured)) ||
+          list.find((c) => c.provider === "resend") ||
+          list[0];
+        if (primary) {
+          setTotalCapInput(String(primary.global_monthly_limit ?? primary.monthly?.limit ?? 0));
+          setLeadAllocInput(String(primary.panel_allocations?.lead_marketing?.allocated_limit ?? 0));
+          setEpcAllocInput(String(primary.panel_allocations?.epc_marketing?.allocated_limit ?? 0));
+          setSplitEnabled(Boolean(primary.is_panel_split_enabled));
+        }
       }
     } catch (err) {
       setMessage({ type: "error", text: err.message });
@@ -37,9 +62,13 @@ export default function QuotaManagement() {
   const openEdit = (q) => {
     setEditingQuota(q);
     setForm({
-      allocated_limit: q.allocated_limit,
-      low_quota_threshold: q.low_quota_threshold,
-      reset_period: q.reset_period
+      daily_limit: q.daily?.limit ?? q.daily_limit ?? 0,
+      monthly_limit: q.monthly?.limit ?? q.monthly_limit ?? q.allocated_limit ?? 0,
+      low_quota_threshold: q.low_quota_threshold ?? 20,
+      reset_period: q.reset_period || "monthly",
+      plan_tier: q.plan_tier || "free",
+      topup_url: q.topup_url || "",
+      plan_name: q.plan_name || ""
     });
   };
 
@@ -70,6 +99,46 @@ export default function QuotaManagement() {
     }
   };
 
+  const activePrimary =
+    quotas.find((c) => c.is_primary_active || (c.is_default && c.is_configured)) ||
+    quotas.find((c) => c.provider === "resend") ||
+    quotas[0];
+
+  const handleSaveSplit = async (e) => {
+    e.preventDefault();
+    if (!activePrimary?.provider) return;
+    const totalCap = Math.max(0, Number(totalCapInput || 0));
+    const lmAlloc = Math.max(0, Number(leadAllocInput || 0));
+    const epcAlloc = Math.max(0, Number(epcAllocInput || 0));
+    if (totalCap > 0 && lmAlloc + epcAlloc > totalCap) {
+      setMessage({
+        type: "error",
+        text: `Lead Marketing (${lmAlloc.toLocaleString()}) + EPC Marketing (${epcAlloc.toLocaleString()}) cannot exceed total limit (${totalCap.toLocaleString()}).`
+      });
+      return;
+    }
+    try {
+      setSavingSplit(true);
+      const res = await updateQuotaConfig(activePrimary.provider, {
+        is_panel_split_enabled: splitEnabled,
+        panel_allocations: {
+          lead_marketing: { allocated_limit: lmAlloc },
+          epc_marketing: { allocated_limit: epcAlloc }
+        }
+      });
+      if (res?.success) {
+        setMessage({ type: "success", text: `Panel quota split saved for ${activePrimary.provider_name}.` });
+        await fetchQuotas();
+      } else {
+        setMessage({ type: "error", text: res?.message || "Failed to save panel quota split." });
+      }
+    } catch (err) {
+      setMessage({ type: "error", text: err?.response?.data?.message || err.message || "Failed to save panel quota split." });
+    } finally {
+      setSavingSplit(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Top Header Card */}
@@ -92,115 +161,129 @@ export default function QuotaManagement() {
       {/* Message Banner */}
       {message && (
         <div
-          className={`p-4 rounded-xl text-xs font-semibold flex items-center justify-between ${
-            message.type === "success"
+          className={`p-4 rounded-xl text-xs font-semibold flex items-center justify-between ${message.type === "success"
               ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
               : "bg-red-50 text-red-800 border border-red-200"
-          }`}
+            }`}
         >
           <span>{message.text}</span>
           <button onClick={() => setMessage(null)} className="text-slate-400 hover:text-slate-600">×</button>
         </div>
       )}
 
-      {/* Quota Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        {quotas.map((q) => {
-          const isCritical = q.is_low;
-          const pct = q.usage_percentage || 0;
-
-          return (
-            <div
-              key={q.provider}
-              className={`bg-white border rounded-2xl p-6 shadow-sm transition flex flex-col justify-between ${
-                isCritical ? "border-amber-400 bg-amber-50/20" : "border-slate-200 hover:border-slate-300"
-              }`}
-            >
-              <div>
-                <div className="flex items-center justify-between mb-4">
-                  <div className="flex items-center gap-2">
-                    <span className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">
-                      <FaCoins className="w-4 h-4" />
-                    </span>
-                    <div>
-                      <h3 className="text-sm font-bold text-slate-900">{q.provider_name}</h3>
-                      <span className="text-[11px] font-mono uppercase text-slate-400">{q.provider}</span>
-                    </div>
-                  </div>
-
-                  {isCritical && (
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300 flex items-center gap-1">
-                      <FaExclamationTriangle className="w-2.5 h-2.5" /> Low Quota
-                    </span>
-                  )}
-                </div>
-
-                {/* Big Remaining Count */}
-                <div className="my-4">
-                  <div className="text-xs text-slate-400 font-semibold uppercase">Remaining Credits</div>
-                  <div className="text-3xl font-extrabold text-slate-900 mt-1">
-                    {q.remaining_count.toLocaleString()}
-                  </div>
-                  <div className="text-xs text-slate-500 mt-0.5">
-                    of <strong>{q.allocated_limit.toLocaleString()}</strong> allocated
-                  </div>
-                </div>
-
-                {/* Progress Bar */}
-                <div className="space-y-1 my-3">
-                  <div className="flex justify-between text-xs text-slate-500">
-                    <span>Usage: {pct}%</span>
-                    <span>Used: {q.used_count.toLocaleString()}</span>
-                  </div>
-                  <div className="w-full bg-slate-100 rounded-full h-2 overflow-hidden">
-                    <div
-                      className={`h-2 rounded-full transition-all duration-300 ${
-                        pct > 90 ? "bg-rose-500" : pct > 70 ? "bg-amber-500" : "bg-emerald-500"
-                      }`}
-                      style={{ width: `${Math.min(100, pct)}%` }}
-                    ></div>
-                  </div>
-                </div>
-
-                {/* Meta details */}
-                <div className="text-xs text-slate-500 space-y-1.5 pt-3 border-t border-slate-100">
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Reset Cycle:</span>
-                    <span className="font-semibold capitalize text-slate-700">{q.reset_period.replace("_", " ")}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Low Alert At:</span>
-                    <span className="font-semibold text-slate-700">≤ {q.low_quota_threshold.toLocaleString()}</span>
-                  </div>
-                  {q.last_synced_at && (
-                    <div className="flex justify-between text-[11px] text-slate-400">
-                      <span>Last Synced:</span>
-                      <span>{new Date(q.last_synced_at).toLocaleTimeString()}</span>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Actions */}
-              <div className="mt-5 pt-4 border-t border-slate-100 flex items-center gap-2">
-                <button
-                  onClick={() => openEdit(q)}
-                  className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition"
-                >
-                  <FaSlidersH className="w-3 h-3" /> Adjust Limit
-                </button>
-                <button
-                  onClick={() => handleReset(q.provider, q.provider_name)}
-                  className="px-3 py-2 border border-slate-200 hover:bg-slate-50 text-slate-600 rounded-xl text-xs font-semibold transition"
-                  title="Reset used counter"
-                >
-                  <FaRedo className="w-3 h-3" />
-                </button>
-              </div>
+      {/* Panel-Wise Quota Split & Analytics */}
+      {activePrimary && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-black text-slate-900">
+                Panel-Wise Email Quota Allocation &amp; Analytics ({activePrimary.provider_name})
+              </h3>
+              <p className="text-xs text-slate-500">
+                Allocate purchased {activePrimary.provider_name} credits separately between Lead Marketing and EPC Marketing. Each panel tracks its own usage and stops with a pop-up when exhausted.
+              </p>
             </div>
-          );
-        })}
-      </div>
+            <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer shrink-0">
+              <input
+                type="checkbox"
+                checked={splitEnabled}
+                onChange={(e) => setSplitEnabled(e.target.checked)}
+                className="rounded text-blue-600"
+              />
+              <span>Enforce Panel Quota Split</span>
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {[
+              { key: "lead_marketing", title: "Lead Marketing Panel", badge: "bg-teal-50 text-teal-700 border-teal-200" },
+              { key: "epc_marketing", title: "EPC Marketing Panel", badge: "bg-indigo-50 text-indigo-700 border-indigo-200" }
+            ].map((p) => {
+              const pData = activePrimary.panel_allocations?.[p.key] || {
+                allocated_limit: 0,
+                used_count: 0,
+                remaining_count: 0,
+                today_used: 0
+              };
+              return (
+                <div key={p.key} className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${p.badge}`}>
+                      {p.title}
+                    </span>
+                    <span className="text-xs font-bold text-slate-500">
+                      Today: {(pData.today_used || 0).toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 pt-1 text-center">
+                    <div className="bg-white p-2 rounded-lg border border-slate-200">
+                      <div className="text-[10px] uppercase font-bold text-slate-400">Allocated</div>
+                      <div className="text-sm font-black text-slate-900">{(pData.allocated_limit || 0).toLocaleString()}</div>
+                    </div>
+                    <div className="bg-white p-2 rounded-lg border border-slate-200">
+                      <div className="text-[10px] uppercase font-bold text-slate-400">Used</div>
+                      <div className="text-sm font-black text-amber-600">{(pData.used_count || 0).toLocaleString()}</div>
+                    </div>
+                    <div className="bg-white p-2 rounded-lg border border-slate-200">
+                      <div className="text-[10px] uppercase font-bold text-slate-400">Remaining</div>
+                      <div className={`text-sm font-black ${splitEnabled && (pData.remaining_count || 0) <= 0 ? "text-rose-600" : "text-emerald-600"}`}>
+                        {(pData.remaining_count || 0).toLocaleString()}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <form onSubmit={handleSaveSplit} className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end pt-2 border-t border-slate-100">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">Total Purchased Credits (Fixed)</label>
+              <input
+                type="number"
+                value={totalCapInput}
+                readOnly
+                disabled
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-100 text-slate-500 text-xs font-bold cursor-not-allowed"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-teal-700 mb-1">Lead Marketing Quota</label>
+              <input
+                type="number"
+                min="0"
+                value={leadAllocInput}
+                onChange={(e) => setLeadAllocInput(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-indigo-700 mb-1">EPC Marketing Quota</label>
+              <input
+                type="number"
+                min="0"
+                value={epcAllocInput}
+                onChange={(e) => setEpcAllocInput(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={savingSplit}
+              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+            >
+              {savingSplit ? "Saving..." : "Save Quota Split"}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* Live Quota Cards */}
+      <ProviderQuotaCards
+        providers={quotas}
+        onAdjustQuota={openEdit}
+        onResetUsage={handleReset}
+      />
 
       {/* Edit Quota Limit Modal */}
       {editingQuota && (
@@ -213,16 +296,40 @@ export default function QuotaManagement() {
               <button onClick={() => setEditingQuota(null)} className="text-slate-400 hover:text-slate-600">×</button>
             </div>
 
-            <form onSubmit={handleSave} className="space-y-4 text-xs">
+            <form onSubmit={handleSave} className="space-y-3.5 text-xs">
               <div>
-                <label className="font-semibold text-slate-700 block mb-1">Allocated Credit Limit</label>
+                <label className="font-semibold text-slate-700 block mb-1">Plan Label</label>
                 <input
-                  type="number"
-                  required
-                  value={form.allocated_limit}
-                  onChange={(e) => setForm({ ...form, allocated_limit: Number(e.target.value) })}
+                  type="text"
+                  value={form.plan_name}
+                  onChange={(e) => setForm({ ...form, plan_name: e.target.value })}
                   className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none"
                 />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">Daily Limit (24h)</label>
+                  <input
+                    type="number"
+                    required
+                    min="0"
+                    value={form.daily_limit}
+                    onChange={(e) => setForm({ ...form, daily_limit: Number(e.target.value) })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">Monthly Limit</label>
+                  <input
+                    type="number"
+                    required
+                    min="0"
+                    value={form.monthly_limit}
+                    onChange={(e) => setForm({ ...form, monthly_limit: Number(e.target.value) })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                  />
+                </div>
               </div>
 
               <div>
@@ -234,22 +341,43 @@ export default function QuotaManagement() {
                   onChange={(e) => setForm({ ...form, low_quota_threshold: Number(e.target.value) })}
                   className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none"
                 />
-                <p className="text-[11px] text-slate-400 mt-1">
-                  Triggers an in-platform alert when remaining credits fall below this value.
-                </p>
               </div>
 
               <div>
-                <label className="font-semibold text-slate-700 block mb-1">Reset Period</label>
-                <select
-                  value={form.reset_period}
-                  onChange={(e) => setForm({ ...form, reset_period: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white"
-                >
-                  <option value="monthly">Monthly</option>
-                  <option value="rolling_24h">Rolling 24h</option>
-                  <option value="unlimited">Unlimited / Manual</option>
-                </select>
+                <label className="font-semibold text-slate-700 block mb-1">Top-Up / Billing Website URL</label>
+                <input
+                  type="url"
+                  value={form.topup_url}
+                  onChange={(e) => setForm({ ...form, topup_url: e.target.value })}
+                  placeholder="https://resend.com/settings/billing"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">Active Plan Mode</label>
+                  <select
+                    value={form.plan_tier}
+                    onChange={(e) => setForm({ ...form, plan_tier: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white"
+                  >
+                    <option value="free">Free / Sandbox Plan</option>
+                    <option value="paid">Paid / Upgraded Plan</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">Reset Period</label>
+                  <select
+                    value={form.reset_period}
+                    onChange={(e) => setForm({ ...form, reset_period: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white"
+                  >
+                    <option value="monthly">Monthly</option>
+                    <option value="rolling_24h">Rolling 24h</option>
+                    <option value="unlimited">Unlimited / Manual</option>
+                  </select>
+                </div>
               </div>
 
               <div className="pt-3 flex justify-end gap-2">

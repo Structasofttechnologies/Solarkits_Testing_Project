@@ -8,6 +8,7 @@ const express = require('express');
 const cookieParser = require('cookie-parser');
 const cors = require('cors');
 const path = require('path');
+const zlib = require('zlib');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -45,6 +46,10 @@ app.use(cors({
       return callback(null, true);
     }
 
+    if (process.env.NODE_ENV === 'production' && process.env.STRICT_CORS === 'true' && FRONTEND_URLS.length > 0) {
+      return callback(new Error(`Origin ${origin} not allowed by CORS policy`), false);
+    }
+
     return callback(null, true);
   },
   credentials: true,
@@ -55,6 +60,35 @@ app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 
+// Lightweight gzip compression for JSON responses > 1KB (safe for SSE streams)
+app.use((req, res, next) => {
+  const acceptEncoding = req.headers['accept-encoding'] || '';
+  if (!acceptEncoding.includes('gzip')) return next();
+
+  const origJson = res.json.bind(res);
+  res.json = (body) => {
+    if (res.headersSent) return origJson(body);
+    try {
+      const jsonStr = JSON.stringify(body);
+      if (Buffer.byteLength(jsonStr) <= 1024) {
+        return origJson(body);
+      }
+      zlib.gzip(jsonStr, (err, compressed) => {
+        if (err || res.headersSent) {
+          return origJson(body);
+        }
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.send(compressed);
+      });
+    } catch (_) {
+      return origJson(body);
+    }
+  };
+  next();
+});
+
 // Phase R1: NoSQL injection guard — strips keys containing '$' or '.' from
 // req.body, req.params and req.query before reaching any controller.
 app.use(require('./modules/admin-panel/middlewares/mongo.sanitize'));
@@ -62,14 +96,6 @@ app.use(require('./modules/admin-panel/middlewares/mongo.sanitize'));
 // Static uploads folder
 app.use('/uploads', express.static(path.join(__dirname, '../public/uploads')));
 app.use('/public/uploads', express.static(path.join(__dirname, '../public/uploads')));
-
-// Request Logger for Auth & Key System calls
-app.use((req, res, next) => {
-  if (req.originalUrl && (req.originalUrl.includes('login') || req.originalUrl.includes('auth') || req.originalUrl.includes('franchise-cluster'))) {
-    console.log(`[API REQUEST] ${req.method} ${req.originalUrl} from origin: ${req.headers.origin || 'direct'}`);
-  }
-  next();
-});
 
 // 1. CMS Auth routes (Mounted across all aliases to ensure 100% path coverage)
 const authRouter = require('./modules/cms-auth/routes/auth.route');
@@ -91,6 +117,7 @@ adminRouter.use('/roles', require('./modules/admin-panel/routes/roles.route'));
 adminRouter.use('/modules', require('./modules/admin-panel/routes/modules.route'));
 adminRouter.use('/tasks', require('./modules/admin-panel/routes/task.route'));
 adminRouter.use('/cms/users', require('./modules/admin-panel/routes/cms.users.route'));
+adminRouter.use('/manage-users/archived', require('./modules/admin-panel/routes/archive.management.route'));
 adminRouter.use('/epcs', require('./modules/admin-panel/routes/epcs.route'));
 adminRouter.use('/project-types', require('./modules/admin-panel/routes/project.types.route'));
 adminRouter.use('/product-templates', require('./modules/admin-panel/routes/product.templates.route'));
@@ -238,6 +265,8 @@ adminRouter.use('/franchise-clusters', require('./modules/admin-panel/routes/fra
 
 // ─── Dynamic Invoice & Delivery Order (DO) Settings ────────────────────────
 adminRouter.use('/invoice-do-settings', require('./modules/admin-panel/routes/invoice.do.settings.route'));
+// ─── Dynamic Delivery Documents Settings & Dual Verification (OTP + Manual Photo) ───
+adminRouter.use('/delivery-document-settings', require('./modules/admin-panel/routes/delivery.document.settings.route'));
 adminRouter.use('/registers', require('./modules/account-panel/routes/registers.route'));
 
 // ─── SOLARKITS: Trial Kit Management Module ───
@@ -249,6 +278,11 @@ const marketingRouter = require('./modules/admin-panel/marketing/routes/marketin
 adminRouter.use('/marketing', marketingRouter);
 app.use('/api/admin/marketing', marketingRouter);
 adminRouter.use('/telemetry', require('./modules/admin-panel/marketing/routes/webTelemetry.route'));
+
+// ─── SOLARKITS: Lead Marketing & Multi-Segment Attribution Panel ───
+const leadMarketingRouter = require('./modules/admin-panel/lead-marketing/routes/leadMarketing.route');
+adminRouter.use('/lead-marketing', leadMarketingRouter);
+app.use('/api/admin/lead-marketing', leadMarketingRouter);
 try {
   const { initScheduler } = require('./modules/admin-panel/marketing/services/scheduler.service');
   initScheduler();
@@ -267,6 +301,8 @@ app.use('/api/email-management', emailManagementRouter);
 app.use('/admin-api', adminRouter);
 app.use('/api', adminRouter);
 app.use('/api/admin-api', adminRouter);
+// Legacy alias for previously dispatched unsubscribe / short-link URLs
+app.use('/api/admin/marketing', require('./modules/admin-panel/marketing/routes/marketing.route'));
 
 // 3. Developer Panel routes
 const developerRouter = express.Router();
@@ -344,12 +380,9 @@ app.use('/account-api/payments/icici', iciciEcollectionRouter);
 app.use('/admin-api/api/v1/payments/icici', iciciEcollectionRouter);
 app.use('/account-api/api/v1/payments/icici', iciciEcollectionRouter);
 
-// Initialize Schedulers / Cron routines & Auto-seed demo accounts
+// Initialize Schedulers / Cron routines
 require('./modules/solarshop-india/utils/scheduler');
 require('./modules/warehouse-panel/utils/scheduler');
-require('./utils/autoSeedAccounts');
-require('./utils/autoSeedEpcTypes');
-require('./utils/autoSeedCMS');
 
 // Global Error Handler (catches JSON parse errors, CORS, and unhandled exceptions)
 app.use((err, req, res, next) => {
@@ -373,7 +406,10 @@ process.on('uncaughtException', (err) => {
 
 // Start Express unified server
 const server = app.listen(port, '0.0.0.0', () => {
-  console.log(`🚀 Centralized backend server running on ${ipv4}:${port}`);
+  const queueTarget = process.env.REDIS_URL || (process.env.REDIS_HOST ? `${process.env.REDIS_HOST}:${process.env.REDIS_PORT || 6379}` : 'In-Memory');
+  console.log(`[Server]    Listening on ${ipv4}:${port}`);
+  console.log(`[Queue]     Marketing email queue ready (${queueTarget})`);
+  console.log('[Scheduler] Active: marketing campaigns, inventory reservations, warehouse auto-submit');
 });
 
 server.on('error', (err) => {

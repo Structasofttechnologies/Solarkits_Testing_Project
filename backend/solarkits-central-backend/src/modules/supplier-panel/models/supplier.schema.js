@@ -60,6 +60,12 @@ const supplierSchema = new mongoose.Schema({
     // ── Auth tracking ─────────────────────────────────────────────────────
     is_verified:            { type: Boolean, default: false },
     is_active:              { type: Boolean, default: true },
+    is_archived:            { type: Boolean, default: false, index: true },
+    archived_at:            { type: Date, default: null },
+    archived_by:            { type: mongoose.Schema.Types.ObjectId, default: null },
+    archived_by_type:       { type: String, enum: ['cms_user', 'bde', 'reseller', null], default: null },
+    archived_by_name:       { type: String, default: null, trim: true },
+    archive_reason:         { type: String, default: null, trim: true },
     is_deleted:             { type: Boolean, default: false },
     token_version:          { type: Number, default: 0 },
     failed_login_attempts:  { type: Number, default: 0 },

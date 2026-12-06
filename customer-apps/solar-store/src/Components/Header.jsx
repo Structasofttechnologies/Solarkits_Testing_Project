@@ -4,7 +4,7 @@ import { MdMenu, MdSettings, MdLogin, MdLogout } from "react-icons/md";
 import { FaWarehouse, FaLock, FaExclamationTriangle } from "react-icons/fa";
 import { motion, AnimatePresence } from "framer-motion";
 import { HiUser, HiUserAdd } from "react-icons/hi";
-import { FiSun, FiMoon, FiShoppingCart, FiTrash2, FiChevronRight, FiMapPin, FiUsers, FiBriefcase, FiExternalLink } from "react-icons/fi";
+import { FiSun, FiMoon, FiShoppingCart, FiTrash2, FiChevronRight, FiMapPin, FiUsers, FiBriefcase, FiExternalLink, FiBell, FiCheckCircle, FiAlertCircle } from "react-icons/fi";
 import { useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { logout } from "@/features/auth.slice";
@@ -33,30 +33,73 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
   const { user, isAuthenticated, loading } = useSelector((state) => state.auth_slice);
   const [showPopup, setShowPopup] = useState(false);
   const [showCartDropdown, setShowCartDropdown] = useState(false);
+  const [showBellDropdown, setShowBellDropdown] = useState(false);
+  const [showBellHover, setShowBellHover] = useState(false);
+  const [epcNotifications, setEpcNotifications] = useState({
+    suggestions: [],
+    notifications: [],
+    unread_count: 0,
+    is_multi_state_registered: false,
+    pending_registered_states: [],
+  });
   const [statesList, setStatesList] = useState([]);
   const [districtsList, setDistrictsList] = useState([]);
   const [showLocationWarning, setShowLocationWarning] = useState(false);
   const popupRef = useRef(null);
   const cartDropdownRef = useRef(null);
+  const bellDropdownRef = useRef(null);
   const navigate = useNavigate();
   const dispatch = useDispatch();
 
   const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
 
-  const isEpcUser = Boolean(user && (user.gstin || user.primaryLocation || user.registeredStates));
-  const epcRegisteredState = user?.primaryLocation?.state || (user?.registeredStates && user.registeredStates[0]) || null;
-  const epcRegisteredDistrict = user?.primaryLocation?.district || (user?.registeredDistricts && user.registeredDistricts[0]) || null;
+  const isEpcUser = Boolean(user && (user.gstin || user.primaryLocation || (user.registeredStates && user.registeredStates.length > 0) || (user.gstNumbers && user.gstNumbers.length > 0)));
+  const activeSelStateId = (selectedState?.id || selectedState?._id || "").toString();
+  const activeSelDistId = (selectedDistrict?.id || selectedDistrict?._id || "").toString();
 
-  // 🔒 Lock EPC contractor location strictly to their registered GSTIN location
+  const epcStatePool = (user?.registeredStates && user.registeredStates.length > 0)
+    ? user.registeredStates
+    : (user?.primaryLocation?.state ? [user.primaryLocation.state] : []);
+
+  const matchedSelectedStateInEpc = epcStatePool.find(
+    (s) => (s.id || s._id || "").toString() === activeSelStateId
+  );
+  const epcRegisteredState = matchedSelectedStateInEpc || user?.primaryLocation?.state || epcStatePool[0] || null;
+  const activeEpcStateId = (epcRegisteredState?.id || epcRegisteredState?._id || "").toString();
+
+  const epcDistrictPool = (user?.registeredDistricts && user.registeredDistricts.length > 0)
+    ? user.registeredDistricts.filter((d) => !d.state_id || !activeEpcStateId || String(d.state_id) === activeEpcStateId)
+    : (user?.primaryLocation?.district ? [user.primaryLocation.district] : []);
+
+  const matchedSelectedDistInEpc = epcDistrictPool.find(
+    (d) => (d.id || d._id || "").toString() === activeSelDistId
+  );
+  const epcRegisteredDistrict =
+    matchedSelectedDistInEpc ||
+    (epcDistrictPool.length > 0
+      ? epcDistrictPool[0]
+      : (selectedDistrict && (!selectedDistrict.state_id || String(selectedDistrict.state_id) === activeEpcStateId)
+        ? selectedDistrict
+        : user?.primaryLocation?.district || null));
+
+  // 🔒 Lock EPC contractor state strictly to their registered GSTIN state(s),
+  // while allowing any district within that registered state for ordering
   useEffect(() => {
-    if (isEpcUser && epcRegisteredState && epcRegisteredDistrict) {
-      const stateMatches = (selectedState?.id || selectedState?._id) === (epcRegisteredState.id || epcRegisteredState._id);
-      const districtMatches = (selectedDistrict?.id || selectedDistrict?._id) === (epcRegisteredDistrict.id || epcRegisteredDistrict._id);
-      if (!stateMatches || !districtMatches) {
+    if (isEpcUser && epcRegisteredState) {
+      const regStateId = (epcRegisteredState.id || epcRegisteredState._id || "").toString();
+      const selStateId = (selectedState?.id || selectedState?._id || "").toString();
+      const stateMatches = selStateId === regStateId;
+
+      const selDistStateId = (selectedDistrict?.state_id || "").toString();
+      const hasValidDistrictForState = Boolean(
+        selectedDistrict && (!selDistStateId || selDistStateId === regStateId)
+      );
+
+      if (!stateMatches || (!hasValidDistrictForState && epcRegisteredDistrict)) {
         dispatch(setSelectedLocation({
           selectedState: epcRegisteredState,
-          selectedDistrict: epcRegisteredDistrict
+          selectedDistrict: hasValidDistrictForState ? selectedDistrict : epcRegisteredDistrict
         }));
       }
     } else if (user && user.primaryLocation && !selectedState && !selectedDistrict) {
@@ -66,6 +109,23 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
       }
     }
   }, [isEpcUser, epcRegisteredState, epcRegisteredDistrict, user, selectedState, selectedDistrict, dispatch]);
+
+  // Auto-open region/pincode selector for visitors without a configured location
+  const hasPromptedRef = useRef(false);
+  useEffect(() => {
+    if (loading || selectedDistrict || selectedPincode) {
+      hasPromptedRef.current = false;
+      return;
+    }
+    if (isEpcUser && epcRegisteredDistrict) return;
+    if (user?.primaryLocation?.district) return;
+    if (hasPromptedRef.current) return;
+    const timer = setTimeout(() => {
+      hasPromptedRef.current = true;
+      setPincodeModalOpen(true);
+    }, 450);
+    return () => clearTimeout(timer);
+  }, [loading, selectedDistrict, selectedPincode, isEpcUser, epcRegisteredDistrict, user]);
 
   // Fetch or set states list
   useEffect(() => {
@@ -91,29 +151,24 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
     fetchStates();
   }, [isEpcUser, epcRegisteredState, user?.registeredStates, apiBase]);
 
-  // Fetch or set districts list
+  // Fetch all districts for the selected state (including all districts in EPC's GST-registered state)
   useEffect(() => {
-    // If EPC is logged in, restrict districts strictly to their registered GST district
-    if (isEpcUser && epcRegisteredDistrict) {
-      const userDistricts = (user.registeredDistricts && user.registeredDistricts.length > 0)
-        ? user.registeredDistricts
-        : [epcRegisteredDistrict];
-      setDistrictsList(userDistricts);
-      return;
-    }
+    const activeStateId = (selectedState?.id || selectedState?._id || "").toString();
 
     const fetchDistricts = async () => {
-      if (!selectedState?.id && !selectedState?._id) {
+      if (!activeStateId) {
         setDistrictsList([]);
         return;
       }
       try {
-        const stateId = selectedState.id || selectedState._id;
-        const response = await axios.get(`${apiBase}/india/v1/geo/districts?state_id=${stateId}`);
+        const response = await axios.get(`${apiBase}/india/v1/geo/districts?state_id=${activeStateId}&scope=all`, { withCredentials: true });
         if (response.data?.districts) {
           setDistrictsList(response.data.districts);
           if (!selectedDistrict && response.data.districts.length > 0) {
-            dispatch(setSelectedLocation({ selectedState, selectedDistrict: response.data.districts[0] }));
+            const preferredDist = (isEpcUser && epcRegisteredDistrict)
+              ? (response.data.districts.find(d => (d.id || d._id) === (epcRegisteredDistrict.id || epcRegisteredDistrict._id)) || response.data.districts[0])
+              : response.data.districts[0];
+            dispatch(setSelectedLocation({ selectedState, selectedDistrict: preferredDist }));
           }
         }
       } catch (error) {
@@ -121,12 +176,16 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
       }
     };
     fetchDistricts();
-  }, [isEpcUser, epcRegisteredDistrict, user?.registeredDistricts, selectedState?.id, selectedState?._id, apiBase, dispatch, selectedDistrict]);
+  }, [isEpcUser, epcRegisteredDistrict, selectedState?.id, selectedState?._id, apiBase, dispatch, selectedDistrict]);
 
   const handleLocationChange = (newSelectedState, newSelectedDistrict) => {
-    // For registered EPCs, forbid switching away from registered state/district
+    // For registered EPCs, allow switching within their GST-registered states & districts, and forbid unregistered locations
     if (isEpcUser) {
-      return;
+      const targetStateId = (newSelectedState?.id || newSelectedState?._id || "").toString();
+      const stateAllowed = !targetStateId || epcStatePool.length === 0 || epcStatePool.some((s) => (s.id || s._id || "").toString() === targetStateId);
+      if (!stateAllowed) {
+        return;
+      }
     }
     if (cart && cart.length > 0 && selectedState && newSelectedState) {
       const currentId = (selectedState.id || selectedState._id || '').toString();
@@ -149,9 +208,11 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
       localStorage.removeItem("user");
       localStorage.removeItem("access_token");
       localStorage.removeItem("refresh_token");
+      localStorage.removeItem("userLocationConfigured");
       sessionStorage.removeItem("user");
       sessionStorage.removeItem("access_token");
       sessionStorage.removeItem("refresh_token");
+      dispatch(setSelectedLocation({ selectedState: null, selectedDistrict: null, selectedPincode: null }));
       dispatch(setAlert({ type: "success", message: "Logged out successfully" }));
       navigate("/auth/login");
     } catch (err) {
@@ -176,10 +237,44 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
       if (cartDropdownRef.current && !cartDropdownRef.current.contains(event.target)) {
         setShowCartDropdown(false);
       }
+      if (bellDropdownRef.current && !bellDropdownRef.current.contains(event.target)) {
+        setShowBellDropdown(false);
+      }
     };
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
+
+  // Fetch dynamic EPC notifications & multi-state suggestions
+  useEffect(() => {
+    if (!isAuthenticated || !user) return;
+    let mounted = true;
+    const fetchEpcNotifications = async () => {
+      try {
+        const res = await axios.get(`${apiBase}/india/v1/shop/epc/notifications`, {
+          withCredentials: true,
+        });
+        if (mounted && res.data?.success) {
+          setEpcNotifications({
+            suggestions: res.data.suggestions || [],
+            notifications: res.data.notifications || [],
+            unread_count: res.data.unread_count || 0,
+            is_multi_state_registered: Boolean(res.data.is_multi_state_registered),
+            pending_registered_states: res.data.pending_registered_states || [],
+          });
+        }
+      } catch (err) {
+        // Silent fail to avoid disrupting header
+      }
+    };
+    fetchEpcNotifications();
+    const onRefresh = () => fetchEpcNotifications();
+    window.addEventListener("epc-notifications-refresh", onRefresh);
+    return () => {
+      mounted = false;
+      window.removeEventListener("epc-notifications-refresh", onRefresh);
+    };
+  }, [isAuthenticated, user, apiBase]);
 
   if (loading) {
     return (
@@ -191,12 +286,13 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
     );
   }
 
-  const stateOptions = statesList.map(s => ({ text: s.name, value: s.id || s._id }));
-  const districtOptions = districtsList.map(d => ({ text: d.name, value: d.id || d._id }));
+  const stateOptions = (isEpcUser && epcStatePool.length > 0 ? epcStatePool : statesList).map(s => ({ text: s.name, value: s.id || s._id }));
+  const filteredDistrictsForState = districtsList.filter(d => !d.state_id || !activeSelStateId || String(d.state_id) === activeSelStateId);
+  const districtOptions = filteredDistrictsForState.map(d => ({ text: d.name, value: d.id || d._id }));
 
   return (
     <>
-      <header className="flex items-center justify-between px-6 py-3 bg-surface border-b border-border shadow-sm relative z-30 transition-colors duration-200">
+      <header className="flex items-center justify-between gap-2 px-3 sm:px-6 py-2.5 sm:py-3 bg-surface border-b border-border shadow-sm relative z-30 transition-colors duration-200">
         {/* Left side - Mobile Menu Toggle */}
         {isMobile ? (
           <IconButton
@@ -212,78 +308,95 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
         )}
 
         {/* Middle - Geolocation Selector */}
-        <div className="flex items-center space-x-2.5 bg-surface-hover px-4 py-1.5 rounded-full border border-border shadow-inner">
+        <div className="flex items-center gap-1.5 md:space-x-2.5 bg-surface-hover px-2.5 md:px-4 py-1 md:py-1.5 rounded-full border border-border shadow-inner min-w-0">
           <div
-            onClick={() => !isEpcUser && setPincodeModalOpen(true)}
-            className="flex items-center space-x-1.5 text-text-secondary cursor-pointer hover:opacity-80"
+            onClick={() => setPincodeModalOpen(true)}
+            className="flex items-center space-x-1 md:space-x-1.5 text-text-secondary cursor-pointer hover:opacity-80 min-w-0"
             title="Click to enter Pincode"
           >
-            <FiMapPin size={13} className="text-primary dark:text-info" />
-            <span className="text-xs font-semibold uppercase tracking-wider opacity-90">
+            <FiMapPin size={13} className="text-primary dark:text-info shrink-0" />
+            <span className="hidden md:inline text-xs font-semibold uppercase tracking-wider opacity-90 shrink-0">
               {selectedPincode ? `PIN ${selectedPincode}:` : "Location:"}
+            </span>
+            <span className="md:hidden text-[11px] font-semibold truncate max-w-[95px]">
+              {selectedPincode ? `PIN ${selectedPincode}` : (selectedDistrict?.name || selectedState?.name || "Enter PIN")}
             </span>
           </div>
 
-          {/* State Dropdown */}
-          <DropdownWithSearchInput
-            value={selectedState?.id || selectedState?._id || ""}
-            onChange={(val) => {
-              if (isEpcUser) return;
-              const found = statesList.find(s => (s.id || s._id) === val);
-              if (found) {
-                handleLocationChange(found, null);
-              } else {
-                handleLocationChange(null, null);
-              }
-            }}
-            options={stateOptions}
-            disabled={isEpcUser && stateOptions.length <= 1}
-            placeholder="Select State"
-            searchPlaceholder="Search State..."
-            className="w-40 text-xs text-text-primary dark:text-info !"
-            forceDown={true}
-          />
+          <div className="hidden md:flex items-center space-x-2.5">
+            {/* State Dropdown */}
+            <DropdownWithSearchInput
+              value={selectedState?.id || selectedState?._id || ""}
+              onChange={(val) => {
+                if (isEpcUser) return;
+                const found = statesList.find(s => (s.id || s._id) === val);
+                if (found) {
+                  handleLocationChange(found, null);
+                } else {
+                  handleLocationChange(null, null);
+                }
+              }}
+              options={stateOptions}
+              disabled={isEpcUser && stateOptions.length <= 1}
+              placeholder="Select State"
+              searchPlaceholder="Search State..."
+              className="w-40 text-xs text-text-primary dark:text-info !"
+              forceDown={true}
+            />
 
-          <span className="text-text-muted/30 text-xs">|</span>
+            <span className="text-text-muted/30 text-xs">|</span>
 
-          {/* District Dropdown */}
-          <DropdownWithSearchInput
-            value={selectedDistrict?.id || selectedDistrict?._id || ""}
-            onChange={(val) => {
-              if (isEpcUser) return;
-              const found = districtsList.find(d => (d.id || d._id) === val);
-              if (found) {
-                handleLocationChange(selectedState, found);
-              } else {
-                handleLocationChange(selectedState, null);
-              }
-            }}
-            options={districtOptions}
-            disabled={(isEpcUser && districtOptions.length <= 1) || !selectedState}
-            placeholder="Select District"
-            searchPlaceholder="Search District..."
-            className="w-40 text-xs text-text-primary dark:text-info !"
-            forceDown={true}
-          />
-          {!isEpcUser && (
-            <button
-              type="button"
-              onClick={() => setPincodeModalOpen(true)}
-              className="text-[10px] font-bold px-2 py-1 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25 border border-amber-500/30 cursor-pointer shrink-0 transition-colors"
-              title="Enter 6-digit Pincode"
-            >
-              {selectedPincode ? `PIN: ${selectedPincode}` : "Enter PIN"}
-            </button>
-          )}
+            {/* District Dropdown */}
+            <DropdownWithSearchInput
+              value={selectedDistrict?.id || selectedDistrict?._id || ""}
+              onChange={(val) => {
+                const found = districtsList.find(d => (d.id || d._id) === val);
+                if (found) {
+                  handleLocationChange(selectedState, found);
+                } else {
+                  handleLocationChange(selectedState, null);
+                }
+              }}
+              options={districtOptions}
+              disabled={!selectedState}
+              placeholder="Select District"
+              searchPlaceholder="Search District..."
+              className="w-40 text-xs text-text-primary dark:text-info !"
+              forceDown={true}
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => setPincodeModalOpen(true)}
+            className="hidden md:inline-block text-[10px] font-bold px-2 py-1 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25 border border-amber-500/30 cursor-pointer shrink-0 transition-colors"
+            title="Enter 6-digit Pincode"
+          >
+            {selectedPincode ? `PIN: ${selectedPincode}` : "Enter PIN"}
+          </button>
 
-          {isEpcUser && (
-            <span
-              className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30"
-              title={`Registered GST Location: ${user.gstin ? `GSTIN ${user.gstin}` : 'Verified Contractor'}`}
-            >
-              GST Registered
-            </span>
-          )}
+          {isEpcUser && (() => {
+            const gstList = (Array.isArray(user?.gstNumbers) && user.gstNumbers.length > 0)
+              ? user.gstNumbers
+              : (user?.gstin ? [{ gstin: user.gstin, state_name: user?.state_name || epcRegisteredState?.name || "", is_verified: true }] : []);
+            const gstCount = Number.isFinite(user?.gstCount) ? user.gstCount : gstList.length;
+            const gstSummaryTitle = gstList.length > 0
+              ? `Verified GSTINs (${gstCount}): ${gstList.map(g => `${g.gstin}${g.state_name ? ` (${g.state_name})` : ''}`).join(', ')}`
+              : 'Registered GST Contractor';
+            return (
+              <button
+                type="button"
+                onClick={() => navigate("/profile")}
+                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                title={`${gstSummaryTitle} — Click to view or manage GSTINs`}
+              >
+                <span className="hidden sm:inline">GST Registered</span>
+                <span className="sm:hidden">GST</span>
+                <span className="px-1.5 py-0.2 rounded-full bg-emerald-600 text-white text-[9px] font-black leading-tight">
+                  {gstCount}
+                </span>
+              </button>
+            );
+          })()}
         </div>
 
         {/* Franchisee Partner Badge */}
@@ -321,6 +434,171 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
             {isDark ? <FiSun className="text-warning text-lg" /> : <FiMoon className="text-primary dark:text-info text-lg" />}
           </IconButton>
 
+          {/* EPC Bell Notification & Multi-State Suggestion Center */}
+          {isAuthenticated && user && (
+            <div
+              className="relative flex items-center gap-1.5"
+              ref={bellDropdownRef}
+              onMouseEnter={() => setShowBellHover(true)}
+              onMouseLeave={() => setShowBellHover(false)}
+            >
+              {epcNotifications.suggestions.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowBellDropdown((prev) => !prev)}
+                  className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 text-[10px] font-extrabold transition-colors cursor-pointer animate-pulse"
+                  title="Multi-State EPC Onboarding Suggestion"
+                >
+                  <span>Multi-State Suggestion</span>
+                  <span className="px-1.5 py-0.2 rounded-full bg-indigo-600 text-white text-[9px] font-black">
+                    {epcNotifications.pending_registered_states.length}
+                  </span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowBellHover(false);
+                  setShowBellDropdown((prev) => !prev);
+                }}
+                className="relative flex items-center justify-center w-9 h-9 rounded-xl hover:bg-surface-hover transition-colors text-text-primary dark:text-info cursor-pointer"
+                aria-label="Notifications and Suggestions"
+              >
+                <FiBell size={19} />
+                {epcNotifications.unread_count > 0 && (
+                  <span className="absolute -top-1 -right-1 bg-indigo-600 text-white text-[10px] font-bold rounded-full min-w-4.5 h-4.5 px-1 flex items-center justify-center border-2 border-surface shadow-sm">
+                    {epcNotifications.unread_count > 9 ? "9+" : epcNotifications.unread_count}
+                  </span>
+                )}
+              </button>
+
+              {/* Hover Quick Suggestion Preview */}
+              {showBellHover && !showBellDropdown && (epcNotifications.suggestions.length > 0 || epcNotifications.notifications.length > 0) && (
+                <div className="hidden sm:block absolute right-0 top-[calc(100%+10px)] w-80 bg-surface border border-indigo-200 dark:border-indigo-800 rounded-2xl shadow-xl p-3.5 z-50 animate-in fade-in duration-150">
+                  {epcNotifications.suggestions.length > 0 ? (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                        <FiBell size={12} />
+                        <span>Multi-State Registered EPC Suggestion</span>
+                      </div>
+                      <p className="text-xs font-bold text-text-primary">
+                        {epcNotifications.suggestions[0].title}
+                      </p>
+                      <p className="text-[11px] text-text-secondary leading-relaxed">
+                        {epcNotifications.suggestions[0].message}
+                      </p>
+                      <p className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400">
+                        Click bell icon to view all steps & notifications →
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-1">
+                      <p className="text-xs font-bold text-text-primary">
+                        {epcNotifications.notifications[0]?.title}
+                      </p>
+                      <p className="text-[11px] text-text-secondary">
+                        {epcNotifications.notifications[0]?.message}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Click Dropdown: Suggestions + Guided Steps + All Notifications */}
+              {showBellDropdown && (
+                <div className="fixed sm:absolute right-3 sm:right-0 top-14 sm:top-[calc(100%+10px)] w-[min(24rem,calc(100vw-1.5rem))] bg-surface border border-border rounded-2xl shadow-2xl z-50 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-200">
+                  <div className="px-4 py-3 border-b border-border bg-surface-hover flex items-center justify-between">
+                    <span className="text-xs font-black uppercase tracking-wider text-text-primary flex items-center gap-1.5">
+                      <FiBell className="text-indigo-600" />
+                      Suggestions & Notifications
+                    </span>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
+                      {epcNotifications.suggestions.length + epcNotifications.notifications.length} Total
+                    </span>
+                  </div>
+
+                  <div className="max-h-96 overflow-y-auto divide-y divide-border">
+                    {/* Multi-State Suggestions & Step-by-Step Checklist */}
+                    {epcNotifications.suggestions.map((sug) => (
+                      <div key={sug.id} className="p-4 bg-indigo-50/60 dark:bg-indigo-950/25 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-600 text-white">
+                            {sug.badge || "Suggestion"}
+                          </span>
+                        </div>
+                        <div>
+                          <h4 className="text-xs font-black text-text-primary">{sug.title}</h4>
+                          <p className="text-[11px] text-text-secondary mt-0.5 leading-relaxed">{sug.message}</p>
+                        </div>
+                        {Array.isArray(sug.steps) && sug.steps.length > 0 && (
+                          <div className="bg-surface rounded-xl border border-indigo-200/70 dark:border-indigo-800/50 p-2.5 space-y-1.5">
+                            <p className="text-[10px] font-black uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+                              Steps to Activate:
+                            </p>
+                            {sug.steps.map((st) => (
+                              <div key={st.step} className="flex items-start gap-2 text-[11px] text-text-secondary">
+                                <span className="w-4 h-4 rounded-full bg-indigo-600 text-white text-[9px] font-black flex items-center justify-center shrink-0 mt-0.5">
+                                  {st.step}
+                                </span>
+                                <span>{st.title}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowBellDropdown(false);
+                            navigate(sug.action_path || "/profile?onboardState=1");
+                          }}
+                          className="w-full py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-colors cursor-pointer"
+                        >
+                          {sug.action_label || "Onboard State Now"}
+                        </button>
+                      </div>
+                    ))}
+
+                    {/* Other Dynamic EPC Notifications */}
+                    {epcNotifications.notifications.length > 0 ? (
+                      epcNotifications.notifications.map((notif) => (
+                        <div key={notif.id} className="p-3.5 hover:bg-surface-hover transition-colors space-y-1.5">
+                          <div className="flex items-start gap-2">
+                            {notif.priority === "high" ? (
+                              <FiAlertCircle className="text-amber-600 shrink-0 mt-0.5" size={14} />
+                            ) : (
+                              <FiCheckCircle className="text-primary shrink-0 mt-0.5" size={14} />
+                            )}
+                            <div className="flex-1 min-w-0">
+                              <p className="text-xs font-bold text-text-primary">{notif.title}</p>
+                              <p className="text-[11px] text-text-secondary mt-0.5 leading-relaxed">{notif.message}</p>
+                            </div>
+                          </div>
+                          {notif.action_path && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowBellDropdown(false);
+                                navigate(notif.action_path);
+                              }}
+                              className="text-[11px] font-bold text-primary hover:underline cursor-pointer pl-5"
+                            >
+                              {notif.action_label || "View Details"} →
+                            </button>
+                          )}
+                        </div>
+                      ))
+                    ) : epcNotifications.suggestions.length === 0 ? (
+                      <div className="p-6 text-center text-xs text-text-muted">
+                        You are all caught up! No new notifications.
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Cart Button + Dropdown */}
           <div className="relative" ref={cartDropdownRef}>
             <button
@@ -348,7 +626,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
 
             {/* Cart Dropdown Panel */}
             {showCartDropdown && isAuthenticated && (
-              <div className="absolute right-0 top-[calc(100%+10px)] w-80 bg-surface border border-border rounded-2xl shadow-2xl z-50 animate-in fade-in slide-in-from-top-2 duration-200 overflow-hidden">
+              <div className="fixed sm:absolute right-3 sm:right-0 top-14 sm:top-[calc(100%+10px)] w-[min(20rem,calc(100vw-1.5rem))] bg-surface border border-border rounded-2xl shadow-2xl z-50 animate-in fade-in slide-in-from-top-2 duration-200 overflow-hidden">
                 {/* Dropdown Header */}
                 <div className="flex items-center justify-between px-4 py-3 border-b border-border bg-gradient-to-r from-primary/5 to-primary/10 dark:from-info/5 dark:to-info/10">
                   <div className="flex items-center gap-2">
@@ -568,6 +846,10 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
         </AnimatePresence>,
         document.body
       )}
+      <PincodeLocationModal
+        isOpen={pincodeModalOpen}
+        onClose={() => setPincodeModalOpen(false)}
+      />
     </>
   );
 }

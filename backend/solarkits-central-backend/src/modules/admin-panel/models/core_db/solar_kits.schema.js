@@ -30,6 +30,8 @@ const s = new mongoose.Schema({
   created_at: { type: Date, default: Date.now },
 }, { collection: 'pc_combo_kit_definitions', timestamps: false, toJSON: { virtuals: true }, toObject: { virtuals: true } });
 
+s.index({ deleted_at: 1, category_id: 1, subcategory_id: 1 });
+
 s.virtual('id').get(function () { return this._id; });
 
 module.exports = db.model('pc_combo_kit_definitions', s);

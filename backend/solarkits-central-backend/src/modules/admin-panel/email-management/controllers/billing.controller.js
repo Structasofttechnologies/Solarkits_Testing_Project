@@ -9,7 +9,7 @@ class BillingController {
       let totalPending = 0;
 
       const providerBreakdown = {
-        sender: { invoiced: 0, paid: 0, pending: 0 },
+        resend: { invoiced: 0, paid: 0, pending: 0 },
         aws_ses: { invoiced: 0, paid: 0, pending: 0 },
         smtp: { invoiced: 0, paid: 0, pending: 0 }
       };

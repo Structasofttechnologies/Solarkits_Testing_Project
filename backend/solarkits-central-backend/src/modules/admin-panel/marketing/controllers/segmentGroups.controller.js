@@ -11,6 +11,7 @@ const {
   BDELead
 } = require('../../models/india_solarshop_db');
 const { EpcCompany, EpcCompanyGst } = require('../../models/india_core_db');
+const { LeadMaster } = require('../../lead-marketing/models');
 const {
   SolarKit,
   WarehouseComboKit: CoreComboKit,
@@ -25,6 +26,7 @@ const {
   cleanStateToken,
   buildGeoAndClusterResolver
 } = require('../services/segmentGeo.service');
+const { resolveGroupAssignments } = require('../services/groupCatalog.service');
 const {
   normalizeEmail,
   normalizePhone10,
@@ -33,6 +35,7 @@ const {
   reconcileSegmentLeadsWithVerifiedEpcs
 } = require('../services/segmentPromotion.service');
 const { computeDynamicSegmentAnalytics } = require('../services/segmentAnalytics.service');
+const { validateLeadEmail, validateLeadPhone } = require('../../../../utils/leadValidation');
 
 const PURPOSE_LABELS = {
   epc_signup_login: 'EPC Sign Up & Login',
@@ -216,12 +219,96 @@ const syncMissingContactClusters = async (resolver, segmentIdFilter = null) => {
 
 const getLeadSources = async (req, res) => {
   try {
-    const [webSources, bdeLeadSources, segSources] = await Promise.all([
+    const { CONVERTED_EPC_LEAD_MATCH } = require('../services/audience.service');
+
+    // Scoped EPC lead sources with live counts for EPC Campaign Audience Inclusion
+    if (req.query?.scope === 'epc_leads') {
+      const [leads, adminEpcs, convertedMarketingLeads] = await Promise.all([
+        WebsiteEpcLead
+          ? WebsiteEpcLead.find({ deleted_at: null })
+            .select('lead_source source email phone mobile_number')
+            .lean()
+            .catch(() => [])
+          : [],
+        EpcCompany
+          ? EpcCompany.find({ deleted_at: null })
+            .select('source email mobile_number')
+            .lean()
+            .catch(() => [])
+          : [],
+        LeadMaster
+          ? LeadMaster.find(CONVERTED_EPC_LEAD_MATCH)
+            .select('lead_source email mobile_number')
+            .lean()
+            .catch(() => [])
+          : []
+      ]);
+
+      const sourceLabelMap = {
+        portal: 'Website Bulk Inquiry (Portal)',
+        'solar-store-bulk-banner': 'Solar Store Bulk Inquiry Banner',
+        audience_dynamic_import: 'Audience Bulk Upload (Excel / CSV)',
+        csv_dynamic_import: 'CSV Dynamic Lead Import',
+        exhibition: 'Exhibition / Trade Expo',
+        referral: 'Partner Referral',
+        website: 'Website Lead Form',
+        government: 'Admin Directory Upload (Government / Standard)',
+        verified: 'Admin Verified EPC Directory',
+        'pm surya ghar epc list': 'PM Surya Ghar EPC list (Admin Upload)',
+        lead_marketing_converted_epc: 'Converted Lead Marketing EPCs (GSTIN / Signed Up)'
+      };
+
+      const bucketMap = new Map();
+      const bumpSource = (rawVal, emailVal, phoneVal) => {
+        const cleanVal = String(rawVal || '').trim();
+        if (!cleanVal) return;
+        const key = cleanVal.toLowerCase();
+        if (!bucketMap.has(key)) {
+          const pretty =
+            sourceLabelMap[key] ||
+            cleanVal
+              .replace(/[_-]+/g, ' ')
+              .replace(/\b\w/g, (ch) => ch.toUpperCase());
+          bucketMap.set(key, {
+            value: cleanVal,
+            label: pretty,
+            count: 0,
+            email_count: 0,
+            phone_count: 0
+          });
+        }
+        const entry = bucketMap.get(key);
+        entry.count += 1;
+        if (emailVal && String(emailVal).includes('@')) entry.email_count += 1;
+        if (phoneVal && String(phoneVal).replace(/\D/g, '').length >= 10) entry.phone_count += 1;
+      };
+
+      for (const row of leads) {
+        bumpSource(row.lead_source || row.source || 'portal', row.email, row.phone || row.mobile_number);
+      }
+      for (const row of adminEpcs) {
+        bumpSource(row.source || 'government', row.email, row.mobile_number);
+      }
+      for (const row of convertedMarketingLeads) {
+        bumpSource('lead_marketing_converted_epc', row.email, row.mobile_number);
+      }
+
+      const sources = Array.from(bucketMap.values()).sort(
+        (a, b) => b.count - a.count || a.label.localeCompare(b.label)
+      );
+      return res.json({ success: true, data: sources });
+    }
+
+    // Preserve exact original behavior for default GET /lead-sources callers
+    const [webSources, bdeLeadSources, adminEpcSources, segSources] = await Promise.all([
       WebsiteEpcLead
         ? WebsiteEpcLead.distinct('lead_source', { deleted_at: null }).catch(() => [])
         : [],
       EPCLead
         ? EPCLead.distinct('lead_source', { deleted_at: null }).catch(() => [])
+        : [],
+      EpcCompany
+        ? EpcCompany.distinct('source', { deleted_at: null }).catch(() => [])
         : [],
       MarketingSegmentContact
         ? MarketingSegmentContact.distinct('dynamic_fields.platform', { deleted_at: null }).catch(() => [])
@@ -230,7 +317,7 @@ const getLeadSources = async (req, res) => {
 
     const seen = new Set();
     const sources = [];
-    for (const raw of [...webSources, ...bdeLeadSources, ...segSources]) {
+    for (const raw of [...webSources, ...bdeLeadSources, ...adminEpcSources, ...segSources]) {
       const clean = String(raw || '').trim();
       if (!clean) continue;
       const key = clean.toLowerCase();
@@ -240,7 +327,7 @@ const getLeadSources = async (req, res) => {
       }
     }
     sources.sort((a, b) => a.label.localeCompare(b.label));
-    res.json({ success: true, data: sources });
+    return res.json({ success: true, data: sources });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -336,8 +423,8 @@ const getConfiguredKits = async (req, res) => {
         .lean(),
       IndiaComboKit && IndiaComboKit !== CoreComboKit
         ? IndiaComboKit.find({ deleted_at: null, is_active: true, is_custom: false })
-            .select('_id name capacity solar_kit_id selling_price_cached base_price_cached kit_image')
-            .lean()
+          .select('_id name capacity solar_kit_id selling_price_cached base_price_cached kit_image')
+          .lean()
         : Promise.resolve([])
     ]);
 
@@ -444,51 +531,51 @@ const getSegments = async (req, res) => {
 
     const [filteredCounts, geoSplitAgg] = segIds.length > 0
       ? await Promise.all([
-          MarketingSegmentContact.aggregate([
-            { $match: baseContactMatch },
-            {
-              $group: {
-                _id: '$segment_id',
-                contact_count: { $sum: 1 },
-                email_count: {
-                  $sum: {
-                    $cond: [{ $and: [{ $ne: ['$email', ''] }, { $ne: ['$email', null] }] }, 1, 0]
-                  }
-                },
-                phone_count: {
-                  $sum: {
-                    $cond: [{ $and: [{ $ne: ['$phone_normalized', ''] }, { $ne: ['$phone_normalized', null] }] }, 1, 0]
-                  }
+        MarketingSegmentContact.aggregate([
+          { $match: baseContactMatch },
+          {
+            $group: {
+              _id: '$segment_id',
+              contact_count: { $sum: 1 },
+              email_count: {
+                $sum: {
+                  $cond: [{ $and: [{ $ne: ['$email', ''] }, { $ne: ['$email', null] }] }, 1, 0]
+                }
+              },
+              phone_count: {
+                $sum: {
+                  $cond: [{ $and: [{ $ne: ['$phone_normalized', ''] }, { $ne: ['$phone_normalized', null] }] }, 1, 0]
                 }
               }
             }
-          ]),
-          MarketingSegmentContact.aggregate([
-            { $match: baseContactMatch },
-            {
-              $group: {
-                _id: {
-                  segment_id: '$segment_id',
-                  state: '$state',
-                  cluster_name: '$cluster_name',
-                  cluster_code: '$cluster_code',
-                  district: '$district'
-                },
-                count: { $sum: 1 },
-                email_count: {
-                  $sum: {
-                    $cond: [{ $and: [{ $ne: ['$email', ''] }, { $ne: ['$email', null] }] }, 1, 0]
-                  }
-                },
-                phone_count: {
-                  $sum: {
-                    $cond: [{ $and: [{ $ne: ['$phone_normalized', ''] }, { $ne: ['$phone_normalized', null] }] }, 1, 0]
-                  }
+          }
+        ]),
+        MarketingSegmentContact.aggregate([
+          { $match: baseContactMatch },
+          {
+            $group: {
+              _id: {
+                segment_id: '$segment_id',
+                state: '$state',
+                cluster_name: '$cluster_name',
+                cluster_code: '$cluster_code',
+                district: '$district'
+              },
+              count: { $sum: 1 },
+              email_count: {
+                $sum: {
+                  $cond: [{ $and: [{ $ne: ['$email', ''] }, { $ne: ['$email', null] }] }, 1, 0]
+                }
+              },
+              phone_count: {
+                $sum: {
+                  $cond: [{ $and: [{ $ne: ['$phone_normalized', ''] }, { $ne: ['$phone_normalized', null] }] }, 1, 0]
                 }
               }
             }
-          ])
+          }
         ])
+      ])
       : [[], []];
 
     const clusterColorByName = new Map(
@@ -559,38 +646,38 @@ const getSegments = async (req, res) => {
 
       const stateBreakdown = splits
         ? Array.from(splits.states.entries())
-            .map(([name, count]) => ({ name, count }))
-            .sort((a, b) => b.count - a.count)
+          .map(([name, count]) => ({ name, count }))
+          .sort((a, b) => b.count - a.count)
         : [];
       const clusterBreakdown = splits
         ? Array.from(splits.clusters.entries())
-            .map(([name, count]) => ({ name, count }))
-            .sort((a, b) => b.count - a.count)
+          .map(([name, count]) => ({ name, count }))
+          .sort((a, b) => b.count - a.count)
         : [];
       const stateClusterBreakdown = splits
         ? Array.from(splits.stateTree.values())
-            .map((st) => ({
-              state_name: st.state_name,
-              count: st.count,
-              email_count: st.email_count,
-              phone_count: st.phone_count,
-              clusters: Array.from(st.clustersMap.values())
-                .map((c) => ({
-                  cluster_name: c.cluster_name,
-                  cluster_code: c.cluster_code,
-                  color_code: c.color_code,
-                  count: c.count,
-                  districts: Array.from(c.districtsMap.entries())
-                    .map(([district_name, count]) => ({ district_name, count }))
-                    .sort((a, b) => b.count - a.count)
-                }))
-                .sort((a, b) => b.count - a.count),
-              unclustered_count: st.unclustered_count,
-              unclustered_districts: Array.from(st.unclusteredDistrictsMap.entries())
-                .map(([district_name, count]) => ({ district_name, count }))
-                .sort((a, b) => b.count - a.count)
-            }))
-            .sort((a, b) => b.count - a.count)
+          .map((st) => ({
+            state_name: st.state_name,
+            count: st.count,
+            email_count: st.email_count,
+            phone_count: st.phone_count,
+            clusters: Array.from(st.clustersMap.values())
+              .map((c) => ({
+                cluster_name: c.cluster_name,
+                cluster_code: c.cluster_code,
+                color_code: c.color_code,
+                count: c.count,
+                districts: Array.from(c.districtsMap.entries())
+                  .map(([district_name, count]) => ({ district_name, count }))
+                  .sort((a, b) => b.count - a.count)
+              }))
+              .sort((a, b) => b.count - a.count),
+            unclustered_count: st.unclustered_count,
+            unclustered_districts: Array.from(st.unclusteredDistrictsMap.entries())
+              .map(([district_name, count]) => ({ district_name, count }))
+              .sort((a, b) => b.count - a.count)
+          }))
+          .sort((a, b) => b.count - a.count)
         : [];
 
       return {
@@ -642,22 +729,22 @@ const getSegmentTerritorySummary = async (req, res) => {
 
     const contactsAgg = segIds.length > 0
       ? await MarketingSegmentContact.aggregate([
-          { $match: { deleted_at: null, segment_id: { $in: segIds } } },
-          {
-            $group: {
-              _id: {
-                state_id: '$state_id',
-                state: '$state',
-                cluster_id: '$cluster_id',
-                cluster_name: '$cluster_name',
-                district_id: '$district_id',
-                district: '$district',
-                promoted: { $eq: ['$promotion_status', 'promoted_to_verified_epc'] }
-              },
-              leads_count: { $sum: 1 }
-            }
+        { $match: { deleted_at: null, segment_id: { $in: segIds } } },
+        {
+          $group: {
+            _id: {
+              state_id: '$state_id',
+              state: '$state',
+              cluster_id: '$cluster_id',
+              cluster_name: '$cluster_name',
+              district_id: '$district_id',
+              district: '$district',
+              promoted: { $eq: ['$promotion_status', 'promoted_to_verified_epc'] }
+            },
+            leads_count: { $sum: 1 }
           }
-        ])
+        }
+      ])
       : [];
 
     // Build State -> Clusters -> Districts tree seeded from live FranchiseeClusters (0 leads = neutral on map)
@@ -744,18 +831,18 @@ const getSegmentTerritorySummary = async (req, res) => {
       const geoResolved =
         rId.state_id && rId.district_id
           ? {
-              state_id: rId.state_id,
-              state: resolver.stateById.get(String(rId.state_id))?.name || rId.state || 'Unspecified',
-              district_id: rId.district_id,
-              district: resolver.districtById.get(String(rId.district_id))?.name || rId.district || 'Unspecified',
-              cluster_id: rId.cluster_id || null,
-              cluster_name: rId.cluster_name || ''
-            }
+            state_id: rId.state_id,
+            state: resolver.stateById.get(String(rId.state_id))?.name || rId.state || 'Unspecified',
+            district_id: rId.district_id,
+            district: resolver.districtById.get(String(rId.district_id))?.name || rId.district || 'Unspecified',
+            cluster_id: rId.cluster_id || null,
+            cluster_name: rId.cluster_name || ''
+          }
           : resolver.resolve({
-              stateName: rId.state || '',
-              districtName: rId.district || '',
-              clusterName: rId.cluster_name || ''
-            });
+            stateName: rId.state || '',
+            districtName: rId.district || '',
+            clusterName: rId.cluster_name || ''
+          });
 
       const stNameRaw = geoResolved.state || rId.state || 'Unspecified';
       if (state && cleanStateToken(state) !== cleanStateToken(stNameRaw)) continue;
@@ -1147,6 +1234,8 @@ const uploadSegmentCsv = async (req, res) => {
       default_state = '',
       default_district = '',
       default_cluster = '',
+      default_group_ids = [],
+      default_group_names = [],
       required_fields = null,
       source_file_name = 'upload.csv'
     } = req.body;
@@ -1334,6 +1423,7 @@ const uploadSegmentCsv = async (req, res) => {
       }
 
       let name = '';
+      let rawEmailInput = '';
       let email = '';
       const phoneCandidates = [];
       let stateVal = '';
@@ -1348,7 +1438,7 @@ const uploadSegmentCsv = async (req, res) => {
           const val = rawVal !== undefined && rawVal !== null ? String(rawVal).trim() : '';
           const role = mapCfg.role || 'custom';
 
-          if (role === 'email' && val && !email) email = normalizeEmail(val);
+          if (role === 'email' && val && !rawEmailInput) rawEmailInput = val;
           else if (role === 'name' && val && !name) name = val;
           else if (role === 'phone' && val) phoneCandidates.push({ key, val });
           else if (role === 'state' && val && !stateVal) stateVal = val;
@@ -1364,7 +1454,7 @@ const uploadSegmentCsv = async (req, res) => {
           const val = rawVal !== undefined && rawVal !== null ? String(rawVal).trim() : '';
           const matched = matchHeaderToDbField(header, idx);
 
-          if (matched.role === 'email' && val && !email) email = normalizeEmail(val);
+          if (matched.role === 'email' && val && !rawEmailInput) rawEmailInput = val;
           else if (matched.role === 'phone' && val) phoneCandidates.push({ key: matched.key, val });
           else if (matched.role === 'name' && val && !name) name = val;
           else if (matched.role === 'state' && val && !stateVal) stateVal = val;
@@ -1374,6 +1464,9 @@ const uploadSegmentCsv = async (req, res) => {
           if (val !== '') dynamicFields[matched.key] = val;
         });
       }
+
+      const emailCheck = validateLeadEmail(rawEmailInput);
+      email = emailCheck.valid ? emailCheck.email : '';
 
       if (!name && dynamicFields.company_name) {
         name = dynamicFields.company_name;
@@ -1403,17 +1496,22 @@ const uploadSegmentCsv = async (req, res) => {
       const failsDefaultContactCheck = hasCustomReqRules
         ? !name && !email && !phone10
         : !email && !phone10;
+      const phoneCheck = rawPhoneDisplay ? validateLeadPhone(rawPhoneDisplay, { country: 'india' }) : { isEmpty: true, valid: false };
 
-      if (missingCustomRequired.length > 0 || failsDefaultContactCheck) {
-        const errReason = missingCustomRequired.length > 0
-          ? `Missing required field(s): ${missingCustomRequired.join(', ')}`
-          : 'Missing valid 10-digit phone or email';
+      if (missingCustomRequired.length > 0 || (!emailCheck.isEmpty && !emailCheck.valid) || (!phoneCheck.isEmpty && !phoneCheck.valid) || failsDefaultContactCheck) {
+        const errReason = (!emailCheck.isEmpty && !emailCheck.valid)
+          ? (emailCheck.reason || 'Invalid / fake Email Address')
+          : (!phoneCheck.isEmpty && !phoneCheck.valid)
+            ? (phoneCheck.reason || 'Invalid / fake Phone Number')
+            : missingCustomRequired.length > 0
+              ? `Missing required field(s): ${missingCustomRequired.join(', ')}`
+              : 'Missing valid 10-digit phone or email';
         skippedInvalid++;
         if (skippedDetails.length < 300) {
           skippedDetails.push({
             row_number: rowIdx + 1,
             name: name || 'Unknown Row',
-            email: '',
+            email: rawEmailInput || '',
             phone: rawPhoneDisplay || '',
             reason_code: 'invalid',
             reason: errReason,
@@ -1502,6 +1600,13 @@ const uploadSegmentCsv = async (req, res) => {
       if (finalState) stateSummary[finalState] = (stateSummary[finalState] || 0) + 1;
       if (finalClusterName) clusterSummary[finalClusterName] = (clusterSummary[finalClusterName] || 0) + 1;
 
+      const rowGroupText = String(dynamicFields.group || dynamicFields.group_name || dynamicFields.kit_group || rawRow.group || '').trim();
+      const groupMeta = await resolveGroupAssignments({
+        defaultGroupIds: default_group_ids,
+        defaultGroupNames: default_group_names,
+        rowGroupText
+      });
+
       docsToInsert.push({
         segment_id: segment._id,
         name: name || email || phone10 || 'Prospect',
@@ -1515,6 +1620,9 @@ const uploadSegmentCsv = async (req, res) => {
         cluster_id: resolvedGeo.cluster_id,
         cluster_name: finalClusterName,
         cluster_code: resolvedGeo.cluster_code,
+        group_ids: groupMeta.group_ids,
+        group_names: groupMeta.group_names,
+        kit_capacity_kw: groupMeta.kit_capacity_kw,
         dynamic_fields: dynamicFields,
         source_file_name: String(source_file_name || 'upload.csv').trim(),
         promotion_status: 'active',

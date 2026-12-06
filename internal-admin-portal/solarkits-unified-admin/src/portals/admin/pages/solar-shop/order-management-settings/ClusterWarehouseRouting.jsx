@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, lazy, Suspense } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import axios from "axios";
 import {
@@ -14,7 +14,8 @@ import {
   FaMapMarkerAlt,
   FaClock,
   FaShippingFast,
-  FaSync
+  FaSync,
+  FaShieldAlt
 } from "react-icons/fa";
 import { setAlert } from "@/features/alert.slice";
 import Button from "@/components/Button";
@@ -23,8 +24,11 @@ import CustomInput from "@/components/CustomInput";
 import Dialog from "@/components/Dialog";
 import ToggleButton from "@/components/ToggleButton";
 import { authHeaderObj } from "@/app/authHeader";
+import { getAdminApiBaseUrl } from "@/utils/resolveApiUrl";
 
-const API_URL = import.meta.env.VITE_API_URL;
+const KitClusterAuthorizations = lazy(() => import("../reseller-management/ResellerProductAuth"));
+
+const API_URL = getAdminApiBaseUrl();
 const ROUTING_API = `${API_URL}/solarshop/cluster-routing`;
 
 const ALL_INDIAN_STATES = [
@@ -103,12 +107,10 @@ export default function ClusterWarehouseRouting() {
     try {
       const headers = authHeaderObj();
 
-      const [clustersRes, mappingsRes, capabilitiesRes, warehousesRes, coverageRes] = await Promise.allSettled([
+      const [clustersRes, mappingsRes, capabilitiesRes] = await Promise.allSettled([
         axios.get(`${ROUTING_API}/clusters`, { headers }),
         axios.get(`${ROUTING_API}/mappings`, { headers }),
         axios.get(`${ROUTING_API}/capabilities`, { headers }),
-        axios.get(`${ROUTING_API}/available-warehouses`, { headers }),
-        axios.get(`${ROUTING_API}/coverage-options`, { headers }),
       ]);
 
       if (clustersRes.status === "fulfilled" && clustersRes.value?.data?.data) {
@@ -119,12 +121,6 @@ export default function ClusterWarehouseRouting() {
       }
       if (capabilitiesRes.status === "fulfilled" && capabilitiesRes.value?.data?.data) {
         setCapabilities(capabilitiesRes.value.data.data);
-      }
-      if (warehousesRes.status === "fulfilled" && warehousesRes.value?.data?.data) {
-        setAvailableWarehouses(warehousesRes.value.data.data);
-      }
-      if (coverageRes.status === "fulfilled" && coverageRes.value?.data?.data?.states) {
-        setCoverageStates(coverageRes.value.data.data.states);
       }
     } catch (err) {
       console.error("Error loading cluster routing data:", err);
@@ -247,7 +243,27 @@ export default function ClusterWarehouseRouting() {
   // ─────────────────────────────────────────────────────────────
   // Mapping Handlers
   // ─────────────────────────────────────────────────────────────
-  const handleOpenMappingModal = (mapping = null) => {
+  const ensureMappingModalOptionsLoaded = async () => {
+    if (availableWarehouses.length > 0 && coverageStates.length > 0) return;
+    try {
+      const headers = authHeaderObj();
+      const [warehousesRes, coverageRes] = await Promise.allSettled([
+        axios.get(`${ROUTING_API}/available-warehouses`, { headers }),
+        axios.get(`${ROUTING_API}/coverage-options`, { headers }),
+      ]);
+      if (warehousesRes.status === "fulfilled" && warehousesRes.value?.data?.data) {
+        setAvailableWarehouses(warehousesRes.value.data.data);
+      }
+      if (coverageRes.status === "fulfilled" && coverageRes.value?.data?.data?.states) {
+        setCoverageStates(coverageRes.value.data.data.states);
+      }
+    } catch (err) {
+      console.error("Error loading mapping modal options:", err);
+    }
+  };
+
+  const handleOpenMappingModal = async (mapping = null) => {
+    await ensureMappingModalOptionsLoaded();
     if (mapping) {
       setEditingMapping(mapping);
       const mStates = Array.isArray(mapping.states) ? mapping.states : [];
@@ -311,6 +327,50 @@ export default function ClusterWarehouseRouting() {
     }
   };
 
+  const findStateConflictWarehouse = (stateName) => {
+    const key = String(stateName || "").trim().toLowerCase();
+    const currentWhId = mappingFormData.warehouse_id?.toString();
+    const currentWhCode = (mappingFormData.warehouse_code || "").trim().toLowerCase();
+
+    for (const m of mappings) {
+      if (editingMapping && m.id === editingMapping.id) continue;
+      if (m.status && m.status !== "Active") continue;
+      const sameWh =
+        (currentWhId && m.warehouse_id && m.warehouse_id.toString() === currentWhId) ||
+        (currentWhCode && m.warehouse_code && m.warehouse_code.trim().toLowerCase() === currentWhCode);
+      if (sameWh) continue;
+
+      if ((m.states || []).some((s) => String(s).trim().toLowerCase() === key)) {
+        return m.warehouse_name || m.warehouse_code || "another warehouse";
+      }
+    }
+    return null;
+  };
+
+  const findClusterConflictWarehouse = (clusterId) => {
+    const idStr = clusterId?.toString();
+    const currentWhId = mappingFormData.warehouse_id?.toString();
+    const currentWhCode = (mappingFormData.warehouse_code || "").trim().toLowerCase();
+
+    for (const m of mappings) {
+      if (editingMapping && m.id === editingMapping.id) continue;
+      if (m.status && m.status !== "Active") continue;
+      const sameWh =
+        (currentWhId && m.warehouse_id && m.warehouse_id.toString() === currentWhId) ||
+        (currentWhCode && m.warehouse_code && m.warehouse_code.trim().toLowerCase() === currentWhCode);
+      if (sameWh) continue;
+
+      const mappedIds = new Set([
+        ...(m.franchise_cluster_ids || []).map((id) => id.toString()),
+        ...(m.franchise_clusters || []).map((fc) => (fc.cluster_id || fc._id || fc.id)?.toString()).filter(Boolean),
+      ]);
+      if (mappedIds.has(idStr)) {
+        return m.warehouse_name || m.warehouse_code || "another warehouse";
+      }
+    }
+    return null;
+  };
+
   const toggleState = (stateName) => {
     const isChecked = mappingFormData.states.includes(stateName);
     const targetStateObj = coverageStates.find((s) => s.name === stateName);
@@ -325,11 +385,22 @@ export default function ClusterWarehouseRouting() {
         ),
       }));
     } else {
+      const conflictWh = findStateConflictWarehouse(stateName);
+      if (conflictWh) {
+        dispatch(
+          setAlert({
+            type: "warning",
+            message: `"${stateName}" is already assigned to "${conflictWh}". Please remove it from "${conflictWh}" first before assigning to a new warehouse.`,
+          })
+        );
+        return;
+      }
+      const allowedClusterIds = stateClusterIds.filter((cId) => !findClusterConflictWarehouse(cId));
       setMappingFormData((prev) => ({
         ...prev,
         states: [...prev.states, stateName],
         franchise_cluster_ids: Array.from(
-          new Set([...prev.franchise_cluster_ids, ...stateClusterIds])
+          new Set([...prev.franchise_cluster_ids, ...allowedClusterIds])
         ),
       }));
     }
@@ -345,6 +416,16 @@ export default function ClusterWarehouseRouting() {
         franchise_cluster_ids: prev.franchise_cluster_ids.filter((id) => id?.toString() !== idStr),
       }));
     } else {
+      const conflictWh = findClusterConflictWarehouse(idStr);
+      if (conflictWh) {
+        dispatch(
+          setAlert({
+            type: "warning",
+            message: `This cluster is already assigned to "${conflictWh}". Please remove it from "${conflictWh}" first before assigning to a new warehouse.`,
+          })
+        );
+        return;
+      }
       setMappingFormData((prev) => ({
         ...prev,
         franchise_cluster_ids: [...prev.franchise_cluster_ids, idStr],
@@ -355,11 +436,21 @@ export default function ClusterWarehouseRouting() {
   const selectAllClustersInState = (stateName) => {
     const targetStateObj = coverageStates.find((s) => s.name === stateName);
     const stateClusterIds = (targetStateObj?.clusters || []).map((c) => (c.id || c.cluster_id)?.toString());
+    const allowedIds = stateClusterIds.filter((cId) => !findClusterConflictWarehouse(cId));
+
+    if (allowedIds.length < stateClusterIds.length) {
+      dispatch(
+        setAlert({
+          type: "warning",
+          message: "Some clusters in this state are already mapped to another warehouse and were skipped.",
+        })
+      );
+    }
 
     setMappingFormData((prev) => ({
       ...prev,
       franchise_cluster_ids: Array.from(
-        new Set([...prev.franchise_cluster_ids, ...stateClusterIds])
+        new Set([...prev.franchise_cluster_ids, ...allowedIds])
       ),
     }));
   };
@@ -657,8 +748,8 @@ export default function ClusterWarehouseRouting() {
             <button
               onClick={() => setActiveTab("clusters")}
               className={`px-4 py-2 text-sm font-medium rounded-md transition-all flex items-center gap-2 ${activeTab === "clusters"
-                  ? "bg-primary text-white shadow-sm"
-                  : "text-text-secondary hover:text-text-primary"
+                ? "bg-primary text-white shadow-sm"
+                : "text-text-secondary hover:text-text-primary"
                 }`}
             >
               <FaLayerGroup /> Clusters ({clusters.length})
@@ -666,8 +757,8 @@ export default function ClusterWarehouseRouting() {
             <button
               onClick={() => setActiveTab("mappings")}
               className={`px-4 py-2 text-sm font-medium rounded-md transition-all flex items-center gap-2 ${activeTab === "mappings"
-                  ? "bg-primary text-white shadow-sm"
-                  : "text-text-secondary hover:text-text-primary"
+                ? "bg-primary text-white shadow-sm"
+                : "text-text-secondary hover:text-text-primary"
                 }`}
             >
               <FaWarehouse /> Warehouse Mapping ({mappings.length})
@@ -675,11 +766,20 @@ export default function ClusterWarehouseRouting() {
             <button
               onClick={() => setActiveTab("capabilities")}
               className={`px-4 py-2 text-sm font-medium rounded-md transition-all flex items-center gap-2 ${activeTab === "capabilities"
-                  ? "bg-primary text-white shadow-sm"
-                  : "text-text-secondary hover:text-text-primary"
+                ? "bg-primary text-white shadow-sm"
+                : "text-text-secondary hover:text-text-primary"
                 }`}
             >
               <FaBoxes /> Kit Capabilities ({capabilities.length})
+            </button>
+            <button
+              onClick={() => setActiveTab("authorizations")}
+              className={`px-4 py-2 text-sm font-medium rounded-md transition-all flex items-center gap-2 ${activeTab === "authorizations"
+                ? "bg-primary text-white shadow-sm"
+                : "text-text-secondary hover:text-text-primary"
+                }`}
+            >
+              <FaShieldAlt /> Kit Cluster Authorizations
             </button>
           </div>
         </div>
@@ -764,8 +864,8 @@ export default function ClusterWarehouseRouting() {
                             <td className="p-4">
                               <span
                                 className={`px-2.5 py-1 rounded-full text-xs font-medium ${cluster.status === "Active"
-                                    ? "bg-emerald-500/10 text-emerald-600 border border-emerald-500/20"
-                                    : "bg-zinc-500/10 text-zinc-500 border border-zinc-500/20"
+                                  ? "bg-emerald-500/10 text-emerald-600 border border-emerald-500/20"
+                                  : "bg-zinc-500/10 text-zinc-500 border border-zinc-500/20"
                                   }`}
                               >
                                 {cluster.status}
@@ -827,7 +927,8 @@ export default function ClusterWarehouseRouting() {
                     <thead>
                       <tr className="bg-bg border-b border-border text-xs uppercase font-semibold text-text-secondary">
                         <th className="p-4">Warehouse</th>
-                        <th className="p-4">Fulfillment States</th>
+                        <th className="p-4">Physical Location</th>
+                        <th className="p-4">Fulfillment Territory</th>
                         <th className="p-4">Active Franchise Clusters</th>
                         <th className="p-4">Effective Date</th>
                         <th className="p-4">Status</th>
@@ -837,7 +938,7 @@ export default function ClusterWarehouseRouting() {
                     <tbody className="divide-y divide-border text-sm">
                       {filteredMappings.length === 0 ? (
                         <tr>
-                          <td colSpan="6" className="p-8 text-center text-text-secondary">
+                          <td colSpan="7" className="p-8 text-center text-text-secondary">
                             No warehouse mappings found matching your query.
                           </td>
                         </tr>
@@ -848,12 +949,12 @@ export default function ClusterWarehouseRouting() {
                               <div className="font-semibold text-text-primary">{item.warehouse_name}</div>
                               <div className="text-xs text-text-secondary font-mono flex items-center gap-1.5 mt-0.5">
                                 <span>{item.warehouse_code}</span>
-                                {item.cluster_name && (
-                                  <span className="text-[10px] px-1.5 py-0.2 rounded bg-bg border border-border text-text-secondary">
-                                    {item.cluster_name}
-                                  </span>
-                                )}
                               </div>
+                            </td>
+                            <td className="p-4 text-xs text-text-secondary">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-bg border border-border text-text-primary">
+                                <FaMapMarkerAlt className="text-primary" /> {item.physical_location || "—"}
+                              </span>
                             </td>
                             <td className="p-4">
                               <div className="flex flex-wrap gap-1 max-w-xs">
@@ -909,8 +1010,8 @@ export default function ClusterWarehouseRouting() {
                             <td className="p-4">
                               <span
                                 className={`px-2.5 py-1 rounded-full text-xs font-medium ${item.status === "Active"
-                                    ? "bg-emerald-500/10 text-emerald-600 border border-emerald-500/20"
-                                    : "bg-zinc-500/10 text-zinc-500 border border-zinc-500/20"
+                                  ? "bg-emerald-500/10 text-emerald-600 border border-emerald-500/20"
+                                  : "bg-zinc-500/10 text-zinc-500 border border-zinc-500/20"
                                   }`}
                               >
                                 {item.status}
@@ -971,16 +1072,9 @@ export default function ClusterWarehouseRouting() {
                         </p>
                       </div>
                       <div className="flex items-center gap-2">
-                        <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-bg border border-border text-text-primary flex items-center gap-1">
-                          <FaClock className="text-amber-500" /> Cutoff: {wh.cutoff_time}
+                        <span className="text-emerald-500 text-xs font-medium flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/20">
+                          <FaCheck /> Routing Active
                         </span>
-                        <button
-                          onClick={() => handleOpenCapacityModal(wh)}
-                          className="p-1.5 hover:bg-bg rounded text-text-secondary hover:text-primary border border-border transition-colors text-xs"
-                          title="Edit Dispatch Limits"
-                        >
-                          <FaEdit />
-                        </button>
                       </div>
                     </div>
 
@@ -1031,20 +1125,17 @@ export default function ClusterWarehouseRouting() {
                         />
                       </div>
                     </div>
-
-                    <div className="flex items-center justify-between text-xs text-text-secondary pt-2">
-                      <span className="flex items-center gap-1">
-                        <FaShippingFast className="text-primary" /> Max Daily Dispatch:{" "}
-                        <strong className="text-text-primary">{wh.daily_capacity} Kits/day</strong>
-                      </span>
-                      <span className="text-emerald-500 font-medium flex items-center gap-1">
-                        <FaCheck /> Routing Active
-                      </span>
-                    </div>
                   </div>
                 ))}
               </div>
             )
+          )}
+
+          {/* TAB 4: KIT CLUSTER AUTHORIZATIONS */}
+          {activeTab === "authorizations" && (
+            <Suspense fallback={<Loader text="Loading Kit Cluster Authorizations..." />}>
+              <KitClusterAuthorizations />
+            </Suspense>
           )}
         </>
       )}
@@ -1274,8 +1365,8 @@ export default function ClusterWarehouseRouting() {
                       type="button"
                       onClick={() => toggleState(st.name)}
                       className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-all ${isChecked
-                          ? "bg-primary text-white border-primary shadow-xs"
-                          : "bg-bg border-border text-text-secondary hover:text-text-primary hover:border-primary/40"
+                        ? "bg-primary text-white border-primary shadow-xs"
+                        : "bg-bg border-border text-text-secondary hover:text-text-primary hover:border-primary/40"
                         }`}
                     >
                       {isChecked ? <FaCheck className="text-[10px]" /> : null}
@@ -1283,8 +1374,8 @@ export default function ClusterWarehouseRouting() {
                       {st.cluster_count > 0 && (
                         <span
                           className={`px-1.5 py-0.2 rounded-full text-[10px] ${isChecked
-                              ? "bg-white/20 text-white"
-                              : "bg-primary/10 text-primary border border-primary/20 font-semibold"
+                            ? "bg-white/20 text-white"
+                            : "bg-primary/10 text-primary border border-primary/20 font-semibold"
                             }`}
                         >
                           {st.cluster_count} {st.cluster_count === 1 ? "cluster" : "clusters"}
@@ -1374,8 +1465,8 @@ export default function ClusterWarehouseRouting() {
                                     key={clId}
                                     onClick={() => toggleCluster(clId)}
                                     className={`p-2.5 rounded-lg border text-xs cursor-pointer transition-all flex items-start gap-2.5 ${isChecked
-                                        ? "bg-primary/5 border-primary shadow-xs"
-                                        : "bg-bg/40 border-border hover:border-border-hover text-text-secondary"
+                                      ? "bg-primary/5 border-primary shadow-xs"
+                                      : "bg-bg/40 border-border hover:border-border-hover text-text-secondary"
                                       }`}
                                   >
                                     <input

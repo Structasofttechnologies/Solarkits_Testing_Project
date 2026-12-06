@@ -1,4 +1,5 @@
 const SenderProvider = require('./sender.provider');
+const ResendProvider = require('./resend.provider');
 const SesProvider = require('./ses.provider');
 const SmtpProvider = require('./smtp.provider');
 const { EmailProvider, EmailQuota } = require('../models');
@@ -19,8 +20,9 @@ class ProviderFactory {
     }
 
     switch (providerKey) {
-      case 'sender':
       case 'resend':
+        return new ResendProvider(credentials || {});
+      case 'sender':
         return new SenderProvider(credentials);
       case 'aws_ses':
         return new SesProvider(credentials);
@@ -40,7 +42,7 @@ class ProviderFactory {
     // If no provider requested, find the configured default
     if (!primaryKey) {
       const defaultProvider = await EmailProvider.findOne({ is_default: true, is_enabled: true });
-      primaryKey = defaultProvider ? defaultProvider.provider_key : 'sender';
+      primaryKey = defaultProvider ? defaultProvider.provider_key : 'resend';
     }
 
     // Check primary provider quota

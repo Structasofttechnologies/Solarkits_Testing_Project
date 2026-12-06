@@ -11,19 +11,41 @@ const schema = new mongoose.Schema(
       index: true
     },
     display_name: { type: String, required: true },
-    allocated_limit: { type: Number, default: 10000 },
+    plan_name: { type: String, default: '' },
+    daily_limit: { type: Number, default: 100 },
+    monthly_limit: { type: Number, default: 3000 },
+    allocated_limit: { type: Number, default: 3000 },
     used_count: { type: Number, default: 0 },
-    remaining_count: { type: Number, default: 10000 },
+    remaining_count: { type: Number, default: 3000 },
     reset_period: {
       type: String,
       enum: ['rolling_24h', 'monthly', 'unlimited'],
       default: 'monthly'
     },
+    plan_tier: {
+      type: String,
+      enum: ['free', 'paid'],
+      default: 'free'
+    },
+    is_testing_mode: { type: Boolean, default: false },
+    topup_url: { type: String, default: '' },
+    pricing_url: { type: String, default: '' },
     period_start: { type: Date, default: Date.now },
     period_end: { type: Date },
     low_quota_threshold: { type: Number, default: 1000 },
     is_low_quota_alert_sent: { type: Boolean, default: false },
-    last_synced_at: { type: Date, default: Date.now }
+    last_synced_at: { type: Date, default: Date.now },
+    is_panel_split_enabled: { type: Boolean, default: false },
+    panel_allocations: {
+      lead_marketing: {
+        allocated_limit: { type: Number, default: 0 },
+        used_count: { type: Number, default: 0 }
+      },
+      epc_marketing: {
+        allocated_limit: { type: Number, default: 0 },
+        used_count: { type: Number, default: 0 }
+      }
+    }
   },
   {
     collection: 'email_quotas',

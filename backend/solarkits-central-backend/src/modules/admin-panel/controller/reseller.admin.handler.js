@@ -38,7 +38,7 @@ const list_resellers = async (req, res) => {
     const skip = (page - 1) * limit;
 
     const { search, kyc_status, activation_status, reseller_type_id, state_id, district_id } = req.query;
-    const query = { deleted_at: null };
+    const query = { deleted_at: null, is_archived: { $ne: true } };
 
     if (kyc_status) query.kyc_status = kyc_status;
     if (activation_status) query.activation_status = activation_status;

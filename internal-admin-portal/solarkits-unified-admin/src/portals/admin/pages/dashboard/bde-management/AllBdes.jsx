@@ -23,6 +23,8 @@ import KycReviewModal from './KycReviewModal';
 import TerritoryModal from './TerritoryModal';
 import GoalModal from './GoalModal';
 import ResetLoginModal from './ResetLoginModal';
+import ArchiveEntityModal from '../../../components/ArchiveEntityModal';
+import { Archive } from 'lucide-react';
 
 export default function AllBdes({ moduleUniqueId = 'ADM_BDE_MGMT' }) {
   const navigate = useNavigate();
@@ -47,6 +49,7 @@ export default function AllBdes({ moduleUniqueId = 'ADM_BDE_MGMT' }) {
   const [territoryModalOpen, setTerritoryModalOpen] = useState(false);
   const [goalModalOpen, setGoalModalOpen] = useState(false);
   const [resetLoginModalOpen, setResetLoginModalOpen] = useState(false);
+  const [archiveTarget, setArchiveTarget] = useState(null);
   const [actionMenuOpenId, setActionMenuOpenId] = useState(null);
 
   useEffect(() => {
@@ -483,6 +486,16 @@ export default function AllBdes({ moduleUniqueId = 'ADM_BDE_MGMT' }) {
                                   <FaBan /> Deactivate BDE
                                 </button>
                               )}
+                              <div className="border-t border-slate-100 my-1" />
+                              <button
+                                onClick={() => {
+                                  setArchiveTarget(bde);
+                                  setActionMenuOpenId(null);
+                                }}
+                                className="w-full px-3.5 py-2 hover:bg-amber-50 text-amber-700 flex items-center gap-2 font-bold cursor-pointer"
+                              >
+                                <Archive className="w-3.5 h-3.5" /> Archive BDE
+                              </button>
                             </div>
                           )}
                         </div>
@@ -551,6 +564,16 @@ export default function AllBdes({ moduleUniqueId = 'ADM_BDE_MGMT' }) {
         onClose={() => setResetLoginModalOpen(false)}
         bde={selectedBde}
         onSuccess={() => fetchBdes(pagination.page)}
+      />
+
+      <ArchiveEntityModal
+        open={!!archiveTarget}
+        onClose={() => setArchiveTarget(null)}
+        entityType="bde"
+        entityId={archiveTarget?.id || archiveTarget?._id}
+        entityName={archiveTarget?.full_name || archiveTarget?.name}
+        entityLabel="BDE"
+        onArchived={() => fetchBdes(pagination.page)}
       />
     </div>
   );

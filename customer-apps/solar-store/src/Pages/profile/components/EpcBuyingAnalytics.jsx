@@ -145,8 +145,8 @@ export default function EpcBuyingAnalytics() {
               key={tab.id}
               onClick={() => setDateRange(tab.id)}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all duration-200 cursor-pointer ${dateRange === tab.id
-                  ? "bg-primary text-white shadow-xs"
-                  : "bg-surface hover:bg-surface-hover text-text-secondary border border-border"
+                ? "bg-primary text-white shadow-xs"
+                : "bg-surface hover:bg-surface-hover text-text-secondary border border-border"
                 }`}
             >
               {tab.label}
@@ -167,8 +167,8 @@ export default function EpcBuyingAnalytics() {
                 key={f.id}
                 onClick={() => setOrderTypeFilter(f.id)}
                 className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${orderTypeFilter === f.id
-                    ? "bg-surface text-primary shadow-xs"
-                    : "text-text-muted hover:text-text-primary"
+                  ? "bg-surface text-primary shadow-xs"
+                  : "text-text-muted hover:text-text-primary"
                   }`}
               >
                 {f.label}
@@ -299,7 +299,7 @@ export default function EpcBuyingAnalytics() {
                 Purchasing interval pattern based on consecutive eligible orders
               </p>
 
-              <div className="mt-4 pt-3 border-t border-border/60 grid grid-cols-3 gap-2 text-center text-xs">
+              <div className="mt-4 pt-3 border-t border-border/60 grid grid-cols-1 sm:grid-cols-3 gap-2 text-center text-xs">
                 <div className="bg-surface-hover p-2 rounded-xl">
                   <span className="text-[10px] text-text-muted block font-semibold">
                     Last 30D
@@ -424,7 +424,7 @@ export default function EpcBuyingAnalytics() {
             </button>
           </div>
 
-          <div className="grid grid-cols-3 gap-3 mb-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
             <div className="bg-surface-hover p-3 rounded-xl border border-border/70">
               <span className="text-[11px] text-text-muted font-bold block">
                 Loose Orders
@@ -499,7 +499,7 @@ export default function EpcBuyingAnalytics() {
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-3 mb-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
               <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-400/20 text-blue-700 dark:text-blue-300">
                 <span className="text-[11px] font-bold block">Ongoing PO</span>
                 <span className="text-xl font-black mt-0.5 block">
@@ -627,9 +627,9 @@ export default function EpcBuyingAnalytics() {
             <div
               style={{
                 width: `${quotations.total_generated > 0
-                    ? ((quotations.pending || 0) / quotations.total_generated) *
-                    100
-                    : 0
+                  ? ((quotations.pending || 0) / quotations.total_generated) *
+                  100
+                  : 0
                   }%`,
               }}
               className="bg-blue-400 h-full transition-all duration-500"
@@ -638,9 +638,9 @@ export default function EpcBuyingAnalytics() {
             <div
               style={{
                 width: `${quotations.total_generated > 0
-                    ? ((quotations.expired || 0) / quotations.total_generated) *
-                    100
-                    : 0
+                  ? ((quotations.expired || 0) / quotations.total_generated) *
+                  100
+                  : 0
                   }%`,
               }}
               className="bg-amber-400 h-full transition-all duration-500"

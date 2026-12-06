@@ -1,6 +1,142 @@
 const crypto = require('crypto');
-const { UtmVisit } = require('../models');
+const mongoose = require('mongoose');
+const axios = require('axios');
+const {
+  UtmVisit,
+  MarketingVisitorProfile,
+  MarketingCampaign,
+  MarketingCookieConfig
+} = require('../models');
+const { EpcAccount, Reseller } = require('../../models/india_solarshop_db');
 const { resolveWebsiteInfo, extractHostFromValue } = require('../constants/websiteRegistry');
+const { KNOWN_USER_COOKIE_NAME, verifyCookieJson } = require('../../../../utils/cookieConfig.util');
+const { verifyToken } = require('../../../../utils/jwtKeyProvider');
+
+const ipGeoCache = new Map();
+
+function isPrivateIp(ip) {
+  if (!ip) return true;
+  const s = String(ip).trim().replace(/^::ffff:/, '');
+  return (
+    s === '127.0.0.1' ||
+    s === '::1' ||
+    s === 'localhost' ||
+    s.startsWith('10.') ||
+    s.startsWith('192.168.') ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(s)
+  );
+}
+
+async function resolveIpGeoLocation(rawIp) {
+  const cleanIp = String(rawIp || '').split(',')[0].trim().replace(/^::ffff:/, '');
+  if (!cleanIp || isPrivateIp(cleanIp)) return null;
+  if (ipGeoCache.has(cleanIp)) return ipGeoCache.get(cleanIp);
+
+  try {
+    const resp = await axios.get(
+      `http://ip-api.com/json/${encodeURIComponent(cleanIp)}?fields=status,country,regionName,city`,
+      { timeout: 1800 }
+    );
+    const data = resp?.data;
+    if (data?.status !== 'success') return null;
+
+    let stateName = data.regionName || null;
+    let districtName = data.city || null;
+    let clusterName = null;
+
+    try {
+      const { GeoLevel1, GeoLevel2, Cluster } = require('../../models/geolocation_db');
+      if (stateName && GeoLevel1) {
+        const stDoc = await GeoLevel1.findOne({
+          name: new RegExp(`^${String(stateName).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'),
+          deleted_at: null
+        }).select('_id name').lean();
+        if (stDoc) stateName = stDoc.name;
+      }
+      if (districtName && GeoLevel2) {
+        const dtDoc = await GeoLevel2.findOne({
+          name: new RegExp(`^${String(districtName).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'),
+          deleted_at: null
+        }).select('name cluster').lean();
+        if (dtDoc) {
+          districtName = dtDoc.name;
+          if (dtDoc.cluster && Cluster) {
+            const clDoc = await Cluster.findById(dtDoc.cluster).select('name cluster_name').lean();
+            if (clDoc) clusterName = clDoc.cluster_name || clDoc.name || null;
+          }
+        }
+      }
+    } catch (_) {
+      // Non-fatal: keep IP-API resolved names
+    }
+
+    const result = {
+      country_name: data.country || null,
+      state_name: stateName,
+      district_name: districtName,
+      cluster_name: clusterName,
+      city_name: data.city || null,
+    };
+    if (ipGeoCache.size > 5000) ipGeoCache.clear();
+    ipGeoCache.set(cleanIp, result);
+    return result;
+  } catch (_) {
+    return null;
+  }
+}
+
+const VALID_VISITOR_ID_REGEX = /^[a-zA-Z0-9_-]{6,80}$/;
+const sanitizeVisitorId = (raw) => {
+  const s = cleanString(raw, 80);
+  if (!s || !VALID_VISITOR_ID_REGEX.test(s)) return null;
+  return s;
+};
+
+const computeIdentityFingerprint = ({ email, phone, clientIp, userAgent } = {}) => {
+  const cleanEmail = cleanString(email, 160)?.toLowerCase();
+  if (cleanEmail) {
+    return crypto.createHash('sha256').update(`email:${cleanEmail}`).digest('hex').slice(0, 32);
+  }
+  const cleanPhone = String(phone || '').replace(/\D/g, '').slice(-10);
+  if (cleanPhone.length === 10) {
+    return crypto.createHash('sha256').update(`phone:${cleanPhone}`).digest('hex').slice(0, 32);
+  }
+  if (clientIp && userAgent) {
+    return crypto.createHash('sha256').update(`dev:${clientIp}|${userAgent}`).digest('hex').slice(0, 32);
+  }
+  return null;
+};
+
+const parseConsentFromReq = (payload = {}, req = {}) => {
+  let raw = payload.cookie_consent || null;
+  if (!raw && req.cookies?.sk_cookie_consent) {
+    try {
+      raw = typeof req.cookies.sk_cookie_consent === 'string'
+        ? JSON.parse(decodeURIComponent(req.cookies.sk_cookie_consent))
+        : req.cookies.sk_cookie_consent;
+    } catch {
+      raw = null;
+    }
+  }
+  if (!raw || typeof raw !== 'object') {
+    return { necessary: true, analytics: true, marketing: true, status: 'pending', updated_at: null };
+  }
+  const analytics = raw.analytics !== false;
+  const marketing = raw.marketing !== false;
+  const status =
+    analytics && marketing
+      ? 'accepted_all'
+      : !analytics && !marketing
+        ? 'essential_only'
+        : 'custom';
+  return {
+    necessary: true,
+    analytics,
+    marketing,
+    status,
+    updated_at: raw.updated_at ? new Date(raw.updated_at) : new Date()
+  };
+};
 
 const BOT_UA_REGEX =
   /(googlebot|bingbot|slurp|duckduckbot|baiduspider|yandexbot|ahrefsbot|semrushbot|mj12bot|dotbot|petalbot|bytespider|lighthouse|gtmetrix|pingdom|uptimerobot|headlesschrome|phantomjs|^curl\/|^python-requests)/i;
@@ -109,26 +245,86 @@ const recordVisitEvent = async (rawPayload, req = {}) => {
     referer: req.headers?.referer,
   });
 
+  const signedAttr = verifyCookieJson(req.cookies?.sk_mkt_attr);
+  const cookieVisitorId = sanitizeVisitorId(req.cookies?.sk_visitor_id);
+  const payloadVisitorId = sanitizeVisitorId(payload.visitor_id);
+
   const visitorSessionId =
     cleanString(payload.visitor_session_id, 120) ||
     `srv_sid_${crypto.randomUUID()}`;
-  const visitorId =
-    cleanString(payload.visitor_id, 120) ||
-    visitorSessionId;
+  const rawVisitorId = cookieVisitorId || payloadVisitorId || visitorSessionId;
+
+  const consent = parseConsentFromReq(payload, req);
+  const isEssentialOnly = consent.status === 'essential_only';
+  const cookieCfg = await getCookieConsentConfig().catch(() => null);
+
+  let resolvedIdentity = null;
+  if (!isEssentialOnly && (!cookieCfg || cookieCfg.enable_silent_email_detection !== false)) {
+    resolvedIdentity = await resolveSilentVisitorIdentity(req, signedAttr).catch(() => null);
+  }
 
   const eventType = cleanString(payload.event_type, 40) || 'page_view';
   const currentPath = normalizePagePath(payload.current_path || payload.page_path || payload.landing_url || '/');
   const landingPath = normalizePagePath(payload.landing_url || currentPath);
   const now = new Date();
-  const clientIp = cleanString(extractClientIp(req), 80);
+  const clientIp = isEssentialOnly ? null : cleanString(extractClientIp(req), 80);
   const deviceType = detectDeviceType(payload.device_type, userAgent);
-  const referrer = normalizeReferrer(payload.referrer, websiteInfo.site_domain);
+  const referrer = isEssentialOnly ? null : normalizeReferrer(payload.referrer, websiteInfo.site_domain);
 
-  const utmSource = cleanString(payload.utm_source, 120);
-  const utmMedium = cleanString(payload.utm_medium, 120);
-  const utmCampaign = cleanString(payload.utm_campaign, 160);
-  const utmContent = cleanString(payload.utm_content, 160);
-  const utmTerm = cleanString(payload.utm_term, 160);
+  const utmSource = isEssentialOnly ? null : cleanString(payload.utm_source || signedAttr?.utm_source, 120);
+  const utmMedium = isEssentialOnly ? null : cleanString(payload.utm_medium || signedAttr?.utm_medium, 120);
+  const utmCampaign = isEssentialOnly ? null : cleanString(payload.utm_campaign || signedAttr?.utm_campaign, 160);
+  const utmContent = isEssentialOnly ? null : cleanString(payload.utm_content || signedAttr?.utm_content, 160);
+  const utmTerm = isEssentialOnly ? null : cleanString(payload.utm_term || signedAttr?.utm_term, 160);
+  const signedCampaignId = !isEssentialOnly && signedAttr?.cid && /^[a-f\d]{24}$/i.test(String(signedAttr.cid)) ? signedAttr.cid : null;
+
+  const profileSync = await upsertDeduplicatedVisitorProfile({
+    visitorId: rawVisitorId,
+    websiteKey: websiteInfo.website_key,
+    currentPath,
+    landingPath,
+    referrer,
+    utmSource,
+    utmMedium,
+    utmCampaign,
+    utmContent,
+    utmTerm,
+    campaignId: signedCampaignId,
+    shortCode: !isEssentialOnly ? cleanString(signedAttr?.sc, 40) : null,
+    signedAttrVerified: Boolean(signedAttr && !isEssentialOnly),
+    consent,
+    clientIp,
+    userAgent: isEssentialOnly ? null : userAgent,
+    deviceType,
+    browserLanguage: isEssentialOnly ? null : cleanString(payload.browser_language, 32),
+    screenResolution: isEssentialOnly ? null : cleanString(payload.screen_resolution, 32),
+    durationSeconds: Number(payload.duration_seconds) || 0,
+    isPageView: eventType === 'page_view',
+    isNewSession: false,
+    hasConverted: eventType === 'form_submit',
+    epcId: resolvedIdentity?.epcId || null,
+    leadId: resolvedIdentity?.leadId || null,
+    contactEmail: resolvedIdentity?.contactEmail || null,
+    contactPhone: resolvedIdentity?.contactPhone || null,
+    contactName: resolvedIdentity?.contactName || null,
+    detectionSource: resolvedIdentity?.detectionSource || null
+  }).catch((e) => {
+    console.warn('[WebTelemetry] Visitor profile sync warning:', e.message);
+    return { canonicalVisitorId: rawVisitorId };
+  });
+
+  const visitorId = profileSync?.canonicalVisitorId || rawVisitorId;
+  const knownCookieSyncPayload =
+    !isEssentialOnly && resolvedIdentity && !req.cookies?.[KNOWN_USER_COOKIE_NAME]
+      ? {
+          email: resolvedIdentity.contactEmail,
+          phone: resolvedIdentity.contactPhone,
+          name: resolvedIdentity.contactName,
+          epc_id: resolvedIdentity.epcId,
+          lead_id: resolvedIdentity.leadId,
+          source: resolvedIdentity.detectionSource
+        }
+      : null;
 
   const existing = await UtmVisit.findOne({
     website_key: websiteInfo.website_key,
@@ -153,6 +349,7 @@ const recordVisitEvent = async (rawPayload, req = {}) => {
     const initialPageViews = Math.max(1, Math.round(Number(payload.page_views) || 1));
     const isFormEvent = eventType === 'form_submit';
     const isEngaged = initialPageViews > 1 || initialDuration >= 10 || isFormEvent;
+    const ipGeo = await resolveIpGeoLocation(clientIp);
 
     const createDoc = {
       website_key: websiteInfo.website_key,
@@ -174,6 +371,11 @@ const recordVisitEvent = async (rawPayload, req = {}) => {
       is_bounce: !isEngaged,
       referrer,
       ip_address: clientIp,
+      country_name: ipGeo?.country_name || null,
+      state_name: ipGeo?.state_name || cleanString(payload.state_name, 100) || null,
+      cluster_name: ipGeo?.cluster_name || cleanString(payload.cluster_name, 100) || null,
+      district_name: ipGeo?.district_name || cleanString(payload.district_name, 100) || null,
+      city_name: ipGeo?.city_name || cleanString(payload.district_name, 100) || null,
       user_agent: userAgent,
       device_type: deviceType,
       browser_language: cleanString(payload.browser_language, 32),
@@ -186,11 +388,26 @@ const recordVisitEvent = async (rawPayload, req = {}) => {
     };
 
     try {
-      const created = await UtmVisit.create(createDoc);
+      const created = await UtmVisit.create({
+        ...createDoc,
+        ...(signedCampaignId ? { campaign_id: signedCampaignId } : {}),
+        ...(signedAttr?.sc ? { short_code: cleanString(signedAttr.sc, 40) } : {}),
+        ...(resolvedIdentity?.contactEmail ? { recipient_email: resolvedIdentity.contactEmail } : {}),
+        ...(resolvedIdentity?.contactPhone ? { recipient_phone: resolvedIdentity.contactPhone } : {}),
+        ...(resolvedIdentity?.contactName ? { recipient_name: resolvedIdentity.contactName } : {}),
+        ...(resolvedIdentity?.epcId ? { epc_id: resolvedIdentity.epcId } : {})
+      });
+      await MarketingVisitorProfile.updateOne(
+        { visitor_id: visitorId },
+        { $inc: { total_visits: 1 }, $set: { last_seen_at: now } }
+      ).catch(() => { });
       return {
         created: true,
         website_key: created.website_key,
         visitor_session_id: created.visitor_session_id,
+        canonical_visitor_id: visitorId,
+        consent_status: consent.status,
+        knownCookieSyncPayload
       };
     } catch (err) {
       // Handle rare concurrent upsert race (e.g. fast mount + route change) by falling through to update
@@ -259,6 +476,560 @@ const recordVisitEvent = async (rawPayload, req = {}) => {
     updated: true,
     website_key: websiteInfo.website_key,
     visitor_session_id: visitorSessionId,
+    canonical_visitor_id: visitorId,
+    consent_status: consent.status,
+    knownCookieSyncPayload
+  };
+};
+
+/**
+ * Dynamic Cookie Gate & Silent Detection configuration backed by MongoDB (`marketing_cookie_configs`).
+ */
+const getCookieConsentConfig = async (req = null) => {
+  const doc = await MarketingCookieConfig.findOneAndUpdate(
+    { config_key: 'global' },
+    { $setOnInsert: { config_key: 'global' } },
+    { upsert: true, new: true, setDefaultsOnInsert: true }
+  ).lean();
+
+  const resolvedGoogleId = cleanString(doc?.google_one_tap_client_id || process.env.GOOGLE_CLIENT_ID, 200) || '';
+  let alreadySaved = false;
+  let visitorConsent = null;
+  let canonicalVisitorId = null;
+
+  if (req) {
+    try {
+      const vid =
+        sanitizeVisitorId(req.query?.visitor_id) ||
+        sanitizeVisitorId(req.cookies?.sk_visitor_id);
+
+      let profile = null;
+      if (vid) {
+        profile = await MarketingVisitorProfile.findOne({ visitor_id: vid })
+          .select('visitor_id cookie_consent')
+          .lean();
+      }
+      if (!profile) {
+        const clientIp = cleanString(extractClientIp(req), 80);
+        const userAgent = cleanString(req.headers?.['user-agent'], 300);
+        const fp = computeIdentityFingerprint({ clientIp, userAgent });
+        if (fp) {
+          profile = await MarketingVisitorProfile.findOne({
+            identity_fingerprint: fp,
+            'cookie_consent.status': { $in: ['accepted_all', 'essential_only', 'custom'] }
+          })
+            .sort({ last_seen_at: -1 })
+            .select('visitor_id cookie_consent')
+            .lean();
+        }
+      }
+
+      if (profile?.cookie_consent?.status && profile.cookie_consent.status !== 'pending') {
+        alreadySaved = true;
+        visitorConsent = {
+          necessary: true,
+          analytics: profile.cookie_consent.analytics !== false,
+          marketing: profile.cookie_consent.marketing !== false,
+          status: profile.cookie_consent.status,
+          updated_at: profile.cookie_consent.updated_at || null
+        };
+        canonicalVisitorId = profile.visitor_id;
+      }
+    } catch {
+      // non-fatal
+    }
+  }
+
+  return {
+    ...doc,
+    google_one_tap_client_id: resolvedGoogleId,
+    already_saved: alreadySaved,
+    ...(visitorConsent ? { visitor_consent: visitorConsent } : {}),
+    ...(canonicalVisitorId ? { visitor_id: canonicalVisitorId } : {})
+  };
+};
+
+const updateCookieConsentConfig = async (payload = {}) => {
+  const allowedFields = {};
+  const boolFields = ['gate_enabled', 'require_accept_all_to_enter', 'enable_silent_email_detection'];
+  boolFields.forEach((k) => {
+    if (payload[k] !== undefined) allowedFields[k] = Boolean(payload[k]);
+  });
+  const strFields = [
+    'google_one_tap_client_id',
+    'badge_text',
+    'title',
+    'description',
+    'accept_button_label',
+    'essential_button_label',
+    'customize_button_label',
+    'reopen_pill_label',
+    'privacy_policy_url'
+  ];
+  strFields.forEach((k) => {
+    if (payload[k] !== undefined) allowedFields[k] = String(payload[k] || '').trim().slice(0, 500);
+  });
+  if (Array.isArray(payload.categories) && payload.categories.length > 0) {
+    allowedFields.categories = payload.categories
+      .filter((c) => c && c.key && c.label)
+      .map((c) => ({
+        key: String(c.key).trim().slice(0, 40),
+        label: String(c.label).trim().slice(0, 80),
+        description: String(c.description || '').trim().slice(0, 240),
+        locked: c.key === 'necessary' ? true : Boolean(c.locked),
+        default_enabled: c.key === 'necessary' ? true : Boolean(c.default_enabled)
+      }));
+  }
+
+  const doc = await MarketingCookieConfig.findOneAndUpdate(
+    { config_key: 'global' },
+    { $set: allowedFields },
+    { upsert: true, new: true, setDefaultsOnInsert: true }
+  ).lean();
+
+  return {
+    ...doc,
+    google_one_tap_client_id: cleanString(doc?.google_one_tap_client_id || process.env.GOOGLE_CLIENT_ID, 200) || ''
+  };
+};
+
+/**
+ * Resolves known visitor identity WITHOUT requiring any new form fill:
+ * 1) Active HttpOnly auth cookie (EPC Store or Franchise Reseller JWT)
+ * 2) Cross-site HMAC-signed HttpOnly sk_known_user cookie
+ * 3) Signed campaign click cookie sk_mkt_attr (cid + rid lookup)
+ */
+const resolveSilentVisitorIdentity = async (req = {}, signedAttr = null) => {
+  const cookies = req.cookies || {};
+
+  // 1. Check active EPC Store or Franchise Portal HttpOnly JWT cookies
+  const rawJwt = cookies.access_token || cookies.token || cookies.reseller_access_token;
+  if (rawJwt && typeof rawJwt === 'string') {
+    try {
+      const decoded = verifyToken(rawJwt);
+      if (decoded?.account_id && mongoose.Types.ObjectId.isValid(String(decoded.account_id))) {
+        const epc = await EpcAccount.findById(decoded.account_id)
+          .select('email whatsapp name')
+          .lean()
+          .catch(() => null);
+        if (epc?.email || epc?.whatsapp) {
+          return {
+            contactEmail: cleanString(epc.email, 160)?.toLowerCase() || null,
+            contactPhone: cleanString(epc.whatsapp, 32) || null,
+            contactName: cleanString(epc.name, 160) || null,
+            epcId: epc._id,
+            detectionSource: 'auth_session'
+          };
+        }
+      }
+      if (decoded?.id && decoded?.role === 'reseller' && mongoose.Types.ObjectId.isValid(String(decoded.id))) {
+        const reseller = await Reseller.findById(decoded.id)
+          .select('email mobile contact_person business_name')
+          .lean()
+          .catch(() => null);
+        if (reseller?.email || reseller?.mobile) {
+          return {
+            contactEmail: cleanString(reseller.email, 160)?.toLowerCase() || null,
+            contactPhone: cleanString(reseller.mobile, 32) || null,
+            contactName: cleanString(reseller.contact_person || reseller.business_name, 160) || null,
+            epcId: null,
+            detectionSource: 'auth_session'
+          };
+        }
+      }
+    } catch {
+      // expired or invalid JWT falls through gracefully to sk_known_user
+    }
+  }
+
+  // 2. Check cross-site HMAC-signed sk_known_user cookie
+  const known = verifyCookieJson(cookies[KNOWN_USER_COOKIE_NAME]);
+  if (known && (known.email || known.phone)) {
+    return {
+      contactEmail: cleanString(known.email, 160)?.toLowerCase() || null,
+      contactPhone: cleanString(known.phone, 32) || null,
+      contactName: cleanString(known.name, 160) || null,
+      epcId: known.epc_id && mongoose.Types.ObjectId.isValid(String(known.epc_id)) ? known.epc_id : null,
+      leadId: known.lead_id && mongoose.Types.ObjectId.isValid(String(known.lead_id)) ? known.lead_id : null,
+      detectionSource: 'known_cookie'
+    };
+  }
+
+  // 3. Check signed campaign click cookie (cid + rid -> lookup recipient record)
+  if (
+    signedAttr?.cid &&
+    signedAttr?.rid &&
+    mongoose.Types.ObjectId.isValid(String(signedAttr.cid)) &&
+    mongoose.Types.ObjectId.isValid(String(signedAttr.rid))
+  ) {
+    const camp = await MarketingCampaign.findOne(
+      { _id: signedAttr.cid, 'recipients._id': signedAttr.rid },
+      { 'recipients.$': 1 }
+    )
+      .lean()
+      .catch(() => null);
+    const rec = camp?.recipients?.[0];
+    if (rec && (rec.email || rec.phone)) {
+      return {
+        contactEmail: cleanString(rec.email, 160)?.toLowerCase() || null,
+        contactPhone: cleanString(rec.phone, 32) || null,
+        contactName: cleanString(rec.name, 160) || null,
+        epcId: null,
+        leadId: null,
+        detectionSource: 'campaign_click'
+      };
+    }
+  }
+
+  return null;
+};
+
+const verifyGoogleOneTapCredential = async ({ idToken, visitorId, websiteKey, req = {} }) => {
+  const cfg = await getCookieConsentConfig();
+  const expectedClientId = cfg?.google_one_tap_client_id;
+  if (!expectedClientId || !idToken) {
+    throw new Error('Google One-Tap Client ID or credential token missing.');
+  }
+
+  const { data } = await axios.get(
+    `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(String(idToken))}`,
+    { timeout: 8000 }
+  );
+
+  if (!data || data.aud !== expectedClientId || !data.email || data.email_verified !== 'true') {
+    throw new Error('Invalid or unverified Google One-Tap ID token.');
+  }
+
+  const consent = parseConsentFromReq({}, req);
+  if (consent.status === 'essential_only') {
+    throw new Error('Essential-only privacy mode is active.');
+  }
+
+  const email = String(data.email).trim().toLowerCase();
+  const name = cleanString(data.name, 160);
+  const safeVid = sanitizeVisitorId(visitorId) || sanitizeVisitorId(req.cookies?.sk_visitor_id);
+
+  const sync = await upsertDeduplicatedVisitorProfile({
+    visitorId: safeVid,
+    websiteKey: websiteKey || 'solarkits_main',
+    consent,
+    clientIp: cleanString(extractClientIp(req), 80),
+    userAgent: cleanString(req.headers?.['user-agent'], 500),
+    isPageView: false,
+    contactEmail: email,
+    contactName: name,
+    detectionSource: 'google_one_tap'
+  });
+
+  return {
+    canonicalVisitorId: sync.canonicalVisitorId,
+    identity: { email, name, source: 'google_one_tap' }
+  };
+};
+
+/**
+ * Upserts a deduplicated cross-site MarketingVisitorProfile.
+ * Deduplication order: 1) canonical visitor_id -> 2) identity fingerprint (email/phone or 24h IP+UA) -> 3) unique index upsert.
+ */
+async function upsertDeduplicatedVisitorProfile(opts = {}) {
+  const {
+    visitorId,
+    websiteKey,
+    currentPath = '/',
+    landingPath = '/',
+    referrer = null,
+    utmSource = null,
+    utmMedium = null,
+    utmCampaign = null,
+    utmContent = null,
+    utmTerm = null,
+    campaignId = null,
+    shortCode = null,
+    signedAttrVerified = false,
+    consent = { necessary: true, analytics: true, marketing: true, status: 'pending' },
+    clientIp = null,
+    userAgent = null,
+    deviceType = 'desktop',
+    browserLanguage = null,
+    screenResolution = null,
+    durationSeconds = 0,
+    isPageView = true,
+    hasConverted = false,
+    leadId = null,
+    epcId = null,
+    contactEmail = null,
+    contactPhone = null,
+    contactName = null,
+    detectionSource = null
+  } = opts;
+
+  const safeVid = sanitizeVisitorId(visitorId) || `vid_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+  const now = new Date();
+  const isEssentialOnly = consent?.status === 'essential_only';
+  const fingerprint = isEssentialOnly
+    ? null
+    : computeIdentityFingerprint({ email: contactEmail, phone: contactPhone, clientIp, userAgent });
+
+  let existing = await MarketingVisitorProfile.findOne({ visitor_id: safeVid });
+
+  if (!existing && fingerprint) {
+    const windowCutoff = contactEmail || contactPhone ? new Date(0) : new Date(Date.now() - 24 * 60 * 60 * 1000);
+    existing = await MarketingVisitorProfile.findOne({
+      identity_fingerprint: fingerprint,
+      last_seen_at: { $gte: windowCutoff }
+    }).sort({ last_seen_at: -1 });
+  }
+
+  const canonicalVisitorId = existing ? existing.visitor_id : safeVid;
+
+  if (existing) {
+    const hasLockedConsent = Boolean(
+      existing.cookie_consent?.status && existing.cookie_consent.status !== 'pending'
+    );
+    const effectiveConsent = hasLockedConsent ? existing.cookie_consent : consent;
+    const effectiveEssentialOnly = effectiveConsent?.status === 'essential_only';
+
+    const setFields = {
+      last_site_key: websiteKey || existing.last_site_key,
+      last_page_path: currentPath || existing.last_page_path,
+      last_seen_at: now,
+      device_type: deviceType || existing.device_type
+    };
+
+    // Lock cookie_consent once saved (never overwrite a previously saved non-pending choice)
+    if (!hasLockedConsent && consent?.status && (consent.status !== 'pending' || !existing.cookie_consent?.status)) {
+      setFields.cookie_consent = consent;
+    }
+
+    if (effectiveEssentialOnly) {
+      // Strip personal/marketing PII if visitor switches to Essential-Only mode
+      setFields.utm_source = null;
+      setFields.utm_medium = null;
+      setFields.utm_campaign = null;
+      setFields.utm_content = null;
+      setFields.utm_term = null;
+      setFields.signed_attr_verified = false;
+      setFields.contact_email = null;
+      setFields.contact_phone = null;
+      setFields.contact_name = null;
+      setFields.detection_source = 'anonymous';
+      setFields.last_identified_at = null;
+      setFields.ip_address = null;
+      setFields.user_agent = null;
+    } else {
+      if (utmSource) setFields.utm_source = utmSource;
+      if (utmMedium) setFields.utm_medium = utmMedium;
+      if (utmCampaign) setFields.utm_campaign = utmCampaign;
+      if (utmContent) setFields.utm_content = utmContent;
+      if (utmTerm) setFields.utm_term = utmTerm;
+      if (campaignId) setFields.campaign_id = campaignId;
+      if (shortCode) setFields.short_code = shortCode;
+      if (signedAttrVerified) setFields.signed_attr_verified = true;
+      if (clientIp && !existing.ip_address) setFields.ip_address = clientIp;
+      if (fingerprint) setFields.identity_fingerprint = fingerprint;
+      if (browserLanguage) setFields.browser_language = browserLanguage;
+      if (screenResolution) setFields.screen_resolution = screenResolution;
+      if (contactEmail) setFields.contact_email = contactEmail.toLowerCase();
+      if (contactPhone) setFields.contact_phone = contactPhone;
+      if (contactName) setFields.contact_name = contactName;
+      if (detectionSource && (contactEmail || contactPhone)) {
+        setFields.detection_source = detectionSource;
+        setFields.last_identified_at = now;
+      }
+      if (leadId) setFields.lead_id = leadId;
+      if (epcId) setFields.epc_id = epcId;
+    }
+
+    if (hasConverted) setFields.has_converted = true;
+    const isMergedFromAnotherVid = existing.visitor_id !== safeVid;
+    const willBeReturning =
+      existing.is_returning ||
+      (Array.isArray(existing.websites_visited) && websiteKey && !existing.websites_visited.includes(websiteKey)) ||
+      (existing.total_visits || 1) > 1;
+    if (willBeReturning) setFields.is_returning = true;
+    if (durationSeconds > 0 && durationSeconds <= MAX_SESSION_DURATION_SEC) {
+      setFields.total_duration_seconds = Math.max(existing.total_duration_seconds || 0, durationSeconds);
+    }
+
+    const updateOps = {
+      $set: setFields,
+      $addToSet: {
+        ...(websiteKey ? { websites_visited: websiteKey } : {}),
+        ...(isMergedFromAnotherVid ? { merged_visitor_ids: safeVid } : {})
+      },
+      $inc: {
+        ...(isPageView ? { total_page_views: 1 } : {}),
+        ...(isMergedFromAnotherVid ? { dedup_merges: 1 } : {})
+      }
+    };
+
+    await MarketingVisitorProfile.updateOne({ _id: existing._id }, updateOps);
+    return { canonicalVisitorId, deduplicated: isMergedFromAnotherVid, effectiveConsent };
+  }
+
+  try {
+    await MarketingVisitorProfile.create({
+      visitor_id: canonicalVisitorId,
+      identity_fingerprint: fingerprint,
+      websites_visited: websiteKey ? [websiteKey] : [],
+      first_site_key: websiteKey || 'solarkits_main',
+      last_site_key: websiteKey || 'solarkits_main',
+      last_page_path: currentPath || '/',
+      landing_url: landingPath || '/',
+      referrer: isEssentialOnly ? null : referrer,
+      campaign_id: campaignId,
+      short_code: shortCode,
+      utm_source: utmSource,
+      utm_medium: utmMedium,
+      utm_campaign: utmCampaign,
+      utm_content: utmContent,
+      utm_term: utmTerm,
+      signed_attr_verified: signedAttrVerified,
+      cookie_consent: consent,
+      epc_id: epcId,
+      lead_id: leadId,
+      contact_email: isEssentialOnly ? undefined : contactEmail?.toLowerCase(),
+      contact_phone: isEssentialOnly ? undefined : contactPhone,
+      contact_name: isEssentialOnly ? undefined : contactName,
+      detection_source: !isEssentialOnly && (contactEmail || contactPhone) ? (detectionSource || 'anonymous') : 'anonymous',
+      last_identified_at: !isEssentialOnly && (contactEmail || contactPhone) ? now : null,
+      ip_address: clientIp,
+      device_type: deviceType,
+      browser_language: browserLanguage,
+      screen_resolution: screenResolution,
+      user_agent: userAgent,
+      total_visits: 1,
+      total_page_views: 1,
+      total_duration_seconds: Math.max(0, Math.min(MAX_SESSION_DURATION_SEC, Math.round(durationSeconds || 0))),
+      is_returning: false,
+      has_converted: Boolean(hasConverted),
+      first_seen_at: now,
+      last_seen_at: now
+    });
+  } catch (err) {
+    if (err?.code === 11000) {
+      await MarketingVisitorProfile.updateOne(
+        { visitor_id: canonicalVisitorId },
+        {
+          $set: { last_seen_at: now, last_site_key: websiteKey },
+          ...(websiteKey ? { $addToSet: { websites_visited: websiteKey } } : {}),
+          $inc: { total_page_views: 1 }
+        }
+      ).catch(() => { });
+    }
+  }
+  return { canonicalVisitorId, deduplicated: false, effectiveConsent: consent };
+}
+
+const maskIpAddress = (ip) => {
+  if (!ip) return '-';
+  const s = String(ip);
+  if (s.includes('.')) {
+    const parts = s.split('.');
+    return parts.length === 4 ? `${parts[0]}.${parts[1]}.***.${parts[3]}` : s;
+  }
+  return s.slice(0, 12) + '...';
+};
+
+const getVisitorCookieProfiles = async (query = {}) => {
+  const {
+    site_key = 'all',
+    consent_status = 'all',
+    returning = 'all',
+    converted = 'all',
+    identified = 'all',
+    detection_source = 'all',
+    utm_campaign = '',
+    utm_source = '',
+    search = '',
+    limit = 60
+  } = query;
+
+  const filter = {};
+  if (site_key && site_key !== 'all') filter.websites_visited = site_key;
+  if (consent_status && consent_status !== 'all') filter['cookie_consent.status'] = consent_status;
+  if (returning === 'returning') filter.is_returning = true;
+  if (returning === 'new') filter.is_returning = false;
+  if (converted === 'converted') filter.has_converted = true;
+  if (identified === 'identified') filter.contact_email = { $nin: [null, ''] };
+  if (identified === 'anonymous') filter.contact_email = { $in: [null, ''] };
+  if (detection_source && detection_source !== 'all') filter.detection_source = detection_source;
+  if (utm_campaign && utm_campaign !== 'all') filter.utm_campaign = utm_campaign;
+  if (utm_source && utm_source !== 'all') filter.utm_source = utm_source;
+
+  if (search && String(search).trim()) {
+    const safeRx = new RegExp(String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    filter.$or = [
+      { visitor_id: safeRx },
+      { utm_campaign: safeRx },
+      { utm_source: safeRx },
+      { contact_email: safeRx },
+      { contact_phone: safeRx },
+      { contact_name: safeRx },
+      { last_page_path: safeRx }
+    ];
+  }
+
+  const maxRows = Math.min(200, Math.max(10, Number(limit) || 60));
+
+  const [rows, summaryAgg] = await Promise.all([
+    MarketingVisitorProfile.find(filter)
+      .sort({ last_seen_at: -1 })
+      .limit(maxRows)
+      .lean(),
+    MarketingVisitorProfile.aggregate([
+      {
+        $group: {
+          _id: null,
+          uniqueVisitors: { $sum: 1 },
+          crossSiteVisitors: {
+            $sum: { $cond: [{ $gt: [{ $size: { $ifNull: ['$websites_visited', []] } }, 1] }, 1, 0] }
+          },
+          identifiedVisitorsCount: {
+            $sum: {
+              $cond: [
+                { $and: [{ $ne: ['$contact_email', null] }, { $ne: ['$contact_email', ''] }] },
+                1,
+                0
+              ]
+            }
+          },
+          acceptedAllCount: {
+            $sum: { $cond: [{ $eq: ['$cookie_consent.status', 'accepted_all'] }, 1, 0] }
+          },
+          essentialOnlyCount: {
+            $sum: { $cond: [{ $eq: ['$cookie_consent.status', 'essential_only'] }, 1, 0] }
+          },
+          signedAttrCount: {
+            $sum: { $cond: [{ $eq: ['$signed_attr_verified', true] }, 1, 0] }
+          },
+          convertedCount: {
+            $sum: { $cond: [{ $eq: ['$has_converted', true] }, 1, 0] }
+          },
+          dedupMergesTotal: { $sum: { $ifNull: ['$dedup_merges', 0] } }
+        }
+      }
+    ])
+  ]);
+
+  const stats = summaryAgg[0] || {
+    uniqueVisitors: 0,
+    crossSiteVisitors: 0,
+    identifiedVisitorsCount: 0,
+    acceptedAllCount: 0,
+    essentialOnlyCount: 0,
+    signedAttrCount: 0,
+    convertedCount: 0,
+    dedupMergesTotal: 0
+  };
+
+  return {
+    summary: stats,
+    rows: rows.map((r) => ({
+      ...r,
+      masked_ip: maskIpAddress(r.ip_address),
+      cross_site_count: Array.isArray(r.websites_visited) ? r.websites_visited.length : 1
+    }))
   };
 };
 
@@ -303,39 +1074,59 @@ const linkLeadToVisit = async (tracking = {}, { lead_id, lead_model, form_key, w
           },
         }
       );
-      return true;
+    } else {
+      await UtmVisit.create({
+        website_key: info.website_key,
+        site_domain: info.site_domain,
+        site_url: info.site_url,
+        visitor_id: visitorId,
+        visitor_session_id: visitorSessionId,
+        is_returning: Boolean(tracking?.is_returning),
+        utm_source: cleanString(tracking?.utm_source, 120),
+        utm_medium: cleanString(tracking?.utm_medium, 120),
+        utm_campaign: cleanString(tracking?.utm_campaign, 160),
+        utm_content: cleanString(tracking?.utm_content, 160),
+        utm_term: cleanString(tracking?.utm_term, 160),
+        landing_url: landingPath,
+        page_path: landingPath,
+        visited_pages: [landingPath],
+        page_views: 1,
+        duration_seconds: 0,
+        is_bounce: false,
+        referrer: normalizeReferrer(tracking?.referrer || req.headers?.referer, info.site_domain),
+        ip_address: cleanString(extractClientIp(req), 80),
+        user_agent: cleanString(req.headers?.['user-agent'], 500),
+        device_type: detectDeviceType(tracking?.device_type, req.headers?.['user-agent']),
+        has_form_submitted: true,
+        form_key: cleanString(form_key || tracking?.form_key, 80) || 'website_enquiry',
+        lead_id: lead_id || null,
+        lead_model: lead_model || null,
+        first_touch_at: now,
+        last_touch_at: now,
+        visit_count: 1,
+      });
     }
 
-    await UtmVisit.create({
-      website_key: info.website_key,
-      site_domain: info.site_domain,
-      site_url: info.site_url,
-      visitor_id: visitorId,
-      visitor_session_id: visitorSessionId,
-      is_returning: Boolean(tracking?.is_returning),
-      utm_source: cleanString(tracking?.utm_source, 120),
-      utm_medium: cleanString(tracking?.utm_medium, 120),
-      utm_campaign: cleanString(tracking?.utm_campaign, 160),
-      utm_content: cleanString(tracking?.utm_content, 160),
-      utm_term: cleanString(tracking?.utm_term, 160),
-      landing_url: landingPath,
-      page_path: landingPath,
-      visited_pages: [landingPath],
-      page_views: 1,
-      duration_seconds: 0,
-      is_bounce: false,
-      referrer: normalizeReferrer(tracking?.referrer || req.headers?.referer, info.site_domain),
-      ip_address: cleanString(extractClientIp(req), 80),
-      user_agent: cleanString(req.headers?.['user-agent'], 500),
-      device_type: detectDeviceType(tracking?.device_type, req.headers?.['user-agent']),
-      has_form_submitted: true,
-      form_key: cleanString(form_key || tracking?.form_key, 80) || 'website_enquiry',
-      lead_id: lead_id || null,
-      lead_model: lead_model || null,
-      first_touch_at: now,
-      last_touch_at: now,
-      visit_count: 1,
-    });
+    await upsertDeduplicatedVisitorProfile({
+      visitorId,
+      websiteKey: info.website_key,
+      landingPath,
+      utmSource: cleanString(tracking?.utm_source, 120),
+      utmMedium: cleanString(tracking?.utm_medium, 120),
+      utmCampaign: cleanString(tracking?.utm_campaign, 160),
+      consent: parseConsentFromReq(tracking || {}, req),
+      clientIp: cleanString(extractClientIp(req), 80),
+      userAgent: cleanString(req.headers?.['user-agent'], 500),
+      deviceType: detectDeviceType(tracking?.device_type, req.headers?.['user-agent']),
+      isPageView: false,
+      hasConverted: true,
+      leadId: lead_id || null,
+      contactEmail: cleanString(tracking?.email, 160),
+      contactPhone: cleanString(tracking?.phone || tracking?.mobile_number, 32),
+      contactName: cleanString(tracking?.name || tracking?.company_name, 160),
+      detectionSource: 'lead_submit'
+    }).catch(() => { });
+
     return true;
   } catch (err) {
     console.warn('[WebTelemetry] Non-fatal linkLeadToVisit warning:', err.message);
@@ -343,10 +1134,83 @@ const linkLeadToVisit = async (tracking = {}, { lead_id, lead_model, form_key, w
   }
 };
 
+const checkLeadPromptEligibility = async (req = {}) => {
+  try {
+    const rawIp = cleanString(extractClientIp(req), 80);
+    const cleanIp = rawIp ? rawIp.replace(/^::ffff:/, '').trim() : null;
+    const isLoopback = !cleanIp || cleanIp === '127.0.0.1' || cleanIp === '::1' || cleanIp === 'localhost';
+
+    const { WebsiteEpcLead, EpcSignupRequest } = require('../../models/india_solarshop_db');
+
+    // 1. Check logged-in EPC token (if any)
+    const authHeader = req.headers?.authorization || '';
+    const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+    const tokenCandidate = bearer || req.cookies?.access_token || req.cookies?.epc_token || null;
+    if (tokenCandidate) {
+      try {
+        const decoded = verifyToken(tokenCandidate);
+        if (decoded && (decoded.id || decoded._id || decoded.account_id)) {
+          return { show_prompt: false, reason: 'already_signed_up' };
+        }
+      } catch (_) {
+        // invalid/expired token — continue checking IP/cookie
+      }
+    }
+
+    // 2. Check signed sk_known_user cookie
+    const knownCookie = req.cookies?.[KNOWN_USER_COOKIE_NAME] ? verifyCookieJson(req.cookies[KNOWN_USER_COOKIE_NAME]) : null;
+    if (knownCookie?.source === 'lead_submit' || knownCookie?.lead_id) {
+      return { show_prompt: false, reason: 'already_submitted_lead' };
+    }
+    if (knownCookie?.email || knownCookie?.phone) {
+      const orConds = [];
+      if (knownCookie.email) orConds.push({ email: String(knownCookie.email).trim().toLowerCase() });
+      if (knownCookie.phone) {
+        const digits = String(knownCookie.phone).replace(/\D/g, '').slice(-10);
+        if (digits.length === 10) orConds.push({ whatsapp: new RegExp(`${digits}$`) });
+      }
+      if (orConds.length > 0) {
+        const existingAcc = await EpcAccount.findOne({ deleted_at: null, $or: orConds }).select('_id').lean();
+        if (existingAcc) return { show_prompt: false, reason: 'already_signed_up' };
+      }
+    }
+
+    // 3. IP-based check across WebsiteEpcLead, EpcAccount, EpcSignupRequest, MarketingVisitorProfile
+    if (cleanIp && !isLoopback) {
+      const [leadByIp, accountByIp, signupByIp, profileByIp] = await Promise.all([
+        WebsiteEpcLead.findOne({ deleted_at: null, submitted_ip: cleanIp }).select('_id').lean(),
+        EpcAccount.findOne({ deleted_at: null, signup_ip: cleanIp }).select('_id').lean(),
+        EpcSignupRequest.findOne({ deleted_at: null, signup_ip: cleanIp }).select('_id').lean(),
+        MarketingVisitorProfile.findOne({ ip_address: cleanIp, has_converted: true }).select('_id').lean(),
+      ]);
+      if (accountByIp || signupByIp) {
+        return { show_prompt: false, reason: 'already_signed_up' };
+      }
+      if (leadByIp || profileByIp) {
+        return { show_prompt: false, reason: 'already_submitted_lead' };
+      }
+    }
+
+    return { show_prompt: true, reason: 'eligible' };
+  } catch (err) {
+    console.warn('[WebTelemetry] checkLeadPromptEligibility warning:', err.message);
+    return { show_prompt: true, reason: 'eligible' };
+  }
+};
+
 module.exports = {
   recordVisitEvent,
   linkLeadToVisit,
+  upsertDeduplicatedVisitorProfile,
+  getVisitorCookieProfiles,
+  getCookieConsentConfig,
+  updateCookieConsentConfig,
+  resolveSilentVisitorIdentity,
+  verifyGoogleOneTapCredential,
+  parseConsentFromReq,
+  sanitizeVisitorId,
   normalizePagePath,
   detectDeviceType,
   parseTelemetryBody,
+  checkLeadPromptEligibility,
 };

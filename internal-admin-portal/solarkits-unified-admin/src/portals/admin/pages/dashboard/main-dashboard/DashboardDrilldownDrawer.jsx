@@ -17,6 +17,8 @@ export default function DashboardDrilldownDrawer({
   kpiId = null,
   title = 'Detailed Records',
   filters = {},
+  activeEpcDays = 30,
+  bootstrapData = null,
 }) {
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -24,6 +26,31 @@ export default function DashboardDrilldownDrawer({
   const [totalPages, setTotalPages] = useState(1);
   const [totalCount, setTotalCount] = useState(0);
   const [search, setSearch] = useState('');
+  const [visitorState, setVisitorState] = useState('all');
+  const [visitorCluster, setVisitorCluster] = useState('all');
+  const [visitorDistrict, setVisitorDistrict] = useState('all');
+  const [geoMasters, setGeoMasters] = useState({ states: [], districts: [] });
+
+  useEffect(() => {
+    if (!isOpen || section !== 'website') return;
+    if (bootstrapData?.states?.length || bootstrapData?.districts?.length) {
+      setGeoMasters({
+        states: bootstrapData.states || [],
+        districts: bootstrapData.districts || [],
+      });
+      return;
+    }
+    mainDashboardApi.getBootstrap()
+      .then((res) => {
+        if (res?.success && res?.data) {
+          setGeoMasters({
+            states: res.data.states || [],
+            districts: res.data.districts || [],
+          });
+        }
+      })
+      .catch(() => { });
+  }, [isOpen, section, bootstrapData]);
 
   // Fetch detailed records when open, section, kpiId, page, or filters change
   useEffect(() => {
@@ -40,9 +67,12 @@ export default function DashboardDrilldownDrawer({
         dateRange: filters.dateRange,
         startDate: filters.startDate,
         endDate: filters.endDate,
-        state: filters.state,
-        district: filters.district,
+        state: section === 'website' ? visitorState : filters.state,
+        cluster: section === 'website' ? visitorCluster : filters.cluster,
+        district: section === 'website' ? visitorDistrict : filters.district,
         website: filters.website,
+        epcStatus: filters.epcStatus,
+        activeEpcDays: filters.activeEpcDays || activeEpcDays,
       })
       .then((res) => {
         if (!isMounted) return;
@@ -62,7 +92,7 @@ export default function DashboardDrilldownDrawer({
     return () => {
       isMounted = false;
     };
-  }, [isOpen, section, kpiId, page, filters.dateRange, filters.startDate, filters.endDate, filters.state, filters.district, filters.website]);
+  }, [isOpen, section, kpiId, page, filters.dateRange, filters.startDate, filters.endDate, filters.state, filters.district, filters.website, filters.epcStatus, filters.activeEpcDays, activeEpcDays, visitorState, visitorCluster, visitorDistrict]);
 
   if (!isOpen) return null;
 
@@ -141,8 +171,8 @@ export default function DashboardDrilldownDrawer({
         </div>
 
         {/* Filter and Search Bar inside Drawer */}
-        <div className="px-6 py-3 border-b border-border/50 flex items-center justify-between gap-4">
-          <div className="relative flex-1 max-w-sm">
+        <div className="px-6 py-3 border-b border-border/50 flex flex-wrap items-center justify-between gap-3">
+          <div className="relative flex-1 min-w-[200px] max-w-sm">
             <FiSearch className="absolute left-3 top-2.5 w-4 h-4 text-text-secondary" />
             <input
               type="text"
@@ -152,6 +182,61 @@ export default function DashboardDrilldownDrawer({
               className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-border/80 dark:border-border-dark bg-bg-light/60 dark:bg-bg-dark focus:outline-hidden focus:ring-1 focus:ring-primary"
             />
           </div>
+          {section === 'website' && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <select
+                value={visitorState}
+                onChange={(e) => {
+                  setVisitorState(e.target.value);
+                  setVisitorCluster('all');
+                  setVisitorDistrict('all');
+                  setPage(1);
+                }}
+                className="px-2.5 py-1.5 rounded-lg border border-border/80 dark:border-border-dark bg-bg-light/60 dark:bg-bg-dark font-medium"
+              >
+                <option value="all">All States</option>
+                {geoMasters.states.map((st) => (
+                  <option key={st.id || st.name} value={st.name}>{st.name}</option>
+                ))}
+              </select>
+              <select
+                value={visitorCluster}
+                onChange={(e) => {
+                  setVisitorCluster(e.target.value);
+                  setPage(1);
+                }}
+                className="px-2.5 py-1.5 rounded-lg border border-border/80 dark:border-border-dark bg-bg-light/60 dark:bg-bg-dark font-medium"
+              >
+                <option value="all">All Clusters</option>
+                {Array.from(
+                  new Set(
+                    geoMasters.districts
+                      .filter((d) => visitorState === 'all' || (d.stateName || '').toLowerCase() === visitorState.toLowerCase())
+                      .map((d) => d.clusterName)
+                      .filter(Boolean)
+                  )
+                ).map((cl) => (
+                  <option key={cl} value={cl}>{cl}</option>
+                ))}
+              </select>
+              <select
+                value={visitorDistrict}
+                onChange={(e) => {
+                  setVisitorDistrict(e.target.value);
+                  setPage(1);
+                }}
+                className="px-2.5 py-1.5 rounded-lg border border-border/80 dark:border-border-dark bg-bg-light/60 dark:bg-bg-dark font-medium"
+              >
+                <option value="all">All Districts</option>
+                {geoMasters.districts
+                  .filter((d) => visitorState === 'all' || (d.stateName || '').toLowerCase() === visitorState.toLowerCase())
+                  .filter((d) => visitorCluster === 'all' || (d.clusterName || '').toLowerCase() === visitorCluster.toLowerCase())
+                  .map((d) => (
+                    <option key={d.id || d.name} value={d.name}>{d.name}</option>
+                  ))}
+              </select>
+            </div>
+          )}
           <div className="text-xs text-text-secondary">
             Page {page} of {totalPages}
           </div>
@@ -177,6 +262,7 @@ export default function DashboardDrilldownDrawer({
                       <th className="py-2.5 px-3 font-semibold">Date</th>
                       <th className="py-2.5 px-3 font-semibold">Website</th>
                       <th className="py-2.5 px-3 font-semibold">Visitor / Session</th>
+                      <th className="py-2.5 px-3 font-semibold">Location (State / Cluster / District)</th>
                       <th className="py-2.5 px-3 font-semibold">Traffic Source</th>
                       <th className="py-2.5 px-3 font-semibold">Landing Page</th>
                       <th className="py-2.5 px-3 font-semibold">Engagement</th>
@@ -196,11 +282,11 @@ export default function DashboardDrilldownDrawer({
                   {section === 'epcs' && (
                     <tr>
                       <th className="py-2.5 px-3 font-semibold">EPC ID</th>
-                      <th className="py-2.5 px-3 font-semibold">Company Name</th>
+                      <th className="py-2.5 px-3 font-semibold">Company / Lead Name</th>
                       <th className="py-2.5 px-3 font-semibold">GSTIN</th>
                       <th className="py-2.5 px-3 font-semibold">State</th>
-                      <th className="py-2.5 px-3 font-semibold">Verification Status</th>
-                      <th className="py-2.5 px-3 font-semibold">Behavior Status</th>
+                      <th className="py-2.5 px-3 font-semibold">GST Verification</th>
+                      <th className="py-2.5 px-3 font-semibold">Orders / Active ({activeEpcDays}d)</th>
                     </tr>
                   )}
                   {(section === 'revenue' || section === 'orders') && (
@@ -255,6 +341,20 @@ export default function DashboardDrilldownDrawer({
                               {r.is_returning ? 'Returning' : 'New'} • {r.device_type || 'desktop'}
                             </span>
                           </td>
+                          <td className="py-2.5 px-3 text-text-secondary">
+                            {r.state_name || r.district_name || r.cluster_name ? (
+                              <div>
+                                <div className="font-semibold text-text-primary dark:text-text-primary-dark">
+                                  {[r.district_name, r.state_name].filter(Boolean).join(', ')}
+                                </div>
+                                {r.cluster_name && (
+                                  <div className="text-[10px] text-primary">Cluster: {r.cluster_name}</div>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-text-muted">Unknown / Local IP</span>
+                            )}
+                          </td>
                           <td className="py-2.5 px-3 font-medium">
                             {r.traffic_source_label || r.utm_source || r.referrer || 'Direct'}
                           </td>
@@ -287,28 +387,56 @@ export default function DashboardDrilldownDrawer({
                       )}
                       {section === 'epcs' && (
                         <>
-                          <td className="py-2.5 px-3 font-mono font-bold text-primary">{r._id?.slice(-6).toUpperCase()}</td>
-                          <td className="py-2.5 px-3 font-semibold">{r.company_name || r.name || 'Contractor'}</td>
+                          <td className="py-2.5 px-3 font-mono font-bold text-primary">{String(r._id || '').slice(-6).toUpperCase()}</td>
+                          <td className="py-2.5 px-3">
+                            <div className="font-semibold text-text-primary dark:text-text-primary-dark">{r.company_name || r.name || 'Contractor'}</div>
+                            {r.source_label && <div className="text-[10px] text-text-secondary">{r.source_label}</div>}
+                          </td>
                           <td className="py-2.5 px-3 font-mono">{r.gstin || 'Pending'}</td>
                           <td className="py-2.5 px-3 text-text-secondary">{r.state_name || 'All India'}</td>
                           <td className="py-2.5 px-3">
-                            {r.is_verified || r.is_gstin_active || (r.gstin && r.gstin.length >= 10) || r.gst_verification_status === 'verified' ? (
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
-                                GST Verified
-                              </span>
-                            ) : (
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
-                                Pending Verification
-                              </span>
-                            )}
+                            <div className="flex flex-col gap-0.5">
+                              {r.is_verified ? (
+                                <span className="inline-block w-fit px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
+                                  {r.verification_label || 'Verified by Admin'}
+                                </span>
+                              ) : r.is_verification_pending ? (
+                                <span className="inline-block w-fit px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                                  {r.verification_label || 'GST Onboarding Pending'}
+                                </span>
+                              ) : (
+                                <span className="inline-block w-fit px-2 py-0.5 rounded-full text-[10px] font-bold bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300">
+                                  {r.verification_label || 'Pending Verification'}
+                                </span>
+                              )}
+                              {r.last_store_login_at && (
+                                <span className="text-[10px] text-text-secondary">
+                                  Store Login: {new Date(r.last_store_login_at).toLocaleDateString()}
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td className="py-2.5 px-3 font-medium">
-                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${r.behavior_status === 'active' || r.is_active || r.is_behavior_active
-                                ? 'bg-primary/10 text-primary'
-                                : 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400'
+                            <div className="flex flex-col gap-0.5">
+                              <span className={`inline-block w-fit px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                r.is_behavior_active
+                                  ? 'bg-primary/10 text-primary'
+                                  : r.is_buyer
+                                  ? 'bg-teal-50 text-teal-700 dark:bg-teal-950/40 dark:text-teal-300'
+                                  : 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400'
                               }`}>
-                              {r.behavior_status || (r.is_active || r.is_behavior_active ? 'active' : 'inactive')}
-                            </span>
+                                {r.is_behavior_active
+                                  ? `Active (${r.recent_orders || 1} in ${r.active_epc_days || activeEpcDays}d)`
+                                  : r.is_buyer
+                                  ? `Buyer (${r.lifetime_orders || 1} total)`
+                                  : 'No Orders'}
+                              </span>
+                              {r.last_order_at && (
+                                <span className="text-[10px] text-text-secondary">
+                                  Last: {new Date(r.last_order_at).toLocaleDateString()}
+                                </span>
+                              )}
+                            </div>
                           </td>
                         </>
                       )}
@@ -356,8 +484,8 @@ export default function DashboardDrilldownDrawer({
                           <td className="py-2.5 px-3 text-text-secondary whitespace-nowrap">{new Date(r.created_at || Date.now()).toLocaleDateString()}</td>
                           <td className="py-2.5 px-3">
                             <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${r.lead_type === 'BDE Sales Lead'
-                                ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400'
-                                : 'bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-400'
+                              ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400'
+                              : 'bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-400'
                               }`}>
                               {r.lead_type || 'Sales Lead'}
                             </span>

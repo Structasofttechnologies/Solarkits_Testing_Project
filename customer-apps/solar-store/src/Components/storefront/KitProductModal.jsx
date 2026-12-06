@@ -298,7 +298,7 @@ export default function KitProductModal({
             <div className="space-y-4">
               <div className="relative bg-gradient-to-tr from-slate-50 to-slate-100 dark:from-slate-800/40 dark:to-slate-900/60 rounded-2xl p-6 border border-border flex items-center justify-center h-64 sm:h-80 overflow-hidden">
                 <img
-                  src={resolveImageUrl(kit.kitImage)}
+                  src={resolveImageUrl(kit.govt_tender_image || kit.kitImage)}
                   alt={kit.kitName}
                   className="w-full h-full object-contain drop-shadow-md"
                 />
@@ -314,7 +314,7 @@ export default function KitProductModal({
               </div>
 
               {/* Inclusions summary strip */}
-              <div className="grid grid-cols-3 gap-2 text-center text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-center text-xs">
                 <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-border">
                   <FaSolarPanel className="text-primary mx-auto mb-1" size={16} />
                   <p className="font-bold text-text-primary">{kit.panel?.wattPerPanel || 550}W Panels</p>
@@ -340,9 +340,7 @@ export default function KitProductModal({
                   {kit.usageType || kit.category || "Residential Solar Power System"}
                 </span>
                 <h2 className="text-xl sm:text-2xl font-black text-text-primary mt-1 leading-snug">
-                  {kit.is_govt_tender && (kit.govt_tender_name || kit.govt_tender_display_name)
-                    ? (kit.govt_tender_name || kit.govt_tender_display_name)
-                    : kit.kitName}
+                  {kit.kitName}
                 </h2>
                 {kit.is_govt_tender && kit.govt_tender_tagline && (
                   <p className="text-xs font-semibold text-amber-600 dark:text-amber-400 italic mt-1 flex items-center gap-1.5">
@@ -392,7 +390,7 @@ export default function KitProductModal({
                     <label className="block text-xs font-bold text-text-secondary uppercase mb-1.5">
                       Choose Package Quality Tier:
                     </label>
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       {variants.map((v, idx) => (
                         <button
                           key={idx}
@@ -438,7 +436,7 @@ export default function KitProductModal({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-4 gap-1.5 pt-1">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-1">
                     {[25, 50, 75, 100].map((qtyPreset) => (
                       <button
                         key={qtyPreset}

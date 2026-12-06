@@ -428,20 +428,13 @@ const resolveWarehousesForLocation = async ({ targetDistrictId, clusterId, state
     }
   }
 
-  // 5. Ultimate fallback to all active warehouses
-  if (warehouses.length === 0) {
-    warehouses = await CompanyWarehouse.find({
-      is_active: true,
-      deleted_at: null
-    }).lean();
-  }
-
+  // Strict cluster/warehouse isolation: do NOT fall back to all warehouses across India
   return { warehouses, stateName, isClusterRouted: false, clusterMappings: [] };
 };
 
 const get_combo_kits_by_district = async (req, res) => {
   try {
-    const { district_id, pincode } = req.query;
+    const { district_id, pincode, state_id: queryStateId, cluster_id: queryClusterId } = req.query;
 
     const shopSettings = await SolarShopSettings.findOne({}).lean() || {};
 
@@ -477,18 +470,25 @@ const get_combo_kits_by_district = async (req, res) => {
       }
     }
 
-    if (!targetDistrictId) {
-      return res.status(200).json({ success: true, source: "db", data: getFallbackKits() });
+    if (!targetDistrictId && !queryStateId && !queryClusterId) {
+      return res.status(200).json({
+        success: true,
+        source: "db",
+        data: [],
+        empty_reason: "no_location_selected"
+      });
     }
 
     // Find district to get cluster_id for pricing and warehouse check
-    const districtDoc = await GeoLevel2.findById(targetDistrictId).lean();
-    const clusterId = districtDoc?.cluster || null;
+    const districtDoc = targetDistrictId && mongoose.Types.ObjectId.isValid(targetDistrictId)
+      ? await GeoLevel2.findById(targetDistrictId).lean()
+      : null;
+    const clusterId = districtDoc?.cluster || (queryClusterId && mongoose.Types.ObjectId.isValid(queryClusterId) ? queryClusterId : null);
 
     // Best Seller lookup for this district and state
     const BestSellerKit = require("../../../admin-panel/models/india_solarshop_db").BestSellerKit;
     const GovtTenderKit = require("../../../admin-panel/models/india_solarshop_db").GovtTenderKit;
-    const stateId = districtDoc?.level_1 || null;
+    const stateId = districtDoc?.level_1 || (queryStateId && mongoose.Types.ObjectId.isValid(queryStateId) ? queryStateId : null);
     let bestSellerMap = new Map();
     try {
       const bsQuery = { deleted_at: null, is_active: true };
@@ -571,6 +571,16 @@ const get_combo_kits_by_district = async (req, res) => {
       stateId
     });
 
+    if (!warehouses || warehouses.length === 0) {
+      return res.status(200).json({
+        success: true,
+        source: "db",
+        data: [],
+        empty_reason: "no_warehouse_mapped",
+        location: { state_name: resolvedStateName || null }
+      });
+    }
+
     let warehouseIds = warehouses.map(w => w._id);
 
     // Fetch warehouse kit activations for resolved warehouses
@@ -582,7 +592,13 @@ const get_combo_kits_by_district = async (req, res) => {
     }).lean();
 
     if (!activations || activations.length === 0) {
-      return res.status(200).json({ success: true, source: "db", data: [] });
+      return res.status(200).json({
+        success: true,
+        source: "db",
+        data: [],
+        empty_reason: "no_kits_activated",
+        location: { state_name: resolvedStateName || null }
+      });
     }
 
     const CoreComboKit = require("../../models/india_core_db/combo_kits.schema");
@@ -620,6 +636,7 @@ const get_combo_kits_by_district = async (req, res) => {
     }
 
     // Filter out kits deauthorized/hidden under Kit Cluster Authorizations
+    let deauthorizedKitIdSet = new Set();
     try {
       const { KitClusterAuthorization, FranchiseeCluster } = require('../../../admin-panel/models/india_solarshop_db');
       if (KitClusterAuthorization && (clusterId || targetDistrictId || stateId)) {
@@ -651,7 +668,7 @@ const get_combo_kits_by_district = async (req, res) => {
           }).select('combo_kit_id').lean();
 
           if (deauthorizedDocs.length > 0) {
-            const deauthorizedKitIdSet = new Set(deauthorizedDocs.map(d => d.combo_kit_id?.toString()));
+            deauthorizedKitIdSet = new Set(deauthorizedDocs.map(d => d.combo_kit_id?.toString()));
             kits = kits.filter(k => !deauthorizedKitIdSet.has(k._id.toString()) || govtTenderMap.has(k._id.toString()));
           }
         }
@@ -1844,7 +1861,12 @@ const get_combo_kits_by_district = async (req, res) => {
 
           const componentAttributes = resolveComponentAttributes(skuInfo, skuInfo?.product, skuInfo?.brand, name);
 
-          const compImg = bk.image || skuInfo?.image || skuInfo?.product?.image || "";
+          const compImg =
+            (skuInfo?.image && !skuInfo.image.includes("default"))
+              ? skuInfo.image
+              : (skuInfo?.product?.image && !skuInfo.product.image.includes("default"))
+                ? skuInfo.product.image
+                : "";
           let finalCompImage = "";
           if (compImg) {
             if (compImg.startsWith("/")) {
@@ -1871,10 +1893,6 @@ const get_combo_kits_by_district = async (req, res) => {
             bosImage = finalCompImage;
           }
         });
-      }
-
-      if (!bosImage) {
-        bosImage = "https://res.cloudinary.com/dggmbagax/image/upload/v1788328065/solarkits/solarkits-admin-panel-backend/public/uploads/combo_kits/BOS_1788328062998_421348048.jpg";
       }
 
       const catObj = kit.solar_kit_id?.category_id || {};
@@ -2178,6 +2196,7 @@ const get_combo_kits_by_district = async (req, res) => {
 
       const gtInfo = govtTenderMap.get(kit._id.toString()) || null;
       mappedKit.is_govt_tender = !!gtInfo;
+      mappedKit.is_regular_kit = !deauthorizedKitIdSet.has(kit._id.toString());
       mappedKit.govt_tender_badge = gtInfo ? gtInfo.display_tag : null;
       mappedKit.govt_tender_secondary_badge = gtInfo ? gtInfo.secondary_tag : null;
       mappedKit.govt_tender_name = gtInfo ? gtInfo.display_name : null;
@@ -2287,25 +2306,80 @@ const get_best_seller_kits = async (req, res) => {
       }
     }
 
-    // Filter kits marked as best seller (explicitly configured and active)
-    let bestSellers = resolvedKits
-      .filter(k => k.is_best_seller)
-      .sort((a, b) => (a.best_seller_priority || 999) - (b.best_seller_priority || 999));
+    // National Best Seller auto-ranking by real India sales + Admin ON/OFF toggle
+    const BestSellerKit = require("../../../admin-panel/models/india_solarshop_db").BestSellerKit;
+    const nationalConfigs = await BestSellerKit.find({
+      state_id: null,
+      district_id: null,
+      deleted_at: null
+    }).lean().catch(() => []);
 
-    // Dynamic Fallback: If no kits are explicitly tagged yet, showcase top catalog kits with dynamic ranking
-    if (bestSellers.length === 0 && resolvedKits.length > 0) {
-      const locLabel = locationMeta.district_name && locationMeta.district_name !== 'All Districts'
-        ? locationMeta.district_name
-        : locationMeta.state_name;
-      bestSellers = resolvedKits.slice(0, 4).map((k, idx) => ({
-        ...k,
-        is_best_seller: true,
-        best_seller_priority: idx + 1,
-        best_seller_badge: idx === 0 ? `🔥 #1 Best Seller in ${locLabel}` : (idx === 1 ? `⚡ High Demand in ${locLabel}` : '⭐ Top Rated'),
-        best_seller_state: locationMeta.state_name,
-        best_seller_district: locationMeta.district_name
-      }));
-    }
+    const nationalConfigMap = new Map();
+    nationalConfigs.forEach(cfg => {
+      if (cfg.combo_kit_id) {
+        nationalConfigMap.set(cfg.combo_kit_id.toString(), cfg);
+      }
+    });
+
+    const nationalOrders = await mongoose.connection.db
+      .collection('epc_orders')
+      .find({ deleted_at: null, order_status: { $ne: 'cancelled' } })
+      .toArray()
+      .catch(() => []);
+
+    const nationalSalesMap = {};
+    nationalOrders.forEach(o => {
+      (o.items || []).forEach(it => {
+        const kId = (it.kit_id || '').toString();
+        if (kId) {
+          if (!nationalSalesMap[kId]) nationalSalesMap[kId] = { units: 0, orders: 0, revenue: 0 };
+          nationalSalesMap[kId].units += Number(it.quantity) || 1;
+          nationalSalesMap[kId].orders += 1;
+          const rev = it.total_price_paise
+            ? it.total_price_paise / 100
+            : ((it.unit_price_paise || 0) * (it.quantity || 1)) / 100;
+          nationalSalesMap[kId].revenue += rev;
+        }
+      });
+    });
+
+    // Exclude kits toggled OFF by Admin (is_active === false), then auto-rank by national sales
+    const bestSellers = resolvedKits
+      .filter(k => {
+        const kId = (k.id || k._id || '').toString();
+        const cfg = nationalConfigMap.get(kId);
+        return cfg ? cfg.is_active !== false : true;
+      })
+      .map(k => {
+        const kId = (k.id || k._id || '').toString();
+        const cfg = nationalConfigMap.get(kId);
+        const sales = nationalSalesMap[kId] || { units: 0, orders: 0, revenue: 0 };
+        return {
+          ...k,
+          _sales_units: sales.units,
+          _sales_orders: sales.orders,
+          _sales_revenue: sales.revenue,
+          _cfg_badge: cfg?.badge_text || null,
+        };
+      })
+      .sort((a, b) => {
+        if (b._sales_units !== a._sales_units) return b._sales_units - a._sales_units;
+        if (b._sales_orders !== a._sales_orders) return b._sales_orders - a._sales_orders;
+        return b._sales_revenue - a._sales_revenue;
+      })
+      .map((k, idx) => {
+        const { _sales_units, _sales_orders, _sales_revenue, _cfg_badge, ...rest } = k;
+        return {
+          ...rest,
+          is_best_seller: true,
+          best_seller_priority: idx + 1,
+          sales_volume: _sales_units,
+          orders_count: _sales_orders,
+          best_seller_badge: _cfg_badge || (idx === 0 ? '🔥 #1 Best Seller in India' : 'Our Best Seller'),
+          best_seller_state: 'All India',
+          best_seller_district: 'National Level',
+        };
+      });
 
     return res.status(200).json({
       success: true,
@@ -2541,6 +2615,7 @@ const get_active_offers = async (req, res) => {
     }
 
     const activeOffers = await OfferMaster.find(filter).lean();
+    const viewerEpcId = req.user?.account_id || req.user?.id || req.query?.epc_id || null;
 
     return res.status(200).json({
       success: true,
@@ -2557,7 +2632,14 @@ const get_active_offers = async (req, res) => {
         priority: o.priority,
         stackable: o.stackable,
         coupon_code: o.coupon_code,
-        max_qty: o.max_qty
+        max_qty: o.max_qty,
+        min_order_qty: o.min_order_qty || 1,
+        single_use_per_epc: Boolean(o.single_use_per_epc),
+        already_used_by_me: Boolean(
+          viewerEpcId &&
+          Array.isArray(o.redeemed_epc_ids) &&
+          o.redeemed_epc_ids.some((id) => String(id) === String(viewerEpcId))
+        )
       }))
     });
   } catch (error) {
@@ -3238,26 +3320,43 @@ const get_gst_status = async (req, res) => {
 
     // 1. Check if GST record exists in EpcCompanyGst for this company and state_id
     let gstRecord = null;
+    let pendingGstRecord = null;
     if (account.company_id) {
       gstRecord = await EpcCompanyGst.findOne({
         company_id: account.company_id,
         state_id,
-        deleted_at: null
+        deleted_at: null,
+        verification_status: { $nin: ['pending_admin', 'rejected'] }
       }).lean();
+
+      if (!gstRecord) {
+        pendingGstRecord = await EpcCompanyGst.findOne({
+          company_id: account.company_id,
+          state_id,
+          deleted_at: null,
+          verification_status: 'pending_admin'
+        }).lean();
+      }
     }
 
-    // 2. Check if account itself has a verified GSTIN for this state
-    if (!gstRecord && account.gstin && account.is_gstin_active) {
+    // 2. Check if account itself has an Admin-verified GSTIN for this state
+    if (!gstRecord && account.gstin && account.is_gstin_active && ['verified_automatic', 'verified_admin'].includes(account.gst_verification_status)) {
       if (account.states && account.states.some(s => String(s) === String(state_id))) {
         gstRecord = { gst_number: account.gstin };
       }
     }
 
     if (!gstRecord || !gstRecord.gst_number) {
+      const isPendingAdmin = Boolean(pendingGstRecord) || (account.gst_verification_status === 'pending_admin' && Boolean(account.gstin));
       return res.status(200).json({
         success: true,
         verified: false,
-        message: "GST not verified for this state. GST is mandatory for checkout."
+        pending_admin: isPendingAdmin,
+        gst_number: pendingGstRecord?.gst_number || (isPendingAdmin ? account.gstin : null),
+        verification_context: pendingGstRecord?.verification_context || account.gst_verification_context || null,
+        message: isPendingAdmin
+          ? "Wait, your GSTIN verification for checkout is pending. After Admin verifies it, you will be able to checkout."
+          : "GST not verified for this state. GST is mandatory for checkout."
       });
     }
 
@@ -3539,47 +3638,60 @@ const gst_verify_otp = async (req, res) => {
       }
     }
 
-    // Save GST details in epc_company_gst
+    // Save GST details in epc_company_gst as pending_admin (NO auto-verify; Admin must verify)
     await EpcCompanyGst.findOneAndUpdate(
       { company_id: companyId, state_id: state_id },
-      { gst_number: formattedGst, deleted_at: null },
+      {
+        gst_number: formattedGst,
+        verification_status: 'pending_admin',
+        verification_context: 'checkout',
+        requested_by_account_id: account._id,
+        legal_name: legalName,
+        trade_name: tradeName,
+        deleted_at: null
+      },
       { upsert: true, new: true }
     );
 
-    // Update EpcAccount status & GSTIN
+    // Update EpcAccount GSTIN as pending Admin review (checkout blocked until Admin verifies)
     account.gstin = formattedGst;
-    account.is_gstin_active = true;
-    account.gstin_verified_at = new Date();
+    account.is_gstin_active = false;
     account.gstin_legal_name = legalName;
     account.gstin_trade_name = tradeName;
-    if (account.onboarding_source === 'database') {
-      account.gst_verification_status = 'verified_automatic';
-    } else {
-      account.gst_verification_status = 'verified_admin';
-    }
+    account.gst_verification_status = 'pending_admin';
+    account.gst_verification_context = 'checkout';
     await account.save();
 
+    // Send urgent Checkout-priority notification to Admin
     try {
-      await promoteMatchingSegmentLeads({
-        email: account.email,
-        phone: account.whatsapp,
-        gstin: formattedGst,
-        epcAccount: account,
-        legalName,
-        tradeName,
-        stateId: state_id
+      const { sendAdminNotification } = require("../../../admin-panel/services/admin.notification.service");
+      await sendAdminNotification({
+        title: `Urgent Checkout GST Verification: ${tradeName || legalName || account.name}`,
+        message: `${account.name} (${formattedGst}) submitted GSTIN at Checkout and is waiting to place an order. Please verify first.`,
+        type: 'epc_checkout_gst_verification',
+        priority: 'high',
+        meta: {
+          account_id: String(account._id),
+          company_id: String(companyId),
+          state_id: String(state_id),
+          gst_number: formattedGst,
+          context: 'checkout'
+        }
       });
-    } catch (promoErr) {
-      console.warn('[gst_verify_otp] Segment promotion notice:', promoErr.message);
+    } catch (notifErr) {
+      console.warn('[gst_verify_otp] Admin notification notice:', notifErr.message);
     }
 
     return res.status(200).json({
       success: true,
-      message: "GST verified and registered successfully!",
+      verified: false,
+      pending_admin: true,
+      message: "Wait, your GSTIN verification for checkout is pending. After Admin verifies it, you will be able to checkout.",
       data: {
         legal_name: legalName,
         trade_name: tradeName,
-        gst_number: formattedGst
+        gst_number: formattedGst,
+        verification_status: 'pending_admin'
       }
     });
 
@@ -4034,88 +4146,201 @@ const calculate_pincode_delivery_cost = async (req, res) => {
       kitDoc = await ComboKit.findById(targetKitId).lean();
     }
 
-    // 1. Look for specific kit rate for this pincode
-    let rateRule = null;
-    if (targetKitId) {
-      rateRule = await PincodeDeliveryCost.findOne({
-        pincode: cleanPincode,
-        combo_kit_id: targetKitId,
-        is_active: true,
+    // 0. Resolve geolocation & strictly mapped 1 warehouse (no fallback)
+    const geoDistrict = await GeoLevel2.findOne({
+      'pincodes.pincode': cleanPincode,
+      is_active: true,
+      $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }],
+    }).populate('level_1', 'name').lean();
+
+    const { warehouses: mappedWarehouses, stateName: resolvedStateName } = geoDistrict
+      ? await resolveWarehousesForLocation({
+          targetDistrictId: geoDistrict._id.toString(),
+          clusterId: geoDistrict.cluster || null,
+          stateId: geoDistrict.level_1?._id || geoDistrict.level_1 || null
+        })
+      : { warehouses: [], stateName: null };
+
+    const selectedWarehouse = (mappedWarehouses && mappedWarehouses.length > 0) ? mappedWarehouses[0] : null;
+
+    // Validate Warehouse Eligibility (Capability + Activation + Order Type; Stock ONLY for Trial)
+    let eligibilityError = null;
+    if (!selectedWarehouse) {
+      eligibilityError = `No active warehouse is mapped for PIN ${cleanPincode}.`;
+    } else if (targetKitId) {
+      const { WarehouseKitCapability } = require("../../../admin-panel/models/core_db");
+      const capDoc = await WarehouseKitCapability.findOne({
+        $or: [
+          { warehouse_code: selectedWarehouse.warehouse_code },
+          { warehouse_id: selectedWarehouse._id.toString() }
+        ],
+        status: 'Active'
       }).lean();
-    }
 
-    // 2. Fallback to general pincode rate (combo_kit_id: null)
-    if (!rateRule) {
-      rateRule = await PincodeDeliveryCost.findOne({
-        pincode: cleanPincode,
-        combo_kit_id: null,
-        is_active: true,
-      }).lean();
-    }
-
-    // 3. Fallback: check if pincode has any active rate rule (to get state/district)
-    let locationFallback = null;
-    if (!rateRule) {
-      locationFallback = await PincodeDeliveryCost.findOne({
-        pincode: cleanPincode,
-        is_active: true,
-      }).lean();
-    }
-
-    // 4. District Master Fallback: Look up district of this pincode from Geolocation master
-    let geoDistrict = null;
-    if (!rateRule) {
-      try {
-        geoDistrict = await GeoLevel2.findOne({
-          'pincodes.pincode': cleanPincode,
-          is_active: true,
-          $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }],
-        }).populate('level_1', 'name').lean();
-
-        if (geoDistrict) {
-          if (targetKitId) {
-            rateRule = await PincodeDeliveryCost.findOne({
-              district_id: geoDistrict._id,
-              combo_kit_id: targetKitId,
-              is_active: true,
-            }).lean();
-          }
-
-          if (!rateRule) {
-            rateRule = await PincodeDeliveryCost.findOne({
-              district_id: geoDistrict._id,
-              combo_kit_id: null,
-              is_active: true,
-            }).lean();
-          }
+      const kitCategoryType = String(kitDoc?.kit_type || 'combo').toLowerCase();
+      if (capDoc?.capabilities) {
+        if (kitCategoryType.includes('custom') && capDoc.capabilities.customize_kit === false) {
+          eligibilityError = 'Customize Kits are currently disabled for this warehouse.';
+        } else if (kitCategoryType.includes('bulk') && capDoc.capabilities.bulk_kit === false) {
+          eligibilityError = 'Bulk Kits are currently disabled for this warehouse.';
+        } else if (!kitCategoryType.includes('custom') && !kitCategoryType.includes('bulk') && capDoc.capabilities.combo_kit === false) {
+          eligibilityError = 'Combo Kits are currently disabled for this warehouse.';
         }
-      } catch (geoErr) {
-        console.warn('Geolocation fallback lookup warning:', geoErr.message);
       }
+
+      if (!eligibilityError) {
+        const activationDoc = await WarehouseKitActivation.findOne({
+          warehouse_id: selectedWarehouse._id,
+          combo_kit_id: targetKitId,
+          is_combokit_active: true,
+          is_active: true,
+          deleted_at: null
+        }).lean();
+
+        const requiredOrderTypeKey = normalizedOrderType === 'trial'
+          ? 'trial_order'
+          : (normalizedOrderType === 'po' ? 'po_order' : 'loose_order');
+
+        if (!activationDoc) {
+          eligibilityError = 'Selected kit is not activated in the mapped warehouse.';
+        } else if (
+          Array.isArray(selectedWarehouse.order_fulfillment_types) &&
+          selectedWarehouse.order_fulfillment_types.length > 0 &&
+          !selectedWarehouse.order_fulfillment_types.includes(requiredOrderTypeKey)
+        ) {
+          eligibilityError = `${normalizedOrderType.toUpperCase()} orders are not enabled for this warehouse.`;
+        }
+      }
+
+      // Stock check applies ONLY to Trial Kits (Loose & PO do NOT check stock)
+      if (!eligibilityError && normalizedOrderType === 'trial') {
+        const { TrialKitInventory } = require('../../../admin-panel/models/india_solarshop_db');
+        const trialInvDocs = await TrialKitInventory.find({
+          combo_kit_id: targetKitId,
+          status: 'active',
+          $or: [
+            { warehouse_id: selectedWarehouse._id },
+            { warehouse_id: null },
+            { warehouse_id: { $exists: false } }
+          ]
+        }).lean();
+
+        const totalTrialStock = (trialInvDocs || []).reduce(
+          (sum, inv) => sum + Math.max(0, Number(inv.available_stock || 0)),
+          0
+        );
+        if (totalTrialStock <= 0) {
+          eligibilityError = 'Trial kit stock is currently unavailable at the mapped warehouse.';
+        }
+      }
+    }
+
+    if (eligibilityError) {
+      return res.status(200).json({
+        success: true,
+        data: {
+          pincode: cleanPincode,
+          order_type: normalizedOrderType,
+          is_serviceable: false,
+          manual_quote: true,
+          availability_status: 'unavailable',
+          state_name: resolvedStateName || geoDistrict?.level_1?.name || null,
+          district_name: geoDistrict?.name || null,
+          warehouse: selectedWarehouse ? {
+            id: selectedWarehouse._id.toString(),
+            code: selectedWarehouse.warehouse_code,
+            name: selectedWarehouse.warehouse_name || selectedWarehouse.name,
+            type: selectedWarehouse.warehouse_type || 'master',
+          } : null,
+          delivery_cost: 0,
+          formatted_delivery_cost: 'Unavailable / Manual Quote',
+          message: eligibilityError,
+        },
+      });
+    }
+
+    // Helper: lookup delivery rule preferring the mapped warehouse first
+    const findDeliveryRule = async (whFilter = {}) => {
+      const base = { pincode: cleanPincode, is_active: true, ...whFilter };
+      if (targetKitId) {
+        const byKit = await PincodeDeliveryCost.findOne({ ...base, combo_kit_id: targetKitId }).lean();
+        if (byKit) return byKit;
+      }
+      const byPin = await PincodeDeliveryCost.findOne({ ...base, combo_kit_id: null }).lean();
+      if (byPin) return byPin;
+
+      if (geoDistrict) {
+        const distBase = { district_id: geoDistrict._id, is_active: true, ...whFilter };
+        if (targetKitId) {
+          const byDistKit = await PincodeDeliveryCost.findOne({ ...distBase, combo_kit_id: targetKitId }).lean();
+          if (byDistKit) return byDistKit;
+        }
+        const byDist = await PincodeDeliveryCost.findOne({ ...distBase, combo_kit_id: null }).lean();
+        if (byDist) return byDist;
+      }
+      return null;
+    };
+
+    const whScopeFilter = selectedWarehouse ? {
+      $or: [
+        { warehouse_id: selectedWarehouse._id },
+        { warehouse_code: selectedWarehouse.warehouse_code }
+      ]
+    } : {};
+
+    // 1. Warehouse-scoped rate rule first; for Loose/PO also allow general pincode rule if warehouse-specific not set
+    let rateRule = await findDeliveryRule(whScopeFilter);
+    let warehouseSpecificRateFound = Boolean(rateRule);
+    if (!rateRule && normalizedOrderType !== 'trial') {
+      rateRule = await findDeliveryRule({});
     }
 
     // Resolve order-type specific delivery cost
     let resolvedDeliveryCost = 0;
-    if (rateRule) {
-      if (normalizedOrderType === 'trial') {
-        resolvedDeliveryCost = rateRule.trial_delivery_cost !== undefined && rateRule.trial_delivery_cost !== null && rateRule.trial_delivery_cost > 0
-          ? Number(rateRule.trial_delivery_cost)
-          : Number(rateRule.delivery_cost || 0);
-      } else if (normalizedOrderType === 'po') {
-        resolvedDeliveryCost = rateRule.po_delivery_cost !== undefined && rateRule.po_delivery_cost !== null && rateRule.po_delivery_cost > 0
-          ? Number(rateRule.po_delivery_cost)
-          : Number(rateRule.delivery_cost || 0);
+    let resolvedPricingMode = 'fixed';
+    let isFreeDelivery = false;
+    let isServiceable = false;
+    let manualQuote = false;
+
+    if (normalizedOrderType === 'trial') {
+      // Trial Kit: Fixed PIN rate for mapped warehouse; if not set -> Free Delivery (₹0)
+      isServiceable = true;
+      if (warehouseSpecificRateFound && rateRule) {
+        const tCost = Number(rateRule.trial_delivery_cost || 0);
+        const fCost = Number(rateRule.delivery_cost || 0);
+        resolvedDeliveryCost = tCost > 0 ? tCost : fCost;
       } else {
-        resolvedDeliveryCost = rateRule.loose_delivery_cost !== undefined && rateRule.loose_delivery_cost !== null && rateRule.loose_delivery_cost > 0
-          ? Number(rateRule.loose_delivery_cost)
-          : Number(rateRule.delivery_cost || 0);
+        resolvedDeliveryCost = 0;
+      }
+      isFreeDelivery = resolvedDeliveryCost === 0;
+    } else {
+      // Loose / PO: Road-distance rate from mapped warehouse first, else configured fixed cost, else Manual Quote
+      if (rateRule) {
+        isServiceable = true;
+        const distKm = Number(rateRule.distance_km || 0);
+        const perKmRate = normalizedOrderType === 'po'
+          ? Number(rateRule.rate_per_km_po || 0)
+          : Number(rateRule.rate_per_km_loose || 0);
+        const baseCost = Number(rateRule.base_delivery_cost || 0);
+
+        if (distKm > 0 && perKmRate > 0) {
+          resolvedPricingMode = 'per_km';
+          resolvedDeliveryCost = Math.round(baseCost + distKm * perKmRate);
+        } else {
+          const orderSpecificCost = normalizedOrderType === 'po'
+            ? Number(rateRule.po_delivery_cost || 0)
+            : Number(rateRule.loose_delivery_cost || 0);
+          resolvedDeliveryCost = orderSpecificCost > 0 ? orderSpecificCost : Number(rateRule.delivery_cost || 0);
+        }
+      } else {
+        isServiceable = false;
+        manualQuote = true;
       }
     }
 
-    const isServiceable = Boolean(rateRule);
     const deliveryCost = resolvedDeliveryCost;
-    const stateName = rateRule?.state_name || locationFallback?.state_name || geoDistrict?.level_1?.name || null;
-    const districtName = rateRule?.district_name || locationFallback?.district_name || geoDistrict?.name || null;
+    const stateName = rateRule?.state_name || resolvedStateName || geoDistrict?.level_1?.name || null;
+    const districtName = rateRule?.district_name || geoDistrict?.name || null;
     const estMin = rateRule?.estimated_days_min || 3;
     const estMax = rateRule?.estimated_days_max || 7;
 
@@ -4158,22 +4383,32 @@ const calculate_pincode_delivery_cost = async (req, res) => {
         pincode: cleanPincode,
         order_type: normalizedOrderType,
         is_serviceable: isServiceable,
+        is_free_delivery: isFreeDelivery,
+        manual_quote: manualQuote,
+        availability_status: isServiceable ? 'available' : 'manual_quote',
         state_name: stateName,
         district_name: districtName,
-        warehouse: rateRule?.warehouse_name ? {
+        warehouse: selectedWarehouse ? {
+          id: selectedWarehouse._id.toString(),
+          code: selectedWarehouse.warehouse_code,
+          name: selectedWarehouse.warehouse_name || selectedWarehouse.name,
+          type: selectedWarehouse.warehouse_type || 'master',
+        } : (rateRule?.warehouse_name ? {
           code: rateRule.warehouse_code,
           name: rateRule.warehouse_name,
           type: rateRule.warehouse_type || 'master',
-        } : null,
-        pricing_mode: rateRule?.pricing_mode || 'fixed',
+        } : null),
+        pricing_mode: resolvedPricingMode,
         distance_km: rateRule?.distance_km || 0,
         delivery_cost: deliveryCost,
         rates_breakdown: {
           loose: rateRule ? Number(rateRule.loose_delivery_cost ?? rateRule.delivery_cost ?? 0) : 0,
           po: rateRule ? Number(rateRule.po_delivery_cost ?? rateRule.delivery_cost ?? 0) : 0,
-          trial: rateRule ? Number(rateRule.trial_delivery_cost ?? rateRule.delivery_cost ?? 0) : 0,
+          trial: normalizedOrderType === 'trial' ? deliveryCost : (rateRule ? Number(rateRule.trial_delivery_cost ?? rateRule.delivery_cost ?? 0) : 0),
         },
-        formatted_delivery_cost: `₹${deliveryCost.toLocaleString("en-IN")}`,
+        formatted_delivery_cost: isFreeDelivery
+          ? 'FREE (₹0)'
+          : (manualQuote ? 'Manual Quote Required' : `₹${deliveryCost.toLocaleString("en-IN")}`),
         estimated_days_min: estMin,
         estimated_days_max: estMax,
         estimated_timeline: `${estMin} - ${estMax} Business Days`,
@@ -4186,9 +4421,11 @@ const calculate_pincode_delivery_cost = async (req, res) => {
           gst_rate: gstRate,
           gst_amount: gstAmount,
         },
-        message: isServiceable
-          ? `Delivery available to ${districtName ? districtName + ', ' : ''}${stateName || ''} (${cleanPincode}) for ${normalizedOrderType.toUpperCase()} order`
-          : `Delivery charge not configured for PIN ${cleanPincode}. Standard rates may apply.`,
+        message: isFreeDelivery
+          ? `Free Trial delivery from ${selectedWarehouse?.warehouse_name || selectedWarehouse?.warehouse_code} to ${districtName ? districtName + ', ' : ''}${stateName || ''} (${cleanPincode})`
+          : isServiceable
+            ? `Delivery available from ${selectedWarehouse?.warehouse_name || selectedWarehouse?.warehouse_code} to ${districtName ? districtName + ', ' : ''}${stateName || ''} (${cleanPincode}) for ${normalizedOrderType.toUpperCase()} order`
+            : `Manual quote required or delivery unavailable for PIN ${cleanPincode}.`,
       },
     });
   } catch (error) {
@@ -4258,6 +4495,28 @@ const create_epc_offline_checkout = async (req, res) => {
       offline_payment_data.sender_bank_name = body.sender_bank_name;
     }
 
+    // Validate single-use coupon per EPC before placing order
+    const appliedCouponCode = String(body.coupon_code || '').trim().toUpperCase();
+    const appliedCouponOfferId = body.coupon_offer_id || null;
+    let redeemedOfferDoc = null;
+    if (appliedCouponCode || appliedCouponOfferId) {
+      const couponQuery = appliedCouponOfferId && mongoose.Types.ObjectId.isValid(String(appliedCouponOfferId))
+        ? { _id: appliedCouponOfferId, deleted_at: null }
+        : { coupon_code: appliedCouponCode, offer_type: 'coupon', deleted_at: null };
+      redeemedOfferDoc = await OfferMaster.findOne(couponQuery);
+      if (redeemedOfferDoc && redeemedOfferDoc.single_use_per_epc) {
+        const alreadyRedeemed = (redeemedOfferDoc.redeemed_epc_ids || []).some(
+          (id) => String(id) === String(epc_id)
+        );
+        if (alreadyRedeemed) {
+          return res.status(400).json({
+            success: false,
+            message: `Coupon "${redeemedOfferDoc.coupon_code}" is single-use per EPC and has already been redeemed.`
+          });
+        }
+      }
+    }
+
     let fulfillment_mode = body.fulfillment_mode || 'direct_site';
     let order_load_metrics = body.order_load_metrics;
     if (typeof order_load_metrics === 'string') {
@@ -4304,6 +4563,13 @@ const create_epc_offline_checkout = async (req, res) => {
       }).catch(err => console.warn('[Order Notification Warning]:', err.message));
     } catch (notifErr) {
       console.warn('[Admin Notification Error]:', notifErr.message);
+    }
+
+    if (redeemedOfferDoc) {
+      await OfferMaster.updateOne(
+        { _id: redeemedOfferDoc._id },
+        { $addToSet: { redeemed_epc_ids: epc_id } }
+      ).catch((e) => console.warn('[Coupon Redemption Track Warning]:', e.message));
     }
 
     return res.status(201).json({
@@ -4506,6 +4772,234 @@ const get_epc_order_invoice_data = async (req, res) => {
     return res.status(200).json({ success: true, data: invoiceData });
   } catch (error) {
     console.error("get_epc_order_invoice_data error:", error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * GET /india/v1/shop/orders/:id/delivery-documents
+ * Fetches dynamic Delivery Documents & Verification state for a buyer's order (merging epc_orders + delivery_orders).
+ */
+const get_epc_order_delivery_documents = async (req, res) => {
+  try {
+    const epc_id = req.user?.account_id || req.user?.id;
+    const { id } = req.params;
+
+    const { EpcOrder, FpoOrder } = require("../../../admin-panel/models/india_solarshop_db");
+    const {
+      resolveActiveDeliveryDocSettings,
+      buildOrderDeliveryDocuments,
+    } = require("../../../admin-panel/services/delivery.documents.helper");
+
+    let order = await EpcOrder.findOne({ _id: id, epc_id })
+      .populate("epc_id", "name email whatsapp gstin company_name address")
+      .populate("warehouse_id", "warehouse_name warehouse_code address pincode manager")
+      .lean();
+
+    if (!order && FpoOrder) {
+      order = await FpoOrder.findOne({
+        _id: id,
+        $or: [{ epc_id }, { "po_origin.epc_id": epc_id }, { buyer_id: epc_id }],
+      }).lean();
+    }
+
+    if (!order) {
+      return res.status(404).json({ success: false, message: "Order record not found." });
+    }
+
+    const db = require("mongoose").connection.db;
+    const linkedDeliveryOrder = await db.collection("delivery_orders").findOne({
+      $or: [
+        { order_number: order.order_number },
+        { order_id: String(order._id) },
+        { "stops.order_number": order.order_number },
+        { "stops.order_id": order._id },
+      ],
+    });
+
+    const settings = await resolveActiveDeliveryDocSettings(order.warehouse_id?._id || order.warehouse_id || null);
+    const matchedStop = linkedDeliveryOrder?.stops?.find(
+      (s) => s.order_number === order.order_number || String(s.order_id) === String(order._id)
+    ) || linkedDeliveryOrder?.stops?.[0] || null;
+
+    // Prefer linkedDeliveryOrder docs if present, else epcOrder docs
+    const mergedOrder = {
+      ...order,
+      ...(linkedDeliveryOrder ? {
+        delivery_number: linkedDeliveryOrder.delivery_number || linkedDeliveryOrder.delivery_order_id,
+        dispatch_evidence: linkedDeliveryOrder.dispatch_evidence,
+        delivery_completion: linkedDeliveryOrder.delivery_completion,
+        transport_details: linkedDeliveryOrder.transport_details,
+        vehicles_allocated: linkedDeliveryOrder.vehicles_allocated,
+        delivery_status: linkedDeliveryOrder.delivery_status || linkedDeliveryOrder.status,
+        delivery_documents:
+          order.delivery_documents && order.delivery_documents.length > 0
+            ? order.delivery_documents
+            : linkedDeliveryOrder.delivery_documents,
+      } : {}),
+    };
+
+    const documents = buildOrderDeliveryDocuments({
+      order: mergedOrder,
+      stop: matchedStop,
+      settings,
+    });
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        order: {
+          _id: order._id,
+          order_number: order.order_number,
+          delivery_number: mergedOrder.delivery_number || null,
+          order_status: mergedOrder.delivery_status || order.order_status || order.status,
+          warehouse: order.warehouse_id || null,
+          buyer: order.epc_id || null,
+          delivery_address: order.delivery_address || null,
+        assigned_vehicle: order.assigned_vehicle || mergedOrder.vehicles_allocated?.[0] || null,
+          dispatch_tracking: order.dispatch_tracking || null,
+          items: order.items || [],
+        },
+        delivery_verification: {
+          ...(order.delivery_verification || {}),
+          otp_code:
+            matchedStop?.pod?.otp_code ||
+            mergedOrder.otp_verification?.otp_code ||
+            order.delivery_verification?.otp_code ||
+            null,
+          otp_verified: Boolean(
+            matchedStop?.pod?.otp_verified ||
+              mergedOrder.otp_verification?.verified_at ||
+              order.delivery_verification?.otp_verified
+          ),
+          verification_mode:
+            mergedOrder.delivery_completion?.verification_mode ||
+            matchedStop?.pod?.verification_mode ||
+            order.delivery_verification?.verification_mode ||
+            null,
+          otp_bypass_reason:
+            mergedOrder.delivery_completion?.otp_bypass_reason ||
+            matchedStop?.pod?.otp_bypass_reason ||
+            order.delivery_verification?.otp_bypass_reason ||
+            null,
+        },
+        settings,
+        documents,
+      },
+    });
+  } catch (error) {
+    console.error("get_epc_order_delivery_documents error:", error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * POST /india/v1/shop/orders/:id/delivery-documents
+ * Allows Buyer (EPC) to upload signed POD photo or submit Material Inspection & Handover Checklist.
+ */
+const upload_epc_order_delivery_document = async (req, res) => {
+  try {
+    const epc_id = req.user?.account_id || req.user?.id;
+    const { id } = req.params;
+
+    const { EpcOrder } = require("../../../admin-panel/models/india_solarshop_db");
+    const {
+      upsertOrderDocumentRecord,
+      syncDeliveryDocsToLinkedOrders,
+      resolveActiveDeliveryDocSettings,
+      buildOrderDeliveryDocuments,
+    } = require("../../../admin-panel/services/delivery.documents.helper");
+
+    const order = await EpcOrder.findOne({ _id: id, epc_id });
+    if (!order) {
+      return res.status(404).json({ success: false, message: "Order not found." });
+    }
+
+    const {
+      document_code = "DEL_DOC_POD",
+      document_title,
+      party_type,
+      receiver_name,
+      receiver_phone,
+      notes,
+      metadata_json,
+    } = req.body;
+
+    let parsedMeta = {};
+    if (metadata_json) {
+      try {
+        parsedMeta = typeof metadata_json === "string" ? JSON.parse(metadata_json) : metadata_json;
+      } catch {
+        parsedMeta = {};
+      }
+    }
+
+    const uploadedFileUrl = (req.files && req.files[0]?.path) || req.body.file_url || "";
+    if (document_code === "DEL_DOC_POD" && !uploadedFileUrl) {
+      return res.status(400).json({ success: false, message: "Please upload a signed POD slip or site delivery photo." });
+    }
+
+    const now = new Date();
+    const buyerName = req.user?.name || order.delivery_address?.contact_name || "EPC Buyer";
+
+    const docEntry = {
+      document_code,
+      document_title:
+        document_title ||
+        (document_code === "DEL_DOC_INSPECTION_HANDOVER"
+          ? "Material Inspection & Handover Checklist"
+          : "Proof of Delivery (POD) & Receiving Acknowledgment"),
+      party_type: party_type || (document_code === "DEL_DOC_INSPECTION_HANDOVER" ? "joint" : "buyer"),
+      status: document_code === "DEL_DOC_POD" ? "uploaded" : "verified",
+      file_url: uploadedFileUrl,
+      notes: notes || "",
+      metadata: {
+        ...parsedMeta,
+        ...(receiver_name ? { receiver_name } : {}),
+        ...(receiver_phone ? { receiver_phone } : {}),
+      },
+      uploaded_by_name: buyerName,
+      uploaded_by_role: "buyer",
+      uploaded_at: now,
+      verified_at: document_code === "DEL_DOC_INSPECTION_HANDOVER" ? now : null,
+    };
+
+    order.delivery_documents = upsertOrderDocumentRecord(order.delivery_documents, docEntry);
+
+    let verificationPatch = null;
+    if (document_code === "DEL_DOC_POD" && uploadedFileUrl) {
+      verificationPatch = {
+        verification_mode: order.delivery_verification?.otp_verified ? "otp" : "manual_photo",
+        signed_pod_photo_url: uploadedFileUrl,
+        receiver_name: receiver_name || order.delivery_address?.contact_name || buyerName,
+        receiver_phone: receiver_phone || order.delivery_address?.contact_phone || "",
+        confirmed_at: order.delivery_verification?.confirmed_at || now,
+      };
+      order.delivery_verification = {
+        ...(order.delivery_verification || {}),
+        ...verificationPatch,
+      };
+    }
+
+    await order.save();
+
+    await syncDeliveryDocsToLinkedOrders({
+      orderId: order._id,
+      orderNumber: order.order_number,
+      docEntry,
+      verificationPatch,
+    });
+
+    const settings = await resolveActiveDeliveryDocSettings(order.warehouse_id);
+    const documents = buildOrderDeliveryDocuments({ order: order.toObject(), stop: null, settings });
+
+    return res.status(200).json({
+      success: true,
+      message: `${docEntry.document_title} uploaded successfully!`,
+      data: { document: docEntry, documents },
+    });
+  } catch (error) {
+    console.error("upload_epc_order_delivery_document error:", error);
     return res.status(500).json({ success: false, message: error.message });
   }
 };
@@ -6111,6 +6605,20 @@ const reorder_against_epc_po = async (req, res) => {
       }));
     }
 
+    // ── Validate Delivery PIN Code against Admin-configured district pincodes ──
+    if (delivery_address?.pincode) {
+      const { validateCheckoutDistrictPincode } = require('../../../admin-panel/services/epc.offline.checkout.service');
+      try {
+        await validateCheckoutDistrictPincode({
+          ...delivery_address,
+          district_id: delivery_address.district_id || parentPo.district_id || null,
+          state_id: delivery_address.state_id || parentPo.state_id || null,
+        });
+      } catch (pinErr) {
+        return res.status(400).json({ success: false, status: 'error', message: pinErr.message });
+      }
+    }
+
     // ── Check if delivery state allows online orders ──
     let onlineAllowedForState = false;
     const stateIdToCheck = delivery_address?.state_id || parentPo.state_id;
@@ -6246,6 +6754,8 @@ module.exports = {
   create_epc_offline_checkout,
   resubmit_epc_offline_payment,
   get_epc_order_invoice_data,
+  get_epc_order_delivery_documents,
+  upload_epc_order_delivery_document,
   get_epc_po_allocations,
   submit_epc_po_receipt,
   verify_epc_po_payment,

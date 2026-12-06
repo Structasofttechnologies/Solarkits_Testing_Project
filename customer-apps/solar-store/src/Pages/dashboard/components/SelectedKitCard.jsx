@@ -16,6 +16,7 @@ import { hasPermission } from "@/utils/permissions";
 import TrialKitOrderModal from "./TrialKitOrderModal";
 import DatasheetModal from "@/Components/storefront/DatasheetModal";
 import CombinedKitDatasheetSection from "@/Components/storefront/CombinedKitDatasheetSection";
+import PoQuoteRequestModal from "@/Components/storefront/PoQuoteRequestModal";
 
 const DEFAULT_KIT_IMAGE = "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=600&auto=format&fit=crop&q=80";
 
@@ -31,18 +32,9 @@ const resolveImageUrl = (url) => {
   return url;
 };
 
-const FALLBACK_COMPONENT_IMAGES = {
-  Panel: "https://res.cloudinary.com/dggmbagax/image/upload/v1788257426/solarkits/public/uploads/products/tps_mod_540w_mono.jpg",
-  Inverter: "https://res.cloudinary.com/dggmbagax/image/upload/v1788257570/solarkits/public/uploads/products/hav_inv_3kw_1p.jpg",
-  "BOS Kit": "https://res.cloudinary.com/dggmbagax/image/upload/v1788328065/solarkits/solarkits-admin-panel-backend/public/uploads/combo_kits/BOS_1788328062998_421348048.jpg",
-  panel: "https://res.cloudinary.com/dggmbagax/image/upload/v1788257426/solarkits/public/uploads/products/tps_mod_540w_mono.jpg",
-  inverter: "https://res.cloudinary.com/dggmbagax/image/upload/v1788257570/solarkits/public/uploads/products/hav_inv_3kw_1p.jpg",
-  bos: "https://res.cloudinary.com/dggmbagax/image/upload/v1788328065/solarkits/solarkits-admin-panel-backend/public/uploads/combo_kits/BOS_1788328062998_421348048.jpg",
-};
-
-const resolveComponentImageUrl = (url, typeOrTitle) => {
+const resolveComponentImageUrl = (url) => {
   if (!url || typeof url !== 'string' || url.trim() === "" || url.includes("default")) {
-    return FALLBACK_COMPONENT_IMAGES[typeOrTitle] || null;
+    return null;
   }
   if (url.includes("localhost:3001")) {
     return url.replace("localhost:3001", "localhost:5000");
@@ -55,8 +47,8 @@ const resolveComponentImageUrl = (url, typeOrTitle) => {
 
 const ImageWithPlaceholder = ({ src, alt }) => {
   const getInitial = useCallback(() => {
-    return resolveComponentImageUrl(src, alt) || FALLBACK_COMPONENT_IMAGES[alt] || null;
-  }, [src, alt]);
+    return resolveComponentImageUrl(src) || null;
+  }, [src]);
 
   const [imgSrc, setImgSrc] = useState(getInitial);
   const [hasError, setHasError] = useState(false);
@@ -68,13 +60,7 @@ const ImageWithPlaceholder = ({ src, alt }) => {
   }, [getInitial]);
 
   const handleImgError = () => {
-    const fallback = FALLBACK_COMPONENT_IMAGES[alt];
-    if (fallback && imgSrc !== fallback) {
-      setImgSrc(fallback);
-      setHasError(false);
-    } else {
-      setHasError(true);
-    }
+    setHasError(true);
   };
 
   if (hasError || !imgSrc) {
@@ -97,70 +83,6 @@ const ImageWithPlaceholder = ({ src, alt }) => {
       loading="lazy"
       onError={handleImgError}
     />
-  );
-};
-
-const ComponentImage = ({ src, type }) => {
-  const [error, setError] = useState(!src);
-
-  if (error) {
-    const iconClass = "text-text-secondary opacity-60 text-base";
-    return (
-      <div className="w-10 h-10 bg-slate-100 dark:bg-slate-800 rounded-lg flex items-center justify-center shrink-0 border border-border/40">
-        {type === "panel" && <FaSolarPanel className={iconClass} />}
-        {type === "inverter" && <FaBolt className={iconClass} />}
-        {type === "bos" && <FaCogs className={iconClass} />}
-      </div>
-    );
-  }
-
-  return (
-    <img
-      src={src}
-      alt={type}
-      className="w-10 h-10 object-contain drop-shadow-xs"
-      onError={() => setError(true)}
-    />
-  );
-};
-
-const KitComponentsRow = ({ kit }) => {
-  const components = [];
-  if (kit.includedComponents && kit.includedComponents.length > 0) {
-    components.push(...kit.includedComponents);
-  } else {
-    if (kit.panel) components.push({ ...kit.panel, actualType: "panel", name: kit.panel.technologyType, image: kit.panel.panelImage });
-    if (kit.inverter) components.push({ ...kit.inverter, actualType: "inverter", name: kit.inverter.category, image: kit.inverter.inverterImage });
-  }
-
-  const bosItems = kit.BOSKit?.components || kit.bosComponents || [];
-
-  return (
-    <div className="flex items-center justify-center gap-1.5 bg-slate-50 dark:bg-slate-900/30 p-2.5 rounded-xl border border-border/80 mb-6 max-w-md mx-auto overflow-x-auto scrollbar-none select-none">
-      {components.map((comp, idx) => (
-        <div key={`base-${idx}`} className="flex items-center gap-1 shrink-0">
-          {idx > 0 && <span className="text-sm font-black text-text-muted select-none shrink-0">+</span>}
-          <div className="flex flex-col items-center justify-center text-center shrink-0 w-[68px]">
-            <ComponentImage src={comp.image || comp.panelImage || comp.inverterImage} type={comp.actualType || comp.type || (/panel|module|bifacial|topcon|mono/i.test(comp.name) ? 'panel' : /inverter/i.test(comp.name) ? 'inverter' : 'other')} />
-            <span className="text-[9px] font-black text-text-primary dark:text-info mt-1 truncate max-w-[68px]" title={comp.name}>
-              {comp.quantity} {(comp.actualType === "panel" || /panel|module|bifacial|topcon|mono/i.test(comp.name)) ? "panels" : (comp.actualType === "inverter" || /inverter/i.test(comp.name)) ? "inverter" : comp.name.split(" ")[0]}
-            </span>
-          </div>
-        </div>
-      ))}
-
-      {bosItems.map((bc, idx) => (
-        <div key={`bos-${idx}`} className="flex items-center gap-1 shrink-0">
-          <span className="text-sm font-black text-text-muted select-none shrink-0">+</span>
-          <div className="flex flex-col items-center justify-center text-center shrink-0 w-[68px]">
-            <ComponentImage src={bc.image} type="bos" />
-            <span className="text-[9px] font-black text-text-primary dark:text-info mt-1 truncate max-w-[68px]" title={bc.name}>
-              {bc.quantity} {bc.name.split(" ")[0]}
-            </span>
-          </div>
-        </div>
-      ))}
-    </div>
   );
 };
 
@@ -234,6 +156,8 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
   }, [kit?.id, activeTierType, currentCategoryQuantities, initialVariantIndex]);
 
   const [showVariants, setShowVariants] = useState(false);
+  const [showPoQuoteModal, setShowPoQuoteModal] = useState(false);
+  const [showPoCartPrompt, setShowPoCartPrompt] = useState(false);
   const [showVariantComparison, setShowVariantComparison] = useState(false);
   const [showDatasheetModal, setShowDatasheetModal] = useState(false);
   const [showBosPopup, setShowBosPopup] = useState(false);
@@ -333,7 +257,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
     setIsScrolling(false);
   }, []);
 
-  // Look up quantity tier pricing for current selection
+  // Look up quantity tier pricing for current selection (tab-aware + nearest lower slab fallback)
   const activeTierPricing = useMemo(() => {
     const qty = Number(selectedOrderQty);
     if (!qty) return null;
@@ -341,28 +265,44 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
     const looseList = Array.isArray(kit?.loose_order_pricing) ? kit.loose_order_pricing : [];
     const poList = Array.isArray(kit?.po_order_pricing) ? kit.po_order_pricing : [];
 
-    const matchedLoose = looseList.find((t) => Number(t.quantity) === qty && Number(t.price_per_kit) > 0);
-    if (matchedLoose) {
+    const findBestMatch = (list) => {
+      const valid = list.filter((t) => Number(t.quantity) > 0 && Number(t.price_per_kit) > 0);
+      if (valid.length === 0) return null;
+      const exact = valid.find((t) => Number(t.quantity) === qty);
+      if (exact) return exact;
+      const lowerSlabs = valid
+        .filter((t) => Number(t.quantity) <= qty)
+        .sort((a, b) => Number(b.quantity) - Number(a.quantity));
+      return lowerSlabs[0] || null;
+    };
+
+    const primaryType = activeTierType === "po" ? "po" : "loose";
+    const primaryList = primaryType === "po" ? poList : looseList;
+    const secondaryType = primaryType === "po" ? "loose" : "po";
+    const secondaryList = primaryType === "po" ? looseList : poList;
+
+    const matchedPrimary = findBestMatch(primaryList);
+    if (matchedPrimary) {
       return {
-        type: "loose",
+        type: primaryType,
         quantity: qty,
-        price_per_kit: Number(matchedLoose.price_per_kit),
-        discount_amount: Number(matchedLoose.discount_amount || 0),
+        price_per_kit: Number(matchedPrimary.price_per_kit),
+        discount_amount: Number(matchedPrimary.discount_amount || 0),
       };
     }
 
-    const matchedPo = poList.find((t) => Number(t.quantity) === qty && Number(t.price_per_kit) > 0);
-    if (matchedPo) {
+    const matchedSecondary = findBestMatch(secondaryList);
+    if (matchedSecondary) {
       return {
-        type: "po",
+        type: secondaryType,
         quantity: qty,
-        price_per_kit: Number(matchedPo.price_per_kit),
-        discount_amount: Number(matchedPo.discount_amount || 0),
+        price_per_kit: Number(matchedSecondary.price_per_kit),
+        discount_amount: Number(matchedSecondary.discount_amount || 0),
       };
     }
 
     return null;
-  }, [selectedOrderQty, kit?.loose_order_pricing, kit?.po_order_pricing]);
+  }, [selectedOrderQty, activeTierType, kit?.loose_order_pricing, kit?.po_order_pricing]);
 
   // Memoize formatted prices and calculations
   const formattedPrices = useMemo(() => {
@@ -405,12 +345,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
   }, [currentVariant?.marketPrice, currentVariant?.ourPrice, currentVariant?.gstRate, kit, activeTierPricing, selectedOrderQty]);
 
   // Cart actions
-  const handleAddToCart = useCallback(() => {
-    if (!isAuthenticated) {
-      dispatch(setShowAuthDialog(true));
-      return;
-    }
-
+  const executeAddToCart = useCallback(() => {
     const qtyToAdd = hasOrderQuantities ? (selectedOrderQty || currentCategoryQuantities[0] || 1) : 1;
 
     dispatch(addToCart({
@@ -419,7 +354,22 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
       qty: qtyToAdd,
       price_per_kit: activeTierPricing?.price_per_kit || formattedPrices.rawOurPrice,
     }));
-  }, [dispatch, kit?.id, selectedVariant, isAuthenticated, user, hasOrderQuantities, selectedOrderQty, currentCategoryQuantities, activeTierPricing, formattedPrices?.rawOurPrice]);
+  }, [dispatch, kit?.id, selectedVariant, hasOrderQuantities, selectedOrderQty, currentCategoryQuantities, activeTierPricing, formattedPrices?.rawOurPrice]);
+
+  const handleAddToCart = useCallback(() => {
+    if (!isAuthenticated) {
+      dispatch(setShowAuthDialog(true));
+      return;
+    }
+    if (activeTierType === "po") {
+      const promptKey = `solarkits_po_prompt_seen_${kit?.id}`;
+      if (!localStorage.getItem(promptKey)) {
+        setShowPoCartPrompt(true);
+        return;
+      }
+    }
+    executeAddToCart();
+  }, [dispatch, isAuthenticated, activeTierType, kit?.id, executeAddToCart]);
 
   const handleDecreaseQty = useCallback(() => {
     if (hasOrderQuantities) {
@@ -483,6 +433,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
 
   const displayImage = useMemo(() => {
     return resolveImageUrl(
+      kit?.govt_tender_image ||
       kit?.kitImage ||
       kit?.image_url ||
       kit?.image ||
@@ -841,7 +792,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
             </button>
 
             {showVariants && (
-              <div className="absolute top-full left-0 mt-1.5 bg-surface rounded-xl border border-border shadow-xl z-20 min-w-[320px] overflow-hidden">
+              <div className="absolute top-full left-0 mt-1.5 bg-surface rounded-xl border border-border shadow-xl z-20 w-full sm:min-w-[320px] max-w-full overflow-hidden">
                 {kit.variants.map((variant, index) => {
                   const variantTierConfig = getTierConfig(variant.productTier, variant.tierColor);
                   const variantDiscount = variant.marketPrice > variant.ourPrice
@@ -950,8 +901,6 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
           </button>
         </div>
       )}
-
-      <KitComponentsRow kit={kit} />
 
       {/* Specs */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-6">
@@ -1241,6 +1190,22 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
                   >
                     Add {selectedOrderQty || currentCategoryQuantities[0] || 1} Kits to Cart • ₹{formattedPrices.totalOrderValue}
                   </Button>
+
+                  {activeTierType === "po" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!isAuthenticated) {
+                          dispatch(setShowAuthDialog(true));
+                          return;
+                        }
+                        setShowPoQuoteModal(true);
+                      }}
+                      className="w-full mt-2 py-2.5 px-4 rounded-xl border-2 border-amber-500 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 font-black text-xs hover:bg-amber-100 transition-colors flex items-center justify-center gap-2"
+                    >
+                      <span>Request Bulk PO Quote (3-Month Price Lock)</span>
+                    </button>
+                  )}
                 </>
               ) : (
                 <div className="space-y-3">
@@ -1630,6 +1595,50 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
           onClose={() => setShowDatasheetModal(false)}
           kit={kit}
         />
+      )}
+
+      <PoQuoteRequestModal
+        isOpen={showPoQuoteModal}
+        onClose={() => setShowPoQuoteModal(false)}
+        kit={kit}
+        defaultQuantity={selectedOrderQty || poOrderQuantities[0] || 100}
+      />
+
+      {showPoCartPrompt && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-surface border border-border rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+            <h4 className="text-base font-black text-text-primary">
+              Want a 3-Month Fixed-Price Bulk PO Quote?
+            </h4>
+            <p className="text-xs text-text-secondary leading-relaxed">
+              You are adding a Bulk PO quantity to your cart. Before ordering, you can send a <strong>Bulk PO Quote Request</strong> to Admin to get special bulk pricing locked for 3 months with dynamic token terms.
+            </p>
+            <div className="flex flex-col sm:flex-row gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  localStorage.setItem(`solarkits_po_prompt_seen_${kit?.id}`, "1");
+                  setShowPoCartPrompt(false);
+                  setShowPoQuoteModal(true);
+                }}
+                className="flex-1 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black"
+              >
+                Request Bulk PO Quote
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  localStorage.setItem(`solarkits_po_prompt_seen_${kit?.id}`, "1");
+                  setShowPoCartPrompt(false);
+                  executeAddToCart();
+                }}
+                className="flex-1 px-4 py-2.5 rounded-xl border border-border text-xs font-bold text-text-primary hover:bg-surface-hover"
+              >
+                Continue & Add to Cart
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

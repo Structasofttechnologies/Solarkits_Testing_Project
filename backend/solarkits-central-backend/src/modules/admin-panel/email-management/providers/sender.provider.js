@@ -42,13 +42,11 @@ class SenderProvider {
     const startTime = Date.now();
     try {
       if (!this.apiKey) {
-        // Fallback simulation when API key not configured in local environment
         return {
-          success: true,
-          messageId: `sim-snd-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`,
+          success: false,
           provider: 'sender',
           duration_ms: Date.now() - startTime,
-          details: { simulated: true, note: 'Dispatched via Sender Provider adapter (Simulated in test environment)' }
+          error: 'Sender API key is not configured.'
         };
       }
 

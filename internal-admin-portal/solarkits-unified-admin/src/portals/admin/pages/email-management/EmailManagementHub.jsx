@@ -53,7 +53,7 @@ export default function EmailManagementHub() {
               </span>
             </div>
             <p className="text-sm text-slate-500 mt-1">
-              Centralized email dispatch engine, provider failover routing (Sender / AWS SES / SMTP), dynamic quota ledger, and real-time deliverability telemetry.
+              Centralized email dispatch engine, provider routing (Resend / AWS SES / SMTP), dynamic quota ledger, and real-time deliverability telemetry.
             </p>
           </div>
         </div>

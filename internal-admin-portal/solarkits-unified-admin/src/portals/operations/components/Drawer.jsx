@@ -2,7 +2,8 @@ import { useState } from "react";
 import { useLocation, useNavigate, Link } from "react-router-dom";
 import { MdExpandMore, MdExpandLess } from "react-icons/md";
 import { motion, AnimatePresence } from "framer-motion";
-import logo from "@/assets/images/logo.png"
+import logo from "@/assets/images/logo.png";
+import SidebarCountBadge from "../../../components/SidebarCountBadge";
 
 const MotionLink = motion.create(Link);
 
@@ -86,7 +87,7 @@ export default function Drawer({ isOpen, setIsOpen, isMobile, menuItems }) {
                       : "text-text-secondary bg-transparent hover:bg-surface-hover hover:text-primary"
                     }`}
                 >
-                  <div className="flex gap-3 items-center max-w-full">
+                  <div className="flex gap-3 items-center min-w-0 flex-1">
                     <span
                       className={`text-xl min-w-6 flex justify-center transition-colors ${isActive ? "text-white" : "text-primary group-hover:scale-110"
                         }`}
@@ -97,6 +98,9 @@ export default function Drawer({ isOpen, setIsOpen, isMobile, menuItems }) {
                       {item.name}
                     </span>
                   </div>
+                  {(Number(item.badge) > 0 || Number(item.pendingBadge) > 0) && (
+                    <SidebarCountBadge total={item.badge ?? null} pending={item.pendingBadge || 0} />
+                  )}
                 </MotionLink>
               )}
             </li>

@@ -1,5 +1,6 @@
 import { Route, Routes, useLocation, useNavigate, Navigate } from "react-router-dom";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState, useMemo } from "react";
+import { leadMarketingHttp } from "../../lead-marketing/services/leadMarketingApi";
 import { motion, AnimatePresence } from "framer-motion";
 
 import Header from "../../admin/components/Header";
@@ -10,7 +11,6 @@ import {
   FaHome,
   FaBullhorn,
   FaEnvelope,
-  FaWhatsapp,
   FaUsers,
   FaMousePointer,
   FaGlobe,
@@ -24,46 +24,87 @@ import {
   FaChartLine,
   FaMapMarkedAlt,
   FaGift,
-  FaLayerGroup
+  FaCoins,
+  FaDatabase,
+  FaBoxes,
+  FaTrophy,
+  FaTag
 } from "react-icons/fa";
 
-/* ===================== Marketing Module Pages ===================== */
+/* ===================== EPC Marketing Module Pages ===================== */
 const MarketingDashboard = lazy(() => import("../../admin/pages/marketing/MarketingDashboard"));
-const SegmentGroupAnalyticsPage = lazy(() => import("../../admin/pages/marketing/SegmentGroupAnalyticsPage"));
 const IndiaCampaignMap = lazy(() => import("../../admin/pages/marketing/IndiaCampaignMap"));
 const CampaignsListPage = lazy(() => import("../../admin/pages/marketing/CampaignsListPage"));
 const CreateCampaignWizard = lazy(() => import("../../admin/pages/marketing/CreateCampaignWizard"));
 const SeasonalCouponsPage = lazy(() => import("../../admin/pages/marketing/SeasonalCouponsPage"));
-const EmailSettingsPage = lazy(() => import("../../admin/pages/marketing/EmailSettingsPage"));
 const EmailTemplatesPage = lazy(() => import("../../admin/pages/marketing/EmailTemplatesPage"));
-const WhatsAppSettingsPage = lazy(() => import("../../admin/pages/marketing/WhatsAppSettingsPage"));
 const WhatsAppTemplatesPage = lazy(() => import("../../admin/pages/marketing/WhatsAppTemplatesPage"));
 const AudienceManagementPage = lazy(() => import("../../admin/pages/marketing/AudienceManagementPage"));
-const SegmentGroupsPage = lazy(() => import("../../admin/pages/marketing/SegmentGroupsPage"));
+const CentralLeadDatabasePage = lazy(() => import("../../lead-marketing/pages/CentralLeadDatabasePage"));
 const WebsiteFormMappingPage = lazy(() => import("../../admin/pages/marketing/WebsiteFormMappingPage"));
 const UtmTrackingPage = lazy(() => import("../../admin/pages/marketing/UtmTrackingPage"));
 const AutomationsPage = lazy(() => import("../../admin/pages/marketing/AutomationsPage"));
 const CampaignNotificationsPage = lazy(() => import("../../admin/pages/marketing/CampaignNotificationsPage"));
 const MarketingReportsPage = lazy(() => import("../../admin/pages/marketing/MarketingReportsPage"));
 const ActivityLogsPage = lazy(() => import("../../admin/pages/marketing/ActivityLogsPage"));
+const EmailQuotaOverviewPage = lazy(() => import("../../admin/pages/email-management/EmailQuotaOverviewPage"));
 
 /* ===================== BOSS PRD SECTION 10: MARKETING MENU ===================== */
 const menus = [
   [
     {
-      name: "Marketing Dashboard",
+      name: "EPC Marketing Dashboard",
       icon: <FaChartLine />,
-      unique_id: "MKT_DASH",
+      path: "/marketing-panel/dashboard",
+      unique_id: "MKT_DASH_OVERVIEW",
       subMenu: [
         {
-          name: "Overview Analytics",
-          path: "/marketing-panel/dashboard",
+          name: "01 Dashboard Overview",
+          icon: <FaChartLine />,
+          path: "/marketing-panel/dashboard?tab=overview",
           unique_id: "MKT_DASH_OVERVIEW"
         },
         {
-          name: "Segment Group Analytics",
-          path: "/marketing-panel/dashboard/segment-analytics",
-          unique_id: "MKT_DASH_SEGMENT_ANALYTICS"
+          name: "02 Territory & Cluster Map",
+          icon: <FaMapMarkedAlt />,
+          path: "/marketing-panel/dashboard?tab=territory_map",
+          unique_id: "MKT_DASH_OVERVIEW"
+        },
+        {
+          name: "03 Campaigns Performance",
+          icon: <FaTrophy />,
+          path: "/marketing-panel/dashboard?tab=campaigns",
+          unique_id: "MKT_DASH_OVERVIEW"
+        },
+        {
+          name: "04 CTA & Click Analytics",
+          icon: <FaMousePointer />,
+          path: "/marketing-panel/dashboard?tab=cta_analytics",
+          unique_id: "MKT_DASH_OVERVIEW"
+        },
+        {
+          name: "05 Campaign Attributed Leads",
+          icon: <FaUsers />,
+          path: "/marketing-panel/dashboard?tab=attributed_leads",
+          unique_id: "MKT_DASH_OVERVIEW"
+        },
+        {
+          name: "06 Coupons & Discounts",
+          icon: <FaTag />,
+          path: "/marketing-panel/dashboard?tab=coupons",
+          unique_id: "MKT_DASH_OVERVIEW"
+        },
+        {
+          name: "07 Area-wise Conversions",
+          icon: <FaChartBar />,
+          path: "/marketing-panel/dashboard?tab=conversions",
+          unique_id: "MKT_DASH_OVERVIEW"
+        },
+        {
+          name: "08 Kit & Industry Preferences",
+          icon: <FaBoxes />,
+          path: "/marketing-panel/dashboard?tab=preferences",
+          unique_id: "MKT_DASH_OVERVIEW"
         }
       ]
     },
@@ -94,22 +135,16 @@ const menus = [
   ],
   [
     {
-      name: "Email Account Settings",
-      icon: <FaEnvelope />,
-      path: "/marketing-panel/email-settings",
-      unique_id: "MKT_EML_SET"
-    },
-    {
       name: "Email Templates",
       icon: <FaFileAlt />,
       path: "/marketing-panel/email-templates",
       unique_id: "MKT_EML_TPL"
     },
     {
-      name: "WhatsApp Account Settings",
-      icon: <FaWhatsapp />,
-      path: "/marketing-panel/whatsapp-settings",
-      unique_id: "MKT_WA_SET"
+      name: "Email Quota & Usage",
+      icon: <FaCoins />,
+      path: "/marketing-panel/email-quota",
+      unique_id: "MKT_EMAIL_QUOTA"
     },
     {
       name: "WhatsApp Templates",
@@ -126,10 +161,10 @@ const menus = [
       unique_id: "MKT_AUDIENCE"
     },
     {
-      name: "Segment Groups",
-      icon: <FaLayerGroup />,
-      path: "/marketing-panel/segments",
-      unique_id: "MKT_SEGMENTS"
+      name: "Central Lead Database",
+      icon: <FaDatabase />,
+      path: "/marketing-panel/central-lead-database",
+      unique_id: "MKT_CENTRAL_LEADS"
     },
     {
       name: "Website Form Mapping",
@@ -194,6 +229,38 @@ export default function MarketingDashboardPortal() {
     return () => window.removeEventListener("resize", handleResize);
   }, []);
 
+  const [centralLeadCount, setCentralLeadCount] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadCount = () => {
+      leadMarketingHttp
+        .get('/leads?limit=1&scope=epc_marketing')
+        .then((res) => {
+          if (!cancelled && res.data?.success) {
+            setCentralLeadCount(res.data.data?.pagination?.total || 0);
+          }
+        })
+        .catch(() => { });
+    };
+    loadCount();
+    window.addEventListener('lead-marketing-counts-refresh', loadCount);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('lead-marketing-counts-refresh', loadCount);
+    };
+  }, [location.pathname]);
+
+  const enrichedMenus = useMemo(() => {
+    return menus.map((group) =>
+      group.map((item) =>
+        item.path === "/marketing-panel/central-lead-database"
+          ? { ...item, badge: centralLeadCount }
+          : item
+      )
+    );
+  }, [centralLeadCount]);
+
   return (
     <div className="flex h-screen bg-bg-primary text-text-primary overflow-hidden font-sans antialiased">
       {/* Dedicated Marketing Sidebar with only Boss's Tabs */}
@@ -201,8 +268,8 @@ export default function MarketingDashboardPortal() {
         isOpen={isOpen}
         setIsOpen={setIsOpen}
         isMobile={isMobile}
-        menuItems={menus}
-        menus={menus}
+        menuItems={enrichedMenus}
+        menus={enrichedMenus}
       />
 
       {/* Main Content Area */}
@@ -214,7 +281,7 @@ export default function MarketingDashboardPortal() {
         />
 
         <main className="flex-1 overflow-y-auto bg-surface-subtle p-3 md:p-6 transition-all duration-200">
-          <div className="max-w-7xl mx-auto w-full">
+          <div className="w-full">
             <AnimatePresence mode="wait">
               <motion.div
                 key={location.pathname}
@@ -226,18 +293,16 @@ export default function MarketingDashboardPortal() {
               >
                 <Routes>
                   <Route path="/" element={<Navigate to="/marketing-panel/dashboard" replace />} />
-                  <Route path="/dashboard" element={<Suspense fallback={<Loader text="Loading Marketing Dashboard..." />}><MarketingDashboard /></Suspense>} />
-                  <Route path="/dashboard/segment-analytics" element={<Suspense fallback={<Loader text="Loading Segment Group Analytics..." />}><SegmentGroupAnalyticsPage /></Suspense>} />
+                  <Route path="/dashboard" element={<Suspense fallback={<Loader text="Loading EPC Marketing Dashboard..." />}><MarketingDashboard /></Suspense>} />
                   <Route path="/campaign-map" element={<Suspense fallback={<Loader text="Loading Live India Campaign Map..." />}><IndiaCampaignMap /></Suspense>} />
                   <Route path="/campaigns" element={<Suspense fallback={<Loader text="Loading Campaigns..." />}><CampaignsListPage /></Suspense>} />
                   <Route path="/seasonal-coupons" element={<Suspense fallback={<Loader text="Loading Seasonal Coupons..." />}><SeasonalCouponsPage /></Suspense>} />
                   <Route path="/create-campaign" element={<Suspense fallback={<Loader text="Loading Campaign Setup..." />}><CreateCampaignWizard /></Suspense>} />
-                  <Route path="/email-settings" element={<Suspense fallback={<Loader text="Loading Email Settings..." />}><EmailSettingsPage /></Suspense>} />
                   <Route path="/email-templates" element={<Suspense fallback={<Loader text="Loading Email Templates..." />}><EmailTemplatesPage /></Suspense>} />
-                  <Route path="/whatsapp-settings" element={<Suspense fallback={<Loader text="Loading WhatsApp Settings..." />}><WhatsAppSettingsPage /></Suspense>} />
+                  <Route path="/email-quota" element={<Suspense fallback={<Loader text="Loading Email Quota Overview..." />}><EmailQuotaOverviewPage panelLabel="EPC Marketing" /></Suspense>} />
                   <Route path="/whatsapp-templates" element={<Suspense fallback={<Loader text="Loading WhatsApp Templates..." />}><WhatsAppTemplatesPage /></Suspense>} />
                   <Route path="/audience" element={<Suspense fallback={<Loader text="Loading Audience Management..." />}><AudienceManagementPage /></Suspense>} />
-                  <Route path="/segments" element={<Suspense fallback={<Loader text="Loading Segment Groups..." />}><SegmentGroupsPage /></Suspense>} />
+                  <Route path="/central-lead-database" element={<Suspense fallback={<Loader text="Loading Central Lead Database..." />}><CentralLeadDatabasePage /></Suspense>} />
                   <Route path="/form-mapping" element={<Suspense fallback={<Loader text="Loading Website Form Mappings..." />}><WebsiteFormMappingPage /></Suspense>} />
                   <Route path="/utm-tracking" element={<Suspense fallback={<Loader text="Loading UTM Tracking..." />}><UtmTrackingPage /></Suspense>} />
                   <Route path="/automations" element={<Suspense fallback={<Loader text="Loading Automation Rules..." />}><AutomationsPage /></Suspense>} />

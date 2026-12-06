@@ -13,6 +13,12 @@ const schema = new mongoose.Schema(
       default: 'transactional',
       index: true
     },
+    panel: {
+      type: String,
+      enum: ['epc_marketing', 'lead_marketing', 'system', ''],
+      default: '',
+      index: true
+    },
     provider: {
       type: String,
       enum: ['sender', 'aws_ses', 'smtp', 'gmail_smtp', 'resend'],

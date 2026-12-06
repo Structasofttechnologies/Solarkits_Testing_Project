@@ -40,6 +40,7 @@ import {
 } from 'react-icons/fi';
 import { FaRupeeSign } from 'react-icons/fa';
 import toast from 'react-hot-toast';
+import DistrictPincodeSelect from '@/Components/DistrictPincodeSelect';
 
 const STATUS_CONFIG = {
   DRAFT: { label: "Draft", bg: "bg-slate-100 dark:bg-slate-800", text: "text-slate-600 dark:text-slate-300", icon: FiFileText },
@@ -230,7 +231,7 @@ function EpcPoCardItem({ order, onSelectOrder, onOpenReorder, onOpenRefund }) {
 
         {/* Row 4: Purchased Qty vs Pending Qty Strip with Visual Progress Bar */}
         <div className="p-3.5 rounded-2xl border border-border bg-surface-hover space-y-2.5">
-          <div className="grid grid-cols-3 gap-2 text-center">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-center">
             <div className="space-y-0.5">
               <div className="text-[10px] font-black uppercase tracking-wider text-text-muted">
                 📦 Committed
@@ -238,7 +239,7 @@ function EpcPoCardItem({ order, onSelectOrder, onOpenReorder, onOpenRefund }) {
               <div className="text-sm font-black text-text-primary">{booked} Kits</div>
             </div>
 
-            <div className="space-y-0.5 border-x border-border/60">
+            <div className="space-y-0.5 sm:border-x border-border/60">
               <div className="text-[10px] font-black uppercase tracking-wider text-blue-600 dark:text-blue-400">
                 🚚 Purchased
               </div>
@@ -267,7 +268,7 @@ function EpcPoCardItem({ order, onSelectOrder, onOpenReorder, onOpenRefund }) {
 
         {/* Row 5: Token Paid & Amount Adjusted Strip */}
         <div className="p-3 rounded-2xl bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800/40 space-y-2 text-xs">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
             <span className="text-[10px] font-black uppercase tracking-wider text-emerald-800 dark:text-emerald-400 flex items-center gap-1">
               <FaRupeeSign size={11} /> Token Escrow & Settlement
             </span>
@@ -276,12 +277,12 @@ function EpcPoCardItem({ order, onSelectOrder, onOpenReorder, onOpenRefund }) {
             </span>
           </div>
 
-          <div className="grid grid-cols-3 gap-2 pt-1 border-t border-emerald-200/60 dark:border-emerald-800/40 text-center">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 border-t border-emerald-200/60 dark:border-emerald-800/40 text-center">
             <div>
               <div className="text-[10px] text-text-muted">Token Paid</div>
               <div className="text-xs font-black text-text-primary">₹{tokenPaidINR.toLocaleString("en-IN")}</div>
             </div>
-            <div className="border-x border-emerald-200/60 dark:border-emerald-800/40">
+            <div className="sm:border-x border-emerald-200/60 dark:border-emerald-800/40">
               <div className="text-[10px] text-text-muted">Adjusted</div>
               <div className="text-xs font-black text-blue-600">₹{tokenAdjustedINR.toLocaleString("en-IN")}</div>
             </div>
@@ -444,6 +445,12 @@ export default function EpcPoAllocations() {
     contact_name: "",
     contact_phone: "",
   });
+  const [reorderPincodeMeta, setReorderPincodeMeta] = useState({
+    pincodes: [],
+    district: null,
+    hasConfiguredPincodes: false,
+    loading: false,
+  });
 
   // Step 2: Payment Milestones & State-wise Online/Offline Option
   const [reorderPayFull, setReorderPayFull] = useState(false); // false = 30% Advance, true = 100% Full Order
@@ -491,7 +498,7 @@ export default function EpcPoAllocations() {
   const [tokenError, setTokenError] = useState("");
   const [tokenSuccess, setTokenSuccess] = useState(false);
 
-  
+
   // ── PO Order Contract Signing & Mobile OTP State ──
   const [contractModalOpen, setContractModalOpen] = useState(false);
   const [contractLoading, setContractLoading] = useState(false);
@@ -632,7 +639,7 @@ export default function EpcPoAllocations() {
     }
   };
 
-const handleOpenTokenModal = (order, epcAlloc, item) => {
+  const handleOpenTokenModal = (order, epcAlloc, item) => {
     setTokenOrder(order);
     setTokenAlloc(epcAlloc);
     const reqPaise = epcAlloc?.token_amount_paise || order.token_amount_paise || 5000000;
@@ -889,6 +896,18 @@ const handleOpenTokenModal = (order, epcAlloc, item) => {
     setReorderModal(true);
   };
 
+  const handleReorderPincodesLoaded = useCallback((meta) => {
+    setReorderPincodeMeta(meta);
+    if (!meta.loading && meta.hasConfiguredPincodes && meta.pincodes.length > 0) {
+      setReorderAddress((prev) => {
+        const currentPin = (prev.pincode || "").trim();
+        if (!currentPin) return prev;
+        const isValid = meta.pincodes.some((p) => String(p.pincode).trim() === currentPin);
+        return isValid ? prev : { ...prev, pincode: "" };
+      });
+    }
+  }, []);
+
   const handleSubmitReorder = async (e) => {
     e.preventDefault();
     setReorderError("");
@@ -898,8 +917,18 @@ const handleOpenTokenModal = (order, epcAlloc, item) => {
       setReorderError("Please enter the Site Street Address / Plot / Industrial Area.");
       return;
     }
-    if (!reorderAddress.pincode.trim() || reorderAddress.pincode.trim().length < 6) {
-      setReorderError("Please enter a valid 6-digit Delivery PIN Code.");
+    const cleanReorderPin = reorderAddress.pincode.trim();
+    if (!cleanReorderPin || !/^[1-9][0-9]{5}$/.test(cleanReorderPin)) {
+      setReorderError("Please select or enter a valid 6-digit Delivery PIN Code.");
+      return;
+    }
+    if (
+      reorderPincodeMeta.hasConfiguredPincodes &&
+      !reorderPincodeMeta.pincodes.some((p) => String(p.pincode).trim() === cleanReorderPin)
+    ) {
+      setReorderError(
+        `PIN code ${cleanReorderPin} does not belong to ${reorderPincodeMeta.district?.name || reorderAddress.district_name || "the selected district"}.`
+      );
       return;
     }
     if (!reorderAddress.contact_phone.trim()) {
@@ -968,8 +997,10 @@ const handleOpenTokenModal = (order, epcAlloc, item) => {
         delivery_address: {
           line: reorderAddress.line.trim(),
           pincode: reorderAddress.pincode.trim(),
-          district_name: reorderAddress.district_name.trim(),
-          state_name: reorderAddress.state_name.trim(),
+          district_name: reorderAddress.district_name.trim() || reorderPincodeMeta.district?.name || "",
+          district_id: reorderPincodeMeta.district?.id || reorderOrder?.district_id || reorderOrder?.delivery_address?.district_id || null,
+          state_name: reorderAddress.state_name.trim() || reorderPincodeMeta.district?.state_name || "",
+          state_id: reorderPincodeMeta.district?.state_id || reorderOrder?.state_id || reorderOrder?.delivery_address?.state_id || null,
           contact_name: reorderAddress.contact_name.trim(),
           contact_phone: reorderAddress.contact_phone.trim(),
         },
@@ -1231,11 +1262,11 @@ const handleOpenTokenModal = (order, epcAlloc, item) => {
             </div>
           ) : viewMode === "table" ? (
             <div
-              className="rounded-2xl border shadow-xs bg-surface transition-all overflow-hidden w-full no-scrollbar"
+              className="rounded-2xl border shadow-xs bg-surface transition-all overflow-hidden w-full"
               style={{ borderColor: "var(--color-border)" }}
             >
-              <div className="w-full overflow-hidden no-scrollbar">
-                <table className="w-full text-left text-xs border-collapse table-auto">
+              <div className="w-full overflow-x-auto">
+                <table className="w-full min-w-[780px] text-left text-xs border-collapse table-auto">
                   <thead>
                     <tr
                       className="border-b text-[10px] font-bold uppercase tracking-wider text-text-muted select-none"
@@ -1601,7 +1632,7 @@ const handleOpenTokenModal = (order, epcAlloc, item) => {
                                             <th className="py-2.5 px-3">Net Paid</th>
                                             <th className="py-2.5 px-3">Payment UTR</th>
                                             <th className="py-2.5 px-3">Status</th>
-                                    <th className="py-2.5 px-3 text-right">Track Live</th>
+                                            <th className="py-2.5 px-3 text-right">Track Live</th>
                                           </tr>
                                         </thead>
                                         <tbody className="divide-y divide-border/60 text-[11px]">
@@ -2179,7 +2210,7 @@ const handleOpenTokenModal = (order, epcAlloc, item) => {
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2 text-center pt-1">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-center pt-1">
                     <div className="p-2.5 rounded-xl bg-surface border border-border">
                       <div className="text-[10px] text-text-muted">Booked Quota</div>
                       <div className="text-sm font-black text-text-primary">
@@ -2209,8 +2240,8 @@ const handleOpenTokenModal = (order, epcAlloc, item) => {
                   <h4 className="font-bold text-text-primary uppercase tracking-wider text-[11px]">
                     Itemized Product & Quantities
                   </h4>
-                  <div className="border border-border rounded-xl overflow-hidden">
-                    <table className="w-full text-left">
+                  <div className="border border-border rounded-xl overflow-x-auto">
+                    <table className="w-full min-w-[460px] text-left">
                       <thead className="bg-surface-hover border-b border-border text-[10px] font-black uppercase text-text-muted">
                         <tr>
                           <th className="py-2.5 px-3">Item Description</th>
@@ -2460,7 +2491,7 @@ const handleOpenTokenModal = (order, epcAlloc, item) => {
                             </div>
 
                             {/* Quota & Escrow Stats Row */}
-                            <div className="grid grid-cols-3 gap-2 pt-1 border-t border-border/60 text-center text-xs">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 border-t border-border/60 text-center text-xs">
                               <div className="p-2 rounded-xl bg-surface-hover/50 border border-border/60">
                                 <div className="text-[10px] text-text-muted font-medium">Total Committed</div>
                                 <div className="font-black text-text-primary text-sm">{committed} Kits</div>
@@ -2738,14 +2769,21 @@ const handleOpenTokenModal = (order, epcAlloc, item) => {
                                   <label className="block text-[11px] font-bold text-text-primary mb-1">
                                     Delivery PIN Code <span className="text-rose-500">*</span>
                                   </label>
-                                  <input
-                                    type="text"
+                                  <DistrictPincodeSelect
+                                    compact
                                     required
-                                    maxLength={6}
-                                    placeholder="e.g. 380001"
                                     value={reorderAddress.pincode}
-                                    onChange={(e) => setReorderAddress((prev) => ({ ...prev, pincode: e.target.value.replace(/\D/g, "") }))}
-                                    className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary font-mono font-bold text-xs outline-none focus:border-primary"
+                                    onChange={(pin) => setReorderAddress((prev) => ({ ...prev, pincode: pin }))}
+                                    districtId={
+                                      (reorderOrder?.district_name || reorderOrder?.delivery_address?.district_name || "").trim().toLowerCase() ===
+                                      (reorderAddress.district_name || "").trim().toLowerCase()
+                                        ? (reorderOrder?.district_id || reorderOrder?.delivery_address?.district_id || null)
+                                        : null
+                                    }
+                                    districtName={reorderAddress.district_name}
+                                    stateId={reorderOrder?.state_id || reorderOrder?.delivery_address?.state_id || null}
+                                    stateName={reorderAddress.state_name}
+                                    onPincodesLoaded={handleReorderPincodesLoaded}
                                   />
                                 </div>
 
@@ -3233,7 +3271,7 @@ const handleOpenTokenModal = (order, epcAlloc, item) => {
                         Settlement & Penalty Reconciliation
                       </div>
 
-                      <div className="grid grid-cols-3 gap-2 text-center">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-center">
                         <div className="p-2 rounded-xl bg-surface border border-border">
                           <div className="text-[10px] text-text-muted">Committed</div>
                           <div className="font-black text-text-primary">{refundPreview.total_committed_qty} Kits</div>
@@ -3658,444 +3696,444 @@ const handleOpenTokenModal = (order, epcAlloc, item) => {
           </div>
         )}
 
-      {/* ── 1. PO ORDER CONTRACT & MOBILE OTP SIGNING MODAL ────────────────── */}
-      <AnimatePresence>
-        {contractModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-surface border border-border rounded-3xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden"
-            >
-              {/* Modal Header */}
-              <div className="px-6 py-4 border-b border-border flex items-center justify-between bg-gradient-to-r from-blue-600/10 via-indigo-600/5 to-transparent">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-blue-500/15 text-blue-600 flex items-center justify-center font-bold">
-                    <FiFileText size={20} />
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-black text-text-primary">
-                      {contractStep === "review" && "Review & Digitally Sign PO Contract"}
-                      {contractStep === "otp" && "Mobile OTP Verification"}
-                      {contractStep === "signed" && "PO Contract Signed & Verified ✓"}
-                    </h3>
-                    <p className="text-[11px] text-text-muted">
-                      PO Reference: <span className="font-mono font-bold text-text-primary">{contractOrder?.po_number}</span>
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setContractModalOpen(false)}
-                  className="w-8 h-8 rounded-full hover:bg-surface-hover flex items-center justify-center text-text-muted hover:text-text-primary transition-all cursor-pointer"
-                >
-                  <FiX size={18} />
-                </button>
-              </div>
-
-              {/* Modal Body */}
-              <div className="flex-1 overflow-y-auto p-6 space-y-5">
-                {contractLoading ? (
-                  <div className="py-20 text-center space-y-3">
-                    <FiLoader className="animate-spin text-primary mx-auto" size={32} />
-                    <p className="text-xs text-text-muted">Loading official PO contract terms...</p>
-                  </div>
-                ) : contractError ? (
-                  <div className="p-4 rounded-xl bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300 border border-rose-200 text-xs flex items-start gap-2.5">
-                    <FiAlertCircle size={16} className="shrink-0 mt-0.5" />
-                    <div className="flex-1">
-                      <div className="font-bold">Notice:</div>
-                      <div>{contractError}</div>
+        {/* ── 1. PO ORDER CONTRACT & MOBILE OTP SIGNING MODAL ────────────────── */}
+        <AnimatePresence>
+          {contractModalOpen && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+              <motion.div
+                initial={{ opacity: 0, scale: 0.95 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.95 }}
+                className="bg-surface border border-border rounded-3xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden"
+              >
+                {/* Modal Header */}
+                <div className="px-6 py-4 border-b border-border flex items-center justify-between bg-gradient-to-r from-blue-600/10 via-indigo-600/5 to-transparent">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-blue-500/15 text-blue-600 flex items-center justify-center font-bold">
+                      <FiFileText size={20} />
                     </div>
-                  </div>
-                ) : null}
-
-                {/* STEP 1: REVIEW CONTRACT & ENTER SIGNATORY DETAILS */}
-                {contractStep === "review" && contractDetails && (
-                  <div className="space-y-5">
-                    {/* Legal Document Container */}
-                    <div className="p-5 rounded-2xl bg-white text-slate-800 border border-slate-300 shadow-inner text-xs font-serif leading-relaxed space-y-4 max-h-[380px] overflow-y-auto">
-                      <div className="text-center pb-3 border-b border-slate-300">
-                        <div className="text-[10px] font-sans font-black tracking-widest text-emerald-700 uppercase">SOLARKITS OFFICIAL PO AGREEMENT</div>
-                        <div className="text-sm font-sans font-black text-slate-900 mt-0.5">{contractDetails.contract_content?.contract_title}</div>
-                        <div className="text-[10px] font-sans text-slate-500 mt-0.5">PO Ref: {contractOrder?.po_number} • Version {contractDetails.contract_content?.contract_version}</div>
-                      </div>
-
-                      {/* Parties */}
-                      <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-sans grid grid-cols-2 gap-3">
-                        <div>
-                          <span className="text-[9px] font-bold text-slate-500 block uppercase">Franchise Partner:</span>
-                          <span className="font-bold text-slate-900">{contractDetails.franchisee?.business_name}</span>
-                          <span className="block text-[10px] text-slate-500">{contractDetails.franchisee?.mobile}</span>
-                        </div>
-                        <div>
-                          <span className="text-[9px] font-bold text-slate-500 block uppercase">Solar EPC Contractor:</span>
-                          <span className="font-bold text-slate-900">{contractDetails.epc?.company_name}</span>
-                          <span className="block text-[10px] text-slate-500">Reg: {contractDetails.epc?.masked_mobile}</span>
-                        </div>
-                      </div>
-
-                      {/* Preamble */}
-                      <p className="text-[11px] text-slate-700 italic border-l-2 border-emerald-600 pl-2.5 py-0.5">
-                        {contractDetails.contract_content?.terms_introduction}
-                      </p>
-
-                      {/* Committed Kits & Token */}
-                      <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-300 font-sans text-xs space-y-1.5">
-                        <div className="flex justify-between">
-                          <span className="text-slate-600">Product / Combo Kit:</span>
-                          <span className="font-bold text-slate-900">{contractDetails.item_name}</span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span className="text-slate-600">Allocated Commitment Quantity:</span>
-                          <span className="font-black text-emerald-800">{contractDetails.allocated_quantity} Combo Kit(s)</span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span className="text-slate-600">Required Token Commitment Deposit:</span>
-                          <span className="font-black text-emerald-800">₹{contractDetails.token_amount_inr?.toLocaleString("en-IN")}</span>
-                        </div>
-                        <div className="flex justify-between text-[10px]">
-                          <span className="text-slate-500">Commitment Validity Window:</span>
-                          <span className="font-bold text-slate-700">{contractDetails.contract_content?.validity_days} Days from Execution</span>
-                        </div>
-                      </div>
-
-                      {/* Clauses */}
-                      <div className="space-y-3 pt-1">
-                        {(contractDetails.contract_content?.clauses || []).map((c, i) => (
-                          <div key={i} className="space-y-0.5">
-                            <div className="font-sans font-bold text-slate-900 text-xs flex items-center justify-between">
-                              <span>{c.title}</span>
-                              {c.is_mandatory && <span className="text-[9px] text-emerald-700 font-bold uppercase tracking-wider">Mandatory</span>}
-                            </div>
-                            <p className="text-[11px] text-slate-600 leading-normal pl-2 border-l border-slate-200">
-                              {c.body}
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Signatory Inputs Form */}
-                    <div className="p-4 rounded-2xl bg-surface-hover/50 border border-border space-y-3.5">
-                      <div className="text-xs font-bold text-text-primary flex items-center gap-2">
-                        <FiUser size={14} className="text-primary" /> Authorized Signatory Information
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-[11px] font-bold text-text-secondary mb-1">
-                            Signatory Full Name <span className="text-rose-500">*</span>
-                          </label>
-                          <input
-                            type="text"
-                            value={contractSignerName}
-                            onChange={(e) => setContractSignerName(e.target.value)}
-                            placeholder="Enter your full legal name"
-                            className="w-full px-3 py-2 text-xs rounded-xl border border-border bg-surface text-text-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[11px] font-bold text-text-secondary mb-1">Designation</label>
-                          <input
-                            type="text"
-                            value={contractSignerDesignation}
-                            onChange={(e) => setContractSignerDesignation(e.target.value)}
-                            placeholder="e.g. Managing Director / Partner"
-                            className="w-full px-3 py-2 text-xs rounded-xl border border-border bg-surface text-text-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
-                          />
-                        </div>
-                      </div>
-
-                      {/* Registered Mobile Notice */}
-                      <div className="p-2.5 rounded-xl bg-blue-50/60 dark:bg-blue-950/30 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-[11px] flex items-center gap-2">
-                        <FiPhone size={14} className="shrink-0 text-blue-600" />
-                        <span>
-                          6-digit OTP will be dispatched to your registered mobile number:{" "}
-                          <strong className="font-mono">{contractDetails.epc?.masked_mobile || "Registered Mobile"}</strong>
-                        </span>
-                      </div>
-
-                      {/* Agreement Checkbox */}
-                      <label className="flex items-start gap-2.5 cursor-pointer pt-1">
-                        <input
-                          type="checkbox"
-                          checked={contractAgreed}
-                          onChange={(e) => setContractAgreed(e.target.checked)}
-                          className="mt-0.5 w-4 h-4 text-emerald-600 rounded focus:ring-emerald-500 cursor-pointer"
-                        />
-                        <span className="text-xs text-text-secondary">
-                          I confirm that I am an authorized representative of <strong>{contractDetails.epc?.company_name}</strong>. I have read, understood, and irrevocably agree to all clauses, token commitments, and terms of this Purchase Order Contract.
-                        </span>
-                      </label>
-                    </div>
-
-                    {/* Action Bar */}
-                    <div className="flex items-center justify-end gap-3 pt-2">
-                      <button
-                        type="button"
-                        onClick={() => setContractModalOpen(false)}
-                        className="px-4 py-2.5 rounded-xl border border-border text-xs font-bold text-text-secondary hover:bg-surface-hover transition-all cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleSendContractOtp}
-                        disabled={contractOtpSending || !contractAgreed || !contractSignerName.trim()}
-                        className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 text-white text-xs font-black shadow-lg hover:opacity-95 transition-all cursor-pointer disabled:opacity-40"
-                      >
-                        {contractOtpSending ? <FiLoader className="animate-spin" size={14} /> : <FiShield size={14} />}
-                        <span>{contractOtpSending ? "Dispatching OTP..." : "Proceed to Mobile OTP Verification →"}</span>
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* STEP 2: ENTER OTP & DIGITALLY VERIFY */}
-                {contractStep === "otp" && (
-                  <form onSubmit={handleVerifyContractOtp} className="space-y-6 py-4 max-w-md mx-auto text-center">
-                    <div className="w-16 h-16 rounded-full bg-blue-500/10 text-blue-600 flex items-center justify-center mx-auto shadow-inner">
-                      <FiShield size={32} />
-                    </div>
-
                     <div>
-                      <h4 className="text-base font-black text-text-primary">Enter Mobile Verification Code</h4>
-                      <p className="text-xs text-text-muted mt-1">
-                        We have dispatched a 6-digit OTP to your registered mobile number:{" "}
-                        <strong className="text-text-primary font-mono">{contractMaskedMobile}</strong>
+                      <h3 className="text-sm font-black text-text-primary">
+                        {contractStep === "review" && "Review & Digitally Sign PO Contract"}
+                        {contractStep === "otp" && "Mobile OTP Verification"}
+                        {contractStep === "signed" && "PO Contract Signed & Verified ✓"}
+                      </h3>
+                      <p className="text-[11px] text-text-muted">
+                        PO Reference: <span className="font-mono font-bold text-text-primary">{contractOrder?.po_number}</span>
                       </p>
                     </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setContractModalOpen(false)}
+                    className="w-8 h-8 rounded-full hover:bg-surface-hover flex items-center justify-center text-text-muted hover:text-text-primary transition-all cursor-pointer"
+                  >
+                    <FiX size={18} />
+                  </button>
+                </div>
 
-                    {contractError && (
-                      <div className="p-3 rounded-xl bg-rose-50 text-rose-700 text-xs border border-rose-200">
-                        {contractError}
-                      </div>
-                    )}
-
-                    <div className="space-y-2">
-                      <input
-                        type="text"
-                        maxLength={6}
-                        value={contractOtp}
-                        onChange={(e) => setContractOtp(e.target.value.replace(/\D/g, ''))}
-                        placeholder="••••••"
-                        autoFocus
-                        className="w-48 text-center py-3 text-2xl font-mono tracking-widest rounded-2xl border-2 border-primary/40 bg-surface text-text-primary focus:outline-none focus:border-primary shadow-sm mx-auto block"
-                      />
-                      <div className="text-[11px] text-text-muted">
-                        Code expires in 10 minutes.
+                {/* Modal Body */}
+                <div className="flex-1 overflow-y-auto p-6 space-y-5">
+                  {contractLoading ? (
+                    <div className="py-20 text-center space-y-3">
+                      <FiLoader className="animate-spin text-primary mx-auto" size={32} />
+                      <p className="text-xs text-text-muted">Loading official PO contract terms...</p>
+                    </div>
+                  ) : contractError ? (
+                    <div className="p-4 rounded-xl bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300 border border-rose-200 text-xs flex items-start gap-2.5">
+                      <FiAlertCircle size={16} className="shrink-0 mt-0.5" />
+                      <div className="flex-1">
+                        <div className="font-bold">Notice:</div>
+                        <div>{contractError}</div>
                       </div>
                     </div>
+                  ) : null}
 
-                    <div className="flex items-center justify-center gap-2 text-xs">
-                      {contractOtpCountdown > 0 ? (
-                        <span className="text-text-muted">Resend OTP in <strong>{contractOtpCountdown}s</strong></span>
-                      ) : (
+                  {/* STEP 1: REVIEW CONTRACT & ENTER SIGNATORY DETAILS */}
+                  {contractStep === "review" && contractDetails && (
+                    <div className="space-y-5">
+                      {/* Legal Document Container */}
+                      <div className="p-5 rounded-2xl bg-white text-slate-800 border border-slate-300 shadow-inner text-xs font-serif leading-relaxed space-y-4 max-h-[380px] overflow-y-auto">
+                        <div className="text-center pb-3 border-b border-slate-300">
+                          <div className="text-[10px] font-sans font-black tracking-widest text-emerald-700 uppercase">SOLARKITS OFFICIAL PO AGREEMENT</div>
+                          <div className="text-sm font-sans font-black text-slate-900 mt-0.5">{contractDetails.contract_content?.contract_title}</div>
+                          <div className="text-[10px] font-sans text-slate-500 mt-0.5">PO Ref: {contractOrder?.po_number} • Version {contractDetails.contract_content?.contract_version}</div>
+                        </div>
+
+                        {/* Parties */}
+                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-sans grid grid-cols-2 gap-3">
+                          <div>
+                            <span className="text-[9px] font-bold text-slate-500 block uppercase">Franchise Partner:</span>
+                            <span className="font-bold text-slate-900">{contractDetails.franchisee?.business_name}</span>
+                            <span className="block text-[10px] text-slate-500">{contractDetails.franchisee?.mobile}</span>
+                          </div>
+                          <div>
+                            <span className="text-[9px] font-bold text-slate-500 block uppercase">Solar EPC Contractor:</span>
+                            <span className="font-bold text-slate-900">{contractDetails.epc?.company_name}</span>
+                            <span className="block text-[10px] text-slate-500">Reg: {contractDetails.epc?.masked_mobile}</span>
+                          </div>
+                        </div>
+
+                        {/* Preamble */}
+                        <p className="text-[11px] text-slate-700 italic border-l-2 border-emerald-600 pl-2.5 py-0.5">
+                          {contractDetails.contract_content?.terms_introduction}
+                        </p>
+
+                        {/* Committed Kits & Token */}
+                        <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-300 font-sans text-xs space-y-1.5">
+                          <div className="flex justify-between">
+                            <span className="text-slate-600">Product / Combo Kit:</span>
+                            <span className="font-bold text-slate-900">{contractDetails.item_name}</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-slate-600">Allocated Commitment Quantity:</span>
+                            <span className="font-black text-emerald-800">{contractDetails.allocated_quantity} Combo Kit(s)</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-slate-600">Required Token Commitment Deposit:</span>
+                            <span className="font-black text-emerald-800">₹{contractDetails.token_amount_inr?.toLocaleString("en-IN")}</span>
+                          </div>
+                          <div className="flex justify-between text-[10px]">
+                            <span className="text-slate-500">Commitment Validity Window:</span>
+                            <span className="font-bold text-slate-700">{contractDetails.contract_content?.validity_days} Days from Execution</span>
+                          </div>
+                        </div>
+
+                        {/* Clauses */}
+                        <div className="space-y-3 pt-1">
+                          {(contractDetails.contract_content?.clauses || []).map((c, i) => (
+                            <div key={i} className="space-y-0.5">
+                              <div className="font-sans font-bold text-slate-900 text-xs flex items-center justify-between">
+                                <span>{c.title}</span>
+                                {c.is_mandatory && <span className="text-[9px] text-emerald-700 font-bold uppercase tracking-wider">Mandatory</span>}
+                              </div>
+                              <p className="text-[11px] text-slate-600 leading-normal pl-2 border-l border-slate-200">
+                                {c.body}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Signatory Inputs Form */}
+                      <div className="p-4 rounded-2xl bg-surface-hover/50 border border-border space-y-3.5">
+                        <div className="text-xs font-bold text-text-primary flex items-center gap-2">
+                          <FiUser size={14} className="text-primary" /> Authorized Signatory Information
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-[11px] font-bold text-text-secondary mb-1">
+                              Signatory Full Name <span className="text-rose-500">*</span>
+                            </label>
+                            <input
+                              type="text"
+                              value={contractSignerName}
+                              onChange={(e) => setContractSignerName(e.target.value)}
+                              placeholder="Enter your full legal name"
+                              className="w-full px-3 py-2 text-xs rounded-xl border border-border bg-surface text-text-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-bold text-text-secondary mb-1">Designation</label>
+                            <input
+                              type="text"
+                              value={contractSignerDesignation}
+                              onChange={(e) => setContractSignerDesignation(e.target.value)}
+                              placeholder="e.g. Managing Director / Partner"
+                              className="w-full px-3 py-2 text-xs rounded-xl border border-border bg-surface text-text-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                            />
+                          </div>
+                        </div>
+
+                        {/* Registered Mobile Notice */}
+                        <div className="p-2.5 rounded-xl bg-blue-50/60 dark:bg-blue-950/30 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-[11px] flex items-center gap-2">
+                          <FiPhone size={14} className="shrink-0 text-blue-600" />
+                          <span>
+                            6-digit OTP will be dispatched to your registered mobile number:{" "}
+                            <strong className="font-mono">{contractDetails.epc?.masked_mobile || "Registered Mobile"}</strong>
+                          </span>
+                        </div>
+
+                        {/* Agreement Checkbox */}
+                        <label className="flex items-start gap-2.5 cursor-pointer pt-1">
+                          <input
+                            type="checkbox"
+                            checked={contractAgreed}
+                            onChange={(e) => setContractAgreed(e.target.checked)}
+                            className="mt-0.5 w-4 h-4 text-emerald-600 rounded focus:ring-emerald-500 cursor-pointer"
+                          />
+                          <span className="text-xs text-text-secondary">
+                            I confirm that I am an authorized representative of <strong>{contractDetails.epc?.company_name}</strong>. I have read, understood, and irrevocably agree to all clauses, token commitments, and terms of this Purchase Order Contract.
+                          </span>
+                        </label>
+                      </div>
+
+                      {/* Action Bar */}
+                      <div className="flex items-center justify-end gap-3 pt-2">
+                        <button
+                          type="button"
+                          onClick={() => setContractModalOpen(false)}
+                          className="px-4 py-2.5 rounded-xl border border-border text-xs font-bold text-text-secondary hover:bg-surface-hover transition-all cursor-pointer"
+                        >
+                          Cancel
+                        </button>
                         <button
                           type="button"
                           onClick={handleSendContractOtp}
-                          disabled={contractOtpSending}
-                          className="font-bold text-primary hover:underline cursor-pointer"
+                          disabled={contractOtpSending || !contractAgreed || !contractSignerName.trim()}
+                          className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 text-white text-xs font-black shadow-lg hover:opacity-95 transition-all cursor-pointer disabled:opacity-40"
                         >
-                          Resend Mobile OTP Code
+                          {contractOtpSending ? <FiLoader className="animate-spin" size={14} /> : <FiShield size={14} />}
+                          <span>{contractOtpSending ? "Dispatching OTP..." : "Proceed to Mobile OTP Verification →"}</span>
                         </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* STEP 2: ENTER OTP & DIGITALLY VERIFY */}
+                  {contractStep === "otp" && (
+                    <form onSubmit={handleVerifyContractOtp} className="space-y-6 py-4 max-w-md mx-auto text-center">
+                      <div className="w-16 h-16 rounded-full bg-blue-500/10 text-blue-600 flex items-center justify-center mx-auto shadow-inner">
+                        <FiShield size={32} />
+                      </div>
+
+                      <div>
+                        <h4 className="text-base font-black text-text-primary">Enter Mobile Verification Code</h4>
+                        <p className="text-xs text-text-muted mt-1">
+                          We have dispatched a 6-digit OTP to your registered mobile number:{" "}
+                          <strong className="text-text-primary font-mono">{contractMaskedMobile}</strong>
+                        </p>
+                      </div>
+
+                      {contractError && (
+                        <div className="p-3 rounded-xl bg-rose-50 text-rose-700 text-xs border border-rose-200">
+                          {contractError}
+                        </div>
                       )}
-                    </div>
 
-                    <div className="flex items-center justify-center gap-3 pt-3">
-                      <button
-                        type="button"
-                        onClick={() => setContractStep("review")}
-                        className="px-4 py-2.5 rounded-xl border border-border text-xs font-bold text-text-secondary hover:bg-surface-hover transition-all cursor-pointer"
-                      >
-                        ← Back to Terms
-                      </button>
-                      <button
-                        type="submit"
-                        disabled={contractOtpVerifying || contractOtp.length < 4}
-                        className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-xs font-black shadow-lg hover:opacity-95 transition-all cursor-pointer disabled:opacity-40"
-                      >
-                        {contractOtpVerifying ? <FiLoader className="animate-spin" size={14} /> : <FiCheckCircle size={14} />}
-                        <span>{contractOtpVerifying ? "Verifying..." : "Verify & Digitally Sign Contract"}</span>
-                      </button>
-                    </div>
-                  </form>
-                )}
+                      <div className="space-y-2">
+                        <input
+                          type="text"
+                          maxLength={6}
+                          value={contractOtp}
+                          onChange={(e) => setContractOtp(e.target.value.replace(/\D/g, ''))}
+                          placeholder="••••••"
+                          autoFocus
+                          className="w-48 text-center py-3 text-2xl font-mono tracking-widest rounded-2xl border-2 border-primary/40 bg-surface text-text-primary focus:outline-none focus:border-primary shadow-sm mx-auto block"
+                        />
+                        <div className="text-[11px] text-text-muted">
+                          Code expires in 10 minutes.
+                        </div>
+                      </div>
 
-                {/* STEP 3: SUCCESS STATE */}
-                {contractStep === "signed" && (
-                  <div className="py-8 text-center space-y-4 max-w-md mx-auto">
-                    <div className="w-16 h-16 rounded-full bg-emerald-500/10 text-emerald-600 flex items-center justify-center mx-auto shadow-inner">
-                      <FiCheckCircle size={36} />
+                      <div className="flex items-center justify-center gap-2 text-xs">
+                        {contractOtpCountdown > 0 ? (
+                          <span className="text-text-muted">Resend OTP in <strong>{contractOtpCountdown}s</strong></span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={handleSendContractOtp}
+                            disabled={contractOtpSending}
+                            className="font-bold text-primary hover:underline cursor-pointer"
+                          >
+                            Resend Mobile OTP Code
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-center gap-3 pt-3">
+                        <button
+                          type="button"
+                          onClick={() => setContractStep("review")}
+                          className="px-4 py-2.5 rounded-xl border border-border text-xs font-bold text-text-secondary hover:bg-surface-hover transition-all cursor-pointer"
+                        >
+                          ← Back to Terms
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={contractOtpVerifying || contractOtp.length < 4}
+                          className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-xs font-black shadow-lg hover:opacity-95 transition-all cursor-pointer disabled:opacity-40"
+                        >
+                          {contractOtpVerifying ? <FiLoader className="animate-spin" size={14} /> : <FiCheckCircle size={14} />}
+                          <span>{contractOtpVerifying ? "Verifying..." : "Verify & Digitally Sign Contract"}</span>
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {/* STEP 3: SUCCESS STATE */}
+                  {contractStep === "signed" && (
+                    <div className="py-8 text-center space-y-4 max-w-md mx-auto">
+                      <div className="w-16 h-16 rounded-full bg-emerald-500/10 text-emerald-600 flex items-center justify-center mx-auto shadow-inner">
+                        <FiCheckCircle size={36} />
+                      </div>
+                      <div>
+                        <h4 className="text-lg font-black text-emerald-700 dark:text-emerald-400">PO Contract Digitally Signed & Sealed!</h4>
+                        <p className="text-xs text-text-muted mt-1">
+                          Your electronic signature has been verified and permanently bound to Purchase Order <strong>{contractOrder?.po_number}</strong>.
+                        </p>
+                      </div>
+                      <div className="p-3.5 rounded-2xl bg-emerald-50 text-emerald-800 text-xs border border-emerald-200 text-left font-mono space-y-1">
+                        <div>Signer: <strong>{contractSignerName}</strong> ({contractSignerDesignation})</div>
+                        <div>Mobile: <strong>{contractMaskedMobile}</strong> (OTP Verified)</div>
+                        <div>Status: <strong>AUTHENTICATED ✓</strong></div>
+                      </div>
+                      <div className="pt-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setContractModalOpen(false);
+                            if (contractOrder && contractAlloc) {
+                              handleOpenTokenModal(contractOrder, contractAlloc);
+                            }
+                          }}
+                          className="w-full py-3 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-xs font-black shadow-lg hover:opacity-95 transition-all cursor-pointer"
+                        >
+                          💳 Proceed to Pay Token Deposit Now →
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>
+
+        {/* ── 2. VIEW SIGNED CONTRACT DOCUMENT MODAL ───────────────────────── */}
+        <AnimatePresence>
+          {viewSignedModalOpen && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+              <motion.div
+                initial={{ opacity: 0, scale: 0.95 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.95 }}
+                className="bg-surface border border-border rounded-3xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden"
+              >
+                <div className="px-6 py-4 border-b border-border flex items-center justify-between bg-gradient-to-r from-emerald-600/10 via-teal-600/5 to-transparent">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-600 flex items-center justify-center font-bold">
+                      <FiShield size={20} />
                     </div>
                     <div>
-                      <h4 className="text-lg font-black text-emerald-700 dark:text-emerald-400">PO Contract Digitally Signed & Sealed!</h4>
-                      <p className="text-xs text-text-muted mt-1">
-                        Your electronic signature has been verified and permanently bound to Purchase Order <strong>{contractOrder?.po_number}</strong>.
+                      <h3 className="text-sm font-black text-text-primary">Digitally Signed Purchase Order Contract</h3>
+                      <p className="text-[11px] text-text-muted">
+                        Contract Ref: <span className="font-mono font-bold text-emerald-600">{viewSignedData?.contract?.contract_number || "CNT-SOLARKITS"}</span>
                       </p>
                     </div>
-                    <div className="p-3.5 rounded-2xl bg-emerald-50 text-emerald-800 text-xs border border-emerald-200 text-left font-mono space-y-1">
-                      <div>Signer: <strong>{contractSignerName}</strong> ({contractSignerDesignation})</div>
-                      <div>Mobile: <strong>{contractMaskedMobile}</strong> (OTP Verified)</div>
-                      <div>Status: <strong>AUTHENTICATED ✓</strong></div>
-                    </div>
-                    <div className="pt-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setContractModalOpen(false);
-                          if (contractOrder && contractAlloc) {
-                            handleOpenTokenModal(contractOrder, contractAlloc);
-                          }
-                        }}
-                        className="w-full py-3 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-xs font-black shadow-lg hover:opacity-95 transition-all cursor-pointer"
-                      >
-                        💳 Proceed to Pay Token Deposit Now →
-                      </button>
-                    </div>
                   </div>
-                )}
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
-      {/* ── 2. VIEW SIGNED CONTRACT DOCUMENT MODAL ───────────────────────── */}
-      <AnimatePresence>
-        {viewSignedModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-surface border border-border rounded-3xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden"
-            >
-              <div className="px-6 py-4 border-b border-border flex items-center justify-between bg-gradient-to-r from-emerald-600/10 via-teal-600/5 to-transparent">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-600 flex items-center justify-center font-bold">
-                    <FiShield size={20} />
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-black text-text-primary">Digitally Signed Purchase Order Contract</h3>
-                    <p className="text-[11px] text-text-muted">
-                      Contract Ref: <span className="font-mono font-bold text-emerald-600">{viewSignedData?.contract?.contract_number || "CNT-SOLARKITS"}</span>
-                    </p>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setViewSignedModalOpen(false)}
+                    className="w-8 h-8 rounded-full hover:bg-surface-hover flex items-center justify-center text-text-muted hover:text-text-primary transition-all cursor-pointer"
+                  >
+                    <FiX size={18} />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setViewSignedModalOpen(false)}
-                  className="w-8 h-8 rounded-full hover:bg-surface-hover flex items-center justify-center text-text-muted hover:text-text-primary transition-all cursor-pointer"
-                >
-                  <FiX size={18} />
-                </button>
-              </div>
 
-              <div className="flex-1 overflow-y-auto p-6 space-y-4">
-                {viewSignedLoading ? (
-                  <div className="py-20 text-center">
-                    <FiLoader className="animate-spin text-primary mx-auto" size={32} />
-                    <p className="text-xs text-text-muted mt-2">Loading signed contract document...</p>
-                  </div>
-                ) : viewSignedData ? (
-                  <div className="space-y-4">
-                    {/* Legal Document Container */}
-                    <div className="p-6 rounded-2xl bg-white text-slate-800 border border-slate-300 shadow-inner text-xs font-serif leading-relaxed space-y-4">
-                      <div className="text-center pb-3 border-b border-slate-300">
-                        <div className="text-[10px] font-sans font-black tracking-widest text-emerald-700 uppercase">SOLARKITS EXECUTED PURCHASE ORDER CONTRACT</div>
-                        <div className="text-base font-sans font-black text-slate-900 mt-1">{viewSignedData.rendered_content?.contract_title}</div>
-                        <div className="text-[10px] font-sans text-slate-500 mt-0.5">PO Ref: {viewSignedData.po_number} • Contract No: {viewSignedData.contract?.contract_number}</div>
-                      </div>
+                <div className="flex-1 overflow-y-auto p-6 space-y-4">
+                  {viewSignedLoading ? (
+                    <div className="py-20 text-center">
+                      <FiLoader className="animate-spin text-primary mx-auto" size={32} />
+                      <p className="text-xs text-text-muted mt-2">Loading signed contract document...</p>
+                    </div>
+                  ) : viewSignedData ? (
+                    <div className="space-y-4">
+                      {/* Legal Document Container */}
+                      <div className="p-6 rounded-2xl bg-white text-slate-800 border border-slate-300 shadow-inner text-xs font-serif leading-relaxed space-y-4">
+                        <div className="text-center pb-3 border-b border-slate-300">
+                          <div className="text-[10px] font-sans font-black tracking-widest text-emerald-700 uppercase">SOLARKITS EXECUTED PURCHASE ORDER CONTRACT</div>
+                          <div className="text-base font-sans font-black text-slate-900 mt-1">{viewSignedData.rendered_content?.contract_title}</div>
+                          <div className="text-[10px] font-sans text-slate-500 mt-0.5">PO Ref: {viewSignedData.po_number} • Contract No: {viewSignedData.contract?.contract_number}</div>
+                        </div>
 
-                      {/* Parties */}
-                      <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-sans grid grid-cols-2 gap-3">
-                        <div>
-                          <span className="text-[9px] font-bold text-slate-500 block uppercase">Franchise Partner:</span>
-                          <span className="font-bold text-slate-900">{viewSignedData.franchisee?.business_name || "SolarKits Partner"}</span>
-                          <span className="block text-[10px] text-slate-500">{viewSignedData.franchisee?.mobile}</span>
+                        {/* Parties */}
+                        <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-sans grid grid-cols-2 gap-3">
+                          <div>
+                            <span className="text-[9px] font-bold text-slate-500 block uppercase">Franchise Partner:</span>
+                            <span className="font-bold text-slate-900">{viewSignedData.franchisee?.business_name || "SolarKits Partner"}</span>
+                            <span className="block text-[10px] text-slate-500">{viewSignedData.franchisee?.mobile}</span>
+                          </div>
+                          <div>
+                            <span className="text-[9px] font-bold text-slate-500 block uppercase">Solar EPC Contractor:</span>
+                            <span className="font-bold text-slate-900">{viewSignedData.epc?.company_name || viewSignedData.epc?.name}</span>
+                            <span className="block text-[10px] text-slate-500">GST: {viewSignedData.epc?.gstin || "N/A"}</span>
+                          </div>
                         </div>
-                        <div>
-                          <span className="text-[9px] font-bold text-slate-500 block uppercase">Solar EPC Contractor:</span>
-                          <span className="font-bold text-slate-900">{viewSignedData.epc?.company_name || viewSignedData.epc?.name}</span>
-                          <span className="block text-[10px] text-slate-500">GST: {viewSignedData.epc?.gstin || "N/A"}</span>
-                        </div>
-                      </div>
 
-                      {/* Preamble */}
-                      <p className="text-[11px] text-slate-700 italic border-l-2 border-emerald-600 pl-2.5 py-0.5">
-                        {viewSignedData.rendered_content?.terms_introduction}
-                      </p>
+                        {/* Preamble */}
+                        <p className="text-[11px] text-slate-700 italic border-l-2 border-emerald-600 pl-2.5 py-0.5">
+                          {viewSignedData.rendered_content?.terms_introduction}
+                        </p>
 
-                      {/* Committed Details */}
-                      <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-300 font-sans text-xs space-y-1">
-                        <div className="flex justify-between">
-                          <span className="text-slate-600">Product / Combo Kit:</span>
-                          <span className="font-bold text-slate-900">{viewSignedData.item_name}</span>
+                        {/* Committed Details */}
+                        <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-300 font-sans text-xs space-y-1">
+                          <div className="flex justify-between">
+                            <span className="text-slate-600">Product / Combo Kit:</span>
+                            <span className="font-bold text-slate-900">{viewSignedData.item_name}</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-slate-600">Committed Quantity:</span>
+                            <span className="font-black text-emerald-800">{viewSignedData.allocated_quantity} Combo Kit(s)</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-slate-600">Committed Token Deposit:</span>
+                            <span className="font-black text-emerald-800">₹{viewSignedData.token_amount_inr?.toLocaleString("en-IN")}</span>
+                          </div>
                         </div>
-                        <div className="flex justify-between">
-                          <span className="text-slate-600">Committed Quantity:</span>
-                          <span className="font-black text-emerald-800">{viewSignedData.allocated_quantity} Combo Kit(s)</span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span className="text-slate-600">Committed Token Deposit:</span>
-                          <span className="font-black text-emerald-800">₹{viewSignedData.token_amount_inr?.toLocaleString("en-IN")}</span>
-                        </div>
-                      </div>
 
-                      {/* Clauses */}
-                      <div className="space-y-3 pt-1">
-                        {(viewSignedData.rendered_content?.clauses || []).map((c, i) => (
-                          <div key={i} className="space-y-0.5">
-                            <div className="font-sans font-bold text-slate-900 text-xs flex items-center justify-between">
-                              <span>{c.title}</span>
-                              {c.is_mandatory && <span className="text-[9px] text-emerald-700 font-bold uppercase tracking-wider">Mandatory</span>}
+                        {/* Clauses */}
+                        <div className="space-y-3 pt-1">
+                          {(viewSignedData.rendered_content?.clauses || []).map((c, i) => (
+                            <div key={i} className="space-y-0.5">
+                              <div className="font-sans font-bold text-slate-900 text-xs flex items-center justify-between">
+                                <span>{c.title}</span>
+                                {c.is_mandatory && <span className="text-[9px] text-emerald-700 font-bold uppercase tracking-wider">Mandatory</span>}
+                              </div>
+                              <p className="text-[11px] text-slate-600 leading-normal pl-2 border-l border-slate-200">
+                                {c.body}
+                              </p>
                             </div>
-                            <p className="text-[11px] text-slate-600 leading-normal pl-2 border-l border-slate-200">
-                              {c.body}
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-
-                      {/* Digital Seal & Stamp Block */}
-                      <div className="mt-6 pt-4 border-t-2 border-slate-300 font-sans grid grid-cols-2 gap-4 text-xs">
-                        <div className="p-3 rounded-xl border border-dashed border-slate-300 text-center space-y-1">
-                          <div className="font-bold text-slate-700">Franchise Partner</div>
-                          <div className="text-[10px] text-slate-500">{viewSignedData.franchisee?.business_name}</div>
-                          <div className="text-[9px] text-emerald-600 font-bold">ALLOCATED & COMMITTED</div>
+                          ))}
                         </div>
-                        <div className="p-3 rounded-xl border-2 border-emerald-500 bg-emerald-50/60 text-center space-y-1">
-                          <div className="font-black text-emerald-900">Digitally Signed & Sealed ✓</div>
-                          <div className="text-[10px] font-bold text-slate-800">{viewSignedData.contract?.signer_name}</div>
-                          <div className="text-[9px] text-slate-500">{viewSignedData.contract?.signer_designation}</div>
-                          <div className="text-[9px] font-mono text-emerald-700 font-bold">
-                            OTP Verified: {viewSignedData.contract?.otp_verified_at ? new Date(viewSignedData.contract.otp_verified_at).toLocaleString("en-IN") : "Verified"}
+
+                        {/* Digital Seal & Stamp Block */}
+                        <div className="mt-6 pt-4 border-t-2 border-slate-300 font-sans grid grid-cols-2 gap-4 text-xs">
+                          <div className="p-3 rounded-xl border border-dashed border-slate-300 text-center space-y-1">
+                            <div className="font-bold text-slate-700">Franchise Partner</div>
+                            <div className="text-[10px] text-slate-500">{viewSignedData.franchisee?.business_name}</div>
+                            <div className="text-[9px] text-emerald-600 font-bold">ALLOCATED & COMMITTED</div>
                           </div>
-                          <div className="text-[8px] text-slate-400 font-mono">IP: {viewSignedData.contract?.signed_ip || "127.0.0.1"}</div>
+                          <div className="p-3 rounded-xl border-2 border-emerald-500 bg-emerald-50/60 text-center space-y-1">
+                            <div className="font-black text-emerald-900">Digitally Signed & Sealed ✓</div>
+                            <div className="text-[10px] font-bold text-slate-800">{viewSignedData.contract?.signer_name}</div>
+                            <div className="text-[9px] text-slate-500">{viewSignedData.contract?.signer_designation}</div>
+                            <div className="text-[9px] font-mono text-emerald-700 font-bold">
+                              OTP Verified: {viewSignedData.contract?.otp_verified_at ? new Date(viewSignedData.contract.otp_verified_at).toLocaleString("en-IN") : "Verified"}
+                            </div>
+                            <div className="text-[8px] text-slate-400 font-mono">IP: {viewSignedData.contract?.signed_ip || "127.0.0.1"}</div>
+                          </div>
                         </div>
                       </div>
                     </div>
-                  </div>
-                ) : null}
-              </div>
+                  ) : null}
+                </div>
 
-              <div className="px-6 py-3 border-t border-border flex items-center justify-between bg-surface-hover/30">
-                <span className="text-[10px] text-text-muted">Legally binding under IT Act 2000.</span>
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="px-4 py-2 rounded-xl bg-surface border border-border text-xs font-bold text-text-primary hover:bg-surface-hover transition-all cursor-pointer flex items-center gap-1.5"
-                >
-                  <span>🖨️ Print / Save Document</span>
-                </button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+                <div className="px-6 py-3 border-t border-border flex items-center justify-between bg-surface-hover/30">
+                  <span className="text-[10px] text-text-muted">Legally binding under IT Act 2000.</span>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="px-4 py-2 rounded-xl bg-surface border border-border text-xs font-bold text-text-primary hover:bg-surface-hover transition-all cursor-pointer flex items-center gap-1.5"
+                  >
+                    <span>🖨️ Print / Save Document</span>
+                  </button>
+                </div>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>
 
       </AnimatePresence>
     </div>

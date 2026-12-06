@@ -5,6 +5,7 @@
  */
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import axios from 'axios';
 import { FiLayers, FiAlertCircle, FiDownload, FiRefreshCw } from 'react-icons/fi';
 
 import DashboardFilters from './main-dashboard/DashboardFilters';
@@ -35,6 +36,7 @@ export default function Home() {
     state: 'all',
     district: 'all',
     epcStatus: 'all',
+    activeEpcDays: '',
     kitType: 'all',
     kitCapacity: 'all',
     salesSource: 'all',
@@ -63,6 +65,8 @@ export default function Home() {
   const [lastUpdated, setLastUpdated] = useState(null);
   const [autoRefresh, setAutoRefresh] = useState(0); // 0 = off, 30, 60, 300 seconds
   const [activeSection, setActiveSection] = useState('section-overview');
+  const [savedActiveEpcDays, setSavedActiveEpcDays] = useState(30);
+  const [savingActiveEpcDays, setSavingActiveEpcDays] = useState(false);
 
   // In-Page Drill-Down Drawer State
   const [drawerConfig, setDrawerConfig] = useState({
@@ -73,6 +77,8 @@ export default function Home() {
   });
 
   const timerRef = useRef(null);
+  const abortControllerRef = useRef(null);
+  const hasMountedRef = useRef(false);
 
   // Filter change handler
   const handleFilterChange = (key, value) => {
@@ -89,6 +95,7 @@ export default function Home() {
       state: 'all',
       district: 'all',
       epcStatus: 'all',
+      activeEpcDays: savedActiveEpcDays || '',
       kitType: 'all',
       kitCapacity: 'all',
       salesSource: 'all',
@@ -97,59 +104,125 @@ export default function Home() {
     });
   };
 
-  // Fetch all dashboard data
-  const loadDashboardData = useCallback(async () => {
+  // Fetch all dashboard data (single consolidated request with graceful fallback)
+  const loadDashboardData = useCallback(async ({ forceRefresh = false } = {}) => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     setLoading(true);
     setError(null);
 
+    const requestParams = forceRefresh ? { ...filters, refresh: 'true' } : filters;
+    const reqOpts = { signal: controller.signal };
+
     try {
-      const [
-        kpisRes,
-        webRes,
-        enqRes,
-        epcRes,
-        pipeRes,
-        convRes,
-        demRes,
-        geoRes,
-        clusterGeoRes,
-        revRes,
-        campRes,
-        insightsRes,
-      ] = await Promise.all([
-        mainDashboardApi.getOverviewKpis(filters),
-        mainDashboardApi.getWebsitePerformance(filters),
-        mainDashboardApi.getEnquiryFunnel(filters),
-        mainDashboardApi.getEpcNetwork(filters),
-        mainDashboardApi.getSalesPipeline(filters),
-        mainDashboardApi.getConversionAnalytics(filters),
-        mainDashboardApi.getKitDemand(filters),
-        mainDashboardApi.getGeographyAnalytics(filters),
-        mainDashboardApi.getClusterGeographyAnalytics(filters),
-        mainDashboardApi.getRevenueMargin(filters),
-        mainDashboardApi.getCampaignPerformance(filters),
-        mainDashboardApi.getInsightsAi(filters),
-      ]);
-
-      if (kpisRes?.success) setOverviewKpis(kpisRes.data || []);
-      if (webRes?.success) setWebsiteData(webRes.data || {});
-      if (enqRes?.success) setEnquiryData(enqRes.data || {});
-      if (epcRes?.success) setEpcData(epcRes.data || {});
-      if (pipeRes?.success) setPipelineData(pipeRes.data || {});
-      if (convRes?.success) setConversionData(convRes.data || {});
-      if (demRes?.success) setDemandData(demRes.data || {});
-      if (geoRes?.success) setGeographyData(geoRes.data || []);
-      if (clusterGeoRes?.success) setClusterGeographyData(clusterGeoRes || {});
-      if (revRes?.success) setRevenueData(revRes.data || {});
-      if (campRes?.success) setCampaignData(campRes.data || {});
-      if (insightsRes?.success) setInsightsAiData(insightsRes.data || {});
-
-      setLastUpdated(new Date().toISOString());
-    } catch (err) {
-      console.error('[MainDashboard] Load error:', err);
-      setError(err.message || 'Failed to load dashboard data. Check database connections.');
+      const summaryRes = await mainDashboardApi.getSummary(requestParams, reqOpts);
+      if (summaryRes?.success && summaryRes?.data) {
+        const d = summaryRes.data;
+        if (d.overview) setOverviewKpis(d.overview);
+        if (d.websitePerformance) setWebsiteData(d.websitePerformance);
+        if (d.enquiryFunnel) setEnquiryData(d.enquiryFunnel);
+        if (d.epcNetwork) setEpcData(d.epcNetwork);
+        if (d.salesPipeline) setPipelineData(d.salesPipeline);
+        if (d.conversions) setConversionData(d.conversions);
+        if (d.kitDemand) setDemandData(d.kitDemand);
+        if (d.geography) setGeographyData(d.geography);
+        if (d.clusterGeography) setClusterGeographyData(d.clusterGeography);
+        if (d.revenueMargin) setRevenueData(d.revenueMargin);
+        if (d.campaignPerformance) setCampaignData(d.campaignPerformance);
+        if (d.insightsAi) setInsightsAiData(d.insightsAi);
+        if (summaryRes?.meta?.activeEpcDays && !filters.activeEpcDays) {
+          setSavedActiveEpcDays(Number(summaryRes.meta.activeEpcDays));
+        }
+        setLastUpdated(new Date().toISOString());
+        return;
+      }
+    } catch (summaryErr) {
+      if (axios.isCancel(summaryErr) || summaryErr?.code === 'ERR_CANCELED' || summaryErr?.name === 'AbortError') {
+        return;
+      }
+      // Only fall back to legacy multi-endpoint mode if /summary endpoint is not present (404)
+      if (summaryErr?.response?.status !== 404) {
+        console.error('[MainDashboard] Load error:', summaryErr);
+        setError(summaryErr.message || 'Failed to load dashboard data. Check database connections.');
+        if (abortControllerRef.current === controller) {
+          setLoading(false);
+        }
+        return;
+      }
     } finally {
-      setLoading(false);
+      if (abortControllerRef.current === controller && !controller.signal.aborted) {
+        setLoading(false);
+      }
+    }
+
+    // Legacy 404 fallback: load sections independently with allSettled so fast sections render immediately
+    try {
+      setLoading(true);
+      const applyResult = (settled, setter, useFullPayload = false) => {
+        if (settled.status === 'fulfilled' && settled.value?.success) {
+          setter(useFullPayload ? settled.value : settled.value.data || {});
+        }
+      };
+
+      const tasks = [
+        mainDashboardApi.getOverviewKpis(requestParams, reqOpts).then((r) => {
+          if (r?.success) setOverviewKpis(r.data || []);
+        }),
+        mainDashboardApi.getWebsitePerformance(requestParams, reqOpts).then((r) => {
+          if (r?.success) setWebsiteData(r.data || {});
+        }),
+        mainDashboardApi.getEnquiryFunnel(requestParams, reqOpts).then((r) => {
+          if (r?.success) setEnquiryData(r.data || {});
+        }),
+        mainDashboardApi.getEpcNetwork(requestParams, reqOpts).then((r) => {
+          if (r?.success) setEpcData(r.data || {});
+        }),
+        mainDashboardApi.getSalesPipeline(requestParams, reqOpts).then((r) => {
+          if (r?.success) setPipelineData(r.data || {});
+        }),
+        mainDashboardApi.getConversionAnalytics(requestParams, reqOpts).then((r) => {
+          if (r?.success) setConversionData(r.data || {});
+        }),
+        mainDashboardApi.getKitDemand(requestParams, reqOpts).then((r) => {
+          if (r?.success) setDemandData(r.data || {});
+        }),
+        mainDashboardApi.getGeographyAnalytics(requestParams, reqOpts).then((r) => {
+          if (r?.success) setGeographyData(r.data || []);
+        }),
+        mainDashboardApi.getClusterGeographyAnalytics(requestParams, reqOpts).then((r) => {
+          if (r?.success) setClusterGeographyData(r || {});
+        }),
+        mainDashboardApi.getRevenueMargin(requestParams, reqOpts).then((r) => {
+          if (r?.success) setRevenueData(r.data || {});
+        }),
+        mainDashboardApi.getCampaignPerformance(requestParams, reqOpts).then((r) => {
+          if (r?.success) setCampaignData(r.data || {});
+        }),
+        mainDashboardApi.getInsightsAi(requestParams, reqOpts).then((r) => {
+          if (r?.success) setInsightsAiData(r.data || {});
+        }),
+      ];
+
+      const results = await Promise.allSettled(tasks);
+      if (results.every((r) => r.status === 'fulfilled')) {
+        setLastUpdated(new Date().toISOString());
+      } else {
+        const failedCount = results.filter((r) => r.status === 'rejected').length;
+        if (failedCount === results.length) {
+          setError('Failed to load dashboard data. Check database connections.');
+        } else {
+          setLastUpdated(new Date().toISOString());
+        }
+      }
+      void applyResult;
+    } finally {
+      if (abortControllerRef.current === controller) {
+        setLoading(false);
+      }
     }
   }, [filters]);
 
@@ -158,22 +231,65 @@ export default function Home() {
     mainDashboardApi
       .getBootstrap()
       .then((res) => {
-        if (res?.success) setBootstrapData(res.data || {});
+        if (res?.success) {
+          setBootstrapData(res.data || {});
+          if (res.data?.activeEpcDays) {
+            setSavedActiveEpcDays(Number(res.data.activeEpcDays));
+          }
+        }
       })
       .catch((err) => console.warn('Bootstrap masters error:', err));
   }, []);
 
-  // Reload data when filters change
+  // Save Admin Active EPC Days default to backend settings
+  const handleSaveActiveEpcDays = async (daysVal) => {
+    const parsed = Math.max(1, Math.min(365, Math.round(Number(daysVal) || 30)));
+    setSavingActiveEpcDays(true);
+    try {
+      const res = await mainDashboardApi.updateEpcSettings({ active_epc_days: parsed });
+      if (res?.success) {
+        const persisted = Number(res.data?.active_epc_days || parsed);
+        setSavedActiveEpcDays(persisted);
+        setFilters((prev) => ({ ...prev, activeEpcDays: persisted }));
+        await loadDashboardData({ forceRefresh: true });
+      }
+    } catch (err) {
+      console.error('[MainDashboard] Failed to save Active EPC days:', err);
+      setError(err?.response?.data?.message || 'Failed to save Active EPC days setting.');
+    } finally {
+      setSavingActiveEpcDays(false);
+    }
+  };
+
+  const effectiveActiveEpcDays = Number(filters.activeEpcDays) || epcData?.activeEpcDays || savedActiveEpcDays || 30;
+
+  // Reload data immediately on mount, debounced on subsequent filter changes
   useEffect(() => {
-    loadDashboardData();
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true;
+      loadDashboardData();
+      return;
+    }
+    const debounceId = setTimeout(() => {
+      loadDashboardData();
+    }, 200);
+    return () => clearTimeout(debounceId);
   }, [loadDashboardData]);
+
+  useEffect(() => {
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+    };
+  }, []);
 
   // Handle auto-refresh interval timer
   useEffect(() => {
     if (timerRef.current) clearInterval(timerRef.current);
     if (autoRefresh > 0) {
       timerRef.current = setInterval(() => {
-        loadDashboardData();
+        loadDashboardData({ forceRefresh: true });
       }, autoRefresh * 1000);
     }
     return () => {
@@ -233,7 +349,7 @@ export default function Home() {
             <span>{error}</span>
           </div>
           <button
-            onClick={loadDashboardData}
+            onClick={() => loadDashboardData({ forceRefresh: true })}
             className="px-3 py-1 font-bold bg-rose-600 text-white rounded-lg hover:bg-rose-700 transition-colors"
           >
             Retry
@@ -246,16 +362,20 @@ export default function Home() {
         filters={filters}
         onChange={handleFilterChange}
         onReset={handleResetFilters}
-        onRefresh={loadDashboardData}
+        onRefresh={() => loadDashboardData({ forceRefresh: true })}
         loading={loading}
         lastUpdated={lastUpdated}
         autoRefresh={autoRefresh}
         onAutoRefreshChange={setAutoRefresh}
         bootstrapData={bootstrapData}
         onExport={handleExportDashboard}
+        effectiveActiveEpcDays={effectiveActiveEpcDays}
+        savedActiveEpcDays={savedActiveEpcDays}
+        savingActiveEpcDays={savingActiveEpcDays}
+        onSaveActiveEpcDays={handleSaveActiveEpcDays}
       />
 
-      {/* 2. Overview: 14 KPI Cards Grid */}
+      {/* 2. Overview: 16 KPI Cards Grid */}
       <div id="section-overview" className="scroll-mt-20 mb-6">
         <div className="flex items-center justify-between gap-2 mb-3">
           <h2 className="text-xs font-bold uppercase tracking-wider text-text-secondary dark:text-text-secondary-dark flex items-center gap-1.5">
@@ -263,7 +383,7 @@ export default function Home() {
           </h2>
           <span className="text-[11px] text-text-secondary">Click any card to drill down</span>
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-7 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4 gap-3">
           {overviewKpis.map((card) => (
             <DashboardKpiCard
               key={card.id}
@@ -297,6 +417,7 @@ export default function Home() {
       {/* 5. EPC Network */}
       <DashboardEpcSection
         data={epcData}
+        activeEpcDays={effectiveActiveEpcDays}
         onDrillDown={handleOpenDrillDown}
       />
 
@@ -321,6 +442,8 @@ export default function Home() {
       {/* 9. Geography Analytics & Interactive India Map */}
       <DashboardMapSection
         data={geographyData}
+        epcStatusFilter={filters.epcStatus}
+        stateFilter={filters.state}
         onDrillDown={handleOpenDrillDown}
         onExport={handleExportDashboard}
       />
@@ -328,12 +451,14 @@ export default function Home() {
       {/* 9B. Franchise Cluster Geography Analytics & Interactive Map */}
       <DashboardClusterMapSection
         data={clusterGeographyData}
+        epcStatusFilter={filters.epcStatus}
         onDrillDown={handleOpenDrillDown}
       />
 
       {/* 10. Insights & Suggestive AI */}
       <DashboardInsightsAiSection
         data={insightsAiData}
+        activeEpcDays={effectiveActiveEpcDays}
         onDrillDown={handleOpenDrillDown}
       />
 
@@ -357,6 +482,8 @@ export default function Home() {
         kpiId={drawerConfig.kpiId}
         title={drawerConfig.title}
         filters={filters}
+        activeEpcDays={effectiveActiveEpcDays}
+        bootstrapData={bootstrapData}
       />
     </div>
   );

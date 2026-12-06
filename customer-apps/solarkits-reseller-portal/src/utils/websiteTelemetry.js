@@ -1,7 +1,13 @@
 /**
  * websiteTelemetry.js — SolarKits Franchise Portal (https://franchise.solarkits.in/)
- * Tracks visitor sessions, SPA page views, engagement heartbeats, UTM attribution, and form conversions.
+ * Tracks visitor sessions, SPA page views, engagement heartbeats, cross-site cookies, UTM attribution, and form conversions.
  */
+import {
+  getCookieConsent,
+  getOrCreateSharedVisitorId,
+  syncCanonicalVisitorId,
+  mergeCrossSiteUtm
+} from './cookieManager';
 
 const SITE_CONFIG = {
   website_key: 'franchise_portal',
@@ -92,12 +98,7 @@ const ensureSessionState = () => {
   }
 
   const now = Date.now();
-  let visitorId = safeGet(window.localStorage, STORAGE_KEYS.visitorId);
-  const hadPriorVisitorId = Boolean(visitorId);
-  if (!visitorId) {
-    visitorId = generateId('vid');
-    safeSet(window.localStorage, STORAGE_KEYS.visitorId, visitorId);
-  }
+  const { visitorId, hadPrior: hadPriorVisitorId } = getOrCreateSharedVisitorId(STORAGE_KEYS.visitorId, generateId);
 
   const lastActive = Number(safeGet(window.sessionStorage, STORAGE_KEYS.lastActive) || 0);
   let sessionId = safeGet(window.sessionStorage, STORAGE_KEYS.sessionId);
@@ -118,16 +119,7 @@ const ensureSessionState = () => {
   safeSet(window.sessionStorage, STORAGE_KEYS.lastActive, String(now));
 
   const currentUtm = extractUtmFromSearch(window.location.search);
-  let storedUtm = {};
-  try {
-    storedUtm = JSON.parse(safeGet(window.sessionStorage, STORAGE_KEYS.utm) || '{}');
-  } catch {
-    storedUtm = {};
-  }
-  const mergedUtm = Object.keys(currentUtm).length > 0 ? { ...storedUtm, ...currentUtm } : storedUtm;
-  if (Object.keys(currentUtm).length > 0) {
-    safeSet(window.sessionStorage, STORAGE_KEYS.utm, JSON.stringify(mergedUtm));
-  }
+  const mergedUtm = mergeCrossSiteUtm(currentUtm, STORAGE_KEYS.utm);
 
   const startedAt = Number(safeGet(window.sessionStorage, STORAGE_KEYS.sessionStart) || now);
   const durationSeconds = Math.max(0, Math.round((now - startedAt) / 1000));
@@ -163,13 +155,96 @@ const sendTelemetry = (payload, useBeacon = false) => {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body,
+    credentials: 'include',
     keepalive: true,
     mode: 'cors',
-  }).catch(() => {});
+  })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((json) => {
+      if (json?.data?.canonical_visitor_id) {
+        syncCanonicalVisitorId(json.data.canonical_visitor_id, STORAGE_KEYS.visitorId);
+      }
+    })
+    .catch(() => { });
+};
+
+export const sendCookieConsentToBackend = (consent) => {
+  if (typeof window === 'undefined') return;
+  const url = resolveTelemetryUrl().replace(/\/visit$/, '/consent');
+  const s = ensureSessionState();
+  fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    mode: 'cors',
+    body: JSON.stringify({
+      website_key: SITE_CONFIG.website_key,
+      visitor_id: s.visitor_id,
+      current_path: window.location.pathname || '/',
+      cookie_consent: consent
+    })
+  })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((json) => {
+      if (json?.data?.visitor_id) {
+        syncCanonicalVisitorId(json.data.visitor_id, STORAGE_KEYS.visitorId);
+      }
+    })
+    .catch(() => { });
+};
+
+let cachedCookieCfg = null;
+export const fetchCookieConsentConfig = async () => {
+  if (cachedCookieCfg) return cachedCookieCfg;
+  if (typeof window === 'undefined') return null;
+  const s = ensureSessionState();
+  const baseUrl = resolveTelemetryUrl().replace(/\/visit$/, '/cookie-config');
+  const url = s?.visitor_id ? `${baseUrl}?visitor_id=${encodeURIComponent(s.visitor_id)}` : baseUrl;
+  try {
+    const res = await fetch(url, { method: 'GET', credentials: 'include', mode: 'cors' });
+    const json = await res.json();
+    if (json?.success && json?.data) {
+      if (json.data.visitor_id) {
+        syncCanonicalVisitorId(json.data.visitor_id, STORAGE_KEYS.visitorId);
+      }
+      cachedCookieCfg = json.data;
+      return cachedCookieCfg;
+    }
+  } catch {
+    // non-fatal
+  }
+  return null;
+};
+
+export const submitGoogleOneTapToken = async (credential) => {
+  if (typeof window === 'undefined' || !credential) return null;
+  const url = resolveTelemetryUrl().replace(/\/visit$/, '/google-one-tap');
+  const s = ensureSessionState();
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      mode: 'cors',
+      body: JSON.stringify({
+        credential,
+        visitor_id: s.visitor_id,
+        website_key: SITE_CONFIG.website_key
+      })
+    });
+    const json = await res.json();
+    if (json?.data?.visitor_id) {
+      syncCanonicalVisitorId(json.data.visitor_id, STORAGE_KEYS.visitorId);
+    }
+    return json;
+  } catch {
+    return null;
+  }
 };
 
 const buildBasePayload = (eventType, pathOverride = null) => {
   const s = ensureSessionState();
+  const consent = getCookieConsent();
   const currentPath = pathOverride || (typeof window !== 'undefined' ? window.location.pathname : '/');
   return {
     ...SITE_CONFIG,
@@ -182,6 +257,7 @@ const buildBasePayload = (eventType, pathOverride = null) => {
     referrer: s.referrer,
     duration_seconds: s.duration_seconds,
     page_views: s.page_views,
+    cookie_consent: consent,
     device_type: detectDeviceType(),
     browser_language: typeof navigator !== 'undefined' ? navigator.language : null,
     screen_resolution:

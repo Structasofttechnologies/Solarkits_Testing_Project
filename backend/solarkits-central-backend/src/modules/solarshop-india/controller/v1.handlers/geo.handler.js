@@ -5,6 +5,7 @@ const GeoLevel2 = require("../../models/geolocation_db/geo_level_2.schema");
 const CompanyWarehouse = require("../../models/india_core_db/company_warehouses.schema");
 const EpcAccount = require("../../models/india_solarshop_db/epc_accounts.schema");
 const EpcAccountLocation = require("../../models/india_solarshop_db/epc_account_locations.schema");
+const { resolveEpcRegisteredGeoAndGst } = require("../../utils/epcGeoScope.util");
 
 const get_states = async (req, res) => {
     try {
@@ -21,14 +22,17 @@ const get_states = async (req, res) => {
         }
 
         // 🔒 If authenticated EPC user, restrict strictly to their registered state(s)
+        // unless ?scope=all is explicitly passed (e.g. for Multi-State GST Onboarding)
         const epcId = req.user?.account_id || req.user?.id;
-        if (epcId && mongoose.Types.ObjectId.isValid(epcId)) {
+        if (req.query.scope !== 'all' && epcId && mongoose.Types.ObjectId.isValid(epcId)) {
             const epc = await EpcAccount.findById(epcId).lean();
             if (epc) {
                 let allowedStateIds = (epc.states && epc.states.length > 0) ? [...epc.states] : [];
                 if (allowedStateIds.length === 0) {
-                    const epcLoc = await EpcAccountLocation.findOne({ account_id: epcId, is_primary: true, deleted_at: null }).lean();
-                    if (epcLoc?.state_id) allowedStateIds.push(epcLoc.state_id);
+                    const epcScope = await resolveEpcRegisteredGeoAndGst(epc);
+                    for (const st of epcScope.registeredStates || []) {
+                        if (st.id) allowedStateIds.push(st.id);
+                    }
                 }
                 if (allowedStateIds.length === 0 && epc.state_name) {
                     const matchedState = await GeoLevel1.findOne({ name: new RegExp(`^${epc.state_name.trim()}$`, 'i') }).lean();
@@ -84,25 +88,19 @@ const get_districts_by_state = async (req, res) => {
             }
         }
 
-        // 🔒 If authenticated EPC user, restrict strictly to their registered district(s)
+        // 🔒 If authenticated EPC user, allow all active districts within their GST-registered state(s)
+        // (State is scoped to GST-registered states, while all districts of that state are orderable)
         const epcId = req.user?.account_id || req.user?.id;
-        if (epcId && mongoose.Types.ObjectId.isValid(epcId)) {
+        if (req.query.scope !== 'all' && epcId && mongoose.Types.ObjectId.isValid(epcId) && !query.level_1) {
             const epc = await EpcAccount.findById(epcId).lean();
             if (epc) {
-                let allowedDistrictIds = (epc.districts && epc.districts.length > 0) ? [...epc.districts] : [];
-                if (allowedDistrictIds.length === 0) {
-                    const epcLoc = await EpcAccountLocation.findOne({ account_id: epcId, is_primary: true, deleted_at: null }).lean();
-                    if (epcLoc?.district_id) allowedDistrictIds.push(epcLoc.district_id);
-                }
-                if (allowedDistrictIds.length === 0 && epc.district_name && query.level_1) {
-                    const matchedDistrict = await GeoLevel2.findOne({
-                        level_1: query.level_1,
-                        name: new RegExp(`^${epc.district_name.trim()}$`, 'i')
-                    }).lean();
-                    if (matchedDistrict) allowedDistrictIds.push(matchedDistrict._id);
-                }
-                if (allowedDistrictIds.length > 0) {
-                    query._id = { $in: allowedDistrictIds };
+                const epcScope = await resolveEpcRegisteredGeoAndGst(epc);
+                const allowedStateIds = (epcScope.registeredStates || [])
+                    .map(s => s.id || s._id)
+                    .filter(id => mongoose.Types.ObjectId.isValid(id))
+                    .map(id => new mongoose.Types.ObjectId(id));
+                if (allowedStateIds.length > 0) {
+                    query.level_1 = { $in: allowedStateIds };
                 }
             }
         }
@@ -456,7 +454,7 @@ const lookup_pincode = async (req, res) => {
         const districtName = districtDoc.name || '';
         const districtId = districtDoc._id.toString();
         const pinCode = matchedPin?.pincode ? String(matchedPin.pincode) : rawPin;
-        const locality = matchedPin?.locality || KNOWN_PINCODE_HUBS[rawPin]?.locality || '';
+        const locality = matchedPin?.locality || '';
 
         // Auto-cache resolved pincode into GeoLevel2 for future sub-millisecond lookups
         if (districtDoc._id && rawPin.length === 6 && !matchedPin) {
@@ -561,30 +559,98 @@ const search_pincodes = async (req, res) => {
 };
 
 /**
+ * Escape special regex characters in user-supplied strings.
+ */
+const escapeRegex = (val = '') => String(val).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Normalize, deduplicate, filter active, and sort pincodes from GeoLevel2.
+ */
+const normalizeDistrictPincodes = (rawPincodes = []) => {
+    const seen = new Map();
+    for (const p of rawPincodes) {
+        if (!p || !p.pincode || p.is_active === false) continue;
+        const pinStr = String(p.pincode).trim();
+        if (!pinStr) continue;
+        if (!seen.has(pinStr)) {
+            seen.set(pinStr, {
+                pincode: pinStr,
+                locality: (p.locality || '').trim(),
+                lat: p.lat || 0,
+                lng: p.lng || 0,
+                is_active: true
+            });
+        }
+    }
+    return Array.from(seen.values()).sort((a, b) => a.pincode.localeCompare(b.pincode));
+};
+
+/**
  * GET /india/v1/geo/district-pincodes/:district_id
- * Returns all pincodes for a specific district
+ * GET /india/v1/geo/district-pincodes?district_id=... | ?district_name=...&state_name=...
+ * Returns all admin-configured active pincodes for a specific district
  */
 const get_district_pincodes = async (req, res) => {
     try {
         const districtId = req.params?.district_id || req.query?.district_id;
-        if (!districtId || !mongoose.Types.ObjectId.isValid(districtId)) {
-            return res.status(400).json({ success: false, message: "Valid district_id is required." });
+        const districtName = (req.query?.district_name || '').toString().trim();
+        const stateId = (req.query?.state_id || '').toString().trim();
+        const stateName = (req.query?.state_name || '').toString().trim();
+
+        let dist = null;
+
+        if (districtId && mongoose.Types.ObjectId.isValid(districtId)) {
+            dist = await GeoLevel2.findOne({
+                _id: districtId,
+                $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }]
+            })
+                .select('name pincodes level_1 is_active')
+                .populate('level_1', 'name')
+                .lean();
+        } else if (districtName) {
+            const query = {
+                name: { $regex: new RegExp(`^${escapeRegex(districtName)}$`, 'i') },
+                $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }]
+            };
+
+            if (stateId && mongoose.Types.ObjectId.isValid(stateId)) {
+                query.level_1 = new mongoose.Types.ObjectId(stateId);
+            } else if (stateName) {
+                const stateDoc = await GeoLevel1.findOne({
+                    name: { $regex: new RegExp(`^${escapeRegex(stateName)}$`, 'i') },
+                    $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }]
+                }).select('_id').lean();
+                if (stateDoc) {
+                    query.level_1 = stateDoc._id;
+                }
+            }
+
+            dist = await GeoLevel2.findOne(query)
+                .select('name pincodes level_1 is_active')
+                .populate('level_1', 'name')
+                .lean();
+        } else {
+            return res.status(400).json({ success: false, message: "Valid district_id or district_name is required." });
         }
 
-        const dist = await GeoLevel2.findById(districtId).select('name pincodes level_1 is_active').populate('level_1', 'name').lean();
         if (!dist) {
             return res.status(404).json({ success: false, message: "District not found." });
         }
+
+        const pincodes = normalizeDistrictPincodes(dist.pincodes || []);
 
         return res.status(200).json({
             success: true,
             district: {
                 id: dist._id.toString(),
+                _id: dist._id.toString(),
                 name: dist.name,
+                state_id: dist.level_1?._id ? dist.level_1._id.toString() : (dist.level_1 ? dist.level_1.toString() : ''),
                 state_name: dist.level_1?.name || '',
-                pincodes: dist.pincodes || []
+                pincodes_count: pincodes.length,
+                pincodes
             },
-            pincodes: dist.pincodes || []
+            pincodes
         });
     } catch (error) {
         console.error('get_district_pincodes error:', error);

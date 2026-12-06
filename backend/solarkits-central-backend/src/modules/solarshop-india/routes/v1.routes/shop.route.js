@@ -34,6 +34,8 @@ const {
   create_epc_offline_checkout,
   resubmit_epc_offline_payment,
   get_epc_order_invoice_data,
+  get_epc_order_delivery_documents,
+  upload_epc_order_delivery_document,
   get_epc_po_allocations,
   submit_epc_po_receipt,
   verify_epc_po_payment,
@@ -97,6 +99,7 @@ router.get("/epc/profile", verify_auth, epcProfileHandler.get_epc_profile);
 router.get("/epc/analytics", verify_auth, epcAnalyticsHandler.get_epc_analytics);
 router.post("/cart/track-activity", verify_auth, epcAnalyticsHandler.track_cart_activity);
 router.post("/epc/gst/lookup", verify_auth, epcProfileHandler.lookup_gst_details);
+router.get("/epc/notifications", verify_auth, epcProfileHandler.get_epc_notifications);
 router.post("/epc/onboard-state", verify_auth, epcProfileHandler.onboard_state_gst);
 router.get("/epc/offices", verify_auth, epcProfileHandler.get_epc_offices);
 router.post("/epc/offices", verify_auth, epcOfficePhotoUpload, epcProfileHandler.add_epc_office);
@@ -126,6 +129,8 @@ router.get("/checkout/warehouse-capacity-check", optional_auth, checkout_warehou
 router.post("/offline-checkout/create", verify_auth, epcReceiptUpload, create_epc_offline_checkout);
 router.post("/offline-checkout/:id/resubmit", verify_auth, epcReceiptUpload, resubmit_epc_offline_payment);
 router.get("/orders/:id/invoice-data", verify_auth, get_epc_order_invoice_data);
+router.get("/orders/:id/delivery-documents", verify_auth, get_epc_order_delivery_documents);
+router.post("/orders/:id/delivery-documents", verify_auth, epcReceiptUpload, upload_epc_order_delivery_document);
 // Product-wise payment milestone routes
 router.get("/payment-milestones/resolve", resolve_payment_milestones);
 router.post("/orders/:id/milestone-payment", verify_auth, epcReceiptUpload, submit_epc_milestone_payment);
@@ -200,6 +205,16 @@ router.get("/quotes", verify_auth, epcQuotesHandler.list_quotes);
 router.get("/quotes/dashboard", verify_auth, epcQuotesHandler.get_dashboard);
 router.get("/quotes/:id", verify_auth, epcQuotesHandler.get_quote);
 router.get("/quotes/:id/pdf", verify_auth, epcQuotesHandler.get_pdf);
+
+// ── EPC Bulk PO Quote Requests & Token Payment ────────────────────────────────
+const epcPoQuotesHandler = require("../../controller/epc.po.quotes.handler");
+router.get("/po-quotes/preview-terms", verify_auth, epcPoQuotesHandler.preview_po_terms);
+router.post("/po-quotes/request", verify_auth, epcPoQuotesHandler.submit_po_quote_request);
+router.get("/po-quotes/my-requests", verify_auth, epcPoQuotesHandler.list_my_po_quote_requests);
+router.get("/po-quotes/:id", verify_auth, epcPoQuotesHandler.get_po_quote_request_detail);
+router.get("/po-quotes/:id/pdf", verify_auth, epcPoQuotesHandler.download_po_quote_pdf);
+router.post("/po-quotes/:id/accept", verify_auth, epcPoQuotesHandler.accept_po_quote);
+router.post("/po-quotes/:id/submit-token", verify_auth, epcPoQuotesHandler.submit_token_payment);
 
 module.exports = router;
 

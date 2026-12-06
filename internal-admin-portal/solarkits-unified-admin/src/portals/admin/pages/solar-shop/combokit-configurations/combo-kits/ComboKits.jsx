@@ -798,6 +798,9 @@ export default function ComboKits({ moduleUniqueId = "ADM_COMBO_KITS" }) {
           [`${groupIdx}_${itemIdx}`]: (res.data.data || []).map(s => ({
             text: s.sku_code,
             value: s.id || s._id,
+            sku_image: s.sku_image || "",
+            product_image: s.product_image || "",
+            image: s.sku_image || s.product_image || "",
             attributes: s.attributes || []
           }))
         }));
@@ -1555,12 +1558,6 @@ export default function ComboKits({ moduleUniqueId = "ADM_COMBO_KITS" }) {
       return;
     }
 
-    const hasMissingBosImage = formData.bos_kits.some((bk, groupIdx) => !bk.image && !bosImageFiles[groupIdx]);
-    if (hasMissingBosImage) {
-      dispatch(setAlert({ type: "warning", message: "All BOS kits must have an image." }));
-      return;
-    }
-
     setLoadingForm(true);
     try {
       const payload = new FormData();
@@ -1603,9 +1600,8 @@ export default function ComboKits({ moduleUniqueId = "ADM_COMBO_KITS" }) {
       payload.append("base_components", JSON.stringify(cleanBaseComponents));
 
       const flattenedBosKits = [];
-      let flatIdx = 0;
       (formData.bos_kits || []).forEach((bk, groupIdx) => {
-        (bk.items || []).forEach(item => {
+        (bk.items || []).forEach((item, itemIdx) => {
           let resolvedBrandId = item.brand_id || bk.brand_id || null;
           resolvedBrandId = resolvedBrandId?._id || resolvedBrandId?.id || resolvedBrandId;
           if (resolvedBrandId === "Standard Kit") {
@@ -1614,21 +1610,23 @@ export default function ComboKits({ moduleUniqueId = "ADM_COMBO_KITS" }) {
           const tId = item.template_id?._id || item.template_id?.id || item.template_id;
           const sId = item.sku_id?._id || item.sku_id?.id || item.sku_id || null;
           const subIds = (item.subtype_ids || []).map(s => s?._id || s?.id || s).filter(Boolean);
+          const skuDetail = sId ? skuDetailsCache[sId] : null;
+          const skuOption = (bosComponentSkus[`${groupIdx}_${itemIdx}`] || []).find(o => o.value === sId);
+          const skuMasterImage =
+            skuDetail?.sku_image ||
+            skuDetail?.product_image ||
+            skuOption?.image ||
+            null;
 
           flattenedBosKits.push({
             name: `${bk.name || "BOS Kit"} — ${item.name || "Item"}`,
             brand_id: resolvedBrandId || null,
             sku_id: sId,
             quantity: parseFloat(item.quantity) || 1,
-            image: bk.image || null,
+            image: skuMasterImage,
             template_ids: tId ? [tId] : [],
             subtype_ids: subIds
           });
-
-          if (bosImageFiles[groupIdx]) {
-            payload.append(`bos_kit_image_${flatIdx}`, bosImageFiles[groupIdx]);
-          }
-          flatIdx++;
         });
       });
 

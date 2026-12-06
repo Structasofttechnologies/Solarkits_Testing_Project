@@ -533,10 +533,9 @@ export default function SolarStoreWebsite() {
         });
         setIndustryTypes(mapped);
 
-        // Auto-update sections.categories.items to all active industries if missing any
+        // Only seed categories.items if not configured at all (never overwrite admin edits/deletions)
         setSections((prev) => {
-          const currentCats = prev.categories?.items || [];
-          if (currentCats.length < mapped.length || !currentCats.some(c => (c.name || '').toLowerCase().includes('rural'))) {
+          if (prev.categories?.items === undefined) {
             return {
               ...prev,
               categories: {
@@ -700,12 +699,19 @@ export default function SolarStoreWebsite() {
         const loaded = {
           ...DEFAULT_SOLAR_STORE_STATE,
           ...res.data.sections,
+          featured_products: {
+            ...DEFAULT_SOLAR_STORE_STATE.featured_products,
+            ...(res.data.sections.featured_products || {}),
+            field_visibility: {
+              ...(DEFAULT_SOLAR_STORE_STATE.featured_products?.field_visibility || {}),
+              ...(res.data.sections.featured_products?.field_visibility || {}),
+            },
+          },
         };
 
-        // Auto-upgrade legacy dummy products to real national best sellers
+        // Populate defaults only if no showcase products are configured yet
         const prods = loaded.featured_products?.items || [];
-        const isDummyProds = prods.some(p => (p.name || '').includes('Smart On-Grid') || p.price === 48000);
-        if (isDummyProds || prods.length === 0) {
+        if (prods.length === 0) {
           loaded.featured_products.items = DEFAULT_NATIONAL_BEST_SELLERS;
         }
 
@@ -1346,6 +1352,34 @@ export default function SolarStoreWebsite() {
     });
   };
 
+  const [uploadingTestimonialImgIdx, setUploadingTestimonialImgIdx] = useState(null);
+
+  const handleUploadTestimonialImage = async (idx, e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingTestimonialImgIdx(idx);
+    try {
+      const formData = new FormData();
+      formData.append("image", file);
+      const res = await uploadWebsiteImage(formData);
+      if (res?.success && res?.imageUrl) {
+        handleUpdateTestimonial(idx, "image", res.imageUrl);
+        setAlert({
+          type: "success",
+          message: `Review #${idx + 1} image uploaded! Click "Save All Changes" to publish.`,
+        });
+      }
+    } catch (err) {
+      setAlert({
+        type: "error",
+        message: "Image upload failed: " + (err.response?.data?.message || err.message),
+      });
+    } finally {
+      setUploadingTestimonialImgIdx(null);
+      e.target.value = "";
+    }
+  };
+
   const handleDeleteTestimonial = (idx) => {
     setSections((prev) => ({
       ...prev,
@@ -1418,11 +1452,10 @@ export default function SolarStoreWebsite() {
       {/* Alert message */}
       {alert && (
         <div
-          className={`p-4 rounded-xl text-sm font-medium flex items-center gap-3 border ${
-            alert.type === "success"
+          className={`p-4 rounded-xl text-sm font-medium flex items-center gap-3 border ${alert.type === "success"
               ? "bg-emerald-50 text-emerald-800 border-emerald-200"
               : "bg-red-50 text-red-800 border-red-200"
-          }`}
+            }`}
         >
           {alert.type === "success" ? <FiCheckCircle size={18} /> : <FiAlertCircle size={18} />}
           <span>{alert.message}</span>
@@ -1446,11 +1479,10 @@ export default function SolarStoreWebsite() {
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
-              className={`p-3 rounded-xl border flex flex-col items-center justify-center gap-1.5 font-bold text-xs transition-all cursor-pointer ${
-                isActive
+              className={`p-3 rounded-xl border flex flex-col items-center justify-center gap-1.5 font-bold text-xs transition-all cursor-pointer ${isActive
                   ? "bg-primary text-white border-primary shadow-md shadow-primary/20"
                   : "bg-surface border-border text-text-secondary hover:text-text-primary hover:bg-surface-hover"
-              }`}
+                }`}
             >
               <span className="text-base">{tab.icon}</span>
               <span className="truncate">{tab.label}</span>
@@ -1479,6 +1511,88 @@ export default function SolarStoreWebsite() {
             >
               <FiPlus /> Add Hero Slide
             </button>
+          </div>
+
+          {/* Top Announcement Strip (Header Marquee) */}
+          <div className="p-4 rounded-xl border border-border bg-surface-hover/50 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h4 className="text-xs font-bold text-text-primary">
+                  Top Announcement Strip (Scrolling Header Bar)
+                </h4>
+                <p className="text-[11px] text-text-secondary mt-0.5">
+                  Controls the scrolling announcement messages at the very top of Solar Store &amp; /shop.
+                </p>
+              </div>
+              <div className="flex items-center gap-3">
+                <label className="flex items-center gap-1.5 text-xs font-bold text-text-primary cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={sections.header?.announcement_enabled !== false}
+                    onChange={(e) =>
+                      setSections((prev) => ({
+                        ...prev,
+                        header: { ...prev.header, announcement_enabled: e.target.checked },
+                      }))
+                    }
+                    className="rounded accent-primary"
+                  />
+                  <span>Show Strip</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSections((prev) => ({
+                      ...prev,
+                      header: {
+                        ...prev.header,
+                        announcement_items: [
+                          ...(prev.header?.announcement_items || []),
+                          "⚡ New Announcement Offer",
+                        ],
+                      },
+                    }))
+                  }
+                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-primary text-white font-bold text-xs cursor-pointer"
+                >
+                  <FiPlus size={12} /> Add Message
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              {(sections.header?.announcement_items || []).map((msg, mIdx) => (
+                <div key={mIdx} className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={msg}
+                    onChange={(e) => {
+                      const next = [...(sections.header?.announcement_items || [])];
+                      next[mIdx] = e.target.value;
+                      setSections((prev) => ({
+                        ...prev,
+                        header: { ...prev.header, announcement_items: next },
+                      }));
+                    }}
+                    className="flex-1 px-3 py-1.5 bg-surface border border-border rounded-lg text-xs text-text-primary"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = (sections.header?.announcement_items || []).filter((_, i) => i !== mIdx);
+                      setSections((prev) => ({
+                        ...prev,
+                        header: { ...prev.header, announcement_items: next },
+                      }));
+                    }}
+                    className="p-1.5 rounded-lg border border-border text-red-500 hover:bg-red-50 cursor-pointer"
+                    title="Delete message"
+                  >
+                    <FiTrash2 size={13} />
+                  </button>
+                </div>
+              ))}
+            </div>
           </div>
 
           {/* Global Fallback Hero Background Banner */}
@@ -1515,9 +1629,8 @@ export default function SolarStoreWebsite() {
               />
 
               <label
-                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-surface border border-border hover:border-primary text-text-primary text-xs font-bold cursor-pointer transition-all shadow-xs shrink-0 ${
-                  uploadingGlobalBg ? "opacity-60 pointer-events-none" : ""
-                }`}
+                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-surface border border-border hover:border-primary text-text-primary text-xs font-bold cursor-pointer transition-all shadow-xs shrink-0 ${uploadingGlobalBg ? "opacity-60 pointer-events-none" : ""
+                  }`}
               >
                 <FiUploadCloud size={14} className={uploadingGlobalBg ? "animate-bounce text-primary" : "text-primary"} />
                 <span>{uploadingGlobalBg ? "Uploading..." : "Upload Global Background"}</span>
@@ -1662,9 +1775,8 @@ export default function SolarStoreWebsite() {
                             />
 
                             <label
-                              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-primary text-white hover:opacity-95 text-xs font-bold cursor-pointer transition-all shadow-xs shrink-0 ${
-                                uploadingSlideIdx === sIdx ? "opacity-60 pointer-events-none" : ""
-                              }`}
+                              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-primary text-white hover:opacity-95 text-xs font-bold cursor-pointer transition-all shadow-xs shrink-0 ${uploadingSlideIdx === sIdx ? "opacity-60 pointer-events-none" : ""
+                                }`}
                             >
                               <FiUploadCloud size={14} className={uploadingSlideIdx === sIdx ? "animate-bounce" : ""} />
                               <span>{uploadingSlideIdx === sIdx ? "Uploading..." : "Upload Image"}</span>
@@ -2246,19 +2358,17 @@ export default function SolarStoreWebsite() {
                     key={key}
                     type="button"
                     onClick={() => handleToggleGlobalVisibility(key)}
-                    className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer border ${
-                      isVisible
+                    className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer border ${isVisible
                         ? "bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100 shadow-xs"
                         : "bg-surface-hover text-text-tertiary border-border hover:bg-surface line-through opacity-70"
-                    }`}
+                      }`}
                     title={`${isVisible ? "Currently VISIBLE" : "Currently HIDDEN"}: ${desc}. Click to toggle.`}
                   >
                     <Icon className={`text-xs ${isVisible ? "text-blue-600" : "text-text-tertiary"}`} />
                     <span>{label}</span>
                     <span
-                      className={`w-2 h-2 rounded-full ${
-                        isVisible ? "bg-blue-600" : "bg-text-tertiary/40"
-                      }`}
+                      className={`w-2 h-2 rounded-full ${isVisible ? "bg-blue-600" : "bg-text-tertiary/40"
+                        }`}
                     />
                   </button>
                 );
@@ -2365,9 +2475,12 @@ export default function SolarStoreWebsite() {
                 const cardShowBrand = prod.show_brand_category ?? globalVis.show_brand_category ?? true;
                 const cardShowPrice = prod.show_price ?? globalVis.show_price ?? true;
                 const cardShowMrp = prod.show_mrp ?? globalVis.show_mrp ?? true;
+                const cardShowDiscount = prod.show_discount ?? globalVis.show_discount ?? true;
                 const cardShowRating = prod.show_rating ?? globalVis.show_rating ?? true;
+                const cardShowReviews = prod.show_reviews ?? globalVis.show_reviews ?? true;
                 const cardShowStock = prod.show_stock_status ?? globalVis.show_stock_status ?? true;
                 const cardShowCta = prod.show_cta ?? globalVis.show_cta ?? true;
+                const cardShowQuickView = prod.show_quick_view ?? globalVis.show_quick_view ?? true;
                 const isPreviewActive = previewCardIdx === idx;
 
                 return (
@@ -2399,11 +2512,10 @@ export default function SolarStoreWebsite() {
                         <button
                           type="button"
                           onClick={() => setPreviewCardIdx(isPreviewActive ? null : idx)}
-                          className={`p-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer ${
-                            isPreviewActive
+                          className={`p-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer ${isPreviewActive
                               ? "bg-primary text-white"
                               : "bg-surface-hover text-text-secondary hover:text-primary border border-border"
-                          }`}
+                            }`}
                           title="Toggle Live Card Preview"
                         >
                           <FiEye size={14} />
@@ -2456,19 +2568,21 @@ export default function SolarStoreWebsite() {
                           { key: "show_brand_category", label: "Brand", state: cardShowBrand },
                           { key: "show_price", label: "Price", state: cardShowPrice },
                           { key: "show_mrp", label: "MRP", state: cardShowMrp },
+                          { key: "show_discount", label: "Discount", state: cardShowDiscount },
                           { key: "show_rating", label: "Rating", state: cardShowRating },
+                          { key: "show_reviews", label: "Reviews", state: cardShowReviews },
                           { key: "show_stock_status", label: "Stock", state: cardShowStock },
                           { key: "show_cta", label: "CTA", state: cardShowCta },
+                          { key: "show_quick_view", label: "Quick View", state: cardShowQuickView },
                         ].map(({ key, label, state }) => (
                           <button
                             key={key}
                             type="button"
                             onClick={() => handleToggleProductFieldVisibility(idx, key)}
-                            className={`px-2 py-0.5 rounded text-[10px] font-semibold transition-all cursor-pointer border ${
-                              state
+                            className={`px-2 py-0.5 rounded text-[10px] font-semibold transition-all cursor-pointer border ${state
                                 ? "bg-blue-50 text-blue-700 border-blue-200"
                                 : "bg-surface text-text-tertiary border-border line-through opacity-60"
-                            }`}
+                              }`}
                             title={`Click to ${state ? "Hide" : "Show"} ${label} for Product #${idx + 1}`}
                           >
                             {label}: {state ? "ON" : "OFF"}
@@ -2568,7 +2682,7 @@ export default function SolarStoreWebsite() {
 
                           {cardShowCta && (
                             <div className="w-full py-2 bg-primary text-white text-center text-xs font-bold rounded-lg shadow-xs mt-2">
-                              View &amp; Add to Cart
+                              {prod.cta_label || "Buy in Bulk"}
                             </div>
                           )}
                         </div>
@@ -2602,9 +2716,8 @@ export default function SolarStoreWebsite() {
                               value={prod.brand || ""}
                               onChange={(e) => handleUpdateProduct(idx, "brand", e.target.value)}
                               placeholder="SolarKits Prime"
-                              className={`w-full px-2.5 py-1.5 border border-border rounded-lg text-xs font-medium shadow-xs outline-none ${
-                                !cardShowBrand ? "bg-surface-hover text-text-tertiary" : "bg-surface text-text-secondary focus:border-primary"
-                              }`}
+                              className={`w-full px-2.5 py-1.5 border border-border rounded-lg text-xs font-medium shadow-xs outline-none ${!cardShowBrand ? "bg-surface-hover text-text-tertiary" : "bg-surface text-text-secondary focus:border-primary"
+                                }`}
                             />
                           </div>
                           <div>
@@ -2617,9 +2730,8 @@ export default function SolarStoreWebsite() {
                               value={prod.category || ""}
                               onChange={(e) => handleUpdateProduct(idx, "category", e.target.value)}
                               placeholder="On-Grid Solar Kit"
-                              className={`w-full px-2.5 py-1.5 border border-border rounded-lg text-xs font-medium shadow-xs outline-none ${
-                                !cardShowBrand ? "bg-surface-hover text-text-tertiary" : "bg-surface text-text-secondary focus:border-primary"
-                              }`}
+                              className={`w-full px-2.5 py-1.5 border border-border rounded-lg text-xs font-medium shadow-xs outline-none ${!cardShowBrand ? "bg-surface-hover text-text-tertiary" : "bg-surface text-text-secondary focus:border-primary"
+                                }`}
                             />
                           </div>
                         </div>
@@ -2636,9 +2748,8 @@ export default function SolarStoreWebsite() {
                               value={prod.badge || ""}
                               onChange={(e) => handleUpdateProduct(idx, "badge", e.target.value)}
                               placeholder="Our Best Seller"
-                              className={`w-full px-2.5 py-1.5 border border-border rounded-lg text-xs font-bold shadow-xs outline-none ${
-                                !cardShowBadge ? "bg-surface-hover text-text-tertiary" : "bg-surface text-emerald-600 focus:border-primary"
-                              }`}
+                              className={`w-full px-2.5 py-1.5 border border-border rounded-lg text-xs font-bold shadow-xs outline-none ${!cardShowBadge ? "bg-surface-hover text-text-tertiary" : "bg-surface text-emerald-600 focus:border-primary"
+                                }`}
                             />
                           </div>
                           <div>
@@ -2651,17 +2762,15 @@ export default function SolarStoreWebsite() {
                               value={prod.watt || ""}
                               onChange={(e) => handleUpdateProduct(idx, "watt", e.target.value)}
                               placeholder="3kW Kit"
-                              className={`w-full px-2.5 py-1.5 border border-border rounded-lg text-xs font-bold shadow-xs outline-none ${
-                                !cardShowWatt ? "bg-surface-hover text-text-tertiary" : "bg-surface text-primary focus:border-primary"
-                              }`}
+                              className={`w-full px-2.5 py-1.5 border border-border rounded-lg text-xs font-bold shadow-xs outline-none ${!cardShowWatt ? "bg-surface-hover text-text-tertiary" : "bg-surface text-primary focus:border-primary"
+                                }`}
                             />
                           </div>
                         </div>
 
                         {/* Pricing Grid: Price, MRP, Discount */}
-                        <div className={`p-3 rounded-xl border border-border space-y-2 ${
-                          !cardShowPrice && !cardShowMrp ? "bg-surface-hover opacity-60" : "bg-surface-hover"
-                        }`}>
+                        <div className={`p-3 rounded-xl border border-border space-y-2 ${!cardShowPrice && !cardShowMrp ? "bg-surface-hover opacity-60" : "bg-surface-hover"
+                          }`}>
                           <div className="flex items-center justify-between">
                             <span className="text-[10px] font-bold text-text-secondary uppercase">
                               Pricing &amp; Discounts
@@ -2740,19 +2849,34 @@ export default function SolarStoreWebsite() {
                           </div>
                         </div>
 
-                        {/* Stock & Availability Status / Trial Kit */}
-                        <div>
-                          <label className="text-[10px] font-bold text-text-secondary block mb-1 flex items-center justify-between">
-                            <span>Stock Status &amp; Dispatch SLA</span>
-                            {!cardShowStock && <span className="text-[9px] text-red-500 font-semibold">(Hidden)</span>}
-                          </label>
-                          <input
-                            type="text"
-                            value={prod.stock_status || ""}
-                            onChange={(e) => handleUpdateProduct(idx, "stock_status", e.target.value)}
-                            placeholder="In Stock (Dispatch in 24-48 Hrs) • Trial Kit Available"
-                            className="w-full px-3 py-1.5 bg-surface border border-border rounded-lg text-xs font-medium text-emerald-700 shadow-xs outline-none focus:border-primary"
-                          />
+                        {/* Stock & Availability Status / CTA Label */}
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <div>
+                            <label className="text-[10px] font-bold text-text-secondary block mb-1 flex items-center justify-between">
+                              <span>Stock Status &amp; Dispatch SLA</span>
+                              {!cardShowStock && <span className="text-[9px] text-red-500 font-semibold">(Hidden)</span>}
+                            </label>
+                            <input
+                              type="text"
+                              value={prod.stock_status || ""}
+                              onChange={(e) => handleUpdateProduct(idx, "stock_status", e.target.value)}
+                              placeholder="In Stock • Fast Delivery"
+                              className="w-full px-3 py-1.5 bg-surface border border-border rounded-lg text-xs font-medium text-emerald-700 shadow-xs outline-none focus:border-primary"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] font-bold text-text-secondary block mb-1 flex items-center justify-between">
+                              <span>CTA Button Label</span>
+                              {!cardShowCta && <span className="text-[9px] text-red-500 font-semibold">(Hidden)</span>}
+                            </label>
+                            <input
+                              type="text"
+                              value={prod.cta_label || ""}
+                              onChange={(e) => handleUpdateProduct(idx, "cta_label", e.target.value)}
+                              placeholder="Buy in Bulk"
+                              className="w-full px-3 py-1.5 bg-surface border border-border rounded-lg text-xs font-bold text-text-primary shadow-xs outline-none focus:border-primary"
+                            />
+                          </div>
                         </div>
 
                         {/* Product Image URL & Upload */}
@@ -3195,7 +3319,7 @@ export default function SolarStoreWebsite() {
 
                   <div>
                     <label className="text-[10px] font-bold text-text-secondary block">
-                      Review Quote
+                      Review Quote / Comment
                     </label>
                     <textarea
                       rows={3}
@@ -3203,6 +3327,40 @@ export default function SolarStoreWebsite() {
                       onChange={(e) => handleUpdateTestimonial(idx, "review", e.target.value)}
                       className="w-full px-2.5 py-1.5 bg-surface-hover border border-border rounded-lg text-xs text-text-primary resize-none"
                     />
+                  </div>
+
+                  {/* Customer / Project Photo Upload */}
+                  <div className="space-y-1.5 pt-1 border-t border-border/60">
+                    <label className="text-[10px] font-bold text-text-secondary block">
+                      Customer / Installation Photo
+                    </label>
+                    <div className="flex items-center gap-2">
+                      {item.image && (
+                        <img
+                          src={item.image.startsWith("http") || item.image.startsWith("data:") ? item.image : `${import.meta.env.VITE_API_URL?.replace(/\/api\/?$/, "") || "http://localhost:5000"}${item.image.startsWith("/") ? "" : "/"}${item.image}`}
+                          alt={item.name || "Customer"}
+                          className="w-10 h-10 rounded-lg object-cover border border-border shrink-0"
+                        />
+                      )}
+                      <input
+                        type="text"
+                        value={item.image || ""}
+                        onChange={(e) => handleUpdateTestimonial(idx, "image", e.target.value)}
+                        placeholder="Image URL or upload..."
+                        className="flex-1 min-w-0 px-2.5 py-1.5 bg-surface-hover border border-border rounded-lg text-xs text-text-primary"
+                      />
+                      <label className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-primary/10 hover:bg-primary/20 text-primary text-[11px] font-bold cursor-pointer shrink-0">
+                        <FiUploadCloud size={13} />
+                        <span>{uploadingTestimonialImgIdx === idx ? "..." : "Upload"}</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/jpg"
+                          className="hidden"
+                          disabled={uploadingTestimonialImgIdx === idx}
+                          onChange={(e) => handleUploadTestimonialImage(idx, e)}
+                        />
+                      </label>
+                    </div>
                   </div>
                 </div>
               ))}
@@ -3410,6 +3568,42 @@ export default function SolarStoreWebsite() {
               />
             </div>
 
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-text-secondary uppercase tracking-wider">
+                Newsletter Heading
+              </label>
+              <input
+                type="text"
+                value={sections.footer?.newsletter_heading || ""}
+                onChange={(e) =>
+                  setSections((prev) => ({
+                    ...prev,
+                    footer: { ...prev.footer, newsletter_heading: e.target.value },
+                  }))
+                }
+                placeholder="Solar tips, once a week"
+                className="w-full px-4 py-2.5 bg-surface-hover border border-border rounded-xl text-sm text-text-primary"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-text-secondary uppercase tracking-wider">
+                Newsletter Subtitle
+              </label>
+              <input
+                type="text"
+                value={sections.footer?.newsletter_subtitle || ""}
+                onChange={(e) =>
+                  setSections((prev) => ({
+                    ...prev,
+                    footer: { ...prev.footer, newsletter_subtitle: e.target.value },
+                  }))
+                }
+                placeholder="Useful tips, subsidy updates and offers. No spam."
+                className="w-full px-4 py-2.5 bg-surface-hover border border-border rounded-xl text-sm text-text-primary"
+              />
+            </div>
+
             <div className="space-y-1.5 md:col-span-2">
               <label className="text-xs font-bold text-text-secondary uppercase tracking-wider">
                 Copyright Notice
@@ -3463,11 +3657,10 @@ export default function SolarStoreWebsite() {
               <button
                 key={pTab.id}
                 onClick={() => setActivePolicyTab(pTab.id)}
-                className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  activePolicyTab === pTab.id
+                className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${activePolicyTab === pTab.id
                     ? "bg-primary text-white shadow-sm"
                     : "text-text-secondary hover:text-text-primary"
-                }`}
+                  }`}
               >
                 <span>{pTab.icon}</span>
                 <span>{pTab.label}</span>

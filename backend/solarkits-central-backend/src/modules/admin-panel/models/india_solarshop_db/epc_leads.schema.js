@@ -82,6 +82,9 @@ const schema = new mongoose.Schema(
     epc_type: { type: String, default: 'New EPC', trim: true, index: true },
     epc_type_code: { type: String, default: null, trim: true },
     epc_type_id: { type: mongoose.Schema.Types.ObjectId, ref: 'epc_types', default: null },
+    group_ids: [{ type: mongoose.Schema.Types.ObjectId }],
+    group_names: [{ type: String, trim: true }],
+    kit_capacity_kw: { type: Number, default: null },
     custom_attributes: { type: mongoose.Schema.Types.Mixed, default: {} },
 
     // Franchisee Attribution
@@ -144,6 +147,13 @@ const schema = new mongoose.Schema(
     },
     onboarded_at: { type: Date, default: null },
 
+    is_archived: { type: Boolean, default: false, index: true },
+    archived_at: { type: Date, default: null },
+    archived_by: { type: mongoose.Schema.Types.ObjectId, default: null },
+    archived_by_type: { type: String, enum: ['cms_user', 'bde', 'reseller', null], default: null },
+    archived_by_name: { type: String, default: null, trim: true },
+    archive_reason: { type: String, default: null, trim: true },
+
     deleted_at: { type: Date, default: null },
   },
   {
@@ -154,6 +164,7 @@ const schema = new mongoose.Schema(
   }
 );
 
+schema.index({ created_at: -1 });
 schema.index({ current_bde_id: 1, lead_status: 1 });
 schema.index({ state_name: 1, district_name: 1 });
 

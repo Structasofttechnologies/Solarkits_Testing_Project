@@ -1,18 +1,12 @@
-import { useState, useEffect } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import axios from "axios";
-import axiosInstance from "../../utils/axiosInstance";
-import { getTelemetryContext, trackFormSubmission } from "../../utils/websiteTelemetry";
+import EpcBulkLeadForm from "../../Components/EpcBulkLeadForm";
 import {
   FiArrowRight,
   FiMail,
   FiMapPin,
   FiPhone,
-  FiCheckCircle,
-  FiAlertCircle,
   FiLayers,
-  FiSend,
 } from "react-icons/fi";
 import logo from "../../assets/images/logo.png";
 
@@ -25,7 +19,16 @@ const SHOP_LINKS = [
 
 export default function Footer({ footerConfig }) {
   const navigate = useNavigate();
-  const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
+
+  useEffect(() => {
+    if (typeof window !== "undefined" && window.location.hash === "#bulk-inquiry") {
+      const timer = setTimeout(() => {
+        document.getElementById("bulk-inquiry")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 200);
+      return () => clearTimeout(timer);
+    }
+    return undefined;
+  }, []);
 
   const boxBadge = footerConfig?.consultation_box?.badge || "BULK ORDER & EPC INQUIRY";
   const boxHeading = footerConfig?.consultation_box?.heading || "Want to Order Bulk Solar Kits? Send Query to Us";
@@ -38,123 +41,17 @@ export default function Footer({ footerConfig }) {
   const address = footerConfig?.address || "1 Tirupati Ind area, 150 Feet Ring Rd, behind patidar auto consultant, near Umiya chowk, Rajkot, Gujarat 360004";
 
   const shopLinks = footerConfig?.shop_links && footerConfig.shop_links.length > 0 ? footerConfig.shop_links : SHOP_LINKS;
+  const newsletterHeading = footerConfig?.newsletter_heading || "Solar tips, once a week";
+  const newsletterSubtitle = footerConfig?.newsletter_subtitle || "Useful tips, subsidy updates and offers. No spam.";
   const copyright = footerConfig?.copyright_text || `© ${new Date().getFullYear()} SolarKits™ Pvt. Ltd. All Rights Reserved.`;
-
-  // Bulk Lead Form State
-  const [formData, setFormData] = useState({
-    name: "",
-    phone: "",
-    state_name: "",
-    gstin: "",
-    pincode: "",
-  });
-  const [statesList, setStatesList] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [successData, setSuccessData] = useState(null);
-  const [errorMsg, setErrorMsg] = useState("");
-
-  // Fetch states live from Setup Location API
-  useEffect(() => {
-    let isMounted = true;
-    const fetchStates = async () => {
-      try {
-        // Try active-states endpoint first, fallback to geo/states
-        const res = await axios.get(`${apiBase}/india/v1/website-leads/active-states`).catch(() => {
-          return axios.get(`${apiBase}/india/v1/geo/states`);
-        });
-        if (isMounted && res.data) {
-          const list = res.data.states || [];
-          setStatesList(list);
-        }
-      } catch (err) {
-        console.warn("Could not load states for bulk form:", err.message);
-      }
-    };
-    fetchStates();
-    return () => {
-      isMounted = false;
-    };
-  }, [apiBase]);
-
-  const handleInputChange = (e) => {
-    const { name, value } = e.target;
-    const finalVal = name === "gstin" ? value.toUpperCase() : value;
-    setFormData((prev) => ({ ...prev, [name]: finalVal }));
-    if (errorMsg) setErrorMsg("");
-  };
-
-  const handleSubmitLead = async (e) => {
-    e.preventDefault();
-    setErrorMsg("");
-
-    if (!formData.name.trim()) {
-      setErrorMsg("Please enter your contractor or EPC company name.");
-      return;
-    }
-    const cleanPhone = formData.phone.replace(/\D/g, "");
-    if (!cleanPhone || cleanPhone.length < 10) {
-      setErrorMsg("Please enter a valid 10-digit mobile number.");
-      return;
-    }
-    if (!formData.state_name) {
-      setErrorMsg("Please select your state from the dropdown.");
-      return;
-    }
-
-    const cleanGst = (formData.gstin || "").trim().toUpperCase();
-    if (cleanGst && cleanGst.length > 0 && cleanGst.length !== 15) {
-      setErrorMsg("GSTIN agar bhar rahe hain toh 15-digit ka hona chahiye (e.g. 24AAAAA0000A1Z5), ya fir aap isse khali chhod sakte hain.");
-      return;
-    }
-
-    setLoading(true);
-    try {
-      const payload = {
-        name: formData.name.trim(),
-        company_name: formData.name.trim(),
-        phone: cleanPhone.slice(-10),
-        state_name: formData.state_name,
-        gst_number: cleanGst || undefined,
-        gstin: cleanGst || undefined,
-        pincode: formData.pincode.trim() || undefined,
-        estimated_quantity: formData.pincode.trim() || "Bulk Order (5+ Kits)",
-        project_type: "Bulk Solar Combo Kits",
-        source: "solar-store-bulk-banner",
-        website_key: "solar_store",
-        tracking: getTelemetryContext("store_bulk_banner"),
-      };
-
-      let res;
-      try {
-        res = await axiosInstance.post("/india/v1/website-leads/submit", payload);
-      } catch {
-        // Fallback to direct absolute URL if axiosInstance fails
-        res = await axios.post(`${apiBase}/india/v1/website-leads/submit`, payload);
-      }
-
-      if (res.data?.success) {
-        trackFormSubmission("store_bulk_banner");
-        setSuccessData(res.data.data);
-        setFormData({ name: "", phone: "", state_name: "", gstin: "", pincode: "" });
-      } else {
-        setErrorMsg(res.data?.message || "Failed to submit inquiry.");
-      }
-    } catch (err) {
-      console.error("Lead submission error:", err);
-      const msg = err.response?.data?.message || err.message || "Failed to submit inquiry. Please ensure server is running.";
-      setErrorMsg(msg);
-    } finally {
-      setLoading(false);
-    }
-  };
 
   return (
     <footer className="relative overflow-hidden bg-navy text-white">
       <div className="pointer-events-none absolute -right-28 top-24 h-72 w-72 rounded-full bg-primary-500/10 blur-3xl" />
 
-      <div className="mx-auto max-w-7xl px-4 pt-8 sm:px-6 lg:px-8">
+      <div className="w-full px-4 pt-8 sm:px-6 lg:px-8">
         {/* Bulk Solar Kits EPC Inquiry Banner */}
-        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-primary-600 via-primary-500 to-navy-800 px-6 py-8 shadow-2xl shadow-black/20 md:px-10">
+        <div id="bulk-inquiry" className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-primary-600 via-primary-500 to-navy-800 px-6 py-8 shadow-2xl shadow-black/20 md:px-10">
           <div className="absolute -right-16 -top-20 h-64 w-64 rounded-full border-[40px] border-white/10 pointer-events-none" />
           <div className="absolute -left-10 -bottom-16 h-48 w-48 rounded-full bg-accent/15 blur-2xl pointer-events-none" />
 
@@ -176,179 +73,12 @@ export default function Footer({ footerConfig }) {
             </div>
 
             {/* Right: Dynamic Bulk Lead Form */}
-            <div className="w-full lg:max-w-xl">
-              <AnimatePresence mode="wait">
-                {successData ? (
-                  <motion.div
-                    initial={{ opacity: 0, scale: 0.95 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0 }}
-                    className="rounded-2xl border border-white/20 bg-white/10 p-6 backdrop-blur-md text-white shadow-lg"
-                  >
-                    <div className="flex items-start gap-3.5">
-                      <div className="rounded-full bg-emerald-500/20 p-2 text-emerald-400">
-                        <FiCheckCircle className="text-2xl" />
-                      </div>
-                      <div>
-                        <h4 className="font-bold text-lg text-emerald-300">
-                          Bulk Inquiry Received!
-                        </h4>
-                        <p className="mt-1 text-xs text-white/85 leading-relaxed">
-                          Thank you, <span className="font-semibold text-white">{successData.name}</span>! Your bulk request for <span className="font-semibold text-white">{successData.state_name}</span> {successData.gst_number && <>with GSTIN <span className="font-mono font-semibold text-white">{successData.gst_number}</span> </>}has been logged under ID <span className="font-mono font-bold text-accent">{successData.lead_id}</span>.
-                        </p>
-                        <p className="mt-2 text-[11px] text-white/70">
-                          Our Regional Business Development Executive (BDE) will contact you shortly on <span className="font-mono text-white font-medium">+91 {successData.phone}</span> with wholesale pricing & kit availability.
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => setSuccessData(null)}
-                          className="mt-3.5 inline-flex items-center gap-1.5 text-xs font-semibold text-accent hover:underline cursor-pointer"
-                        >
-                          Submit another query <FiArrowRight />
-                        </button>
-                      </div>
-                    </div>
-                  </motion.div>
-                ) : (
-                  <form
-                    onSubmit={handleSubmitLead}
-                    className="rounded-2xl border border-white/20 bg-white/10 p-4 sm:p-5 backdrop-blur-md shadow-lg"
-                  >
-                    {errorMsg && (
-                      <div className="mb-3 flex items-center gap-2 rounded-xl bg-rose-500/20 px-3.5 py-2 text-xs text-rose-200 border border-rose-500/30">
-                        <FiAlertCircle className="shrink-0 text-sm" />
-                        <span>{errorMsg}</span>
-                      </div>
-                    )}
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {/* Name */}
-                      <div>
-                        <label className="block text-[11px] font-semibold uppercase tracking-wider text-white/70 mb-1">
-                          Contractor / EPC Name *
-                        </label>
-                        <input
-                          type="text"
-                          name="name"
-                          value={formData.name}
-                          onChange={handleInputChange}
-                          placeholder="e.g. Ramesh Patel / Solar Solutions"
-                          className="w-full rounded-xl border border-white/25 bg-white px-3.5 py-2.5 text-xs text-navy outline-none placeholder:text-slate-400 focus:ring-2 focus:ring-accent"
-                        />
-                      </div>
-
-                      {/* Mobile */}
-                      <div>
-                        <label className="block text-[11px] font-semibold uppercase tracking-wider text-white/70 mb-1">
-                          Mobile Number *
-                        </label>
-                        <div className="relative">
-                          <span className="absolute left-3 top-2.5 text-xs font-bold text-slate-500">
-                            +91
-                          </span>
-                          <input
-                            type="tel"
-                            name="phone"
-                            maxLength={10}
-                            value={formData.phone}
-                            onChange={handleInputChange}
-                            placeholder="10-digit number"
-                            className="w-full rounded-xl border border-white/25 bg-white pl-11 pr-3 py-2.5 text-xs text-navy outline-none placeholder:text-slate-400 focus:ring-2 focus:ring-accent"
-                          />
-                        </div>
-                      </div>
-
-                      {/* State Dropdown (Live from Setup Location) */}
-                      <div>
-                        <label className="block text-[11px] font-semibold uppercase tracking-wider text-white/70 mb-1">
-                          Delivery State *
-                        </label>
-                        <select
-                          name="state_name"
-                          value={formData.state_name}
-                          onChange={handleInputChange}
-                          className="w-full rounded-xl border border-white/25 bg-white px-3 py-2.5 text-xs text-navy outline-none focus:ring-2 focus:ring-accent cursor-pointer"
-                        >
-                          <option value="">-- Choose State --</option>
-                          {statesList.map((st) => {
-                            const name = typeof st === "string" ? st : st.name;
-                            return (
-                              <option key={name} value={name}>
-                                {name}
-                              </option>
-                            );
-                          })}
-                        </select>
-                      </div>
-
-                      {/* GSTIN Field (Encouraged for Tax Invoices & Verification, not strictly mandatory) */}
-                      <div>
-                        <div className="flex items-center justify-between mb-1">
-                          <label className="block text-[11px] font-semibold uppercase tracking-wider text-white/90">
-                            GSTIN (15-Digit GST Number)
-                          </label>
-                          <span className="text-[10px] font-bold text-amber-300 normal-case bg-amber-400/20 px-1.5 py-0.5 rounded border border-amber-300/30">
-                            Highly Recommended
-                          </span>
-                        </div>
-                        <input
-                          type="text"
-                          name="gstin"
-                          maxLength={15}
-                          value={formData.gstin}
-                          onChange={handleInputChange}
-                          placeholder="e.g. 24AAAAA0000A1Z5 (Enter GSTIN for Instant Verification)"
-                          className="w-full rounded-xl border border-white/25 bg-white px-3.5 py-2.5 text-xs text-navy outline-none placeholder:text-slate-400 focus:ring-2 focus:ring-accent font-mono uppercase"
-                        />
-                        <p className="mt-1 text-[10px] text-white/75">
-                          💡 GSTIN bharne par aapka account turant verified ho jata hai aur direct 12% GST tax invoice credit milta hai (yadi GSTIN nahi hai toh blank chhod sakte hain).
-                        </p>
-                      </div>
-
-                      {/* Pincode or Quantity (Optional) */}
-
-                      {/* <div className="sm:col-span-2">
-                        <label className="block text-[11px] font-semibold uppercase tracking-wider text-white/70 mb-1">
-                          Pincode / Bulk Quantity (Optional)
-                        </label>
-                        <input
-                          type="text"
-                          name="pincode"
-                          value={formData.pincode}
-                          onChange={handleInputChange}
-                          placeholder="e.g. 360001 or 5x 3kW Kits"
-                          className="w-full rounded-xl border border-white/25 bg-white px-3.5 py-2.5 text-xs text-navy outline-none placeholder:text-slate-400 focus:ring-2 focus:ring-accent"
-                        />
-                      </div> */}
-
-                    </div>
-
-                    <div className="mt-3.5 flex items-center justify-between gap-3 pt-1 border-t border-white/10">
-                      <span className="text-[11px] text-white/60 hidden sm:inline">
-                        ⚡ Pan-India B2B Dispatch & MNRE Empanelled Kits
-                      </span>
-                      <motion.button
-                        type="submit"
-                        disabled={loading}
-                        whileHover={{ scale: 1.02 }}
-                        whileTap={{ scale: 0.98 }}
-                        className="inline-flex w-full sm:w-auto items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-accent px-5 py-2.5 text-xs font-bold text-white shadow-lg transition-colors hover:bg-accent-500 cursor-pointer disabled:opacity-60"
-                      >
-                        {loading ? (
-                          <>
-                            <span className="h-3 w-3 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                            Submitting...
-                          </>
-                        ) : (
-                          <>
-                            {boxBtn} <FiSend className="text-xs" />
-                          </>
-                        )}
-                      </motion.button>
-                    </div>
-                  </form>
-                )}
-              </AnimatePresence>
+            <div className="w-full lg:max-w-2xl">
+              <EpcBulkLeadForm
+                formKey="store_bulk_banner"
+                source="solar-store-bulk-banner"
+                buttonText={boxBtn}
+              />
             </div>
           </div>
         </div>
@@ -419,9 +149,9 @@ export default function Footer({ footerConfig }) {
           </div>
 
           <div className="md:col-span-2 lg:col-span-3">
-            <h4 className="text-xs font-bold uppercase tracking-[0.18em] text-white">Solar tips, once a week</h4>
+            <h4 className="text-xs font-bold uppercase tracking-[0.18em] text-white">{newsletterHeading}</h4>
             <p className="mt-3 text-sm leading-6 text-white/55">
-              Useful tips, subsidy updates and offers. No spam.
+              {newsletterSubtitle}
             </p>
             <form className="mt-5 flex overflow-hidden rounded-xl border border-white/15 bg-white/5 focus-within:border-accent/70">
               <input
@@ -440,7 +170,7 @@ export default function Footer({ footerConfig }) {
 
       {/* Slim copyright & payment bar */}
       <div className="border-t border-white/10 bg-black/10">
-        <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-5 text-xs text-white/45 sm:px-6 lg:flex-row lg:items-center lg:justify-between lg:px-8">
+        <div className="flex w-full flex-col gap-4 px-4 py-5 text-xs text-white/45 sm:px-6 lg:flex-row lg:items-center lg:justify-between lg:px-8">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
             <span>{copyright}</span>
             <span className="hidden sm:inline text-white/20">•</span>

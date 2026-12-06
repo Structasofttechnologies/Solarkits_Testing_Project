@@ -87,6 +87,7 @@ export default function EpcTeamUsers() {
   const [editingUser, setEditingUser] = useState(null);
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState("");
 
   // Form State with Role and Capability Eligibility
   const [form, setForm] = useState({
@@ -220,30 +221,25 @@ export default function EpcTeamUsers() {
   // Create User Submit
   const handleCreateUser = async (e) => {
     e.preventDefault();
+    setFormError("");
     if (!form.name || !form.email || !form.password || !form.whatsapp) {
-      dispatch(
-        setAlert({
-          type: "warning",
-          message: "Please fill in all required fields.",
-        })
-      );
+      const msg = "Please fill in all required fields (Name, Email, WhatsApp, Password).";
+      setFormError(msg);
+      dispatch(setAlert({ type: "warning", message: msg }));
       return;
     }
 
-    if (form.password.length < 6) {
-      dispatch(
-        setAlert({
-          type: "warning",
-          message: "Password must be at least 6 characters.",
-        })
-      );
+    if (form.password.trim().length < 6) {
+      const msg = "Password must be at least 6 characters.";
+      setFormError(msg);
+      dispatch(setAlert({ type: "warning", message: msg }));
       return;
     }
 
     try {
       setSubmitting(true);
       const res = await axiosInstance.post(
-        `${API_URL}/india/v1/shop/epc/users`,
+        "/india/v1/shop/epc/users",
         {
           name: form.name,
           email: form.email,
@@ -263,17 +259,19 @@ export default function EpcTeamUsers() {
             message: res.data.message || "Team member created successfully!",
           })
         );
+        setFormError("");
         setShowAddModal(false);
         resetForm();
         fetchData();
       }
     } catch (err) {
       console.error("Create user error:", err);
+      const msg = err.response?.data?.message || err.message || "Failed to create user.";
+      setFormError(msg);
       dispatch(
         setAlert({
           type: "error",
-          message:
-            err.response?.data?.message || "Failed to create user.",
+          message: msg,
         })
       );
     } finally {
@@ -710,6 +708,12 @@ export default function EpcTeamUsers() {
         size="lg"
       >
         <form onSubmit={handleCreateUser} className="space-y-4 py-2">
+          {formError && (
+            <div className="bg-danger/10 border border-danger/30 text-danger rounded-xl px-3.5 py-2.5 text-xs font-bold flex items-center gap-2">
+              <FiAlertCircle size={16} className="shrink-0" />
+              <span>{formError}</span>
+            </div>
+          )}
           <div className="bg-primary/10 border border-primary/20 rounded-xl p-3.5 text-xs text-primary leading-relaxed flex items-start gap-2.5">
             <FiUserPlus size={18} className="shrink-0 mt-0.5" />
             <div>

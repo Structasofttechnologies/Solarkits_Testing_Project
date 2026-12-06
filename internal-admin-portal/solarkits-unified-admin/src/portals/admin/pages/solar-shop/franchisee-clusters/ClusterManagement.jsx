@@ -4,6 +4,7 @@ import axios from 'axios';
 import { useDispatch } from 'react-redux';
 import { setAlert } from '@/features/alert.slice';
 import { authHeaderObj } from '@/app/authHeader';
+import { getAdminApiBaseUrl } from '@/utils/resolveApiUrl';
 import {
   FiLayers,
   FiPlus,
@@ -51,7 +52,7 @@ export const PRESET_CLUSTER_COLORS = [
 export default function ClusterManagement({ onOpenMapWithDistrict, onOpenGoalTracking }) {
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+  const API_URL = getAdminApiBaseUrl();
 
   // Current Financial Year determination (Apr-Mar)
   const currentYear = new Date().getFullYear();
@@ -136,7 +137,7 @@ export default function ClusterManagement({ onOpenMapWithDistrict, onOpenGoalTra
 
   const fetchWarehouses = async () => {
     try {
-      const res = await axios.get(`${API_URL}/solarshop/cluster-routing/available-warehouses`, authHeaderObj()).catch(() => null);
+      const res = await axios.get(`${API_URL}/solarshop/cluster-routing/available-warehouses`, { headers: authHeaderObj() }).catch(() => null);
       if (res?.data?.data && Array.isArray(res.data.data)) {
         setAvailableWarehouses(res.data.data);
       }
@@ -147,15 +148,15 @@ export default function ClusterManagement({ onOpenMapWithDistrict, onOpenGoalTra
 
   const fetchStates = async () => {
     try {
-      let res = await axios.get(`${API_URL}/franchise-clusters/states`, authHeaderObj()).catch(() => null);
+      let res = await axios.get(`${API_URL}/franchise-clusters/states`, { headers: authHeaderObj() }).catch(() => null);
       if (!res || !res.data?.data) {
-        res = await axios.get(`${API_URL}/geolocation/get-states`, authHeaderObj()).catch(() => null);
+        res = await axios.get(`${API_URL}/geolocation/get-states`, { headers: authHeaderObj() }).catch(() => null);
       }
       if (!res || !res.data?.data) {
-        res = await axios.get(`${API_URL}/geolocation/states`, authHeaderObj()).catch(() => null);
+        res = await axios.get(`${API_URL}/geolocation/states`, { headers: authHeaderObj() }).catch(() => null);
       }
       if (!res || !res.data?.data) {
-        res = await axios.get(`${API_URL}/geolocation/get-active-states`, authHeaderObj()).catch(() => null);
+        res = await axios.get(`${API_URL}/geolocation/get-active-states`, { headers: authHeaderObj() }).catch(() => null);
       }
       const list = res?.data?.states || res?.data?.data || [];
       if (Array.isArray(list) && list.length > 0) {
@@ -168,12 +169,12 @@ export default function ClusterManagement({ onOpenMapWithDistrict, onOpenGoalTra
 
   const fetchResellers = async () => {
     try {
-      let res = await axios.get(`${API_URL}/franchise-clusters/resellers`, authHeaderObj()).catch(() => null);
+      let res = await axios.get(`${API_URL}/franchise-clusters/resellers`, { headers: authHeaderObj() }).catch(() => null);
       if (!res || !res.data?.data) {
-        res = await axios.get(`${API_URL}/resellers/list?unique_id=RSL_MGMT&req_for=view&limit=500`, authHeaderObj()).catch(() => null);
+        res = await axios.get(`${API_URL}/resellers/list?unique_id=RSL_MGMT&req_for=view&limit=500`, { headers: authHeaderObj() }).catch(() => null);
       }
       if (!res || !res.data?.data) {
-        res = await axios.get(`${API_URL}/reseller-mgmt/list?unique_id=RSL_MGMT&req_for=view&limit=500`, authHeaderObj()).catch(() => null);
+        res = await axios.get(`${API_URL}/reseller-mgmt/list?unique_id=RSL_MGMT&req_for=view&limit=500`, { headers: authHeaderObj() }).catch(() => null);
       }
       const list = res?.data?.data || res?.data?.resellers || [];
       if (Array.isArray(list)) {
@@ -186,15 +187,15 @@ export default function ClusterManagement({ onOpenMapWithDistrict, onOpenGoalTra
 
   const fetchBdes = async () => {
     try {
-      let res = await axios.get(`${API_URL}/franchise-clusters/bdes`, authHeaderObj()).catch(() => null);
+      let res = await axios.get(`${API_URL}/franchise-clusters/bdes`, { headers: authHeaderObj() }).catch(() => null);
       if (!res || !res.data?.data) {
-        res = await axios.get(`${API_URL}/franchise-clusters/bde/mappings`, authHeaderObj()).catch(() => null);
+        res = await axios.get(`${API_URL}/franchise-clusters/bde/mappings`, { headers: authHeaderObj() }).catch(() => null);
       }
       if (!res || !res.data?.data) {
-        res = await axios.get(`${API_URL}/store-management/bde/list?unique_id=RSL_MGMT&req_for=view`, authHeaderObj()).catch(() => null);
+        res = await axios.get(`${API_URL}/store-management/bde/list?unique_id=RSL_MGMT&req_for=view`, { headers: authHeaderObj() }).catch(() => null);
       }
       if (!res || !res.data?.data) {
-        res = await axios.get(`${API_URL}/bde/list?unique_id=ADM_BDE_MGMT&req_for=view&limit=500`, authHeaderObj()).catch(() => null);
+        res = await axios.get(`${API_URL}/bde/list?unique_id=ADM_BDE_MGMT&req_for=view&limit=500`, { headers: authHeaderObj() }).catch(() => null);
       }
       const list = res?.data?.data || res?.data?.bdes || [];
       if (Array.isArray(list)) {
@@ -208,7 +209,7 @@ export default function ClusterManagement({ onOpenMapWithDistrict, onOpenGoalTra
   const fetchClusters = async () => {
     setLoading(true);
     try {
-      const res = await axios.get(`${API_URL}/franchise-clusters/list`, authHeaderObj());
+      const res = await axios.get(`${API_URL}/franchise-clusters/list`, { headers: authHeaderObj() });
       if (res.data?.status === 'success') {
         setClusters(res.data.data || []);
       }
@@ -228,14 +229,14 @@ export default function ClusterManagement({ onOpenMapWithDistrict, onOpenGoalTra
     }
     setDistrictsLoading(true);
     axios
-      .get(`${API_URL}/franchise-clusters/available-districts/${selectedState}`, authHeaderObj())
+      .get(`${API_URL}/franchise-clusters/available-districts/${selectedState}`, { headers: authHeaderObj() })
       .then((res) => {
         const list = res.data?.data || res.data?.districts || [];
         if (Array.isArray(list) && list.length > 0) {
           setAvailableDistricts(list);
         } else {
           return axios
-            .get(`${API_URL}/geolocation/get-districts?state_id=${selectedState}`, authHeaderObj())
+            .get(`${API_URL}/geolocation/get-districts?state_id=${selectedState}`, { headers: authHeaderObj() })
             .then((gRes) => {
               const gList = gRes.data?.districts || gRes.data?.data || [];
               setAvailableDistricts(
@@ -254,7 +255,7 @@ export default function ClusterManagement({ onOpenMapWithDistrict, onOpenGoalTra
       .catch((err) => {
         console.error('Error fetching districts:', err);
         axios
-          .get(`${API_URL}/geolocation/get-districts?state_id=${selectedState}`, authHeaderObj())
+          .get(`${API_URL}/geolocation/get-districts?state_id=${selectedState}`, { headers: authHeaderObj() })
           .then((gRes) => {
             const gList = gRes.data?.districts || gRes.data?.data || [];
             setAvailableDistricts(
@@ -363,7 +364,7 @@ export default function ClusterManagement({ onOpenMapWithDistrict, onOpenGoalTra
 
     // Fetch existing goals for this cluster
     axios
-      .get(`${API_URL}/franchise-clusters/goals/cluster/${cluster._id}?financial_year=${initialFY}`, authHeaderObj())
+      .get(`${API_URL}/franchise-clusters/goals/cluster/${cluster._id}?financial_year=${initialFY}`, { headers: authHeaderObj() })
       .then((res) => {
         if (res.data?.status === 'success' && res.data.data) {
           const d = res.data.data;
@@ -401,17 +402,6 @@ export default function ClusterManagement({ onOpenMapWithDistrict, onOpenGoalTra
     }
     if (selectedDistricts.length === 0) {
       dispatch(setAlert({ title: 'Validation', message: 'Please select at least one District', type: 'error' }));
-      return;
-    }
-
-    if (!editingCluster && !stateWarehouse) {
-      dispatch(
-        setAlert({
-          title: 'Warehouse Required',
-          message: `A regional warehouse must be established for ${selectedStateDoc?.name || 'this state'} before creating clusters.`,
-          type: 'error',
-        })
-      );
       return;
     }
 
@@ -470,10 +460,10 @@ export default function ClusterManagement({ onOpenMapWithDistrict, onOpenGoalTra
       let savedClusterId = editingCluster?._id;
 
       if (editingCluster) {
-        await axios.put(`${API_URL}/franchise-clusters/${editingCluster._id}`, payload, authHeaderObj());
+        await axios.put(`${API_URL}/franchise-clusters/${editingCluster._id}`, payload, { headers: authHeaderObj() });
         dispatch(setAlert({ title: 'Success', message: 'Cluster updated successfully', type: 'success' }));
       } else {
-        const createRes = await axios.post(`${API_URL}/franchise-clusters/create`, payload, authHeaderObj());
+        const createRes = await axios.post(`${API_URL}/franchise-clusters/create`, payload, { headers: authHeaderObj() });
         savedClusterId = createRes?.data?.data?._id;
         dispatch(setAlert({ title: 'Success', message: 'Franchisee cluster created successfully', type: 'success' }));
       }
@@ -510,7 +500,7 @@ export default function ClusterManagement({ onOpenMapWithDistrict, onOpenGoalTra
               monthly_kit_goals: auto12Months,
               reason: auditReason || (editingCluster ? 'Updated cluster goals' : 'Initial cluster creation goals'),
             },
-            authHeaderObj()
+            { headers: authHeaderObj() }
           )
           .catch((gErr) => console.log('Goal sync note:', gErr));
       }
@@ -535,7 +525,7 @@ export default function ClusterManagement({ onOpenMapWithDistrict, onOpenGoalTra
   const handleDeleteCluster = async () => {
     if (!deletePopup.cluster) return;
     try {
-      await axios.delete(`${API_URL}/franchise-clusters/${deletePopup.cluster._id}`, authHeaderObj());
+      await axios.delete(`${API_URL}/franchise-clusters/${deletePopup.cluster._id}`, { headers: authHeaderObj() });
       dispatch(setAlert({ title: 'Deleted', message: 'Cluster deleted successfully', type: 'success' }));
       setDeletePopup({ isOpen: false, cluster: null });
       fetchClusters();
@@ -877,27 +867,7 @@ export default function ClusterManagement({ onOpenMapWithDistrict, onOpenGoalTra
                     ))}
                   </select>
 
-                  {/* Regional Warehouse Prerequisite Alert */}
-                  {selectedState && !editingCluster && !stateWarehouse && (
-                    <div className="mt-2.5 p-3.5 bg-amber-500/10 border-2 border-amber-500/40 rounded-xl space-y-2 animate-in fade-in duration-300">
-                      <div className="flex items-center gap-2 text-amber-800 font-bold text-xs">
-                        <FiAlertCircle className="text-amber-600 shrink-0" size={16} />
-                        <span>Regional Warehouse Required First</span>
-                      </div>
-                      <p className="text-[11px] text-slate-600 leading-relaxed">
-                        No regional warehouse exists for <strong>{selectedStateDoc?.name || selectedStateDoc?.state_name || 'this state'}</strong>. By company policy, a regional warehouse must be established before creating clusters in this territory.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => navigate('/admin-panel/operations/company-warehouses/add')}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-orange-600 hover:bg-orange-700 text-white rounded-lg font-bold text-xs shadow-xs transition-colors"
-                      >
-                        + Create Regional Warehouse
-                      </button>
-                    </div>
-                  )}
-
-                  {/* Regional Warehouse Verified Banner */}
+                  {/* Regional Warehouse Verified Banner (informational only if warehouse exists) */}
                   {selectedState && !editingCluster && stateWarehouse && (
                     <div className="mt-2 px-3 py-1.5 bg-emerald-50 border border-emerald-200 rounded-lg flex items-center justify-between text-xs text-emerald-800">
                       <span className="flex items-center gap-1.5 font-bold">
@@ -1419,7 +1389,7 @@ export default function ClusterManagement({ onOpenMapWithDistrict, onOpenGoalTra
                 </Button>
                 <Button
                   type="submit"
-                  disabled={submitting || (!editingCluster && selectedState && !stateWarehouse)}
+                  disabled={submitting}
                   className="px-5 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-lg font-bold text-xs shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {submitting ? 'Saving...' : editingCluster ? 'Update Cluster' : 'Create Cluster'}

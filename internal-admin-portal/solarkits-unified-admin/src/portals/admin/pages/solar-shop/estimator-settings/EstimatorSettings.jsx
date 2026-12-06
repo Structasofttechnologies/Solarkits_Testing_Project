@@ -140,7 +140,7 @@ export default function EstimatorSettings() {
   }
 
   return (
-    <div className="p-6 space-y-6 max-w-5xl mx-auto min-h-screen">
+    <div className="p-6 space-y-6 w-full min-h-screen">
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
         <div>

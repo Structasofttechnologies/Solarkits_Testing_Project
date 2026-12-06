@@ -17,6 +17,7 @@
 
 const bcrypt = require('bcrypt');
 const mongoose = require('mongoose');
+const { validateLeadEmail, validateLeadPhone } = require('../../../utils/leadValidation');
 const {
   BDEProfile,
   BDEKYC,
@@ -53,8 +54,11 @@ const {
   EpcSignupRequest,
   TrialKitOrder,
   FranchiseeCluster,
+  EpcQuote,
+  EpcQuoteFollowup,
 } = require('../../admin-panel/models/india_solarshop_db');
 const { buildGeoAndClusterResolver } = require('../../admin-panel/marketing/services/segmentGeo.service');
+const { resolveGroupAssignments } = require('../../admin-panel/marketing/services/groupCatalog.service');
 const {
   createPoDraft,
   submitPo,
@@ -69,11 +73,36 @@ const { GeoLevel0, GeoLevel1, GeoLevel2 } = require('../../admin-panel/models/ge
 const { generate_token } = require('../utils/jsonwebtoken');
 const {
   createLead,
+  validateLeadDuplicates,
   startFranchiseeSignup,
   getBdeDashboardMetrics,
 } = require('../../admin-panel/services/bde.lead.service');
 const { performGstVerification } = require('../../admin-panel/services/gst.verification.service');
 const { resolveEffectiveTarget } = require('../../admin-panel/services/franchisee.goal.service');
+const { send_mail } = require('../utils/nodemailer');
+const { sendWhatsAppOTP } = require('../utils/whatsapp');
+
+function _resolveSolarStoreLoginUrl(req) {
+  if (process.env.SOLAR_STORE_URL && process.env.SOLAR_STORE_URL.trim()) {
+    return `${process.env.SOLAR_STORE_URL.trim().replace(/\/+$/, '')}/auth/login`;
+  }
+  const reqOrigin = req?.get?.('origin') || '';
+  const urls = (process.env.FRONTEND_URLS || '')
+    .split(',')
+    .map((u) => u.trim())
+    .filter(Boolean);
+  const isLocalReq = reqOrigin.includes('localhost') || reqOrigin.includes('127.0.0.1');
+  if (isLocalReq) {
+    const localStore = urls.find((u) => u.includes('localhost:5173')) || 'http://localhost:5173';
+    return `${localStore.replace(/\/+$/, '')}/auth/login`;
+  }
+  const prodStore =
+    urls.find((u) => u.includes('store.solarkits.in')) ||
+    urls.find((u) => u.includes('solar-store')) ||
+    urls.find((u) => u.includes('solarkits.in')) ||
+    'https://store.solarkits.in';
+  return `${prodStore.replace(/\/+$/, '')}/auth/login`;
+}
 
 // Helper to mask sensitive KYC fields
 function maskAadhaar(val) {
@@ -239,6 +268,13 @@ exports.login_bde = async (req, res) => {
       return res.status(401).json({
         status: 'error',
         message: 'Invalid 4-digit PIN. Please verify or contact administrator.',
+      });
+    }
+
+    if (bde.is_archived) {
+      return res.status(403).json({
+        status: 'error',
+        message: 'Your BDE account has been archived. Please contact administrator.',
       });
     }
 
@@ -975,7 +1011,7 @@ exports.create_epc_lead = async (req, res) => {
     }
 
     // Strict validation for Indian 10-digit mobile number starting with 6, 7, 8, or 9
-    const cleanMobile = String(mobile_number || '').trim().replace(/\D/g, '');
+    const cleanMobile = String(mobile_number || '').trim().replace(/\D/g, '').slice(-10);
     if (!/^[6-9]\d{9}$/.test(cleanMobile)) {
       return res.status(400).json({
         status: 'error',
@@ -1037,15 +1073,21 @@ exports.create_epc_lead = async (req, res) => {
       });
     }
 
-    // Check duplicate in EPC accounts
-    if (cleanGst) {
-      const existingAccount = await EpcAccount.findOne({ gstin: cleanGst, deleted_at: null }).lean();
-      if (existingAccount) {
-        return res.status(409).json({
-          status: 'error',
-          message: `An onboarded EPC account with GSTIN ${cleanGst} already exists in the system.`,
-        });
-      }
+    // Check duplicate in EPC accounts (email, mobile, whatsapp, or GSTIN)
+    const acctDupOr = [
+      { email: cleanEmail },
+      { mobile: cleanMobile },
+      { whatsapp: cleanMobile },
+      { registered_whatsapp: cleanMobile },
+    ];
+    if (cleanGst) acctDupOr.push({ gstin: cleanGst });
+
+    const existingAccount = await EpcAccount.findOne({ deleted_at: null, $or: acctDupOr }).lean();
+    if (existingAccount) {
+      return res.status(409).json({
+        status: 'error',
+        message: `An onboarded EPC account (${existingAccount.company_name || existingAccount.name || existingAccount.email}) already exists with this email, mobile number, or GSTIN.`,
+      });
     }
 
     const leadId = await _generateNextEpcLeadId();
@@ -1202,8 +1244,8 @@ exports.bulk_create_epc_leads = async (req, res) => {
         .lean(),
       acctOrConds.length
         ? EpcAccount.find({ deleted_at: null, $or: acctOrConds })
-            .select('_id gstin email whatsapp registered_whatsapp status gst_verification_status company_name')
-            .lean()
+          .select('_id gstin email whatsapp registered_whatsapp status gst_verification_status company_name')
+          .lean()
         : [],
     ]);
 
@@ -1253,9 +1295,9 @@ exports.bulk_create_epc_leads = async (req, res) => {
 
     // Fetch/upsert live EpcType docs for Buyer / Verified / Registered
     const CATEGORY_DEFAULTS = {
-      buyer:          { name: 'Buyer EPC',      badge_color: 'emerald', display_order: 1, is_active: true },
-      verified_epc:   { name: 'Verified EPC',   badge_color: 'blue',    display_order: 2, is_active: true },
-      registered_epc: { name: 'Registered EPC', badge_color: 'amber',   display_order: 3, is_active: true },
+      buyer: { name: 'Buyer EPC', badge_color: 'emerald', display_order: 1, is_active: true },
+      verified_epc: { name: 'Verified EPC', badge_color: 'blue', display_order: 2, is_active: true },
+      registered_epc: { name: 'Registered EPC', badge_color: 'amber', display_order: 3, is_active: true },
     };
     const epcTypeDocs = {};
     for (const code of ['buyer', 'verified_epc', 'registered_epc']) {
@@ -1325,10 +1367,10 @@ exports.bulk_create_epc_leads = async (req, res) => {
 
       const resolvedGeo = geoResolver
         ? geoResolver.resolve({
-            stateName: rawStateName,
-            districtName: rawDistrictName,
-            clusterName: rawClusterName,
-          })
+          stateName: rawStateName,
+          districtName: rawDistrictName,
+          clusterName: rawClusterName,
+        })
         : null;
 
       const state_name = resolvedGeo?.state || rawStateName;
@@ -1373,6 +1415,8 @@ exports.bulk_create_epc_leads = async (req, res) => {
       const remarks = raw.remarks ? String(raw.remarks).trim() : defaultRemarks;
 
       // Dynamic Required & Format Validation
+      const emailCheck = validateLeadEmail(cleanEmail);
+      const phoneCheck = validateLeadPhone(raw.mobile_number, { country: 'india' });
       if (requiredSet.has('company_name') && !company_name) {
         skipped.push({ row: rowNum, company_name: 'Unnamed', mobile_number: cleanMobile, reason: 'Company Name is required' });
         continue;
@@ -1381,16 +1425,16 @@ exports.bulk_create_epc_leads = async (req, res) => {
         skipped.push({ row: rowNum, company_name: company_name || 'Unnamed', mobile_number: cleanMobile, reason: 'Contact Person is required' });
         continue;
       }
-      if ((requiredSet.has('mobile_number') || cleanMobile) && !/^[6-9]\d{9}$/.test(cleanMobile)) {
-        skipped.push({ row: rowNum, company_name: company_name || 'Unnamed', mobile_number: cleanMobile || 'Empty', reason: 'Invalid Indian 10-digit mobile number' });
+      if ((requiredSet.has('mobile_number') && !phoneCheck.valid) || (!phoneCheck.isEmpty && !phoneCheck.valid)) {
+        skipped.push({ row: rowNum, company_name: company_name || 'Unnamed', mobile_number: cleanMobile || 'Empty', reason: phoneCheck.reason || 'Invalid Indian 10-digit mobile number' });
         continue;
       }
-      if (requiredSet.has('email') && !cleanEmail) {
-        skipped.push({ row: rowNum, company_name, mobile_number: cleanMobile, reason: 'Email Address is required' });
+      if (requiredSet.has('email') && !emailCheck.valid) {
+        skipped.push({ row: rowNum, company_name, mobile_number: cleanMobile, reason: emailCheck.reason || 'Email Address is required' });
         continue;
       }
-      if (cleanEmail && !/^\S+@\S+\.\S+$/.test(cleanEmail)) {
-        skipped.push({ row: rowNum, company_name, mobile_number: cleanMobile, reason: 'Invalid email address format' });
+      if (!emailCheck.isEmpty && !emailCheck.valid) {
+        skipped.push({ row: rowNum, company_name, mobile_number: cleanMobile, reason: emailCheck.reason || 'Invalid / fake email address' });
         continue;
       }
       if (requiredSet.has('state_name') && !state_name) {
@@ -1452,6 +1496,16 @@ exports.bulk_create_epc_leads = async (req, res) => {
         skipped.push({ row: rowNum, company_name, mobile_number: cleanMobile, reason: 'GSTIN already onboarded as an EPC account' });
         continue;
       }
+      if (cleanEmail && acctByEmail.has(cleanEmail)) {
+        const acct = acctByEmail.get(cleanEmail);
+        skipped.push({ row: rowNum, company_name, mobile_number: cleanMobile, reason: `Email already onboarded as an EPC account (${acct.company_name || acct.email})` });
+        continue;
+      }
+      if (cleanMobile && acctByPhone.has(cleanMobile)) {
+        const acct = acctByPhone.get(cleanMobile);
+        skipped.push({ row: rowNum, company_name, mobile_number: cleanMobile, reason: `Mobile number already onboarded as an EPC account (${acct.company_name || cleanMobile})` });
+        continue;
+      }
 
       if (cleanMobile) seenBatchMobiles.add(cleanMobile);
       if (cleanEmail) seenBatchEmails.add(cleanEmail);
@@ -1463,6 +1517,13 @@ exports.bulk_create_epc_leads = async (req, res) => {
 
       if (state_name) stateSummary[state_name] = (stateSummary[state_name] || 0) + 1;
       if (cluster_name) clusterSummary[cluster_name] = (clusterSummary[cluster_name] || 0) + 1;
+
+      const rowGroupText = String(raw.group || raw.group_name || raw.kit_group || raw.groups || '').trim();
+      const groupMeta = await resolveGroupAssignments({
+        defaultGroupIds: default_settings.default_group_ids || (default_settings.default_group_id ? [default_settings.default_group_id] : []),
+        defaultGroupNames: default_settings.default_group_names || (default_settings.default_group_name ? [default_settings.default_group_name] : []),
+        rowGroupText
+      });
 
       validDocs.push({
         lead_id: generatedLeadId,
@@ -1486,6 +1547,9 @@ exports.bulk_create_epc_leads = async (req, res) => {
         epc_type,
         epc_type_code,
         epc_type_id,
+        group_ids: groupMeta.group_ids,
+        group_names: groupMeta.group_names,
+        kit_capacity_kw: groupMeta.kit_capacity_kw,
         custom_attributes: cleanCustomAttrs,
         created_by_bde_id: bdeId,
         current_bde_id: bdeId,
@@ -1598,7 +1662,7 @@ async function _syncOnboardedEpcAccountsToLeads(bdeId, territory) {
 exports.list_epc_leads = async (req, res) => {
   try {
     const bdeId = req.user.id;
-    const { search = '', status = '', district = '', state = '', cluster_name = '', franchisee = '', epc_type = '', page = 1, limit = 50 } = req.query;
+    const { search = '', status = '', district = '', state = '', cluster_name = '', franchisee = '', epc_type = '', group = '', page = 1, limit = 50 } = req.query;
 
     const territories = await _getBdeTerritories(bdeId);
     const territory = territories[0] || null;
@@ -1615,7 +1679,7 @@ exports.list_epc_leads = async (req, res) => {
         {
           deleted_at: null,
           $or: [{ current_bde_id: bdeId }, { assigned_bde_id: bdeId }],
-          state_name: { $nin: statePatterns, $ne: null },
+          state_name: { $nin: [...statePatterns, null, ''] },
         },
         {
           $set: {
@@ -1633,16 +1697,17 @@ exports.list_epc_leads = async (req, res) => {
     // Strictly scoped to leads belonging to this BDE
     const baseQuery = {
       deleted_at: null,
+      is_archived: { $ne: true },
       $or: [
         { current_bde_id: bdeId },
         { created_by_bde_id: bdeId },
       ],
     };
 
-    // Strictly restrict leads to BDE's assigned territory state(s)
+    // Restrict leads to BDE's assigned territory state(s), while still showing leads created/assigned with empty/missing state
     if (bdeStates.length > 0) {
       const statePatterns = bdeStates.map((s) => new RegExp(`^${s}$`, 'i'));
-      baseQuery.state_name = { $in: statePatterns };
+      baseQuery.state_name = { $in: [...statePatterns, null, ''] };
     }
 
     if (search && search.trim()) {
@@ -1681,6 +1746,14 @@ exports.list_epc_leads = async (req, res) => {
     }
     if (epc_type && epc_type !== 'all') {
       baseQuery.epc_type = new RegExp(`^${epc_type}$`, 'i');
+    }
+    if (group && group !== 'all' && group !== 'ALL') {
+      const gStr = String(group).trim();
+      const gOr = [{ group_names: new RegExp(`^${gStr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') }];
+      if (mongoose.Types.ObjectId.isValid(gStr)) {
+        gOr.push({ group_ids: new mongoose.Types.ObjectId(gStr) });
+      }
+      baseQuery.$and = [...(baseQuery.$and || []), { $or: gOr }];
     }
 
     const query = { ...baseQuery };
@@ -1805,7 +1878,7 @@ exports.update_epc_lead = async (req, res) => {
     delete updateData.created_by_bde_id;
 
     if (updateData.mobile_number !== undefined) {
-      const cleanMobile = String(updateData.mobile_number || '').trim().replace(/\D/g, '');
+      const cleanMobile = String(updateData.mobile_number || '').trim().replace(/\D/g, '').slice(-10);
       if (!/^[6-9]\d{9}$/.test(cleanMobile)) {
         return res.status(400).json({
           status: 'error',
@@ -1858,6 +1931,42 @@ exports.update_epc_lead = async (req, res) => {
             message: `State "${updateData.state_name}" is outside your assigned territories (${activeTerritories.map(t => t.state_name).join(', ')}).`,
           });
         }
+      }
+    }
+
+    // Prevent updating mobile, email, or GST to a duplicate of another EPCLead or EpcAccount
+    const dupLeadOr = [];
+    const dupAcctOr = [];
+    if (updateData.mobile_number) {
+      dupLeadOr.push({ mobile_number: updateData.mobile_number });
+      dupAcctOr.push(
+        { mobile: updateData.mobile_number },
+        { whatsapp: updateData.mobile_number },
+        { registered_whatsapp: updateData.mobile_number }
+      );
+    }
+    if (updateData.email) {
+      dupLeadOr.push({ email: updateData.email });
+      dupAcctOr.push({ email: updateData.email });
+    }
+    if (updateData.gst_number) {
+      dupLeadOr.push({ gst_number: updateData.gst_number });
+      dupAcctOr.push({ gstin: updateData.gst_number });
+    }
+    if (dupLeadOr.length > 0) {
+      const existingLead = await EPCLead.findOne({ _id: { $ne: id }, deleted_at: null, $or: dupLeadOr }).lean();
+      if (existingLead) {
+        return res.status(409).json({
+          status: 'error',
+          message: `Duplicate EPC lead detected (${existingLead.lead_id} - ${existingLead.company_name}). Email, mobile number, or GSTIN already exists.`,
+        });
+      }
+      const existingAcct = await EpcAccount.findOne({ deleted_at: null, $or: dupAcctOr }).lean();
+      if (existingAcct) {
+        return res.status(409).json({
+          status: 'error',
+          message: `An onboarded EPC account (${existingAcct.company_name || existingAcct.name || existingAcct.email}) already exists with this email, mobile number, or GSTIN.`,
+        });
       }
     }
 
@@ -2090,11 +2199,19 @@ exports.verify_epc_gstin = async (req, res) => {
     if (existingAccount) {
       return res.status(409).json({
         status: 'error',
-        message: `An EPC with GST number ${cleanGst} is already registered under "${existingAccount.name}" (Account: ${existingAccount.email}).`,
+        code: 'DUPLICATE_GSTIN',
+        message: `An EPC with GST number ${cleanGst} is already registered under "${existingAccount.company_name || existingAccount.name}" (Account: ${existingAccount.email}). You cannot onboard this GSTIN again.`,
         existing_account: {
           id: existingAccount._id,
+          gstin: existingAccount.gstin || cleanGst,
           name: existingAccount.name,
+          company_name: existingAccount.company_name || existingAccount.name,
           email: existingAccount.email,
+          mobile: existingAccount.mobile || existingAccount.whatsapp || existingAccount.registered_whatsapp || null,
+          state_name: existingAccount.state_name || null,
+          district_name: existingAccount.district_name || null,
+          status: existingAccount.status || 'approved',
+          onboarded_at: existingAccount.createdAt || null,
           franchisee: existingAccount.onboarded_by_reseller_id?.business_name || null,
         },
       });
@@ -2214,15 +2331,28 @@ exports.onboard_epc_with_gst = async (req, res) => {
 
     const cleanGst = gstin ? gstin.trim().toUpperCase() : null;
     const cleanEmail = email.trim().toLowerCase();
-    const cleanMobile = epcMobile.trim();
+    const cleanMobileRaw = epcMobile.trim();
+    const cleanMobile10 = cleanMobileRaw.replace(/\D/g, '').slice(-10);
+    const cleanMobile = cleanMobile10.length === 10 ? cleanMobile10 : cleanMobileRaw;
     const cleanName = epcCompanyName.trim();
 
-    // Duplicate Check
+    // Duplicate Check across GSTIN, Email, and Mobile/WhatsApp
+    const dupOr = [{ email: cleanEmail }];
+    if (cleanMobileRaw) {
+      dupOr.push({ mobile: cleanMobileRaw }, { whatsapp: cleanMobileRaw }, { registered_whatsapp: cleanMobileRaw });
+    }
+    if (cleanMobile10 && cleanMobile10.length === 10) {
+      dupOr.push({ mobile: cleanMobile10 }, { whatsapp: cleanMobile10 }, { registered_whatsapp: cleanMobile10 });
+    }
     if (cleanGst) {
-      const existing = await EpcAccount.findOne({ gstin: cleanGst, deleted_at: null }).lean();
-      if (existing) {
-        return res.status(409).json({ status: 'error', message: `An EPC account with GSTIN ${cleanGst} already exists.` });
-      }
+      dupOr.push({ gstin: cleanGst });
+    }
+    const existingAccount = await EpcAccount.findOne({ deleted_at: null, $or: dupOr }).lean();
+    if (existingAccount) {
+      return res.status(409).json({
+        status: 'error',
+        message: `An EPC account (${existingAccount.company_name || existingAccount.name || existingAccount.email}) already exists with this email, mobile number, or GSTIN.`,
+      });
     }
 
     const gstPrefix = cleanGst ? cleanGst.substring(0, 2) : null;
@@ -2476,10 +2606,20 @@ exports.onboard_epc_with_gst = async (req, res) => {
         signup_request_id: signupRequest._id,
         company_id: epcCompany._id,
         name: epcAccount.name,
+        company_name: epcAccount.company_name || epcAccount.name,
+        contact_person: epcAccount.contact_person,
         email: epcAccount.email,
+        mobile: epcAccount.mobile || epcAccount.whatsapp,
         gstin: epcAccount.gstin,
+        epc_type: epcAccount.epc_type,
         state_name: finalStateName,
         district_name: finalDistrictName,
+        store_login_url: _resolveSolarStoreLoginUrl(req),
+        credentials: {
+          email: cleanEmail,
+          mobile: cleanMobile,
+          password: initialPassword,
+        },
         assigned_reseller_name: assignedResellerName,
         assigned_reseller_id: assignedResellerId,
         matched_franchisee: targetFranchisee ? {
@@ -2498,6 +2638,161 @@ exports.onboard_epc_with_gst = async (req, res) => {
   } catch (err) {
     console.error('[onboard_epc_with_gst Error]', err);
     return res.status(500).json({ status: 'error', message: 'Failed to onboard EPC', error: err.message });
+  }
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 5b. SHARE EPC LOGIN CREDENTIALS TEMPLATE (WHATSAPP / EMAIL)
+// ─────────────────────────────────────────────────────────────────────────────
+exports.share_epc_credentials = async (req, res) => {
+  try {
+    const bdeId = req.user?.id || req.user?._id;
+    const {
+      epc_account_id,
+      channel = 'both', // 'whatsapp' | 'email' | 'both'
+      email,
+      mobile,
+      company_name,
+      contact_person,
+      gstin,
+      password,
+      login_url,
+    } = req.body || {};
+
+    const selectedChannel = String(channel || '').toLowerCase();
+    if (!['whatsapp', 'email', 'both'].includes(selectedChannel)) {
+      return res.status(400).json({ status: 'error', message: 'Invalid share channel. Use whatsapp, email, or both.' });
+    }
+
+    let epcDoc = null;
+    if (epc_account_id && mongoose.Types.ObjectId.isValid(epc_account_id)) {
+      epcDoc = await EpcAccount.findById(epc_account_id).lean();
+    }
+
+    const targetCompany = (company_name || epcDoc?.company_name || epcDoc?.name || '').trim();
+    const targetContact = (contact_person || epcDoc?.contact_person || targetCompany || 'Partner').trim();
+    const targetEmail = (email || epcDoc?.email || '').trim().toLowerCase();
+    const targetMobileRaw = (mobile || epcDoc?.whatsapp || epcDoc?.mobile || '').trim();
+    const targetMobile10 = targetMobileRaw.replace(/\D/g, '').slice(-10);
+    const targetGstin = (gstin || epcDoc?.gstin || '').trim().toUpperCase();
+    const storeLoginUrl = (login_url || _resolveSolarStoreLoginUrl(req)).trim();
+    const effectivePassword = (password || '').trim();
+
+    if (!effectivePassword) {
+      return res.status(400).json({ status: 'error', message: 'Login password is required to share credentials.' });
+    }
+
+    const wantEmail = selectedChannel === 'email' || selectedChannel === 'both';
+    const wantWhatsapp = selectedChannel === 'whatsapp' || selectedChannel === 'both';
+
+    if (wantEmail && !targetEmail) {
+      return res.status(400).json({ status: 'error', message: 'EPC email address is required to send via Email.' });
+    }
+    if (wantWhatsapp && targetMobile10.length !== 10) {
+      return res.status(400).json({ status: 'error', message: 'Valid 10-digit WhatsApp/Mobile number is required to send via WhatsApp.' });
+    }
+
+    const results = {
+      email: wantEmail ? { attempted: true, sent: false, recipient: targetEmail, error: null } : { attempted: false },
+      whatsapp: wantWhatsapp ? { attempted: true, sent: false, recipient: targetMobile10, error: null } : { attempted: false },
+    };
+
+    if (wantEmail) {
+      try {
+        const subject = `Welcome to SolarKits Store — Login Credentials for ${targetCompany || 'Your EPC Account'}`;
+        const htmlBody = `
+          <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f1f5f9; padding: 32px 16px; color: #0f172a;">
+            <div style="max-width: 580px; margin: 0 auto; background: #ffffff; border-radius: 18px; overflow: hidden; border: 1px solid #e2e8f0; box-shadow: 0 12px 30px rgba(15, 23, 42, 0.08);">
+              <div style="background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); padding: 26px 28px; text-align: center; border-bottom: 4px solid #f97316;">
+                <div style="display: inline-block; background: #ffffff; color: #0f172a; font-weight: 900; font-size: 20px; letter-spacing: 0.5px; padding: 8px 18px; border-radius: 10px; margin-bottom: 10px;">
+                  SOLAR<span style="color: #f97316;">KITS</span>
+                </div>
+                <p style="color: #cbd5e1; margin: 4px 0 0 0; font-size: 13px;">Direct Solar Store • EPC Partner Onboarding</p>
+              </div>
+              <div style="padding: 28px;">
+                <p style="margin: 0 0 12px 0; font-size: 15px;">Dear <strong>${targetContact}</strong>,</p>
+                <p style="margin: 0 0 20px 0; font-size: 14px; color: #475569; line-height: 1.6;">
+                  Congratulations! Your EPC contractor account for <strong>${targetCompany}</strong>${targetGstin ? ` (GSTIN: <code>${targetGstin}</code>)` : ''} is now active with Direct Solar Store procurement access.
+                </p>
+                <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 14px; padding: 18px 20px; margin-bottom: 22px;">
+                  <div style="font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: #2563eb; margin-bottom: 12px;">Your Solar Store Login Credentials</div>
+                  <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
+                    <tr><td style="padding: 6px 0; color: #64748b;">Login Portal:</td><td style="padding: 6px 0; font-weight: 700;"><a href="${storeLoginUrl}" style="color: #2563eb; text-decoration: none;">${storeLoginUrl}</a></td></tr>
+                    <tr><td style="padding: 6px 0; color: #64748b;">Login Email:</td><td style="padding: 6px 0; font-family: monospace; font-weight: 700;">${targetEmail}</td></tr>
+                    ${targetMobile10 ? `<tr><td style="padding: 6px 0; color: #64748b;">Login Mobile:</td><td style="padding: 6px 0; font-family: monospace; font-weight: 700;">${targetMobile10}</td></tr>` : ''}
+                    <tr><td style="padding: 6px 0; color: #64748b;">Password:</td><td style="padding: 6px 0; font-family: monospace; font-weight: 800; color: #1d4ed8;">${effectivePassword}</td></tr>
+                  </table>
+                </div>
+                <div style="text-align: center; margin: 24px 0 8px 0;">
+                  <a href="${storeLoginUrl}" style="display: inline-block; background: #2563eb; color: #ffffff; font-weight: 700; font-size: 14px; padding: 13px 28px; border-radius: 12px; text-decoration: none;">
+                    Login to SolarKits Store →
+                  </a>
+                </div>
+              </div>
+              <div style="background: #f8fafc; padding: 16px 24px; text-align: center; border-top: 1px solid #e2e8f0; font-size: 11px; color: #94a3b8;">
+                Sent by ${req.user?.full_name || 'SolarKits BDE Team'} • &copy; ${new Date().getFullYear()} SolarKits
+              </div>
+            </div>
+          </div>
+        `;
+        await send_mail(targetEmail, subject, htmlBody);
+        results.email.sent = true;
+      } catch (emailErr) {
+        results.email.error = emailErr.message || 'Email delivery failed';
+      }
+    }
+
+    if (wantWhatsapp) {
+      try {
+        const waMessage = [
+          `*SOLARKITS — EPC Store Access Activated*`,
+          ``,
+          `Hello *${targetContact}*,`,
+          `Your EPC account for *${targetCompany}*${targetGstin ? ` (GSTIN: ${targetGstin})` : ''} is now active on the SolarKits Store!`,
+          ``,
+          `*Login Credentials:*`,
+          `• Portal Link: ${storeLoginUrl}`,
+          `• Email: ${targetEmail || 'N/A'}`,
+          `• Mobile: ${targetMobile10}`,
+          `• Password: ${effectivePassword}`,
+          ``,
+          `Click the link above to log in and start ordering solar kits.`,
+        ].join('\n');
+        await sendWhatsAppOTP(targetMobile10, waMessage);
+        results.whatsapp.sent = true;
+      } catch (waErr) {
+        results.whatsapp.error = waErr.message || 'WhatsApp delivery failed';
+      }
+    }
+
+    const anySent = results.email.sent || results.whatsapp.sent;
+
+    await BDEActivityLog.create({
+      bde_id: bdeId,
+      actor_type: 'bde',
+      actor_id: bdeId,
+      actor_name: req.user?.full_name || 'BDE Representative',
+      action: 'EPC_CREDENTIALS_SHARED',
+      notes: `Shared EPC credentials for "${targetCompany}" via ${selectedChannel} (Email sent: ${Boolean(results.email.sent)}, WhatsApp sent: ${Boolean(results.whatsapp.sent)}).`,
+    });
+
+    if (!anySent) {
+      return res.status(502).json({
+        status: 'error',
+        message: 'Failed to send credentials on selected channel(s). Please check delivery settings or use manual share.',
+        results,
+      });
+    }
+
+    return res.status(200).json({
+      status: 'success',
+      message: 'EPC login credentials shared successfully.',
+      results,
+      store_login_url: storeLoginUrl,
+    });
+  } catch (err) {
+    console.error('[share_epc_credentials Error]', err);
+    return res.status(500).json({ status: 'error', message: 'Failed to share EPC credentials', error: err.message });
   }
 };
 
@@ -2722,6 +3017,7 @@ exports.get_my_franchisees = async (req, res) => {
 
     const query = {
       deleted_at: null,
+      is_archived: { $ne: true },
       $or: [{ bde_id: bdeId }, { original_bde_id: bdeId }],
     };
     if (stateName) {
@@ -2743,7 +3039,7 @@ exports.get_franchisee_performance = async (req, res) => {
     const territory = await _getBdeTerritoryScope(bdeId);
     const stateName = territory?.state_name;
 
-    const query = { deleted_at: null };
+    const query = { deleted_at: null, is_archived: { $ne: true } };
     if (stateName) {
       query.$or = [{ bde_id: bdeId }, { 'address.state_name': new RegExp(`^${stateName}$`, 'i') }];
     } else {
@@ -3016,6 +3312,7 @@ exports.get_territory_order_history = async (req, res) => {
     }
     const territoryEpcs = await EpcAccount.find({
       deleted_at: null,
+      is_archived: { $ne: true },
       $or: [
         { bde_id: bdeId },
         ...(stateName ? [{ 'primaryLocation.state': new RegExp('^' + stateName + '$', 'i') }, { working_states: new RegExp('^' + stateName + '$', 'i') }] : [])
@@ -3320,7 +3617,7 @@ exports.get_franchisee_ranking = async (req, res) => {
     const territory = await _getBdeTerritoryScope(bdeId);
     const stateName = territory?.state_name;
 
-    const query = { deleted_at: null };
+    const query = { deleted_at: null, is_archived: { $ne: true } };
     if (stateName) {
       query.$or = [{ bde_id: bdeId }, { 'address.state_name': new RegExp(`^${stateName}$`, 'i') }];
     } else {
@@ -3484,6 +3781,7 @@ exports.list_bde_leads = async (req, res) => {
         { created_by_bde_id: bdeId },
       ],
       deleted_at: null,
+      is_archived: { $ne: true },
     };
 
     if (stage && stage.trim()) {
@@ -3537,6 +3835,18 @@ exports.get_bde_lead_detail = async (req, res) => {
 
 exports.update_bde_lead = async (req, res) => {
   try {
+    const body = req.body || {};
+    if (body.mobile_number !== undefined || body.email !== undefined || body.gst_number !== undefined) {
+      const dupCheck = await validateLeadDuplicates({
+        mobile_number: body.mobile_number,
+        email: body.email,
+        gst_number: body.gst_number,
+        excludeLeadId: req.params.id,
+      });
+      if (dupCheck.isDuplicate) {
+        return res.status(409).json({ status: 'error', message: dupCheck.message });
+      }
+    }
     const lead = await BDELead.findOneAndUpdate(
       {
         _id: req.params.id,
@@ -3545,7 +3855,7 @@ exports.update_bde_lead = async (req, res) => {
           { created_by_bde_id: req.user.id },
         ],
       },
-      { $set: req.body },
+      { $set: body },
       { new: true }
     );
     return res.status(200).json({ status: 'success', message: 'Lead updated', data: lead });
@@ -3882,6 +4192,7 @@ exports.get_bde_onboarded_epcs = async (req, res) => {
 
     const query = {
       deleted_at: null,
+      is_archived: { $ne: true },
       $or: orConditions,
     };
 
@@ -4450,6 +4761,7 @@ exports.get_franchisee_epc_buyers = async (req, res) => {
     // 2. Also fetch active EPC accounts assigned to this franchisee or onboarded by this BDE
     const epcQuery = {
       deleted_at: null,
+      is_archived: { $ne: true },
       $or: [
         { primary_reseller_id: franchiseeId },
         { onboarded_by_reseller_id: franchiseeId },
@@ -4944,36 +5256,169 @@ exports.get_bde_po_detail = async (req, res) => {
  */
 exports.get_sidebar_counts = async (req, res) => {
   try {
-    const bdeId = req.bde?._id;
+    const bdeId = req.bde?._id || req.user?.id;
     if (!bdeId) {
       return res.status(401).json({ success: false, message: 'BDE unauthorized' });
     }
 
-    const [unreadNotifs, epcLeadsCount, franchiseeLeadsCount] = await Promise.all([
-      BDENotification.countDocuments({
-        bde_id: bdeId,
-        is_read: false,
-      }).catch(() => 0),
+    const territories = await _getBdeTerritories(bdeId).catch(() => []);
+    const territory = territories[0] || (await _getBdeTerritoryScope(bdeId).catch(() => null));
+    const stateName = territory?.state_name;
+    const bdeStates = [...new Set(territories.map((t) => t.state_name?.trim()).filter(Boolean))];
+    const statePatterns = bdeStates.map((s) => new RegExp(`^${s}$`, 'i'));
+    const fQuery = { deleted_at: null };
+    const fOr = [{ bde_id: bdeId }, { original_bde_id: bdeId }];
+    if (stateName) fOr.push({ 'address.state_name': new RegExp(`^${stateName}$`, 'i') });
+    fQuery.$or = fOr;
 
-      EPCLead.countDocuments({
-        $or: [{ assigned_bde_id: bdeId }, { current_bde_id: bdeId }],
-        deleted_at: null,
-        status: { $nin: ['onboarded', 'converted'] },
-      }).catch(() => 0),
+    const franchisees = await Reseller.find(fQuery).select('_id').lean().catch(() => []);
+    const fIds = franchisees.map((f) => f._id);
 
-      BDELead.countDocuments({
-        bde_id: bdeId,
-        stage: { $nin: ['converted_won', 'lost'] },
-        deleted_at: null,
-      }).catch(() => 0),
+    const endOfToday = new Date();
+    endOfToday.setHours(23, 59, 59, 999);
+    const last7Days = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+
+    const epcLeadScope = {
+      $or: [{ current_bde_id: bdeId }, { created_by_bde_id: bdeId }],
+      deleted_at: null,
+      is_archived: { $ne: true },
+      ...(statePatterns.length > 0 ? { state_name: { $in: [...statePatterns, null, ''] } } : {}),
+    };
+    const bdeLeadScope = {
+      $or: [{ current_bde_id: bdeId }, { created_by_bde_id: bdeId }],
+      deleted_at: null,
+      is_archived: { $ne: true },
+    };
+    const epcAccountScope = {
+      deleted_at: null,
+      is_archived: { $ne: true },
+      $or: [{ onboarded_by_bde_id: bdeId }, { assigned_bde_id: bdeId }],
+    };
+    const trialKitScope = {
+      order_status: { $ne: 'cancelled' },
+      'cancellation.is_cancelled': { $ne: true },
+      $or: [
+        { bde_id: bdeId },
+        ...(stateName ? [{ 'delivery_details.shipping_address.state': new RegExp(`^${stateName}$`, 'i') }] : []),
+      ],
+    };
+    const quoteScope = {
+      deleted_at: null,
+      $or: [{ bde_id: bdeId }, ...(fIds.length > 0 ? [{ franchisee_id: { $in: fIds } }] : [])],
+    };
+    const followupScope = {
+      $or: [{ bde_id: bdeId }, ...(fIds.length > 0 ? [{ franchisee_id: { $in: fIds } }] : [])],
+    };
+    const poScope = {
+      deleted_at: null,
+      order_type: { $in: ['po_order', 'bulk_po'] },
+      $or: [
+        { created_by_role: 'BDE', 'status_history.changed_by': bdeId },
+        ...(fIds.length > 0 ? [{ franchisee_id: { $in: fIds } }, { reseller_id: { $in: fIds } }] : []),
+      ],
+    };
+    const orderScope = {
+      deleted_at: null,
+      $or: [
+        { created_by: bdeId },
+        ...(fIds.length > 0 ? [{ reseller_id: { $in: fIds } }, { franchisee_id: { $in: fIds } }] : []),
+      ],
+    };
+    const storeSetupScope = {
+      $or: [
+        { current_bde_id: bdeId },
+        { original_bde_id: bdeId },
+        ...(fIds.length > 0 ? [{ franchisee_id: { $in: fIds } }] : []),
+      ],
+    };
+
+    const [
+      notificationsTotal,
+      unreadNotifs,
+      goalsTotal,
+      goalsActive,
+      franchiseeTotal,
+      franchiseePending,
+      epcLeadsTotal,
+      epcLeadsPending,
+      epcOnboardedTotal,
+      epcOnboardingPending,
+      trialKitTotal,
+      trialKitPending,
+      quotesTotal,
+      quotesPending,
+      followupsTotal,
+      followupsDue,
+      poTotal,
+      poPending,
+      epcAnalyticsNew,
+      ordersTotal,
+      ordersPending,
+      storeSetupTotal,
+      storeSetupPending,
+    ] = await Promise.all([
+      BDENotification.countDocuments({ bde_id: bdeId }).catch(() => 0),
+      BDENotification.countDocuments({ bde_id: bdeId, is_read: false }).catch(() => 0),
+      BDEGoal.countDocuments({ bde_id: bdeId }).catch(() => 0),
+      BDEGoal.countDocuments({ bde_id: bdeId, status: 'active' }).catch(() => 0),
+      BDELead.countDocuments(bdeLeadScope).catch(() => 0),
+      BDELead.countDocuments({ ...bdeLeadScope, lead_status: { $nin: ['completed', 'converted', 'onboarded', 'rejected', 'lost'] } }).catch(() => 0),
+      EPCLead.countDocuments(epcLeadScope).catch(() => 0),
+      EPCLead.countDocuments({ ...epcLeadScope, lead_status: { $nin: ['Onboarded', 'Assigned to Franchisee', 'Closed', 'Not Interested'] } }).catch(() => 0),
+      EpcAccount.countDocuments(epcAccountScope).catch(() => 0),
+      EpcAccount.countDocuments({ ...epcAccountScope, status: 'pending' }).catch(() => 0),
+      TrialKitOrder.countDocuments(trialKitScope).catch(() => 0),
+      TrialKitOrder.countDocuments({ ...trialKitScope, order_status: { $in: ['pending', 'placed', 'processing', 'confirmed'] } }).catch(() => 0),
+      EpcQuote.countDocuments(quoteScope).catch(() => 0),
+      EpcQuote.countDocuments({ ...quoteScope, status: { $in: ['draft', 'pending', 'sent'] } }).catch(() => 0),
+      EpcQuoteFollowup.countDocuments(followupScope).catch(() => 0),
+      EpcQuoteFollowup.countDocuments({ ...followupScope, status: { $in: ['scheduled', 'rescheduled'] }, next_follow_up_date: { $lte: endOfToday } }).catch(() => 0),
+      FpoOrder.countDocuments(poScope).catch(() => 0),
+      FpoOrder.countDocuments({ ...poScope, status: { $in: ['DRAFT', 'PENDING', 'SUBMITTED', 'PAYMENT_PENDING'] } }).catch(() => 0),
+      EpcAccount.countDocuments({ ...epcAccountScope, created_at: { $gte: last7Days } }).catch(() => 0),
+      FpoOrder.countDocuments(orderScope).catch(() => 0),
+      FpoOrder.countDocuments({ ...orderScope, status: { $in: ['PENDING', 'PROCESSING', 'CONFIRMED'] } }).catch(() => 0),
+      StoreSetup.countDocuments(storeSetupScope).catch(() => 0),
+      StoreSetup.countDocuments({ ...storeSetupScope, status: { $in: ['not_started', 'employee_assigned', 'in_progress', 'due_soon', 'delayed', 'delay_approval_pending'] } }).catch(() => 0),
     ]);
+
+    const tabs = {
+      '/': { total: goalsTotal, pending: goalsActive, label: goalsActive > 0 ? `${goalsActive} active goal${goalsActive > 1 ? 's' : ''}` : 'All goals' },
+      '/leads': { total: franchiseeTotal, pending: franchiseePending, label: franchiseePending > 0 ? `${franchiseePending} active franchisee lead${franchiseePending > 1 ? 's' : ''} pending` : 'All leads settled' },
+      '/epc-leads': { total: epcLeadsTotal, pending: epcLeadsPending, label: epcLeadsPending > 0 ? `${epcLeadsPending} EPC lead${epcLeadsPending > 1 ? 's' : ''} pending onboarding` : 'All EPC leads settled' },
+      '/epc-onboarding': { total: epcOnboardedTotal, pending: epcOnboardingPending, label: epcOnboardingPending > 0 ? `${epcOnboardingPending} EPC approval${epcOnboardingPending > 1 ? 's' : ''} pending` : 'All EPCs verified' },
+      '/trial-kit-funnel': { total: trialKitTotal, pending: trialKitPending, label: trialKitPending > 0 ? `${trialKitPending} trial kit${trialKitPending > 1 ? 's' : ''} in progress` : 'No pending trial kits' },
+      '/epc-quotes': { total: quotesTotal, pending: quotesPending, label: quotesPending > 0 ? `${quotesPending} quote${quotesPending > 1 ? 's' : ''} pending action` : 'All quotes closed' },
+      '/epc-quote-followups': { total: followupsTotal, pending: followupsDue, label: followupsDue > 0 ? `${followupsDue} follow-up${followupsDue > 1 ? 's' : ''} due today` : 'No due follow-ups' },
+      '/purchase-orders': { total: poTotal, pending: poPending, label: poPending > 0 ? `${poPending} PO${poPending > 1 ? 's' : ''} pending` : 'No pending POs' },
+      '/epc-analytics': { total: epcOnboardedTotal, pending: epcAnalyticsNew, label: epcAnalyticsNew > 0 ? `${epcAnalyticsNew} new EPC${epcAnalyticsNew > 1 ? 's' : ''} in last 7d` : 'Tracked EPCs' },
+      '/order-history': { total: ordersTotal, pending: ordersPending, label: ordersPending > 0 ? `${ordersPending} active order${ordersPending > 1 ? 's' : ''}` : 'All orders completed' },
+      '/ranking': { total: fIds.length, pending: 0, label: `${fIds.length} territory franchisees` },
+      '/store-setup': { total: storeSetupTotal, pending: storeSetupPending, label: storeSetupPending > 0 ? `${storeSetupPending} store setup${storeSetupPending > 1 ? 's' : ''} pending` : 'All setups completed' },
+      '/notifications': { total: notificationsTotal, pending: unreadNotifs, label: unreadNotifs > 0 ? `${unreadNotifs} unread notification${unreadNotifs > 1 ? 's' : ''}` : 'All caught up' },
+    };
+
+    const tab_alerts = [
+      { path: '/epc-leads', tab: 'EPC Leads', count: epcLeadsPending, message: `${epcLeadsPending} EPC lead${epcLeadsPending > 1 ? 's' : ''} pending follow-up / onboarding`, severity: 'amber' },
+      { path: '/leads', tab: 'Franchisee Leads', count: franchiseePending, message: `${franchiseePending} franchisee lead${franchiseePending > 1 ? 's' : ''} in pipeline`, severity: 'blue' },
+      { path: '/epc-onboarding', tab: 'EPC Onboarding', count: epcOnboardingPending, message: `${epcOnboardingPending} EPC onboarding${epcOnboardingPending > 1 ? 's' : ''} pending verification`, severity: 'amber' },
+      { path: '/epc-quote-followups', tab: 'Quote Follow-ups', count: followupsDue, message: `${followupsDue} quote follow-up${followupsDue > 1 ? 's' : ''} due today or overdue`, severity: 'red' },
+      { path: '/epc-quotes', tab: 'EPC Quotes', count: quotesPending, message: `${quotesPending} EPC quote${quotesPending > 1 ? 's' : ''} awaiting response`, severity: 'blue' },
+      { path: '/trial-kit-funnel', tab: 'Trial Kit Funnel', count: trialKitPending, message: `${trialKitPending} trial kit order${trialKitPending > 1 ? 's' : ''} in progress`, severity: 'amber' },
+      { path: '/purchase-orders', tab: 'Purchase Orders (PO)', count: poPending, message: `${poPending} purchase order${poPending > 1 ? 's' : ''} pending completion`, severity: 'amber' },
+      { path: '/store-setup', tab: 'Store Setup', count: storeSetupPending, message: `${storeSetupPending} store setup${storeSetupPending > 1 ? 's' : ''} pending / in progress`, severity: 'blue' },
+      { path: '/epc-analytics', tab: 'EPC Analytics', count: epcAnalyticsNew, message: `${epcAnalyticsNew} new EPC${epcAnalyticsNew > 1 ? 's' : ''} onboarded in the last 7 days`, severity: 'emerald' },
+      { path: '/order-history', tab: 'Order History & Kits', count: ordersPending, message: `${ordersPending} active order${ordersPending > 1 ? 's' : ''} in progress`, severity: 'blue' },
+    ].filter((a) => a.count > 0);
 
     return res.status(200).json({
       success: true,
       counts: {
         unread_notifications: unreadNotifs,
-        epc_leads: epcLeadsCount,
-        franchisee_leads: franchiseeLeadsCount,
+        epc_leads: epcLeadsPending,
+        franchisee_leads: franchiseePending,
+        tabs,
+        tab_alerts,
       },
     });
   } catch (error) {
@@ -4983,5 +5428,92 @@ exports.get_sidebar_counts = async (req, res) => {
       message: 'Failed to retrieve BDE sidebar counts',
       error: error.message,
     });
+  }
+};
+
+const { createArchiveRequestForEntity } = require('../../admin-panel/controller/archive.management.handler');
+
+const _submitBdeArchiveRequest = async ({ req, res, entityType, id, defaultReason }) => {
+  const bdeId = req.bde?._id;
+  if (!bdeId) {
+    return res.status(401).json({ success: false, message: 'BDE unauthorized' });
+  }
+  const { reason } = req.body || {};
+  const result = await createArchiveRequestForEntity({
+    entityType,
+    id,
+    requestedById: bdeId,
+    requestedByRole: 'bde',
+    requestedByName: req.bde.full_name || req.bde.email || 'BDE',
+    reason: reason ? String(reason).trim() : defaultReason,
+  });
+
+  return res.status(200).json({
+    success: true,
+    pending_approval: true,
+    already_pending: result.alreadyPending,
+    message: result.alreadyPending
+      ? 'Archive request is already pending Admin approval.'
+      : 'Archive request submitted for Admin approval. Record stays active until Admin approves.',
+  });
+};
+
+exports.archive_epc_by_bde = async (req, res) => {
+  try {
+    return await _submitBdeArchiveRequest({
+      req,
+      res,
+      entityType: 'epc_account',
+      id: req.params.id,
+      defaultReason: 'Archived by BDE',
+    });
+  } catch (error) {
+    console.error('[archive_epc_by_bde Error]', error);
+    return res.status(error.statusCode || 500).json({ success: false, message: error.message || 'Failed to submit EPC archive request' });
+  }
+};
+
+exports.archive_franchisee_by_bde = async (req, res) => {
+  try {
+    return await _submitBdeArchiveRequest({
+      req,
+      res,
+      entityType: 'reseller',
+      id: req.params.id,
+      defaultReason: 'Archived by BDE',
+    });
+  } catch (error) {
+    console.error('[archive_franchisee_by_bde Error]', error);
+    return res.status(error.statusCode || 500).json({ success: false, message: error.message || 'Failed to submit Franchisee archive request' });
+  }
+};
+
+exports.archive_bde_lead = async (req, res) => {
+  try {
+    return await _submitBdeArchiveRequest({
+      req,
+      res,
+      entityType: 'bde_lead',
+      id: req.params.id,
+      defaultReason: 'Archived by BDE',
+    });
+  } catch (error) {
+    console.error('[archive_bde_lead Error]', error);
+    return res.status(error.statusCode || 500).json({ success: false, message: error.message || 'Failed to submit Franchisee Lead archive request' });
+  }
+};
+
+exports.archive_epc_lead = async (req, res) => {
+  try {
+    return await _submitBdeArchiveRequest({
+      req,
+      res,
+      entityType: 'epc_lead',
+      id: req.params.id,
+      defaultReason: 'Archived by BDE',
+    });
+  } catch (error) {
+    console.error('[archive_epc_lead Error]', error);
+    return res.status(error.statusCode || 500).json({ success: false, message: error.message || 'Failed to submit EPC Lead archive request' });
   }
 };

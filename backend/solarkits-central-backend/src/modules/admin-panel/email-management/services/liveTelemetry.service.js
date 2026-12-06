@@ -1,0 +1,774 @@
+const { EmailLog, EmailQuota, EmailProvider, EmailPayment, seedInitialDataIfEmpty } = require('../models');
+const { MarketingSender, MarketingDeliveryLog, MarketingCampaign } = require('../../marketing/models');
+
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+
+const getIstDayStartUtc = (date = new Date()) => {
+  const istNow = new Date(date.getTime() + IST_OFFSET_MS);
+  const istMidnight = Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate(), 0, 0, 0, 0);
+  return new Date(istMidnight - IST_OFFSET_MS);
+};
+
+const getIstMonthStartUtc = (date = new Date()) => {
+  const istNow = new Date(date.getTime() + IST_OFFSET_MS);
+  const istMonthFirst = Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), 1, 0, 0, 0, 0);
+  return new Date(istMonthFirst - IST_OFFSET_MS);
+};
+
+const formatIstDateKey = (date = new Date()) => {
+  const ist = new Date(new Date(date).getTime() + IST_OFFSET_MS);
+  return ist.toISOString().slice(0, 10);
+};
+
+const normalizeCanonicalProvider = (rawProvider = '') => {
+  const tok = String(rawProvider || '').trim().toLowerCase();
+  if (tok === 'resend') return 'resend';
+  if (tok === 'aws_ses' || tok === 'ses') return 'aws_ses';
+  if (tok === 'smtp' || tok === 'gmail_smtp' || tok === 'nodemailer') return 'smtp';
+  if (tok === 'sender') return 'resend';
+  return tok || 'smtp';
+};
+
+const resolveSmtpMeta = (smtpHost = '') => {
+  const host = String(smtpHost || '').toLowerCase();
+  if (host.includes('brevo') || host.includes('sendinblue')) {
+    return {
+      label: 'Brevo SMTP Relay (Free 300/day)',
+      defaultDaily: 300,
+      defaultMonthly: 0,
+      topupUrl: 'https://app.brevo.com/account/billing',
+      pricingUrl: 'https://www.brevo.com/pricing/',
+      paidPreview: {
+        title: 'Paid Brevo Starter Plan',
+        lines: ['5,000+ emails / month', 'No 300/day sending cap', 'Paid transactional + campaign throughput']
+      }
+    };
+  }
+  if (host.includes('gmail')) {
+    return {
+      label: 'Gmail SMTP Relay (500/day Free Limit)',
+      defaultDaily: 500,
+      defaultMonthly: 0,
+      topupUrl: 'https://workspace.google.com/pricing',
+      pricingUrl: 'https://workspace.google.com/pricing',
+      paidPreview: {
+        title: 'Google Workspace Paid Plan',
+        lines: ['2,000 emails / day relay limit', 'Custom business domain reputation', 'Higher attachment & API limits']
+      }
+    };
+  }
+  if (host.includes('zoho')) {
+    return {
+      label: 'Zoho Mail SMTP Relay',
+      defaultDaily: 250,
+      defaultMonthly: 0,
+      topupUrl: 'https://mail.zoho.com/biz/upgrade.do',
+      pricingUrl: 'https://www.zoho.com/mail/zohomail-pricing.html',
+      paidPreview: {
+        title: 'Zoho Mail Paid Business Plan',
+        lines: ['Up to 1,000+ emails / day', 'Domain-verified higher limits']
+      }
+    };
+  }
+  if (host.includes('hostinger')) {
+    return {
+      label: 'Hostinger SMTP Relay',
+      defaultDaily: 500,
+      defaultMonthly: 0,
+      topupUrl: 'https://hpanel.hostinger.com',
+      pricingUrl: 'https://www.hostinger.com/email-hosting',
+      paidPreview: {
+        title: 'Hostinger Business Email Paid',
+        lines: ['1,000+ emails / day per mailbox', 'Higher concurrent SMTP throughput']
+      }
+    };
+  }
+  return {
+    label: 'Dedicated SMTP Relay',
+    defaultDaily: 500,
+    defaultMonthly: 0,
+    topupUrl: 'https://resend.com/pricing',
+    pricingUrl: 'https://resend.com/pricing',
+    paidPreview: {
+      title: 'Paid Dedicated SMTP Plan',
+      lines: ['2,000–50,000+ emails / day', 'No free relay throttle']
+    }
+  };
+};
+
+const PROVIDER_META = {
+  resend: {
+    key: 'resend',
+    name: 'Resend',
+    subtitle: 'Primary API Email Dispatcher',
+    defaultDaily: 100,
+    defaultMonthly: 3000,
+    defaultPlanName: 'Resend Free Plan (100/day • 3,000/month)',
+    topupUrl: 'https://resend.com/settings/billing',
+    pricingUrl: 'https://resend.com/pricing',
+    isTestingDefault: false,
+    paidPreview: {
+      title: 'Resend Pro Paid Plan (Upgrade karne par)',
+      lines: ['50,000 emails / month', 'No 100/day daily limit cap', 'Starts around $20/mo on resend.com']
+    }
+  },
+  aws_ses: {
+    key: 'aws_ses',
+    name: 'AWS SES',
+    subtitle: 'Amazon Simple Email Service',
+    defaultDaily: 200,
+    defaultMonthly: 0,
+    defaultPlanName: 'AWS SES Free Sandbox (200/24h)',
+    topupUrl: 'https://console.aws.amazon.com/ses/home#/account',
+    pricingUrl: 'https://aws.amazon.com/ses/pricing/',
+    isTestingDefault: true,
+    paidPreview: {
+      title: 'AWS SES Production / Paid Access (Upgrade karne par)',
+      lines: ['50,000+ emails / day (AWS Production Quota)', 'No 200/24h Sandbox testing restriction', 'Pay-as-you-go (~$0.10 per 1,000 emails)']
+    }
+  },
+  smtp: {
+    key: 'smtp',
+    name: 'SMTP',
+    subtitle: 'Backup / Direct SMTP Relay',
+    defaultDaily: 500,
+    defaultMonthly: 0,
+    defaultPlanName: 'Gmail SMTP Relay (500/day Free Limit)',
+    topupUrl: 'https://workspace.google.com/pricing',
+    pricingUrl: 'https://workspace.google.com/pricing',
+    isTestingDefault: true,
+    paidPreview: {
+      title: 'Paid Workspace / SMTP Relay (Upgrade karne par)',
+      lines: ['2,000 emails / day', 'Dedicated business sending reputation']
+    }
+  }
+};
+
+/**
+ * Resolve configured sender profiles dynamically from MarketingSender, EmailProvider, and .env.
+ */
+async function resolveDynamicProvidersState() {
+  const [marketingSenders, emailProviders] = await Promise.all([
+    MarketingSender.find({ type: 'email' }).sort({ is_default: -1, updated_at: -1 }).lean().catch(() => []),
+    EmailProvider.find({ provider_key: { $in: ['resend', 'aws_ses', 'smtp'] } }).lean().catch(() => [])
+  ]);
+
+  const epMap = new Map(emailProviders.map((p) => [p.provider_key, p]));
+  const result = {};
+
+  for (const key of ['resend', 'aws_ses', 'smtp']) {
+    const matchedSenders = marketingSenders.filter((s) => normalizeCanonicalProvider(s.email_provider) === key);
+    const activeSenders = matchedSenders.filter((s) => ['active', 'connected'].includes(String(s.status || '').toLowerCase()));
+    const primarySender = activeSenders[0] || matchedSenders[0] || null;
+    const epDoc = epMap.get(key) || null;
+
+    let isConfigured = activeSenders.length > 0 || matchedSenders.length > 0;
+    let senderEmail = primarySender?.sender_email || epDoc?.credentials?.from_email || '';
+    let senderName = primarySender?.sender_name || primarySender?.name || epDoc?.credentials?.from_name || '';
+    let replyToEmail = primarySender?.reply_to_email || '';
+    let smtpHost = primarySender?.smtp_host || epDoc?.credentials?.host || '';
+    let awsRegion = primarySender?.aws_region || epDoc?.credentials?.region || '';
+
+    if (key === 'resend') {
+      const envKey = String(process.env.RESEND_API_KEY || '').trim();
+      const envFrom = String(process.env.RESEND_FROM_EMAIL || '').trim();
+      if (!isConfigured && (envKey || epDoc?.credentials?.api_key)) {
+        isConfigured = true;
+      }
+      if (!senderEmail && envFrom) senderEmail = envFrom;
+      if (!senderName) senderName = process.env.RESEND_FROM_NAME || 'SolarKits Marketing';
+      if (!replyToEmail) replyToEmail = process.env.RESEND_REPLY_TO || '';
+    } else if (key === 'aws_ses') {
+      const envAws = Boolean(process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY);
+      const docAws = Boolean(epDoc?.credentials?.access_key_id && epDoc?.credentials?.secret_access_key);
+      if (!isConfigured && (envAws || docAws)) {
+        isConfigured = true;
+      }
+      if (!awsRegion) awsRegion = process.env.AWS_REGION || 'ap-south-1';
+      if (!senderEmail && process.env.AWS_SES_FROM_EMAIL) senderEmail = process.env.AWS_SES_FROM_EMAIL;
+    } else if (key === 'smtp') {
+      const envHost = String(process.env.SMTP_HOST || '').trim();
+      const envUser = String(process.env.SMTP_USER || process.env.NODEMAILER_USER || '').trim();
+      const docSmtp = Boolean(epDoc?.credentials?.host && epDoc?.credentials?.user);
+      if (!isConfigured && ((envHost && envUser) || docSmtp)) {
+        isConfigured = true;
+      }
+      if (!smtpHost && envHost) smtpHost = envHost;
+      if (!senderEmail) senderEmail = process.env.FROM_EMAIL || envUser || '';
+      if (!senderName) senderName = process.env.FROM_NAME || 'SolarKits SMTP';
+    }
+
+    result[key] = {
+      key,
+      is_configured: isConfigured,
+      is_default: Boolean(primarySender?.is_default || epDoc?.is_default),
+      status: activeSenders.length > 0 ? 'active' : isConfigured ? (primarySender?.status || 'configured') : 'not_configured',
+      sender_email: senderEmail,
+      sender_name: senderName,
+      reply_to_email: replyToEmail,
+      smtp_host: smtpHost,
+      aws_region: awsRegion,
+      senders: matchedSenders.map((s) => ({
+        _id: s._id,
+        name: s.name,
+        sender_name: s.sender_name,
+        sender_email: s.sender_email,
+        purpose: s.purpose,
+        status: s.status,
+        is_default: Boolean(s.is_default),
+        last_tested_at: s.last_tested_at || null
+      }))
+    };
+  }
+
+  return result;
+}
+
+/**
+ * Read ALL genuine non-simulated email dispatches from BOTH MarketingDeliveryLog and EmailLog.
+ */
+async function loadRealDeliveryLogs() {
+  const [mktLogs, coreLogs, allSenders, allCampaigns] = await Promise.all([
+    MarketingDeliveryLog.find({
+      channel: 'email',
+      simulated: { $ne: true },
+      status: { $ne: 'skipped_unsubscribed' }
+    })
+      .sort({ created_at: -1 })
+      .lean()
+      .catch(() => []),
+    EmailLog.find({
+      message_id: { $not: /^sim-/i }
+    })
+      .sort({ created_at: -1 })
+      .lean()
+      .catch(() => []),
+    MarketingSender.find({ type: 'email' })
+      .select('_id name sender_name sender_email email_provider')
+      .lean()
+      .catch(() => []),
+    MarketingCampaign
+      ? MarketingCampaign.find({}).select('_id panel').lean().catch(() => [])
+      : []
+  ]);
+
+  const senderById = new Map(allSenders.map((s) => [String(s._id), s]));
+  const campaignPanelMap = new Map((allCampaigns || []).map((c) => [String(c._id), c.panel || 'epc_marketing']));
+
+  const normalizedMkt = mktLogs.map((l) => {
+    const senderDoc = l.sender_id ? senderById.get(String(l.sender_id)) : null;
+    const providerKey = normalizeCanonicalProvider(l.provider || senderDoc?.email_provider || 'resend');
+    const rawStatus = String(l.status || '').toLowerCase();
+    const status = rawStatus === 'sent' ? 'delivered' : rawStatus || 'queued';
+    return {
+      _id: String(l._id),
+      source: 'marketing_delivery_log',
+      recipient: l.recipient_email || '-',
+      recipient_name: l.recipient_name || '',
+      subject: l.subject_or_template || 'Marketing Dispatch',
+      provider: providerKey,
+      panel: l.campaign_id ? (campaignPanelMap.get(String(l.campaign_id)) || 'epc_marketing') : 'epc_marketing',
+      from_email: senderDoc?.sender_email || (providerKey === 'resend' ? process.env.RESEND_FROM_EMAIL || 'marketing@solarkits.in' : ''),
+      from_name: senderDoc?.sender_name || senderDoc?.name || '',
+      purpose: l.source_type === 'campaign' ? 'marketing' : l.source_type || 'marketing',
+      status,
+      raw_status: rawStatus,
+      message_id: l.message_id || '',
+      error_message: l.error_message || null,
+      created_at: l.dispatched_at || l.created_at
+    };
+  });
+
+  const normalizedCore = coreLogs.map((l) => {
+    const providerKey = normalizeCanonicalProvider(l.provider);
+    return {
+      _id: String(l._id),
+      source: 'email_log',
+      recipient: l.recipient || '-',
+      recipient_name: l.recipient_name || '',
+      subject: l.subject || '',
+      provider: providerKey,
+      panel: l.panel || '',
+      from_email:
+        l.payload_metadata?.from_email ||
+        (providerKey === 'resend'
+          ? process.env.RESEND_FROM_EMAIL || ''
+          : providerKey === 'smtp'
+          ? process.env.FROM_EMAIL || process.env.SMTP_USER || ''
+          : process.env.AWS_SES_FROM_EMAIL || ''),
+      from_name: l.payload_metadata?.from_name || '',
+      purpose: l.purpose || 'transactional',
+      status: l.status || 'queued',
+      raw_status: l.status || 'queued',
+      message_id: l.message_id || '',
+      error_message: l.error_message || null,
+      is_resend_eligible: l.is_resend_eligible,
+      is_locked_bounce: l.is_locked_bounce,
+      created_at: l.created_at
+    };
+  });
+
+  return [...normalizedMkt, ...normalizedCore].sort(
+    (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+  );
+}
+
+/**
+ * Build live quota + usage cards for Resend, AWS SES, and SMTP.
+ */
+async function buildUnifiedProviderCards(panelFilter = '') {
+  await seedInitialDataIfEmpty();
+
+  const [quotaDocs, providerStates, logs] = await Promise.all([
+    EmailQuota.find({ provider: { $in: ['resend', 'aws_ses', 'smtp'] } }).lean(),
+    resolveDynamicProvidersState(),
+    loadRealDeliveryLogs()
+  ]);
+
+  const quotaMap = new Map(quotaDocs.map((q) => [q.provider, q]));
+  const todayStart = getIstDayStartUtc(new Date());
+  const monthStart = getIstMonthStartUtc(new Date());
+
+  const cards = ['resend', 'aws_ses', 'smtp'].map((key) => {
+    const meta = PROVIDER_META[key];
+    const pState = providerStates[key] || { is_configured: false, senders: [] };
+    const qDoc = quotaMap.get(key) || {};
+    const smtpMeta = key === 'smtp' ? resolveSmtpMeta(pState.smtp_host) : null;
+
+    const pLogs = logs.filter((l) => l.provider === key);
+    const todayLogs = pLogs.filter((l) => l.created_at && new Date(l.created_at) >= todayStart);
+    const monthLogs = pLogs.filter((l) => l.created_at && new Date(l.created_at) >= monthStart);
+
+    const countStats = (arr) => {
+      const delivered = arr.filter((x) => ['delivered', 'sent', 'accepted'].includes(x.status)).length;
+      const failed = arr.filter((x) => x.status === 'failed').length;
+      const bounced = arr.filter((x) => x.status === 'bounced').length;
+      return {
+        used: delivered,
+        delivered,
+        failed,
+        bounced,
+        attempts: arr.length
+      };
+    };
+
+    const todayStats = countStats(todayLogs);
+    const monthStats = countStats(monthLogs);
+    const allTimeStats = countStats(pLogs);
+
+    const buildPanelStats = (panelKey) => {
+      const pMonth = countStats(monthLogs.filter((l) => l.panel === panelKey));
+      const pToday = countStats(todayLogs.filter((l) => l.panel === panelKey));
+      const pAll = countStats(pLogs.filter((l) => l.panel === panelKey));
+      const cfgAlloc = qDoc.panel_allocations?.[panelKey] || {};
+      const allocated = Number(cfgAlloc.allocated_limit || 0);
+      const used = Math.max(pMonth.used, Number(cfgAlloc.used_count || 0));
+      const remaining = Math.max(0, allocated - used);
+      return {
+        panel: panelKey,
+        allocated_limit: allocated,
+        used_count: used,
+        today_used: pToday.used,
+        failed: pMonth.failed,
+        all_time_sent: pAll.used,
+        remaining_count: remaining,
+        usage_pct: allocated > 0 ? Math.min(100, Math.round((used / allocated) * 100)) : 0,
+        is_exhausted: Boolean(qDoc.is_panel_split_enabled && remaining <= 0)
+      };
+    };
+
+    const panelBreakdown = {
+      lead_marketing: buildPanelStats('lead_marketing'),
+      epc_marketing: buildPanelStats('epc_marketing')
+    };
+    const isPanelSplitEnabled = Boolean(qDoc.is_panel_split_enabled);
+    const activePanelStats =
+      panelFilter && ['lead_marketing', 'epc_marketing'].includes(panelFilter)
+        ? panelBreakdown[panelFilter]
+        : null;
+
+    const explicitPaid = qDoc.plan_tier === 'paid';
+    const dailyLimitRaw = Number(
+      qDoc.daily_limit !== undefined
+        ? qDoc.daily_limit
+        : smtpMeta
+        ? smtpMeta.defaultDaily
+        : meta.defaultDaily
+    );
+    const monthlyLimitRaw = Number(
+      qDoc.monthly_limit !== undefined
+        ? qDoc.monthly_limit
+        : smtpMeta
+        ? smtpMeta.defaultMonthly
+        : meta.defaultMonthly
+    );
+
+    const inferredPaid =
+      explicitPaid ||
+      (key === 'resend' && monthlyLimitRaw > 3000) ||
+      (key === 'aws_ses' && dailyLimitRaw > 200) ||
+      (key === 'smtp' && dailyLimitRaw > 500);
+    const planTier = inferredPaid ? 'paid' : 'free';
+
+    const dailyLimit = dailyLimitRaw;
+    const hasDailyCap = key === 'resend' && planTier === 'paid' && dailyLimit <= 0 ? false : true;
+    const hasMonthlyCap = monthlyLimitRaw > 0;
+    const monthlyLimit = monthlyLimitRaw;
+
+    const dailyRemaining = hasDailyCap && dailyLimit > 0 ? Math.max(0, dailyLimit - todayStats.used) : 0;
+    const monthlyRemaining = hasMonthlyCap ? Math.max(0, monthlyLimit - monthStats.used) : 0;
+
+    const dailyPct = hasDailyCap && dailyLimit > 0 ? Math.min(100, Math.round((todayStats.used / dailyLimit) * 100)) : 0;
+    const monthlyPct = hasMonthlyCap && monthlyLimit > 0 ? Math.min(100, Math.round((monthStats.used / monthlyLimit) * 100)) : 0;
+
+    const resetPeriod = qDoc.reset_period || (key === 'resend' ? 'monthly' : 'rolling_24h');
+    const primaryLimit = resetPeriod === 'rolling_24h' || !hasMonthlyCap ? dailyLimit : monthlyLimit;
+    const primaryUsed = resetPeriod === 'rolling_24h' || !hasMonthlyCap ? todayStats.used : monthStats.used;
+    const primaryRemaining = resetPeriod === 'rolling_24h' || !hasMonthlyCap ? dailyRemaining : monthlyRemaining;
+    const threshold = Number(qDoc.low_quota_threshold || (key === 'resend' ? 20 : 40));
+
+    const isDailyExhausted = hasDailyCap && dailyLimit >= 0 && dailyRemaining <= 0;
+    const isMonthlyExhausted = hasMonthlyCap && monthlyRemaining <= 0;
+    const isExhausted = isDailyExhausted || isMonthlyExhausted;
+    const isLow =
+      isExhausted ||
+      (hasDailyCap && dailyLimit > 0 && dailyRemaining <= Math.min(threshold, Math.ceil(dailyLimit * 0.2))) ||
+      (hasMonthlyCap && monthlyLimit > 0 && monthlyRemaining <= Math.min(threshold * 5, Math.ceil(monthlyLimit * 0.15)));
+
+    const topupUrl = qDoc.topup_url || smtpMeta?.topupUrl || meta.topupUrl;
+    const pricingUrl = qDoc.pricing_url || smtpMeta?.pricingUrl || meta.pricingUrl;
+    const isPrimaryActive = Boolean(pState.is_default && pState.is_configured);
+
+    return {
+      provider: key,
+      provider_name: meta.name,
+      subtitle: meta.subtitle,
+      plan_tier: planTier,
+      plan_name: qDoc.plan_name || smtpMeta?.label || meta.defaultPlanName,
+      is_configured: pState.is_configured,
+      is_default: pState.is_default,
+      is_primary_active: isPrimaryActive,
+      is_testing_mode: Boolean(qDoc.is_testing_mode ?? (planTier === 'free' ? meta.isTestingDefault : false)),
+      status: pState.status,
+      sender_email: pState.sender_email || '',
+      sender_name: pState.sender_name || '',
+      reply_to_email: pState.reply_to_email || '',
+      smtp_host: pState.smtp_host || '',
+      aws_region: pState.aws_region || '',
+      senders: pState.senders || [],
+      reset_period: resetPeriod,
+      low_quota_threshold: threshold,
+      has_daily_cap: hasDailyCap,
+      has_monthly_cap: hasMonthlyCap,
+      paid_plan_preview: smtpMeta?.paidPreview || meta.paidPreview || null,
+
+      // Explicit Day-wise + Month-wise Breakdown (Resend Free Plan 100/day & 3000/mo, AWS Free Sandbox 200/24h, SMTP Backup)
+      daily: {
+        limit: dailyLimit,
+        used: activePanelStats ? activePanelStats.today_used : todayStats.used,
+        failed: activePanelStats ? activePanelStats.failed : todayStats.failed,
+        remaining: dailyRemaining,
+        usage_pct: dailyPct
+      },
+      monthly: {
+        limit: isPanelSplitEnabled && activePanelStats ? activePanelStats.allocated_limit : monthlyLimit,
+        used: activePanelStats ? activePanelStats.used_count : monthStats.used,
+        failed: activePanelStats ? activePanelStats.failed : monthStats.failed,
+        remaining: isPanelSplitEnabled && activePanelStats ? activePanelStats.remaining_count : monthlyRemaining,
+        usage_pct: isPanelSplitEnabled && activePanelStats ? activePanelStats.usage_pct : monthlyPct
+      },
+      all_time: {
+        sent: activePanelStats ? activePanelStats.all_time_sent : allTimeStats.used,
+        failed: allTimeStats.failed,
+        bounced: allTimeStats.bounced,
+        attempts: allTimeStats.attempts,
+        delivery_rate_pct:
+          allTimeStats.attempts > 0 ? Number(((allTimeStats.delivered / allTimeStats.attempts) * 100).toFixed(1)) : 100
+      },
+
+      // Panel-wise quota allocation & analytics
+      is_panel_split_enabled: isPanelSplitEnabled,
+      active_panel_filter: panelFilter || '',
+      panel_allocations: panelBreakdown,
+      global_monthly_limit: monthlyLimit,
+      global_monthly_used: monthStats.used,
+      global_monthly_remaining: monthlyRemaining,
+
+      // Backward-compatible summary fields for existing cards
+      allocated_limit: isPanelSplitEnabled && activePanelStats ? activePanelStats.allocated_limit : primaryLimit,
+      used_count: isPanelSplitEnabled && activePanelStats ? activePanelStats.used_count : primaryUsed,
+      remaining_count: isPanelSplitEnabled && activePanelStats ? activePanelStats.remaining_count : primaryRemaining,
+      usage_percentage:
+        isPanelSplitEnabled && activePanelStats
+          ? activePanelStats.usage_pct
+          : primaryLimit > 0
+            ? Math.min(100, Math.round((primaryUsed / primaryLimit) * 100))
+            : 0,
+
+      is_daily_exhausted: isDailyExhausted,
+      is_monthly_exhausted: isPanelSplitEnabled && activePanelStats ? activePanelStats.is_exhausted : isMonthlyExhausted,
+      is_exhausted: isPanelSplitEnabled && activePanelStats ? activePanelStats.is_exhausted : isExhausted,
+      is_low: isLow,
+      topup_url: topupUrl,
+      pricing_url: pricingUrl,
+      topup_label:
+        key === 'resend'
+          ? 'Top Up / Upgrade Resend Plan'
+          : key === 'aws_ses'
+          ? 'AWS SES Console / Request Limit Increase'
+          : 'Upgrade SMTP Provider Plan',
+      last_synced_at: new Date()
+    };
+  });
+
+  const activeCard =
+    cards.find((c) => c.is_default && c.is_configured) ||
+    cards.find((c) => c.status === 'active' && c.is_configured) ||
+    cards.find((c) => c.provider === 'resend' && c.is_configured) ||
+    cards.find((c) => c.is_configured) ||
+    cards[0];
+
+  return cards.map((c) => ({
+    ...c,
+    is_primary_active: Boolean(activeCard && c.provider === activeCard.provider)
+  }));
+}
+
+/**
+ * Full Email Management Dashboard Overview (zero fake/seeded metrics).
+ */
+async function getUnifiedDashboardOverview() {
+  const [providerCards, logs, payments] = await Promise.all([
+    buildUnifiedProviderCards(),
+    loadRealDeliveryLogs(),
+    EmailPayment.find().sort({ created_at: -1 }).lean()
+  ]);
+
+  const todayStart = getIstDayStartUtc(new Date());
+  const todayLogs = logs.filter((l) => l.created_at && new Date(l.created_at) >= todayStart);
+
+  const sentToday = todayLogs.length;
+  const deliveredToday = todayLogs.filter((l) => l.status === 'delivered' || l.status === 'accepted').length;
+  const failedToday = todayLogs.filter((l) => l.status === 'failed').length;
+  const bouncedToday = todayLogs.filter((l) => l.status === 'bounced').length;
+
+  const totalAttempts = logs.length;
+  const totalDelivered = logs.filter((l) => l.status === 'delivered' || l.status === 'accepted').length;
+  const totalFailed = logs.filter((l) => l.status === 'failed').length;
+  const totalBounced = logs.filter((l) => l.status === 'bounced').length;
+
+  const deliveryRate = totalAttempts > 0 ? Number(((totalDelivered / totalAttempts) * 100).toFixed(1)) : 100;
+  const bounceRate = totalAttempts > 0 ? Number(((totalBounced / totalAttempts) * 100).toFixed(1)) : 0;
+
+  // Show ONLY the active primary marketing dispatcher quota in top summary (never mix inactive/backup Gmail SMTP caps like 500 -> 600)
+  const activePrimaryCard =
+    providerCards.find((c) => c.is_default && c.is_configured) ||
+    providerCards.find((c) => c.status === 'active' && c.is_configured) ||
+    providerCards.find((c) => c.provider === 'resend' && c.is_configured) ||
+    providerCards.find((c) => c.is_configured) ||
+    providerCards[0];
+
+  const totalDailyAllocated = activePrimaryCard ? activePrimaryCard.daily.limit : 0;
+  const totalDailyUsed = activePrimaryCard ? activePrimaryCard.daily.used : 0;
+  const totalDailyRemaining = activePrimaryCard ? activePrimaryCard.daily.remaining : 0;
+
+  const totalMonthlyAllocated = activePrimaryCard ? (activePrimaryCard.has_monthly_cap ? activePrimaryCard.monthly.limit : activePrimaryCard.daily.limit) : 0;
+  const totalMonthlyUsed = activePrimaryCard ? (activePrimaryCard.has_monthly_cap ? activePrimaryCard.monthly.used : activePrimaryCard.daily.used) : 0;
+  const totalMonthlyRemaining = activePrimaryCard ? (activePrimaryCard.has_monthly_cap ? activePrimaryCard.monthly.remaining : activePrimaryCard.daily.remaining) : 0;
+
+  let totalInvoiced = 0;
+  let totalPaid = 0;
+  let totalPending = 0;
+  payments.forEach((p) => {
+    totalInvoiced += p.amount_invoiced || 0;
+    totalPaid += p.amount_paid || 0;
+    totalPending += p.amount_pending || 0;
+  });
+
+  // 14-day live trends
+  const trendsMap = {};
+  for (let i = 13; i >= 0; i--) {
+    const d = new Date(Date.now() - i * 86400000);
+    const dk = formatIstDateKey(d);
+    trendsMap[dk] = { date: dk, sent: 0, delivered: 0, failed: 0, bounced: 0 };
+  }
+  logs.forEach((l) => {
+    if (!l.created_at) return;
+    const dk = formatIstDateKey(l.created_at);
+    if (trendsMap[dk]) {
+      trendsMap[dk].sent += 1;
+      if (l.status === 'delivered' || l.status === 'accepted') trendsMap[dk].delivered += 1;
+      else if (l.status === 'failed') trendsMap[dk].failed += 1;
+      else if (l.status === 'bounced') trendsMap[dk].bounced += 1;
+    }
+  });
+
+  return {
+    kpis: {
+      today: {
+        sent: sentToday,
+        delivered: deliveredToday,
+        failed: failedToday,
+        bounced: bouncedToday
+      },
+      all_time: {
+        total_sent: totalAttempts,
+        delivered: totalDelivered,
+        failed: totalFailed,
+        bounced: totalBounced,
+        delivery_rate_pct: deliveryRate,
+        bounce_rate_pct: bounceRate
+      },
+      quota: {
+        allocated: totalMonthlyAllocated,
+        used: totalMonthlyUsed,
+        remaining: totalMonthlyRemaining,
+        usage_pct: totalMonthlyAllocated > 0 ? Math.min(100, Math.round((totalMonthlyUsed / totalMonthlyAllocated) * 100)) : 0,
+        daily: {
+          allocated: totalDailyAllocated,
+          used: totalDailyUsed,
+          remaining: totalDailyRemaining,
+          usage_pct: totalDailyAllocated > 0 ? Math.min(100, Math.round((totalDailyUsed / totalDailyAllocated) * 100)) : 0
+        }
+      },
+      financials: {
+        invoiced: totalInvoiced,
+        paid: totalPaid,
+        pending: totalPending,
+        currency: 'INR'
+      }
+    },
+    active_provider: activePrimaryCard || null,
+    provider_cards: providerCards,
+    trends: Object.values(trendsMap),
+    recent_activity: logs.slice(0, 15)
+  };
+}
+
+/**
+ * Filterable unified logs list.
+ */
+async function getUnifiedLogs({
+  page = 1,
+  limit = 15,
+  search = '',
+  provider = 'all',
+  status = 'all',
+  purpose = 'all',
+  startDate = '',
+  endDate = ''
+} = {}) {
+  let logs = await loadRealDeliveryLogs();
+
+  if (search) {
+    const q = search.trim().toLowerCase();
+    logs = logs.filter(
+      (l) =>
+        String(l.recipient || '').toLowerCase().includes(q) ||
+        String(l.subject || '').toLowerCase().includes(q) ||
+        String(l.from_email || '').toLowerCase().includes(q) ||
+        String(l.message_id || '').toLowerCase().includes(q)
+    );
+  }
+
+  if (provider && provider !== 'all') {
+    const pNorm = normalizeCanonicalProvider(provider);
+    logs = logs.filter((l) => l.provider === pNorm);
+  }
+
+  if (status && status !== 'all') {
+    const sNorm = String(status).toLowerCase();
+    logs = logs.filter((l) => l.status === sNorm || l.raw_status === sNorm);
+  }
+
+  if (purpose && purpose !== 'all') {
+    const puNorm = String(purpose).toLowerCase();
+    logs = logs.filter((l) => String(l.purpose || '').toLowerCase() === puNorm);
+  }
+
+  if (startDate || endDate) {
+    const sTime = startDate ? new Date(startDate).getTime() : null;
+    const eDate = endDate ? new Date(endDate) : null;
+    if (eDate) eDate.setHours(23, 59, 59, 999);
+    const eTime = eDate ? eDate.getTime() : null;
+    logs = logs.filter((l) => {
+      const t = l.created_at ? new Date(l.created_at).getTime() : 0;
+      if (sTime && t < sTime) return false;
+      if (eTime && t > eTime) return false;
+      return true;
+    });
+  }
+
+  const pageNum = Math.max(1, parseInt(page, 10) || 1);
+  const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 15));
+  const total = logs.length;
+  const pages = Math.ceil(total / limitNum) || 1;
+  const slice = logs.slice((pageNum - 1) * limitNum, pageNum * limitNum);
+
+  return {
+    logs: slice,
+    pagination: {
+      page: pageNum,
+      limit: limitNum,
+      total,
+      pages
+    }
+  };
+}
+
+/**
+ * Unified 30-day & per-provider deliverability analytics.
+ */
+async function getUnifiedDeliverabilityAnalytics() {
+  const [overview, logs] = await Promise.all([getUnifiedDashboardOverview(), loadRealDeliveryLogs()]);
+
+  const trendsMap = {};
+  for (let i = 29; i >= 0; i--) {
+    const d = new Date(Date.now() - i * 86400000);
+    const dk = formatIstDateKey(d);
+    trendsMap[dk] = { date: dk, sent: 0, delivered: 0, failed: 0, bounced: 0 };
+  }
+  logs.forEach((l) => {
+    if (!l.created_at) return;
+    const dk = formatIstDateKey(l.created_at);
+    if (trendsMap[dk]) {
+      trendsMap[dk].sent += 1;
+      if (l.status === 'delivered' || l.status === 'accepted') trendsMap[dk].delivered += 1;
+      else if (l.status === 'failed') trendsMap[dk].failed += 1;
+      else if (l.status === 'bounced') trendsMap[dk].bounced += 1;
+    }
+  });
+
+  const providers = ['resend', 'aws_ses', 'smtp'].map((p) => {
+    const sub = logs.filter((l) => l.provider === p);
+    const sent = sub.length;
+    const delivered = sub.filter((x) => x.status === 'delivered' || x.status === 'accepted').length;
+    const failed = sub.filter((x) => x.status === 'failed').length;
+    const bounced = sub.filter((x) => x.status === 'bounced').length;
+    return {
+      provider: p,
+      provider_name: PROVIDER_META[p].name,
+      sent,
+      delivered,
+      failed,
+      bounced,
+      delivery_rate: sent > 0 ? Math.round((delivered / sent) * 100) : 100
+    };
+  });
+
+  return {
+    metrics: overview.kpis.all_time,
+    trends: Object.values(trendsMap),
+    providers
+  };
+}
+
+module.exports = {
+  buildUnifiedProviderCards,
+  getUnifiedDashboardOverview,
+  getUnifiedLogs,
+  getUnifiedDeliverabilityAnalytics,
+  loadRealDeliveryLogs,
+  resolveDynamicProvidersState,
+  normalizeCanonicalProvider
+};

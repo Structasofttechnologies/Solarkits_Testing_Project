@@ -31,8 +31,10 @@ import {
   Save,
   Shield,
   Percent,
+  Archive,
 } from 'lucide-react';
 import api from '../services/api';
+import ArchiveEpcModal from '../components/ArchiveEpcModal';
 
 export default function BdeEpcAnalytics() {
   const [filters, setFilters] = useState({
@@ -60,6 +62,7 @@ export default function BdeEpcAnalytics() {
 
   // Active view tab
   const [activeTab, setActiveTab] = useState('all');
+  const [archiveTarget, setArchiveTarget] = useState(null);
   const [abandonmentSubTab, setAbandonmentSubTab] = useState('byKit');
   const [repeatSubTab, setRepeatSubTab] = useState('byKit');
 
@@ -975,13 +978,24 @@ export default function BdeEpcAnalytics() {
                       <td className="py-3 px-3 text-right font-black text-rose-600">{e.abandonmentRatio}</td>
                       <td className="py-3 px-3 text-right font-bold text-emerald-600">{e.ordersCount}</td>
                       <td className="py-3 px-3 text-right">
-                        <button
-                          onClick={() => handleOpenDrawer(e.id)}
-                          className="inline-flex items-center gap-1 px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg text-[11px] shadow-2xs transition cursor-pointer"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          <span>Profile</span>
-                        </button>
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            onClick={() => handleOpenDrawer(e.id)}
+                            className="inline-flex items-center gap-1 px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg text-[11px] shadow-2xs transition cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>Profile</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setArchiveTarget(e)}
+                            title="Archive EPC"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 font-bold rounded-lg text-[11px] transition cursor-pointer"
+                          >
+                            <Archive className="w-3.5 h-3.5" />
+                            <span>Archive</span>
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))
@@ -1163,6 +1177,12 @@ export default function BdeEpcAnalytics() {
           </div>
         </div>
       )}
+
+      <ArchiveEpcModal
+        epc={archiveTarget}
+        onClose={() => setArchiveTarget(null)}
+        onArchived={() => fetchData()}
+      />
     </div>
   );
 }

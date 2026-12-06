@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { getUserData } from "@/features/user.slice";
+import { refreshAccessToken } from "@/features/auth.slice";
 import Loader from "@/components/Loader";
 import { getAuthPortalUrl } from "@/utils/resolveApiUrl";
 
@@ -21,8 +22,7 @@ export default function ProtectedRoutes({ basePath } = {}) {
   const [fetchCompleted, setFetchCompleted] = useState(false);
 
   useEffect(() => {
-    if (hasFetchedUser.current) return;
-    hasFetchedUser.current = true;
+    if (fetchCompleted) return;
 
     let mounted = true;
 
@@ -41,7 +41,10 @@ export default function ProtectedRoutes({ basePath } = {}) {
         const isServerDown = err === 'SERVER_DOWN' || err?.message === 'Network Error';
         if (!mounted) return;
         if (isServerDown) {
-          setServerError(true);
+          // Only block the entire screen if we don't already have a valid cached session
+          if (!auth || !user) {
+            setServerError(true);
+          }
           // start retry loop if not already started
           if (!retryInterval.current) {
             retryInterval.current = setInterval(async () => {
@@ -73,6 +76,32 @@ export default function ProtectedRoutes({ basePath } = {}) {
         retryInterval.current = null;
       }
     };
+  }, [dispatch, fetchCompleted]);
+
+  // Proactive silent token refresh before JWT expiry (prevents unexpected 10-17 min logouts)
+  useEffect(() => {
+    const checkAndRefresh = () => {
+      try {
+        const raw = localStorage.getItem("login");
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        const token = parsed?.token || (typeof parsed === "string" ? parsed : null);
+        if (!token) return;
+        const parts = token.replace(/^Bearer\s+/i, "").split(".");
+        if (parts.length !== 3) return;
+        const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
+        if (!payload?.exp) return;
+        const msLeft = payload.exp * 1000 - Date.now();
+        if (msLeft > 0 && msLeft < 5 * 60 * 1000) {
+          dispatch(refreshAccessToken());
+        }
+      } catch {
+        // ignore decode errors
+      }
+    };
+
+    const timer = setInterval(checkAndRefresh, 60 * 1000);
+    return () => clearInterval(timer);
   }, [dispatch]);
 
   useEffect(() => {
@@ -94,9 +123,21 @@ export default function ProtectedRoutes({ basePath } = {}) {
     // Resolve the active portal base path so marketing routes are not forced back to /admin-panel
     const resolvedBasePath =
       basePath ||
-      (location.pathname.startsWith('/marketing-panel') ? '/marketing-panel' : '/admin-panel');
+      (location.pathname.startsWith('/lead-marketing-panel')
+        ? '/lead-marketing-panel'
+        : location.pathname.startsWith('/marketing-panel')
+          ? '/marketing-panel'
+          : location.pathname.startsWith('/boskit-admin')
+            ? '/boskit-admin'
+            : '/admin-panel');
     const defaultHomePath =
-      resolvedBasePath === '/marketing-panel' ? '/marketing-panel/dashboard' : `${resolvedBasePath}/home`;
+      resolvedBasePath === '/lead-marketing-panel'
+        ? '/lead-marketing-panel/dashboard'
+        : resolvedBasePath === '/marketing-panel'
+          ? '/marketing-panel/dashboard'
+          : resolvedBasePath === '/boskit-admin'
+            ? '/boskit-admin/dashboard'
+            : `${resolvedBasePath}/home`;
 
     // Check for a saved intended redirect (e.g. deep-link opened in new tab)
     const intendedRedirect = sessionStorage.getItem('intended_redirect');
@@ -121,7 +162,7 @@ export default function ProtectedRoutes({ basePath } = {}) {
     }
   }, [fetchCompleted, auth, user, serverError, loading, basePath, location.pathname, navigate]);
 
-  if (loading && !fetchCompleted && status === 'idle' && status === 'loading') return <Loader />;
+  if (!fetchCompleted || loading) return <Loader />;
 
   if (serverError) {
     return (
@@ -131,6 +172,8 @@ export default function ProtectedRoutes({ basePath } = {}) {
       </div>
     );
   }
+
+  if (!auth || !user) return <Loader />;
 
   return <Outlet />;
 }

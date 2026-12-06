@@ -11,7 +11,7 @@ export const fetchPipelineStatus = async (country = 'india') => {
   try {
     const res = await axios.get(`${API_BASE}/solarshop/pipeline-status?country=${encodeURIComponent(country)}`, {
       headers: authHeaderObj(),
-      timeout: 8000,
+      timeout: 120000,
     });
     return res.data?.data || null;
   } catch (error) {
@@ -27,7 +27,7 @@ export const fetchSidebarCounts = async (country = 'india') => {
   try {
     const res = await axios.get(`${API_BASE}/solarshop/sidebar-counts?country=${encodeURIComponent(country)}`, {
       headers: authHeaderObj(),
-      timeout: 8000,
+      timeout: 120000,
     });
     return res.data?.data || null;
   } catch (error) {

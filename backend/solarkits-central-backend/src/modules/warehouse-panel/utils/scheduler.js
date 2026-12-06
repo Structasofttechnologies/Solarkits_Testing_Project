@@ -1,8 +1,6 @@
 const { CompanyWarehouse } = require('../models/company_warehouse_db');
 
 const startScheduler = () => {
-  console.log("⏰ Warehouse Profile Auto-Submit Scheduler initialized.");
-  
   setInterval(async () => {
     try {
       const now = new Date();

@@ -120,11 +120,10 @@ export default function ResendManagement() {
       {/* Feedback Alert */}
       {feedback && (
         <div
-          className={`p-4 rounded-xl text-xs font-semibold flex items-center justify-between ${
-            feedback.type === "success"
+          className={`p-4 rounded-xl text-xs font-semibold flex items-center justify-between ${feedback.type === "success"
               ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
               : "bg-red-50 text-red-800 border border-red-200"
-          }`}
+            }`}
         >
           <span>{feedback.text}</span>
           <button onClick={() => setFeedback(null)} className="text-slate-400 hover:text-slate-600">×</button>
@@ -143,7 +142,7 @@ export default function ResendManagement() {
             className="border border-slate-200 rounded-lg px-2.5 py-1 text-xs bg-white focus:outline-none"
           >
             <option value="all">All Providers</option>
-            <option value="sender">Sender.net</option>
+            <option value="resend">Resend</option>
             <option value="aws_ses">AWS SES</option>
             <option value="smtp">Standard SMTP</option>
           </select>

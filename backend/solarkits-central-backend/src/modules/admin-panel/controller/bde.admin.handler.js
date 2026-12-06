@@ -1296,7 +1296,7 @@ exports.assign_goals = async (req, res) => {
       return res.status(400).json({ status: 'error', message: 'BDE ID is required' });
     }
 
-    const bdeQuery = { deleted_at: null };
+    const bdeQuery = { deleted_at: null, is_archived: { $ne: true } };
     if (mongoose.Types.ObjectId.isValid(bde_id)) {
       bdeQuery._id = bde_id;
     } else {
@@ -1793,14 +1793,14 @@ exports.get_dashboard_stats = async (req, res) => {
       territoriesCount,
       recentBdes,
     ] = await Promise.all([
-      BDEProfile.countDocuments({ deleted_at: null }),
-      BDEProfile.countDocuments({ status: 'active', deleted_at: null }),
-      BDEProfile.countDocuments({ status: { $in: ['draft', 'kyc_pending'] }, deleted_at: null }),
-      BDEProfile.countDocuments({ status: 'kyc_verified', deleted_at: null }),
-      BDEProfile.countDocuments({ status: 'suspended', deleted_at: null }),
-      BDEProfile.countDocuments({ status: 'inactive', deleted_at: null }),
+      BDEProfile.countDocuments({ deleted_at: null, is_archived: { $ne: true } }),
+      BDEProfile.countDocuments({ status: 'active', deleted_at: null, is_archived: { $ne: true } }),
+      BDEProfile.countDocuments({ status: { $in: ['draft', 'kyc_pending'] }, deleted_at: null, is_archived: { $ne: true } }),
+      BDEProfile.countDocuments({ status: 'kyc_verified', deleted_at: null, is_archived: { $ne: true } }),
+      BDEProfile.countDocuments({ status: 'suspended', deleted_at: null, is_archived: { $ne: true } }),
+      BDEProfile.countDocuments({ status: 'inactive', deleted_at: null, is_archived: { $ne: true } }),
       BDETerritoryAssignment.countDocuments({ status: 'active' }),
-      BDEProfile.find({ deleted_at: null }).sort({ created_at: -1 }).limit(5).lean(),
+      BDEProfile.find({ deleted_at: null, is_archived: { $ne: true } }).sort({ created_at: -1 }).limit(5).lean(),
     ]);
 
     return res.status(200).json({
@@ -1829,7 +1829,7 @@ exports.get_bde_performance_dashboard = async (req, res) => {
   try {
     const { month = new Date().getMonth() + 1, year = new Date().getFullYear() } = req.query;
 
-    const bdes = await BDEProfile.find({ deleted_at: null, status: 'active' }).lean();
+    const bdes = await BDEProfile.find({ deleted_at: null, is_archived: { $ne: true }, status: 'active' }).lean();
 
     const performanceList = await Promise.all(
       bdes.map(async (bde) => {

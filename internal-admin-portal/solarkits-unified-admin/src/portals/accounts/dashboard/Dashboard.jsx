@@ -33,10 +33,10 @@ const ExecutiveFinanceDashboard = lazy(() => import("../pages/executive/Executiv
 const CompanyProfileAndFy = lazy(() => import("../pages/company-profile/CompanyProfileAndFy"));
 const StatutoryRegistersHub = lazy(() => import("../pages/registers/StatutoryRegistersHub"));
 const AccountsTrialKitStockPage = lazy(() => import("../pages/trial-kits/AccountsTrialKitStockPage"));
- 
+
 const TrialKitsOrdersPage = lazy(() => import("../pages/trial-kits/TrialKitsOrdersPage"));
 const TrialKitsProcurementPage = lazy(() => import("../pages/trial-kits/TrialKitsProcurementPage"));
- 
+
 
 const getMenusWithBadges = (badgeCounts = {}) => [
   [
@@ -309,7 +309,31 @@ export default function Dashboard() {
 
   const filteredMenus = useMemo(() => {
     const rawMenus = getMenusWithBadges(sidebarBadges);
-    return filterMenusByPermission(rawMenus, allowedUniqueIds);
+    const tabsMap = sidebarBadges?.accounts_tabs || {};
+    const enrich = (items) =>
+      items.map((item) => {
+        if (Array.isArray(item.subMenu) && item.subMenu.length > 0) {
+          const enrichedSub = enrich(item.subMenu);
+          const sumTotal = enrichedSub.reduce((s, c) => s + (Number(c.badge) || 0), 0);
+          const sumPending = enrichedSub.reduce((s, c) => s + (Number(c.pendingBadge) || 0), 0);
+          return {
+            ...item,
+            subMenu: enrichedSub,
+            badge: sumTotal > 0 ? sumTotal : item.badge,
+            pendingBadge: sumPending > 0 ? sumPending : item.pendingBadge,
+          };
+        }
+        const tab = tabsMap[item.path];
+        if (tab) {
+          return {
+            ...item,
+            badge: tab.total,
+            pendingBadge: tab.pending,
+          };
+        }
+        return item;
+      });
+    return filterMenusByPermission(enrich(rawMenus), allowedUniqueIds);
   }, [sidebarBadges, allowedUniqueIds]);
   return (
     <div className="flex h-screen bg-bg w-full max-w-full overflow-hidden theme-transition">

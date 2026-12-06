@@ -1,7 +1,7 @@
 import { Route, Routes, useLocation, useNavigate } from "react-router-dom"
 import Header from "../components/Header"
 import Drawer from "../components/Drawer";
-import { FaHome, FaEnvelope } from "react-icons/fa"
+import { FaHome, FaEnvelope, FaWhatsapp } from "react-icons/fa"
 import { lazy, Suspense, useEffect, useState } from "react"
 import { motion, AnimatePresence } from "framer-motion";
 import { MdEngineering, MdViewModule } from "react-icons/md";
@@ -16,6 +16,7 @@ const Modules = lazy(() => import("../pages/Modules"));
 const Profile = lazy(() => import("../pages/Profile"));
 const AccountSettings = lazy(() => import("../pages/AccountSettings"));
 const DeveloperEmailDispatchersPage = lazy(() => import("../pages/DeveloperEmailDispatchersPage"));
+const WhatsAppSettingsPage = lazy(() => import("../../admin/pages/marketing/WhatsAppSettingsPage"));
 
 const menus = [
   [
@@ -29,6 +30,12 @@ const menus = [
       name: "Email Dispatchers",
       icon: <FaEnvelope />,
       path: "/developer-panel/email-dispatchers",
+      unique_id: "00000000"
+    },
+    {
+      name: "WhatsApp Account Settings",
+      icon: <FaWhatsapp />,
+      path: "/developer-panel/whatsapp-settings",
       unique_id: "00000000"
     },
   ],
@@ -204,6 +211,14 @@ export default function Dashboard() {
                     element={
                       <Suspense fallback={<Loader text="Loading email dispatchers..." />}>
                         <DeveloperEmailDispatchersPage />
+                      </Suspense>
+                    }
+                  />
+                  <Route
+                    path="/whatsapp-settings"
+                    element={
+                      <Suspense fallback={<Loader text="Loading WhatsApp account settings..." />}>
+                        <WhatsAppSettingsPage />
                       </Suspense>
                     }
                   />

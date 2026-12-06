@@ -10,13 +10,16 @@ import {
   CheckCircle2,
   AlertCircle,
   Trophy,
+  Archive,
 } from 'lucide-react';
 import api from '../services/api';
+import ArchiveEpcModal from '../components/ArchiveEpcModal';
 
 export default function BdePerformanceRanking() {
   const [rankingData, setRankingData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [categoryFilter, setCategoryFilter] = useState('all');
+  const [archiveTarget, setArchiveTarget] = useState(null);
 
   const fetchRankings = useCallback(async () => {
     setLoading(true);
@@ -154,6 +157,7 @@ export default function BdePerformanceRanking() {
                   <th className="px-4 py-3.5 text-right">Order Value</th>
                   <th className="px-4 py-3.5 text-right">Goal Achievement</th>
                   <th className="px-4 py-3.5 text-center">Classification</th>
+                  <th className="px-4 py-3.5 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -202,6 +206,17 @@ export default function BdePerformanceRanking() {
                         {f.rank_category}
                       </span>
                     </td>
+                    <td className="px-4 py-3.5 text-right">
+                      <button
+                        type="button"
+                        onClick={() => setArchiveTarget(f)}
+                        title="Archive Franchisee"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 text-xs font-bold transition"
+                      >
+                        <Archive className="w-3.5 h-3.5" />
+                        Archive
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -209,6 +224,14 @@ export default function BdePerformanceRanking() {
           </div>
         )}
       </div>
+
+      <ArchiveEpcModal
+        epc={archiveTarget}
+        onClose={() => setArchiveTarget(null)}
+        onArchived={() => fetchRankings()}
+        endpointPrefix="/franchisees"
+        entityLabel="Franchisee"
+      />
     </div>
   );
 }

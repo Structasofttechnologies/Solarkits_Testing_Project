@@ -31,4 +31,27 @@ router.post(
   controller.track_website_visit
 );
 
+router.get(
+  '/cookie-config',
+  controller.get_cookie_config
+);
+
+router.post(
+  '/consent',
+  telemetryRateLimiter,
+  controller.save_cookie_consent
+);
+
+router.post(
+  '/google-one-tap',
+  telemetryRateLimiter,
+  controller.verify_google_one_tap
+);
+
+router.get(
+  '/lead-prompt-status',
+  telemetryRateLimiter,
+  controller.get_lead_prompt_status
+);
+
 module.exports = router;

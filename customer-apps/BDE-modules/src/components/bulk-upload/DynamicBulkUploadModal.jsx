@@ -66,15 +66,21 @@ export default function DynamicBulkUploadModal({
     default_epc_type: '', // '' = Auto-Detect (Buyer / Verified / Registered)
     default_follow_up_date: '',
     default_remarks: '',
+    default_group_ids: [],
+    default_group_names: [],
   });
 
   const [allClusters, setAllClusters] = useState([]);
+  const [groupsList, setGroupsList] = useState([]);
+  const [newGroupName, setNewGroupName] = useState('');
+  const [creatingGroup, setCreatingGroup] = useState(false);
   const [rawRecords, setRawRecords] = useState([]);
   const [rawHeaders, setRawHeaders] = useState([]);
   const [fileName, setFileName] = useState('');
   const [headerMappings, setHeaderMappings] = useState([]);
   const [previewRows, setPreviewRows] = useState([]);
   const [filterTab, setFilterTab] = useState('all'); // 'all' | 'valid' | 'errors'
+  const [selectedRowIndices, setSelectedRowIndices] = useState(() => new Set());
   const [dragOver, setDragOver] = useState(false);
   const [parsing, setParsing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -92,6 +98,7 @@ export default function DynamicBulkUploadModal({
     setFileName('');
     setHeaderMappings([]);
     setPreviewRows([]);
+    setSelectedRowIndices(new Set());
     setFilterTab('all');
 
     const defaultState = territories[0]?.state_name || '';
@@ -107,6 +114,15 @@ export default function DynamicBulkUploadModal({
       .then((res) => {
         if (Array.isArray(res.data?.data)) {
           setAllClusters(res.data.data);
+        }
+      })
+      .catch(() => {});
+
+    api
+      .get('/epc-leads/groups')
+      .then((res) => {
+        if (Array.isArray(res.data?.data)) {
+          setGroupsList(res.data.data);
         }
       })
       .catch(() => {});
@@ -341,6 +357,56 @@ export default function DynamicBulkUploadModal({
 
   const handleDeleteRow = (rowIndex) => {
     setPreviewRows((prev) => prev.filter((r) => r._rowIndex !== rowIndex));
+    setSelectedRowIndices((prev) => {
+      if (!prev.has(rowIndex)) return prev;
+      const next = new Set(prev);
+      next.delete(rowIndex);
+      return next;
+    });
+  };
+
+  const handleToggleSelectRow = (rowIndex) => {
+    setSelectedRowIndices((prev) => {
+      const next = new Set(prev);
+      if (next.has(rowIndex)) next.delete(rowIndex);
+      else next.add(rowIndex);
+      return next;
+    });
+  };
+
+  const handleToggleSelectAllVisible = () => {
+    const visibleIds = displayedRows.map((r) => r._rowIndex);
+    if (visibleIds.length === 0) return;
+    const allVisibleSelected = visibleIds.every((id) => selectedRowIndices.has(id));
+    setSelectedRowIndices((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) visibleIds.forEach((id) => next.delete(id));
+      else visibleIds.forEach((id) => next.add(id));
+      return next;
+    });
+  };
+
+  const handleSelectAllInvalid = () => {
+    setSelectedRowIndices(new Set(errorRows.map((r) => r._rowIndex)));
+    if (errorRows.length > 0) setFilterTab('errors');
+  };
+
+  const handleDeleteSelectedRows = () => {
+    if (selectedRowIndices.size === 0) return;
+    setPreviewRows((prev) => prev.filter((r) => !selectedRowIndices.has(r._rowIndex)));
+    setSelectedRowIndices(new Set());
+  };
+
+  const handleDeleteAllInvalid = () => {
+    if (errorRows.length === 0) return;
+    const invalidIds = new Set(errorRows.map((r) => r._rowIndex));
+    setPreviewRows((prev) => prev.filter((r) => !invalidIds.has(r._rowIndex)));
+    setSelectedRowIndices((prev) => {
+      const next = new Set(prev);
+      invalidIds.forEach((id) => next.delete(id));
+      return next;
+    });
+    if (filterTab === 'errors') setFilterTab('all');
   };
 
   const validRows = previewRows.filter((r) => r._isValid);
@@ -393,6 +459,8 @@ export default function DynamicBulkUploadModal({
           epc_type: batchDefaults.default_epc_type || 'auto',
           follow_up_date: batchDefaults.default_follow_up_date || null,
           remarks: batchDefaults.default_remarks || '',
+          default_group_ids: batchDefaults.default_group_ids || [],
+          default_group_names: batchDefaults.default_group_names || [],
           required_fields: requiredFields,
         },
       });
@@ -796,6 +864,84 @@ export default function DynamicBulkUploadModal({
                       className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
                   </div>
+
+                  {/* Kit-wise / Custom Groups */}
+                  <div className="sm:col-span-3 pt-3 border-t border-blue-200/70 space-y-2">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <label className="block font-black text-slate-800">Assign Kit-wise / Custom Group(s)</label>
+                        <p className="text-[10px] text-slate-500">Pick existing kit groups (1 kW, 2 kW, 3 kW, etc.) or create a new group</p>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={newGroupName}
+                          onChange={(e) => setNewGroupName(e.target.value)}
+                          placeholder="New group name (e.g. 2 kW Group)"
+                          className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-slate-800 w-52"
+                        />
+                        <button
+                          type="button"
+                          disabled={!newGroupName.trim() || creatingGroup}
+                          onClick={async () => {
+                            const nm = newGroupName.trim();
+                            if (!nm || creatingGroup) return;
+                            try {
+                              setCreatingGroup(true);
+                              const res = await api.post('/epc-leads/groups', { name: nm });
+                              const created = res.data?.data;
+                              if (created?._id) {
+                                setGroupsList((prev) => prev.some((g) => String(g._id) === String(created._id)) ? prev : [...prev, created]);
+                                handleDefaultChange({
+                                  default_group_ids: Array.from(new Set([...(batchDefaults.default_group_ids || []), created._id])),
+                                  default_group_names: Array.from(new Set([...(batchDefaults.default_group_names || []), created.name])),
+                                });
+                                setNewGroupName('');
+                              }
+                            } catch (_) {} finally {
+                              setCreatingGroup(false);
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white font-bold flex items-center gap-1"
+                        >
+                          <Plus className="w-3 h-3" /> {creatingGroup ? 'Saving...' : 'Create Group'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {groupsList.map((g) => {
+                        const selectedIds = batchDefaults.default_group_ids || [];
+                        const checked = selectedIds.some((id) => String(id) === String(g._id));
+                        return (
+                          <button
+                            key={g._id}
+                            type="button"
+                            onClick={() => {
+                              const nextIds = checked
+                                ? selectedIds.filter((id) => String(id) !== String(g._id))
+                                : [...selectedIds, g._id];
+                              const nextNames = groupsList
+                                .filter((item) => nextIds.some((id) => String(id) === String(item._id)))
+                                .map((item) => item.name);
+                              handleDefaultChange({
+                                default_group_ids: nextIds,
+                                default_group_names: nextNames,
+                              });
+                            }}
+                            className={`px-2.5 py-1 rounded-lg border font-bold text-[11px] flex items-center gap-1 transition ${
+                              checked ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-700 border-slate-200 hover:border-indigo-400'
+                            }`}
+                          >
+                            <span>{g.name}</span>
+                            {g.group_type === 'kit' && (
+                              <span className={`text-[9px] px-1 rounded ${checked ? 'bg-white/20 text-white' : 'bg-indigo-50 text-indigo-700'}`}>Kit</span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
@@ -926,7 +1072,7 @@ export default function DynamicBulkUploadModal({
                       Click any cell to fix values before importing. Cluster & State are resolved live.
                     </p>
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => setFilterTab('all')}
@@ -957,10 +1103,84 @@ export default function DynamicBulkUploadModal({
                   </div>
                 </div>
 
+                {(errorRows.length > 0 || selectedRowIndices.size > 0) && (
+                  <div className="px-4 py-2 bg-rose-50/70 border-b border-rose-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {errorRows.length > 0 && (
+                        <span className="font-bold text-rose-700 flex items-center gap-1">
+                          <AlertCircle className="w-3.5 h-3.5" /> {errorRows.length} fake / invalid / incomplete row(s) flagged
+                        </span>
+                      )}
+                      {selectedRowIndices.size > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-slate-900 text-white font-black text-[10px]">
+                          {selectedRowIndices.size} selected
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {errorRows.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleSelectAllInvalid}
+                          className="px-2.5 py-1 rounded-lg border border-rose-300 bg-white text-rose-700 font-bold hover:bg-rose-100/70 cursor-pointer"
+                        >
+                          Select All Needs Fix ({errorRows.length})
+                        </button>
+                      )}
+                      {selectedRowIndices.size > 0 && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedRowIndices(new Set())}
+                            className="px-2 py-1 rounded-lg border border-slate-200 bg-white text-slate-600 font-bold cursor-pointer"
+                          >
+                            Clear
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleDeleteSelectedRows}
+                            className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" /> Delete Selected ({selectedRowIndices.size})
+                          </button>
+                        </>
+                      )}
+                      {filterTab === 'errors' && errorRows.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleDeleteAllInvalid}
+                          className="px-3 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" /> Remove All Invalid ({errorRows.length})
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 <div className="overflow-x-auto max-h-96">
                   <table className="w-full text-left border-collapse text-[11px]">
                     <thead className="bg-slate-100 text-slate-600 uppercase text-[10px] sticky top-0 z-10">
                       <tr>
+                        <th className="px-2.5 py-2 border-b border-slate-200 w-9 text-center">
+                          <input
+                            type="checkbox"
+                            checked={
+                              displayedRows.length > 0 &&
+                              displayedRows.every((r) => selectedRowIndices.has(r._rowIndex))
+                            }
+                            ref={(el) => {
+                              if (el) {
+                                const some = displayedRows.some((r) => selectedRowIndices.has(r._rowIndex));
+                                const all = displayedRows.length > 0 && displayedRows.every((r) => selectedRowIndices.has(r._rowIndex));
+                                el.indeterminate = some && !all;
+                              }
+                            }}
+                            onChange={handleToggleSelectAllVisible}
+                            className="w-3.5 h-3.5 accent-rose-600 cursor-pointer"
+                            title="Select / deselect visible rows"
+                          />
+                        </th>
                         <th className="px-3 py-2 border-b border-slate-200">#</th>
                         <th className="px-3 py-2 border-b border-slate-200">Status</th>
                         <th className="px-3 py-2 border-b border-slate-200">Auto Cluster & State</th>
@@ -976,7 +1196,15 @@ export default function DynamicBulkUploadModal({
                       {displayedRows.map((row) => {
                         const errList = Object.values(row._errors || {});
                         return (
-                          <tr key={row._rowIndex} className={row._isValid ? 'bg-white' : 'bg-rose-50/40'}>
+                          <tr key={row._rowIndex} className={selectedRowIndices.has(row._rowIndex) ? 'bg-rose-100/50' : row._isValid ? 'bg-white' : 'bg-rose-50/40'}>
+                            <td className="px-2.5 py-2 text-center">
+                              <input
+                                type="checkbox"
+                                checked={selectedRowIndices.has(row._rowIndex)}
+                                onChange={() => handleToggleSelectRow(row._rowIndex)}
+                                className="w-3.5 h-3.5 accent-rose-600 cursor-pointer"
+                              />
+                            </td>
                             <td className="px-3 py-2 text-slate-400 font-bold">{row._rowIndex}</td>
                             <td className="px-3 py-2 whitespace-nowrap">
                               {row._isValid ? (

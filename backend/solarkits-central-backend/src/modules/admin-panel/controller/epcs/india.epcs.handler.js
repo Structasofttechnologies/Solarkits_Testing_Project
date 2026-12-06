@@ -1,11 +1,28 @@
-﻿const mongoose = require('mongoose');
+const mongoose = require('mongoose');
 const { EpcCompany } = require('../../models/india_core_db');
 const { GeoLevel0, GeoLevel1 } = require('../../models/geolocation_db');
 const { india_core_db, geolocation_db } = require('../../config/databases');
 const { cleanStateToken, cleanGeoToken, buildGeoAndClusterResolver } = require('../../marketing/services/segmentGeo.service');
+const { resolveGroupAssignments, createGroupAssignmentResolver } = require('../../marketing/services/groupCatalog.service');
 const { EpcAccount, EpcOrder, EpcType } = require('../../models/india_solarshop_db');
+const { validateLeadEmail, validateLeadPhone } = require('../../../../utils/leadValidation');
 
-// ðŸ”¥ Email regex
+// Short-lived cache for directory-wide geo/cluster group breakdown (invalidated on write)
+let epcDirectoryGroupsCache = null;
+const EPC_GROUPS_CACHE_TTL_MS = 30 * 1000;
+const invalidateEpcDirectoryGroupsCache = () => {
+    epcDirectoryGroupsCache = null;
+};
+
+const chunkArray = (arr, size = 1000) => {
+    const out = [];
+    for (let i = 0; i < arr.length; i += size) {
+        out.push(arr.slice(i, i + size));
+    }
+    return out;
+};
+
+// Strict Email & Phone validation helper
 const emailRegex = /^[A-Za-z0-9._%+&-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
 
 // ðŸ”¥ Normalize company name (Canonical Form)
@@ -45,7 +62,7 @@ const add_single_epc = async (req, res) => {
     const session = await india_core_db.startSession();
     session.startTransaction();
     try {
-        const { name, email, states } = req.body;
+        const { name, email, states, mobile_number, phone, mobile, gst_number, gstin } = req.body;
         if (!name || !email || !Array.isArray(states) || states.length === 0) {
             return res.status(400).json({ status: "error", message: "Name, email, and states are required" });
         }
@@ -73,9 +90,16 @@ const add_single_epc = async (req, res) => {
         }
 
         const cleanEmail = email.trim().toLowerCase();
+        const rawPhone = String(mobile_number || phone || mobile || '').replace(/\D/g, '').slice(-10);
+        const cleanPhone = /^[6-9]\d{9}$/.test(rawPhone) ? rawPhone : null;
+        const cleanGst = (gst_number || gstin) ? String(gst_number || gstin).trim().toUpperCase() : null;
         const normalizedNewName = normalizeCompanyName(name);
 
-        const existingEPCs = await EpcCompany.find({ email: cleanEmail, deleted_at: null }).session(session);
+        const dupOr = [{ email: cleanEmail }];
+        if (cleanPhone) dupOr.push({ mobile_number: cleanPhone });
+        if (cleanGst) dupOr.push({ gst_number: cleanGst });
+
+        const existingEPCs = await EpcCompany.find({ deleted_at: null, $or: dupOr }).session(session);
         let matchedEpc = null;
 
         if (existingEPCs.length > 0) {
@@ -86,7 +110,12 @@ const add_single_epc = async (req, res) => {
                 }
             }
             if (!matchedEpc) {
-                throw new Error("Same email used for different company");
+                throw new Error("Same email, mobile number, or GSTIN already used for another EPC");
+            }
+            const currentStates = matchedEpc.working_states || [];
+            const newStatesCheck = states.filter(id => !currentStates.map(s => s.toString()).includes(id.toString()));
+            if (newStatesCheck.length === 0) {
+                throw new Error("Duplicate EPC: already registered with this email, mobile number, or GSTIN");
             }
         }
 
@@ -108,6 +137,8 @@ const add_single_epc = async (req, res) => {
             const [result] = await EpcCompany.create([{
                 name: normalizedNewName,
                 email: cleanEmail,
+                mobile_number: cleanPhone,
+                gst_number: cleanGst,
                 source: 'government',
                 working_states: states
             }], { session });
@@ -116,6 +147,7 @@ const add_single_epc = async (req, res) => {
         }
 
         await session.commitTransaction();
+        invalidateEpcDirectoryGroupsCache();
         return res.json({
             status: "success",
             epc_id: epcId,
@@ -131,7 +163,11 @@ const add_single_epc = async (req, res) => {
         if (error.name === 'CastError') {
             statusCode = 400;
             message = `Invalid ID format: ${error.value}`;
-        } else if (error.message === "Same email used for different company") {
+        } else if (
+            error.message === "Same email used for different company" ||
+            error.message.startsWith("Same email, mobile number") ||
+            error.message.startsWith("Duplicate EPC:")
+        ) {
             statusCode = 409;
         }
 
@@ -178,22 +214,39 @@ const add_epcs = async (req, res) => {
             : ['name', 'email', 'state_name'];
         const requiredSet = new Set(requiredFieldsArr);
 
-        // ðŸš€ Optimization: Pre-fetch existing EPCs by email and mobile_number for Option B deduplication
-        const emails = epcs.map(e => (e.email || "").trim().toLowerCase()).filter(Boolean);
-        const mobiles = epcs
-            .map(e => String(e.mobile_number || e.phone || e.mobile || '').replace(/\D/g, '').slice(-10))
-            .filter(p => p.length === 10);
-        const gstins = epcs
-            .map(e => String(e.gst_number || e.gstin || '').trim().toUpperCase())
-            .filter(Boolean);
-        const existingOr = [];
-        if (emails.length > 0) existingOr.push({ email: { $in: emails } });
-        if (mobiles.length > 0) existingOr.push({ mobile_number: { $in: mobiles } });
-        if (gstins.length > 0) existingOr.push({ gst_number: { $in: gstins } });
+        // 🚀 Optimization: Pre-fetch existing EPCs by email, mobile_number & gst_number in chunked lean queries
+        const emails = [...new Set(epcs.map(e => (e.email || "").trim().toLowerCase()).filter(Boolean))];
+        const mobiles = [...new Set(
+            epcs
+                .map(e => String(e.mobile_number || e.phone || e.mobile || '').replace(/\D/g, '').slice(-10))
+                .filter(p => p.length === 10)
+        )];
+        const gstins = [...new Set(
+            epcs
+                .map(e => String(e.gst_number || e.gstin || '').trim().toUpperCase())
+                .filter(Boolean)
+        )];
 
-        const existingEpcsList = existingOr.length > 0
-            ? await EpcCompany.find({ deleted_at: null, $or: existingOr })
-            : [];
+        const epcSelectFields = 'name email mobile_number gst_number working_states cluster_ids contact_person state_name district_id district_name cluster_id cluster_name cluster_code pincode address_line epc_type epc_type_code epc_type_id remarks custom_attributes kit_capacity_kw';
+        const existingEpcsMapById = new Map();
+        const FETCH_CHUNK = 2000;
+        const fetchPromises = [];
+        for (const chunk of chunkArray(emails, FETCH_CHUNK)) {
+            fetchPromises.push(EpcCompany.find({ deleted_at: null, email: { $in: chunk } }).select(epcSelectFields).lean());
+        }
+        for (const chunk of chunkArray(mobiles, FETCH_CHUNK)) {
+            fetchPromises.push(EpcCompany.find({ deleted_at: null, mobile_number: { $in: chunk } }).select(epcSelectFields).lean());
+        }
+        for (const chunk of chunkArray(gstins, FETCH_CHUNK)) {
+            fetchPromises.push(EpcCompany.find({ deleted_at: null, gst_number: { $in: chunk } }).select(epcSelectFields).lean());
+        }
+        const fetchedChunks = await Promise.all(fetchPromises);
+        for (const list of fetchedChunks) {
+            for (const doc of list) {
+                existingEpcsMapById.set(String(doc._id), doc);
+            }
+        }
+        const existingEpcsList = Array.from(existingEpcsMapById.values());
 
         // Group existing EPCs by email, phone & gst for fast lookup (no name-only duplicacy)
         const existingEpcMap = new Map();
@@ -202,7 +255,7 @@ const add_epcs = async (req, res) => {
         existingEpcsList.forEach(epc => {
             const normN = normalizeCompanyName(epc.name || '');
             const obj = {
-                ...epc.toObject(),
+                ...epc,
                 normalizedName: normN
             };
             if (epc.email) {
@@ -225,23 +278,36 @@ const add_epcs = async (req, res) => {
 
         });
 
-        // â”€â”€â”€ EPC CATEGORY PRE-FETCH â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        // ─── EPC CATEGORY PRE-FETCH ───────────────────────────────────────────────────
         // Rules (highest priority first):
-        //   Buyer    â†’ has an EpcAccount AND has placed at least one EpcOrder
-        //   Verified â†’ has an EpcAccount with status='approved' AND GSTIN is verified
+        //   Buyer    → has an EpcAccount AND has placed at least one EpcOrder
+        //   Verified → has an EpcAccount with status='approved' AND GSTIN is verified
         //              (gst_verification_status in ['verified_automatic','verified_admin'])
-        //   Registered â†’ data present in EpcCompany but above conditions not met
-        // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        //   Registered → data present in EpcCompany but above conditions not met
+        // ─────────────────────────────────────────────────────────────────────────────
 
-        // 1. Fetch matching EpcAccounts by email or whatsapp (phone)
-        const acctOrConds = [];
-        if (emails.length > 0) acctOrConds.push({ email: { $in: emails } });
-        if (mobiles.length > 0) acctOrConds.push({ whatsapp: { $in: mobiles } }, { registered_whatsapp: { $in: mobiles } });
-        const epcAccountsList = acctOrConds.length > 0
-            ? await EpcAccount.find({ deleted_at: null, $or: acctOrConds })
-                .select('email whatsapp registered_whatsapp status gst_verification_status company_id _id')
-                .lean()
-            : [];
+        // 1. Fetch matching EpcAccounts by email or whatsapp (phone) in chunks
+        const acctPromises = [];
+        for (const chunk of chunkArray(emails, FETCH_CHUNK)) {
+            acctPromises.push(
+                EpcAccount.find({ deleted_at: null, email: { $in: chunk } })
+                    .select('email whatsapp registered_whatsapp status gst_verification_status company_id _id')
+                    .lean()
+            );
+        }
+        for (const chunk of chunkArray(mobiles, FETCH_CHUNK)) {
+            acctPromises.push(
+                EpcAccount.find({ deleted_at: null, $or: [{ whatsapp: { $in: chunk } }, { registered_whatsapp: { $in: chunk } }] })
+                    .select('email whatsapp registered_whatsapp status gst_verification_status company_id _id')
+                    .lean()
+            );
+        }
+        const acctChunks = await Promise.all(acctPromises);
+        const acctMapById = new Map();
+        for (const list of acctChunks) {
+            for (const a of list) acctMapById.set(String(a._id), a);
+        }
+        const epcAccountsList = Array.from(acctMapById.values());
 
         // Build lookup: email/phone â†’ account doc
         const acctByEmail = new Map();
@@ -314,6 +380,7 @@ const add_epcs = async (req, res) => {
         const stateSummary = {};
 
         const bulkOps = [];
+        const resolveGroups = await createGroupAssignmentResolver();
 
         const resolveStateIds = (rawStatesList) => {
             const ids = [];
@@ -332,8 +399,11 @@ const add_epcs = async (req, res) => {
             const epc = epcs[i] || {};
             try {
                 const rawName = (epc.name || epc.company_name || epc.firm_name || '').toString().trim();
-                const rawEmail = (epc.email || '').toString().trim().toLowerCase();
-                const cleanPhone = String(epc.mobile_number || epc.phone || epc.mobile || '').replace(/\D/g, '').slice(-10) || null;
+                const emailCheck = validateLeadEmail(epc.email);
+                const rawEmail = emailCheck.email;
+                const rawPhoneInput = (epc.mobile_number || epc.phone || epc.mobile || '').toString().trim();
+                const phoneCheck = validateLeadPhone(rawPhoneInput, { country: 'india' });
+                const cleanPhone = phoneCheck.valid ? phoneCheck.phone10 : null;
                 const rawDistrict = (epc.district_name || epc.district || epc.city || default_settings.default_district || '').toString().trim();
                 const rawCluster = (epc.cluster_name || epc.cluster || default_settings.default_cluster || '').toString().trim();
 
@@ -380,7 +450,14 @@ const add_epcs = async (req, res) => {
                 }
 
                 if (requiredSet.has('mobile_number') && !cleanPhone) {
-                    const msg = "Missing required 10-digit Mobile Number";
+                    const msg = phoneCheck.reason || "Missing required 10-digit Mobile Number";
+                    results.errors.push({ index: i, name: rawName, message: msg });
+                    results.skipped_details.push({ row_number: i + 1, name: rawName || 'Row ' + (i + 1), email: rawEmail, reason: msg });
+                    continue;
+                }
+
+                if (!phoneCheck.isEmpty && !phoneCheck.valid) {
+                    const msg = phoneCheck.reason || "Invalid / fake 10-digit Mobile Number";
                     results.errors.push({ index: i, name: rawName, message: msg });
                     results.skipped_details.push({ row_number: i + 1, name: rawName || 'Row ' + (i + 1), email: rawEmail, reason: msg });
                     continue;
@@ -401,7 +478,7 @@ const add_epcs = async (req, res) => {
                 }
 
                 const name = rawName || cleanPhone || rawEmail;
-                const email = rawEmail || null;
+                const email = emailCheck.valid ? emailCheck.email : null;
 
                 if (name.length < 2) {
                     results.errors.push({ index: i, name, message: "Name too short" });
@@ -409,9 +486,10 @@ const add_epcs = async (req, res) => {
                     continue;
                 }
 
-                if (email && !emailRegex.test(email)) {
-                    results.errors.push({ index: i, email, message: "Invalid email format" });
-                    results.skipped_details.push({ row_number: i + 1, name, email, reason: "Invalid email format" });
+                if (!emailCheck.isEmpty && !emailCheck.valid) {
+                    const msg = emailCheck.reason || "Invalid / fake email format";
+                    results.errors.push({ index: i, email: rawEmail, message: msg });
+                    results.skipped_details.push({ row_number: i + 1, name, email: rawEmail, reason: msg });
                     continue;
                 }
 
@@ -457,6 +535,12 @@ const add_epcs = async (req, res) => {
                 const cleanEpcTypeId   = csvEpcType ? null : (autoCategory ? (autoCategory._id || autoCategory.id || null) : null);
                 const cleanRemarks = (epc.remarks || default_settings.default_remarks || '').toString().trim() || null;
                 const cleanSource = (epc.source || epc.lead_source || default_settings.default_lead_source || 'government').toString().trim() || 'government';
+                const rowGroupText = (epc.group || epc.group_name || epc.kit_group || epc.groups || '').toString().trim();
+                const groupMeta = await resolveGroups({
+                    defaultGroupIds: default_settings.default_group_ids || (default_settings.default_group_id ? [default_settings.default_group_id] : []),
+                    defaultGroupNames: default_settings.default_group_names || (default_settings.default_group_name ? [default_settings.default_group_name] : []),
+                    rowGroupText
+                });
                 const cleanCustomAttrs = {};
                 if (epc.custom_attributes && typeof epc.custom_attributes === 'object' && !Array.isArray(epc.custom_attributes)) {
                     for (const [ck, cv] of Object.entries(epc.custom_attributes)) {
@@ -542,6 +626,9 @@ const add_epcs = async (req, res) => {
                     if (finalClusterId && !(matchedEpc.cluster_ids || []).some(cid => String(cid) === String(finalClusterId))) {
                         addToSetDoc.cluster_ids = finalClusterId;
                     }
+                    if (groupMeta.group_ids.length > 0) addToSetDoc.group_ids = { $each: groupMeta.group_ids };
+                    if (groupMeta.group_names.length > 0) addToSetDoc.group_names = { $each: groupMeta.group_names };
+                    if (groupMeta.kit_capacity_kw && !matchedEpc.kit_capacity_kw) optionalSet.kit_capacity_kw = groupMeta.kit_capacity_kw;
 
                     if (Object.keys(addToSetDoc).length > 0 || Object.keys(optionalSet).length > 0) {
                         const updateDoc = {};
@@ -590,6 +677,9 @@ const add_epcs = async (req, res) => {
                                 epc_type: cleanEpcType,
                                 epc_type_code: cleanEpcTypeCode || null,
                                 epc_type_id: cleanEpcTypeId || null,
+                                group_ids: groupMeta.group_ids,
+                                group_names: groupMeta.group_names,
+                                kit_capacity_kw: groupMeta.kit_capacity_kw,
                                 remarks: cleanRemarks,
                                 custom_attributes: cleanCustomAttrs,
                                 source: cleanSource,
@@ -632,10 +722,15 @@ const add_epcs = async (req, res) => {
             }
         }
 
-        // ðŸš€ Execute all operations in bulk
+        // 🚀 Execute all operations in chunked batches of 500 to avoid 16MB BSON limit & memory spikes
         if (bulkOps.length > 0) {
-            await EpcCompany.bulkWrite(bulkOps, { ordered: false });
+            for (const opsChunk of chunkArray(bulkOps, 500)) {
+                await EpcCompany.bulkWrite(opsChunk, { ordered: false });
+            }
+            invalidateEpcDirectoryGroupsCache();
         }
+
+        const capList = (arr, max = 500) => (arr.length > max ? arr.slice(0, max) : arr);
 
         return res.json({
             status: "success",
@@ -650,8 +745,18 @@ const add_epcs = async (req, res) => {
             },
             cluster_summary: clusterSummary,
             state_summary: stateSummary,
-            skipped_details: results.skipped_details,
-            details: results
+            skipped_details: capList(results.skipped_details, 500),
+            details: epcs.length > 2000
+                ? {
+                    added: capList(results.added, 500),
+                    merged: capList(results.merged, 500),
+                    duplicate: capList(results.duplicate, 500),
+                    email_conflict: capList(results.email_conflict, 500),
+                    invalid_states: capList(results.invalid_states, 500),
+                    errors: capList(results.errors, 500),
+                    skipped_details: capList(results.skipped_details, 500)
+                }
+                : results
         });
     } catch (error) {
         console.error("Bulk EPC Upload Error:", error);
@@ -665,7 +770,7 @@ const get_epcs = async (req, res) => {
         const {
             page = 1, limit = 10, search = '', sortBy = 'created_at', sortOrder = 'DESC',
             status = 'all', source = 'all', fromDate = '', toDate = '', ids = '', stateIds = '',
-            clusterId = '', clusterName = ''
+            clusterId = '', clusterName = '', group = '', stateScope = 'all'
         } = req.query;
 
         const pageNum = parseInt(page);
@@ -673,7 +778,7 @@ const get_epcs = async (req, res) => {
         const skip = (pageNum - 1) * limitNum;
 
         // ðŸ—ï¸ Building Match Stage
-        const matchStage = { deleted_at: null };
+        const matchStage = { deleted_at: null, is_archived: { $ne: true } };
         if (search) {
             matchStage.$or = [
                 { name: { $regex: search, $options: 'i' } },
@@ -685,6 +790,11 @@ const get_epcs = async (req, res) => {
         if (status === 'valid') matchStage.email = { $regex: emailRegex };
         else if (status === 'invalid') matchStage.email = { $not: emailRegex };
         if (source !== 'all') matchStage.source = source;
+        if (stateScope === 'multi_state') {
+            matchStage['working_states.1'] = { $exists: true };
+        } else if (stateScope === 'single_state') {
+            matchStage['working_states.1'] = { $exists: false };
+        }
         if (fromDate || toDate) {
             matchStage.created_at = {};
             if (fromDate) matchStage.created_at.$gte = new Date(fromDate);
@@ -742,94 +852,138 @@ const get_epcs = async (req, res) => {
         if (clusterName && clusterName !== 'all') {
             matchStage.cluster_name = clusterName;
         }
+        if (group && group !== 'all' && group !== 'ALL') {
+            const gClean = String(group).trim();
+            const gOr = [{ group_names: new RegExp(`^${gClean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') }];
+            if (mongoose.Types.ObjectId.isValid(gClean)) {
+                gOr.push({ group_ids: new mongoose.Types.ObjectId(gClean) });
+            }
+            matchStage.$and = matchStage.$and || [];
+            matchStage.$and.push({ $or: gOr });
+        }
 
         // Sort Stage
         const sortDir = sortOrder.toUpperCase() === 'ASC' ? 1 : -1;
         const sortField = sortBy === 'id' ? '_id' : sortBy;
         const sortStage = { [sortField]: sortDir };
 
-        // Main Aggregation + Cluster/State Group Breakdown
-        const [aggRes, allMatchingForGroups] = await Promise.all([
+        // Fast indexed page fetch + count + lightweight overallStats + cached DB-aggregated geo groups
+        const getGeoGroups = async () => {
+            if (epcDirectoryGroupsCache && Date.now() - epcDirectoryGroupsCache.ts < EPC_GROUPS_CACHE_TTL_MS) {
+                return epcDirectoryGroupsCache;
+            }
+            const buckets = await EpcCompany.aggregate([
+                { $match: { deleted_at: null, is_archived: { $ne: true } } },
+                {
+                    $group: {
+                        _id: {
+                            state_name: { $ifNull: ['$state_name', ''] },
+                            first_state_id: { $arrayElemAt: [{ $ifNull: ['$working_states', []] }, 0] },
+                            district_name: { $ifNull: ['$district_name', ''] },
+                            cluster_id: '$cluster_id',
+                            cluster_name: { $ifNull: ['$cluster_name', ''] },
+                            cluster_code: { $ifNull: ['$cluster_code', ''] },
+                        },
+                        count: { $sum: 1 }
+                    }
+                }
+            ]);
+
+            const bucketStateIds = [...new Set(buckets.map(b => b._id.first_state_id).filter(Boolean))];
+            const bucketStateDocs = bucketStateIds.length > 0
+                ? await GeoLevel1.find({ _id: { $in: bucketStateIds } }).select('name').lean()
+                : [];
+            const bucketStateMap = new Map(bucketStateDocs.map(s => [String(s._id), s.name]));
+
+            const stateGroupsMap = new Map();
+            const clusterGroupsMap = new Map();
+            for (const b of buckets) {
+                const d = b._id;
+                const cnt = b.count || 0;
+                const firstStName = d.state_name || (d.first_state_id ? bucketStateMap.get(String(d.first_state_id)) : '') || '';
+                const resolved = geoResolver && !d.cluster_name && (d.district_name || firstStName)
+                    ? geoResolver.resolve({ stateName: firstStName, districtName: d.district_name || '' })
+                    : null;
+                const stLabel = firstStName || resolved?.state || 'Unspecified State';
+                const cluId = d.cluster_id ? String(d.cluster_id) : (resolved?.cluster_id ? String(resolved.cluster_id) : '');
+                const cluName = d.cluster_name || resolved?.cluster_name || '';
+                const cluCode = d.cluster_code || resolved?.cluster_code || '';
+
+                if (!stateGroupsMap.has(stLabel)) {
+                    stateGroupsMap.set(stLabel, { state_name: stLabel, count: 0, clusters: new Set() });
+                }
+                const sg = stateGroupsMap.get(stLabel);
+                sg.count += cnt;
+                if (cluName) sg.clusters.add(cluName);
+
+                const cluKey = cluId || cluName || `UNASSIGNED::${stLabel}`;
+                if (!clusterGroupsMap.has(cluKey)) {
+                    clusterGroupsMap.set(cluKey, {
+                        cluster_id: cluId || null,
+                        cluster_name: cluName || `${stLabel} (Unassigned District/Cluster)`,
+                        cluster_code: cluCode || '',
+                        state_name: stLabel,
+                        is_assigned: Boolean(cluName),
+                        count: 0,
+                        districts: new Set()
+                    });
+                }
+                const cg = clusterGroupsMap.get(cluKey);
+                cg.count += cnt;
+                if (d.district_name) cg.districts.add(d.district_name);
+            }
+
+            const result = {
+                ts: Date.now(),
+                cluster_groups: Array.from(clusterGroupsMap.values())
+                    .map(g => ({ ...g, districts: Array.from(g.districts) }))
+                    .sort((a, b) => (b.is_assigned ? 1 : 0) - (a.is_assigned ? 1 : 0) || b.count - a.count),
+                state_groups: Array.from(stateGroupsMap.values())
+                    .map(s => ({ state_name: s.state_name, count: s.count, clusters_count: s.clusters.size }))
+                    .sort((a, b) => b.count - a.count)
+            };
+            epcDirectoryGroupsCache = result;
+            return result;
+        };
+
+        const [epcs, totalRecords, statsAgg, geoGroups] = await Promise.all([
+            EpcCompany.find(matchStage)
+                .sort(sortStage)
+                .skip(skip)
+                .limit(limitNum)
+                .lean(),
+            EpcCompany.countDocuments(matchStage),
             EpcCompany.aggregate([
                 { $match: matchStage },
-                { $addFields: { state_count: { $size: { $ifNull: ["$working_states", []] } } } },
-                { $sort: sortStage },
                 {
-                    $facet: {
-                        data: [{ $skip: skip }, { $limit: limitNum }],
-                        pagination: [{ $count: "total" }],
-                        overallStats: [
-                            { $group: {
-                                _id: null,
-                                total_epcs: { $sum: 1 },
-                                total_valid_emails: { $sum: { $cond: [{ $regexMatch: { input: { $ifNull: ["$email", ""] }, regex: "^[A-Za-z0-9._%+&-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$" } }, 1, 0] } },
-                                total_invalid_emails: { $sum: { $cond: [{ $regexMatch: { input: { $ifNull: ["$email", ""] }, regex: "^[A-Za-z0-9._%+&-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$" } }, 0, 1] } },
-                                total_state_assignments: { $sum: { $size: { $ifNull: ["$working_states", []] } } }
-                            }}
-                        ]
+                    $group: {
+                        _id: null,
+                        total_epcs: { $sum: 1 },
+                        total_valid_emails: { $sum: { $cond: [{ $regexMatch: { input: { $ifNull: ["$email", ""] }, regex: "^[A-Za-z0-9._%+&-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$" } }, 1, 0] } },
+                        total_invalid_emails: { $sum: { $cond: [{ $regexMatch: { input: { $ifNull: ["$email", ""] }, regex: "^[A-Za-z0-9._%+&-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$" } }, 0, 1] } },
+                        total_state_assignments: { $sum: { $size: { $ifNull: ["$working_states", []] } } },
+                        total_multi_state_epcs: { $sum: { $cond: [{ $gt: [{ $size: { $ifNull: ["$working_states", []] } }, 1] }, 1, 0] } },
+                        total_government: { $sum: { $cond: [{ $eq: [{ $ifNull: ["$source", "government"] }, "government"] }, 1, 0] } },
+                        total_other: { $sum: { $cond: [{ $ne: [{ $ifNull: ["$source", "government"] }, "government"] }, 1, 0] } }
                     }
                 }
             ]),
-            EpcCompany.find({ deleted_at: null })
-                .select('state_name working_states district_name cluster_id cluster_name cluster_code')
-                .lean(),
+            getGeoGroups()
         ]);
 
-        const [results] = aggRes;
-        const epcs = results.data;
-        const totalRecords = results.pagination[0]?.total || 0;
-        const overallStats = results.overallStats[0] || { total_epcs: 0, total_valid_emails: 0, total_invalid_emails: 0, total_state_assignments: 0 };
+        const overallStats = statsAgg[0] || { total_epcs: 0, total_valid_emails: 0, total_invalid_emails: 0, total_state_assignments: 0 };
 
-        // Bulk resolve state names
-        const allStateIds = [...new Set([
-            ...epcs.flatMap(e => e.working_states || []),
-            ...allMatchingForGroups.flatMap(e => e.working_states || [])
-        ])];
-        const stateNames = allStateIds.length > 0 ? await GeoLevel1.find({ _id: { $in: allStateIds } }) : [];
+        // Bulk resolve state names only for the current page
+        const pageStateIds = [...new Set(epcs.flatMap(e => e.working_states || []))];
+        const stateNames = pageStateIds.length > 0 ? await GeoLevel1.find({ _id: { $in: pageStateIds } }).select('name').lean() : [];
         const stateMap = new Map(stateNames.map(s => [s._id.toString(), s.name]));
-
-        // Build State-wise and Cluster-wise Groups across EPC Directory
-        const stateGroupsMap = new Map();
-        const clusterGroupsMap = new Map();
-        for (const doc of allMatchingForGroups) {
-            const firstStName = doc.state_name || (doc.working_states?.[0] ? stateMap.get(String(doc.working_states[0])) : '') || '';
-            const resolved = geoResolver && !doc.cluster_name && (doc.district_name || firstStName)
-                ? geoResolver.resolve({ stateName: firstStName, districtName: doc.district_name || '' })
-                : null;
-            const stLabel = firstStName || resolved?.state || 'Unspecified State';
-            const cluId = doc.cluster_id ? String(doc.cluster_id) : (resolved?.cluster_id ? String(resolved.cluster_id) : '');
-            const cluName = doc.cluster_name || resolved?.cluster_name || '';
-            const cluCode = doc.cluster_code || resolved?.cluster_code || '';
-
-            if (!stateGroupsMap.has(stLabel)) {
-                stateGroupsMap.set(stLabel, { state_name: stLabel, count: 0, clusters: new Set() });
-            }
-            const sg = stateGroupsMap.get(stLabel);
-            sg.count += 1;
-            if (cluName) sg.clusters.add(cluName);
-
-            const cluKey = cluId || cluName || `UNASSIGNED::${stLabel}`;
-            if (!clusterGroupsMap.has(cluKey)) {
-                clusterGroupsMap.set(cluKey, {
-                    cluster_id: cluId || null,
-                    cluster_name: cluName || `${stLabel} (Unassigned District/Cluster)`,
-                    cluster_code: cluCode || '',
-                    state_name: stLabel,
-                    is_assigned: Boolean(cluName),
-                    count: 0,
-                    districts: new Set()
-                });
-            }
-            const cg = clusterGroupsMap.get(cluKey);
-            cg.count += 1;
-            if (doc.district_name) cg.districts.add(doc.district_name);
-        }
 
         const processedEpcs = epcs.map(epc => {
             const firstStName = epc.state_name || (epc.working_states?.[0] ? stateMap.get(String(epc.working_states[0])) : '') || '';
             const resolved = geoResolver && !epc.cluster_name && (epc.district_name || firstStName)
                 ? geoResolver.resolve({ stateName: firstStName, districtName: epc.district_name || '' })
                 : null;
+            const stateCount = Array.isArray(epc.working_states) ? epc.working_states.length : 0;
             return {
                 id: epc._id,
                 name: epc.name,
@@ -853,7 +1007,8 @@ const get_epcs = async (req, res) => {
                 email_valid: Boolean(epc.email && emailRegex.test(epc.email)),
                 created_at: epc.created_at,
                 created_at_formatted: new Date(epc.created_at).toLocaleString(),
-                state_count: epc.state_count,
+                state_count: stateCount,
+                is_multi_state: stateCount > 1,
                 states: (epc.working_states || []).map(sid => ({
                     id: sid,
                     name: stateMap.get(sid.toString()) || 'Unknown'
@@ -894,6 +1049,11 @@ const get_epcs = async (req, res) => {
                     total_valid_emails: overallStats.total_valid_emails,
                     total_invalid_emails: overallStats.total_invalid_emails,
                     total_state_assignments: overallStats.total_state_assignments,
+                    total_multi_state_epcs: overallStats.total_multi_state_epcs || 0,
+                    source_breakdown: {
+                        government: overallStats.total_government || 0,
+                        other: overallStats.total_other || 0
+                    },
                     avg_states_per_epc: overallStats.total_epcs > 0 ? (overallStats.total_state_assignments / overallStats.total_epcs).toFixed(1) : 0
                 }
             },
@@ -906,12 +1066,8 @@ const get_epcs = async (req, res) => {
                 sort_order: sortOrder,
                 date_range: { from: fromDate || null, to: toDate || null }
             },
-            cluster_groups: Array.from(clusterGroupsMap.values())
-                .map(g => ({ ...g, districts: Array.from(g.districts) }))
-                .sort((a, b) => (b.is_assigned ? 1 : 0) - (a.is_assigned ? 1 : 0) || b.count - a.count),
-            state_groups: Array.from(stateGroupsMap.values())
-                .map(s => ({ state_name: s.state_name, count: s.count, clusters_count: s.clusters.size }))
-                .sort((a, b) => b.count - a.count)
+            cluster_groups: geoGroups.cluster_groups,
+            state_groups: geoGroups.state_groups
         };
 
         return res.status(200).json(response);

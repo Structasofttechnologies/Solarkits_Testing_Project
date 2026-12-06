@@ -32,7 +32,7 @@ export default function ProviderManagement() {
   const [showTestModal, setShowTestModal] = useState(false);
   const [testEmailData, setTestEmailData] = useState({
     to: "",
-    provider_key: "sender",
+    provider_key: "resend",
     subject: "SolarKits Email Management Test Dispatch",
     message: "Live verification email dispatched from SolarKits Unified Admin."
   });
@@ -171,11 +171,10 @@ export default function ProviderManagement() {
       {/* Feedback Banner */}
       {message && (
         <div
-          className={`p-4 rounded-xl text-xs font-semibold flex items-center justify-between ${
-            message.type === "success"
+          className={`p-4 rounded-xl text-xs font-semibold flex items-center justify-between ${message.type === "success"
               ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
               : "bg-red-50 text-red-800 border border-red-200"
-          }`}
+            }`}
         >
           <span>{message.text}</span>
           <button onClick={() => setMessage(null)} className="text-slate-400 hover:text-slate-600">×</button>
@@ -185,11 +184,10 @@ export default function ProviderManagement() {
       {/* Test Connection Result Toast */}
       {testResult && (
         <div
-          className={`p-4 rounded-xl text-xs font-medium border flex items-center justify-between ${
-            testResult.success
+          className={`p-4 rounded-xl text-xs font-medium border flex items-center justify-between ${testResult.success
               ? "bg-emerald-50/80 border-emerald-200 text-emerald-800"
               : "bg-rose-50/80 border-rose-200 text-rose-800"
-          }`}
+            }`}
         >
           <div className="flex items-center gap-2">
             {testResult.success ? (
@@ -218,9 +216,8 @@ export default function ProviderManagement() {
           return (
             <div
               key={p.provider_key}
-              className={`bg-white rounded-2xl border transition shadow-sm p-6 flex flex-col justify-between ${
-                isDefault ? "border-blue-500 ring-2 ring-blue-500/10" : "border-slate-200 hover:border-slate-300"
-              }`}
+              className={`bg-white rounded-2xl border transition shadow-sm p-6 flex flex-col justify-between ${isDefault ? "border-blue-500 ring-2 ring-blue-500/10" : "border-slate-200 hover:border-slate-300"
+                }`}
             >
               <div>
                 {/* Header: Name & Default Badge */}
@@ -255,28 +252,25 @@ export default function ProviderManagement() {
                 {/* Status Pills */}
                 <div className="flex flex-wrap items-center gap-2 my-4 text-xs">
                   <span
-                    className={`px-2 py-0.5 rounded-full font-semibold border flex items-center gap-1 ${
-                      isHealthy
+                    className={`px-2 py-0.5 rounded-full font-semibold border flex items-center gap-1 ${isHealthy
                         ? "bg-emerald-50 text-emerald-700 border-emerald-200"
                         : isDegraded
-                        ? "bg-amber-50 text-amber-700 border-amber-200"
-                        : "bg-slate-100 text-slate-600 border-slate-200"
-                    }`}
+                          ? "bg-amber-50 text-amber-700 border-amber-200"
+                          : "bg-slate-100 text-slate-600 border-slate-200"
+                      }`}
                   >
                     <span
-                      className={`w-1.5 h-1.5 rounded-full ${
-                        isHealthy ? "bg-emerald-500" : isDegraded ? "bg-amber-500" : "bg-slate-400"
-                      }`}
+                      className={`w-1.5 h-1.5 rounded-full ${isHealthy ? "bg-emerald-500" : isDegraded ? "bg-amber-500" : "bg-slate-400"
+                        }`}
                     ></span>
                     {p.health_status || "Untested"}
                   </span>
 
                   <span
-                    className={`px-2 py-0.5 rounded-full font-semibold border ${
-                      p.is_enabled
+                    className={`px-2 py-0.5 rounded-full font-semibold border ${p.is_enabled
                         ? "bg-blue-50 text-blue-700 border-blue-200"
                         : "bg-rose-50 text-rose-700 border-rose-200"
-                    }`}
+                      }`}
                   >
                     {p.is_enabled ? "Enabled" : "Disabled"}
                   </span>
@@ -457,7 +451,7 @@ export default function ProviderManagement() {
                     onChange={(e) => setEditForm({ ...editForm, fallback_provider_key: e.target.value })}
                     className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white"
                   >
-                    <option value="sender">Sender.net API</option>
+                    <option value="resend">Resend API</option>
                     <option value="aws_ses">AWS SES</option>
                     <option value="smtp">Dedicated SMTP Relay</option>
                   </select>
