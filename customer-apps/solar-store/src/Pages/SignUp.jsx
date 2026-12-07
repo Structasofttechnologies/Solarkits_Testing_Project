@@ -2120,7 +2120,6 @@ export default function SignUp() {
       )}
     </div>
   );
-=======
 // pages/SignUp.jsx
 import { useState, useEffect, useMemo, useRef } from "react";
 import { useNavigate, Link } from "react-router-dom";
