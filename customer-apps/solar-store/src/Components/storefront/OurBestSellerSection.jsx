@@ -132,7 +132,7 @@ export default function OurBestSellerSection() {
                 No Best Sellers Tagged Yet for {currentRegionText}
               </h4>
               <p className="text-xs text-text-secondary mt-1 max-w-md mx-auto">
-                Admin can configure top-selling turnkey combo kits for this district via Admin Panel &rarr; Solar Kit Configurations &rarr; Best Seller Configuration.
+                Top-performing turnkey combo kits for your district will appear here soon. Explore our full catalogue below.
               </p>
             </div>
           )}
