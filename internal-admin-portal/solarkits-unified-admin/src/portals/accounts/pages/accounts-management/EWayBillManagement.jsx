@@ -7,6 +7,7 @@ import {
 } from 'react-icons/fa';
 import { setAlert } from "@/features/alert.slice";
 import { getDeliveryOrders, verifyEwayBill } from "../../../warehouse/api/deliveryOrders";
+import { uploadPaymentReceipt } from "../../api/accounts";
 
 const initialTransfers = [
   {
@@ -40,9 +41,13 @@ export default function EWayBillManagement() {
   const [loadingOrders, setLoadingOrders] = useState(false);
   const [selectedDO, setSelectedDO] = useState(null);
   const [submittingEwb, setSubmittingEwb] = useState(false);
+  const [uploadingEwbPdf, setUploadingEwbPdf] = useState(false);
 
   // Form states
   const [form, setForm] = useState({
+    ewayBillNo: '',
+    validUntil: '',
+    ewayBillPdfUrl: '',
     transporterName: '',
     vehicleNo: '',
     fromWarehouse: 'Jaipur Main Hub (Master)',
@@ -104,7 +109,10 @@ export default function EWayBillManagement() {
 
   const handleGenerateEWB = async (e) => {
     e.preventDefault();
-    const ewayNo = `EWB-${Math.floor(100000 + Math.random() * 900000)}`;
+    const ewayNo = (form.ewayBillNo || '').trim() || `281${Math.floor(100000000 + Math.random() * 900000000)}`;
+    const validUntilIso = form.validUntil
+      ? new Date(form.validUntil).toISOString()
+      : new Date(Date.now() + 72 * 3600 * 1000).toISOString();
     const newEWB = {
       ewayBillNo: ewayNo,
       transporterName: form.transporterName,
@@ -114,18 +122,22 @@ export default function EWayBillManagement() {
       invoiceRef: form.invoiceRef || "INV-M-TRN",
       value: form.value,
       itemDetails: form.itemDetails || "Solar Components",
-      dateGenerated: new Date().toISOString().split('T')[0]
+      dateGenerated: new Date().toISOString().split('T')[0],
+      pdfUrl: form.ewayBillPdfUrl || (form.deliveryOrderId ? `/api/warehouse-api/delivery-orders/${form.deliveryOrderId}/eway-bill-pdf` : '')
     };
 
     try {
       setSubmittingEwb(true);
       // If connected to a real warehouse delivery order, update via backend API!
       if (form.deliveryOrderId) {
-        await verifyEwayBill(form.deliveryOrderId, {
+        const res = await verifyEwayBill(form.deliveryOrderId, {
           eway_bill_number: ewayNo,
-          valid_until: new Date(Date.now() + 72 * 3600 * 1000).toISOString(),
-          eway_bill_pdf: 'https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf'
+          valid_until: validUntilIso,
+          ...(form.ewayBillPdfUrl ? { eway_bill_pdf: form.ewayBillPdfUrl } : {})
         });
+        if (res?.data?.eway_bill?.eway_bill_pdf) {
+          newEWB.pdfUrl = res.data.eway_bill.eway_bill_pdf;
+        }
         dispatch(setAlert({
           type: "success",
           message: `E-Way Bill #${ewayNo} generated and synced to Warehouse Out for Delivery!`
@@ -145,6 +157,9 @@ export default function EWayBillManagement() {
 
       setGeneratedEWB(newEWB);
       setForm({
+        ewayBillNo: '',
+        validUntil: '',
+        ewayBillPdfUrl: '',
         transporterName: '',
         vehicleNo: '',
         fromWarehouse: 'Jaipur Main Hub (Master)',
@@ -462,6 +477,45 @@ export default function EWayBillManagement() {
                     onChange={e => setForm({...form, value: e.target.value})}
                     className="w-full mt-1 p-2.5 rounded-xl border border-border bg-bg text-text-primary text-xs focus:outline-none"
                   />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="text-[11px] font-bold text-text-secondary uppercase">12-Digit E-Way Bill No (Optional)</label>
+                  <input
+                    type="text"
+                    placeholder="Auto-generated if left blank"
+                    value={form.ewayBillNo || ''}
+                    onChange={e => setForm({ ...form, ewayBillNo: e.target.value })}
+                    className="w-full mt-1 p-2.5 rounded-xl border border-border bg-bg text-text-primary text-xs focus:outline-none focus:border-primary font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-bold text-text-secondary uppercase">Upload Govt E-Way Bill PDF (Optional)</label>
+                  <input
+                    type="file"
+                    accept=".pdf,image/*"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      try {
+                        setUploadingEwbPdf(true);
+                        const up = await uploadPaymentReceipt(f);
+                        if (up?.status === 'success' && up?.url) {
+                          setForm(prev => ({ ...prev, ewayBillPdfUrl: up.url }));
+                          dispatch(setAlert({ type: "success", message: "E-Way Bill PDF uploaded successfully!" }));
+                        }
+                      } catch (upErr) {
+                        dispatch(setAlert({ type: "error", message: upErr.message || "PDF upload failed" }));
+                      } finally {
+                        setUploadingEwbPdf(false);
+                      }
+                    }}
+                    className="w-full mt-1 p-2 rounded-xl border border-border bg-bg text-text-primary text-xs"
+                  />
+                  {uploadingEwbPdf && <span className="text-[10px] text-primary font-bold">Uploading PDF...</span>}
+                  {form.ewayBillPdfUrl && !uploadingEwbPdf && <span className="text-[10px] text-success font-bold">✓ Real PDF Attached</span>}
                 </div>
               </div>
 

@@ -77,6 +77,7 @@ router.post('/delivery-orders/:id/dispatch-for-delivery', check_auth, delivery_o
 router.post('/delivery-orders/:id/transport-details', check_auth, delivery_order_handler.save_transport_details);
 router.post('/delivery-orders/:id/request-eway-bill', check_auth, delivery_order_handler.request_eway_bill);
 router.post('/delivery-orders/:id/verify-eway-bill', check_auth, delivery_order_handler.verify_eway_bill);
+router.get('/delivery-orders/:id/eway-bill-pdf', delivery_order_handler.get_eway_bill_pdf);
 router.post('/delivery-orders/:id/initiate-dispatch', check_auth, delivery_order_handler.initiate_dispatch);
 router.post('/delivery-orders/:id/send-otp', check_auth, delivery_order_handler.send_customer_otp);
 router.post('/delivery-orders/:id/verify-otp', check_auth, delivery_order_handler.verify_customer_otp);

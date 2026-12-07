@@ -131,9 +131,6 @@ export default function OurBestSellerSection() {
               <h4 className="text-base font-bold text-text-primary">
                 No Best Sellers Tagged Yet for {currentRegionText}
               </h4>
-              <p className="text-xs text-text-secondary mt-1 max-w-md mx-auto">
-                Admin can configure top-selling turnkey combo kits for this district via Admin Panel &rarr; Solar Kit Configurations &rarr; Best Seller Configuration.
-              </p>
             </div>
           )}
         </div>

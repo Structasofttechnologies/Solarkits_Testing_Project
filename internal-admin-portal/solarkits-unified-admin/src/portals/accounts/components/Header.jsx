@@ -368,10 +368,20 @@ export default function Header({ isOpen, setIsOpen, isMobile, title = "Dashboard
         return () => document.removeEventListener("mousedown", handleClickOutside);
     }, []);
 
+    const notifInFlightRef = useRef(false);
+    const notifAbortRef = useRef(null);
+
     const fetchNotifications = async () => {
+        if (notifInFlightRef.current) return;
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        notifInFlightRef.current = true;
+        if (notifAbortRef.current) notifAbortRef.current.abort();
+        const controller = new AbortController();
+        notifAbortRef.current = controller;
         try {
             const res = await axios.get(`${API_URL}/notifications?limit=25`, {
-                headers: authHeaderObj()
+                headers: authHeaderObj(),
+                signal: controller.signal,
             });
             if (res.data?.status === 'success') {
                 const list = (res.data?.data?.notifications || []).map(n => ({
@@ -388,12 +398,18 @@ export default function Header({ isOpen, setIsOpen, isMobile, title = "Dashboard
                 setUnreadCount(res.data?.data?.unread_count ?? list.filter(x => !x.read).length);
             }
         } catch (_) {}
+        finally {
+            notifInFlightRef.current = false;
+        }
     };
 
     useEffect(() => {
         fetchNotifications();
-        const interval = setInterval(fetchNotifications, 10000);
-        return () => clearInterval(interval);
+        const interval = setInterval(fetchNotifications, 60000);
+        return () => {
+            clearInterval(interval);
+            if (notifAbortRef.current) notifAbortRef.current.abort();
+        };
     }, []);
 
     const markAsRead = async (id) => {

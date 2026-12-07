@@ -3,7 +3,7 @@ const EpcAccount = require("../models/india_solarshop_db/epc_accounts.schema");
 
 const verify_auth = async (req, res, next) => {
     try {
-        let token = req.cookies?.access_token || req.cookies?.token || req.cookies?.epc_token;
+        let token = req.cookies?.epc_access_token || req.cookies?.access_token || req.cookies?.token || req.cookies?.epc_token;
         if (!token && req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
             token = req.headers.authorization.split(' ')[1];
         }
@@ -45,7 +45,7 @@ const verify_auth = async (req, res, next) => {
 
 const optional_auth = (req, res, next) => {
     try {
-        let token = req.cookies?.access_token || req.cookies?.token || req.cookies?.epc_token;
+        let token = req.cookies?.epc_access_token || req.cookies?.access_token || req.cookies?.token || req.cookies?.epc_token;
         if (!token && req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
             token = req.headers.authorization.split(' ')[1];
         }

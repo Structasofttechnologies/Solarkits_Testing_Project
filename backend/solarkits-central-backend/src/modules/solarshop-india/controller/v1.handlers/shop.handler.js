@@ -350,7 +350,7 @@ const resolveWarehousesForLocation = async ({ targetDistrictId, clusterId, state
   try {
     let targetFcDoc = null;
     if (clusterId && mongoose.Types.ObjectId.isValid(clusterId)) {
-      targetFcDoc = await FranchiseeCluster.findById(clusterId).lean();
+      targetFcDoc = await FranchiseeCluster.findOne({ _id: clusterId, deleted_at: null }).lean();
     }
     if (!targetFcDoc && targetDistrictId && mongoose.Types.ObjectId.isValid(targetDistrictId)) {
       targetFcDoc = await FranchiseeCluster.findOne({
@@ -359,21 +359,42 @@ const resolveWarehousesForLocation = async ({ targetDistrictId, clusterId, state
       }).lean();
     }
 
+    // If district belongs to a FranchiseeCluster that is inactive or explicitly unmapped/unchecked, do not leak via state/district fallback
     let clusterMappings = [];
     if (targetFcDoc) {
+      if (!targetFcDoc.is_active) {
+        return { warehouses: [], stateName, isClusterRouted: true, clusterMappings: [], matchedFranchiseCluster: targetFcDoc, unmappedCluster: true };
+      }
       clusterMappings = await WarehouseClusterMapping.find({
         franchise_cluster_ids: targetFcDoc._id,
         status: 'Active',
         deleted_at: null
       }).lean();
-    }
-
-    if (clusterMappings.length === 0 && stateName) {
+    } else if (stateName) {
       clusterMappings = await WarehouseClusterMapping.find({
         states: { $regex: new RegExp(`^${stateName.trim()}$`, 'i') },
         status: 'Active',
         deleted_at: null
       }).lean();
+    }
+
+    // Exclude mappings attached to an inactive/deleted RegionalCluster
+    if (clusterMappings.length > 0) {
+      const regClusterIds = clusterMappings.map(m => m.cluster_id).filter(Boolean);
+      if (regClusterIds.length > 0) {
+        const { RegionalCluster } = require("../../../admin-panel/models/core_db");
+        const activeRegIds = await RegionalCluster.find({
+          _id: { $in: regClusterIds },
+          status: 'Active',
+          deleted_at: null
+        }).distinct('_id');
+        const activeRegSet = new Set(activeRegIds.map(String));
+        clusterMappings = clusterMappings.filter(m => !m.cluster_id || activeRegSet.has(String(m.cluster_id)));
+      }
+    }
+
+    if (targetFcDoc && clusterMappings.length === 0) {
+      return { warehouses: [], stateName, isClusterRouted: true, clusterMappings: [], matchedFranchiseCluster: targetFcDoc, unmappedCluster: true };
     }
 
     if (clusterMappings.length > 0) {
@@ -1357,13 +1378,16 @@ const get_combo_kits_by_district = async (req, res) => {
       const skuKey = record.sku_id.toString();
       const recClusterStr = record.cluster_id ? record.cluster_id.toString() : null;
 
-      // Score: 3 = exact district cluster, 2 = fulfillment warehouse cluster, 1 = any other cluster
-      let score = 1;
+      // Score: 3 = exact district cluster, 2 = fulfillment warehouse cluster, 1 = global/unscoped price (never leak another cluster's price)
+      let score = 0;
       if (clusterIdStr && recClusterStr === clusterIdStr) {
         score = 3;
       } else if (recClusterStr && warehouseClusterIdSet.has(recClusterStr)) {
         score = 2;
+      } else if (!recClusterStr) {
+        score = 1;
       }
+      if (score === 0) return;
 
       if ((skuScoreMap[skuKey] === undefined || score > skuScoreMap[skuKey]) && Number(record.price) > 0) {
         skuScoreMap[skuKey] = score;
@@ -3725,6 +3749,30 @@ const get_orders = async (req, res) => {
       epcOrders = await EpcOrder.find(epcQuery).sort({ created_at: -1 }).lean();
     }
 
+    // Collect assigned warehouse IDs to show exact fulfilling warehouse name & code on EPC tracking
+    const whIdsToLoad = Array.from(new Set(
+      (epcOrders || [])
+        .map(o => o.fulfillment_bifurcation?.assigned_warehouse_id || o.assigned_warehouse_id || o.warehouse_id)
+        .filter(id => id && mongoose.Types.ObjectId.isValid(id))
+        .map(String)
+    ));
+    const warehouseLookup = {};
+    if (whIdsToLoad.length > 0) {
+      const whDocs = await CompanyWarehouse.find({ _id: { $in: whIdsToLoad } })
+        .select('warehouse_name name warehouse_code city state_name')
+        .lean()
+        .catch(() => []);
+      whDocs.forEach(w => {
+        warehouseLookup[String(w._id)] = {
+          id: w._id,
+          warehouse_name: w.warehouse_name || w.name,
+          warehouse_code: w.warehouse_code,
+          city: w.city || null,
+          state_name: w.state_name || null,
+        };
+      });
+    }
+
     // Collect all kit and product IDs to resolve images and accurate names
     const epcKitIds = [];
     const epcProductIds = [];
@@ -3844,6 +3892,8 @@ const get_orders = async (req, res) => {
       const computedDeliveryDate = new Date(orderPlacedTime + totalSlaDays * 24 * 60 * 60 * 1000).toISOString();
 
       const hasDispatchInfo = Boolean(o.dispatch_tracking?.tracking_number || o.dispatch_tracking?.courier_name);
+      const isInTransit = o.order_status === 'in_transit';
+      const isReachedDest = o.order_status === 'reached_destination';
       const isDispatched = o.order_status === 'dispatched' || hasDispatchInfo;
       const isDelivered = o.order_status === 'delivered';
 
@@ -3853,12 +3903,26 @@ const get_orders = async (req, res) => {
       let displayStatus = 'pending';
       if (o.order_status === 'cancelled') displayStatus = 'cancelled';
       else if (isDelivered) displayStatus = 'delivered';
+      else if (isReachedDest) displayStatus = 'reached_destination';
+      else if (isInTransit) displayStatus = 'in_transit';
       else if (isDispatched) displayStatus = 'dispatched';
       else if (isOnline || o.payment_status === 'captured' || o.order_status === 'confirmed' || o.offline_payment?.verification_status === 'approved') displayStatus = 'confirmed';
       else if (o.payment_status === 'rejected') displayStatus = 'rejected';
       else if (o.payment_status === 'pending_verification') displayStatus = 'pending_verification';
 
-      const effectiveOrderStatus = isDelivered ? 'delivered' : isDispatched ? 'dispatched' : o.order_status;
+      const effectiveOrderStatus = isDelivered
+        ? 'delivered'
+        : isReachedDest
+          ? 'reached_destination'
+          : isInTransit
+            ? 'in_transit'
+            : isDispatched
+              ? 'dispatched'
+              : o.order_status;
+
+      const assignedWhId = o.fulfillment_bifurcation?.assigned_warehouse_id || o.assigned_warehouse_id || o.warehouse_id;
+      const assignedWh = assignedWhId ? warehouseLookup[String(assignedWhId)] : null;
+      const assignedWhCode = assignedWh?.warehouse_code || o.fulfillment_bifurcation?.assigned_warehouse_code || null;
 
       return {
         _id: o._id,
@@ -3874,6 +3938,9 @@ const get_orders = async (req, res) => {
         payment_method: o.payment_method || 'offline_bank_transfer',
         payment_reference: o.payment_reference || o.offline_payment?.utr_number,
         fulfillment_source: o.fulfillment_source || (o.reseller_id ? 'franchise_warehouse' : 'company_warehouse'),
+        warehouse: assignedWh
+          ? assignedWh
+          : (assignedWhCode ? { warehouse_name: assignedWhCode, warehouse_code: assignedWhCode } : null),
         reseller: o.reseller_id ? {
           id: o.reseller_id._id,
           business_name: o.reseller_id.business_name,
@@ -4703,7 +4770,7 @@ const get_epc_order_invoice_data = async (req, res) => {
     const epc_id = req.user?.account_id || req.user?.id;
     const { id } = req.params;
 
-    const { EpcOrder, FpoOrder } = require("../../../admin-panel/models/india_solarshop_db");
+    const { EpcOrder, FpoOrder, SolarShopSettings } = require("../../../admin-panel/models/india_solarshop_db");
     let order = await EpcOrder.findOne({ _id: id, epc_id })
       .populate('epc_id', 'name email whatsapp gstin company_name address')
       .populate('reseller_id', 'business_name gst_number address mobile email')
@@ -4723,6 +4790,28 @@ const get_epc_order_invoice_data = async (req, res) => {
       return res.status(404).json({ success: false, message: "Order record not found." });
     }
 
+    const whId = order.assigned_warehouse_id || order.warehouse_id || order.bifurcation_snapshot?.warehouse_id;
+    const [whDoc, shopSettings] = await Promise.all([
+      (whId && mongoose.Types.ObjectId.isValid(whId))
+        ? CompanyWarehouse.findById(whId).select('warehouse_name name gstin gst_number address city state_name pincode email support_email').lean().catch(() => null)
+        : null,
+      SolarShopSettings
+        ? SolarShopSettings.findOne({ deleted_at: null }).lean().catch(() => null)
+        : null
+    ]);
+
+    const formatPaymentMethod = (raw) => {
+      const val = String(raw || '').toLowerCase();
+      if (val === 'icici_ecollection' || val === 'van') return 'ICICI e-Collection (VAN)';
+      if (val === 'online' || val === 'razorpay' || val === 'upi') return 'Online Payment';
+      if (val === 'offline_bank_transfer' || val === 'bank_transfer' || !val) return 'Offline Bank Transfer';
+      return raw;
+    };
+
+    const whAddress = whDoc
+      ? [whDoc.address, whDoc.city, whDoc.state_name, whDoc.pincode].filter(Boolean).join(', ')
+      : '';
+
     const invoiceData = {
       invoice_number: order.invoice?.invoice_number || `INV-SK-${new Date().getFullYear()}-${String(order._id).slice(-5).toUpperCase()}`,
       invoice_date: order.invoice?.invoice_date || order.updated_at || order.created_at,
@@ -4737,10 +4826,10 @@ const get_epc_order_invoice_data = async (req, res) => {
         delivery_address: order.delivery_address,
       },
       seller: {
-        company_name: 'SolarKits Technologies Pvt Ltd',
-        gstin: '27AABCS1234F1Z5',
-        address: 'Plot 42, Green Energy Park, MIDC Industrial Area, Mumbai, MH - 400093',
-        support_email: 'accounts@solarkits.com',
+        company_name: whDoc?.warehouse_name || whDoc?.name || shopSettings?.company_name || 'SolarKits Technologies Pvt Ltd',
+        gstin: whDoc?.gstin || whDoc?.gst_number || shopSettings?.gstin || 'N/A',
+        address: whAddress || shopSettings?.company_address || '',
+        support_email: whDoc?.support_email || whDoc?.email || shopSettings?.support_email || 'support@solarkits.in',
       },
       partner_attribution: order.reseller_id ? {
         business_name: order.reseller_id.business_name,
@@ -4762,7 +4851,7 @@ const get_epc_order_invoice_data = async (req, res) => {
         grand_total: (o => (o.grand_total_paise || 0) / 100)(order),
       },
       payment: {
-        payment_method: 'Offline Bank Transfer',
+        payment_method: formatPaymentMethod(order.payment_method || order.payment_mode),
         payment_status: order.payment_status,
         utr_number: order.offline_payment?.utr_number || order.payment_reference,
         payment_date: order.offline_payment?.payment_date || order.created_at,

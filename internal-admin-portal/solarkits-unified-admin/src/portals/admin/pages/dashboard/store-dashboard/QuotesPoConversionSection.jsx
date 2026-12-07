@@ -49,9 +49,11 @@ export default function QuotesPoConversionSection({ conversionData = {}, onSelec
             className="text-xs font-bold text-text bg-bg rounded-lg px-2 py-0.5 border border-border focus:outline-none"
           >
             <option value="all">All Historical Cohorts</option>
-            <option value="sep_2026">Sep 2026 (Mature)</option>
-            <option value="oct_2026">Oct 2026 (Matured)</option>
-            <option value="current">Current Month (In Progress)</option>
+            {(cohorts || []).map((c, idx) => {
+              const val = c.cohort || c.id || c.month || String(idx);
+              const label = c.label || c.month || c.cohort || val;
+              return <option key={val} value={val}>{label}</option>;
+            })}
           </select>
         </div>
       </div>

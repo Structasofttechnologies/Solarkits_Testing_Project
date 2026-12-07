@@ -185,7 +185,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
       tierColor: kit?.tierColor || null,
       tierBenefits: kit?.tierBenefits || ["Verified Tier-1 Quality", "Factory Direct Supply"],
       includedDeliveryCharge: kit?.includedDeliveryCharge || 0,
-      image: kit?.kitImage || kit?.image_url || kit?.image || kit?.product_image || DEFAULT_KIT_IMAGE,
+      image: kit?.govt_tender_image || kit?.kitImage || kit?.image_url || kit?.image || kit?.product_image || DEFAULT_KIT_IMAGE,
     };
   }, [kit, selectedVariant]);
 
@@ -430,6 +430,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
 
   const displayImage = useMemo(() => {
     return resolveImageUrl(
+      kit?.govt_tender_image ||
       kit?.kitImage ||
       kit?.image_url ||
       kit?.image ||

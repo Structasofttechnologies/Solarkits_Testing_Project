@@ -207,7 +207,16 @@ const get_recent_transactions = async (req, res) => {
 
       for (const o of directOrders) {
         const itemNames = (o.items || []).map(i => i.item_name).join(', ') || 'Solar Kit Order';
-        const pStatus = o.payment_status === 'captured' || o.payment_status === 'paid' ? 'Paid' : o.payment_status === 'refunded' ? 'Refunded' : o.payment_status === 'failed' ? 'Failed' : 'Pending';
+        const pStatus =
+          (o.payment_status === 'captured' || o.payment_status === 'paid')
+            ? 'Paid'
+            : o.payment_status === 'refunded'
+              ? 'Refunded'
+              : o.payment_status === 'failed'
+                ? 'Failed'
+                : (o.offline_payment?.verification_status === 'approved' || o.payment_status === 'partial')
+                  ? 'Advance Verified (Partial)'
+                  : 'Pending';
 
         unifiedTransactions.push({
           id: o._id,
@@ -248,7 +257,16 @@ const get_recent_transactions = async (req, res) => {
 
       for (const o of onboardedOrders) {
         const itemNames = (o.items || []).map(i => i.item_name).join(', ') || 'Solar Equipment';
-        const pStatus = o.payment_status === 'captured' || o.payment_status === 'paid' ? 'Paid' : o.payment_status === 'refunded' ? 'Refunded' : o.payment_status === 'failed' ? 'Failed' : 'Pending';
+        const pStatus =
+          (o.payment_status === 'captured' || o.payment_status === 'paid')
+            ? 'Paid'
+            : o.payment_status === 'refunded'
+              ? 'Refunded'
+              : o.payment_status === 'failed'
+                ? 'Failed'
+                : (o.offline_payment?.verification_status === 'approved' || o.payment_status === 'partial')
+                  ? 'Advance Verified (Partial)'
+                  : 'Pending';
 
         // Check if commission ledger exists
         const commMargin = (o.reseller_total_margin_paise || 0) / 100;

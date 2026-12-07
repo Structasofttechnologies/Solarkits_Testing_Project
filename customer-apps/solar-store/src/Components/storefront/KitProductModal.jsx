@@ -298,7 +298,7 @@ export default function KitProductModal({
             <div className="space-y-4">
               <div className="relative bg-gradient-to-tr from-slate-50 to-slate-100 dark:from-slate-800/40 dark:to-slate-900/60 rounded-2xl p-6 border border-border flex items-center justify-center h-64 sm:h-80 overflow-hidden">
                 <img
-                  src={resolveImageUrl(kit.kitImage)}
+                  src={resolveImageUrl(kit.govt_tender_image || kit.kitImage)}
                   alt={kit.kitName}
                   className="w-full h-full object-contain drop-shadow-md"
                 />

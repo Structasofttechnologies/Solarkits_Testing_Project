@@ -1104,6 +1104,21 @@ const mark_purchase_order_delivered = async (req, res) => {
 
           doc.markModified('procurement_status');
           await doc.save();
+
+          // Ensure Warehouse DeliveryOrder exists and is transitioned when both Panel & Inverter are inwarded
+          try {
+            const { syncDeliveryOrderFromSourceOrder } = require('./delivery.order.handler');
+            await syncDeliveryOrderFromSourceOrder({
+              orderDoc: doc,
+              orderType: src.order_type,
+              warehouseId: warehouse_id,
+              warehouseCode: po.warehouse_code,
+              po,
+              isInwardCompleted: bothInwarded,
+            });
+          } catch (doSyncErr) {
+            console.warn('[InwardHandler] DeliveryOrder sync warning:', doSyncErr.message);
+          }
         }
       } catch (triggerErr) {
         // Non-fatal — stock was already received, log the error

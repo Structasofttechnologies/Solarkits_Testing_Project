@@ -311,7 +311,7 @@ export default function IndustriesPage() {
                   <FiArrowRight />
                 </button>
                 <a
-                  href="https://solar-store-9r0g.onrender.com"
+                  href={import.meta.env.VITE_STORE_URL || "https://store.solarkits.in"}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="px-6 py-3.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold text-sm backdrop-blur-md border border-white/20 transition-all"

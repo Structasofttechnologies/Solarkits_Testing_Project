@@ -347,26 +347,22 @@ export default function TrackDeliveryHub() {
       fleetVehicles = dropStops.map((drop, dIdx) => {
         const isFirst = dIdx === 0;
         const vehNum = isFirst
-          ? (ord.transport_details?.vehicle_number || 'RJ-14-GA-9021')
-          : (ord.transport_details?.vehicle_2_number || `GJ-01-AB-${4420 + dIdx}`);
+          ? (ord.transport_details?.vehicle_number || ord.incoming_truck_group?.vehicle_number || ord.required_vehicle || 'Assigned Vehicle')
+          : (ord.transport_details?.vehicle_2_number || ord.transport_details?.vehicle_number || 'Assigned Vehicle');
         const vehType = isFirst
-          ? (ord.transport_details?.vehicle_type || 'Tata 1613 (19 Ft Open Truck)')
-          : (ord.transport_details?.vehicle_2_type || 'Eicher Pro 2049 (14 Ft Closed Container)');
+          ? (ord.transport_details?.vehicle_type || ord.incoming_truck_group?.vehicle_type || ord.required_vehicle || 'Freight Truck')
+          : (ord.transport_details?.vehicle_2_type || ord.transport_details?.vehicle_type || ord.required_vehicle || 'Freight Truck');
         const driverName = isFirst
-          ? (ord.transport_details?.driver_name || 'Rajesh Kumar')
-          : (ord.transport_details?.driver_2_name || `Driver Vikram Singh (Vehicle #${dIdx + 1})`);
+          ? (ord.transport_details?.driver_name || ord.incoming_truck_group?.driver_name || 'Assigned Driver')
+          : (ord.transport_details?.driver_2_name || ord.transport_details?.driver_name || 'Assigned Driver');
         const driverMobile = isFirst
-          ? (ord.transport_details?.driver_mobile || '+91 98290 11223')
-          : (ord.transport_details?.driver_2_mobile || `+91 98791 4455${dIdx + 1}`);
+          ? (ord.transport_details?.driver_mobile || ord.incoming_truck_group?.driver_mobile || '')
+          : (ord.transport_details?.driver_2_mobile || ord.transport_details?.driver_mobile || '');
         const transporter = isFirst
-          ? (ord.transport_details?.transporter_name || 'Direct Transport / VRL Logistics')
-          : (ord.transport_details?.transporter_2_name || 'SafeXpress Cargo Logistics');
-        const docket = isFirst
-          ? (ord.transport_details?.docket_number || 'DKT-2026-9921')
-          : `DKT-2026-${9921 + dIdx}`;
-        const ewb = isFirst
-          ? (ord.eway_bill?.eway_bill_number || '281254377587')
-          : (ord.eway_bill?.eway_bill_number ? `${parseInt(ord.eway_bill.eway_bill_number) + dIdx}` : `28125437758${7 + dIdx}`);
+          ? (ord.transport_details?.transporter_name || ord.incoming_truck_group?.transporter_name || 'Direct Transport')
+          : (ord.transport_details?.transporter_2_name || ord.transport_details?.transporter_name || 'Direct Transport');
+        const docket = ord.transport_details?.docket_number || ord.delivery_order_id || '-';
+        const ewb = ord.eway_bill?.eway_bill_number || '-';
 
         const dropUnits = (drop.items || []).reduce((acc, it) => acc + (it.ordered_qty || it.quantity || 1), 0);
 
@@ -389,47 +385,48 @@ export default function TrackDeliveryHub() {
         };
       });
     } else {
-      // Single Drop Point: Split fleet into Heavy Freight (Solar Modules) & Electrical Support (BOS Kits & Inverters)
-      const primaryUnits = Math.max(1, Math.round(((ord.items || []).reduce((s, i) => s + (i.ordered_qty || 1), 0)) * 0.99));
-      const secondaryUnits = ord.num_kits || (ord.items || []).find(it => (it.category || '').toLowerCase().includes('bos'))?.ordered_qty || 25;
-
+      // Single Drop Point: Use real assigned vehicle(s) from order without fake fallback trucks
+      const totalOrderUnits = (ord.items || []).reduce((s, i) => s + (i.ordered_qty || 1), 0) || 1;
       const primaryVeh = {
         vehicle_id: 'VEH-1',
-        vehicle_number: ord.transport_details?.vehicle_number || 'RJ-14-GA-9021',
-        vehicle_type: ord.transport_details?.vehicle_type || 'Tata 1613 (19 Ft Open Truck)',
-        driver_name: ord.transport_details?.driver_name || 'Rajesh Kumar',
-        driver_mobile: ord.transport_details?.driver_mobile || '+91 98290 11223',
-        transporter_name: ord.transport_details?.transporter_name || 'Direct Transport / VRL Logistics',
-        docket_number: ord.transport_details?.docket_number || 'DKT-2026-9921',
-        eway_bill: ord.eway_bill?.eway_bill_number || '281254377587',
+        vehicle_number: ord.transport_details?.vehicle_number || ord.incoming_truck_group?.vehicle_number || ord.required_vehicle || 'Assigned Vehicle',
+        vehicle_type: ord.transport_details?.vehicle_type || ord.incoming_truck_group?.vehicle_type || ord.required_vehicle || 'Freight Truck',
+        driver_name: ord.transport_details?.driver_name || ord.incoming_truck_group?.driver_name || 'Assigned Driver',
+        driver_mobile: ord.transport_details?.driver_mobile || ord.incoming_truck_group?.driver_mobile || '',
+        transporter_name: ord.transport_details?.transporter_name || ord.incoming_truck_group?.transporter_name || 'Direct Transport',
+        docket_number: ord.transport_details?.docket_number || ord.delivery_order_id || '-',
+        eway_bill: ord.eway_bill?.eway_bill_number || '-',
         assigned_drop_codes: dropStops.map(d => d.stop_code),
         assigned_drops: dropStops,
-        cargo_summary: 'Primary Heavy Freight (Solar PV Modules & Mounting Structures)',
-        allocated_units: primaryUnits,
+        cargo_summary: `Full Consignment (${(ord.items || []).length} SKUs)`,
+        allocated_units: totalOrderUnits,
         status: ord.delivery_status === 'delivered' ? 'Delivered' : 'In Active Transit',
         slaStatus: dropStops[0]?.slaStatus || orderSlaStatus,
         expected_delivery_date: dropStops[0]?.expected_delivery_date || ord.transport_details?.expected_delivery_date
       };
 
-      const secondaryVeh = {
-        vehicle_id: 'VEH-2',
-        vehicle_number: ord.transport_details?.vehicle_2_number || 'GJ-01-AB-4421',
-        vehicle_type: ord.transport_details?.vehicle_2_type || 'Eicher Pro 2049 (14 Ft Closed Container)',
-        driver_name: ord.transport_details?.driver_2_name || 'Vikram Singh',
-        driver_mobile: ord.transport_details?.driver_2_mobile || '+91 98791 44552',
-        transporter_name: ord.transport_details?.transporter_2_name || 'SafeXpress Cargo Logistics',
-        docket_number: 'DKT-2026-9922',
-        eway_bill: ord.eway_bill?.eway_bill_number ? `${parseInt(ord.eway_bill.eway_bill_number) + 1}` : '281254377588',
-        assigned_drop_codes: dropStops.map(d => d.stop_code),
-        assigned_drops: dropStops,
-        cargo_summary: 'Electrical Support Freight (BOS Kits, Microinverters, ACDB/DCDB & Cables)',
-        allocated_units: secondaryUnits,
-        status: ord.delivery_status === 'delivered' ? 'Delivered' : 'In Active Transit',
-        slaStatus: 'green',
-        expected_delivery_date: dropStops[0]?.expected_delivery_date || ord.transport_details?.expected_delivery_date
-      };
-
-      fleetVehicles = [primaryVeh, secondaryVeh];
+      if (ord.transport_details?.vehicle_2_number) {
+        const secondaryVeh = {
+          vehicle_id: 'VEH-2',
+          vehicle_number: ord.transport_details.vehicle_2_number,
+          vehicle_type: ord.transport_details?.vehicle_2_type || 'Support Freight Truck',
+          driver_name: ord.transport_details?.driver_2_name || 'Assigned Driver',
+          driver_mobile: ord.transport_details?.driver_2_mobile || '',
+          transporter_name: ord.transport_details?.transporter_2_name || ord.transport_details?.transporter_name || 'Direct Transport',
+          docket_number: ord.transport_details?.docket_number || ord.delivery_order_id || '-',
+          eway_bill: ord.eway_bill?.eway_bill_number || '-',
+          assigned_drop_codes: dropStops.map(d => d.stop_code),
+          assigned_drops: dropStops,
+          cargo_summary: 'Support Freight',
+          allocated_units: ord.num_kits || 1,
+          status: ord.delivery_status === 'delivered' ? 'Delivered' : 'In Active Transit',
+          slaStatus: 'green',
+          expected_delivery_date: dropStops[0]?.expected_delivery_date || ord.transport_details?.expected_delivery_date
+        };
+        fleetVehicles = [primaryVeh, secondaryVeh];
+      } else {
+        fleetVehicles = [primaryVeh];
+      }
     }
 
     return {
@@ -1116,7 +1113,7 @@ export default function TrackDeliveryHub() {
                       {activeFleetVehicle ? `Selected Vehicle (#${activeFleetVehicle.vehicle_id})` : 'Primary Vehicle & Driver'}
                     </span>
                     <div className="font-mono font-black text-text-primary text-sm">
-                      {activeFleetVehicle ? activeFleetVehicle.vehicle_number : (ord.transport_details?.vehicle_number || 'RJ-14-GA-9021')}
+                      {activeFleetVehicle ? activeFleetVehicle.vehicle_number : (ord.transport_details?.vehicle_number || ord.incoming_truck_group?.vehicle_number || ord.required_vehicle || 'Assigned Vehicle')}
                     </div>
                     <div className="text-[11px] text-text-secondary truncate">
                       {activeFleetVehicle ? activeFleetVehicle.vehicle_type : (ord.transport_details?.vehicle_type || ord.required_vehicle || 'Container / Open Truck')}
@@ -1184,7 +1181,7 @@ export default function TrackDeliveryHub() {
                     </div>
                     <div className="text-[11px] text-text-muted pt-1.5 border-t border-border/60 flex items-center justify-between">
                       <span>Status:</span>
-                      <strong className={`font-mono ${activeFleetVehicle?.slaStatus === 'red' ? 'text-rose-400' : 'text-emerald-400'}`}>
+                      <strong className={`font-mono ${activeFleetVehicle?.slaStatus === 'red' ? 'text-rose-700' : 'text-emerald-700'}`}>
                         {activeFleetVehicle ? (activeFleetVehicle.slaStatus === 'red' ? 'Overdue SLA' : 'On Schedule') : (plan.orderSlaStatus === 'red' ? 'Overdue SLA' : 'On Schedule')}
                       </strong>
                     </div>
@@ -1235,21 +1232,21 @@ export default function TrackDeliveryHub() {
                   {plan.vendorPickups.map((p) => (
                     <div
                       key={p.key}
-                      className="p-4 rounded-xl border border-amber-500/40 bg-amber-500/5 flex flex-col md:flex-row md:items-center justify-between gap-4 text-xs"
+                      className="p-4 rounded-xl border border-amber-300 bg-amber-50/70 flex flex-col md:flex-row md:items-center justify-between gap-4 text-xs"
                     >
                       <div className="space-y-1">
                         <div className="flex items-center gap-2">
-                          <span className="px-2 py-0.5 rounded bg-amber-400 text-black font-black text-[10px] uppercase font-mono">
+                          <span className="px-2 py-0.5 rounded bg-amber-500 text-white font-black text-[10px] uppercase font-mono">
                             {p.badge_title}
                           </span>
                           <span className="font-bold text-text-primary text-xs">{p.supplierName}</span>
-                          <span className="text-[10px] text-emerald-400 font-bold bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20">
+                          <span className="text-[10px] text-emerald-700 font-bold bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
                             ✓ 100% Loaded
                           </span>
                         </div>
                         <p className="text-[11px] text-text-secondary">{p.locationName} • {p.address}</p>
                         <div className="text-[10px] text-text-muted flex items-center gap-3">
-                          <span>Dispatch Desk: <strong>{p.contactPerson}</strong></span>
+                          <span>Dispatch Desk: <strong className="text-text-primary">{p.contactPerson}</strong></span>
                           <span>Phone: <strong className="text-primary">{p.phone}</strong></span>
                         </div>
                       </div>
@@ -1258,7 +1255,7 @@ export default function TrackDeliveryHub() {
                         <button
                           type="button"
                           onClick={() => setSelectedStopForDetails({ ...p, colorTheme: 'amber' })}
-                          className="px-3.5 py-2 rounded-xl bg-surface hover:bg-surface-hover border border-amber-500/40 text-amber-300 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-all shadow-2xs"
+                          className="px-3.5 py-2 rounded-xl bg-white hover:bg-amber-50 border border-amber-300 text-amber-800 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-all shadow-2xs"
                         >
                           <HiOutlineEye className="text-sm" />
                           <span>View Pickup Items</span>
@@ -1268,14 +1265,14 @@ export default function TrackDeliveryHub() {
                   ))}
 
                   {/* B. Master Warehouse Consolidation Hub */}
-                  <div className="p-4 rounded-xl border border-purple-500/40 bg-purple-500/5 flex flex-col md:flex-row md:items-center justify-between gap-4 text-xs">
+                  <div className="p-4 rounded-xl border border-primary/25 bg-primary/5 flex flex-col md:flex-row md:items-center justify-between gap-4 text-xs">
                     <div className="space-y-1">
                       <div className="flex items-center gap-2">
-                        <span className="px-2 py-0.5 rounded bg-purple-600 text-white font-black text-[10px] uppercase font-mono">
+                        <span className="px-2 py-0.5 rounded bg-primary text-white font-black text-[10px] uppercase font-mono">
                           {plan.warehouseStop.badge_title}
                         </span>
                         <span className="font-bold text-text-primary text-xs">{plan.warehouseStop.warehouse_name}</span>
-                        <span className="text-[10px] text-emerald-400 font-bold bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20">
+                        <span className="text-[10px] text-emerald-700 font-bold bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
                           ✓ Staged & Dispatched
                         </span>
                       </div>
@@ -1283,8 +1280,8 @@ export default function TrackDeliveryHub() {
                         {plan.warehouseStop.locationName} • {plan.warehouseStop.address}
                       </p>
                       <div className="text-[10px] text-text-muted flex items-center gap-4">
-                        <span>Rack Bay: <strong className="text-purple-400 font-mono">{plan.warehouseStop.storageRack}</strong></span>
-                        <span>Warehouse Incharge: <strong>{plan.warehouseStop.contactPerson}</strong> ({plan.warehouseStop.phone})</span>
+                        <span>Rack Bay: <strong className="text-primary font-mono">{plan.warehouseStop.storageRack}</strong></span>
+                        <span>Warehouse Incharge: <strong className="text-text-primary">{plan.warehouseStop.contactPerson}</strong> ({plan.warehouseStop.phone})</span>
                       </div>
                     </div>
 
@@ -1296,7 +1293,7 @@ export default function TrackDeliveryHub() {
                           supplierName: plan.warehouseStop.warehouse_name,
                           colorTheme: 'purple'
                         })}
-                        className="px-3.5 py-2 rounded-xl bg-surface hover:bg-surface-hover border border-purple-500/40 text-purple-300 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-all shadow-2xs"
+                        className="px-3.5 py-2 rounded-xl bg-white hover:bg-primary/5 border border-primary/30 text-primary font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-all shadow-2xs"
                       >
                         <HiOutlineEye className="text-sm" />
                         <span>View Warehouse BOS Kits</span>
@@ -1361,8 +1358,8 @@ export default function TrackDeliveryHub() {
                           </p>
 
                           <div className="text-[10px] text-text-muted flex items-center gap-4">
-                            <span>Site Incharge: <strong>{d.contact_person}</strong> ({d.contact_phone})</span>
-                            <span>Allocated: <strong className="text-emerald-400 font-mono">{d.allocated_summary}</strong></span>
+                            <span>Site Incharge: <strong className="text-text-primary">{d.contact_person}</strong> ({d.contact_phone})</span>
+                            <span>Allocated: <strong className="text-emerald-700 font-mono">{d.allocated_summary}</strong></span>
                           </div>
                         </div>
 
@@ -1378,7 +1375,7 @@ export default function TrackDeliveryHub() {
                               phone: d.contact_phone,
                               colorTheme: 'emerald'
                             })}
-                            className="px-3.5 py-2 rounded-xl bg-surface hover:bg-surface-hover border border-emerald-500/40 text-emerald-300 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-all shadow-2xs"
+                            className="px-3.5 py-2 rounded-xl bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-800 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-all shadow-2xs"
                           >
                             <HiOutlineEye className="text-sm" />
                             <span>View Site Equipment</span>
@@ -1388,19 +1385,19 @@ export default function TrackDeliveryHub() {
 
                       {/* Overdue Delay Reason Handler (When Red) */}
                       {d.slaStatus === 'red' && (
-                        <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                           <div className="space-y-0.5">
-                            <div className="font-bold text-rose-300 flex items-center gap-1.5 text-[11px]">
+                            <div className="font-bold text-rose-800 flex items-center gap-1.5 text-[11px]">
                               <FaExclamationTriangle />
                               <span>Overdue Audit: Driver Delay Reason</span>
                             </div>
                             {d.recordedDelay ? (
-                              <div className="text-[11px] text-rose-200">
-                                Reason: <strong className="text-white">{d.recordedDelay.reason}</strong>
+                              <div className="text-[11px] text-rose-700">
+                                Reason: <strong className="text-rose-950">{d.recordedDelay.reason}</strong>
                                 {d.recordedDelay.notes && <span className="italic ml-1">("{d.recordedDelay.notes}")</span>}
                               </div>
                             ) : (
-                              <div className="text-[10px] text-rose-300/80">
+                              <div className="text-[10px] text-rose-700">
                                 Delivery ETA was {new Date(d.expected_delivery_date).toLocaleDateString()}. Please record reason for driver delay.
                               </div>
                             )}

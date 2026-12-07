@@ -587,6 +587,10 @@ export default function NewOrdersDeliveryManager({ onNavigateToOutward, onNaviga
     if (!ord) return [];
     const items = (ord.items || []).map(it => ({ ...it }));
     const existingBosIndex = items.findIndex(it => isBosKitItem(it));
+    const hasExpandedComponents = items.some(it => !isBosKitItem(it) && it.sku !== 'COMBO-KIT') || items.length > 1;
+    if (hasExpandedComponents) {
+      return items;
+    }
     const { totalKits, capacity } = getOrderKitMetrics(ord);
 
     const actualReceivedKits = existingBosIndex >= 0
@@ -2042,7 +2046,7 @@ export default function NewOrdersDeliveryManager({ onNavigateToOutward, onNaviga
             <button
               type="button"
               onClick={() => handleOpenProcureModal(orders[0] || null)}
-              className="px-3.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white border border-purple-500 text-xs font-black flex items-center gap-1.5 transition-all shadow-xs cursor-pointer active:scale-95"
+              className="px-3.5 py-2 rounded-xl bg-primary hover:bg-primary-hover text-white border border-primary text-xs font-black flex items-center gap-1.5 transition-all shadow-xs cursor-pointer active:scale-95"
               title="Send BOS Kit raw material procurement requisition to Account Manager"
             >
               <FaPaperPlane className="text-xs" />
@@ -2487,7 +2491,7 @@ export default function NewOrdersDeliveryManager({ onNavigateToOutward, onNaviga
                         totalPendingItems === 0 || isReadyForDispatch
                           ? 'bg-surface-hover hover:bg-surface border border-border text-text-secondary hover:text-text-primary'
                           : ord.kit_preparation_status === 'kit_ready' && totalPendingItems > 0
-                          ? 'bg-gradient-to-r from-purple-600 via-indigo-600 to-purple-600 hover:from-purple-500 hover:to-indigo-500 text-white shadow-md shadow-purple-500/25 ring-2 ring-purple-500/40 animate-pulse'
+                          ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-md shadow-emerald-500/20 ring-2 ring-emerald-500/30'
                           : 'gradient-primary text-white hover:opacity-95 active:scale-95'
                       }`}
                       title={
@@ -3799,24 +3803,27 @@ export default function NewOrdersDeliveryManager({ onNavigateToOutward, onNaviga
               <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-thin">
                 {[
                   { id: 'all', label: 'Pending Assembly Queue', count: allPendingCount },
-                  { id: 'awaiting_components', label: 'Awaiting Components', count: awaitingCount, color: 'text-amber-400' },
-                  { id: 'in_assembly', label: 'In Assembly Station', count: inAssemblyCount, color: 'text-purple-400' },
-                ].map(tab => (
-                  <button
-                    key={tab.id}
-                    onClick={() => setBoskitStageFilter(tab.id)}
-                    className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 border cursor-pointer ${
-                      boskitStageFilter === tab.id
-                        ? 'bg-purple-600 text-white border-purple-600 shadow-sm'
-                        : 'bg-surface hover:bg-surface-hover border-border text-text-secondary hover:text-text-primary'
-                    }`}
-                  >
-                    <span>{tab.label}</span>
-                    <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-white/15 text-white">
-                      {tab.count}
-                    </span>
-                  </button>
-                ))}
+                  { id: 'awaiting_components', label: 'Awaiting Components', count: awaitingCount },
+                  { id: 'in_assembly', label: 'In Assembly Station', count: inAssemblyCount },
+                ].map(tab => {
+                  const isTabActive = boskitStageFilter === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      onClick={() => setBoskitStageFilter(tab.id)}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 border cursor-pointer ${
+                        isTabActive
+                          ? 'bg-primary text-white border-primary shadow-sm'
+                          : 'bg-surface hover:bg-surface-hover border-border text-text-secondary hover:text-text-primary'
+                      }`}
+                    >
+                      <span>{tab.label}</span>
+                      <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono ${isTabActive ? 'bg-white/20 text-white' : 'bg-gray-100 text-gray-700'}`}>
+                        {tab.count}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             );
           })()}
@@ -3837,8 +3844,8 @@ export default function NewOrdersDeliveryManager({ onNavigateToOutward, onNaviga
 
             if (loading) {
               return (
-                <div className="card p-10 text-center space-y-3 bg-surface border border-purple-500/20 rounded-2xl shadow-xs animate-pulse">
-                  <FaSpinner className="animate-spin text-3xl text-purple-400 mx-auto" />
+                <div className="card p-10 text-center space-y-3 bg-surface border border-primary/20 rounded-2xl shadow-xs animate-pulse">
+                  <FaSpinner className="animate-spin text-3xl text-primary mx-auto" />
                   <div className="text-sm font-bold text-text-primary">Loading Workstation Assembly Queue...</div>
                   <div className="text-xs text-text-secondary">Fetching active orders and BOS kit preparation status</div>
                 </div>
@@ -3922,8 +3929,8 @@ export default function NewOrdersDeliveryManager({ onNavigateToOutward, onNaviga
                       id={`boskit-order-${ord._id}`}
                       className={`card rounded-2xl border bg-surface p-5 space-y-5 shadow-xs transition-all ${
                         focusedOrderId === ord._id
-                          ? 'border-purple-500 ring-4 ring-purple-500/40 shadow-xl scale-[1.01]'
-                          : 'border-border hover:border-purple-500/40'
+                          ? 'border-primary ring-4 ring-primary/25 shadow-xl scale-[1.01]'
+                          : 'border-border hover:border-primary/40'
                       }`}
                     >
                       {/* Top Context Strip */}
@@ -3945,10 +3952,10 @@ export default function NewOrdersDeliveryManager({ onNavigateToOutward, onNaviga
                         <div className="flex items-center gap-2">
                           <span className={`px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider border flex items-center gap-1.5 ${
                             isKitDone
-                              ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                               : kitStatus === 'in_assembly'
-                              ? 'bg-purple-500/15 text-purple-400 border-purple-500/30 animate-pulse'
-                              : 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                              ? 'bg-primary/10 text-primary border-primary/30'
+                              : 'bg-gray-100 text-gray-600 border-gray-200'
                           }`}>
                             <FaTools className="text-xs" />
                             <span>{isKitDone ? 'Kit Ready' : kitStatus.replace(/_/g, ' ')}</span>
@@ -4062,18 +4069,18 @@ export default function NewOrdersDeliveryManager({ onNavigateToOutward, onNaviga
                           )}
 
                           {/* Banner with kit counts and optional buffer allocation */}
-                          <div className="p-4 rounded-2xl bg-gradient-to-r from-purple-950/40 via-surface to-indigo-950/30 border-2 border-purple-500/40 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-sm">
+                          <div className="p-4 rounded-2xl bg-primary/5 border border-primary/20 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-xs">
                             <div className="space-y-1.5">
                               <div className="flex items-center gap-2 flex-wrap">
-                                <span className="px-2.5 py-1 rounded-lg text-xs font-black uppercase tracking-wider bg-purple-500/20 text-purple-300 border border-purple-500/40 flex items-center gap-1.5">
-                                  <FaTools className="text-purple-400" />
+                                <span className="px-2.5 py-1 rounded-lg text-xs font-black uppercase tracking-wider bg-primary text-white flex items-center gap-1.5">
+                                  <FaTools className="text-white/90" />
                                   Order Requirement: {orderedKits} Kits ({capacity})
                                 </span>
-                                <span className="px-2.5 py-1 rounded-lg text-xs font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                                <span className="px-2.5 py-1 rounded-lg text-xs font-bold uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200">
                                   ✓ {receivedKits} Ready / Allocated
                                 </span>
-                                <span className="px-2.5 py-1 rounded-lg text-xs font-black uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/40 animate-pulse">
-                                  🔨 {pendingKits} Kits to Assemble
+                                <span className="px-2.5 py-1 rounded-lg text-xs font-bold uppercase tracking-wider bg-gray-100 text-gray-700 border border-gray-200">
+                                  {pendingKits} Kits to Assemble
                                 </span>
                               </div>
                               <p className="text-xs text-text-secondary">
@@ -4085,11 +4092,11 @@ export default function NewOrdersDeliveryManager({ onNavigateToOutward, onNaviga
                               <button
                                 type="button"
                                 onClick={() => handleOpenStockAllocationModal(ord)}
-                                className="px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white shadow-md flex items-center gap-2 cursor-pointer transition-all active:scale-95 shrink-0"
+                                className="px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider bg-primary hover:bg-primary-hover text-white shadow-sm flex items-center gap-2 cursor-pointer transition-all active:scale-95 shrink-0"
                                 title="1-Click allocate pre-assembled kits from warehouse stock"
                               >
                                 <FaCheck className="text-xs" />
-                                <span>⚡ Allocate {canAllocateStock} from Buffer Stock</span>
+                                <span>Allocate {canAllocateStock} from Buffer Stock</span>
                               </button>
                             )}
                           </div>
@@ -4151,42 +4158,42 @@ export default function NewOrdersDeliveryManager({ onNavigateToOutward, onNaviga
                                   return (
                                     <div
                                       key={st.num}
-                                      className={`p-3 rounded-2xl border transition-all duration-300 relative overflow-hidden flex flex-col justify-between ${
+                                      className={`p-3 rounded-2xl border transition-all duration-200 relative overflow-hidden flex flex-col justify-between ${
                                         st.isDone
-                                          ? 'bg-emerald-500/10 border-2 border-emerald-500/40 text-emerald-500 dark:text-emerald-400 font-bold shadow-xs'
+                                          ? 'bg-emerald-50 border-2 border-emerald-300 text-emerald-700 font-bold shadow-xs'
                                           : st.isActive
-                                          ? 'bg-gradient-to-b from-purple-500/15 via-primary/10 to-transparent border-2 border-primary text-primary font-black shadow-lg shadow-primary/15 ring-2 ring-primary/25 scale-[1.02] hover:scale-[1.04] hover:border-primary cursor-pointer'
-                                          : 'bg-surface-hover/30 border-border/60 text-text-muted opacity-50 cursor-not-allowed select-none'
+                                          ? 'bg-primary/5 border-2 border-primary text-primary font-black shadow-md ring-2 ring-primary/20 cursor-pointer'
+                                          : 'bg-gray-50 border-gray-200 text-gray-400 cursor-not-allowed select-none'
                                       }`}
                                     >
                                       {/* Top icon and title */}
                                       <div className="flex items-center justify-between mb-1">
                                         <span className="text-[10px] uppercase font-black tracking-wider">{st.title}</span>
                                         {st.isDone ? (
-                                          <FaCheckCircle className="text-emerald-500 text-xs shrink-0" />
+                                          <FaCheckCircle className="text-emerald-600 text-xs shrink-0" />
                                         ) : st.isActive ? (
-                                          <StepIcon className="text-primary text-xs shrink-0 animate-bounce" />
+                                          <StepIcon className="text-primary text-xs shrink-0" />
                                         ) : (
-                                          <FaLock className="text-text-muted text-[10px] shrink-0" />
+                                          <FaLock className="text-gray-400 text-[10px] shrink-0" />
                                         )}
                                       </div>
 
-                                      <div className={`text-[11px] leading-tight my-1 text-left ${st.isActive ? 'text-text-primary font-bold' : st.isDone ? 'text-emerald-600 dark:text-emerald-300' : 'text-text-muted'}`}>
+                                      <div className={`text-[11px] leading-tight my-1 text-left ${st.isActive ? 'text-text-primary font-bold' : st.isDone ? 'text-emerald-700' : 'text-gray-400'}`}>
                                         {st.subtitle}
                                       </div>
 
                                       {/* Bottom Status Tag */}
-                                      <div className="mt-2 pt-1.5 border-t border-border/40 flex items-center justify-center">
+                                      <div className="mt-2 pt-1.5 border-t border-gray-200/70 flex items-center justify-center">
                                         {st.isDone ? (
-                                          <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center gap-1">
+                                          <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-emerald-600 text-white flex items-center gap-1">
                                             ✓ Done
                                           </span>
                                         ) : st.isActive ? (
-                                          <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-primary text-white shadow-xs flex items-center gap-1 animate-pulse">
+                                          <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-primary text-white shadow-xs flex items-center gap-1">
                                             ● In Progress
                                           </span>
                                         ) : (
-                                          <span className="px-2 py-0.5 rounded-full text-[9px] font-bold uppercase bg-surface text-text-muted border border-border/40 flex items-center gap-1">
+                                          <span className="px-2 py-0.5 rounded-full text-[9px] font-bold uppercase bg-gray-100 text-gray-500 border border-gray-200 flex items-center gap-1">
                                             🔒 Locked
                                           </span>
                                         )}
@@ -4221,23 +4228,36 @@ export default function NewOrdersDeliveryManager({ onNavigateToOutward, onNaviga
                               </thead>
                               <tbody className="divide-y divide-border">
                                 {(() => {
-                                  const bomList = (matchedModel?.bom_components || [
-                                    { name: 'Aluminium Mounting Rails (4.2m)', sku: 'BOS-RAIL-4.2M-AL', qty: 8, unit: 'Pcs' },
-                                    { name: 'SS304 Mid Clamps (35mm)', sku: 'BOS-CLAMP-MID-35MM', qty: 14, unit: 'Pcs' },
-                                    { name: 'SS304 End Clamps (35mm)', sku: 'BOS-CLAMP-END-35MM', qty: 4, unit: 'Pcs' },
-                                    { name: '4 sq mm Solar DC Cable', sku: 'BOS-DC-CABLE-4SQMM-100M', qty: 1, unit: 'Roll' },
-                                    { name: 'Single Phase ACDB / DCDB Enclosure', sku: 'BOS-AJB-DCDB-4IN-4OUT', qty: 1, unit: 'Box' },
-                                    { name: 'Copper Earthing Rod & Compound', sku: 'BOS-EARTH-ROD-COPPER-2M', qty: 2, unit: 'Pcs' },
-                                    { name: 'MC4 Connectors 1000V', sku: 'BOS-MC4-CONN-1000V', qty: 4, unit: 'Pairs' }
-                                  ]);
+                                  const orderBosComponents = (ord.items || [])
+                                    .filter(it => !isBosKitItem(it) && !/panel|module|inverter/i.test(`${it.category || ''} ${it.product_name || ''}`) && it.sku !== 'COMBO-KIT')
+                                    .map(it => ({
+                                      name: it.product_name,
+                                      sku: it.sku,
+                                      qty: Math.max(1, Math.round((it.ordered_qty || 1) / Math.max(1, pendingKits || orderedKits || 1))),
+                                      total_override: it.ordered_qty,
+                                      unit: 'Units',
+                                    }));
+                                  const bomList = (matchedModel?.bom_components && matchedModel.bom_components.length > 0)
+                                    ? matchedModel.bom_components
+                                    : orderBosComponents;
+
+                                  if (!bomList || bomList.length === 0) {
+                                    return (
+                                      <tr>
+                                        <td colSpan={5} className="p-4 text-center text-xs text-text-muted italic">
+                                          No BOS BOM components linked from Account Panel / Kit Catalog for this order.
+                                        </td>
+                                      </tr>
+                                    );
+                                  }
 
                                   return bomList.map(it => {
-                                    const totalRequired = it.qty * pendingKits;
+                                    const totalRequired = it.total_override ?? (it.qty * pendingKits);
                                     return (
                                       <tr key={it.sku} className="hover:bg-surface-hover/30">
                                         <td className="p-3">
                                           <div className="font-bold text-text-primary">{it.name}</div>
-                                          <div className="text-[10px] font-mono text-purple-400 font-bold">{it.sku}</div>
+                                          <div className="text-[10px] font-mono text-primary font-bold">{it.sku}</div>
                                         </td>
                                         <td className="p-3 text-[11px] text-text-secondary">
                                           {it.qty} {it.unit || 'Pcs'} / kit
@@ -4246,7 +4266,7 @@ export default function NewOrdersDeliveryManager({ onNavigateToOutward, onNaviga
                                           {totalRequired} {it.unit || 'Pcs'}
                                         </td>
                                         <td className="p-3 text-center">
-                                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-500/15 text-purple-400">
+                                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                                             Ready on Workstation
                                           </span>
                                         </td>
@@ -5099,28 +5119,33 @@ export default function NewOrdersDeliveryManager({ onNavigateToOutward, onNaviga
                                             )}
                                           </div>
 
-                                          {/* Mini BOM Recipe Preview */}
-                                          <div className="pt-2 border-t border-purple-200">
-                                            <div className="text-[11px] font-black uppercase tracking-wider text-purple-950 mb-1 flex items-center justify-between">
-                                              <span>Included BOM Materials ({matchedModel?.name || 'Standard 3 kW Kit'})</span>
-                                              <span className="text-[10px] text-purple-800 font-bold">Dynamically allocated upon assembly</span>
-                                            </div>
-                                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                                              {(matchedModel?.bom_components || [
-                                                { name: 'ACDB Box', qty: 1, unit: 'Box' },
-                                                { name: 'DCDB Box', qty: 1, unit: 'Box' },
-                                                { name: 'DC Cable (4 sq mm)', qty: 1, unit: 'Roll' },
-                                                { name: 'Earthing Rod', qty: 2, unit: 'Pcs' }
-                                              ]).slice(0, 4).map((comp, cIdx) => (
-                                                <div key={cIdx} className="p-1.5 rounded-lg bg-white/90 border border-purple-200 text-[10px] flex items-center justify-between shadow-2xs">
-                                                  <span className="font-semibold text-slate-800 truncate" title={comp.name}>{comp.name}</span>
-                                                  <span className="font-mono font-bold text-purple-700 shrink-0 ml-1">
-                                                    {comp.qty * (it.ordered_qty || 1)} {comp.unit || 'Pcs'}
-                                                  </span>
+                                          {/* Dynamic BOM Recipe Preview */}
+                                          {(() => {
+                                            const dynamicComps = (matchedModel?.bom_components && matchedModel.bom_components.length > 0)
+                                              ? matchedModel.bom_components
+                                              : (selectedOrderForInward?.items || [])
+                                                  .filter(x => !isBosKitItem(x) && !/panel|module|inverter/i.test(`${x.category || ''} ${x.product_name || ''}`) && x.sku !== 'COMBO-KIT')
+                                                  .map(x => ({ name: x.product_name, total_override: x.ordered_qty, unit: 'Units' }));
+                                            if (!dynamicComps || dynamicComps.length === 0) return null;
+                                            return (
+                                              <div className="pt-2 border-t border-border">
+                                                <div className="text-[11px] font-black uppercase tracking-wider text-text-primary mb-1 flex items-center justify-between">
+                                                  <span>Included BOM Materials ({matchedModel?.name || selectedOrderForInward?.solarkit_model || 'Order BOM'})</span>
+                                                  <span className="text-[10px] text-primary font-bold">From Account Panel / Kit Catalog</span>
                                                 </div>
-                                              ))}
-                                            </div>
-                                          </div>
+                                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                                                  {dynamicComps.slice(0, 4).map((comp, cIdx) => (
+                                                    <div key={cIdx} className="p-1.5 rounded-lg bg-surface border border-border text-[10px] flex items-center justify-between shadow-2xs">
+                                                      <span className="font-semibold text-text-primary truncate" title={comp.name}>{comp.name}</span>
+                                                      <span className="font-mono font-bold text-primary shrink-0 ml-1">
+                                                        {comp.total_override ?? (comp.qty * (it.ordered_qty || 1))} {comp.unit || 'Pcs'}
+                                                      </span>
+                                                    </div>
+                                                  ))}
+                                                </div>
+                                              </div>
+                                            );
+                                          })()}
                                         </div>
                                       );
                                     })()}

@@ -28,6 +28,7 @@ import EpcTeamUsers from "./users/EpcTeamUsers";
 import EpcQuotations from "./dashboard/EpcQuotations";
 import EpcQuoteDetail from "./dashboard/EpcQuoteDetail";
 import KnowledgeCenter from "./dashboard/KnowledgeCenter";
+import CompareKitsPage from "./dashboard/CompareKitsPage";
 import { FaGraduationCap } from "react-icons/fa";
 import {
   MdDashboard,
@@ -259,6 +260,7 @@ export default function Board() {
 
             {/* Direct EPC Store Kit Routes */}
             <Route path="/shop" element={<PreconfiguredComboKit />} />
+            <Route path="/compare" element={<CompareKitsPage />} />
             <Route path="/preconfigured-combo-kit" element={<PreconfiguredComboKit />} />
             <Route path="/custom-combo-kit" element={<ProtectedRoute><CustomComboKit /></ProtectedRoute>} />
             {/* <Route path="/solar-bos-kit" element={<ProtectedRoute><SolarBosKit /></ProtectedRoute>} /> */}

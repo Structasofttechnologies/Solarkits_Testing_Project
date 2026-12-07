@@ -202,7 +202,7 @@ export default function KitProductCard({
         }`}
       >
         <img
-          src={resolveImageUrl(kit.kitImage)}
+          src={resolveImageUrl(kit.govt_tender_image || kit.kitImage)}
           alt={kit.kitName}
           className="w-full h-full object-contain drop-shadow-sm transition-transform duration-500 group-hover:scale-108"
           loading="lazy"

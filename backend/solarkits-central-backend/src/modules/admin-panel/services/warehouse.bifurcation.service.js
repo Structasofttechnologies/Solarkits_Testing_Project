@@ -12,7 +12,8 @@
 const mongoose = require('mongoose');
 const { CompanyWarehouse } = require('../models/company_warehouse_db');
 const { GeoLevel1, GeoLevel2 } = require('../models/geolocation_db');
-const WarehouseKitActivation = require('../models/core_db/warehouse_kit_activations.schema');
+const { WarehouseKitActivation, WarehouseClusterMapping, RegionalCluster } = require('../models/core_db');
+const { FranchiseeCluster } = require('../models/india_solarshop_db');
 
 const VALID_ORDER_TYPES = ['po_order', 'loose_order', 'trial_order'];
 
@@ -88,8 +89,83 @@ async function resolveFulfillmentWarehouse({ district_id, state_id, cluster_id, 
   let matchedLevel = null;
   let matchedReason = '';
 
+  // ── Step 0: Active Cluster Routing (Matches Storefront resolveWarehousesForLocation) ──
+  try {
+    let stateName = null;
+    if (state_id && mongoose.Types.ObjectId.isValid(state_id)) {
+      const sDoc = await GeoLevel1.findById(state_id).select('name').lean();
+      if (sDoc) stateName = sDoc.name;
+    }
+    if (!stateName && district_id && mongoose.Types.ObjectId.isValid(district_id)) {
+      const dDoc = await GeoLevel2.findById(district_id).select('level_1').lean();
+      if (dDoc?.level_1) {
+        const sDoc = await GeoLevel1.findById(dDoc.level_1).select('name').lean();
+        if (sDoc) stateName = sDoc.name;
+      }
+    }
+
+    let targetFc = null;
+    if (cluster_id && mongoose.Types.ObjectId.isValid(cluster_id)) {
+      targetFc = await FranchiseeCluster.findOne({ _id: cluster_id, deleted_at: null }).lean();
+    }
+    if (!targetFc && district_id && mongoose.Types.ObjectId.isValid(district_id)) {
+      targetFc = await FranchiseeCluster.findOne({
+        district_ids: new mongoose.Types.ObjectId(district_id),
+        deleted_at: null
+      }).lean();
+    }
+
+    let mappings = [];
+    if (targetFc) {
+      if (targetFc.is_active) {
+        mappings = await WarehouseClusterMapping.find({
+          franchise_cluster_ids: targetFc._id,
+          status: 'Active',
+          deleted_at: null
+        }).lean();
+      }
+    } else if (stateName) {
+      mappings = await WarehouseClusterMapping.find({
+        states: { $regex: new RegExp(`^${stateName.trim()}$`, 'i') },
+        status: 'Active',
+        deleted_at: null
+      }).lean();
+    }
+
+    if (mappings.length > 0) {
+      const regIds = mappings.map(m => m.cluster_id).filter(Boolean);
+      if (regIds.length > 0) {
+        const activeRegIds = await RegionalCluster.find({
+          _id: { $in: regIds },
+          status: 'Active',
+          deleted_at: null
+        }).distinct('_id');
+        const activeRegSet = new Set(activeRegIds.map(String));
+        mappings = mappings.filter(m => !m.cluster_id || activeRegSet.has(String(m.cluster_id)));
+      }
+
+      const whIds = mappings.map(m => m.warehouse_id).filter(id => id && mongoose.Types.ObjectId.isValid(id));
+      const whCodes = mappings.map(m => m.warehouse_code).filter(Boolean);
+      const whOr = [];
+      if (whIds.length > 0) whOr.push({ _id: { $in: whIds } });
+      if (whCodes.length > 0) whOr.push({ warehouse_code: { $in: whCodes } });
+
+      if (whOr.length > 0) {
+        resolvedWh = await CompanyWarehouse.findOne({
+          $and: [{ $or: whOr }, capabilityQuery]
+        }).lean();
+        if (resolvedWh) {
+          matchedLevel = 'cluster';
+          matchedReason = `Matched active cluster mapping warehouse (${resolvedWh.warehouse_code}) for ${normalizedType}`;
+        }
+      }
+    }
+  } catch (clusterErr) {
+    console.warn('[WarehouseBifurcation] Cluster routing step skipped:', clusterErr.message);
+  }
+
   // ── Step 1: Local District Check ───────────────────────────────────────────
-  if (district_id && mongoose.Types.ObjectId.isValid(district_id)) {
+  if (!resolvedWh && district_id && mongoose.Types.ObjectId.isValid(district_id)) {
     resolvedWh = await CompanyWarehouse.findOne({
       level_2: new mongoose.Types.ObjectId(district_id),
       ...capabilityQuery

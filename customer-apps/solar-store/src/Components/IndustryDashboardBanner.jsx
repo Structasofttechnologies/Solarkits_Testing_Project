@@ -133,7 +133,7 @@ export default function IndustryDashboardBanner() {
             {heroContent.cta_label && (
               <div className="pt-2">
                 <a
-                  href={heroContent.cta_url || "#"}
+                  href={heroContent.cta_url || "/shop"}
                   className="inline-flex items-center gap-1.5 px-4 py-2 bg-white text-slate-900 font-bold rounded-xl text-xs shadow-md hover:bg-slate-100 transition-colors"
                 >
                   {heroContent.cta_label} <FiArrowRight size={13} />

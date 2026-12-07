@@ -1103,7 +1103,7 @@ export const selectCartGroupedByMilestones = (state) => {
   return Array.from(groupsMap.values()).map((grp) => {
     const totalItems = grp.items.reduce((sum, it) => sum + (it.qty || 1), 0);
     const subtotal = grp.items.reduce((sum, it) => sum + ((it.ourPrice || 0) * (it.qty || 1)), 0);
-    const totalDeliveryCost = grp.items.reduce((sum, it) => sum + ((it.delivery_cost || 0) * (it.qty || 1)), 0);
+    const totalDeliveryCost = grp.items.reduce((sum, it) => sum + (Number(it.delivery_cost) || 0), 0);
     const grandTotal = subtotal + totalDeliveryCost;
 
     const advPct = grp.is_trial_order ? 100 : grp.advance_percentage;
