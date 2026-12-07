@@ -404,7 +404,7 @@ const menus = [
       unique_id: "ADM_PROD_CFG",
       subMenu: [
         {
-          name: "Project Types",
+          name: "Industry & Kit Preference Settings & Project Types",
           icon: <GoProject />,
           path: "/admin-panel/product-configurations/project-types",
           unique_id: "ADM_PROJ_TYPES"

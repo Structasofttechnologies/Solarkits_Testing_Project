@@ -199,7 +199,7 @@ export default function WhatsAppStudio({
         updateWa({
           mediaType: 'image',
           mediaDetails: {
-            url: formData.customCreative?.heroImageUrl || 'https://images.unsplash.com/photo-1509391365360-2e959784a276?w=600&auto=format&fit=crop&q=80',
+            url: formData.customCreative?.heroImageUrl || null,
             name: 'Solar-Combo-Kit-Banner.jpg'
           }
         });
@@ -810,7 +810,7 @@ export default function WhatsAppStudio({
 
                           {wa.mediaType === 'image' && (
                             <img
-                              src={wa.mediaDetails?.url || 'https://images.unsplash.com/photo-1509391365360-2e959784a276?w=600'}
+                              src={wa.mediaDetails?.url || null}
                               alt="Media"
                               className="w-full h-32 object-cover rounded-lg"
                             />

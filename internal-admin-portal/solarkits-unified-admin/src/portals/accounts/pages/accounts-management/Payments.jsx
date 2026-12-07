@@ -30,7 +30,7 @@ import CustomFilePicker from "../../components/CustomFilePicker";
 import ConfirmationPopup from "../../components/ConfirmationPopup";
 
 // ─── Default Product Images for BOM Breakdown ──────────────────────────────
-const DEFAULT_PANEL_IMG = "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=200&auto=format&fit=crop";
+const DEFAULT_PANEL_IMG = null;
 const DEFAULT_INVERTER_IMG = "https://images.unsplash.com/photo-1620714223084-8fcacc6dfd8d?w=200&auto=format&fit=crop";
 const DEFAULT_STRUCTURE_IMG = "https://images.unsplash.com/photo-1545259741-2ea3ebf61fa3?w=200&auto=format&fit=crop";
 const DEFAULT_ACDB_IMG = "https://images.unsplash.com/photo-1558494949-ef010cbdcc31?w=200&auto=format&fit=crop";

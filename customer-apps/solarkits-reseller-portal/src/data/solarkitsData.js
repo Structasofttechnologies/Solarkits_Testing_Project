@@ -50,7 +50,7 @@ export const SOLARKITS_DATA = [
     popularBadge: "Best Seller for Dealers",
     schemeEligibility: ["PM Surya Ghar Muft Bijli Yojana", "State Rooftop Subsidy", "Net-Metering Certified"],
     isGovSchemeCompatible: true,
-    imageUrl: "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=800&auto=format&fit=crop&q=80",
+    imageUrl: null,
     rating: 4.9,
     reviewsCount: 142,
     warranty: {
@@ -239,7 +239,7 @@ export const SOLARKITS_DATA = [
     popularBadge: "Commercial Kit",
     schemeEligibility: ["Commercial Net-Metering", "Accelerated Depreciation (AD 40%)"],
     isGovSchemeCompatible: false,
-    imageUrl: "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=800&auto=format&fit=crop&q=80",
+    imageUrl: null,
     rating: 5.0,
     reviewsCount: 96,
     warranty: {
@@ -598,7 +598,7 @@ export const SOLARKITS_DATA = [
     popularBadge: "High Volume Kit",
     schemeEligibility: ["PM Surya Ghar Starter (Up to ₹30,000 Subsidy)"],
     isGovSchemeCompatible: true,
-    imageUrl: "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=800&auto=format&fit=crop&q=80",
+    imageUrl: null,
     rating: 4.82,
     reviewsCount: 112,
     warranty: {

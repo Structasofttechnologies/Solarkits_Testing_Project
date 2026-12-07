@@ -332,7 +332,7 @@ export default function StoreHeader({
                           <li key={item.cartItemId} className="p-3.5 hover:bg-surface-hover transition-colors flex items-center gap-3 group">
                             <div className="w-12 h-12 rounded-xl bg-slate-100 dark:bg-slate-800 border border-border p-1 flex items-center justify-center shrink-0">
                               <img
-                                src={item.kitImage || "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=200&auto=format&fit=crop&q=80"}
+                                src={item.kitImage || null}
                                 alt={item.kitName}
                                 className="w-full h-full object-contain"
                               />

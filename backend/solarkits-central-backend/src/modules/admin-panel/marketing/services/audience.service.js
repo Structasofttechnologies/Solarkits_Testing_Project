@@ -311,6 +311,9 @@ const resolveAudience = async (inputConfig = {}) => {
     segment_cluster_filter = '',
     segment_district_filter = '',
     channel = null, // 'email' | 'whatsapp' | 'both'
+    country_names = [],
+    preference_status = '',
+    project_type_ids = [],
     industry_ids = [],
     kit_ids = [],
     subcategory_ids = [],
@@ -730,6 +733,34 @@ const resolveAudience = async (inputConfig = {}) => {
         }
 
         const pref = prefMap.get(epcIdStr);
+        if (Array.isArray(country_names) && country_names.length > 0) {
+          const epcCountry = String(pref?.country_name || epc.primary_location?.country || epc.country_name || 'India').trim().toLowerCase();
+          if (!country_names.some((cn) => String(cn).trim().toLowerCase() === epcCountry)) {
+            excludedCount++;
+            continue;
+          }
+        }
+        if (preference_status && preference_status !== 'all') {
+          const st = pref?.status || 'not_prompted';
+          if (preference_status === 'pending' && st === 'submitted') {
+            excludedCount++;
+            continue;
+          }
+          if (preference_status !== 'pending' && st !== preference_status) {
+            excludedCount++;
+            continue;
+          }
+        }
+        if (project_type_ids && project_type_ids.length > 0) {
+          const epcPts = [
+            ...(pref?.selected_category_ids || []).map(String),
+            ...(pref?.selected_project_type_ids || []).map(String),
+          ];
+          if (!project_type_ids.some((id) => epcPts.includes(String(id)))) {
+            excludedCount++;
+            continue;
+          }
+        }
         if (industry_ids && industry_ids.length > 0) {
           const epcInds = (pref?.selected_industry_ids || []).map(String);
           if (!industry_ids.some((id) => epcInds.includes(String(id)))) {

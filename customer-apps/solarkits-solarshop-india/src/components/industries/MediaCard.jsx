@@ -31,7 +31,7 @@ export default function MediaCard({
     primaryMedia?.poster_url ||
     primaryMedia?.url ||
     item?.thumbnail ||
-    "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=800&auto=format&fit=crop&q=80";
+    null;
 
   const isVideo =
     item.content_type === "VIDEO" ||

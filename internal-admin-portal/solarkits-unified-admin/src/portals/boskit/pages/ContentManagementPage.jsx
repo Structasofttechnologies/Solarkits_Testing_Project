@@ -108,7 +108,7 @@ export default function ContentManagementPage() {
                 description: '',
                 content_type: 'desktop_banner',
                 display_position: 'hero',
-                media_url: 'https://images.unsplash.com/photo-1509391365360-2e959784a276?auto=format&fit=crop&w=1200&q=80',
+                media_url: null,
                 cta_text: 'Apply for Dealership',
                 cta_url: '/distributor',
                 priority: 10,

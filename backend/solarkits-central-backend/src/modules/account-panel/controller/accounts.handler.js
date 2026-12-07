@@ -2264,7 +2264,7 @@ const get_hierarchy_options = async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 // NEW: Resolve Combo Kit Components (Solar Panels, Inverters, BOS kits) with Images
 // ─────────────────────────────────────────────────────────────────────────────
-const DEFAULT_PANEL_IMG = "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=400&auto=format&fit=crop&q=80";
+const DEFAULT_PANEL_IMG = null;
 const DEFAULT_INVERTER_IMG = "https://images.unsplash.com/photo-1558441719-8b489c63f70b?w=400&auto=format&fit=crop&q=80";
 const DEFAULT_STRUCTURE_IMG = "https://images.unsplash.com/photo-1544724569-5f546fd6f2b5?w=400&auto=format&fit=crop&q=80";
 const DEFAULT_ACDB_IMG = "https://images.unsplash.com/photo-1581092335397-9583fe92d232?w=400&auto=format&fit=crop&q=80";

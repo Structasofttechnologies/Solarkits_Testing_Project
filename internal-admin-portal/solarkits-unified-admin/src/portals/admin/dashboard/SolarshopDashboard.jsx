@@ -34,6 +34,7 @@ const StoreCreationWizard = lazy(() => import("../pages/solar-shop/reseller-mana
 const QuoteSettingsAdmin = lazy(() => import("../pages/solar-shop/quote-settings/QuoteSettings"));
 const WarrantyOptionsAdmin = lazy(() => import("../pages/solar-shop/quote-settings/WarrantyOptions"));
 const QuoteAnalyticsAdmin = lazy(() => import("../pages/solar-shop/quote-settings/QuoteAnalytics"));
+const EpcPoQuoteRequestsAdmin = lazy(() => import("../pages/solar-shop/quote-settings/EpcPoQuoteRequests"));
 
 // ── Know My Margin (KMM) Estimator Module ────────────────────────────────────
 const ProjectBomSettingsAdmin = lazy(() => import("../pages/solar-shop/project-bom-settings/ProjectBomSettings"));
@@ -699,6 +700,12 @@ const menus = [
                     name: "Warranty Options",
                     icon: <FiShield />,
                     path: "/admin-panel/solar-shop/quote-settings/warranties",
+                    unique_id: "00000000"
+                },
+                {
+                    name: "EPC PO Quote Requests",
+                    icon: <FiFileText />,
+                    path: "/admin-panel/solar-shop/quote-settings/po-quotes",
                     unique_id: "00000000"
                 },
                 {
@@ -1773,6 +1780,22 @@ export default function SolarShopDashboard() {
                                         element={
                                             <Suspense fallback={<Loader text="Loading Warranty Options..." />}>
                                                 <WarrantyOptionsAdmin />
+                                            </Suspense>
+                                        }
+                                    />
+                                    <Route
+                                        path="/quote-settings/po-quotes"
+                                        element={
+                                            <Suspense fallback={<Loader text="Loading EPC PO Quote Requests..." />}>
+                                                <EpcPoQuoteRequestsAdmin />
+                                            </Suspense>
+                                        }
+                                    />
+                                    <Route
+                                        path="/:countryName/quote-settings/po-quotes"
+                                        element={
+                                            <Suspense fallback={<Loader text="Loading EPC PO Quote Requests..." />}>
+                                                <EpcPoQuoteRequestsAdmin />
                                             </Suspense>
                                         }
                                     />

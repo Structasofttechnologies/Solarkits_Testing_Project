@@ -100,6 +100,7 @@ router.get("/epc/analytics", verify_auth, epcAnalyticsHandler.get_epc_analytics)
 router.post("/cart/track-activity", verify_auth, epcAnalyticsHandler.track_cart_activity);
 router.post("/epc/gst/lookup", verify_auth, epcProfileHandler.lookup_gst_details);
 router.get("/epc/notifications", verify_auth, epcProfileHandler.get_epc_notifications);
+router.get("/epc/sidebar-counts", verify_auth, epcProfileHandler.get_epc_sidebar_counts);
 router.post("/epc/onboard-state", verify_auth, epcProfileHandler.onboard_state_gst);
 router.get("/epc/offices", verify_auth, epcProfileHandler.get_epc_offices);
 router.post("/epc/offices", verify_auth, epcOfficePhotoUpload, epcProfileHandler.add_epc_office);
@@ -205,6 +206,18 @@ router.get("/quotes", verify_auth, epcQuotesHandler.list_quotes);
 router.get("/quotes/dashboard", verify_auth, epcQuotesHandler.get_dashboard);
 router.get("/quotes/:id", verify_auth, epcQuotesHandler.get_quote);
 router.get("/quotes/:id/pdf", verify_auth, epcQuotesHandler.get_pdf);
+
+// ── Bulk PO Quote -> Token Verification -> Direct EPC PO Flow ───────────────
+const epcPoQuotesHandler = require("../../controller/v1.handlers/epc.po.quotes.handler");
+const { upload_any_files: uploadPoFiles } = require("../../../admin-panel/utils/upload.files");
+const poTokenProofUpload = uploadPoFiles("public/uploads/po_token_proofs", 10);
+router.get("/po-quotes/preview-terms", verify_auth, epcPoQuotesHandler.preview_po_terms);
+router.post("/po-quotes/request", verify_auth, epcPoQuotesHandler.create_po_quote_request);
+router.get("/po-quotes/my-requests", verify_auth, epcPoQuotesHandler.list_po_quote_requests);
+router.get("/po-quotes/:id", verify_auth, epcPoQuotesHandler.get_po_quote_request);
+router.get("/po-quotes/:id/pdf", verify_auth, epcPoQuotesHandler.download_po_quote_pdf);
+router.post("/po-quotes/:id/accept", verify_auth, epcPoQuotesHandler.accept_po_quote);
+router.post("/po-quotes/:id/submit-token", verify_auth, poTokenProofUpload, epcPoQuotesHandler.submit_po_token_payment);
 
 module.exports = router;
 

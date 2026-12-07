@@ -25,6 +25,7 @@ import {
 import { FaWhatsapp } from 'react-icons/fa';
 import toast from 'react-hot-toast';
 import axiosInstance from '@/utils/axiosInstance';
+import EpcPoQuotesSection from './components/EpcPoQuotesSection';
 
 const STATUS_CONFIG = {
   draft: { label: 'Draft Proposal', bg: 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300', dot: 'bg-slate-400' },
@@ -54,6 +55,8 @@ export default function EpcQuotations() {
   const [downloadingId, setDownloadingId] = useState(null);
   const [search, setSearch] = useState('');
   const [statusTab, setStatusTab] = useState('all'); // all | drafts | active | converted
+  const [sectionTab, setSectionTab] = useState('proposals'); // proposals | po_quotes
+  const [poQuotesCount, setPoQuotesCount] = useState(0);
   const [errorState, setErrorState] = useState(null);
 
   // Fetch Quotes with auto-retry on transient network restart
@@ -85,6 +88,10 @@ export default function EpcQuotations() {
 
   useEffect(() => {
     fetchQuotes();
+    axiosInstance
+      .get('/india/v1/shop/po-quotes/my-requests', { params: { limit: 1 } })
+      .then((res) => setPoQuotesCount(res.data?.data?.pagination?.total || 0))
+      .catch(() => {});
   }, [fetchQuotes]);
 
   // Handle PDF Download
@@ -195,6 +202,36 @@ export default function EpcQuotations() {
         </div>
       </div>
 
+      {/* Section Switcher: Project Proposals vs Bulk PO Quote Requests */}
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => setSectionTab('proposals')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition ${
+            sectionTab === 'proposals'
+              ? 'bg-primary text-white shadow-sm'
+              : 'bg-surface border border-border text-text-secondary hover:text-text-primary'
+          }`}
+        >
+          Project Proposals ({quotes.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setSectionTab('po_quotes')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition ${
+            sectionTab === 'po_quotes'
+              ? 'bg-amber-500 text-white shadow-sm'
+              : 'bg-surface border border-border text-text-secondary hover:text-text-primary'
+          }`}
+        >
+          Bulk PO Quote Requests ({poQuotesCount})
+        </button>
+      </div>
+
+      {sectionTab === 'po_quotes' ? (
+        <EpcPoQuotesSection />
+      ) : (
+      <>
       {/* KPI Stats Grid */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-surface p-4 rounded-xl border border-border shadow-xs">
@@ -503,6 +540,8 @@ export default function EpcQuotations() {
             );
           })}
         </div>
+      )}
+      </>
       )}
     </div>
   );

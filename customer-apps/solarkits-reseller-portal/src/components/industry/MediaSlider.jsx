@@ -10,7 +10,6 @@ import { FiChevronLeft, FiChevronRight, FiPlay, FiMaximize2 } from 'react-icons/
 import VideoPlayerModal from './VideoPlayerModal';
 
 const SLIDE_FALLBACK_IMAGES = [
-  'https://images.unsplash.com/photo-1509391365360-2e959784a276?q=80&w=1200&auto=format&fit=crop',
   'https://images.unsplash.com/photo-1508873696983-2df570464756?q=80&w=1200&auto=format&fit=crop',
   'https://images.unsplash.com/photo-1545208942-e1c9c916524b?q=80&w=1200&auto=format&fit=crop',
 ];

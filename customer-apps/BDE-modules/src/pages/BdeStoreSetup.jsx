@@ -127,12 +127,12 @@ export default function BdeStoreSetup() {
       ACT_INF_02: 'https://images.unsplash.com/photo-1621905251189-08b45d6a269e?auto=format&fit=crop&w=800&q=80',
       ACT_BRD_01: 'https://images.unsplash.com/photo-1508873696983-2df5293cb32f?auto=format&fit=crop&w=800&q=80',
       ACT_BRD_02: 'https://images.unsplash.com/photo-1513694203232-719a280e022f?auto=format&fit=crop&w=800&q=80',
-      ACT_PRD_01: 'https://images.unsplash.com/photo-1509391365360-2e959784a276?auto=format&fit=crop&w=800&q=80',
+      ACT_PRD_01: null,
       ACT_PRD_02: 'https://images.unsplash.com/photo-1513836279014-a89f7a76ae86?auto=format&fit=crop&w=800&q=80',
       ACT_SFT_01: 'https://images.unsplash.com/photo-1460925895917-afdab827c52f?auto=format&fit=crop&w=800&q=80',
       ACT_FIN_01: 'https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&w=800&q=80',
     };
-    const photoUrl = samplePhotos[selectedActivity?.activity_code] || 'https://images.unsplash.com/photo-1509391365360-2e959784a276?auto=format&fit=crop&w=800&q=80';
+    const photoUrl = samplePhotos[selectedActivity?.activity_code] || null;
     setProofPreview(photoUrl);
     setProofFile(null);
   };

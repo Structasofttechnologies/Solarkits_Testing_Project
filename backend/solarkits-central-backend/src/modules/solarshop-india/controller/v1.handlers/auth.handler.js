@@ -47,6 +47,7 @@ const { sign_token, decode_token } = require("../../utils/jsonwebtoken");
 const { performGstVerification } = require("../../../admin-panel/services/gst.verification.service");
 const GstVerificationLog = require("../../../admin-panel/models/india_solarshop_db/gst_verification_logs.schema");
 const { promoteMatchingSegmentLeads } = require("../../../admin-panel/marketing/services/segmentPromotion.service");
+const { sendAdminNotification } = require("../../../admin-panel/services/admin.notification.service");
 const { resolveEpcRegisteredGeoAndGst } = require("../../utils/epcGeoScope.util");
 const bcrypt = require("bcrypt");
 const mongoose = require("mongoose");
@@ -556,7 +557,7 @@ const create_account = async (req, res) => {
                 message: "Mobile number is required",
             });
         }
-        finalWhatsapp = String(rawPhone).trim();
+        const finalWhatsapp = String(rawPhone).trim();
 
         // 🔥 OTP Verification Check
         const cleanWhatsapp = finalWhatsapp ? String(finalWhatsapp).replace(/\D/g, '').slice(-10) : null;
@@ -585,11 +586,13 @@ const create_account = async (req, res) => {
         const dupOr = [
             { email: email },
             { whatsapp: finalWhatsapp },
-            { whatsapp: cleanMobile },
             { mobile: finalWhatsapp },
-            { mobile: cleanMobile },
             { registered_whatsapp: finalWhatsapp },
-            { registered_whatsapp: cleanMobile }
+            ...(cleanWhatsapp ? [
+                { whatsapp: cleanWhatsapp },
+                { mobile: cleanWhatsapp },
+                { registered_whatsapp: cleanWhatsapp }
+            ] : [])
         ];
         if (cleanGstinDup) dupOr.push({ gstin: cleanGstinDup });
 
@@ -740,6 +743,27 @@ const create_account = async (req, res) => {
         ], { session });
 
         await session.commitTransaction();
+
+        if (status === "pending") {
+            try {
+                await sendAdminNotification({
+                    title: "New EPC Approval Request",
+                    message: `${company_name || name} (${email}) registered and is pending admin approval${finalGstin ? ` (GSTIN: ${finalGstin})` : ""}.`,
+                    category: "epc",
+                    priority: "high",
+                    action_url: "/admin-panel/solar-shop/india/approve-new-epc",
+                    metadata: {
+                        account_id: account._id,
+                        company_name: company_name || name,
+                        email,
+                        whatsapp: finalWhatsapp,
+                        gstin: finalGstin || null,
+                    },
+                });
+            } catch (notifErr) {
+                console.warn("[create_account] Admin notification warning:", notifErr.message);
+            }
+        }
 
         try {
             const candidateGst = finalGstin || cleanGstin;

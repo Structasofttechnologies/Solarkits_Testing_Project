@@ -20,7 +20,10 @@ const schema = new mongoose.Schema({
   // Audience availability
   for_resellers: { type: Boolean, default: true },
   for_epc:       { type: Boolean, default: true },
+  country_ids:   [{ type: mongoose.Schema.Types.ObjectId, ref: 'geolocation_level_0' }],
+  is_mandatory:  { type: Boolean, default: false },
   created_by:    { type: mongoose.Schema.Types.ObjectId, ref: 'cms_users', default: null },
+  updated_by:    { type: mongoose.Schema.Types.ObjectId, ref: 'cms_users', default: null },
   deleted_at:    { type: Date, default: null },
 }, {
   collection: 'sys_industry_types',

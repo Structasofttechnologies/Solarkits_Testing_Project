@@ -70,7 +70,7 @@ export default function MediaLightboxModal({
   const mediaUrl =
     primaryMedia?.url ||
     item?.thumbnail ||
-    "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=1600&auto=format&fit=crop&q=80";
+    null;
 
   const isVideo =
     item.content_type === "VIDEO" ||

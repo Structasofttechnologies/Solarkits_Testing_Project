@@ -1040,14 +1040,13 @@ export default function PaymentMilestoneSettings() {
                   <img
                     src={
                       kit.image ||
-                      "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=800&auto=format&fit=crop&q=80"
+                      null
                     }
                     alt={kit.name}
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     onError={(e) => {
                       e.target.onerror = null;
-                      e.target.src =
-                        "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=800&auto=format&fit=crop&q=80";
+                      e.target.style.display = "none"; e.target.removeAttribute("src");
                     }}
                   />
 

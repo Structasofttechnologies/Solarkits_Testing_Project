@@ -54,6 +54,9 @@ export default function EpcBusinessPreferenceModal({ isOpen, onClose, onSubmitte
   const [selectedIndustryIds, setSelectedIndustryIds] = useState([]);
   const [selectedCategoryIds, setSelectedCategoryIds] = useState([]);
   const [selectedSubcategoryIds, setSelectedSubcategoryIds] = useState([]);
+  const [selectedKitIds, setSelectedKitIds] = useState([]);
+  const [emailConsent, setEmailConsent] = useState(false);
+  const [whatsappConsent, setWhatsappConsent] = useState(false);
 
   // Fetch dynamic hierarchy from Admin configurations
   useEffect(() => {
@@ -79,6 +82,19 @@ export default function EpcBusinessPreferenceModal({ isOpen, onClose, onSubmitte
     };
     fetchOptions();
   }, [isOpen, API_URL]);
+
+  // Toggle single kit
+  const toggleKit = (kitId, catId, indId) => {
+    setSelectedKitIds((prev) => {
+      const exists = prev.includes(kitId);
+      const next = exists ? prev.filter((id) => id !== kitId) : [...prev, kitId];
+      if (!exists) {
+        if (catId) setSelectedCategoryIds((cPrev) => (cPrev.includes(catId) ? cPrev : [...cPrev, catId]));
+        if (indId) setSelectedIndustryIds((iPrev) => (iPrev.includes(indId) ? iPrev : [...iPrev, indId]));
+      }
+      return next;
+    });
+  };
 
   // Toggle single subcategory
   const toggleSubcategory = (subId, catId, indId) => {
@@ -166,7 +182,12 @@ export default function EpcBusinessPreferenceModal({ isOpen, onClose, onSubmitte
         epc_id: user?._id || user?.account_id || user?.id,
         selected_industry_ids: Array.from(finalIndIds),
         selected_category_ids: Array.from(finalCatIds),
-        selected_subcategory_ids: selectedSubcategoryIds
+        selected_subcategory_ids: selectedSubcategoryIds,
+        selected_kit_ids: selectedKitIds,
+        country_name: user?.primaryLocation?.country || user?.country_name || "India",
+        email_marketing_consent: emailConsent,
+        whatsapp_marketing_consent: whatsappConsent,
+        consent_source: "first_login_popup"
       };
 
       const res = await axios.post(`${API_URL}/india/v1/epc/preferences/submit`, payload, {
@@ -506,6 +527,35 @@ export default function EpcBusinessPreferenceModal({ isOpen, onClose, onSubmitte
                               Direct category with no sub-classifications. Click "Select All" to include this category.
                             </p>
                           )}
+
+                          {/* Applicable Solar Kits Multi-Select */}
+                          {(cat.kits || []).length > 0 && (
+                            <div className="pt-3 border-t border-slate-800/80 space-y-2">
+                              <div className="text-[11px] font-black uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+                                <FaBoxes /> Solar Kits ({cat.kits.length})
+                              </div>
+                              <div className="flex flex-wrap gap-2">
+                                {cat.kits.map((kit) => {
+                                  const isKitSelected = selectedKitIds.includes(kit.id);
+                                  return (
+                                    <button
+                                      key={kit.id}
+                                      type="button"
+                                      onClick={() => toggleKit(kit.id, cat.id, activeIndustry.id)}
+                                      className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer flex items-center gap-1.5 ${
+                                        isKitSelected
+                                          ? "bg-emerald-600 text-white border-emerald-500 shadow-sm"
+                                          : "bg-slate-800 text-slate-300 border-slate-700 hover:border-emerald-500/60"
+                                      }`}
+                                    >
+                                      {isKitSelected ? <FiCheckSquare /> : <FiSquare />}
+                                      <span>{kit.name}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
                         </div>
                       );
                     })
@@ -517,19 +567,29 @@ export default function EpcBusinessPreferenceModal({ isOpen, onClose, onSubmitte
         </div>
 
         {/* Modal Action Footer (Dark Theme Consistent) */}
-        <div className="bg-slate-900 p-4 sm:p-5 border-t border-slate-800 flex items-center justify-between gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={handleSkip}
-            disabled={submitting}
-            className="px-4 py-2 text-xs font-bold text-slate-400 hover:text-white hover:bg-slate-800 rounded-xl cursor-pointer transition-colors"
-          >
-            Skip for Now
-          </button>
+        <div className="bg-slate-900 p-4 sm:p-5 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-4">
+            <button
+              type="button"
+              onClick={handleSkip}
+              disabled={submitting}
+              className="px-4 py-2 text-xs font-bold text-slate-400 hover:text-white hover:bg-slate-800 rounded-xl cursor-pointer transition-colors"
+            >
+              Skip for Now
+            </button>
+            <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+              <input type="checkbox" checked={emailConsent} onChange={(e) => setEmailConsent(e.target.checked)} className="rounded" />
+              <FiMail className="text-blue-400" /> Email Updates
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+              <input type="checkbox" checked={whatsappConsent} onChange={(e) => setWhatsappConsent(e.target.checked)} className="rounded" />
+              <FiMessageSquare className="text-emerald-400" /> WhatsApp Updates
+            </label>
+          </div>
 
           <div className="flex items-center gap-3">
             <span className="text-xs font-black text-slate-200 bg-slate-800 border border-slate-700 px-3 py-1.5 rounded-xl hidden sm:inline-block">
-              {selectedSubcategoryIds.length} Sub-Categories Selected
+              {selectedSubcategoryIds.length} Sub-Categories · {selectedKitIds.length} Kits
             </span>
             <button
               type="button"

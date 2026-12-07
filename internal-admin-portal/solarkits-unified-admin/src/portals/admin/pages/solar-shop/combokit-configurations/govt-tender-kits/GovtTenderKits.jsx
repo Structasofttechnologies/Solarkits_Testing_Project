@@ -36,7 +36,7 @@ import {
 const API_URL = import.meta.env.VITE_API_URL;
 const MODULE_UID = "ADM_COMBO_KITS";
 
-const DEFAULT_KIT_IMAGE = "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=400&auto=format&fit=crop&q=80";
+const DEFAULT_KIT_IMAGE = null;
 
 export default function GovtTenderKits({ moduleUniqueId = MODULE_UID }) {
   const { countryName = "india" } = useParams();

@@ -12,7 +12,7 @@ import { FiArrowRight, FiPlay, FiMaximize2, FiZap } from 'react-icons/fi';
 import VideoPlayerModal from './VideoPlayerModal';
 
 const DEFAULT_POSTERS = {
-  residential: 'https://images.unsplash.com/photo-1509391365360-2e959784a276?q=80&w=1600&auto=format&fit=crop',
+  residential: null,
   commercial: 'https://images.unsplash.com/photo-1545208942-e1c9c916524b?q=80&w=1600&auto=format&fit=crop',
   agriculture: 'https://images.unsplash.com/photo-1592833159155-c62df1b65634?q=80&w=1600&auto=format&fit=crop',
   utility: 'https://images.unsplash.com/photo-1497435334941-8c899ee9e8e9?q=80&w=1600&auto=format&fit=crop',

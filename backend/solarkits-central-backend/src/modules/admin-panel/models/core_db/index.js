@@ -46,6 +46,7 @@ module.exports = {
   // --- Phase 1: Reseller Management Masters ---
   IndustryType: require('./industry_types.schema'),
   ProjectTypeIndustryMap: require('./project_type_industry_maps.schema'),
+  KitIndustryMap: require('./kit_industry_map.schema'),
 
   // --- Industry Content Management System ---
   IndustryContent: require('./industry_content.schema'),

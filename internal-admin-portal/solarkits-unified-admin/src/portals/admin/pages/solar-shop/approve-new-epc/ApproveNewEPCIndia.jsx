@@ -1167,11 +1167,55 @@ export default function ApproveNewEPCIndia({ moduleUniqueId, countryId }) {
               </p>
             </div>
 
-            <div className="bg-surface-hover/50 p-5 rounded-2xl border border-border shadow-inner space-y-3">
-              <p className="text-[10px] font-black text-text-primary">{confirmDialog.companyName}</p>
-              <div className="h-px bg-border/40 w-12 mx-auto" />
-              <div className="flex flex-col items-center gap-1">
-                <p className="text-[10px] font-bold text-text-muted">{confirmDialog.email}</p>
+            <div className="bg-surface-hover/50 p-4 rounded-2xl border border-border shadow-inner space-y-3 text-left">
+              <div className="text-center space-y-1">
+                <p className="text-xs font-black text-text-primary">{confirmDialog.companyName}</p>
+                {confirmDialog.request?.account_name && confirmDialog.request.account_name !== confirmDialog.companyName && (
+                  <p className="text-[11px] font-semibold text-text-secondary">Contact: {confirmDialog.request.account_name}</p>
+                )}
+              </div>
+              <div className="h-px bg-border/50 w-full" />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px]">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-text-muted block">Email</span>
+                  <span className="font-bold text-text-primary break-all">{confirmDialog.email || "—"}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-text-muted block">WhatsApp / Mobile</span>
+                  <span className="font-bold text-text-primary">{confirmDialog.request?.whatsapp || "—"}</span>
+                  {confirmDialog.request?.registered_whatsapp && confirmDialog.request.registered_whatsapp !== confirmDialog.request?.whatsapp && (
+                    <span className="text-[10px] text-text-muted block">Reg: {confirmDialog.request.registered_whatsapp}</span>
+                  )}
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-text-muted block">GSTIN</span>
+                  <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                    <span className="font-mono font-bold text-text-primary">
+                      {confirmDialog.request?.gst_number || confirmDialog.request?.gstin || "Not Provided"}
+                    </span>
+                    {confirmDialog.request?.gst_verification_status && (
+                      <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                        confirmDialog.request.is_gstin_active
+                          ? "bg-success/10 text-success border border-success/20"
+                          : "bg-warning/10 text-warning border border-warning/20"
+                      }`}>
+                        {confirmDialog.request.gst_verification_status.replace(/_/g, " ")}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-text-muted block">Location</span>
+                  <span className="font-bold text-text-primary">
+                    {[confirmDialog.request?.district_name, confirmDialog.request?.state_name].filter(Boolean).join(", ") || "—"}
+                  </span>
+                </div>
+                {confirmDialog.request?.epc_type && (
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-text-muted block">EPC Type</span>
+                    <span className="font-bold text-text-primary">{confirmDialog.request.epc_type}</span>
+                  </div>
+                )}
               </div>
             </div>
 

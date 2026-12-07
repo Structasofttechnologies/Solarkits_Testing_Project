@@ -154,5 +154,27 @@ router.get(
   handler.list_user_industry_assignments
 );
 
+// ─── Kit ↔ Industry Many-to-Many Mappings ─────────────────────────────────────
+router.get(
+  '/kit-mappings',
+  check_auth,
+  check_permissions(ALLOWED_VIEW_MODULES),
+  handler.list_kit_industry_mappings
+);
+
+router.post(
+  '/kit-mappings',
+  check_auth,
+  check_permissions(ALLOWED_ADD_MODULES),
+  handler.map_kits_to_industry
+);
+
+router.delete(
+  '/kit-mappings/:id',
+  check_auth,
+  check_permissions(ALLOWED_DELETE_MODULES),
+  handler.unmap_kit_from_industry
+);
+
 module.exports = router;
 

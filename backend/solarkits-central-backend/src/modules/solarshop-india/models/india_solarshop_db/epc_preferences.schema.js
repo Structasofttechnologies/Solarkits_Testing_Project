@@ -47,6 +47,27 @@ const schema = new mongoose.Schema({
     type: String,
     trim: true
   }],
+  // Selected project types (system/project types)
+  selected_project_type_ids: [{
+    type: mongoose.Schema.Types.ObjectId,
+    default: []
+  }],
+  selected_project_type_names: [{
+    type: String,
+    trim: true
+  }],
+  // EPC Country applicability at time of preference submission
+  country_id: {
+    type: mongoose.Schema.Types.ObjectId,
+    default: null,
+    index: true
+  },
+  country_name: {
+    type: String,
+    trim: true,
+    default: 'India',
+    index: true
+  },
   // Status: 'submitted' (completed preferences), 'skipped' (skipped for now), 'not_prompted'
   status: {
     type: String,

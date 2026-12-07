@@ -52,7 +52,7 @@ const API_URL = import.meta.env.VITE_API_URL;
 const MODULE_UID = "ADM_COMBO_KITS";
 
 const DEFAULT_KIT_IMAGE =
-  "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=600&auto=format&fit=crop&q=80";
+  null;
 
 const resolveImageUrl = (url) => {
   if (!url || typeof url !== "string" || url.trim() === "") return DEFAULT_KIT_IMAGE;

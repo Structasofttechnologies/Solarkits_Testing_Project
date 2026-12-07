@@ -527,14 +527,14 @@ const get_dealer_catalogue = async (req, res) => {
             p.image_url ||
             p.image ||
             p.imageUrl ||
-            'https://images.unsplash.com/photo-1509391365360-2e959784a276?auto=format&fit=crop&w=800&q=80',
+            null,
           images: [
             p.image_url ||
               p.image ||
               p.imageUrl ||
-              'https://images.unsplash.com/photo-1509391365360-2e959784a276?auto=format&fit=crop&w=800&q=80',
+              null,
             'https://images.unsplash.com/photo-1548611716-ad022c4f6990?auto=format&fit=crop&w=800&q=80',
-          ],
+          ].filter(Boolean),
           specifications: enrichedSpecs,
           warranty_years: enrichedSpecs.warranty,
           distributor_custom_rate_applied: Boolean(customRule),

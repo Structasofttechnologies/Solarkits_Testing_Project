@@ -867,7 +867,7 @@ export default function ProjectOrderStatus() {
             }`}
         >
           <FaBuilding size={13} />
-          <span>Franchisee PO Allocations ({poAllocations.length}{totalRepeatOrders > 0 ? ` • ${totalRepeatOrders} Orders` : ""})</span>
+          <span>PO Orders & Allocations ({poAllocations.length}{totalRepeatOrders > 0 ? ` • ${totalRepeatOrders} Orders` : ""})</span>
           {poAllocations.some((o) =>
             (o.items || []).some((i) =>
               (i.epc_allocations || []).some((a) => a.payment_status === "RECEIPT_SUBMITTED")
@@ -2068,7 +2068,11 @@ export default function ProjectOrderStatus() {
                           )}
                         </div>
                         <div className="text-xs text-text-secondary">
-                          Franchise Partner: <strong className="text-text-primary">{order.franchisee_id?.business_name || "Franchise Partner"}</strong>
+                          {!order.franchisee_id ? (
+                        <>PO Channel: <strong className="text-text-primary">Direct EPC PO (SOLARKITS)</strong></>
+                      ) : (
+                        <>Franchise Partner: <strong className="text-text-primary">{order.franchisee_id?.business_name || order.franchisee_id?.company_name || "Franchise Partner"}</strong></>
+                      )}
                           {order.franchisee_id?.mobile && ` (${order.franchisee_id.mobile})`}
                         </div>
                       </div>

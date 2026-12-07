@@ -7,7 +7,29 @@
  */
 
 const mongoose = require('mongoose');
-const { IndustryType, ProjectTypeIndustryMap, ProjectSubcategory, UserIndustryMap } = require('../models/core_db');
+const {
+  IndustryType,
+  ProjectCategory,
+  ProjectTypeIndustryMap,
+  ProjectSubcategory,
+  UserIndustryMap,
+  KitIndustryMap,
+} = require('../models/core_db');
+const EpcPreference = require('../../solarshop-india/models/india_solarshop_db/epc_preferences.schema');
+const ComboKit = require('../../solarshop-india/models/india_solarshop_db/combo_kits.schema');
+
+// ─── Helper: generate unique industry code ───────────────────────────────────
+const generateUniqueIndustryCode = async (name) => {
+  const clean = String(name || 'IND').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+  const prefix = (clean.slice(0, 3) || 'IND').padEnd(3, 'X');
+  let seq = (await IndustryType.countDocuments({})) + 1;
+  for (let i = 0; i < 50; i++) {
+    const candidate = `IND-${prefix}-${String(seq + i).padStart(3, '0')}`;
+    const exists = await IndustryType.exists({ code: candidate, deleted_at: null });
+    if (!exists) return candidate;
+  }
+  return `IND-${prefix}-${Date.now().toString().slice(-4)}`;
+};
 
 // ─── Helper: generate slug from name ─────────────────────────────────────────
 const slugify = (str) =>
@@ -27,22 +49,38 @@ const list_industry_types = async (req, res) => {
     if (for_resellers === 'true') query.for_resellers = true;
     if (for_epc === 'true') query.for_epc = true;
 
-    const rows = await IndustryType.find(query).sort({ sort_order: 1, name: 1 }).lean();
+    const rows = await IndustryType.find(query)
+      .populate('created_by', 'name email')
+      .populate('updated_by', 'name email')
+      .sort({ sort_order: 1, name: 1 })
+      .lean();
+
+    const kitCountsRaw = await KitIndustryMap.aggregate([
+      { $match: { deleted_at: null, is_active: true } },
+      { $group: { _id: '$industry_type_id', count: { $sum: 1 } } },
+    ]).catch(() => []);
+    const kitCountMap = new Map(kitCountsRaw.map((k) => [String(k._id), k.count]));
 
     const data = rows.map((r) => ({
-      id:            r._id,
-      name:          r.name,
-      code:          r.code,
-      slug:          r.slug,
-      description:   r.description,
-      icon:          r.icon,
-      cover_image:   r.cover_image,
-      thumbnail:     r.thumbnail,
-      sort_order:    r.sort_order,
-      is_active:     r.is_active,
-      for_resellers: r.for_resellers,
-      for_epc:       r.for_epc,
-      created_at:    r.created_at,
+      id:               r._id,
+      name:             r.name,
+      code:             r.code,
+      slug:             r.slug,
+      description:      r.description,
+      icon:             r.icon,
+      cover_image:      r.cover_image,
+      thumbnail:        r.thumbnail,
+      sort_order:       r.sort_order,
+      is_active:        r.is_active,
+      for_resellers:    r.for_resellers,
+      for_epc:          r.for_epc,
+      country_ids:      r.country_ids || [],
+      is_mandatory:     Boolean(r.is_mandatory),
+      mapped_kit_count: kitCountMap.get(String(r._id)) || 0,
+      created_by:       r.created_by ? (r.created_by.name || r.created_by.email || r.created_by) : null,
+      updated_by:       r.updated_by ? (r.updated_by.name || r.updated_by.email || r.updated_by) : null,
+      created_at:       r.created_at,
+      updated_at:       r.updated_at,
     }));
 
     return res.json({ status: 'success', data });
@@ -82,22 +120,21 @@ const list_industry_types_public = async (req, res) => {
 // ─── 2. ADD ───────────────────────────────────────────────────────────────────
 const add_industry_type = async (req, res) => {
   try {
-    const { name, code, description, sort_order, icon, cover_image, thumbnail, for_resellers, for_epc } = req.body;
+    const { name, code, description, sort_order, icon, cover_image, thumbnail, for_resellers, for_epc, country_ids, is_mandatory } = req.body;
 
     if (!name || !name.trim()) {
       return res.status(400).json({ status: 'error', message: 'name is required' });
     }
 
     const slug = slugify(name);
+    const resolvedCode = (code && code.trim()) ? code.trim().toUpperCase() : await generateUniqueIndustryCode(name);
 
     // Check for duplicate
     const orFilters = [
       { slug },
       { name: { $regex: new RegExp(`^${name.trim()}$`, 'i') } },
+      { code: resolvedCode },
     ];
-    if (code && code.trim()) {
-      orFilters.push({ code: code.trim().toUpperCase() });
-    }
 
     const existing = await IndustryType.findOne({ $or: orFilters, deleted_at: null });
     if (existing) {
@@ -107,9 +144,13 @@ const add_industry_type = async (req, res) => {
       });
     }
 
+    const validCountryIds = Array.isArray(country_ids)
+      ? country_ids.filter((cid) => mongoose.Types.ObjectId.isValid(cid))
+      : [];
+
     const doc = await IndustryType.create({
       name:          name.trim(),
-      code:          code ? code.trim().toUpperCase() : null,
+      code:          resolvedCode,
       slug,
       description:   description ? description.trim() : null,
       icon:          icon || null,
@@ -118,12 +159,18 @@ const add_industry_type = async (req, res) => {
       sort_order:    sort_order != null ? Number(sort_order) : 0,
       for_resellers: for_resellers !== false,
       for_epc:       for_epc !== false,
-      created_by:    req.user?.id || null,
+      country_ids:   validCountryIds,
+      is_mandatory:  Boolean(is_mandatory),
+      created_by:    req.user?.id || req.user?._id || null,
     });
 
     return res.status(201).json({
       status: 'success',
-      data: { id: doc._id, name: doc.name, code: doc.code, slug: doc.slug, description: doc.description, sort_order: doc.sort_order, is_active: doc.is_active, for_resellers: doc.for_resellers, for_epc: doc.for_epc },
+      data: {
+        id: doc._id, name: doc.name, code: doc.code, slug: doc.slug, description: doc.description,
+        sort_order: doc.sort_order, is_active: doc.is_active, for_resellers: doc.for_resellers,
+        for_epc: doc.for_epc, country_ids: doc.country_ids, is_mandatory: doc.is_mandatory,
+      },
     });
   } catch (error) {
     if (error.code === 11000) {
@@ -137,7 +184,7 @@ const add_industry_type = async (req, res) => {
 // ─── 3. UPDATE ────────────────────────────────────────────────────────────────
 const update_industry_type = async (req, res) => {
   try {
-    const { id, name, code, description, sort_order, icon, cover_image, thumbnail, for_resellers, for_epc } = req.body;
+    const { id, name, code, description, sort_order, icon, cover_image, thumbnail, for_resellers, for_epc, country_ids, is_mandatory } = req.body;
 
     if (!id || !mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({ status: 'error', message: 'Valid id is required' });
@@ -173,7 +220,10 @@ const update_industry_type = async (req, res) => {
     if (cover_image !== undefined)  updateData.cover_image   = cover_image || null;
     if (thumbnail !== undefined)    updateData.thumbnail     = thumbnail || null;
     if (for_resellers !== undefined) updateData.for_resellers = !!for_resellers;
-    if (for_epc !== undefined)      updateData.for_epc       = !!for_epc;
+    if (for_epc !== undefined)       updateData.for_epc       = !!for_epc;
+    if (Array.isArray(country_ids))  updateData.country_ids   = country_ids.filter((cid) => mongoose.Types.ObjectId.isValid(cid));
+    if (is_mandatory !== undefined)  updateData.is_mandatory  = Boolean(is_mandatory);
+    updateData.updated_by = req.user?.id || req.user?._id || null;
 
     const result = await IndustryType.findByIdAndUpdate(id, { $set: updateData }, { new: true }).lean();
 
@@ -263,8 +313,34 @@ const delete_industry_type = async (req, res) => {
       });
     }
 
+    const [catCount, kitMapCount, epcPrefCount] = await Promise.all([
+      ProjectCategory.countDocuments({ industry_type_id: id, deleted_at: null }),
+      KitIndustryMap.countDocuments({ industry_type_id: id, deleted_at: null, is_active: true }),
+      EpcPreference.countDocuments({ selected_industry_ids: id, deleted_at: null }),
+    ]);
+
+    if (catCount > 0) {
+      return res.status(409).json({
+        status: 'error',
+        message: `Cannot delete: "${doc.name}" has ${catCount} project category(ies). Remove or reassign them first.`,
+      });
+    }
+    if (kitMapCount > 0) {
+      return res.status(409).json({
+        status: 'error',
+        message: `Cannot delete: "${doc.name}" is mapped to ${kitMapCount} solar kit(s). Unmap them first.`,
+      });
+    }
+    if (epcPrefCount > 0) {
+      return res.status(409).json({
+        status: 'error',
+        message: `Cannot delete: "${doc.name}" is selected in ${epcPrefCount} EPC preference record(s). Deactivate it instead to preserve historical preferences.`,
+      });
+    }
+
     doc.deleted_at = new Date();
     doc.is_active  = false;
+    doc.updated_by = req.user?.id || req.user?._id || null;
     await doc.save();
 
     return res.json({
@@ -465,6 +541,115 @@ const list_user_industry_assignments = async (req, res) => {
   }
 };
 
+// ─── 12. KIT ↔ INDUSTRY MANY-TO-MANY MAPPINGS ─────────────────────────────────
+const list_kit_industry_mappings = async (req, res) => {
+  try {
+    const { industry_type_id, kit_id } = req.query;
+    const filter = { deleted_at: null };
+    if (industry_type_id && mongoose.Types.ObjectId.isValid(industry_type_id)) filter.industry_type_id = industry_type_id;
+    if (kit_id && mongoose.Types.ObjectId.isValid(kit_id)) filter.kit_id = kit_id;
+
+    const [mappings, kits] = await Promise.all([
+      KitIndustryMap.find(filter)
+        .populate('industry_type_id', 'name code is_active')
+        .sort({ created_at: -1 })
+        .lean(),
+      ComboKit.find({ deleted_at: null, is_active: true })
+        .select('name capacity kit_image selling_price_cached project_category_id solar_kit_id')
+        .sort({ name: 1 })
+        .lean()
+        .catch(() => []),
+    ]);
+
+    const kitMap = new Map(kits.map((k) => [String(k._id), k]));
+    const enrichedMappings = mappings.map((m) => {
+      const k = kitMap.get(String(m.kit_id)) || {};
+      return {
+        id: m._id,
+        kit_id: m.kit_id,
+        kit_name: k.name || 'Combo Kit',
+        kit_capacity: k.capacity || 0,
+        industry_type_id: m.industry_type_id?._id || m.industry_type_id,
+        industry_name: m.industry_type_id?.name || 'Unknown Industry',
+        industry_code: m.industry_type_id?.code || null,
+        is_active: m.is_active !== false,
+        created_at: m.created_at,
+      };
+    });
+
+    return res.json({
+      status: 'success',
+      data: {
+        mappings: enrichedMappings,
+        kits: kits.map((k) => ({ id: k._id, _id: k._id, name: k.name, capacity: k.capacity || 0, kit_image: k.kit_image })),
+      },
+    });
+  } catch (error) {
+    console.error('[industry.types] list_kit_industry_mappings error:', error);
+    return res.status(500).json({ status: 'error', message: 'Internal server error' });
+  }
+};
+
+const map_kits_to_industry = async (req, res) => {
+  try {
+    const { industry_type_id, kit_ids = [], industry_type_ids = [], kit_id } = req.body;
+    const pairs = [];
+
+    if (industry_type_id && Array.isArray(kit_ids) && kit_ids.length > 0) {
+      kit_ids.forEach((kid) => {
+        if (mongoose.Types.ObjectId.isValid(kid) && mongoose.Types.ObjectId.isValid(industry_type_id)) {
+          pairs.push({ kit_id: kid, industry_type_id });
+        }
+      });
+    } else if (kit_id && Array.isArray(industry_type_ids) && industry_type_ids.length > 0) {
+      industry_type_ids.forEach((iid) => {
+        if (mongoose.Types.ObjectId.isValid(kit_id) && mongoose.Types.ObjectId.isValid(iid)) {
+          pairs.push({ kit_id, industry_type_id: iid });
+        }
+      });
+    }
+
+    if (pairs.length === 0) {
+      return res.status(400).json({ status: 'error', message: 'Provide industry_type_id + kit_ids[] OR kit_id + industry_type_ids[]' });
+    }
+
+    const userId = req.user?.id || req.user?._id || null;
+    const ops = pairs.map((p) =>
+      KitIndustryMap.findOneAndUpdate(
+        { kit_id: p.kit_id, industry_type_id: p.industry_type_id, deleted_at: null },
+        { $set: { is_active: true, updated_by: userId }, $setOnInsert: { created_by: userId } },
+        { upsert: true, new: true }
+      )
+    );
+    const saved = await Promise.all(ops);
+
+    return res.status(201).json({
+      status: 'success',
+      message: `${saved.length} kit-industry mapping(s) saved`,
+      data: saved,
+    });
+  } catch (error) {
+    console.error('[industry.types] map_kits_to_industry error:', error);
+    return res.status(500).json({ status: 'error', message: 'Internal server error' });
+  }
+};
+
+const unmap_kit_from_industry = async (req, res) => {
+  try {
+    const id = req.params.id || req.body.id;
+    if (!id || !mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ status: 'error', message: 'Valid mapping id is required' });
+    }
+    await KitIndustryMap.findByIdAndUpdate(id, {
+      $set: { deleted_at: new Date(), is_active: false, updated_by: req.user?.id || req.user?._id || null },
+    });
+    return res.json({ status: 'success', message: 'Kit-industry mapping removed' });
+  } catch (error) {
+    console.error('[industry.types] unmap_kit_from_industry error:', error);
+    return res.status(500).json({ status: 'error', message: 'Internal server error' });
+  }
+};
+
 module.exports = {
   list_industry_types,
   list_industry_types_public,
@@ -478,5 +663,8 @@ module.exports = {
   assign_user_to_industry,
   revoke_user_from_industry,
   list_user_industry_assignments,
+  list_kit_industry_mappings,
+  map_kits_to_industry,
+  unmap_kit_from_industry,
 };
 

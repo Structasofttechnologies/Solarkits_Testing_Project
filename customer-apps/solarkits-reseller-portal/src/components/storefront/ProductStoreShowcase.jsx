@@ -21,7 +21,7 @@ const FALLBACK_PRODUCTS = [
     name: "SolarKits 5kW Residential On-Grid Turnkey Combo Kit",
     category: "Complete Solar Kits",
     sku: "SK-OG-5KW-PREM",
-    image_url: "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=800&auto=format&fit=crop&q=80",
+    image_url: null,
     mrp: 235000,
     our_price: 188000,
     in_stock: true,
@@ -135,7 +135,7 @@ const FALLBACK_PRODUCTS = [
     name: "SolarKits Tier-1 575W N-Type TOPCon Bifacial Solar Module",
     category: "Solar Panels",
     sku: "SK-MOD-TOPCON-575",
-    image_url: "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=800&auto=format&fit=crop&q=80",
+    image_url: null,
     mrp: 14500,
     our_price: 11600,
     in_stock: true,
@@ -365,7 +365,7 @@ export default function ProductStoreShowcase() {
                       alt={p.name}
                       onError={(e) => {
                         e.currentTarget.onerror = null;
-                        e.currentTarget.src = "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=800&auto=format&fit=crop&q=80";
+                        e.currentTarget.style.display = "none"; e.currentTarget.removeAttribute("src");
                       }}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                     />

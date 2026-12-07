@@ -17,7 +17,7 @@ import {
   updateBulkCartVariant,
 } from "@/features/slice";
 
-const DEFAULT_KIT_IMAGE = "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=600&auto=format&fit=crop&q=80";
+const DEFAULT_KIT_IMAGE = null;
 
 const resolveImageUrl = (url) => {
   if (!url) return DEFAULT_KIT_IMAGE;

@@ -69,8 +69,7 @@ export const FALLBACK_STORES = [
     rating: 4.9,
     reviews_count: 185,
     images: [
-      "https://images.unsplash.com/photo-1616401784845-180882ba9ba8?w=800&auto=format&fit=crop&q=80",
-      "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=800&auto=format&fit=crop&q=80"
+      "https://images.unsplash.com/photo-1616401784845-180882ba9ba8?w=800&auto=format&fit=crop&q=80"
     ]
   },
   {

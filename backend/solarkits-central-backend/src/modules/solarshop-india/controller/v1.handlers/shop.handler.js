@@ -5272,8 +5272,7 @@ const CURATED_PAN_INDIA_STORES = [
     rating: 4.9,
     reviews_count: 185,
     images: [
-      "https://images.unsplash.com/photo-1616401784845-180882ba9ba8?w=800&auto=format&fit=crop&q=80",
-      "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=800&auto=format&fit=crop&q=80"
+      "https://images.unsplash.com/photo-1616401784845-180882ba9ba8?w=800&auto=format&fit=crop&q=80"
     ]
   },
   {
@@ -6254,11 +6253,19 @@ const list_epc_po_orders = async (req, res) => {
       return res.status(401).json({ status: "error", message: "Unauthorized" });
     }
 
-    const { FpoOrder } = require("../../../admin-panel/models/india_solarshop_db");
+    const { FpoOrder, EpcPoQuoteRequest } = require("../../../admin-panel/models/india_solarshop_db");
+    const convertedQuotes = await EpcPoQuoteRequest.find({
+      epc_id: accountId,
+      converted_fpo_order_id: { $ne: null },
+      deleted_at: null,
+    }).select("converted_fpo_order_id").lean().catch(() => []);
+    const convertedFpoIds = convertedQuotes.map((q) => q.converted_fpo_order_id).filter(Boolean);
+
     const orders = await FpoOrder.find({
       $or: [
         { epc_id: accountId },
         { "items.epc_allocations.epc_buyer_id": accountId },
+        ...(convertedFpoIds.length > 0 ? [{ _id: { $in: convertedFpoIds } }] : []),
       ],
       parent_po_id: null,
       deleted_at: null,

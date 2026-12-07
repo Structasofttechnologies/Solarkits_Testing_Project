@@ -166,5 +166,13 @@ router.post('/epc/service-tickets/:id/confirm-delivery', verify_auth, serviceTic
 router.get('/sidebar-counts', verify_reseller_auth, handler.get_reseller_sidebar_counts);
 router.use('/quotes', require('./reseller.quotes.route'));
 
+// ── Bulk PO Quote Requests (Franchisee Channel) ─────────────────────────────
+const resellerPoQuotesHandler = require('../../controller/v1.handlers/epc.po.quotes.handler');
+router.get('/po-quotes/preview-terms', verify_reseller_auth, resellerPoQuotesHandler.preview_po_terms);
+router.post('/po-quotes/request', verify_reseller_auth, resellerPoQuotesHandler.create_po_quote_request);
+router.get('/po-quotes', verify_reseller_auth, resellerPoQuotesHandler.list_po_quote_requests);
+router.get('/po-quotes/:id', verify_reseller_auth, resellerPoQuotesHandler.get_po_quote_request);
+router.get('/po-quotes/:id/pdf', verify_reseller_auth, resellerPoQuotesHandler.download_po_quote_pdf);
+
 module.exports = router;
 

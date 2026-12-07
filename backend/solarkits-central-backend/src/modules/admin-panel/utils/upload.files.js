@@ -128,13 +128,14 @@ function upload_files(upload_dir, max_size_mb, field_name, files_length) {
         for (const file of req.files) {
           const ext = path.extname(file.originalname).slice(1).toLowerCase();
           const unique = Date.now() + "_" + Math.round(Math.random() * 1e9);
-          const public_id_name = `FILE_${unique}`;
+          const isRawDoc = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'csv'].includes(ext);
+          const public_id_name = isRawDoc ? `FILE_${unique}.${ext}` : `FILE_${unique}`;
 
           const result = await stream_upload(file.buffer, {
             folder,
             public_id: public_id_name,
-            resource_type: "auto",
-            ...(ext ? { format: ext } : {}),
+            resource_type: isRawDoc ? "raw" : "auto",
+            ...(ext && !isRawDoc ? { format: ext } : {}),
           });
 
           // Attach Cloudinary info back to file object
@@ -207,6 +208,7 @@ function upload_any_files(upload_dir, max_size_mb) {
         for (const file of req.files) {
           const ext = path.extname(file.originalname).slice(1).toLowerCase();
           const unique = Date.now() + "_" + Math.round(Math.random() * 1e9);
+          const isRawDoc = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'csv'].includes(ext);
           
           let prefix = "FILE";
           if (file.fieldname === "kit_image" || folder.includes("solar_kits") || folder.includes("combo_kits")) {
@@ -215,13 +217,13 @@ function upload_any_files(upload_dir, max_size_mb) {
           if (file.fieldname.startsWith("bos_kit_image_")) {
             prefix = "BOS";
           }
-          const public_id_name = `${prefix}_${unique}`;
+          const public_id_name = isRawDoc ? `${prefix}_${unique}.${ext}` : `${prefix}_${unique}`;
 
           const result = await stream_upload(file.buffer, {
             folder,
             public_id: public_id_name,
-            resource_type: "auto",
-            ...(ext ? { format: ext } : {}),
+            resource_type: isRawDoc ? "raw" : "auto",
+            ...(ext && !isRawDoc ? { format: ext } : {}),
           });
 
           file.path = result.secure_url;
