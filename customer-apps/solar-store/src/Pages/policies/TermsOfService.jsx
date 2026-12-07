@@ -4,6 +4,7 @@ import { FiArrowLeft, FiFileText, FiAlertTriangle, FiShield, FiDollarSign, FiTru
 import Navbar from "../landingPage/Navbar";
 import Footer from "../landingPage/Footer";
 import { getStorePolicies } from "../../services/storeLandingService";
+import Seo from "../../Components/Seo";
 
 const DEFAULT_SECTIONS = [
   {
@@ -56,6 +57,12 @@ export default function TermsOfService() {
 
   return (
     <div style={{ background: "#f8fafc", color: "#0f172a", minHeight: "100vh", fontFamily: "'Inter', sans-serif" }}>
+            <Seo
+        title="Terms of Service | SolarKits"
+        description="Read the terms of service and user policy for buying solar kits on the SolarKits platform."
+        path="/terms-of-service"
+        noindex
+      />
       <Navbar />
 
       <div style={{ paddingTop: "110px", paddingBottom: "80px", maxWidth: "900px", margin: "0 auto", paddingLeft: "24px", paddingRight: "24px" }}>

@@ -4,6 +4,7 @@ import { FiArrowLeft, FiShield, FiFileText, FiDollarSign, FiTruck, FiAlertTriang
 import Navbar from "../landingPage/Navbar";
 import Footer from "../landingPage/Footer";
 import { getStorePolicies } from "../../services/storeLandingService";
+import Seo from "../../Components/Seo";
 
 const DEFAULT_SECTIONS = [
   {
@@ -39,7 +40,7 @@ export default function PrivacyPolicy() {
 
   useEffect(() => {
     window.scrollTo(0, 0);
-    document.title = "Privacy Policy — Solarkits.in";
+   
     getStorePolicies()
       .then((policies) => {
         if (policies?.privacy_policy) {
@@ -56,6 +57,12 @@ export default function PrivacyPolicy() {
 
   return (
     <div style={{ background: "#f8fafc", color: "#0f172a", minHeight: "100vh", fontFamily: "'Inter', sans-serif" }}>
+      <Seo
+        title="Privacy Policy | SolarKits"
+        description="Read how SolarKits collects, uses and protects your personal and business information on its B2B solar procurement platform."
+        path="/privacy-policy"
+        noindex
+      />
       <Navbar />
 
       <div style={{ paddingTop: "110px", paddingBottom: "80px", maxWidth: "900px", margin: "0 auto", paddingLeft: "24px", paddingRight: "24px" }}>

@@ -20,6 +20,7 @@ import { MdOutlineFactory, MdAgriculture } from "react-icons/md";
 import Navbar from "../landingPage/Navbar";
 import Footer from "../landingPage/Footer";
 import MediaLightbox from "../../Components/MediaLightbox";
+import Seo from "../../Components/Seo";
 
 const rawApiUrl = import.meta.env.VITE_API_URL || "http://localhost:5000";
 const API_BASE = rawApiUrl.replace(/\/api\/?$/, "");
@@ -228,6 +229,11 @@ export default function BrowseByIndustry() {
 
   return (
     <div className="min-h-screen bg-bg text-text-primary flex flex-col">
+            <Seo
+        title="Solar Kits by Industry | SolarKits"
+        description="Explore solar kits for residential, commercial, industrial and agricultural projects. Browse kits by industry."
+        path="/browse/industry"
+      />
       <Navbar />
 
       {/* Hero */}
