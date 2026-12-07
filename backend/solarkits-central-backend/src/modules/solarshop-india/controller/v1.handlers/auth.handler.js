@@ -3,10 +3,11 @@ const india_solarshop_db = require("../../config/databases").india_solarshop_db;
 const { buildCookieOptions, buildClearCookieOptions, setKnownUserCookie, clearKnownUserCookie } = require("../../../../utils/cookieConfig.util");
 
 const setEpcAuthCookies = (req, res, accessToken, refreshToken, includeAliases = false, accountMeta = null) => {
-    const accessOpts = buildCookieOptions(req, 15 * 60 * 1000);
+    const accessOpts = buildCookieOptions(req, 60 * 60 * 1000);
     const refreshOpts = buildCookieOptions(req, 7 * 24 * 60 * 60 * 1000);
+    res.cookie("epc_access_token", accessToken, accessOpts);
+    res.cookie("epc_refresh_token", refreshToken, refreshOpts);
     res.cookie("access_token", accessToken, accessOpts);
-    res.cookie("refresh_token", refreshToken, refreshOpts);
     if (includeAliases) {
         res.cookie("token", accessToken, accessOpts);
         res.cookie("refreshToken", refreshToken, refreshOpts);
@@ -913,7 +914,7 @@ const login = async (req, res) => {
                     company_id: account.company_id,
                     jti: Math.random().toString(36).substring(2) + Date.now()
                 },
-                { expiresIn: "15m" }
+                { expiresIn: "1h" }
             );
 
             const refreshToken = sign_token(
@@ -1145,7 +1146,7 @@ const login = async (req, res) => {
                 company_id: account.company_id,
                 jti: Math.random().toString(36).substring(2) + Date.now()
             },
-            { expiresIn: "15m" }
+            { expiresIn: "1h" }
         );
 
         // 🔁 REFRESH TOKEN
@@ -1230,7 +1231,7 @@ const login = async (req, res) => {
 
 const refresh_token = async (req, res) => {
     try {
-        const token = req.cookies?.refresh_token || req.body?.refreshToken || req.headers['x-refresh-token'];
+        const token = req.headers['x-refresh-token'] || req.body?.refreshToken || req.cookies?.epc_refresh_token || req.cookies?.refresh_token;
 
         if (!token) {
             return res.status(401).json({
@@ -1285,7 +1286,7 @@ const refresh_token = async (req, res) => {
 
         const newAccessToken = sign_token(
             { account_id, company_id },
-            { expiresIn: "15m" }
+            { expiresIn: "1h" }
         );
 
         setEpcAuthCookies(req, res, newAccessToken, newRefreshToken, false);
@@ -1308,7 +1309,7 @@ const refresh_token = async (req, res) => {
 
 const logout = async (req, res) => {
     try {
-        const token = req.cookies.refresh_token;
+        const token = req.cookies?.epc_refresh_token || req.headers['x-refresh-token'] || req.body?.refreshToken || req.cookies?.refresh_token;
 
         if (token) {
             await UserRefreshToken.updateOne(
@@ -1318,9 +1319,10 @@ const logout = async (req, res) => {
         }
 
         const clearOpts = buildClearCookieOptions(req);
+        res.clearCookie("epc_access_token", clearOpts);
+        res.clearCookie("epc_refresh_token", clearOpts);
         res.clearCookie("access_token", clearOpts);
         res.clearCookie("token", clearOpts);
-        res.clearCookie("refresh_token", clearOpts);
         res.clearCookie("refreshToken", clearOpts);
         clearKnownUserCookie(req, res);
 
@@ -1544,7 +1546,7 @@ const reset_password = async (req, res) => {
 
 const get_me = async (req, res) => {
     try {
-        let token = req.cookies?.access_token;
+        let token = req.cookies?.epc_access_token || req.cookies?.access_token;
         if (!token && req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
             token = req.headers.authorization.split(' ')[1];
         }

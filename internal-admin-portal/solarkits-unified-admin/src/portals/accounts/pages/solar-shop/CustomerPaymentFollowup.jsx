@@ -274,6 +274,22 @@ export default function CustomerPaymentFollowup() {
     }
   };
 
+  const handleRequestSecondPayment = async (order) => {
+    try {
+      const res = await logCustomerPaymentFollowup(order._id, {
+        status: "details_sent",
+        contact_mode: "email",
+        remarks: "2nd Half Payment requested by Account Manager — EPC customer payment screen unlocked.",
+      });
+      if (res.status === "success") {
+        alert(`2nd Payment request sent for Order #${order.order_number}! EPC screen par payment box unlock ho gaya hai.`);
+        fetchFollowups();
+      }
+    } catch (err) {
+      alert("Failed to send 2nd payment request: " + (err.response?.data?.message || err.message));
+    }
+  };
+
   // ── Open Milestone 2 Payment Modal ───────────────────────────────────────
   const handleOpenMilestoneModal = (order) => {
     const remainingAmt = order.remaining_amount || order.outstanding_amount || 0;
@@ -524,6 +540,26 @@ export default function CustomerPaymentFollowup() {
               Filter Overdue →
             </button>
           </div>
+        </div>
+      </div>
+
+      {/* ── Easy 3-Step 2nd Payment Workflow Strip ───────────────────────── */}
+      <div className="p-3.5 rounded-2xl bg-primary/5 border border-primary/20 flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="px-2.5 py-1 rounded-lg bg-primary text-white font-black uppercase tracking-wider text-[10px]">
+            2nd Payment Flow
+          </span>
+          <span className="font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
+            1. Warehouse Ready
+          </span>
+          <span className="text-text-muted">→</span>
+          <span className="font-bold text-primary bg-surface border border-primary/30 px-2.5 py-1 rounded-lg">
+            2. Click "Request 2nd Pay" (Unlocks EPC Screen)
+          </span>
+          <span className="text-text-muted">→</span>
+          <span className="font-bold text-text-primary bg-surface border border-border px-2.5 py-1 rounded-lg">
+            3. Click "Record Balance" to Verify &amp; Unlock Dispatch
+          </span>
         </div>
       </div>
 
@@ -988,6 +1024,22 @@ export default function CustomerPaymentFollowup() {
                       {/* 12. Actions */}
                       <td className="py-3 px-3">
                         <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                          {/* 1-Click Request 2nd Payment (Unlocks EPC screen) */}
+                          {o.follow_up?.status === "details_sent" ? (
+                            <span className="px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-primary/10 text-primary border border-primary/30">
+                              ✓ 2nd Pay Requested
+                            </span>
+                          ) : o.follow_up?.status !== "second_payment_submitted" && (
+                            <button
+                              type="button"
+                              onClick={() => handleRequestSecondPayment(o)}
+                              className="px-2.5 py-1.5 rounded-xl text-xs font-black bg-primary hover:bg-primary/90 text-white shadow-sm transition flex items-center gap-1"
+                              title="Unlock 2nd Half Payment on EPC customer's Track Order Status screen"
+                            >
+                              <span>Request 2nd Pay</span>
+                            </button>
+                          )}
+
                           {/* Log Follow-up Button */}
                           <button
                             type="button"

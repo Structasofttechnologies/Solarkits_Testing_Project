@@ -1305,8 +1305,8 @@ export default function SignUp() {
               {/* <div className="mt-6 p-4 bg-primary/5 rounded-xl border border-primary/20">
                 <p className="text-xs text-text-secondary">
                   Need help? Contact us at{""}
-                  <a href="mailto:support@solarmarket.com" className="text-primary dark:text-info hover:underline">
-                    support@solarmarket.com
+                  <a href="mailto:support@solarkits.in" className="text-primary dark:text-info hover:underline">
+                    support@solarkits.in
                   </a>
                 </p>
               </div> */}

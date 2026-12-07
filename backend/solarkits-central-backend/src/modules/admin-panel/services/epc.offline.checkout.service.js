@@ -1324,6 +1324,29 @@ async function reviewEpcOfflinePayment({
 
       await order.save();
 
+      // Sync DeliveryOrder.epcs[].payment_second_half.status = 'done' so Warehouse Dispatch unlocks immediately
+      try {
+        const { DeliveryOrder } = require('../../warehouse-panel/models/company_warehouse_db');
+        const linkedDo = await DeliveryOrder.findOne({
+          $or: [
+            { order_number: order.order_number },
+            { order_id: String(order._id) },
+          ],
+        });
+        if (linkedDo && Array.isArray(linkedDo.epcs) && linkedDo.epcs.length > 0) {
+          linkedDo.epcs.forEach((epc) => {
+            if (!epc.payment_second_half) epc.payment_second_half = {};
+            epc.payment_second_half.status = 'done';
+            epc.payment_second_half.paid_at = new Date();
+            epc.payment_second_half.verified_by = 'Account Manager';
+          });
+          linkedDo.markModified('epcs');
+          await linkedDo.save();
+        }
+      } catch (doErr) {
+        console.warn('[epc.offline.checkout] DeliveryOrder 2nd half sync warning:', doErr.message);
+      }
+
       // Deduct stock permanently (sales_out) in ResellerInventoryLedger ONLY IF fulfilled from franchise stock
       if (order.reseller_id && order.fulfillment_source === 'franchise_warehouse') {
         for (const item of order.items) {

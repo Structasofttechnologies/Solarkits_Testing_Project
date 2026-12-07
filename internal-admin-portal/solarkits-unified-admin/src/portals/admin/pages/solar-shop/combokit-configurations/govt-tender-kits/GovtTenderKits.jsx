@@ -12,6 +12,7 @@ import ConfirmationPopup from "@/components/ConfirmationPopup";
 import DropdownWithSearchInput from "@/components/DropdownWithSearchInput";
 import Pagination from "@/components/Pagination";
 import Dialog from "@/components/Dialog";
+import CustomFilePicker from "@/components/CustomFilePicker";
 
 import {
   FaLandmark,
@@ -73,6 +74,8 @@ export default function GovtTenderKits({ moduleUniqueId = MODULE_UID }) {
   const [editingItem, setEditingItem] = useState(null);
   const [modalLoading, setModalLoading] = useState(false);
   const [selectedKitIds, setSelectedKitIds] = useState([]);
+  const [imageFile, setImageFile] = useState(null);
+  const [imagePreview, setImagePreview] = useState("");
   const [formData, setFormData] = useState({
     state_id: "",
     state_name: "",
@@ -181,8 +184,7 @@ export default function GovtTenderKits({ moduleUniqueId = MODULE_UID }) {
     setFormData((prev) => ({
       ...prev,
       combo_kit_id: kitId,
-      display_name: prev.display_name && prev.display_name !== "" ? prev.display_name : autoName,
-      product_image: prev.product_image || selectedKit?.product_image || selectedKit?.image_url || ""
+      display_name: prev.display_name && prev.display_name !== "" ? prev.display_name : autoName
     }));
   };
 
@@ -210,6 +212,8 @@ export default function GovtTenderKits({ moduleUniqueId = MODULE_UID }) {
   const openAddModal = () => {
     setEditingItem(null);
     setSelectedKitIds([]);
+    setImageFile(null);
+    setImagePreview("");
     setFormData({
       state_id: filterState || "",
       state_name: states.find((s) => String(s._id || s.id) === String(filterState))?.name || "",
@@ -232,6 +236,8 @@ export default function GovtTenderKits({ moduleUniqueId = MODULE_UID }) {
   // Open Edit Modal
   const openEditModal = (item) => {
     setEditingItem(item);
+    setImageFile(null);
+    setImagePreview("");
     const kId = String(item.combo_kit_id?._id || item.combo_kit_id || "");
     setSelectedKitIds(kId ? [kId] : []);
     setFormData({
@@ -271,11 +277,29 @@ export default function GovtTenderKits({ moduleUniqueId = MODULE_UID }) {
 
     setModalLoading(true);
     try {
-      const payload = {
-        ...formData,
-        combo_kit_ids: !editingItem ? selectedKitIds : [formData.combo_kit_id],
-        combo_kit_id: (!editingItem ? selectedKitIds[0] : formData.combo_kit_id) || formData.combo_kit_id
-      };
+      const payload = new FormData();
+      const primaryKitId = (!editingItem ? selectedKitIds[0] : formData.combo_kit_id) || formData.combo_kit_id || "";
+      const kitIdsToSend = !editingItem ? selectedKitIds : [formData.combo_kit_id];
+
+      payload.append("state_id", formData.state_id);
+      payload.append("state_name", formData.state_name || "");
+      payload.append("combo_kit_id", primaryKitId);
+      payload.append("combo_kit_ids", JSON.stringify(kitIdsToSend));
+      payload.append("display_name", formData.display_name || "");
+      payload.append("tagline", formData.tagline || "");
+      payload.append("tender_description", formData.tender_description || "");
+      payload.append("product_image", formData.product_image || "");
+      payload.append("product_video", formData.product_video || "");
+      payload.append("display_tag", formData.display_tag || "");
+      payload.append("secondary_tag", formData.secondary_tag || "");
+      payload.append("has_dcr_option", String(Boolean(formData.has_dcr_option)));
+      payload.append("priority", String(formData.priority || 1));
+      payload.append("is_active", String(Boolean(formData.is_active)));
+      payload.append("notes", formData.notes || "");
+
+      if (imageFile) {
+        payload.append("product_image_file", imageFile);
+      }
 
       if (editingItem) {
         await axios.put(
@@ -533,12 +557,18 @@ export default function GovtTenderKits({ moduleUniqueId = MODULE_UID }) {
                     {/* Base Kit */}
                     <td className="py-3 px-4">
                       <div className="flex items-center gap-2">
-                        <img
-                          src={item.product_image || DEFAULT_KIT_IMAGE}
-                          alt={item.combo_kit_name}
-                          className="w-9 h-9 rounded-lg object-contain bg-slate-50 border border-border p-0.5 shrink-0"
-                          onError={(e) => { e.target.src = DEFAULT_KIT_IMAGE; }}
-                        />
+                        {(item.display_image || item.product_image) ? (
+                          <img
+                            src={item.display_image || item.product_image}
+                            alt={item.combo_kit_name}
+                            className="w-9 h-9 rounded-lg object-contain bg-slate-50 border border-border p-0.5 shrink-0"
+                            onError={(e) => { e.target.style.display = "none"; }}
+                          />
+                        ) : (
+                          <div className="w-9 h-9 rounded-lg bg-slate-50 border border-border flex items-center justify-center shrink-0 text-text-muted">
+                            <FaBoxOpen size={14} />
+                          </div>
+                        )}
                         <div>
                           <p className="font-bold text-text-primary line-clamp-1">{item.combo_kit_name}</p>
                           <span className="text-[10px] text-primary font-black">{item.capacity} kW System</span>
@@ -833,17 +863,60 @@ export default function GovtTenderKits({ moduleUniqueId = MODULE_UID }) {
             </div>
           </div>
 
-          {/* Media Links */}
+          {/* Media Links & Image Upload */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-bold text-text-primary mb-1">
-                Product / Banner Image URL
+            <div className="space-y-2">
+              <label className="block text-xs font-bold text-text-primary">
+                Product / Banner Image (Optional Override)
               </label>
+              <CustomFilePicker
+                name="product_image_file"
+                accept="image/*"
+                files={imageFile ? [imageFile] : []}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  setImageFile(file);
+                  setImagePreview(URL.createObjectURL(file));
+                }}
+              />
+              {(imagePreview || formData.product_image) && (
+                <div className="flex items-center gap-3 p-2 rounded-xl border border-border bg-slate-50 dark:bg-slate-900/40">
+                  <img
+                    src={imagePreview || formData.product_image}
+                    alt="Preview"
+                    className="w-14 h-14 rounded-lg object-contain bg-white border border-border p-1 shrink-0"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[11px] font-bold text-text-primary truncate">
+                      {imageFile ? imageFile.name : "Custom Image Override"}
+                    </p>
+                    <p className="text-[10px] text-text-secondary">
+                      Leave blank to dynamically use Combo Kit image.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setImageFile(null);
+                      setImagePreview("");
+                      setFormData((prev) => ({ ...prev, product_image: "" }));
+                    }}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 border border-red-200 dark:border-red-900 cursor-pointer shrink-0"
+                  >
+                    Clear
+                  </button>
+                </div>
+              )}
               <input
                 type="text"
                 value={formData.product_image}
-                onChange={(e) => setFormData({ ...formData, product_image: e.target.value })}
-                placeholder="https://..."
+                onChange={(e) => {
+                  setImageFile(null);
+                  setImagePreview("");
+                  setFormData({ ...formData, product_image: e.target.value });
+                }}
+                placeholder="Optional override URL (https://...) — leave blank to use Combo Kit image"
                 className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary text-xs font-medium focus:outline-hidden focus:ring-2 focus:ring-primary/40"
               />
             </div>

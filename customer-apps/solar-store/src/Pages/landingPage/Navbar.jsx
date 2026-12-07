@@ -801,11 +801,11 @@ export default function Navbar({ headerConfig }) {
                 )}
                 <div className="pt-2 text-center">
                   <a
-                    href="tel:1800XXXXXXX"
+                    href="tel:7777939842"
                     className="inline-flex items-center gap-1.5 text-xs font-bold text-gray-600 hover:text-primary-600 whitespace-nowrap"
                   >
                     <FiPhone className="text-primary-500 shrink-0" />
-                    Helpline: 1800-XXX-XXXX
+                    Helpline: 7777939842
                   </a>
                 </div>
               </div>

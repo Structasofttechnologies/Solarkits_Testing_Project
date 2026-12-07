@@ -5,6 +5,36 @@ try {
   GeoLevel1 = require('../models/geolocation_db').GeoLevel1;
 } catch (e) {}
 
+const parseBool = (val, fallback) => {
+  if (val === undefined || val === null || val === '') return fallback;
+  if (typeof val === 'boolean') return val;
+  return String(val).trim().toLowerCase() === 'true';
+};
+
+const parseIdList = (raw) => {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (e) {
+        return [];
+      }
+    }
+    return trimmed.split(',').map((s) => s.trim()).filter(Boolean);
+  }
+  return [];
+};
+
+const getUploadedProductImage = (req) => {
+  if (!req.files || !Array.isArray(req.files)) return null;
+  const file = req.files.find((f) => f.fieldname === 'product_image_file');
+  return file ? file.path : null;
+};
+
 /**
  * GET /admin-api/govt-tender-configs
  * Returns all configured government tender kits, filterable by state, status, search.
@@ -74,7 +104,8 @@ const get_govt_tender_configs = async (req, res) => {
         display_name: doc.display_name || kit.name || 'Govt Tender Kit',
         tagline: doc.tagline || 'Specially Configured for Government Projects',
         tender_description: doc.tender_description,
-        product_image: doc.product_image || kit.product_image || kit.kit_image || kit.image_url,
+        product_image: doc.product_image || null,
+        display_image: doc.product_image || kit.product_image || kit.kit_image || kit.image_url || null,
         product_video: doc.product_video,
         display_tag: doc.display_tag !== undefined && doc.display_tag !== null ? doc.display_tag : 'Govt. Tender',
         secondary_tag: doc.secondary_tag !== undefined && doc.secondary_tag !== null ? doc.secondary_tag : '',
@@ -150,9 +181,10 @@ const create_govt_tender_config = async (req, res) => {
       return res.status(400).json({ status: 'error', message: 'Valid State ID is required.' });
     }
 
-    // Support both single combo_kit_id and multiple combo_kit_ids
-    const rawKitIds = Array.isArray(combo_kit_ids) && combo_kit_ids.length > 0
-      ? combo_kit_ids
+    // Support both single combo_kit_id and multiple combo_kit_ids (JSON or FormData)
+    const parsedKitIds = parseIdList(combo_kit_ids);
+    const rawKitIds = parsedKitIds.length > 0
+      ? parsedKitIds
       : (combo_kit_id ? [combo_kit_id] : []);
 
     const validKitIds = rawKitIds.filter(id => id && mongoose.Types.ObjectId.isValid(id));
@@ -160,6 +192,12 @@ const create_govt_tender_config = async (req, res) => {
     if (validKitIds.length === 0) {
       return res.status(400).json({ status: 'error', message: 'At least one valid Combo Kit ID is required.' });
     }
+
+    const uploadedImageUrl = getUploadedProductImage(req);
+    const normalizedImageInput = product_image !== undefined ? (String(product_image || '').trim() || null) : null;
+    const resolvedCustomImage = uploadedImageUrl || normalizedImageInput;
+    const resolvedHasDcr = parseBool(has_dcr_option, true);
+    const resolvedIsActive = parseBool(is_active, true);
 
     // 1. Resolve State name
     let stateName = req.body.state_name || 'Selected State';
@@ -190,13 +228,17 @@ const create_govt_tender_config = async (req, res) => {
         existing.display_name = (display_name && validKitIds.length === 1) ? display_name.trim() : defaultDisplayName;
         existing.tagline = (tagline && tagline.trim()) || 'Specially Configured for Government Projects';
         existing.tender_description = tender_description || existing.tender_description;
-        existing.product_image = product_image || existing.product_image || kitDoc.product_image || kitDoc.kit_image || kitDoc.image_url;
+        if (uploadedImageUrl) {
+          existing.product_image = uploadedImageUrl;
+        } else if (product_image !== undefined) {
+          existing.product_image = normalizedImageInput;
+        }
         existing.product_video = product_video !== undefined ? product_video : existing.product_video;
         existing.display_tag = (display_tag || 'Govt. Tender').trim();
         existing.secondary_tag = (secondary_tag || 'Bulk Supply').trim();
-        existing.has_dcr_option = has_dcr_option !== undefined ? Boolean(has_dcr_option) : true;
+        existing.has_dcr_option = resolvedHasDcr;
         existing.priority = Math.max(1, parseInt(priority, 10) || 1);
-        existing.is_active = is_active === true || is_active === 'true';
+        existing.is_active = resolvedIsActive;
         existing.notes = notes || existing.notes;
         existing.state_name = stateName;
         existing.deleted_at = null; // Un-delete if soft-deleted
@@ -211,13 +253,13 @@ const create_govt_tender_config = async (req, res) => {
           display_name: (display_name && validKitIds.length === 1) ? display_name.trim() : defaultDisplayName,
           tagline: (tagline && tagline.trim()) || 'Specially Configured for Government Projects',
           tender_description: tender_description || null,
-          product_image: product_image || kitDoc.product_image || kitDoc.kit_image || kitDoc.image_url || null,
+          product_image: resolvedCustomImage,
           product_video: product_video || null,
           display_tag: (display_tag || 'Govt. Tender').trim(),
           secondary_tag: (secondary_tag || 'Bulk Supply').trim(),
-          has_dcr_option: has_dcr_option !== undefined ? Boolean(has_dcr_option) : true,
+          has_dcr_option: resolvedHasDcr,
           priority: Math.max(1, parseInt(priority, 10) || 1),
-          is_active: is_active === true || is_active === 'true',
+          is_active: resolvedIsActive,
           notes: notes || null,
           created_at: new Date(),
           updated_at: new Date()
@@ -288,13 +330,18 @@ const update_govt_tender_config = async (req, res) => {
     if (display_name !== undefined) config.display_name = display_name?.trim();
     if (tagline !== undefined) config.tagline = tagline?.trim();
     if (tender_description !== undefined) config.tender_description = tender_description;
-    if (product_image !== undefined) config.product_image = product_image;
+    const uploadedImageUrl = getUploadedProductImage(req);
+    if (uploadedImageUrl) {
+      config.product_image = uploadedImageUrl;
+    } else if (product_image !== undefined) {
+      config.product_image = String(product_image || '').trim() || null;
+    }
     if (product_video !== undefined) config.product_video = product_video;
     if (display_tag !== undefined) config.display_tag = display_tag?.trim();
     if (secondary_tag !== undefined) config.secondary_tag = secondary_tag?.trim();
-    if (has_dcr_option !== undefined) config.has_dcr_option = Boolean(has_dcr_option);
+    if (has_dcr_option !== undefined) config.has_dcr_option = parseBool(has_dcr_option, config.has_dcr_option);
     if (priority !== undefined) config.priority = Math.max(1, parseInt(priority, 10) || 1);
-    if (is_active !== undefined) config.is_active = Boolean(is_active);
+    if (is_active !== undefined) config.is_active = parseBool(is_active, config.is_active);
     if (notes !== undefined) config.notes = notes;
 
     const duplicate = await GovtTenderKit.findOne({

@@ -1,5 +1,6 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import axios from "axios";
 import EpcBulkLeadForm from "../../Components/EpcBulkLeadForm";
 import {
   FiArrowRight,
@@ -19,6 +20,30 @@ const SHOP_LINKS = [
 
 export default function Footer({ footerConfig }) {
   const navigate = useNavigate();
+  const [newsletterEmail, setNewsletterEmail] = useState("");
+  const [newsletterMsg, setNewsletterMsg] = useState(null);
+  const [subscribing, setSubscribing] = useState(false);
+  const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
+
+  const handleNewsletterSubmit = async (e) => {
+    e.preventDefault();
+    const email = newsletterEmail.trim();
+    if (!email) return;
+    setSubscribing(true);
+    setNewsletterMsg(null);
+    try {
+      const res = await axios.post(`${API_URL}/india/v1/shop/newsletter-subscribe`, {
+        email,
+        source: "solar_store_footer",
+      });
+      setNewsletterMsg({ type: "success", text: res.data?.message || "Subscribed successfully!" });
+      setNewsletterEmail("");
+    } catch (err) {
+      setNewsletterMsg({ type: "error", text: err.response?.data?.message || "Subscription failed. Try again." });
+    } finally {
+      setSubscribing(false);
+    }
+  };
 
   useEffect(() => {
     if (typeof window !== "undefined" && window.location.hash === "#bulk-inquiry") {
@@ -153,17 +178,25 @@ export default function Footer({ footerConfig }) {
             <p className="mt-3 text-sm leading-6 text-white/55">
               {newsletterSubtitle}
             </p>
-            <form className="mt-5 flex overflow-hidden rounded-xl border border-white/15 bg-white/5 focus-within:border-accent/70">
+            <form onSubmit={handleNewsletterSubmit} className="mt-5 flex overflow-hidden rounded-xl border border-white/15 bg-white/5 focus-within:border-accent/70">
               <input
                 type="email"
+                required
+                value={newsletterEmail}
+                onChange={(e) => setNewsletterEmail(e.target.value)}
                 aria-label="Email address"
                 placeholder="Email address"
                 className="min-w-0 flex-1 bg-transparent px-4 py-3.5 text-sm text-white outline-none placeholder:text-white/35"
               />
-              <button aria-label="Subscribe" className="m-1 grid w-11 place-items-center rounded-lg bg-accent text-white transition-colors hover:bg-accent-500 cursor-pointer">
+              <button type="submit" disabled={subscribing} aria-label="Subscribe" className="m-1 grid w-11 place-items-center rounded-lg bg-accent text-white transition-colors hover:bg-accent-500 cursor-pointer disabled:opacity-60">
                 <FiArrowRight />
               </button>
             </form>
+            {newsletterMsg && (
+              <p className={`mt-2 text-xs font-semibold ${newsletterMsg.type === "success" ? "text-emerald-400" : "text-rose-400"}`}>
+                {newsletterMsg.text}
+              </p>
+            )}
           </div>
         </div>
       </div>

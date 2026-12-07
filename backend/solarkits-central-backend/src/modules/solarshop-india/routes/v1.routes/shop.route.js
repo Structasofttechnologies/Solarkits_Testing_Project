@@ -219,5 +219,24 @@ router.get("/po-quotes/:id/pdf", verify_auth, epcPoQuotesHandler.download_po_quo
 router.post("/po-quotes/:id/accept", verify_auth, epcPoQuotesHandler.accept_po_quote);
 router.post("/po-quotes/:id/submit-token", verify_auth, poTokenProofUpload, epcPoQuotesHandler.submit_po_token_payment);
 
+// ── Public Newsletter Subscription (Storefront Footer) ──────────────────────
+const NewsletterSubscriber = require("../../models/india_solarshop_db/newsletter_subscribers.schema");
+router.post("/newsletter-subscribe", async (req, res) => {
+  try {
+    const email = String(req.body?.email || "").trim().toLowerCase();
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ status: "error", message: "Please enter a valid email address" });
+    }
+    await NewsletterSubscriber.findOneAndUpdate(
+      { email },
+      { $set: { email, is_active: true, source: req.body?.source || "solar_store_footer", subscribed_at: new Date() } },
+      { upsert: true, new: true }
+    );
+    return res.status(200).json({ status: "success", message: "Subscribed to SolarKits updates successfully!" });
+  } catch (err) {
+    return res.status(500).json({ status: "error", message: "Subscription failed: " + err.message });
+  }
+});
+
 module.exports = router;
 

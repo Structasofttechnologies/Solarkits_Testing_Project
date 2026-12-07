@@ -3072,6 +3072,30 @@ const create_combined_supplier_payment = async (req, res) => {
       });
     }
 
+    // Guard against duplicate Combined PO creation for the same supplier + source order + procurement_type
+    if (enrichedSourceOrders.length > 0) {
+      const srcIds = enrichedSourceOrders.map(s => s.order_id).filter(Boolean);
+      const reqProcType = procurement_type || 'mixed';
+      const existingDuplicatePO = await PurchaseOrder.findOne({
+        supplier_id,
+        status: { $ne: 'cancelled' },
+        'source_orders.order_id': { $in: srcIds },
+        $or: [
+          { procurement_type: reqProcType },
+          { procurement_type: 'mixed' },
+          ...(reqProcType === 'mixed' ? [{ procurement_type: { $in: ['panel', 'inverter', null] } }] : []),
+        ],
+      }).select('po_number status').lean();
+
+      if (existingDuplicatePO) {
+        return res.status(409).json({
+          status: 'error',
+          message: `Supplier payment already recorded under ${existingDuplicatePO.po_number} (Status: ${existingDuplicatePO.status}). Duplicate CPO creation blocked.`,
+          existing_po_number: existingDuplicatePO.po_number,
+        });
+      }
+    }
+
     // Generate PO number safely against collisions
     const count = await PurchaseOrder.countDocuments({});
     const year = new Date().getFullYear();
@@ -3187,6 +3211,21 @@ const create_combined_supplier_payment = async (req, res) => {
                 warehouse_id: doc.warehouse_id || warehouse_id
               }
             });
+          }
+
+          // Push to Warehouse New Orders queue so warehouse team can track inward pending
+          try {
+            const { syncDeliveryOrderFromSourceOrder } = require('../../warehouse-panel/controller/delivery.order.handler');
+            await syncDeliveryOrderFromSourceOrder({
+              orderDoc: doc,
+              orderType: src.order_type,
+              warehouseId: warehouse_id,
+              warehouseCode: warehouse.warehouse_code,
+              po: newPO,
+              isInwardCompleted: false,
+            });
+          } catch (doSyncErr) {
+            console.warn(`DeliveryOrder sync warning for order ${src.order_id}:`, doSyncErr.message);
           }
         } catch (orderUpdateErr) {
           console.error(`Error updating source order ${src.order_id}:`, orderUpdateErr.message);
@@ -4846,11 +4885,56 @@ const list_procurement_groups = async (req, res) => {
 
       const totalValue = sourceOrders.reduce((sum, o) => sum + (o.amount || 0), 0) || (group.total_kits * 125000);
 
+      // F. Cross-check existing PurchaseOrders (CPO-...) for orders in this group to mark paid BOM rows
+      const groupOrderIds = sourceOrders.map(o => o.id).filter(id => mongoose.Types.ObjectId.isValid(String(id)));
+      const groupOrderNums = sourceOrders.map(o => o.order_number).filter(Boolean);
+      let linkedPos = [];
+      if (groupOrderIds.length > 0 || groupOrderNums.length > 0) {
+        const poOr = [];
+        if (groupOrderIds.length > 0) poOr.push({ 'source_orders.order_id': { $in: groupOrderIds } });
+        if (groupOrderNums.length > 0) poOr.push({ 'source_orders.order_number': { $in: groupOrderNums } });
+        linkedPos = await PurchaseOrder.find({
+          status: { $ne: 'cancelled' },
+          $or: poOr,
+        }).select('po_number supplier_id supplier_name supplier_brand procurement_type status payment_details').lean();
+      }
+
+      const enrichedBom = supplierBreakdown.map(bom => {
+        const cat = `${bom.category || ''} ${bom.component_name || ''}`.toLowerCase();
+        const bomProcType = (cat.includes('panel') || cat.includes('module')) ? 'panel' : (cat.includes('inverter') ? 'inverter' : 'mixed');
+        const bomSup = (bom.supplier_name || '').toLowerCase();
+        const matchedPo = linkedPos.find(po => {
+          const poSup = `${po.supplier_name || ''} ${po.supplier_brand || ''}`.toLowerCase();
+          const supMatch = bomSup && (poSup.includes(bomSup) || bomSup.includes(poSup) || bomSup.split(' ')[0] === poSup.split(' ')[0]);
+          const typeMatch = po.procurement_type === 'mixed' || po.procurement_type === bomProcType || !po.procurement_type;
+          return supMatch && typeMatch;
+        });
+        return {
+          ...bom,
+          is_paid: Boolean(matchedPo),
+          paid_po_number: matchedPo?.po_number || null,
+          paid_po_status: matchedPo?.status || null,
+        };
+      });
+
+      const hasMixedFullBatchPo = linkedPos.some(po => po.procurement_type === 'mixed' || po.po_type === 'epc_combined' && !po.procurement_type);
+      const isFullyPaid = enrichedBom.length > 0
+        ? (enrichedBom.every(b => b.is_paid) || hasMixedFullBatchPo)
+        : linkedPos.length > 0;
+
       return {
         ...group,
         total_order_value: totalValue,
         source_orders_detail: sourceOrders,
-        supplier_breakdown: supplierBreakdown,
+        supplier_breakdown: enrichedBom,
+        linked_pos: linkedPos.map(p => ({
+          po_number: p.po_number,
+          supplier_name: p.supplier_name,
+          procurement_type: p.procurement_type,
+          status: p.status,
+          amount: p.payment_details?.amount || 0,
+        })),
+        is_fully_paid: isFullyPaid,
         vehicle_type_name: vehicleName,
         vehicle_capacity_kits: vehicleCapacityKits,
         vehicle_max_payload_kg: vehiclePayload,
@@ -5660,5 +5744,6 @@ module.exports = {
   create_procurement_group,
   list_procurement_groups,
   get_sidebar_badge_counts,
+  resolveKitComponents,
 };
 

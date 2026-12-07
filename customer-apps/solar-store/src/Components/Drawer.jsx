@@ -102,7 +102,11 @@ export default function Drawer({ isOpen, setIsOpen, isMobile, menuItems }) {
               </span>
             )}
             {!isLocked && item?.badgeCount > 0 && (
-              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-primary/15 text-primary dark:bg-white/20 dark:text-white leading-none">
+              <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none ${
+                isActive
+                  ? "bg-white/25 text-white border border-white/30"
+                  : "bg-primary/15 text-primary dark:bg-white/20 dark:text-white"
+              }`}>
                 {item.badgeCount}
               </span>
             )}
