@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import EpcPoQuotesSection from './components/EpcPoQuotesSection';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   FiFileText,
@@ -49,6 +50,10 @@ function formatINR(paise) {
 
 export default function EpcQuotations() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [mainSection, setMainSection] = useState(
+    searchParams.get('tab') === 'po_requests' ? 'po_requests' : 'standard'
+  );
   const [quotes, setQuotes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [downloadingId, setDownloadingId] = useState(null);
@@ -195,6 +200,42 @@ export default function EpcQuotations() {
         </div>
       </div>
 
+      {/* Top Section Switcher: Standard Quotations vs PO Quote Requests */}
+      <div className="flex items-center gap-2 p-1.5 bg-surface rounded-2xl border border-border w-fit">
+        <button
+          type="button"
+          onClick={() => {
+            setMainSection('standard');
+            setSearchParams({});
+          }}
+          className={`px-4 py-2 rounded-xl text-xs font-black transition-all ${
+            mainSection === 'standard'
+              ? 'bg-primary text-white shadow-sm'
+              : 'text-text-secondary hover:text-text-primary'
+          }`}
+        >
+          Standard Quotations ({stats.total})
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setMainSection('po_requests');
+            setSearchParams({ tab: 'po_requests' });
+          }}
+          className={`px-4 py-2 rounded-xl text-xs font-black transition-all ${
+            mainSection === 'po_requests'
+              ? 'bg-amber-600 text-white shadow-sm'
+              : 'text-text-secondary hover:text-text-primary'
+          }`}
+        >
+          PO Quote Requests (3-Month Lock)
+        </button>
+      </div>
+
+      {mainSection === 'po_requests' ? (
+        <EpcPoQuotesSection />
+      ) : (
+        <>
       {/* KPI Stats Grid */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-surface p-4 rounded-xl border border-border shadow-xs">
@@ -503,6 +544,8 @@ export default function EpcQuotations() {
             );
           })}
         </div>
+      )}
+        </>
       )}
     </div>
   );

@@ -27,6 +27,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import api from '../services/api';
+import BdePoQuoteSection from '../components/BdePoQuoteSection';
 
 const STATUS_CONFIG = {
   draft: { label: 'Draft', bg: 'bg-slate-100 text-slate-700 border-slate-200' },
@@ -368,6 +369,16 @@ export default function BdeEpcQuotes() {
       {/* Main Tabs */}
       <div className="flex items-center gap-2 border-b border-slate-200">
         <button
+          onClick={() => setActiveTab('po_quotes')}
+          className={`px-4 py-3 text-sm font-semibold border-b-2 transition flex items-center gap-2 ${activeTab === 'po_quotes'
+            ? 'border-indigo-600 text-indigo-600'
+            : 'border-transparent text-slate-500 hover:text-slate-900'
+            }`}
+        >
+          <FileText className="w-4 h-4" />
+          <span>PO Quote Requests</span>
+        </button>
+        <button
           onClick={() => setActiveTab('quotes')}
           className={`px-4 py-3 text-sm font-semibold border-b-2 transition flex items-center gap-2 ${activeTab === 'quotes'
             ? 'border-indigo-600 text-indigo-600'
@@ -405,6 +416,8 @@ export default function BdeEpcQuotes() {
       </div>
 
       {/* ── TAB 1: ALL QUOTES ─────────────────────────────────────────────── */}
+      {activeTab === 'po_quotes' && <BdePoQuoteSection />}
+
       {activeTab === 'quotes' && (
         <div className="space-y-4">
           {/* Filters */}

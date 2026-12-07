@@ -206,5 +206,15 @@ router.get("/quotes/dashboard", verify_auth, epcQuotesHandler.get_dashboard);
 router.get("/quotes/:id", verify_auth, epcQuotesHandler.get_quote);
 router.get("/quotes/:id/pdf", verify_auth, epcQuotesHandler.get_pdf);
 
+// ── EPC Bulk PO Quote Requests & Token Payment ────────────────────────────────
+const epcPoQuotesHandler = require("../../controller/epc.po.quotes.handler");
+router.get("/po-quotes/preview-terms", verify_auth, epcPoQuotesHandler.preview_po_terms);
+router.post("/po-quotes/request", verify_auth, epcPoQuotesHandler.submit_po_quote_request);
+router.get("/po-quotes/my-requests", verify_auth, epcPoQuotesHandler.list_my_po_quote_requests);
+router.get("/po-quotes/:id", verify_auth, epcPoQuotesHandler.get_po_quote_request_detail);
+router.get("/po-quotes/:id/pdf", verify_auth, epcPoQuotesHandler.download_po_quote_pdf);
+router.post("/po-quotes/:id/accept", verify_auth, epcPoQuotesHandler.accept_po_quote);
+router.post("/po-quotes/:id/submit-token", verify_auth, epcPoQuotesHandler.submit_token_payment);
+
 module.exports = router;
 

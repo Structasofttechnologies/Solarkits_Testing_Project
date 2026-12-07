@@ -22,6 +22,7 @@ import { hasPermission } from "@/utils/permissions";
 import IconButton from "@/Components/IconButton";
 import TrialKitOrderModal from "./TrialKitOrderModal";
 import DatasheetModal from "@/Components/storefront/DatasheetModal";
+import PoQuoteRequestModal from "@/Components/storefront/PoQuoteRequestModal";
 
 const DEFAULT_KIT_IMAGE = "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=600&auto=format&fit=crop&q=80";
 
@@ -111,6 +112,8 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
   const [selectedVariant, setSelectedVariant] = useState(isCart && kit.variantIndex !== undefined ? kit.variantIndex : 0);
   const [trialModalOpen, setTrialModalOpen] = useState(false);
   const [showDatasheetModal, setShowDatasheetModal] = useState(false);
+  const [showPoQuoteModal, setShowPoQuoteModal] = useState(false);
+  const [showPoCartPrompt, setShowPoCartPrompt] = useState(false);
   const hasTrialKit = Boolean(kit?.allow_trial_kit || kit?.allowTrialKit);
   const trialKitQty = Math.max(1, Number(kit?.trial_kit_quantity || 1));
   const trialLimit = Number(kit?.trial_kit_max_orders_per_buyer ?? kit?.trialKitMaxOrdersPerBuyer ?? 1);
@@ -411,12 +414,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
     };
   }, [currentVariant?.marketPrice, currentVariant?.ourPrice, currentVariant?.gstRate, kit, activeTierPricing, selectedOrderQty]);
 
-  const handleAddToCart = useCallback((e) => {
-    e.stopPropagation();
-    if (!isAuthenticated) {
-      dispatch(setShowAuthDialog(true));
-      return;
-    }
+  const executeAddToCart = useCallback(() => {
     const qtyToAdd = hasOrderQuantities ? (selectedOrderQty || currentCategoryQuantities[0] || 1) : 1;
     dispatch(addToCart({
       id: kit.id,
@@ -424,7 +422,23 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
       qty: qtyToAdd,
       price_per_kit: activeTierPricing?.price_per_kit || formattedPrices.rawOurPrice,
     }));
-  }, [dispatch, kit.id, selectedVariant, isAuthenticated, user, hasOrderQuantities, selectedOrderQty, currentCategoryQuantities, activeTierPricing, formattedPrices?.rawOurPrice]);
+  }, [dispatch, kit.id, selectedVariant, hasOrderQuantities, selectedOrderQty, currentCategoryQuantities, activeTierPricing, formattedPrices?.rawOurPrice]);
+
+  const handleAddToCart = useCallback((e) => {
+    e.stopPropagation();
+    if (!isAuthenticated) {
+      dispatch(setShowAuthDialog(true));
+      return;
+    }
+    if (activeTierType === "po") {
+      const promptKey = `solarkits_po_prompt_seen_${kit.id}`;
+      if (!localStorage.getItem(promptKey)) {
+        setShowPoCartPrompt(true);
+        return;
+      }
+    }
+    executeAddToCart();
+  }, [dispatch, isAuthenticated, activeTierType, kit.id, executeAddToCart]);
 
   const handleDecreaseQty = useCallback((e) => {
     e.stopPropagation();
@@ -986,16 +1000,34 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                 </div>
               )}
               {!cartItem ? (
-                <Button
-                  onClick={handleAddToCart}
-                  variant="primary"
-                  size="md"
-                  fullWidth
-                  leftIcon={<FaShoppingCart />}
-                  className="bg-gradient-to-r from-primary to-primary-end text-white font-bold rounded-xl shadow-md hover:shadow-lg transition-all duration-200"
-                >
-                  Add {selectedOrderQty || currentCategoryQuantities[0] || 1} Kits to Cart
-                </Button>
+                <>
+                  <Button
+                    onClick={handleAddToCart}
+                    variant="primary"
+                    size="md"
+                    fullWidth
+                    leftIcon={<FaShoppingCart />}
+                    className="bg-gradient-to-r from-primary to-primary-end text-white font-bold rounded-xl shadow-md hover:shadow-lg transition-all duration-200"
+                  >
+                    Add {selectedOrderQty || currentCategoryQuantities[0] || 1} Kits to Cart
+                  </Button>
+                  {activeTierType === "po" && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (!isAuthenticated) {
+                          dispatch(setShowAuthDialog(true));
+                          return;
+                        }
+                        setShowPoQuoteModal(true);
+                      }}
+                      className="w-full mt-1.5 py-2 px-3 rounded-xl border-2 border-amber-500 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 font-black text-[11px] hover:bg-amber-100 transition-colors flex items-center justify-center gap-1.5"
+                    >
+                      <span>Request Bulk PO Quote (3-Month Price Lock)</span>
+                    </button>
+                  )}
+                </>
               ) : (
                 <div className="space-y-1.5">
                   <div className="flex flex-wrap gap-1.5">
@@ -1530,16 +1562,34 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                     </div>
                   )}
                   {!cartItem ? (
-                    <Button
-                      onClick={handleAddToCart}
-                      variant="primary"
-                      size="md"
-                      fullWidth
-                      leftIcon={<FaShoppingCart />}
-                      className="bg-gradient-to-r from-primary to-primary-end text-white font-bold rounded-xl shadow-md hover:shadow-lg transition-all duration-200 text-xs py-2"
-                    >
-                      Add {selectedOrderQty || currentCategoryQuantities[0] || 1} Kits to Cart
-                    </Button>
+                    <>
+                      <Button
+                        onClick={handleAddToCart}
+                        variant="primary"
+                        size="md"
+                        fullWidth
+                        leftIcon={<FaShoppingCart />}
+                        className="bg-gradient-to-r from-primary to-primary-end text-white font-bold rounded-xl shadow-md hover:shadow-lg transition-all duration-200 text-xs py-2"
+                      >
+                        Add {selectedOrderQty || currentCategoryQuantities[0] || 1} Kits to Cart
+                      </Button>
+                      {activeTierType === "po" && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (!isAuthenticated) {
+                              dispatch(setShowAuthDialog(true));
+                              return;
+                            }
+                            setShowPoQuoteModal(true);
+                          }}
+                          className="w-full mt-1.5 py-2 px-3 rounded-xl border-2 border-amber-500 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 font-black text-[11px] hover:bg-amber-100 transition-colors flex items-center justify-center gap-1.5"
+                        >
+                          <span>Request Bulk PO Quote (3-Month Price Lock)</span>
+                        </button>
+                      )}
+                    </>
                   ) : (
                     <div className="space-y-1.5">
                       <div className="flex flex-wrap gap-1.5">
@@ -1710,6 +1760,52 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
           onClose={() => setShowDatasheetModal(false)}
           kit={kit}
         />
+      )}
+      <PoQuoteRequestModal
+        isOpen={showPoQuoteModal}
+        onClose={() => setShowPoQuoteModal(false)}
+        kit={kit}
+        defaultQuantity={selectedOrderQty || poOrderQuantities[0] || 100}
+      />
+
+      {showPoCartPrompt && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="bg-surface border border-border rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+            <h4 className="text-base font-black text-text-primary">
+              Want a 3-Month Fixed-Price Bulk PO Quote?
+            </h4>
+            <p className="text-xs text-text-secondary leading-relaxed">
+              You are adding a Bulk PO quantity to your cart. Before ordering, you can send a <strong>Bulk PO Quote Request</strong> to Admin to get special bulk pricing locked for 3 months with dynamic token terms.
+            </p>
+            <div className="flex flex-col sm:flex-row gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  localStorage.setItem(`solarkits_po_prompt_seen_${kit.id}`, "1");
+                  setShowPoCartPrompt(false);
+                  setShowPoQuoteModal(true);
+                }}
+                className="flex-1 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black"
+              >
+                Request Bulk PO Quote
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  localStorage.setItem(`solarkits_po_prompt_seen_${kit.id}`, "1");
+                  setShowPoCartPrompt(false);
+                  executeAddToCart();
+                }}
+                className="flex-1 px-4 py-2.5 rounded-xl border border-border text-xs font-bold text-text-primary hover:bg-surface-hover"
+              >
+                Continue & Add to Cart
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </>
   );

@@ -16,6 +16,7 @@ import { hasPermission } from "@/utils/permissions";
 import TrialKitOrderModal from "./TrialKitOrderModal";
 import DatasheetModal from "@/Components/storefront/DatasheetModal";
 import CombinedKitDatasheetSection from "@/Components/storefront/CombinedKitDatasheetSection";
+import PoQuoteRequestModal from "@/Components/storefront/PoQuoteRequestModal";
 
 const DEFAULT_KIT_IMAGE = "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=600&auto=format&fit=crop&q=80";
 
@@ -155,6 +156,8 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
   }, [kit?.id, activeTierType, currentCategoryQuantities, initialVariantIndex]);
 
   const [showVariants, setShowVariants] = useState(false);
+  const [showPoQuoteModal, setShowPoQuoteModal] = useState(false);
+  const [showPoCartPrompt, setShowPoCartPrompt] = useState(false);
   const [showVariantComparison, setShowVariantComparison] = useState(false);
   const [showDatasheetModal, setShowDatasheetModal] = useState(false);
   const [showBosPopup, setShowBosPopup] = useState(false);
@@ -342,12 +345,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
   }, [currentVariant?.marketPrice, currentVariant?.ourPrice, currentVariant?.gstRate, kit, activeTierPricing, selectedOrderQty]);
 
   // Cart actions
-  const handleAddToCart = useCallback(() => {
-    if (!isAuthenticated) {
-      dispatch(setShowAuthDialog(true));
-      return;
-    }
-
+  const executeAddToCart = useCallback(() => {
     const qtyToAdd = hasOrderQuantities ? (selectedOrderQty || currentCategoryQuantities[0] || 1) : 1;
 
     dispatch(addToCart({
@@ -356,7 +354,22 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
       qty: qtyToAdd,
       price_per_kit: activeTierPricing?.price_per_kit || formattedPrices.rawOurPrice,
     }));
-  }, [dispatch, kit?.id, selectedVariant, isAuthenticated, user, hasOrderQuantities, selectedOrderQty, currentCategoryQuantities, activeTierPricing, formattedPrices?.rawOurPrice]);
+  }, [dispatch, kit?.id, selectedVariant, hasOrderQuantities, selectedOrderQty, currentCategoryQuantities, activeTierPricing, formattedPrices?.rawOurPrice]);
+
+  const handleAddToCart = useCallback(() => {
+    if (!isAuthenticated) {
+      dispatch(setShowAuthDialog(true));
+      return;
+    }
+    if (activeTierType === "po") {
+      const promptKey = `solarkits_po_prompt_seen_${kit?.id}`;
+      if (!localStorage.getItem(promptKey)) {
+        setShowPoCartPrompt(true);
+        return;
+      }
+    }
+    executeAddToCart();
+  }, [dispatch, isAuthenticated, activeTierType, kit?.id, executeAddToCart]);
 
   const handleDecreaseQty = useCallback(() => {
     if (hasOrderQuantities) {
@@ -420,6 +433,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
 
   const displayImage = useMemo(() => {
     return resolveImageUrl(
+      kit?.govt_tender_image ||
       kit?.kitImage ||
       kit?.image_url ||
       kit?.image ||
@@ -1176,6 +1190,22 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
                   >
                     Add {selectedOrderQty || currentCategoryQuantities[0] || 1} Kits to Cart • ₹{formattedPrices.totalOrderValue}
                   </Button>
+
+                  {activeTierType === "po" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!isAuthenticated) {
+                          dispatch(setShowAuthDialog(true));
+                          return;
+                        }
+                        setShowPoQuoteModal(true);
+                      }}
+                      className="w-full mt-2 py-2.5 px-4 rounded-xl border-2 border-amber-500 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 font-black text-xs hover:bg-amber-100 transition-colors flex items-center justify-center gap-2"
+                    >
+                      <span>Request Bulk PO Quote (3-Month Price Lock)</span>
+                    </button>
+                  )}
                 </>
               ) : (
                 <div className="space-y-3">
@@ -1565,6 +1595,50 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
           onClose={() => setShowDatasheetModal(false)}
           kit={kit}
         />
+      )}
+
+      <PoQuoteRequestModal
+        isOpen={showPoQuoteModal}
+        onClose={() => setShowPoQuoteModal(false)}
+        kit={kit}
+        defaultQuantity={selectedOrderQty || poOrderQuantities[0] || 100}
+      />
+
+      {showPoCartPrompt && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-surface border border-border rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+            <h4 className="text-base font-black text-text-primary">
+              Want a 3-Month Fixed-Price Bulk PO Quote?
+            </h4>
+            <p className="text-xs text-text-secondary leading-relaxed">
+              You are adding a Bulk PO quantity to your cart. Before ordering, you can send a <strong>Bulk PO Quote Request</strong> to Admin to get special bulk pricing locked for 3 months with dynamic token terms.
+            </p>
+            <div className="flex flex-col sm:flex-row gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  localStorage.setItem(`solarkits_po_prompt_seen_${kit?.id}`, "1");
+                  setShowPoCartPrompt(false);
+                  setShowPoQuoteModal(true);
+                }}
+                className="flex-1 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black"
+              >
+                Request Bulk PO Quote
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  localStorage.setItem(`solarkits_po_prompt_seen_${kit?.id}`, "1");
+                  setShowPoCartPrompt(false);
+                  executeAddToCart();
+                }}
+                className="flex-1 px-4 py-2.5 rounded-xl border border-border text-xs font-bold text-text-primary hover:bg-surface-hover"
+              >
+                Continue & Add to Cart
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

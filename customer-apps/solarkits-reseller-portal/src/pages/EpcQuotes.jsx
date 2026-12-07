@@ -27,6 +27,7 @@ import {
   FiShield,
 } from "react-icons/fi";
 import api from "../services/api";
+import ResellerPoQuoteSection from "../components/ResellerPoQuoteSection";
 
 const STATUS_CONFIG = {
   draft: { label: "Draft", bg: "bg-slate-100 dark:bg-slate-800", text: "text-slate-700 dark:text-slate-300", border: "border-slate-300" },
@@ -456,7 +457,20 @@ export default function EpcQuotes() {
           <FiTrendingUp size={16} />
           <span>Pipeline Analytics</span>
         </button>
+
+        <button
+          onClick={() => setActiveTab("po_quotes")}
+          className={`px-4 py-3 text-sm font-bold border-b-2 transition flex items-center gap-2 ${activeTab === "po_quotes"
+              ? "border-amber-500 text-amber-600 dark:text-amber-400"
+              : "border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+            }`}
+        >
+          <FiShield size={16} />
+          <span>PO Quote Requests</span>
+        </button>
       </div>
+
+      {activeTab === "po_quotes" && <ResellerPoQuoteSection />}
 
       {/* ── TAB 1: ALL QUOTES ─────────────────────────────────────────────── */}
       {activeTab === "quotes" && (

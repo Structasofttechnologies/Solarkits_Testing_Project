@@ -290,4 +290,9 @@ module.exports = {
  
   TrialKitProcurement: require('./trial_kit_procurements.schema'),
   TrialKitFeedbackConfig: require('./trial_kit_feedback_configs.schema'),
+
+  // --- SOLARKITS: EPC / BDE / Franchisee Initiated PO Quote & Token Module ---
+  EpcPoQuoteRequest: require('./epc_po_quote_requests.schema'),
+  EpcPoTokenTransaction: require('./epc_po_token_transactions.schema'),
+  EpcPoQuoteAuditLog: require('./epc_po_quote_audit_logs.schema'),
 };

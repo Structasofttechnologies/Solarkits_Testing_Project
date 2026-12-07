@@ -405,17 +405,6 @@ export default function ClusterManagement({ onOpenMapWithDistrict, onOpenGoalTra
       return;
     }
 
-    if (!editingCluster && !stateWarehouse) {
-      dispatch(
-        setAlert({
-          title: 'Warehouse Required',
-          message: `A regional warehouse must be established for ${selectedStateDoc?.name || 'this state'} before creating clusters.`,
-          type: 'error',
-        })
-      );
-      return;
-    }
-
     // If editing cluster with active franchisee and territory changes, require audit reason
     if (editingCluster && editingCluster.assigned_franchisee_id && !auditReason.trim()) {
       dispatch(
@@ -878,27 +867,7 @@ export default function ClusterManagement({ onOpenMapWithDistrict, onOpenGoalTra
                     ))}
                   </select>
 
-                  {/* Regional Warehouse Prerequisite Alert */}
-                  {selectedState && !editingCluster && !stateWarehouse && (
-                    <div className="mt-2.5 p-3.5 bg-amber-500/10 border-2 border-amber-500/40 rounded-xl space-y-2 animate-in fade-in duration-300">
-                      <div className="flex items-center gap-2 text-amber-800 font-bold text-xs">
-                        <FiAlertCircle className="text-amber-600 shrink-0" size={16} />
-                        <span>Regional Warehouse Required First</span>
-                      </div>
-                      <p className="text-[11px] text-slate-600 leading-relaxed">
-                        No regional warehouse exists for <strong>{selectedStateDoc?.name || selectedStateDoc?.state_name || 'this state'}</strong>. By company policy, a regional warehouse must be established before creating clusters in this territory.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => navigate('/admin-panel/operations/company-warehouses/add')}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-orange-600 hover:bg-orange-700 text-white rounded-lg font-bold text-xs shadow-xs transition-colors"
-                      >
-                        + Create Regional Warehouse
-                      </button>
-                    </div>
-                  )}
-
-                  {/* Regional Warehouse Verified Banner */}
+                  {/* Regional Warehouse Verified Banner (informational only if warehouse exists) */}
                   {selectedState && !editingCluster && stateWarehouse && (
                     <div className="mt-2 px-3 py-1.5 bg-emerald-50 border border-emerald-200 rounded-lg flex items-center justify-between text-xs text-emerald-800">
                       <span className="flex items-center gap-1.5 font-bold">
@@ -1420,7 +1389,7 @@ export default function ClusterManagement({ onOpenMapWithDistrict, onOpenGoalTra
                 </Button>
                 <Button
                   type="submit"
-                  disabled={submitting || (!editingCluster && selectedState && !stateWarehouse)}
+                  disabled={submitting}
                   className="px-5 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-lg font-bold text-xs shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {submitting ? 'Saving...' : editingCluster ? 'Update Cluster' : 'Create Cluster'}
