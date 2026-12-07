@@ -72,7 +72,7 @@ export default function ShopPage() {
     </div>
   );
 }
-=======
+
 import { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import Navbar from "./landingPage/Navbar";
