@@ -137,5 +137,13 @@ router.put('/epc-analytics/epc-profile/:id/behavior', verify_bde_auth, epcAnalyt
 const bdeClusterHandler = require('../../../admin-panel/controller/bde.cluster.handler');
 router.get('/franchise-clusters/dashboard', verify_bde_auth, bdeClusterHandler.get_bde_cluster_dashboard);
 
+// ── 16. Bulk PO Quote Requests (BDE Channel) ────────────────────────────────
+const bdePoQuotesHandler = require('../../controller/v1.handlers/epc.po.quotes.handler');
+router.get('/po-quotes/preview-terms', verify_bde_auth, bdePoQuotesHandler.preview_po_terms);
+router.post('/po-quotes/request', verify_bde_auth, bdePoQuotesHandler.create_po_quote_request);
+router.get('/po-quotes', verify_bde_auth, bdePoQuotesHandler.list_po_quote_requests);
+router.get('/po-quotes/:id', verify_bde_auth, bdePoQuotesHandler.get_po_quote_request);
+router.get('/po-quotes/:id/pdf', verify_bde_auth, bdePoQuotesHandler.download_po_quote_pdf);
+
 module.exports = router;
 

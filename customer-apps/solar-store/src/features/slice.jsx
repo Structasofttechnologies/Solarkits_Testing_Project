@@ -229,7 +229,7 @@ const slice = createSlice({
 
         const price = parseFloat(payload.selling_price_inr || payload.ourPrice || payload.price || payload.discounted_price || payload.mrp || 0);
         const marketPrice = parseFloat(payload.marketPrice || payload.mrp || (price > 0 ? Math.round(price * 1.15) : price));
-        const img = payload.image_url || payload.image || payload.product_image || payload.kitImage || payload.panelImage || "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=600&auto=format&fit=crop&q=80";
+        const img = payload.image_url || payload.image || payload.product_image || payload.kitImage || payload.panelImage || null;
         const cap = payload.capacityKW || payload.capacity_kw || (payload.wattage ? (payload.wattage >= 100 ? payload.wattage / 1000 : payload.wattage) : 0.55);
         const desc = payload.description || payload.summary || `${payload.title || payload.name || "Solar Module"} with standard manufacturer warranty and Tier-1 efficiency.`;
 

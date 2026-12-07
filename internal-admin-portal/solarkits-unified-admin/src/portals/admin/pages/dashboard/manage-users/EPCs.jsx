@@ -103,16 +103,24 @@ export default function EPCs({ moduleUniqueId }) {
                     </div>
                 </div>
 
-                <div className="w-full sm:w-56 shrink-0">
-                    <DropdownWithSearchInput
-                        value={selectedCountry}
-                        onChange={(val) => setSelectedCountry(val)}
-                        options={countries}
-                        placeholder={loading ? "Loading countries..." : "Select Country"}
-                        searchPlaceholder="Search countries..."
-                        disabled={loading}
-                        className="bg-surface border-border"
-                    />
+                <div className="flex items-center gap-3 w-full sm:w-auto">
+                    <a
+                        href="/admin-panel/product-configurations/project-types"
+                        className="px-3 py-2 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 text-xs font-bold whitespace-nowrap transition-colors"
+                    >
+                        Industry & Kit Preference Settings
+                    </a>
+                    <div className="w-full sm:w-56 shrink-0">
+                        <DropdownWithSearchInput
+                            value={selectedCountry}
+                            onChange={(val) => setSelectedCountry(val)}
+                            options={countries}
+                            placeholder={loading ? "Loading countries..." : "Select Country"}
+                            searchPlaceholder="Search countries..."
+                            disabled={loading}
+                            className="bg-surface border-border"
+                        />
+                    </div>
                 </div>
             </div>
 

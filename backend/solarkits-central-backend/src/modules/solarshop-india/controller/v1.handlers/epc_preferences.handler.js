@@ -3,6 +3,8 @@ const {
   IndustryType,
   ProjectCategory,
   ProjectSubcategory,
+  ProjectType,
+  KitIndustryMap,
   SolarKit: SolarKitDefinition
 } = require('../../../admin-panel/models/core_db');
 
@@ -17,22 +19,44 @@ const EpcMarketingConsent = require('../../models/india_solarshop_db/epc_marketi
  */
 exports.get_config_options = async (req, res) => {
   try {
-    const [industries, categories, subcategories, comboKits, blueprints] = await Promise.all([
+    const { country_id } = req.query;
+    const validCountryId = country_id && mongoose.Types.ObjectId.isValid(country_id) ? String(country_id) : null;
+
+    const [industriesRaw, categoriesRaw, subcategories, projectTypes, kitIndustryMaps, comboKits, blueprints] = await Promise.all([
       IndustryType.find({ deleted_at: null, is_active: true }).sort({ sort_order: 1, name: 1 }).lean().catch(() => []),
       ProjectCategory.find({ deleted_at: null, is_active: true }).sort({ sort_order: 1, name: 1 }).lean().catch(() => []),
       ProjectSubcategory.find({ deleted_at: null, is_active: true }).lean().catch(() => []),
+      ProjectType.find({ deleted_at: null, is_active: true }).sort({ sort_order: 1, name: 1 }).lean().catch(() => []),
+      KitIndustryMap.find({ deleted_at: null, is_active: true }).lean().catch(() => []),
       ComboKit.find({ deleted_at: null, is_active: true }).sort({ created_at: -1 }).lean().catch(() => []),
       SolarKitDefinition.find({ deleted_at: null }).lean().catch(() => [])
     ]);
+
+    const matchesCountry = (item) => {
+      if (!validCountryId) return true;
+      const cids = (item.country_ids || []).map(String);
+      return cids.length === 0 || cids.includes(validCountryId);
+    };
+
+    const industries = industriesRaw.filter(matchesCountry);
+    const categories = categoriesRaw.filter(matchesCountry);
 
     // Create lookup maps
     const blueprintMap = new Map();
     blueprints.forEach((b) => blueprintMap.set(String(b._id), b));
 
+    const kitToIndustryIds = new Map();
+    kitIndustryMaps.forEach((m) => {
+      const kid = String(m.kit_id);
+      if (!kitToIndustryIds.has(kid)) kitToIndustryIds.set(kid, new Set());
+      kitToIndustryIds.get(kid).add(String(m.industry_type_id));
+    });
+
     // Map combo kits to their category & industry
     const kitList = comboKits.map((k) => {
       const bp = blueprintMap.get(String(k.solar_kit_id)) || {};
       const catId = String(bp.category_id || k.project_category_id || '');
+      const mappedInds = Array.from(kitToIndustryIds.get(String(k._id)) || []);
       return {
         id: k._id,
         _id: k._id,
@@ -40,6 +64,7 @@ exports.get_config_options = async (req, res) => {
         capacity: k.capacity || 0,
         kit_image: k.kit_image,
         category_id: catId,
+        mapped_industry_ids: mappedInds,
         blueprint_name: bp.name || k.name,
         selling_price: k.selling_price_cached || 0,
         moq: (k.order_quantities && k.order_quantities[0]) || 25,
@@ -54,7 +79,7 @@ exports.get_config_options = async (req, res) => {
 
       const categoryItems = indCategories.map((cat) => {
         const catId = String(cat._id);
-        const matchedKits = kitList.filter((k) => k.category_id === catId);
+        const matchedKits = kitList.filter((k) => k.category_id === catId || k.mapped_industry_ids.includes(indId));
         const matchedSubcategories = subcategories
           .filter((s) => String(s.category) === catId)
           .map((s) => ({
@@ -70,6 +95,8 @@ exports.get_config_options = async (req, res) => {
           id: cat._id,
           _id: cat._id,
           name: cat.name,
+          sort_order: cat.sort_order || 0,
+          is_mandatory: Boolean(cat.is_mandatory),
           description: cat.description || null,
           subcategories: matchedSubcategories,
           total_subcategories: matchedSubcategories.length,
@@ -77,16 +104,24 @@ exports.get_config_options = async (req, res) => {
         };
       });
 
-      // Also gather all kits under this industry across all its categories
-      const allIndustryKits = categoryItems.flatMap((c) => c.kits);
+      // Also gather all kits under this industry (via categories OR direct many-to-many KitIndustryMap)
+      const directMappedKits = kitList.filter((k) => k.mapped_industry_ids.includes(indId));
+      const kitDedupe = new Map();
+      [...categoryItems.flatMap((c) => c.kits), ...directMappedKits].forEach((k) => kitDedupe.set(String(k._id), k));
+      const allIndustryKits = Array.from(kitDedupe.values());
 
       return {
         id: ind._id,
         _id: ind._id,
         name: ind.name,
+        code: ind.code || null,
         slug: ind.slug || null,
+        sort_order: ind.sort_order || 0,
+        is_mandatory: Boolean(ind.is_mandatory),
+        country_ids: ind.country_ids || [],
         description: ind.description || `Solar solutions tailored for ${ind.name} sector`,
         categories: categoryItems,
+        kits: allIndustryKits,
         total_kits_count: allIndustryKits.length
       };
     });
@@ -96,6 +131,14 @@ exports.get_config_options = async (req, res) => {
       success: true,
       data: {
         industries: hierarchy,
+        project_types: projectTypes.filter(matchesCountry).map((pt) => ({
+          id: pt._id,
+          _id: pt._id,
+          name: pt.name,
+          industry_type_id: pt.industry_type_id || null,
+          category_id: pt.category_id || null,
+          is_mandatory: Boolean(pt.is_mandatory),
+        })),
         total_industries: hierarchy.length,
         total_kits: comboKits.length
       }
@@ -279,7 +322,10 @@ exports.submit_preferences = async (req, res) => {
       selected_industry_ids = [],
       selected_category_ids = [],
       selected_subcategory_ids = [],
+      selected_project_type_ids = [],
       selected_kit_ids = [],
+      country_id = null,
+      country_name = null,
       email_marketing_consent = false,
       whatsapp_marketing_consent = false
     } = req.body;
@@ -287,20 +333,30 @@ exports.submit_preferences = async (req, res) => {
     const indObjIds = selected_industry_ids.filter((id) => mongoose.Types.ObjectId.isValid(id));
     const catObjIds = selected_category_ids.filter((id) => mongoose.Types.ObjectId.isValid(id));
     const subObjIds = selected_subcategory_ids.filter((id) => mongoose.Types.ObjectId.isValid(id));
+    const ptObjIds  = selected_project_type_ids.filter((id) => mongoose.Types.ObjectId.isValid(id));
     const kitObjIds = selected_kit_ids.filter((id) => mongoose.Types.ObjectId.isValid(id));
 
-    // Fetch names for denormalized search & quick display
-    const [indDocs, catDocs, subDocs, kitDocs] = await Promise.all([
+    // Fetch names for denormalized search & quick display + EPC account country fallback
+    const [indDocs, catDocs, subDocs, ptDocs, kitDocs, epcAcc] = await Promise.all([
       IndustryType.find({ _id: { $in: indObjIds } }).lean().catch(() => []),
       ProjectCategory.find({ _id: { $in: catObjIds } }).lean().catch(() => []),
       ProjectSubcategory.find({ _id: { $in: subObjIds } }).lean().catch(() => []),
-      ComboKit.find({ _id: { $in: kitObjIds } }).lean().catch(() => [])
+      ProjectType.find({ _id: { $in: ptObjIds } }).lean().catch(() => []),
+      ComboKit.find({ _id: { $in: kitObjIds } }).lean().catch(() => []),
+      EpcAccount.findById(epcId).select('country_name primary_location').lean().catch(() => null),
     ]);
 
     const indNames = indDocs.map((i) => i.name);
     const catNames = catDocs.map((c) => c.name);
     const subNames = subDocs.map((s) => s.name);
+    const ptNames  = ptDocs.map((p) => p.name);
     const kitNames = kitDocs.map((k) => k.name);
+
+    const resolvedCountryName = (country_name && String(country_name).trim())
+      || epcAcc?.primary_location?.country
+      || epcAcc?.country_name
+      || 'India';
+    const resolvedCountryId = country_id && mongoose.Types.ObjectId.isValid(country_id) ? country_id : null;
 
     const now = new Date();
 
@@ -311,8 +367,12 @@ exports.submit_preferences = async (req, res) => {
       selected_category_names: catNames,
       selected_subcategory_ids: subObjIds,
       selected_subcategory_names: subNames,
+      selected_project_type_ids: ptObjIds,
+      selected_project_type_names: ptNames,
       selected_kit_ids: kitObjIds,
       selected_kit_names: kitNames,
+      country_id: resolvedCountryId,
+      country_name: resolvedCountryName,
       status: 'submitted',
       submitted_at: now,
       last_seen_kit_at: now,
@@ -455,19 +515,29 @@ exports.add_kit_to_preferences = async (req, res) => {
 
     // Resolve kit's blueprint -> category -> industry & subcategory
     let categoryId = null;
+    let categoryName = null;
     let subcategoryId = null;
+    let subcategoryName = null;
     let industryId = null;
+    let industryName = null;
     if (kit.solar_kit_id) {
       const bp = await SolarKitDefinition.findById(kit.solar_kit_id).lean();
       if (bp?.category_id) {
         categoryId = bp.category_id;
         const cat = await ProjectCategory.findById(categoryId).lean();
-        if (cat?.industry_type_id) {
-          industryId = cat.industry_type_id;
+        if (cat) {
+          categoryName = cat.name;
+          if (cat.industry_type_id) {
+            industryId = cat.industry_type_id;
+            const ind = await IndustryType.findById(industryId).lean();
+            if (ind) industryName = ind.name;
+          }
         }
       }
       if (bp?.subcategory_id) {
         subcategoryId = bp.subcategory_id;
+        const sub = await ProjectSubcategory.findById(subcategoryId).lean();
+        if (sub) subcategoryName = sub.name;
       }
     }
 
@@ -477,8 +547,11 @@ exports.add_kit_to_preferences = async (req, res) => {
         selected_kit_ids: kit._id,
         ...(kit.name ? { selected_kit_names: kit.name } : {}),
         ...(categoryId ? { selected_category_ids: categoryId } : {}),
+        ...(categoryName ? { selected_category_names: categoryName } : {}),
         ...(subcategoryId ? { selected_subcategory_ids: subcategoryId } : {}),
-        ...(industryId ? { selected_industry_ids: industryId } : {})
+        ...(subcategoryName ? { selected_subcategory_names: subcategoryName } : {}),
+        ...(industryId ? { selected_industry_ids: industryId } : {}),
+        ...(industryName ? { selected_industry_names: industryName } : {})
       },
       $set: {
         status: 'submitted',
@@ -565,17 +638,43 @@ exports.get_my_preferences = async (req, res) => {
       selected_industry_ids: [],
       selected_category_ids: [],
       selected_subcategory_ids: [],
+      selected_project_type_ids: [],
       selected_kit_ids: [],
+      country_id: null,
+      country_name: 'India',
       email_marketing_consent: false,
       whatsapp_marketing_consent: false,
       status: 'not_prompted'
     };
     const finalData = pref || defaultData;
+
+    // Resolve historical/inactive items so UI preserves saved preferences when Admin deactivates master records
+    let historicalInactive = { industries: [], categories: [], kits: [] };
+    if (pref) {
+      const [inactiveInds, inactiveCats, inactiveKits] = await Promise.all([
+        (pref.selected_industry_ids?.length)
+          ? IndustryType.find({ _id: { $in: pref.selected_industry_ids }, $or: [{ is_active: false }, { deleted_at: { $ne: null } }] }).select('name code').lean().catch(() => [])
+          : [],
+        (pref.selected_category_ids?.length)
+          ? ProjectCategory.find({ _id: { $in: pref.selected_category_ids }, $or: [{ is_active: false }, { deleted_at: { $ne: null } }] }).select('name').lean().catch(() => [])
+          : [],
+        (pref.selected_kit_ids?.length)
+          ? ComboKit.find({ _id: { $in: pref.selected_kit_ids }, $or: [{ is_active: false }, { deleted_at: { $ne: null } }] }).select('name').lean().catch(() => [])
+          : [],
+      ]);
+      historicalInactive = {
+        industries: inactiveInds.map((i) => ({ id: i._id, name: i.name })),
+        categories: inactiveCats.map((c) => ({ id: c._id, name: c.name })),
+        kits: inactiveKits.map((k) => ({ id: k._id, name: k.name })),
+      };
+    }
+
     return res.status(200).json({
       status: 'success',
       success: true,
       data: {
         preferences: finalData,
+        historical_inactive: historicalInactive,
         ...finalData
       }
     });

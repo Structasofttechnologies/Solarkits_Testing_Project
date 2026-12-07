@@ -109,7 +109,7 @@ function SpecsAccordion({ specs }) {
 
 /* ─── Product Card (Bright Theme) ─────────────────────────────────────────── */
 function ProductCard({ item, onAddToCart }) {
-  const defaultImg = "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=600&auto=format&fit=crop&q=80";
+  const defaultImg = null;
 
   // ── Order quantities (Loose vs PO) ─────────────────────────────────
   const looseOrderQuantities = useMemo(() => {

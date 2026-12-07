@@ -40,7 +40,7 @@ const get_epc_requests = async (req, res) => {
             EpcSignupRequest.find(filter)
                 .populate({
                     path: 'account_id',
-                    select: 'name email whatsapp registered_whatsapp is_registered_same_as_whatsapp gstin onboarding_source epc_type epc_type_id'
+                    select: 'name email whatsapp registered_whatsapp is_registered_same_as_whatsapp gstin gst_verification_status is_gstin_active onboarding_source epc_type epc_type_id'
                 })
                 .sort({ created_at: -1 })
                 .skip(skip)
@@ -77,6 +77,8 @@ const get_epc_requests = async (req, res) => {
             state_name: r.state_name || (r.state_id ? stateMap.get(r.state_id.toString()) : null),
             district_name: r.district_name || (r.district_id ? districtMap.get(r.district_id.toString()) : null),
             gst_number: r.gstin || r.account_id?.gstin,
+            gst_verification_status: r.account_id?.gst_verification_status || null,
+            is_gstin_active: r.account_id?.is_gstin_active ?? false,
             onboarding_source: r.onboarding_source || r.account_id?.onboarding_source || 'direct',
             bde_name: r.bde_name || null,
             onboarded_by_bde_id: r.onboarded_by_bde_id || null,

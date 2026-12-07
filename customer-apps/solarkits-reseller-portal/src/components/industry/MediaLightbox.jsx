@@ -158,7 +158,7 @@ export default function MediaLightbox({
     primaryMedia?.poster_url ||
     imageMedia?.url ||
     posterMedia?.url ||
-    'https://images.unsplash.com/photo-1509391365360-2e959784a276?q=80&w=1600&auto=format&fit=crop';
+    null;
 
   // Resolved CTAs per role
   const resolvedCtaLabel = role === 'DISTRIBUTOR'

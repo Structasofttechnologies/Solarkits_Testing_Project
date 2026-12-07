@@ -1100,8 +1100,9 @@ const get_epc_notifications = async (req, res) => {
     const { account, company } = await resolveAccountAndCompany(req);
     const EpcOrder = require('../../../admin-panel/models/india_solarshop_db/epc_orders.schema');
     const EpcQuote = require('../../../admin-panel/models/india_solarshop_db/epc_quotes.schema');
+    const EpcPoQuoteRequest = require('../../../admin-panel/models/india_solarshop_db/epc_po_quote_requests.schema');
 
-    const [gstRecords, offices, recentOrders, recentQuotes] = await Promise.all([
+    const [gstRecords, offices, recentOrders, recentQuotes, recentPoQuotes] = await Promise.all([
       company?._id
         ? EpcCompanyGst.find({ company_id: company._id, deleted_at: null, verification_status: { $ne: 'rejected' } }).lean()
         : Promise.resolve([]),
@@ -1119,6 +1120,12 @@ const get_epc_notifications = async (req, res) => {
         .sort({ updated_at: -1 })
         .limit(3)
         .select('quote_number status updated_at')
+        .lean()
+        .catch(() => []),
+      EpcPoQuoteRequest.find({ epc_id: account._id, deleted_at: null })
+        .sort({ updated_at: -1 })
+        .limit(5)
+        .select('request_id kit_name status converted_po_number rejection_reason updated_at')
         .lean()
         .catch(() => [])
     ]);
@@ -1242,6 +1249,49 @@ const get_epc_notifications = async (req, res) => {
       });
     }
 
+    for (const pq of recentPoQuotes) {
+      const st = pq.status;
+      let title = `PO Quote ${pq.request_id} — ${String(st || '').replace(/_/g, ' ')}`;
+      let message = `${pq.kit_name || 'Bulk PO'} status updated.`;
+      let priority = 'normal';
+      let action_label = 'View PO Quotes';
+      let action_path = '/my-quotes';
+
+      if (st === 'TOKEN_PENDING' || st === 'QUOTE_SHARED') {
+        title = `PO Quote ${pq.request_id} Ready — Action Required`;
+        message = `Admin has shared your locked-price PO quote for ${pq.kit_name || 'kits'}. Accept & submit token payment to initiate PO.`;
+        priority = 'high';
+      } else if (st === 'QUOTE_ACCEPTED') {
+        title = `PO Quote ${pq.request_id} Accepted — Submit Token`;
+        message = `Please submit your token payment (UTR & proof) so Admin can initiate your PO Order.`;
+        priority = 'high';
+      } else if (st === 'PAYMENT_UNDER_VERIFICATION' || st === 'PAYMENT_SUBMITTED') {
+        title = `Token Payment Under Verification (${pq.request_id})`;
+        message = `Your token payment has been submitted and is awaiting Admin verification.`;
+      } else if (st === 'PO_INITIATED') {
+        title = `PO Order ${pq.converted_po_number || ''} Initiated!`;
+        message = `Your token for ${pq.request_id} is verified and your PO Order is now active.`;
+        priority = 'high';
+        action_label = 'Open PO Orders';
+        action_path = '/po-orders';
+      } else if (st === 'REJECTED') {
+        title = `PO Quote ${pq.request_id} Rejected`;
+        message = pq.rejection_reason || 'Please review details in Bulk PO Quote Requests.';
+        priority = 'medium';
+      }
+
+      notifications.push({
+        id: `po_quote_${pq._id}_${st}`,
+        type: 'po_quote_update',
+        priority,
+        title,
+        message,
+        action_label,
+        action_path,
+        created_at: pq.updated_at
+      });
+    }
+
     return res.status(200).json({
       success: true,
       is_multi_state_registered: workingStateIds.length > 1,
@@ -1256,11 +1306,71 @@ const get_epc_notifications = async (req, res) => {
   }
 };
 
+const get_epc_sidebar_counts = async (req, res) => {
+  try {
+    const { account } = await resolveAccountAndCompany(req);
+    const {
+      EpcOrder,
+      EpcQuote,
+      EpcPoQuoteRequest,
+      FpoOrder,
+    } = require('../../../admin-panel/models/india_solarshop_db');
+
+    const convertedQuotes = await EpcPoQuoteRequest.find({
+      epc_id: account._id,
+      converted_fpo_order_id: { $ne: null },
+      deleted_at: null,
+    }).select('converted_fpo_order_id').lean().catch(() => []);
+    const convertedFpoIds = convertedQuotes.map((q) => q.converted_fpo_order_id).filter(Boolean);
+
+    const [activeQuotes, activePoQuotes, activePoOrders, activeTrackOrders] = await Promise.all([
+      EpcQuote.countDocuments({
+        epc_id: account._id,
+        deleted_at: null,
+        status: { $nin: ['converted', 'expired', 'lost'] },
+      }).catch(() => 0),
+      EpcPoQuoteRequest.countDocuments({
+        epc_id: account._id,
+        deleted_at: null,
+        status: { $nin: ['PO_INITIATED', 'REJECTED', 'EXPIRED'] },
+      }).catch(() => 0),
+      FpoOrder.countDocuments({
+        $or: [
+          { epc_id: account._id },
+          { 'items.epc_allocations.epc_buyer_id': account._id },
+          ...(convertedFpoIds.length > 0 ? [{ _id: { $in: convertedFpoIds } }] : []),
+        ],
+        parent_po_id: null,
+        deleted_at: null,
+        status: { $nin: ['COMPLETED', 'CANCELLED', 'EXPIRED', 'REJECTED'] },
+      }).catch(() => 0),
+      EpcOrder.countDocuments({
+        epc_id: account._id,
+        deleted_at: null,
+        order_status: { $nin: ['delivered', 'completed', 'cancelled'] },
+      }).catch(() => 0),
+    ]);
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        quotations_count: activeQuotes + activePoQuotes,
+        po_orders_count: activePoOrders,
+        track_status_count: activeTrackOrders,
+      },
+    });
+  } catch (error) {
+    console.error('get_epc_sidebar_counts error:', error);
+    return res.status(500).json({ success: false, message: error.message || 'Failed to fetch sidebar counts' });
+  }
+};
+
 module.exports = {
   get_epc_profile,
   onboard_state_gst,
   lookup_gst_details,
   get_epc_notifications,
+  get_epc_sidebar_counts,
   get_epc_offices,
   add_epc_office,
   update_epc_office,

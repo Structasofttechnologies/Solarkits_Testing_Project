@@ -735,7 +735,7 @@ const get_distributor_catalogue = async (req, res) => {
         has_purchased: hasPurchased,
         is_whitelisted_for_dealers: customRule ? (customRule.is_active !== false) : true,
         moq: p.moq || p.min_order_qty || 1,
-        image_url: p.image_url || p.image || p.imageUrl || 'https://images.unsplash.com/photo-1509391365360-2e959784a276?auto=format&fit=crop&w=800&q=80',
+        image_url: p.image_url || p.image || p.imageUrl || null,
         specifications: specObj,
         in_stock: true,
         warranty_years: warrantyStr,

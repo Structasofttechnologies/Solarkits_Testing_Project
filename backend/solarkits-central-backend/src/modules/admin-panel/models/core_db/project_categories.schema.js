@@ -20,8 +20,11 @@ const schema = new mongoose.Schema({
   state_ids:          [{ type: mongoose.Schema.Types.ObjectId, ref: 'geolocation_level_1' }],
   // ------------------------------------------------
   industry_type_id:  { type: mongoose.Schema.Types.ObjectId, ref: 'sys_industry_types', default: null },
-  is_active:  { type: Boolean, default: true },
-  deleted_at: { type: Date, default: null },
+  is_mandatory:      { type: Boolean, default: false },
+  is_active:         { type: Boolean, default: true },
+  created_by:        { type: mongoose.Schema.Types.ObjectId, ref: 'cms_users', default: null },
+  updated_by:        { type: mongoose.Schema.Types.ObjectId, ref: 'cms_users', default: null },
+  deleted_at:        { type: Date, default: null },
 }, {
   collection: 'sys_filter_categories',
   timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' },

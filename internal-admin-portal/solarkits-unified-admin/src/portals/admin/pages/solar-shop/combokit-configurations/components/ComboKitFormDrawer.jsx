@@ -20,7 +20,7 @@ import {
 import SkuSpecsLink from "./SkuSpecsLink";
 import PopupDataLoader from "@/components/PopupDataLoader";
 
-const DEFAULT_KIT_COVER_FALLBACK = "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=600&auto=format&fit=crop&q=80";
+const DEFAULT_KIT_COVER_FALLBACK = null;
 
 const resolveKitCoverUrl = (url, apiUrl) => {
     if (!url) return DEFAULT_KIT_COVER_FALLBACK;

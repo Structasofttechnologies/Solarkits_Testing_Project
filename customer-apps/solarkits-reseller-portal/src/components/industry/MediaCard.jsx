@@ -72,7 +72,7 @@ export default function MediaCard({
     primaryMedia?.url ||
     imageMedia?.url ||
     posterMedia?.url ||
-    'https://images.unsplash.com/photo-1509391365360-2e959784a276?q=80&w=800&auto=format&fit=crop';
+    null;
 
   const durationSec = videoMedia?.duration_sec || primaryMedia?.duration_sec || null;
 

@@ -1,0 +1,232 @@
+import React, { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { FiLock, FiCheckCircle, FiCreditCard, FiRefreshCw } from "react-icons/fi";
+import toast from "react-hot-toast";
+import axiosInstance from "@/utils/axiosInstance";
+
+const fmtInr = (paise) =>
+  `₹${(Number(paise || 0) / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+export default function EpcPoQuotesSection() {
+  const navigate = useNavigate();
+  const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [payModal, setPayModal] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [payForm, setPayForm] = useState({
+    utr_number: "",
+    payment_mode: "BANK_TRANSFER",
+    bank_name: "",
+    remarks: "",
+    proofFile: null,
+  });
+
+  const fetchMyRequests = async () => {
+    setLoading(true);
+    try {
+      const res = await axiosInstance.get("/india/v1/shop/po-quotes/my-requests", { params: { limit: 50 } });
+      setItems(res.data?.data?.items || []);
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to load PO quote requests");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchMyRequests();
+  }, []);
+
+  const handleAccept = async (row) => {
+    try {
+      await axiosInstance.post(`/india/v1/shop/po-quotes/${row._id}/accept`);
+      toast.success("Quote accepted! Proceed with token payment if required.");
+      fetchMyRequests();
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to accept quote");
+    }
+  };
+
+  const handleSubmitToken = async (e) => {
+    e.preventDefault();
+    if (!payModal || !payForm.utr_number.trim()) {
+      toast.error("Please enter UTR / Reference number");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const fd = new FormData();
+      fd.append("utr_number", payForm.utr_number.trim());
+      fd.append("payment_mode", payForm.payment_mode);
+      if (payForm.bank_name) fd.append("bank_name", payForm.bank_name.trim());
+      if (payForm.remarks) fd.append("remarks", payForm.remarks.trim());
+      if (payForm.proofFile) fd.append("proof", payForm.proofFile);
+
+      await axiosInstance.post(`/india/v1/shop/po-quotes/${payModal._id}/submit-token`, fd, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+      toast.success("Token payment submitted for admin verification!");
+      setPayModal(null);
+      setPayForm({ utr_number: "", payment_mode: "BANK_TRANSFER", bank_name: "", remarks: "", proofFile: null });
+      fetchMyRequests();
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to submit token payment");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
+            <FiLock className="text-amber-500" /> Bulk PO Quote Requests
+          </h2>
+          <p className="text-xs text-slate-500">Track 3-month price-locked PO quotations and submit token payments.</p>
+        </div>
+        <button
+          onClick={fetchMyRequests}
+          className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+        >
+          <FiRefreshCw className={loading ? "animate-spin" : ""} /> Refresh
+        </button>
+      </div>
+
+      {items.length === 0 ? (
+        <div className="p-8 rounded-2xl border border-slate-200 dark:border-slate-800 text-center text-xs text-slate-500">
+          {loading ? "Loading PO quote requests..." : "No Bulk PO Quote requests submitted yet."}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-3">
+          {items.map((row) => (
+            <div
+              key={row._id}
+              className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-4 text-xs"
+            >
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="font-mono font-black text-slate-900 dark:text-white">{row.request_id}</span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
+                    {row.status?.replace(/_/g, " ")}
+                  </span>
+                </div>
+                <div className="font-bold text-slate-700 dark:text-slate-200">
+                  {row.kit_name} • Qty: {row.commercial?.approved_quantity || row.expected_quantity}
+                </div>
+                {row.commercial?.total_quote_value_paise > 0 && (
+                  <div className="text-slate-500">
+                    Quote Total: <strong>{fmtInr(row.commercial.total_quote_value_paise)}</strong> • Token:{" "}
+                    <strong>{fmtInr(row.token_settings?.token_amount_paise)}</strong>
+                  </div>
+                )}
+                {row.converted_po_number && (
+                  <div className="text-emerald-600 font-bold">
+                    PO Initiated: {row.converted_po_number}{" "}
+                    <button onClick={() => navigate("/po-orders")} className="underline ml-2 cursor-pointer">
+                      Open PO Orders
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {["TOKEN_PENDING", "QUOTE_SHARED"].includes(row.status) && !row.accepted_at && (
+                  <button
+                    onClick={() => handleAccept(row)}
+                    className="px-3.5 py-2 rounded-xl bg-blue-600 text-white font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <FiCheckCircle /> Accept Quote
+                  </button>
+                )}
+                {["TOKEN_PENDING", "QUOTE_SHARED", "QUOTE_ACCEPTED"].includes(row.status) &&
+                  row.token_settings?.token_required !== false && (
+                    <button
+                      onClick={() => setPayModal(row)}
+                      className="px-3.5 py-2 rounded-xl bg-amber-500 text-white font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <FiCreditCard /> Submit Token Payment
+                    </button>
+                  )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {payModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSubmitToken}
+            className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 space-y-4 text-xs shadow-2xl"
+          >
+            <h3 className="text-sm font-black text-slate-900 dark:text-white">
+              Submit Token Payment ({payModal.request_id})
+            </h3>
+            <p className="text-slate-500">
+              Token Amount: <strong>{fmtInr(payModal.token_settings?.token_amount_paise)}</strong>
+            </p>
+            <div>
+              <label className="font-bold block mb-1">UTR / Transaction Reference *</label>
+              <input
+                required
+                value={payForm.utr_number}
+                onChange={(e) => setPayForm({ ...payForm, utr_number: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="font-bold block mb-1">Payment Mode</label>
+                <select
+                  value={payForm.payment_mode}
+                  onChange={(e) => setPayForm({ ...payForm, payment_mode: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                >
+                  <option value="BANK_TRANSFER">Bank Transfer</option>
+                  <option value="NEFT">NEFT</option>
+                  <option value="RTGS">RTGS</option>
+                  <option value="IMPS">IMPS</option>
+                  <option value="UPI">UPI</option>
+                </select>
+              </div>
+              <div>
+                <label className="font-bold block mb-1">Bank Name</label>
+                <input
+                  value={payForm.bank_name}
+                  onChange={(e) => setPayForm({ ...payForm, bank_name: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="font-bold block mb-1">Payment Proof (Image / PDF)</label>
+              <input
+                type="file"
+                accept="image/*,.pdf"
+                onChange={(e) => setPayForm({ ...payForm, proofFile: e.target.files?.[0] || null })}
+                className="w-full text-xs"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPayModal(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 font-bold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="px-4 py-2 rounded-xl bg-emerald-600 text-white font-bold cursor-pointer"
+              >
+                {submitting ? "Submitting..." : "Submit Token"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
