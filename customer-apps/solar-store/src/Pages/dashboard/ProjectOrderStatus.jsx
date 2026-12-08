@@ -589,7 +589,7 @@ export default function ProjectOrderStatus() {
       "reached_destination",
       "delivered",
       "completed",
-    ].includes(rawStatus) || Boolean(order.dispatch_tracking?.tracking_number) || Boolean(order.dispatch_tracking?.dispatched_at);
+    ].includes(rawStatus) || order.follow_up?.status === "details_sent" || Boolean(order.dispatch_tracking?.tracking_number) || Boolean(order.dispatch_tracking?.dispatched_at);
 
     if (!isDispatchStageReached) {
       alert("Milestone 2 payment activates once order reaches 'Ready for Dispatch' stage in warehouse.");
@@ -867,7 +867,7 @@ export default function ProjectOrderStatus() {
             }`}
         >
           <FaBuilding size={13} />
-          <span>PO Orders &amp; Allocations ({poAllocations.length}{totalRepeatOrders > 0 ? ` • ${totalRepeatOrders} Orders` : ""})</span>
+          <span>PO Orders & Allocations ({poAllocations.length}{totalRepeatOrders > 0 ? ` • ${totalRepeatOrders} Orders` : ""})</span>
           {poAllocations.some((o) =>
             (o.items || []).some((i) =>
               (i.epc_allocations || []).some((a) => a.payment_status === "RECEIPT_SUBMITTED")
@@ -1076,7 +1076,10 @@ export default function ProjectOrderStatus() {
                             </span>
                           ) : (
                             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-500/15 text-blue-700 dark:text-blue-300">
-                              <FaWarehouse size={10} /> Central Company Fulfillment
+                              <FaWarehouse size={10} />{" "}
+                              {order.warehouse?.warehouse_name
+                                ? `${order.warehouse.warehouse_name}${order.warehouse.warehouse_code ? ` (${order.warehouse.warehouse_code})` : ""}`
+                                : "Central Company Fulfillment"}
                             </span>
                           )}
                         </div>
@@ -1259,73 +1262,112 @@ export default function ProjectOrderStatus() {
                                 </div>
 
                                 {/* Connecting Progress Track & Steps */}
-                                <div className="overflow-x-auto pb-3">
-                                  <div className="relative min-w-[760px]">
-                                    <div className="absolute top-4 left-6 right-6 h-1 bg-border rounded-full -z-0" />
-                                    <div
-                                      className="absolute top-4 left-6 h-1 bg-gradient-to-r from-primary via-indigo-600 to-emerald-500 rounded-full transition-all duration-500 -z-0"
-                                      style={{ width: `${Math.min(100, Math.max(0, (stageIndex / (STAGE_ORDER.length - 1)) * 100))}%` }}
-                                    />
+                                {(() => {
+                                  const tlMilestones = order.payment_milestones?.milestones || [];
+                                  const tlM2 = tlMilestones.find(m => m.milestone_number === 2);
+                                  const tlHasMilestones = Boolean(tlMilestones.length > 1 || (order.payment_milestones?.remaining_amount > 0 && order.payment_milestones?.advance_amount > 0));
+                                  const tlM2Cleared = tlHasMilestones
+                                    ? Boolean((tlM2?.payment_status === "verified" || tlM2?.payment_status === "approved") || (order.payment_milestones?.milestone_verification_status === "fully_paid" && tlM2?.payment_status !== "unpaid" && tlM2?.payment_status !== "pending_verification"))
+                                    : (order.payment_status === "captured" || order.payment_status === "paid");
+                                  const tlRawStatus = String(order.order_status || order.status || "").toLowerCase();
+                                  const tlDispatchReady = ["ready_for_dispatch", "dispatched", "in_transit", "reached_destination", "delivered", "completed"].includes(tlRawStatus) || order.follow_up?.status === "details_sent";
+                                  const lockFutureStages = tlHasMilestones && !tlM2Cleared;
 
-                                    <div className="grid grid-cols-8 gap-2 relative z-10">
-                                      {enrichedStages.map((st, sIdx) => {
-                                        const isCompleted = sIdx < stageIndex;
-                                        const isCurrent = sIdx === stageIndex;
+                                  return (
+                                    <>
+                                      <div className="overflow-x-auto pb-3">
+                                        <div className="relative min-w-[760px]">
+                                          <div className="absolute top-4 left-6 right-6 h-1 bg-border rounded-full -z-0" />
+                                          <div
+                                            className="absolute top-4 left-6 h-1 bg-gradient-to-r from-primary via-indigo-600 to-emerald-500 rounded-full transition-all duration-500 -z-0"
+                                            style={{ width: `${Math.min(100, Math.max(0, (stageIndex / (STAGE_ORDER.length - 1)) * 100))}%` }}
+                                          />
 
-                                        return (
-                                          <div key={st.key} className="flex flex-col items-center text-center space-y-1 px-0.5">
-                                            <div
-                                              className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-black transition-all ${isCompleted
-                                                ? "bg-emerald-600 text-white shadow-md shadow-emerald-600/25"
-                                                : isCurrent
-                                                  ? "bg-primary text-white shadow-md shadow-primary/30 ring-4 ring-primary/20 scale-110 animate-pulse"
-                                                  : "bg-surface-hover border border-border text-text-muted"
-                                                }`}
-                                            >
-                                              {isCompleted ? "✓" : sIdx + 1}
-                                            </div>
-                                            <p className={`text-[11px] font-bold leading-tight ${isCurrent ? "text-primary font-black" : isCompleted ? "text-emerald-700 dark:text-emerald-300" : "text-text-primary dark:text-slate-200"}`}>
-                                              {st.label.replace(/^\d+\.\s*/, "")}
-                                            </p>
-                                            <p className="text-[9px] text-text-muted leading-tight line-clamp-1" title={st.displayName}>
-                                              {st.displayName}
-                                            </p>
+                                          <div className="grid grid-cols-8 gap-2 relative z-10">
+                                            {enrichedStages.map((st, sIdx) => {
+                                              const isCompleted = sIdx < stageIndex;
+                                              const isCurrent = sIdx === stageIndex;
+                                              const isBlurredStage = lockFutureStages && sIdx >= 4;
 
-                                            {/* Number of Days Badge from Admin */}
-                                            <div className="pt-0.5">
-                                              <span
-                                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold whitespace-nowrap border ${isCompleted
-                                                  ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/20"
-                                                  : isCurrent
-                                                    ? "bg-primary/10 text-primary border-primary/30 shadow-2xs"
-                                                    : "bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/25"
-                                                  }`}
-                                                title={`Turnaround Time configured by Admin: ${st.stepDays} Day${st.stepDays > 1 ? "s" : ""}`}
-                                              >
-                                                ⏱️ {st.stepDays} Day{st.stepDays > 1 ? "s" : ""}
-                                              </span>
-                                            </div>
+                                              return (
+                                                <div key={st.key} className={`flex flex-col items-center text-center space-y-1 px-0.5 transition-all ${isBlurredStage ? "blur-[2.5px] opacity-45 pointer-events-none select-none" : ""}`}>
+                                                  <div
+                                                    className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-black transition-all ${isCompleted
+                                                      ? "bg-emerald-600 text-white shadow-md shadow-emerald-600/25"
+                                                      : isCurrent
+                                                        ? "bg-primary text-white shadow-md shadow-primary/30 ring-4 ring-primary/20 scale-110 animate-pulse"
+                                                        : "bg-surface-hover border border-border text-text-muted"
+                                                      }`}
+                                                  >
+                                                    {isCompleted ? "✓" : sIdx + 1}
+                                                  </div>
+                                                  <p className={`text-[11px] font-bold leading-tight ${isCurrent ? "text-primary font-black" : isCompleted ? "text-emerald-700 dark:text-emerald-300" : "text-text-primary dark:text-slate-200"}`}>
+                                                    {st.label.replace(/^\d+\.\s*/, "")}
+                                                  </p>
+                                                  <p className="text-[9px] text-text-muted leading-tight line-clamp-1" title={st.displayName}>
+                                                    {st.displayName}
+                                                  </p>
 
-                                            {/* Cumulative Target Date */}
-                                            <div className="text-[9px] font-semibold leading-tight pt-0.5">
-                                              {isCompleted ? (
-                                                <span className="text-emerald-600 dark:text-emerald-400 font-bold">✓ Completed</span>
-                                              ) : isCurrent ? (
-                                                <span className="text-primary font-black">
-                                                  Est: {st.targetDate.toLocaleDateString("en-IN", { day: "numeric", month: "short" })}
-                                                </span>
-                                              ) : (
-                                                <span className="text-text-muted">
-                                                  Est: {st.targetDate.toLocaleDateString("en-IN", { day: "numeric", month: "short" })}
-                                                </span>
-                                              )}
-                                            </div>
+                                                  {/* Number of Days Badge from Admin */}
+                                                  <div className="pt-0.5">
+                                                    <span
+                                                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold whitespace-nowrap border ${isCompleted
+                                                        ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/20"
+                                                        : isCurrent
+                                                          ? "bg-primary/10 text-primary border-primary/30 shadow-2xs"
+                                                          : "bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/25"
+                                                        }`}
+                                                      title={`Turnaround Time configured by Admin: ${st.stepDays} Day${st.stepDays > 1 ? "s" : ""}`}
+                                                    >
+                                                      ⏱️ {st.stepDays} Day{st.stepDays > 1 ? "s" : ""}
+                                                    </span>
+                                                  </div>
+
+                                                  {/* Cumulative Target Date */}
+                                                  <div className="text-[9px] font-semibold leading-tight pt-0.5">
+                                                    {isCompleted ? (
+                                                      <span className="text-emerald-600 dark:text-emerald-400 font-bold">✓ Completed</span>
+                                                    ) : isCurrent ? (
+                                                      <span className="text-primary font-black">
+                                                        Est: {st.targetDate.toLocaleDateString("en-IN", { day: "numeric", month: "short" })}
+                                                      </span>
+                                                    ) : (
+                                                      <span className="text-text-muted">
+                                                        Est: {st.targetDate.toLocaleDateString("en-IN", { day: "numeric", month: "short" })}
+                                                      </span>
+                                                    )}
+                                                  </div>
+                                                </div>
+                                              );
+                                            })}
                                           </div>
-                                        );
-                                      })}
-                                    </div>
-                                  </div>
-                                </div>
+                                        </div>
+                                      </div>
+
+                                      {lockFutureStages && (
+                                        <div className={`mt-2 p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${tlDispatchReady ? "bg-primary/5 border-primary/30" : "bg-surface-hover border-border"}`}>
+                                          <div className="flex items-center gap-2">
+                                            <FaLock size={12} className={tlDispatchReady ? "text-primary shrink-0" : "text-text-muted shrink-0"} />
+                                            <span className="font-bold text-text-primary">
+                                              {tlDispatchReady
+                                                ? "2nd Half Payment Required: Complete your balance payment to unlock Dispatch, In-Transit tracking & Delivery (Stages 5–8)."
+                                                : "Stages 5–8 (Dispatch & Delivery) are locked until Warehouse is Ready for Dispatch and 2nd Half Payment is completed."}
+                                            </span>
+                                          </div>
+                                          {tlDispatchReady && (
+                                            <button
+                                              type="button"
+                                              onClick={() => handleOpenMilestonePay(order)}
+                                              className="px-3.5 py-1.5 rounded-lg bg-primary hover:bg-primary/90 text-white font-black text-xs shadow-sm shrink-0 cursor-pointer"
+                                            >
+                                              Pay 2nd Half Balance Now →
+                                            </button>
+                                          )}
+                                        </div>
+                                      )}
+                                    </>
+                                  );
+                                })()}
 
                                 {/* Assigned Fleet & Logistics Card if vehicle assigned */}
                                 {order.assigned_vehicle?.vehicle_name && (
@@ -1784,7 +1826,7 @@ export default function ProjectOrderStatus() {
                                       "reached_destination",
                                       "delivered",
                                       "completed",
-                                    ].includes(rawStatus) || Boolean(order.dispatch_tracking?.tracking_number) || Boolean(order.dispatch_tracking?.dispatched_at);
+                                    ].includes(rawStatus) || order.follow_up?.status === "details_sent" || Boolean(order.dispatch_tracking?.tracking_number) || Boolean(order.dispatch_tracking?.dispatched_at);
 
                                     return (
                                       <div className={`p-3.5 rounded-2xl border transition-all flex flex-col justify-between ${isM2Verified ? "bg-emerald-500/5 border-emerald-500/30" : isM2Pending ? "bg-blue-500/5 border-blue-500/30" : "bg-purple-500/5 border-purple-500/30"}`}>
@@ -1938,7 +1980,12 @@ export default function ProjectOrderStatus() {
                         </div>
 
                         <span className="text-text-muted text-[11px]">
-                          Fulfillment: {order.fulfillment_source === "franchise_warehouse" ? "Franchise Partner Stock" : "Central Company Hub"}
+                          Fulfillment:{" "}
+                          {order.fulfillment_source === "franchise_warehouse"
+                            ? "Franchise Partner Stock"
+                            : order.warehouse?.warehouse_name
+                              ? `${order.warehouse.warehouse_name}${order.warehouse.warehouse_code ? ` (${order.warehouse.warehouse_code})` : ""}`
+                              : "Central Company Hub"}
                         </span>
                       </div>
                     </div>
@@ -2068,16 +2115,12 @@ export default function ProjectOrderStatus() {
                           )}
                         </div>
                         <div className="text-xs text-text-secondary">
-                          {order.franchisee_id?.business_name ? (
-                            <>
-                              Franchise Partner: <strong className="text-text-primary">{order.franchisee_id.business_name}</strong>
-                              {order.franchisee_id?.mobile && ` (${order.franchisee_id.mobile})`}
-                            </>
-                          ) : (
-                            <>
-                              PO Channel: <strong className="text-text-primary">Direct EPC PO (SOLARKITS)</strong>
-                            </>
-                          )}
+                          {!order.franchisee_id ? (
+                        <>PO Channel: <strong className="text-text-primary">Direct EPC PO (SOLARKITS)</strong></>
+                      ) : (
+                        <>Franchise Partner: <strong className="text-text-primary">{order.franchisee_id?.business_name || order.franchisee_id?.company_name || "Franchise Partner"}</strong></>
+                      )}
+                          {order.franchisee_id?.mobile && ` (${order.franchisee_id.mobile})`}
                         </div>
                       </div>
 

@@ -23,17 +23,22 @@ export default function KitIndustryDemandSection({ onOpenTerritoryMap }) {
     category_id: '',
     subcategory_id: '',
     kit_id: '',
+    country_name: 'ALL',
     state_name: 'ALL',
     cluster_name: 'ALL',
     district_name: 'ALL',
-    consent_only: false
+    consent_only: false,
+    epc_segment: 'all',
+    interest_group: 'all',
+    preference_status: 'submitted'
   });
 
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [mapMode, setMapMode] = useState('india'); // 'india' | 'district'
-  const [activeTab, setActiveTab] = useState('kits'); // 'kits' | 'industries' | 'states' | 'clusters' | 'districts' | 'epcs'
+  const [mapMode, setMapMode] = useState('india'); // 'world' | 'india' | 'district'
+  const [tableMode, setTableMode] = useState('epcs'); // 'epcs' | 'geo'
+  const [leftGeoMode, setLeftGeoMode] = useState(false);
   const [inspectModal, setInspectModal] = useState(null);
 
   const fetchDemandGeo = useCallback(async () => {
@@ -45,10 +50,14 @@ export default function KitIndustryDemandSection({ onOpenTerritoryMap }) {
       if (filters.category_id) qs.set('category_id', filters.category_id);
       if (filters.subcategory_id) qs.set('subcategory_id', filters.subcategory_id);
       if (filters.kit_id) qs.set('kit_id', filters.kit_id);
+      if (filters.country_name && filters.country_name !== 'ALL') qs.set('country_name', filters.country_name);
       if (filters.state_name && filters.state_name !== 'ALL') qs.set('state_name', filters.state_name);
       if (filters.cluster_name && filters.cluster_name !== 'ALL') qs.set('cluster_name', filters.cluster_name);
       if (filters.district_name && filters.district_name !== 'ALL') qs.set('district_name', filters.district_name);
       if (filters.consent_only) qs.set('consent_only', 'true');
+      if (filters.epc_segment && filters.epc_segment !== 'all') qs.set('epc_segment', filters.epc_segment);
+      if (filters.interest_group && filters.interest_group !== 'all') qs.set('interest_group', filters.interest_group);
+      if (filters.preference_status) qs.set('preference_status', filters.preference_status);
 
       const res = await marketingHttp.get(`/kit-demand-geo?${qs.toString()}`);
       if (res.data?.success) {
@@ -70,6 +79,7 @@ export default function KitIndustryDemandSection({ onOpenTerritoryMap }) {
     categories: [],
     subcategories: [],
     kits: [],
+    countries: [],
     states: [],
     clusters: [],
     districts: []
@@ -98,12 +108,18 @@ export default function KitIndustryDemandSection({ onOpenTerritoryMap }) {
       category_id: '',
       subcategory_id: '',
       kit_id: '',
+      country_name: 'ALL',
       state_name: 'ALL',
       cluster_name: 'ALL',
       district_name: 'ALL',
-      consent_only: false
+      consent_only: false,
+      epc_segment: 'all',
+      interest_group: 'all',
+      preference_status: 'submitted'
     });
     setMapMode('india');
+    setTableMode('epcs');
+    setLeftGeoMode(false);
   };
 
   const handleRunCampaign = (scope = {}, label = '') => {
@@ -142,9 +158,15 @@ export default function KitIndustryDemandSection({ onOpenTerritoryMap }) {
       'Kit & Industry Demand';
 
     const prefill = {
+      country_name: cleanVal(scope.country_name !== undefined ? scope.country_name : filters.country_name),
       state_name: stateName,
       cluster_name: clusterName,
       district_name: districtName,
+      selected_industry_ids: industryId ? [String(industryId)] : [],
+      selected_category_id: scope.category_id !== undefined ? scope.category_id : filters.category_id,
+      selected_subcategory_id: scope.subcategory_id !== undefined ? scope.subcategory_id : filters.subcategory_id,
+      epc_segment: scope.epc_segment !== undefined ? scope.epc_segment : filters.epc_segment,
+      preference_status: scope.preference_status !== undefined ? scope.preference_status : filters.preference_status,
       selected_kit_ids: kitIdsToPrefill,
       recipient_emails: recipientEmails,
       label: autoLabel
@@ -163,12 +185,62 @@ export default function KitIndustryDemandSection({ onOpenTerritoryMap }) {
   };
 
   const kpis = data?.kpis || {};
+  const countriesList = data?.countries || [];
   const statesList = data?.states || [];
   const clustersList = data?.clusters || [];
   const districtsList = data?.districts || [];
   const byKit = data?.by_kit || [];
   const byIndustry = data?.by_industry || [];
+  const byCategory = data?.by_category || [];
+  const bySubcategory = data?.by_subcategory || [];
+  const byProjectType = data?.by_project_type || [];
   const epcsList = data?.epcs || [];
+  const segCounts = kpis.segment_counts || { all: epcsList.length, registered: 0, verified: 0, buyer: 0 };
+
+  const activeIndustryObj = byIndustry.find((i) => String(i.id) === String(filters.industry_id))
+    || opts.industries.find((i) => String(i._id) === String(filters.industry_id));
+  const activeCategoryObj = byCategory.find((c) => String(c.id) === String(filters.category_id))
+    || opts.categories.find((c) => String(c._id) === String(filters.category_id));
+  const drillCategories = filters.industry_id
+    ? byCategory.filter((c) => (c.industry_ids || []).includes(String(filters.industry_id)))
+    : [];
+  const drillSubcategories = filters.category_id
+    ? bySubcategory.filter((s) => (s.category_ids || []).includes(String(filters.category_id)))
+    : [];
+
+  const openViewModal = (title, predicate, runScope = {}) => {
+    const matched = predicate ? epcsList.filter(predicate) : epcsList;
+    setInspectModal({ title, epcs: matched, runScope });
+  };
+
+  const downloadEpcsCsv = (rows, filename = 'epc_preferences.csv') => {
+    const headers = ['Company', 'Contact', 'Email', 'Phone', 'Segment', 'State', 'Cluster', 'District', 'Industries', 'Kits', 'Email Consent', 'WhatsApp Consent'];
+    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const lines = [
+      headers.join(','),
+      ...rows.map((e) => [
+        esc(e.company_name),
+        esc(e.contact_name),
+        esc(e.email),
+        esc(e.phone),
+        esc(e.epc_segment || 'registered'),
+        esc(e.state_name),
+        esc(e.cluster_name),
+        esc(e.district_name),
+        esc((e.selected_industry_names || []).join('; ')),
+        esc((e.selected_kit_names || []).join('; ')),
+        esc(e.email_marketing_consent ? 'Yes' : 'No'),
+        esc(e.whatsapp_marketing_consent ? 'Yes' : 'No'),
+      ].join(','))
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div className="space-y-5">
@@ -234,7 +306,17 @@ export default function KitIndustryDemandSection({ onOpenTerritoryMap }) {
           </label>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs">
+          <select
+            value={filters.country_name}
+            onChange={(e) => setFilters((f) => ({ ...f, country_name: e.target.value, state_name: 'ALL', cluster_name: 'ALL', district_name: 'ALL' }))}
+            className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-2 font-semibold"
+          >
+            <option value="ALL">All Countries ({(opts.countries || []).length})</option>
+            {(opts.countries || []).map((c) => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
           <select
             value={filters.industry_id}
             onChange={(e) => setFilters((f) => ({ ...f, industry_id: e.target.value }))}
@@ -334,17 +416,33 @@ export default function KitIndustryDemandSection({ onOpenTerritoryMap }) {
         </div>
       </div>
 
-      {/* KPI Summary Row */}
-      <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
+      {/* KPI Summary Row (Clickable Filter Cards) */}
+      <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 gap-3">
         {[
-          { label: 'EPCs with Preferences', val: kpis.total_epcs_with_prefs ?? 0, sub: 'Submitted Profiles' },
-          { label: 'Industries Demanded', val: kpis.total_industries ?? 0, sub: 'Active Verticals' },
-          { label: 'Kits Demanded', val: kpis.total_kits_demanded ?? 0, sub: 'Unique Combo Kits' },
-          { label: 'States Covered', val: kpis.states_covered ?? 0, sub: 'Geo Footprint' },
-          { label: 'Clusters Covered', val: kpis.clusters_covered ?? 0, sub: 'Active Clusters' },
-          { label: 'Opt-in (Email / WA)', val: `${kpis.email_consented ?? 0} / ${kpis.whatsapp_consented ?? 0}`, sub: 'Marketing Consent', raw: true }
+          { label: 'Total Registered EPCs', val: kpis.total_registered_epcs ?? 0, sub: 'Click to show all', onClick: () => setFilters((f) => ({ ...f, preference_status: 'all', epc_segment: 'all', interest_group: 'all' })), active: filters.preference_status === 'all' && filters.epc_segment === 'all' },
+          { label: 'Preferences Submitted', val: kpis.preferences_submitted ?? 0, sub: 'Click to filter submitted', onClick: () => setFilters((f) => ({ ...f, preference_status: 'submitted' })), active: filters.preference_status === 'submitted' },
+          { label: 'Preferences Pending', val: kpis.preferences_pending ?? 0, sub: 'Click to filter pending', onClick: () => setFilters((f) => ({ ...f, preference_status: f.preference_status === 'pending' ? 'submitted' : 'pending' })), active: filters.preference_status === 'pending' },
+          { label: 'Industry Preferences', val: kpis.total_industry_preferences ?? 0, sub: 'Total Industry Selections' },
+          { label: 'Project Type Prefs', val: kpis.total_project_type_preferences ?? 0, sub: 'Total Project Selections' },
+          { label: 'Total Kit Preferences', val: kpis.total_kit_preferences ?? 0, sub: 'Total Kit Selections' },
+          { label: 'Residential Kit EPCs', val: kpis.residential_epcs ?? 0, sub: 'Click to filter Residential', onClick: () => setFilters((f) => ({ ...f, interest_group: f.interest_group === 'residential' ? 'all' : 'residential' })), active: filters.interest_group === 'residential' },
+          { label: 'Commercial Kit EPCs', val: kpis.commercial_epcs ?? 0, sub: 'Click to filter Commercial', onClick: () => setFilters((f) => ({ ...f, interest_group: f.interest_group === 'commercial' ? 'all' : 'commercial' })), active: filters.interest_group === 'commercial' },
+          { label: 'Industrial Kit EPCs', val: kpis.industrial_epcs ?? 0, sub: 'Click to filter Industrial', onClick: () => setFilters((f) => ({ ...f, interest_group: f.interest_group === 'industrial' ? 'all' : 'industrial' })), active: filters.interest_group === 'industrial' },
+          { label: 'Other Kit EPCs', val: kpis.other_epcs ?? 0, sub: 'Click to filter Other', onClick: () => setFilters((f) => ({ ...f, interest_group: f.interest_group === 'other' ? 'all' : 'other' })), active: filters.interest_group === 'other' },
+          { label: 'States / Clusters', val: `${kpis.states_covered ?? 0} / ${kpis.clusters_covered ?? 0}`, sub: 'Geo Coverage', raw: true },
+          { label: 'Opt-in (Email / WA)', val: `${kpis.email_consented ?? 0} / ${kpis.whatsapp_consented ?? 0}`, sub: 'Channel Consent', raw: true }
         ].map((card) => (
-          <div key={card.label} className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700">
+          <div
+            key={card.label}
+            onClick={card.onClick}
+            className={`p-4 rounded-2xl border transition-all ${
+              card.onClick ? 'cursor-pointer hover:shadow-md' : ''
+            } ${
+              card.active
+                ? 'bg-indigo-50/70 dark:bg-indigo-950/40 border-indigo-500 ring-1 ring-indigo-500/40'
+                : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700'
+            }`}
+          >
             <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{card.label}</div>
             <div className="text-xl font-black text-slate-900 dark:text-white mt-1">
               {loading ? '—' : card.raw ? card.val : Number(card.val).toLocaleString('en-IN')}
@@ -354,14 +452,73 @@ export default function KitIndustryDemandSection({ onOpenTerritoryMap }) {
         ))}
       </div>
 
+      {/* EPC Segment Bar + Active Drill-Down Breadcrumb */}
+      <div className="bg-white dark:bg-slate-800 px-4 py-3 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold">
+          <span className="text-slate-400 mr-1">EPC Segment:</span>
+          {[
+            { id: 'all', label: `All (${segCounts.all ?? 0})` },
+            { id: 'registered', label: `Registered (${segCounts.registered ?? 0})` },
+            { id: 'verified', label: `Verified (${segCounts.verified ?? 0})` },
+            { id: 'buyer', label: `Buyers (${segCounts.buyer ?? 0})` },
+          ].map((seg) => (
+            <button
+              key={seg.id}
+              type="button"
+              onClick={() => setFilters((f) => ({ ...f, epc_segment: seg.id }))}
+              className={`px-3 py-1 rounded-xl cursor-pointer transition ${
+                filters.epc_segment === seg.id
+                  ? 'bg-indigo-600 text-white'
+                  : 'bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
+              }`}
+            >
+              {seg.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-slate-500">
+          <button type="button" onClick={handleResetFilters} className="hover:text-indigo-600 cursor-pointer font-bold">
+            All Industries
+          </button>
+          {activeIndustryObj && (
+            <>
+              <span>›</span>
+              <button
+                type="button"
+                onClick={() => setFilters((f) => ({ ...f, category_id: '', subcategory_id: '' }))}
+                className="text-indigo-600 font-bold cursor-pointer hover:underline"
+              >
+                {activeIndustryObj.name}
+              </button>
+            </>
+          )}
+          {activeCategoryObj && (
+            <>
+              <span>›</span>
+              <button
+                type="button"
+                onClick={() => setFilters((f) => ({ ...f, subcategory_id: '' }))}
+                className="text-emerald-600 font-bold cursor-pointer hover:underline"
+              >
+                {activeCategoryObj.name}
+              </button>
+            </>
+          )}
+          {filters.state_name !== 'ALL' && <span>› <strong className="text-slate-700 dark:text-slate-200">{filters.state_name}</strong></span>}
+          {filters.cluster_name !== 'ALL' && <span>› <strong className="text-slate-700 dark:text-slate-200">{filters.cluster_name}</strong></span>}
+        </div>
+      </div>
+
       {/* Interactive Geo Map + Top Demand Summary */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
         <div className="xl:col-span-7 xl:order-2 bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl text-xs font-bold">
               {[
-                { id: 'india', label: 'India State Demand Map' },
-                { id: 'district', label: filters.state_name !== 'ALL' ? `${filters.state_name} Districts` : 'All India Districts' }
+                { id: 'world', label: 'Country Map' },
+                { id: 'india', label: 'India State Map' },
+                { id: 'district', label: filters.state_name !== 'ALL' ? `${filters.state_name} Districts` : 'All Districts' }
               ].map((m) => (
                 <button
                   key={m.id}
@@ -390,15 +547,21 @@ export default function KitIndustryDemandSection({ onOpenTerritoryMap }) {
           </div>
 
           <LeadGeoMapVisualizer
-            countriesData={[]}
+            countriesData={countriesList}
             statesData={statesList}
             clustersData={clustersList}
             districtsData={districtsList}
             districtClusterMap={data?.district_cluster_map || {}}
             mode={mapMode}
+            selectedCountryName={filters.country_name !== 'ALL' ? filters.country_name : ''}
             selectedStateName={filters.state_name !== 'ALL' ? filters.state_name : ''}
             selectedClusterName={filters.cluster_name !== 'ALL' ? filters.cluster_name : ''}
             selectedDistrictName={filters.district_name !== 'ALL' ? filters.district_name : ''}
+            onSelectCountry={(cn) => {
+              if (!cn) return;
+              setFilters((f) => ({ ...f, country_name: cn, state_name: 'ALL', cluster_name: 'ALL', district_name: 'ALL' }));
+              if (String(cn).toLowerCase() === 'india') setMapMode('india');
+            }}
             onSelectState={(st) => {
               if (!st) return;
               setFilters((f) => ({ ...f, state_name: st, cluster_name: 'ALL', district_name: 'ALL' }));
@@ -417,298 +580,297 @@ export default function KitIndustryDemandSection({ onOpenTerritoryMap }) {
           />
         </div>
 
-        {/* Left: Top Demanded Kits & Industries */}
-        <div className="xl:col-span-5 xl:order-1 space-y-4">
-          <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                <FaBoxes className="text-indigo-500" /> Top Demanded Kits
-              </div>
-              <span className="text-[11px] text-slate-400">{byKit.length} total</span>
-            </div>
-            <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-              {byKit.length === 0 ? (
-                <div className="text-xs text-slate-400 py-4 text-center">No kit preference data for current filters.</div>
-              ) : (
-                byKit.slice(0, 8).map((k) => (
-                  <div
-                    key={k.id}
-                    className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-100 dark:border-slate-700/60"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-slate-900 dark:text-white truncate">{k.name}</div>
-                      <div className="text-[11px] text-slate-400 truncate">
-                        {k.state_count} states · Top: {(k.top_states || []).slice(0, 2).map((s) => `${s.name} (${s.count})`).join(', ') || '—'}
+        {/* Left: Single Progressive Drill-Down Card (Industry -> Category -> Sub-Category -> Kits -> State -> Cluster -> District) */}
+        <div className="xl:col-span-5 xl:order-1">
+          {(() => {
+            const leftLevel = (() => {
+              if (filters.cluster_name !== 'ALL') return 'districts';
+              if (filters.state_name !== 'ALL') return 'clusters';
+              if (leftGeoMode || filters.kit_id) return 'states';
+              if (filters.subcategory_id) return 'kits';
+              if (filters.category_id) return 'subcategories';
+              if (filters.industry_id) return 'categories';
+              return 'industries';
+            })();
+
+            const handleLeftBack = () => {
+              if (leftLevel === 'districts') setFilters((f) => ({ ...f, cluster_name: 'ALL', district_name: 'ALL' }));
+              else if (leftLevel === 'clusters') {
+                setFilters((f) => ({ ...f, state_name: 'ALL', cluster_name: 'ALL', district_name: 'ALL' }));
+                setMapMode('india');
+              }
+              else if (leftLevel === 'states') {
+                setLeftGeoMode(false);
+                setFilters((f) => ({ ...f, kit_id: '' }));
+              }
+              else if (leftLevel === 'kits') setFilters((f) => ({ ...f, subcategory_id: '' }));
+              else if (leftLevel === 'subcategories') setFilters((f) => ({ ...f, category_id: '', subcategory_id: '', kit_id: '' }));
+              else if (leftLevel === 'categories') setFilters((f) => ({ ...f, industry_id: '', category_id: '', subcategory_id: '', kit_id: '' }));
+            };
+
+            const leftTitle = {
+              industries: `Industry Types (${byIndustry.length})`,
+              categories: `Categories in ${activeIndustryObj?.name || 'Industry'} (${drillCategories.length})`,
+              subcategories: `Sub-Categories in ${activeCategoryObj?.name || 'Category'} (${drillSubcategories.length})`,
+              kits: `Kits (${byKit.length})`,
+              states: `States (${statesList.length})`,
+              clusters: `Clusters in ${filters.state_name} (${clustersList.length})`,
+              districts: `Districts in ${filters.cluster_name} (${districtsList.length})`,
+            }[leftLevel];
+
+            return (
+              <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-3 h-full flex flex-col">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
+                    <FaIndustry className="text-emerald-500" /> {leftTitle}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {leftLevel !== 'industries' && (
+                      <button
+                        type="button"
+                        onClick={handleLeftBack}
+                        className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-900 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200 cursor-pointer"
+                      >
+                        ← Back
+                      </button>
+                    )}
+                    {(leftLevel === 'categories' || leftLevel === 'subcategories' || leftLevel === 'kits') && (
+                      <button
+                        type="button"
+                        onClick={() => setLeftGeoMode(true)}
+                        className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-900 text-indigo-600 text-[11px] font-bold hover:bg-indigo-50 cursor-pointer"
+                      >
+                        By State →
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleRunCampaign({}, leftTitle)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold cursor-pointer"
+                      title="Run Campaign on current filtered level"
+                    >
+                      <FaBullhorn className="text-[10px]" /> Run Campaign ({epcsList.length})
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-2 max-h-[460px] overflow-y-auto pr-1 flex-1">
+                  {leftLevel === 'industries' && byIndustry.map((ind) => (
+                    <div
+                      key={ind.id}
+                      onClick={() => setFilters((f) => ({ ...f, industry_id: ind.id, category_id: '', subcategory_id: '', kit_id: '' }))}
+                      className="flex items-center justify-between gap-2 p-3 rounded-xl border bg-slate-50 dark:bg-slate-900 border-slate-100 dark:border-slate-700/60 hover:border-emerald-400 cursor-pointer transition"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slate-900 dark:text-white truncate">{ind.name} →</div>
+                        <div className="text-[11px] text-slate-400 truncate">
+                          {ind.state_count} states · Reg: {ind.registered_count ?? 0} · Ver: {ind.verified_count ?? 0} · Buy: {ind.buyer_count ?? 0}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-xs font-black text-emerald-700 dark:text-emerald-300">{ind.epc_count}</span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openViewModal(`EPC Details — ${ind.name}`, (r) => r.selected_industry_ids.includes(String(ind.id)), { industry_id: ind.id });
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          View
+                        </button>
                       </div>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 text-[11px] font-black">
-                        {k.epc_count} EPCs
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleRunCampaign({ kit_id: k.id, kit_ids: [k.id] }, k.name)}
-                        className="p-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] cursor-pointer"
-                        title={`Run Campaign for ${k.name}`}
-                      >
-                        <FaBullhorn />
-                      </button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
+                  ))}
 
-          <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                <FaIndustry className="text-emerald-500" /> Top Demanded Industry Types
-              </div>
-              <span className="text-[11px] text-slate-400">{byIndustry.length} total</span>
-            </div>
-            <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
-              {byIndustry.length === 0 ? (
-                <div className="text-xs text-slate-400 py-4 text-center">No industry preference data for current filters.</div>
-              ) : (
-                byIndustry.slice(0, 8).map((ind) => (
-                  <div
-                    key={ind.id}
-                    className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-100 dark:border-slate-700/60"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-slate-900 dark:text-white truncate">{ind.name}</div>
-                      <div className="text-[11px] text-slate-400 truncate">
-                        {ind.state_count} states · Kits: {(ind.top_kits || []).slice(0, 2).map((k) => k.name).join(', ') || '—'}
+                  {leftLevel === 'categories' && drillCategories.map((cat) => (
+                    <div
+                      key={cat.id}
+                      onClick={() => setFilters((f) => ({ ...f, category_id: cat.id, subcategory_id: '', kit_id: '' }))}
+                      className="flex items-center justify-between gap-2 p-3 rounded-xl border bg-slate-50 dark:bg-slate-900 border-slate-100 dark:border-slate-700/60 hover:border-indigo-400 cursor-pointer transition"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slate-900 dark:text-white truncate">{cat.name} →</div>
+                        <div className="text-[11px] text-slate-400 truncate">
+                          Reg: {cat.registered_count ?? 0} · Ver: {cat.verified_count ?? 0} · Buy: {cat.buyer_count ?? 0}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-xs font-black text-indigo-700 dark:text-indigo-300">{cat.epc_count}</span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openViewModal(`EPC Details — ${cat.name}`, (r) => r.selected_category_ids.includes(String(cat.id)), { category_id: cat.id });
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          View
+                        </button>
                       </div>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 text-[11px] font-black">
-                        {ind.epc_count} EPCs
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleRunCampaign({ industry_id: ind.id }, ind.name)}
-                        className="p-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] cursor-pointer"
-                        title={`Run Campaign for ${ind.name}`}
-                      >
-                        <FaBullhorn />
-                      </button>
+                  ))}
+
+                  {leftLevel === 'subcategories' && (
+                    <>
+                      {drillSubcategories.map((sub) => (
+                        <div
+                          key={sub.id}
+                          onClick={() => setFilters((f) => ({ ...f, subcategory_id: sub.id, kit_id: '' }))}
+                          className="flex items-center justify-between gap-2 p-3 rounded-xl border bg-slate-50 dark:bg-slate-900 border-slate-100 dark:border-slate-700/60 hover:border-emerald-400 cursor-pointer transition"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-slate-900 dark:text-white truncate">{sub.name} →</div>
+                            <div className="text-[11px] text-slate-400">Reg: {sub.registered_count ?? 0} · Ver: {sub.verified_count ?? 0} · Buy: {sub.buyer_count ?? 0}</div>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="text-xs font-black text-emerald-700 dark:text-emerald-300">{sub.epc_count}</span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openViewModal(`EPC Details — ${sub.name}`, (r) => r.selected_subcategory_ids.includes(String(sub.id)), { subcategory_id: sub.id });
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold cursor-pointer"
+                            >
+                              View
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                      {drillSubcategories.length === 0 && (
+                        <div className="text-xs text-slate-400 py-4 text-center">No sub-categories found.</div>
+                      )}
+                    </>
+                  )}
+
+                  {leftLevel === 'kits' && (
+                    <>
+                      {byKit.map((k) => (
+                        <div
+                          key={k.id}
+                          onClick={() => setFilters((f) => ({ ...f, kit_id: k.id }))}
+                          className="flex items-center justify-between gap-2 p-3 rounded-xl border bg-slate-50 dark:bg-slate-900 border-slate-100 dark:border-slate-700/60 hover:border-indigo-400 cursor-pointer transition"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-slate-900 dark:text-white truncate">{k.name} →</div>
+                            <div className="text-[11px] text-slate-400">{k.state_count} states · Reg: {k.registered_count ?? 0} · Ver: {k.verified_count ?? 0} · Buy: {k.buyer_count ?? 0}</div>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="text-xs font-black text-indigo-700 dark:text-indigo-300">{k.epc_count}</span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openViewModal(`EPC Details — ${k.name}`, (r) => r.selected_kit_ids.includes(String(k.id)), { kit_id: k.id, kit_ids: [k.id] });
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold cursor-pointer"
+                            >
+                              View
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                      {byKit.length === 0 && (
+                        <div className="text-xs text-slate-400 py-4 text-center">No kits found for this selection.</div>
+                      )}
+                    </>
+                  )}
+
+                  {leftLevel === 'states' && statesList.map((st) => (
+                    <div
+                      key={st.name}
+                      onClick={() => {
+                        setFilters((f) => ({ ...f, state_name: st.name, cluster_name: 'ALL', district_name: 'ALL' }));
+                        setMapMode('district');
+                      }}
+                      className="flex items-center justify-between gap-2 p-3 rounded-xl border bg-slate-50 dark:bg-slate-900 border-slate-100 dark:border-slate-700/60 hover:border-indigo-400 cursor-pointer transition"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slate-900 dark:text-white truncate">{st.name} →</div>
+                        <div className="text-[11px] text-slate-400">Reg: {st.registered_count ?? 0} · Ver: {st.verified_count ?? 0} · Buy: {st.buyer_count ?? 0}</div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-xs font-black text-indigo-700 dark:text-indigo-300">{st.epc_count}</span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openViewModal(`EPC Details — ${st.name}`, (r) => r.state_name === st.name, { state_name: st.name });
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          View
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
+                  ))}
 
-      {/* Breakdown Tables with Run Campaign on Every Row */}
-      <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 overflow-hidden">
-        <div className="flex flex-wrap items-center gap-2 p-3 border-b border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 text-xs font-bold">
-          {[
-            { id: 'kits', label: `Kit Demand (${byKit.length})` },
-            { id: 'industries', label: `Industry Demand (${byIndustry.length})` },
-            { id: 'states', label: `State Demand (${statesList.length})` },
-            { id: 'clusters', label: `Cluster Demand (${clustersList.length})` },
-            { id: 'districts', label: `District Demand (${districtsList.length})` },
-            { id: 'epcs', label: `Matching EPCs (${epcsList.length})` }
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`px-3 py-1.5 rounded-xl cursor-pointer transition ${
-                activeTab === tab.id
-                  ? 'bg-indigo-600 text-white'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+                  {leftLevel === 'clusters' && clustersList.map((cl) => (
+                    <div
+                      key={`${cl.state_name}-${cl.name}`}
+                      onClick={() => {
+                        setFilters((f) => ({ ...f, cluster_name: cl.name, district_name: 'ALL' }));
+                        setMapMode('district');
+                      }}
+                      className="flex items-center justify-between gap-2 p-3 rounded-xl border bg-slate-50 dark:bg-slate-900 border-slate-100 dark:border-slate-700/60 hover:border-indigo-400 cursor-pointer transition"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slate-900 dark:text-white truncate">{cl.name} →</div>
+                        <div className="text-[11px] text-slate-400">Reg: {cl.registered_count ?? 0} · Ver: {cl.verified_count ?? 0} · Buy: {cl.buyer_count ?? 0}</div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-xs font-black text-indigo-700 dark:text-indigo-300">{cl.epc_count}</span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openViewModal(`EPC Details — ${cl.state_name} / ${cl.name}`, (r) => r.cluster_name === cl.name, { state_name: cl.state_name, cluster_name: cl.name });
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          View
+                        </button>
+                      </div>
+                    </div>
+                  ))}
 
-        <div className="overflow-x-auto">
-          {activeTab === 'kits' && (
-            <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 dark:bg-slate-900/60 text-slate-500 uppercase text-[11px]">
-                <tr>
-                  <th className="px-4 py-3">Kit Name</th>
-                  <th className="px-4 py-3 text-right">EPC Demand</th>
-                  <th className="px-4 py-3 text-right">States</th>
-                  <th className="px-4 py-3">Top States</th>
-                  <th className="px-4 py-3">Top Clusters</th>
-                  <th className="px-4 py-3 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-700/60">
-                {byKit.map((k) => (
-                  <tr key={k.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/30">
-                    <td className="px-4 py-2.5 font-bold text-slate-900 dark:text-white">{k.name}</td>
-                    <td className="px-4 py-2.5 text-right font-black text-indigo-600">{k.epc_count}</td>
-                    <td className="px-4 py-2.5 text-right">{k.state_count}</td>
-                    <td className="px-4 py-2.5 text-slate-500">
-                      {(k.top_states || []).map((s) => `${s.name} (${s.count})`).join(', ') || '—'}
-                    </td>
-                    <td className="px-4 py-2.5 text-slate-500">
-                      {(k.top_clusters || []).map((c) => `${c.name} (${c.count})`).join(', ') || '—'}
-                    </td>
-                    <td className="px-4 py-2.5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => handleRunCampaign({ kit_id: k.id, kit_ids: [k.id] }, k.name)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer"
-                      >
-                        <FaBullhorn className="text-[10px]" /> Run Campaign
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-                {byKit.length === 0 && (
-                  <tr>
-                    <td colSpan={6} className="px-4 py-8 text-center text-slate-400">No kit demand records found.</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          )}
-
-          {activeTab === 'industries' && (
-            <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 dark:bg-slate-900/60 text-slate-500 uppercase text-[11px]">
-                <tr>
-                  <th className="px-4 py-3">Industry Type</th>
-                  <th className="px-4 py-3 text-right">EPC Demand</th>
-                  <th className="px-4 py-3 text-right">States</th>
-                  <th className="px-4 py-3">Top Demanded Kits</th>
-                  <th className="px-4 py-3 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-700/60">
-                {byIndustry.map((ind) => (
-                  <tr key={ind.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/30">
-                    <td className="px-4 py-2.5 font-bold text-slate-900 dark:text-white">{ind.name}</td>
-                    <td className="px-4 py-2.5 text-right font-black text-emerald-600">{ind.epc_count}</td>
-                    <td className="px-4 py-2.5 text-right">{ind.state_count}</td>
-                    <td className="px-4 py-2.5 text-slate-500">
-                      {(ind.top_kits || []).map((k) => `${k.name} (${k.count})`).join(', ') || '—'}
-                    </td>
-                    <td className="px-4 py-2.5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => handleRunCampaign({ industry_id: ind.id }, ind.name)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer"
-                      >
-                        <FaBullhorn className="text-[10px]" /> Run Campaign
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-                {byIndustry.length === 0 && (
-                  <tr>
-                    <td colSpan={5} className="px-4 py-8 text-center text-slate-400">No industry demand records found.</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          )}
-
-          {(activeTab === 'states' || activeTab === 'clusters' || activeTab === 'districts') && (
-            <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 dark:bg-slate-900/60 text-slate-500 uppercase text-[11px]">
-                <tr>
-                  <th className="px-4 py-3">Region</th>
-                  {activeTab !== 'states' && <th className="px-4 py-3">State</th>}
-                  {activeTab === 'districts' && <th className="px-4 py-3">Cluster</th>}
-                  <th className="px-4 py-3 text-right">EPCs</th>
-                  <th className="px-4 py-3">Top Industries</th>
-                  <th className="px-4 py-3">Top Demanded Kits</th>
-                  <th className="px-4 py-3 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-700/60">
-                {(activeTab === 'states' ? statesList : activeTab === 'clusters' ? clustersList : districtsList).map((row) => (
-                  <tr key={`${activeTab}-${row.state_name || ''}-${row.name}`} className="hover:bg-slate-50 dark:hover:bg-slate-700/30">
-                    <td className="px-4 py-2.5 font-bold text-slate-900 dark:text-white">{row.name}</td>
-                    {activeTab !== 'states' && <td className="px-4 py-2.5 text-slate-500">{row.state_name || '—'}</td>}
-                    {activeTab === 'districts' && <td className="px-4 py-2.5 text-slate-500">{row.cluster_name || '—'}</td>}
-                    <td className="px-4 py-2.5 text-right font-black text-indigo-600">{row.epc_count}</td>
-                    <td className="px-4 py-2.5 text-slate-500">
-                      {(row.top_industries || []).map((i) => `${i.name} (${i.count})`).join(', ') || '—'}
-                    </td>
-                    <td className="px-4 py-2.5 text-slate-500">
-                      {(row.top_kits || []).map((k) => `${k.name} (${k.count})`).join(', ') || '—'}
-                    </td>
-                    <td className="px-4 py-2.5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (activeTab === 'states') {
-                            handleRunCampaign({ state_name: row.name, cluster_name: 'ALL', district_name: 'ALL', kit_ids: row.kit_ids }, row.name);
-                          } else if (activeTab === 'clusters') {
-                            handleRunCampaign({ state_name: row.state_name || filters.state_name, cluster_name: row.name, district_name: 'ALL', kit_ids: row.kit_ids }, row.name);
-                          } else {
-                            handleRunCampaign({ state_name: row.state_name || filters.state_name, cluster_name: row.cluster_name || filters.cluster_name, district_name: row.name, kit_ids: row.kit_ids }, row.name);
-                          }
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer"
-                      >
-                        <FaBullhorn className="text-[10px]" /> Run Campaign
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-                {((activeTab === 'states' && statesList.length === 0) ||
-                  (activeTab === 'clusters' && clustersList.length === 0) ||
-                  (activeTab === 'districts' && districtsList.length === 0)) && (
-                  <tr>
-                    <td colSpan={7} className="px-4 py-8 text-center text-slate-400">No regional demand data found.</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          )}
-
-          {activeTab === 'epcs' && (
-            <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 dark:bg-slate-900/60 text-slate-500 uppercase text-[11px]">
-                <tr>
-                  <th className="px-4 py-3">Company / Contact</th>
-                  <th className="px-4 py-3">State / Cluster / District</th>
-                  <th className="px-4 py-3">Preferred Industries</th>
-                  <th className="px-4 py-3">Preferred Kits</th>
-                  <th className="px-4 py-3">Consent</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-700/60">
-                {epcsList.slice(0, 100).map((e) => (
-                  <tr key={e.epc_id} className="hover:bg-slate-50 dark:hover:bg-slate-700/30">
-                    <td className="px-4 py-2.5">
-                      <div className="font-bold text-slate-900 dark:text-white">{e.company_name}</div>
-                      <div className="text-[11px] text-slate-400">{e.email || e.phone || '—'}</div>
-                    </td>
-                    <td className="px-4 py-2.5 text-slate-600 dark:text-slate-300">
-                      {[e.state_name, e.cluster_name, e.district_name].filter(Boolean).join(' · ')}
-                    </td>
-                    <td className="px-4 py-2.5">{(e.selected_industry_names || []).join(', ') || '—'}</td>
-                    <td className="px-4 py-2.5">{(e.selected_kit_names || []).join(', ') || '—'}</td>
-                    <td className="px-4 py-2.5">
-                      <span className="inline-flex items-center gap-1 text-emerald-600 font-semibold">
-                        <FaCheckCircle />
-                        {[e.email_marketing_consent ? 'Email' : '', e.whatsapp_marketing_consent ? 'WA' : ''].filter(Boolean).join(' + ') || 'None'}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-                {epcsList.length === 0 && (
-                  <tr>
-                    <td colSpan={5} className="px-4 py-8 text-center text-slate-400">No EPC preferences matched these filters.</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          )}
+                  {leftLevel === 'districts' && districtsList.map((d) => (
+                    <div
+                      key={`${d.state_name}-${d.name}`}
+                      onClick={() => {
+                        setFilters((f) => ({ ...f, district_name: filters.district_name === d.name ? 'ALL' : d.name }));
+                        setMapMode('district');
+                      }}
+                      className={`flex items-center justify-between gap-2 p-3 rounded-xl border cursor-pointer transition ${
+                        filters.district_name === d.name
+                          ? 'bg-amber-50 border-amber-500'
+                          : 'bg-slate-50 dark:bg-slate-900 border-slate-100 dark:border-slate-700/60 hover:border-amber-400'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slate-900 dark:text-white truncate">{d.name}</div>
+                        <div className="text-[11px] text-slate-400">Reg: {d.registered_count ?? 0} · Ver: {d.verified_count ?? 0} · Buy: {d.buyer_count ?? 0}</div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-xs font-black text-amber-700">{d.epc_count}</span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openViewModal(`EPC Details — ${d.name}`, (r) => r.district_name === d.name, { state_name: d.state_name, cluster_name: d.cluster_name, district_name: d.name });
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          View
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
         </div>
       </div>
 
@@ -723,13 +885,22 @@ export default function KitIndustryDemandSection({ onOpenTerritoryMap }) {
               </div>
               <div className="flex items-center gap-2">
                 {inspectModal.epcs.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => handleRunCampaign({}, inspectModal.title)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
-                  >
-                    <FaBullhorn /> Run Campaign on These EPCs
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => downloadEpcsCsv(inspectModal.epcs)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-emerald-600 text-emerald-700 dark:text-emerald-300 text-xs font-bold cursor-pointer hover:bg-emerald-50"
+                    >
+                      Download CSV
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRunCampaign(inspectModal.runScope || {}, inspectModal.title)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
+                    >
+                      <FaBullhorn /> Run Campaign ({inspectModal.epcs.length})
+                    </button>
+                  </>
                 )}
                 <button
                   type="button"
@@ -744,24 +915,47 @@ export default function KitIndustryDemandSection({ onOpenTerritoryMap }) {
               <table className="w-full text-xs text-left">
                 <thead className="bg-slate-50 dark:bg-slate-900/70 text-slate-500 sticky top-0">
                   <tr>
-                    <th className="px-4 py-2.5">Company</th>
-                    <th className="px-4 py-2.5">Email / Phone</th>
+                    <th className="px-4 py-2.5">Company / Contact</th>
+                    <th className="px-4 py-2.5">Email &amp; Phone</th>
+                    <th className="px-4 py-2.5">Segment</th>
                     <th className="px-4 py-2.5">State / Cluster / District</th>
-                    <th className="px-4 py-2.5">Industries</th>
-                    <th className="px-4 py-2.5">Kits</th>
+                    <th className="px-4 py-2.5">Preferred Industries &amp; Kits</th>
+                    <th className="px-4 py-2.5">Consent</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
                   {inspectModal.epcs.map((e) => (
-                    <tr key={e.epc_id}>
-                      <td className="px-4 py-2.5 font-bold">{e.company_name}</td>
+                    <tr key={e.epc_id} className="hover:bg-slate-50 dark:hover:bg-slate-700/30">
+                      <td className="px-4 py-2.5">
+                        <div className="font-bold text-slate-900 dark:text-white">{e.company_name}</div>
+                        <div className="text-[11px] text-slate-400">{e.contact_name || ''}</div>
+                      </td>
                       <td className="px-4 py-2.5 text-slate-500">
                         <div>{e.email || '—'}</div>
                         <div>{e.phone || ''}</div>
                       </td>
+                      <td className="px-4 py-2.5">
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                          e.epc_segment === 'buyer'
+                            ? 'bg-emerald-100 text-emerald-700'
+                            : e.epc_segment === 'verified'
+                              ? 'bg-blue-100 text-blue-700'
+                              : 'bg-slate-100 text-slate-700'
+                        }`}>
+                          {e.epc_segment || 'registered'}
+                        </span>
+                      </td>
                       <td className="px-4 py-2.5">{[e.state_name, e.cluster_name, e.district_name].filter(Boolean).join(' · ')}</td>
-                      <td className="px-4 py-2.5">{(e.selected_industry_names || []).join(', ') || '—'}</td>
-                      <td className="px-4 py-2.5">{(e.selected_kit_names || []).join(', ') || '—'}</td>
+                      <td className="px-4 py-2.5">
+                        <div className="font-semibold">{(e.selected_industry_names || []).join(', ') || '—'}</div>
+                        <div className="text-[11px] text-slate-400">{(e.selected_kit_names || []).join(', ') || ''}</div>
+                      </td>
+                      <td className="px-4 py-2.5">
+                        <span className="inline-flex items-center gap-1 text-emerald-600 font-semibold">
+                          <FaCheckCircle />
+                          {[e.email_marketing_consent ? 'Email' : '', e.whatsapp_marketing_consent ? 'WA' : ''].filter(Boolean).join(' + ') || 'None'}
+                        </span>
+                      </td>
                     </tr>
                   ))}
                 </tbody>

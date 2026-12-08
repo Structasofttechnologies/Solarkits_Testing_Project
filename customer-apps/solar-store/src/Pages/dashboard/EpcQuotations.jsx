@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
-import EpcPoQuotesSection from './components/EpcPoQuotesSection';
+import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   FiFileText,
@@ -26,6 +25,7 @@ import {
 import { FaWhatsapp } from 'react-icons/fa';
 import toast from 'react-hot-toast';
 import axiosInstance from '@/utils/axiosInstance';
+import EpcPoQuotesSection from './components/EpcPoQuotesSection';
 
 const STATUS_CONFIG = {
   draft: { label: 'Draft Proposal', bg: 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300', dot: 'bg-slate-400' },
@@ -50,15 +50,13 @@ function formatINR(paise) {
 
 export default function EpcQuotations() {
   const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const [mainSection, setMainSection] = useState(
-    searchParams.get('tab') === 'po_requests' ? 'po_requests' : 'standard'
-  );
   const [quotes, setQuotes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [downloadingId, setDownloadingId] = useState(null);
   const [search, setSearch] = useState('');
   const [statusTab, setStatusTab] = useState('all'); // all | drafts | active | converted
+  const [sectionTab, setSectionTab] = useState('proposals'); // proposals | po_quotes
+  const [poQuotesCount, setPoQuotesCount] = useState(0);
   const [errorState, setErrorState] = useState(null);
 
   // Fetch Quotes with auto-retry on transient network restart
@@ -90,6 +88,10 @@ export default function EpcQuotations() {
 
   useEffect(() => {
     fetchQuotes();
+    axiosInstance
+      .get('/india/v1/shop/po-quotes/my-requests', { params: { limit: 1 } })
+      .then((res) => setPoQuotesCount(res.data?.data?.pagination?.total || 0))
+      .catch(() => {});
   }, [fetchQuotes]);
 
   // Handle PDF Download
@@ -200,42 +202,36 @@ export default function EpcQuotations() {
         </div>
       </div>
 
-      {/* Top Section Switcher: Standard Quotations vs PO Quote Requests */}
-      <div className="flex items-center gap-2 p-1.5 bg-surface rounded-2xl border border-border w-fit">
+      {/* Section Switcher: Project Proposals vs Bulk PO Quote Requests */}
+      <div className="flex flex-wrap gap-2">
         <button
           type="button"
-          onClick={() => {
-            setMainSection('standard');
-            setSearchParams({});
-          }}
-          className={`px-4 py-2 rounded-xl text-xs font-black transition-all ${
-            mainSection === 'standard'
+          onClick={() => setSectionTab('proposals')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition ${
+            sectionTab === 'proposals'
               ? 'bg-primary text-white shadow-sm'
-              : 'text-text-secondary hover:text-text-primary'
+              : 'bg-surface border border-border text-text-secondary hover:text-text-primary'
           }`}
         >
-          Standard Quotations ({stats.total})
+          Project Proposals ({quotes.length})
         </button>
         <button
           type="button"
-          onClick={() => {
-            setMainSection('po_requests');
-            setSearchParams({ tab: 'po_requests' });
-          }}
-          className={`px-4 py-2 rounded-xl text-xs font-black transition-all ${
-            mainSection === 'po_requests'
-              ? 'bg-amber-600 text-white shadow-sm'
-              : 'text-text-secondary hover:text-text-primary'
+          onClick={() => setSectionTab('po_quotes')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition ${
+            sectionTab === 'po_quotes'
+              ? 'bg-amber-500 text-white shadow-sm'
+              : 'bg-surface border border-border text-text-secondary hover:text-text-primary'
           }`}
         >
-          PO Quote Requests (3-Month Lock)
+          Bulk PO Quote Requests ({poQuotesCount})
         </button>
       </div>
 
-      {mainSection === 'po_requests' ? (
+      {sectionTab === 'po_quotes' ? (
         <EpcPoQuotesSection />
       ) : (
-        <>
+      <>
       {/* KPI Stats Grid */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-surface p-4 rounded-xl border border-border shadow-xs">
@@ -545,7 +541,7 @@ export default function EpcQuotations() {
           })}
         </div>
       )}
-        </>
+      </>
       )}
     </div>
   );

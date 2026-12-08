@@ -383,13 +383,13 @@ export default function Dashboard() {
     const handleOrdersUpdated = (event) => {
       if (event?.detail && typeof event.detail === 'object') {
         const s = event.detail;
-        setSidebarBadges({
-          new_orders: s.new_orders || 0,
-          bos_kit_assembly: s.bos_kit_assembly || 0,
-          material_inward: 0,
-          out_for_delivery: s.out_for_delivery || 0,
-          track_delivery: s.track_delivery || 0
-        });
+        setSidebarBadges((prev) => ({
+          ...prev,
+          new_orders: s.new_orders ?? prev.new_orders ?? 0,
+          bos_kit_assembly: s.bos_kit_assembly ?? prev.bos_kit_assembly ?? 0,
+          out_for_delivery: s.out_for_delivery ?? prev.out_for_delivery ?? 0,
+          track_delivery: s.track_delivery ?? prev.track_delivery ?? 0,
+        }));
       } else {
         fetchBadgeCounts();
       }

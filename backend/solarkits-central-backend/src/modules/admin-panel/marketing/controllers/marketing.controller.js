@@ -1998,6 +1998,28 @@ const deleteCampaign = async (req, res) => {
   }
 };
 
+const verifyWhatsAppWebhook = (req, res) => {
+  const mode = req.query['hub.mode'];
+  const token = req.query['hub.verify_token'];
+  const challenge = req.query['hub.challenge'];
+  const expectedToken = process.env.META_WEBHOOK_VERIFY_TOKEN || 'solarkits_wa_verify_token';
+
+  if (mode === 'subscribe' && token === expectedToken) {
+    return res.status(200).send(challenge);
+  }
+  return res.status(403).json({ success: false, message: 'Webhook verification failed' });
+};
+
+const handleWhatsAppWebhook = async (req, res) => {
+  // Acknowledge Meta immediately to prevent retries
+  res.status(200).send('EVENT_RECEIVED');
+  try {
+    await whatsappService.processWhatsAppWebhookPayload(req.body || {});
+  } catch (err) {
+    console.error('❌ [WA_WEBHOOK_ERROR]', err.message);
+  }
+};
+
 const triggerLaunchCampaign = async (req, res) => {
   try {
     const result = await campaignService.launchCampaign(req.params.id, { req });
@@ -4499,23 +4521,26 @@ const getKitDemandGeo = async (req, res) => {
       category_id = '',
       subcategory_id = '',
       kit_id = '',
+      country_name = '',
       state_name = '',
       cluster_name = '',
       district_name = '',
-      consent_only = ''
+      consent_only = '',
+      epc_segment = 'all',
+      interest_group = 'all',
+      preference_status = 'submitted'
     } = req.query;
 
-    const prefQuery = {
-      deleted_at: null,
-      $or: [
-        { status: 'submitted' },
-        { 'selected_industry_ids.0': { $exists: true } },
-        { 'selected_kit_ids.0': { $exists: true } }
-      ]
-    };
-
-    const [prefs, clusters, geoResolver] = await Promise.all([
-      EpcPreference.find(prefQuery).lean(),
+    const [allPrefs, allRegisteredEpcs, activeOrders, clusters, geoResolver] = await Promise.all([
+      EpcPreference.find({ deleted_at: null }).lean(),
+      EpcAccount.find({ deleted_at: null })
+        .select('_id name company_name email whatsapp phone country_name primary_location state_name district_name epc_type is_verified verification_status kyc_status status')
+        .lean()
+        .catch(() => []),
+      EpcOrder.find({ order_status: { $nin: ['cancelled', 'rejected'] } })
+        .select('epc_id buyer_phone')
+        .lean()
+        .catch(() => []),
       FranchiseeCluster.find({ deleted_at: null, is_active: true })
         .select('cluster_name cluster_code state_name district_names')
         .lean()
@@ -4523,15 +4548,26 @@ const getKitDemandGeo = async (req, res) => {
       buildGeoAndClusterResolver().catch(() => null)
     ]);
 
-    const epcIds = Array.from(new Set(prefs.map((p) => p.epc_id).filter(Boolean)));
-    const epcAccounts = epcIds.length > 0
-      ? await EpcAccount.find({ _id: { $in: epcIds } })
-        .select('name company_name email whatsapp phone state_name district_name epc_type')
-        .lean()
-        .catch(() => [])
-      : [];
+    const buyerEpcIdSet = new Set();
+    const buyerPhoneSet = new Set();
+    for (const ord of activeOrders) {
+      if (ord.epc_id) buyerEpcIdSet.add(String(ord.epc_id));
+      const p10 = String(ord.buyer_phone || '').replace(/\D/g, '').slice(-10);
+      if (p10.length >= 10) buyerPhoneSet.add(p10);
+    }
 
-    const epcMap = new Map(epcAccounts.map((e) => [String(e._id), e]));
+    const prefByEpcId = new Map(allPrefs.map((p) => [String(p.epc_id), p]));
+    const isSubmittedPref = (p) =>
+      Boolean(p && (p.status === 'submitted' || (p.selected_industry_ids || []).length > 0 || (p.selected_kit_ids || []).length > 0));
+
+    const epcMap = new Map(allRegisteredEpcs.map((e) => [String(e._id), e]));
+    const countryOptionsSet = new Set();
+    const countryRegisteredMap = new Map();
+    for (const acc of allRegisteredEpcs) {
+      const cName = (acc.primary_location?.country || acc.country_name || 'India').trim() || 'India';
+      countryOptionsSet.add(cName);
+      countryRegisteredMap.set(cName, (countryRegisteredMap.get(cName) || 0) + 1);
+    }
     const districtToCluster = new Map();
     const districtClusterMap = {};
     for (const cl of clusters) {
@@ -4553,9 +4589,23 @@ const getKitDemandGeo = async (req, res) => {
     const districtOptionsMap = new Map();
 
     const enriched = [];
-    for (const pref of prefs) {
-      const acc = epcMap.get(String(pref.epc_id));
-      if (!acc) continue;
+    const submittedCountAll = allRegisteredEpcs.filter((acc) => isSubmittedPref(prefByEpcId.get(String(acc._id)))).length;
+
+    for (const acc of allRegisteredEpcs) {
+      const pref = prefByEpcId.get(String(acc._id)) || null;
+      const submitted = isSubmittedPref(pref);
+      if (preference_status === 'submitted' && !submitted) continue;
+      if (preference_status === 'pending' && submitted) continue;
+
+      const phone10 = String(acc.whatsapp || acc.phone || '').replace(/\D/g, '').slice(-10);
+      const isBuyer = buyerEpcIdSet.has(String(acc._id)) || (phone10.length >= 10 && buyerPhoneSet.has(phone10));
+      const hasVerified = Boolean(
+        acc.is_verified ||
+        String(acc.verification_status || '').toLowerCase() === 'verified' ||
+        String(acc.kyc_status || '').toLowerCase() === 'verified' ||
+        String(acc.status || '').toLowerCase() === 'verified'
+      );
+      const seg = isBuyer ? 'buyer' : hasVerified ? 'verified' : 'registered';
 
       const resolved = geoResolver
         ? geoResolver.resolve({ stateName: acc.state_name || '', districtName: acc.district_name || '' })
@@ -4568,14 +4618,14 @@ const getKitDemandGeo = async (req, res) => {
         districtToCluster.get(String(dist).trim().toLowerCase()) ||
         'Unassigned Cluster';
 
-      const indIds = (pref.selected_industry_ids || []).map(String);
-      const indNames = pref.selected_industry_names || [];
-      const catIds = (pref.selected_category_ids || []).map(String);
-      const catNames = pref.selected_category_names || [];
-      const subIds = (pref.selected_subcategory_ids || []).map(String);
-      const subNames = pref.selected_subcategory_names || [];
-      const kitIds = (pref.selected_kit_ids || []).map(String);
-      const kitNames = pref.selected_kit_names || [];
+      const indIds = (pref?.selected_industry_ids || []).map(String);
+      const indNames = pref?.selected_industry_names || [];
+      const catIds = (pref?.selected_category_ids || []).map(String);
+      const catNames = pref?.selected_category_names || [];
+      const subIds = (pref?.selected_subcategory_ids || []).map(String);
+      const subNames = pref?.selected_subcategory_names || [];
+      const kitIds = (pref?.selected_kit_ids || []).map(String);
+      const kitNames = pref?.selected_kit_names || [];
 
       indIds.forEach((id, i) => {
         if (id && !industryOptionsMap.has(id)) {
@@ -4606,6 +4656,9 @@ const getKitDemandGeo = async (req, res) => {
         districtOptionsMap.set(`${st}::${dist}`, { name: dist, state_name: st, cluster_name: clu });
       }
 
+      const cName = (pref?.country_name || acc.primary_location?.country || acc.country_name || 'India').trim() || 'India';
+      countryOptionsSet.add(cName);
+
       enriched.push({
         epc_id: String(acc._id),
         company_name: acc.company_name || acc.name || 'Solar EPC',
@@ -4613,22 +4666,34 @@ const getKitDemandGeo = async (req, res) => {
         email: (acc.email || '').trim().toLowerCase(),
         phone: acc.whatsapp || acc.phone || '',
         epc_type: acc.epc_type || '',
+        epc_segment: seg,
+        preference_status: submitted ? 'submitted' : 'pending',
+        country_name: cName,
         state_name: st,
         district_name: dist,
         cluster_name: clu,
-        email_marketing_consent: Boolean(pref.email_marketing_consent),
-        whatsapp_marketing_consent: Boolean(pref.whatsapp_marketing_consent),
+        email_marketing_consent: Boolean(pref?.email_marketing_consent),
+        whatsapp_marketing_consent: Boolean(pref?.whatsapp_marketing_consent),
         selected_industry_ids: indIds,
         selected_industry_names: indNames,
         selected_category_ids: catIds,
         selected_category_names: catNames,
         selected_subcategory_ids: subIds,
         selected_subcategory_names: subNames,
+        selected_project_type_ids: (pref?.selected_project_type_ids || []).map(String),
+        selected_project_type_names: pref?.selected_project_type_names || [],
         selected_kit_ids: kitIds,
         selected_kit_names: kitNames,
-        submitted_at: pref.submitted_at || pref.updated_at || pref.created_at
+        submitted_at: pref?.submitted_at || pref?.updated_at || pref?.created_at || acc.created_at
       });
     }
+
+    const hasInterest = (r, keywords) => {
+      const hay = [...r.selected_industry_names, ...r.selected_category_names, ...r.selected_kit_names]
+        .join(' ')
+        .toLowerCase();
+      return keywords.some((kw) => hay.includes(kw));
+    };
 
     const norm = (v) => String(v || '').trim().toLowerCase();
     const filtered = enriched.filter((r) => {
@@ -4636,9 +4701,20 @@ const getKitDemandGeo = async (req, res) => {
       if (category_id && !r.selected_category_ids.includes(String(category_id))) return false;
       if (subcategory_id && !r.selected_subcategory_ids.includes(String(subcategory_id))) return false;
       if (kit_id && !r.selected_kit_ids.includes(String(kit_id))) return false;
+      if (country_name && country_name !== 'ALL' && norm(r.country_name) !== norm(country_name)) return false;
       if (state_name && state_name !== 'ALL' && norm(r.state_name) !== norm(state_name)) return false;
       if (cluster_name && cluster_name !== 'ALL' && norm(r.cluster_name) !== norm(cluster_name)) return false;
       if (district_name && district_name !== 'ALL' && norm(r.district_name) !== norm(district_name)) return false;
+      if (epc_segment && epc_segment !== 'all' && r.epc_segment !== epc_segment) return false;
+      if (interest_group && interest_group !== 'all') {
+        const isRes = hasInterest(r, ['residential', 'home', 'rooftop']);
+        const isCom = hasInterest(r, ['commercial', 'business', 'office']);
+        const isInd = hasInterest(r, ['industrial', 'factory', 'warehouse']);
+        if (interest_group === 'residential' && !isRes) return false;
+        if (interest_group === 'commercial' && !isCom) return false;
+        if (interest_group === 'industrial' && !isInd) return false;
+        if (interest_group === 'other' && (isRes || isCom || isInd)) return false;
+      }
       if (['true', '1'].includes(String(consent_only).toLowerCase())) {
         if (!r.email_marketing_consent && !r.whatsapp_marketing_consent) return false;
       }
@@ -4646,10 +4722,20 @@ const getKitDemandGeo = async (req, res) => {
     });
 
     const industryStats = new Map();
+    const categoryStats = new Map();
+    const subcategoryStats = new Map();
     const kitStats = new Map();
+    const countryStats = new Map();
+    const projectTypeStats = new Map();
     const stateStats = new Map();
     const clusterStats = new Map();
     const districtStats = new Map();
+
+    const bumpSeg = (obj, seg) => {
+      if (seg === 'buyer') obj.buyer_count = (obj.buyer_count || 0) + 1;
+      else if (seg === 'verified') obj.verified_count = (obj.verified_count || 0) + 1;
+      else obj.registered_count = (obj.registered_count || 0) + 1;
+    };
 
     const bumpCount = (mapObj, key) => {
       mapObj.set(key, (mapObj.get(key) || 0) + 1);
@@ -4664,34 +4750,98 @@ const getKitDemandGeo = async (req, res) => {
       r.selected_industry_ids.forEach((id, i) => {
         const name = r.selected_industry_names[i] || id;
         if (!industryStats.has(id)) {
-          industryStats.set(id, { id, name, epc_count: 0, states: new Set(), kits: new Map() });
+          industryStats.set(id, { id, name, epc_count: 0, registered_count: 0, verified_count: 0, buyer_count: 0, states: new Set(), kits: new Map() });
         }
         const stObj = industryStats.get(id);
         stObj.epc_count += 1;
+        bumpSeg(stObj, r.epc_segment);
         if (r.state_name !== 'Unspecified State') stObj.states.add(r.state_name);
         r.selected_kit_names.forEach((kn) => bumpCount(stObj.kits, kn));
+      });
+
+      r.selected_category_ids.forEach((id, i) => {
+        const name = r.selected_category_names[i] || id;
+        if (!categoryStats.has(id)) {
+          categoryStats.set(id, {
+            id, name,
+            industry_ids: new Set(),
+            epc_count: 0, registered_count: 0, verified_count: 0, buyer_count: 0,
+            kits: new Map()
+          });
+        }
+        const cObj = categoryStats.get(id);
+        cObj.epc_count += 1;
+        bumpSeg(cObj, r.epc_segment);
+        r.selected_industry_ids.forEach((iid) => cObj.industry_ids.add(iid));
+        r.selected_kit_names.forEach((kn) => bumpCount(cObj.kits, kn));
+      });
+
+      r.selected_subcategory_ids.forEach((id, i) => {
+        const name = r.selected_subcategory_names[i] || id;
+        if (!subcategoryStats.has(id)) {
+          subcategoryStats.set(id, {
+            id, name,
+            category_ids: new Set(),
+            epc_count: 0, registered_count: 0, verified_count: 0, buyer_count: 0
+          });
+        }
+        const subObj = subcategoryStats.get(id);
+        subObj.epc_count += 1;
+        bumpSeg(subObj, r.epc_segment);
+        r.selected_category_ids.forEach((cid) => subObj.category_ids.add(cid));
       });
 
       r.selected_kit_ids.forEach((id, i) => {
         const name = r.selected_kit_names[i] || id;
         if (!kitStats.has(id)) {
-          kitStats.set(id, { id, name, epc_count: 0, states: new Map(), clusters: new Map(), industries: new Map() });
+          kitStats.set(id, { id, name, epc_count: 0, registered_count: 0, verified_count: 0, buyer_count: 0, states: new Map(), clusters: new Map(), industries: new Map() });
         }
         const kObj = kitStats.get(id);
         kObj.epc_count += 1;
+        bumpSeg(kObj, r.epc_segment);
         if (r.state_name !== 'Unspecified State') bumpCount(kObj.states, r.state_name);
         if (r.cluster_name !== 'Unassigned Cluster') bumpCount(kObj.clusters, r.cluster_name);
         r.selected_industry_names.forEach((inm) => bumpCount(kObj.industries, inm));
       });
 
       if (!stateStats.has(r.state_name)) {
-        stateStats.set(r.state_name, { name: r.state_name, epc_count: 0, industries: new Map(), kits: new Map(), kit_ids: new Set() });
+        stateStats.set(r.state_name, { name: r.state_name, country_name: r.country_name, epc_count: 0, registered_count: 0, verified_count: 0, buyer_count: 0, industries: new Map(), kits: new Map(), kit_ids: new Set() });
       }
       const sEntry = stateStats.get(r.state_name);
       sEntry.epc_count += 1;
+      bumpSeg(sEntry, r.epc_segment);
       r.selected_industry_names.forEach((inm) => bumpCount(sEntry.industries, inm));
       r.selected_kit_names.forEach((kn) => bumpCount(sEntry.kits, kn));
       r.selected_kit_ids.forEach((kid) => sEntry.kit_ids.add(kid));
+
+      // Country stats
+      if (!countryStats.has(r.country_name)) {
+        countryStats.set(r.country_name, { name: r.country_name, epc_count: 0, industries: new Map(), kits: new Map() });
+      }
+      const countryEntry = countryStats.get(r.country_name);
+      countryEntry.epc_count += 1;
+      r.selected_industry_names.forEach((inm) => bumpCount(countryEntry.industries, inm));
+      r.selected_kit_names.forEach((kn) => bumpCount(countryEntry.kits, kn));
+
+      // Project Type (Category) breakdown stats
+      const ptNames = r.selected_category_names.length > 0 ? r.selected_category_names : r.selected_project_type_names;
+      ptNames.forEach((ptName) => {
+        const indLabel = r.selected_industry_names[0] || 'General';
+        const ptKey = `${indLabel}::${ptName}::${r.country_name}::${r.state_name}`;
+        if (!projectTypeStats.has(ptKey)) {
+          projectTypeStats.set(ptKey, {
+            industry_name: indLabel,
+            project_type_name: ptName,
+            country_name: r.country_name,
+            state_name: r.state_name,
+            epc_count: 0,
+            kits: new Map(),
+          });
+        }
+        const ptEntry = projectTypeStats.get(ptKey);
+        ptEntry.epc_count += 1;
+        r.selected_kit_names.forEach((kn) => bumpCount(ptEntry.kits, kn));
+      });
 
       const clKey = `${r.state_name}::${r.cluster_name}`;
       if (!clusterStats.has(clKey)) {
@@ -4701,6 +4851,9 @@ const getKitDemandGeo = async (req, res) => {
           state_name: r.state_name,
           district_names: clMaster?.district_names || [],
           epc_count: 0,
+          registered_count: 0,
+          verified_count: 0,
+          buyer_count: 0,
           industries: new Map(),
           kits: new Map(),
           kit_ids: new Set()
@@ -4708,6 +4861,7 @@ const getKitDemandGeo = async (req, res) => {
       }
       const cEntry = clusterStats.get(clKey);
       cEntry.epc_count += 1;
+      bumpSeg(cEntry, r.epc_segment);
       r.selected_industry_names.forEach((inm) => bumpCount(cEntry.industries, inm));
       r.selected_kit_names.forEach((kn) => bumpCount(cEntry.kits, kn));
       r.selected_kit_ids.forEach((kid) => cEntry.kit_ids.add(kid));
@@ -4719,6 +4873,9 @@ const getKitDemandGeo = async (req, res) => {
           state_name: r.state_name,
           cluster_name: r.cluster_name,
           epc_count: 0,
+          registered_count: 0,
+          verified_count: 0,
+          buyer_count: 0,
           industries: new Map(),
           kits: new Map(),
           kit_ids: new Set()
@@ -4726,6 +4883,7 @@ const getKitDemandGeo = async (req, res) => {
       }
       const dEntry = districtStats.get(dKey);
       dEntry.epc_count += 1;
+      bumpSeg(dEntry, r.epc_segment);
       r.selected_industry_names.forEach((inm) => bumpCount(dEntry.industries, inm));
       r.selected_kit_names.forEach((kn) => bumpCount(dEntry.kits, kn));
       r.selected_kit_ids.forEach((kid) => dEntry.kit_ids.add(kid));
@@ -4734,7 +4892,11 @@ const getKitDemandGeo = async (req, res) => {
     const statesList = Array.from(stateStats.values())
       .map((s) => ({
         name: s.name,
+        country_name: s.country_name,
         epc_count: s.epc_count,
+        registered_count: s.registered_count || 0,
+        verified_count: s.verified_count || 0,
+        buyer_count: s.buyer_count || 0,
         unique_leads: s.epc_count,
         top_industries: topEntries(s.industries, 4),
         top_kits: topEntries(s.kits, 4),
@@ -4748,6 +4910,9 @@ const getKitDemandGeo = async (req, res) => {
         state_name: c.state_name,
         district_names: c.district_names,
         epc_count: c.epc_count,
+        registered_count: c.registered_count || 0,
+        verified_count: c.verified_count || 0,
+        buyer_count: c.buyer_count || 0,
         unique_leads: c.epc_count,
         top_industries: topEntries(c.industries, 4),
         top_kits: topEntries(c.kits, 4),
@@ -4761,6 +4926,9 @@ const getKitDemandGeo = async (req, res) => {
         state_name: d.state_name,
         cluster_name: d.cluster_name,
         epc_count: d.epc_count,
+        registered_count: d.registered_count || 0,
+        verified_count: d.verified_count || 0,
+        buyer_count: d.buyer_count || 0,
         unique_leads: d.epc_count,
         top_industries: topEntries(d.industries, 4),
         top_kits: topEntries(d.kits, 4),
@@ -4773,8 +4941,36 @@ const getKitDemandGeo = async (req, res) => {
         id: ind.id,
         name: ind.name,
         epc_count: ind.epc_count,
+        registered_count: ind.registered_count || 0,
+        verified_count: ind.verified_count || 0,
+        buyer_count: ind.buyer_count || 0,
         state_count: ind.states.size,
         top_kits: topEntries(ind.kits, 4)
+      }))
+      .sort((a, b) => b.epc_count - a.epc_count);
+
+    const byCategory = Array.from(categoryStats.values())
+      .map((cat) => ({
+        id: cat.id,
+        name: cat.name,
+        industry_ids: Array.from(cat.industry_ids),
+        epc_count: cat.epc_count,
+        registered_count: cat.registered_count || 0,
+        verified_count: cat.verified_count || 0,
+        buyer_count: cat.buyer_count || 0,
+        top_kits: topEntries(cat.kits, 4)
+      }))
+      .sort((a, b) => b.epc_count - a.epc_count);
+
+    const bySubcategory = Array.from(subcategoryStats.values())
+      .map((sub) => ({
+        id: sub.id,
+        name: sub.name,
+        category_ids: Array.from(sub.category_ids),
+        epc_count: sub.epc_count,
+        registered_count: sub.registered_count || 0,
+        verified_count: sub.verified_count || 0,
+        buyer_count: sub.buyer_count || 0
       }))
       .sort((a, b) => b.epc_count - a.epc_count);
 
@@ -4783,6 +4979,9 @@ const getKitDemandGeo = async (req, res) => {
         id: k.id,
         name: k.name,
         epc_count: k.epc_count,
+        registered_count: k.registered_count || 0,
+        verified_count: k.verified_count || 0,
+        buyer_count: k.buyer_count || 0,
         state_count: k.states.size,
         top_states: topEntries(k.states, 4),
         top_clusters: topEntries(k.clusters, 4),
@@ -4790,11 +4989,91 @@ const getKitDemandGeo = async (req, res) => {
       }))
       .sort((a, b) => b.epc_count - a.epc_count);
 
+    // Ensure every registered country appears in countriesList for Registered vs Submitted comparison
+    for (const [cName] of countryRegisteredMap.entries()) {
+      if (!countryStats.has(cName)) {
+        countryStats.set(cName, { name: cName, epc_count: 0, industries: new Map(), kits: new Map() });
+      }
+    }
+    const countriesList = Array.from(countryStats.values())
+      .map((c) => {
+        const regCount = countryRegisteredMap.get(c.name) || c.epc_count;
+        return {
+          name: c.name,
+          epc_count: c.epc_count,
+          registered_epcs: regCount,
+          submitted_epcs: c.epc_count,
+          pending_epcs: Math.max(0, regCount - c.epc_count),
+          unique_leads: c.epc_count,
+          top_industries: topEntries(c.industries, 4),
+          top_kits: topEntries(c.kits, 4),
+        };
+      })
+      .sort((a, b) => b.epc_count - a.epc_count);
+
+    const byProjectType = Array.from(projectTypeStats.values())
+      .map((p) => ({
+        industry_name: p.industry_name,
+        project_type_name: p.project_type_name,
+        kit_types: topEntries(p.kits, 3).map((k) => k.name),
+        epc_count: p.epc_count,
+        country_name: p.country_name,
+        state_name: p.state_name,
+      }))
+      .sort((a, b) => b.epc_count - a.epc_count);
+
+    const totalRegistered = allRegisteredEpcs.length;
+    const totalSubmittedAll = submittedCountAll;
+    const totalIndPrefs = filtered.reduce((sum, r) => sum + (r.selected_industry_ids?.length || 0), 0);
+    const totalPtPrefs = filtered.reduce(
+      (sum, r) => sum + ((r.selected_category_ids?.length || 0) + (r.selected_project_type_ids?.length || 0)),
+      0
+    );
+    const totalKitPrefs = filtered.reduce((sum, r) => sum + (r.selected_kit_ids?.length || 0), 0);
+
+    let residentialEpcs = 0;
+    let commercialEpcs = 0;
+    let industrialEpcs = 0;
+    let otherEpcs = 0;
+    for (const r of filtered) {
+      const labels = [
+        ...(r.selected_category_names || []),
+        ...(r.selected_industry_names || []),
+      ]
+        .join(' ')
+        .toLowerCase();
+      const hasRes = labels.includes('residential');
+      const hasCom = labels.includes('commercial');
+      const hasInd = labels.includes('industrial');
+      if (hasRes) residentialEpcs += 1;
+      if (hasCom) commercialEpcs += 1;
+      if (hasInd) industrialEpcs += 1;
+      if (!hasRes && !hasCom && !hasInd) otherEpcs += 1;
+    }
+
+    const segmentCounts = {
+      all: filtered.length,
+      registered: filtered.filter((r) => r.epc_segment === 'registered').length,
+      verified: filtered.filter((r) => r.epc_segment === 'verified').length,
+      buyer: filtered.filter((r) => r.epc_segment === 'buyer').length,
+    };
+
     return res.json({
       success: true,
       data: {
         kpis: {
+          total_registered_epcs: totalRegistered,
+          preferences_submitted: totalSubmittedAll,
+          preferences_pending: Math.max(0, totalRegistered - totalSubmittedAll),
           total_epcs_with_prefs: filtered.length,
+          total_industry_preferences: totalIndPrefs,
+          total_project_type_preferences: totalPtPrefs,
+          total_kit_preferences: totalKitPrefs,
+          residential_epcs: residentialEpcs,
+          commercial_epcs: commercialEpcs,
+          industrial_epcs: industrialEpcs,
+          other_epcs: otherEpcs,
+          segment_counts: segmentCounts,
           total_industries: byIndustry.length,
           total_kits_demanded: byKit.length,
           states_covered: statesList.filter((s) => s.name !== 'Unspecified State').length,
@@ -4808,12 +5087,17 @@ const getKitDemandGeo = async (req, res) => {
           categories: Array.from(categoryOptionsMap.values()).sort((a, b) => a.name.localeCompare(b.name)),
           subcategories: Array.from(subcategoryOptionsMap.values()).sort((a, b) => a.name.localeCompare(b.name)),
           kits: Array.from(kitOptionsMap.values()).sort((a, b) => a.name.localeCompare(b.name)),
+          countries: Array.from(countryOptionsSet).sort(),
           states: Array.from(stateOptionsSet).sort(),
           clusters: Array.from(clusterOptionsMap.values()).sort((a, b) => a.name.localeCompare(b.name)),
           districts: Array.from(districtOptionsMap.values()).sort((a, b) => a.name.localeCompare(b.name))
         },
         by_industry: byIndustry,
+        by_category: byCategory,
+        by_subcategory: bySubcategory,
         by_kit: byKit,
+        by_project_type: byProjectType,
+        countries: countriesList,
         states: statesList,
         clusters: clustersList,
         districts: districtsList,
@@ -4964,5 +5248,7 @@ module.exports = {
   getUnsubscribedList,
   suppressContact,
   resubscribeContact,
+  verifyWhatsAppWebhook,
+  handleWhatsAppWebhook,
   ...segmentGroupsController
 };

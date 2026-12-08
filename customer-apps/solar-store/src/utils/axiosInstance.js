@@ -148,15 +148,18 @@ axiosInstance.interceptors.response.use(
         processQueue(null);
         return axiosInstance(originalRequest);
       } catch (refreshError) {
-        // Refresh also failed — clear stale session data and reject.
+        // Refresh failed — clear stale session data only on explicit auth rejection (401/403), not transient network errors.
         processQueue(refreshError);
-        try {
-          sessionStorage.removeItem("user");
-          sessionStorage.removeItem("access_token");
-          sessionStorage.removeItem("refresh_token");
-          localStorage.removeItem("access_token");
-          localStorage.removeItem("refresh_token");
-        } catch (_) {}
+        const rStatus = refreshError?.response?.status;
+        if (rStatus === 401 || rStatus === 403) {
+          try {
+            sessionStorage.removeItem("user");
+            sessionStorage.removeItem("access_token");
+            sessionStorage.removeItem("refresh_token");
+            localStorage.removeItem("access_token");
+            localStorage.removeItem("refresh_token");
+          } catch (_) {}
+        }
 
         return Promise.reject(refreshError);
       } finally {

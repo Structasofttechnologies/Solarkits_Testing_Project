@@ -290,7 +290,7 @@ export default function KitFinderWizard({ onSelectKit }) {
             {/* Image */}
             <div className="h-44 bg-surface rounded-xl p-3 border border-border flex items-center justify-center overflow-hidden">
               <img
-                src={matchingKit.kitImage || "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=400&auto=format&fit=crop&q=80"}
+                src={matchingKit.kitImage || null}
                 alt={matchingKit.kitName}
                 className="w-full h-full object-contain"
               />

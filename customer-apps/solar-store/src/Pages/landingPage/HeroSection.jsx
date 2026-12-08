@@ -178,8 +178,8 @@ export default function HeroSection({ heroConfig }) {
                     )}
                     {slide.cta2 && slide.cta2.label && !/buy\s*now|calculate\s*savings/i.test(slide.cta2.label) && (
                       <a
-                        href={slide.cta2.href || "#calculator"}
-                        onClick={(e) => handleCtaClick(e, slide.cta2.href, slide.cta2.label)}
+                        href={slide.cta2.href || "/shop"}
+                        onClick={(e) => handleCtaClick(e, slide.cta2.href || "/shop", slide.cta2.label)}
                         className="flex items-center gap-2 px-5 sm:px-6 py-3 sm:py-3.5 bg-white/15 hover:bg-white/25 backdrop-blur-sm text-white font-semibold text-sm sm:text-base rounded-xl border border-white/30 transition-all duration-300"
                       >
                         {slide.cta2.label}

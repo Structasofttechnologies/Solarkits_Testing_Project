@@ -93,7 +93,7 @@ async function insertApprovedComboKits() {
       const newSku = await ProductSku.create({
         product_id: prod._id,
         sku_code: skuCode,
-        image: "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=400&auto=format&fit=crop&q=80"
+        image: null
       });
       console.log(`   ✨ Created SKU: ${skuCode} (${newSku._id})`);
       return newSku._id;
@@ -175,7 +175,7 @@ async function insertApprovedComboKits() {
         capacity: 3,
         inverter_tolerance: 10,
         inverter_mode: "single",
-        kit_image: "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=800&auto=format&fit=crop&q=80",
+        kit_image: null,
         order_quantities: [1, 5, 10, 25],
         base_components: [
           {

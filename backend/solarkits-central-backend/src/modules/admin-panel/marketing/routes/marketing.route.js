@@ -31,12 +31,14 @@ const marketing_auth = async (req, res, next) => {
   });
 };
 
-// ── Public Routes (Tracking Redirect & One-Click Unsubscribe) ──
+// ── Public Routes (Tracking Redirect, One-Click Unsubscribe & Meta WhatsApp Webhook) ──
 router.get('/t/:code', controller.handleShortUrl);
 router.get('/c/:payload', controller.handleCtaClick);
 router.head('/c/:payload', controller.handleCtaClick);
 router.get('/unsubscribe', controller.handleUnsubscribe);
 router.post('/unsubscribe', controller.handleUnsubscribe);
+router.get('/whatsapp/webhook', controller.verifyWhatsAppWebhook);
+router.post('/whatsapp/webhook', controller.handleWhatsAppWebhook);
 
 // ── Protected Admin Marketing Endpoints ──
 router.use(marketing_auth);

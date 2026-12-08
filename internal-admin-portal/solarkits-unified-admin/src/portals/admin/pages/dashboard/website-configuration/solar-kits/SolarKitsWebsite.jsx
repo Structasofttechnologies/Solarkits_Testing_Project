@@ -50,6 +50,7 @@ const DEFAULT_SOLARKITS_STATE = {
     cta_primary: { label: "Explore Solar Kits", href: "#products" },
     cta_secondary: { label: "Talk to Expert", href: "#contact" },
     trust_badges: ["✅ 100% Genuine Tier-1 Hardware", "📦 Same-Day Dispatch", "🛡️ 25-Yr Performance Warranty", "📋 Official GST Invoices"],
+    slides: [],
     stats: [
       { value: "10,000+", label: "Kits Delivered", sub: "Pan-India" },
       { value: "50MW+", label: "Clean Capacity", sub: "Installed" },
@@ -587,6 +588,68 @@ export default function SolarKitsWebsite() {
     }));
   };
 
+  // ── Hero Banner Slides Helpers ─────────────────────────────────────────────
+  const handleAddHeroSlide = () => {
+    const newSlide = {
+      id: `slide_${Date.now()}`,
+      imageUrl: "",
+      buttonLabel: "",
+      kw: "",
+      isFranchise: false,
+      ctaUrl: "",
+    };
+    setSections((prev) => ({
+      ...prev,
+      hero: {
+        ...prev.hero,
+        slides: [...(prev.hero?.slides || []), newSlide],
+      },
+    }));
+  };
+
+  const handleUpdateHeroSlide = (idx, field, val) => {
+    setSections((prev) => {
+      const slides = [...(prev.hero?.slides || [])];
+      slides[idx] = { ...slides[idx], [field]: val };
+      return {
+        ...prev,
+        hero: { ...prev.hero, slides },
+      };
+    });
+  };
+
+  const handleUploadHeroSlideImage = (idx, file) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        handleUpdateHeroSlide(idx, "imageUrl", reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleUpdateHeroSlideFields = (idx, patch) => {
+    setSections((prev) => {
+      const slides = [...(prev.hero?.slides || [])];
+      slides[idx] = { ...slides[idx], ...patch };
+      return {
+        ...prev,
+        hero: { ...prev.hero, slides },
+      };
+    });
+  };
+
+  const handleDeleteHeroSlide = (idx) => {
+    setSections((prev) => ({
+      ...prev,
+      hero: {
+        ...prev.hero,
+        slides: (prev.hero?.slides || []).filter((_, i) => i !== idx),
+      },
+    }));
+  };
+
   // ── Testimonials Helpers ───────────────────────────────────────────────────
   const handleAddTestimonial = () => {
     const newTestimonial = {
@@ -860,6 +923,24 @@ export default function SolarKitsWebsite() {
                 }
                 className="w-full px-3 py-2 bg-surface border border-border rounded-lg text-xs font-bold text-amber-600"
               />
+              <label className="text-[10px] font-bold text-text-secondary uppercase block mt-2 mb-1">
+                Primary CTA URL
+              </label>
+              <input
+                type="text"
+                value={sections.hero?.cta_primary?.href || ""}
+                onChange={(e) =>
+                  setSections((prev) => ({
+                    ...prev,
+                    hero: {
+                      ...prev.hero,
+                      cta_primary: { ...prev.hero?.cta_primary, href: e.target.value },
+                    },
+                  }))
+                }
+                placeholder="e.g. https://store.solarkits.in/shop or #products"
+                className="w-full px-3 py-2 bg-surface border border-border rounded-lg text-xs text-text-primary"
+              />
             </div>
 
             <div>
@@ -880,7 +961,216 @@ export default function SolarKitsWebsite() {
                 }
                 className="w-full px-3 py-2 bg-surface border border-border rounded-lg text-xs font-bold text-text-primary"
               />
+              <label className="text-[10px] font-bold text-text-secondary uppercase block mt-2 mb-1">
+                Secondary CTA URL
+              </label>
+              <input
+                type="text"
+                value={sections.hero?.cta_secondary?.href || ""}
+                onChange={(e) =>
+                  setSections((prev) => ({
+                    ...prev,
+                    hero: {
+                      ...prev.hero,
+                      cta_secondary: { ...prev.hero?.cta_secondary, href: e.target.value },
+                    },
+                  }))
+                }
+                placeholder="e.g. https://franchise.solarkits.in or #contact"
+                className="w-full px-3 py-2 bg-surface border border-border rounded-lg text-xs text-text-primary"
+              />
             </div>
+          </div>
+
+          {/* Hero Banner Carousel Slides Manager */}
+          <div className="p-5 rounded-xl border border-border bg-surface-hover space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="text-xs font-bold text-text-secondary uppercase tracking-wider">
+                  Hero Banner Carousel Slides ({sections.hero?.slides?.length || 0})
+                </h4>
+                <p className="text-[11px] text-text-secondary mt-0.5">
+                  Upload banner image (file or URL) and choose its CTA button label &amp; redirect link.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleAddHeroSlide}
+                className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-primary text-white text-xs font-bold shadow-xs cursor-pointer"
+              >
+                <FiPlus size={14} /> Add Banner Slide
+              </button>
+            </div>
+
+            {(sections.hero?.slides || []).length === 0 ? (
+              <div className="p-6 text-center rounded-xl border border-dashed border-border bg-surface text-xs text-text-secondary">
+                No hero banner slides configured yet. Click <strong>+ Add Banner Slide</strong> to upload one.
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {(sections.hero?.slides || []).map((slide, idx) => {
+                  const linkType = slide.ctaUrl
+                    ? "custom"
+                    : slide.isFranchise
+                      ? "franchise"
+                      : slide.kw
+                        ? "store_kw"
+                        : "store_all";
+
+                  return (
+                    <div key={slide.id || idx} className="p-4 rounded-xl bg-surface border border-border space-y-3">
+                      <div className="flex items-center justify-between border-b border-border pb-2">
+                        <span className="text-xs font-extrabold text-primary">Banner Slide #{idx + 1}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteHeroSlide(idx)}
+                          className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50 cursor-pointer flex items-center gap-1 text-[11px] font-bold"
+                        >
+                          <FiTrash2 size={13} /> Remove
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div className="md:col-span-2">
+                          <label className="text-[10px] font-bold text-text-secondary uppercase block mb-1">
+                            Banner Image (Upload File or Paste URL) *
+                          </label>
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            <label className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-primary text-white text-xs font-bold cursor-pointer hover:opacity-95 shrink-0">
+                              <FiPlus size={14} />
+                              <span>Upload Image File</span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  if (f) handleUploadHeroSlideImage(idx, f);
+                                  e.target.value = "";
+                                }}
+                              />
+                            </label>
+                            <input
+                              type="text"
+                              value={slide.imageUrl || slide.url || ""}
+                              onChange={(e) => handleUpdateHeroSlide(idx, "imageUrl", e.target.value)}
+                              placeholder="Or paste image URL (https://...)"
+                              className="flex-1 px-3 py-2 bg-surface-hover border border-border rounded-lg text-xs text-text-primary"
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="text-[10px] font-bold text-text-secondary uppercase block mb-1">
+                            CTA Button Label
+                          </label>
+                          <input
+                            type="text"
+                            value={slide.buttonLabel || ""}
+                            onChange={(e) => handleUpdateHeroSlide(idx, "buttonLabel", e.target.value)}
+                            placeholder="e.g. BUY 1 kW KIT NOW / BECOME A FRANCHISEE"
+                            className="w-full px-3 py-2 bg-surface-hover border border-border rounded-lg text-xs font-bold text-amber-600"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="text-[10px] font-bold text-text-secondary uppercase block mb-1">
+                            Button Redirect Link
+                          </label>
+                          <select
+                            value={linkType}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              if (val === "store_all") {
+                                handleUpdateHeroSlideFields(idx, { isFranchise: false, kw: "", ctaUrl: "" });
+                              } else if (val === "store_kw") {
+                                handleUpdateHeroSlideFields(idx, { isFranchise: false, kw: slide.kw || "1", ctaUrl: "" });
+                              } else if (val === "franchise") {
+                                handleUpdateHeroSlideFields(idx, { isFranchise: true, kw: "", ctaUrl: "" });
+                              } else if (val === "custom") {
+                                handleUpdateHeroSlideFields(idx, { isFranchise: false, kw: "", ctaUrl: slide.ctaUrl || "https://" });
+                              }
+                            }}
+                            className="w-full px-3 py-2 bg-surface-hover border border-border rounded-lg text-xs font-bold text-text-primary"
+                          >
+                            <option value="store_all">Solar Store — All Kits (/shop)</option>
+                            <option value="store_kw">Solar Store — Specific kW (/shop?kw=...)</option>
+                            <option value="franchise">Franchise Portal (franchise.solarkits.in)</option>
+                            <option value="custom">Custom URL</option>
+                          </select>
+                        </div>
+
+                        {linkType === "store_kw" && (
+                          <div>
+                            <label className="text-[10px] font-bold text-text-secondary uppercase block mb-1">
+                              Target kW (/shop?kw=)
+                            </label>
+                            <input
+                              type="text"
+                              value={slide.kw ?? ""}
+                              onChange={(e) => handleUpdateHeroSlide(idx, "kw", e.target.value)}
+                              placeholder="e.g. 1, 2, 3"
+                              className="w-full px-3 py-2 bg-surface-hover border border-border rounded-lg text-xs text-text-primary"
+                            />
+                          </div>
+                        )}
+
+                        {linkType === "custom" && (
+                          <div className="md:col-span-2">
+                            <label className="text-[10px] font-bold text-text-secondary uppercase block mb-1">
+                              Custom Redirect URL
+                            </label>
+                            <input
+                              type="text"
+                              value={slide.ctaUrl || ""}
+                              onChange={(e) => handleUpdateHeroSlide(idx, "ctaUrl", e.target.value)}
+                              placeholder="https://..."
+                              className="w-full px-3 py-2 bg-surface-hover border border-border rounded-lg text-xs text-text-primary"
+                            />
+                          </div>
+                        )}
+
+                        <div>
+                          <label className="text-[10px] font-bold text-text-secondary uppercase block mb-1">
+                            Secondary Button Label (Optional)
+                          </label>
+                          <input
+                            type="text"
+                            value={slide.secondaryButtonLabel || ""}
+                            onChange={(e) => handleUpdateHeroSlide(idx, "secondaryButtonLabel", e.target.value)}
+                            placeholder="e.g. Become a Solarkits Franchisee"
+                            className="w-full px-3 py-2 bg-surface-hover border border-border rounded-lg text-xs font-bold text-text-primary"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="text-[10px] font-bold text-text-secondary uppercase block mb-1">
+                            Secondary Button URL (Optional)
+                          </label>
+                          <input
+                            type="text"
+                            value={slide.secondaryButtonUrl || ""}
+                            onChange={(e) => handleUpdateHeroSlide(idx, "secondaryButtonUrl", e.target.value)}
+                            placeholder="https://franchise.solarkits.in or /shop"
+                            className="w-full px-3 py-2 bg-surface-hover border border-border rounded-lg text-xs text-text-primary"
+                          />
+                        </div>
+                      </div>
+
+                      {(slide.imageUrl || slide.url) && (
+                        <div className="pt-1">
+                          <img
+                            src={slide.imageUrl || slide.url}
+                            alt={`Banner Slide ${idx + 1}`}
+                            className="w-full max-h-48 rounded-xl border border-border object-contain bg-slate-950/5"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Marquee Ticker Manager */}

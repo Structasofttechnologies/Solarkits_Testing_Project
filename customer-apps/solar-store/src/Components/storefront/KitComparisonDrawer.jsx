@@ -116,7 +116,7 @@ export default function KitComparisonDrawer({
                           </button>
                           <div className="h-28 bg-slate-50 dark:bg-slate-800/50 rounded-xl p-2 border border-border flex items-center justify-center overflow-hidden">
                             <img
-                              src={kit.kitImage || "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=300&auto=format&fit=crop&q=80"}
+                              src={kit.kitImage || null}
                               alt={kit.kitName}
                               className="w-full h-full object-contain"
                             />

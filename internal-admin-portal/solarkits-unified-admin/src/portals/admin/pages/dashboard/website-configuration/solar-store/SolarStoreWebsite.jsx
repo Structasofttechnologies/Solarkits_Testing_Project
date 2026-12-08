@@ -36,7 +36,7 @@ import {
   FiDollarSign,
   FiTruck,
 } from "react-icons/fi";
-import { FaStore, FaBoxOpen, FaHandshake, FaComments, FaFire, FaBolt, FaSyncAlt } from "react-icons/fa";
+import { FaStore, FaBoxOpen, FaComments, FaFire, FaBolt, FaSyncAlt } from "react-icons/fa";
 import axios from "axios";
 import { authHeaderObj } from "@/app/authHeader";
 import {
@@ -493,6 +493,7 @@ export default function SolarStoreWebsite() {
 
   // ── Industry Types & Project Types Integration ─────────────────────────────
   const [industryTypes, setIndustryTypes] = useState(DEFAULT_INDUSTRY_TYPES);
+  const [allIndustryTypes, setAllIndustryTypes] = useState(DEFAULT_INDUSTRY_TYPES.map((i) => ({ ...i, is_active: true })));
   const [loadingIndustries, setLoadingIndustries] = useState(false);
   const [selectedIndustryToAdd, setSelectedIndustryToAdd] = useState("");
 
@@ -500,7 +501,7 @@ export default function SolarStoreWebsite() {
     setLoadingIndustries(true);
     try {
       const res = await axios.get(
-        `${API_URL}/industry-types/list?active_only=true&unique_id=ADM_PROJ_TYPES&req_for=view`,
+        `${API_URL}/industry-types/list?unique_id=ADM_PROJ_TYPES&req_for=view`,
         { headers: authHeaderObj() }
       ).catch(() => null);
 
@@ -525,13 +526,16 @@ export default function SolarStoreWebsite() {
             industry_slug: ind.slug,
             name: ind.name,
             label: ind.code || ind.name,
+            is_active: ind.is_active !== false,
             count: subCount > 0 ? `${subCount}+ Sub-types` : "Complete Range",
             desc: ind.description || `Certified solar systems and engineering kits for ${ind.name} applications.`,
             icon_type: ind.slug?.includes('agri') ? 'agriculture' : ind.slug?.includes('ev') ? 'zap' : ind.slug?.includes('storage') ? 'package' : 'sun',
             subcategories_preview: catNames.slice(0, 3).join(' • ') || 'Full Industrial Range'
           };
         });
-        setIndustryTypes(mapped);
+        const activeOnly = mapped.filter((i) => i.is_active !== false);
+        setAllIndustryTypes(mapped);
+        setIndustryTypes(activeOnly);
 
         // Only seed categories.items if not configured at all (never overwrite admin edits/deletions)
         setSections((prev) => {
@@ -540,7 +544,7 @@ export default function SolarStoreWebsite() {
               ...prev,
               categories: {
                 ...prev.categories,
-                items: mapped
+                items: activeOnly
               }
             };
           }
@@ -715,11 +719,10 @@ export default function SolarStoreWebsite() {
           loaded.featured_products.items = DEFAULT_NATIONAL_BEST_SELLERS;
         }
 
-        // Auto-upgrade legacy dummy categories to master industry types
-        const cats = loaded.categories?.items || [];
-        const isDummyCats = cats.some(c => c.name === 'On-Grid Solar Kits' && !cats.some(x => x.name?.includes('Solar PV')));
-        const isMissingRural = !cats.some(x => (x.name || '').toLowerCase().includes('rural'));
-        if (isDummyCats || cats.length < 7 || isMissingRural) {
+        // Auto-upgrade legacy dummy categories only if items is missing or still holds legacy dummy labels
+        const cats = loaded.categories?.items;
+        const isDummyCats = Array.isArray(cats) && cats.some(c => c.name === 'On-Grid Solar Kits' && !cats.some(x => x.name?.includes('Solar PV')));
+        if (!Array.isArray(cats) || isDummyCats) {
           loaded.categories.items = DEFAULT_INDUSTRY_TYPES;
         }
 
@@ -1281,44 +1284,6 @@ export default function SolarStoreWebsite() {
     }));
   };
 
-  // ── Brand Helpers ──────────────────────────────────────────────────────────
-  const handleAddBrand = () => {
-    const newBrand = {
-      id: Date.now(),
-      name: "New Partner Brand",
-      type: "Solar Kit Partner",
-      description: "Certified component manufacturer integrated in complete SolarKits.",
-    };
-    setSections((prev) => ({
-      ...prev,
-      brands: {
-        ...prev.brands,
-        items: [...(prev.brands?.items || []), newBrand],
-      },
-    }));
-  };
-
-  const handleUpdateBrand = (idx, field, value) => {
-    setSections((prev) => {
-      const items = [...(prev.brands?.items || [])];
-      items[idx] = { ...items[idx], [field]: value };
-      return {
-        ...prev,
-        brands: { ...prev.brands, items },
-      };
-    });
-  };
-
-  const handleDeleteBrand = (idx) => {
-    setSections((prev) => ({
-      ...prev,
-      brands: {
-        ...prev.brands,
-        items: (prev.brands?.items || []).filter((_, i) => i !== idx),
-      },
-    }));
-  };
-
   // ── Testimonial Helpers ────────────────────────────────────────────────────
   const handleAddTestimonial = () => {
     const newTestimonial = {
@@ -1463,16 +1428,15 @@ export default function SolarStoreWebsite() {
       )}
 
       {/* Section Navigation Tabs */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5">
         {[
           { id: "hero", label: "1. Hero Slides", icon: <FiMonitor /> },
           { id: "categories", label: "2. Categories", icon: <FaBoxOpen /> },
           { id: "featured_products", label: "3. Bestselling Kits", icon: <FiShoppingCart /> },
           { id: "why_choose", label: "4. Why Us", icon: <FiAward /> },
-          { id: "brands", label: "5. Brands", icon: <FaHandshake /> },
-          { id: "testimonials", label: "6. Reviews", icon: <FaComments /> },
-          { id: "footer", label: "7. Footer & Desk", icon: <FiPhone /> },
-          { id: "policies", label: "8. Legal & Policies", icon: <FiShield /> },
+          { id: "testimonials", label: "5. Reviews", icon: <FaComments /> },
+          { id: "footer", label: "6. Footer & Desk", icon: <FiPhone /> },
+          { id: "policies", label: "7. Legal & Policies", icon: <FiShield /> },
         ].map((tab) => {
           const isActive = activeTab === tab.id;
           return (
@@ -1973,23 +1937,39 @@ export default function SolarStoreWebsite() {
       {/* ── Tab 2: Categories ────────────────────────────────────────── */}
       {activeTab === "categories" && (
         <div className="bg-surface border border-border rounded-2xl p-6 shadow-sm space-y-6">
-          <div className="border-b border-border pb-4 flex items-center justify-between">
+          <div className="border-b border-border pb-4 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-lg font-bold text-text-primary flex items-center gap-2">
                 <FaBoxOpen className="text-primary" size={20} />
                 <span>Product Categories Ribbons</span>
               </h3>
               <p className="text-xs text-text-secondary mt-0.5">
-                Customize category cards, kit count counters, badges, and headline copy.
+                Customize category cards, kit count counters, badges, and headline copy. Deactivated industries in Product Configurations are automatically hidden on the live store.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={handleAddCategory}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary text-white hover:opacity-95 font-bold text-xs shadow-sm transition-all cursor-pointer"
-            >
-              <FiPlus /> Add Category Card
-            </button>
+            <div className="flex items-center gap-3">
+              <label className="flex items-center gap-2 text-xs font-bold text-text-primary cursor-pointer bg-surface-hover px-3 py-1.5 rounded-xl border border-border">
+                <input
+                  type="checkbox"
+                  checked={sections.categories?.enabled !== false}
+                  onChange={(e) =>
+                    setSections((prev) => ({
+                      ...prev,
+                      categories: { ...prev.categories, enabled: e.target.checked },
+                    }))
+                  }
+                  className="rounded accent-primary"
+                />
+                <span>Show on Storefront</span>
+              </label>
+              <button
+                type="button"
+                onClick={handleAddCategory}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary text-white hover:opacity-95 font-bold text-xs shadow-sm transition-all cursor-pointer"
+              >
+                <FiPlus /> Add Category Card
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 p-4 rounded-xl bg-surface-hover border border-border">
@@ -2118,11 +2098,37 @@ export default function SolarStoreWebsite() {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-              {(sections.categories?.items || []).map((cat, idx) => (
+              {(sections.categories?.items || []).map((cat, idx) => {
+                const catId = String(cat.industry_id || cat.id || "").toLowerCase();
+                const catSlug = String(cat.industry_slug || cat.slug || "").toLowerCase();
+                const catName = String(cat.name || "").trim().toLowerCase();
+                const matchedInd = allIndustryTypes.find((ind) => {
+                  const iId = String(ind.industry_id || ind.id || "").toLowerCase();
+                  const iSlug = String(ind.industry_slug || ind.slug || "").toLowerCase();
+                  const iName = String(ind.name || "").trim().toLowerCase();
+                  return (
+                    (catId && (catId === iId || catId === iSlug)) ||
+                    (catSlug && catSlug === iSlug) ||
+                    (catName && iName && (catName === iName || catName.includes(iName) || iName.includes(catName)))
+                  );
+                });
+                const isDeactivated = matchedInd && matchedInd.is_active === false;
+
+                return (
                 <div
                   key={cat.id || idx}
-                  className="p-4 rounded-xl border border-border bg-surface shadow-xs space-y-3 relative group"
+                  className={`p-4 rounded-xl border shadow-xs space-y-3 relative group transition-all ${
+                    isDeactivated
+                      ? "border-red-300 bg-red-50/20 opacity-65 grayscale"
+                      : "border-border bg-surface"
+                  }`}
                 >
+                  {isDeactivated && (
+                    <div className="flex items-center justify-between gap-2 px-2.5 py-1 rounded-lg bg-red-600 text-white text-[10px] font-black uppercase tracking-wider shadow-xs">
+                      <span>Deactivated</span>
+                      <span className="text-[9px] font-semibold opacity-90 normal-case">Hidden on Store</span>
+                    </div>
+                  )}
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-black text-text-secondary bg-surface-hover px-2 py-0.5 rounded">
                       #{idx + 1}
@@ -2201,7 +2207,8 @@ export default function SolarStoreWebsite() {
                     />
                   </div>
                 </div>
-              ))}
+                );
+              })}
 
               <button
                 type="button"
@@ -2937,7 +2944,7 @@ export default function SolarStoreWebsite() {
       {/* ── Tab 4: Why Choose Us ─────────────────────────────────────── */}
       {activeTab === "why_choose" && (
         <div className="bg-surface border border-border rounded-2xl p-6 shadow-sm space-y-6">
-          <div className="border-b border-border pb-4 flex items-center justify-between">
+          <div className="border-b border-border pb-4 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-lg font-bold text-text-primary flex items-center gap-2">
                 <FiAward className="text-amber-500" size={20} />
@@ -2947,16 +2954,49 @@ export default function SolarStoreWebsite() {
                 Manage the 6 value pillars highlighting warranty, certifications, pan-India delivery, and EMI.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={handleAddFeature}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary text-white hover:opacity-95 font-bold text-xs shadow-sm transition-all cursor-pointer"
-            >
-              <FiPlus /> Add Advantage Card
-            </button>
+            <div className="flex items-center gap-3">
+              <label className="flex items-center gap-2 text-xs font-bold text-text-primary cursor-pointer bg-surface-hover px-3 py-1.5 rounded-xl border border-border">
+                <input
+                  type="checkbox"
+                  checked={sections.why_choose?.enabled !== false}
+                  onChange={(e) =>
+                    setSections((prev) => ({
+                      ...prev,
+                      why_choose: { ...prev.why_choose, enabled: e.target.checked },
+                    }))
+                  }
+                  className="rounded accent-primary"
+                />
+                <span>Show on Storefront</span>
+              </label>
+              <button
+                type="button"
+                onClick={handleAddFeature}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary text-white hover:opacity-95 font-bold text-xs shadow-sm transition-all cursor-pointer"
+              >
+                <FiPlus /> Add Advantage Card
+              </button>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-xl bg-surface-hover border border-border">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 p-4 rounded-xl bg-surface-hover border border-border">
+            <div>
+              <label className="text-[10px] font-bold text-text-secondary uppercase block mb-1">
+                Badge Text
+              </label>
+              <input
+                type="text"
+                value={sections.why_choose?.badge_text || ""}
+                onChange={(e) =>
+                  setSections((prev) => ({
+                    ...prev,
+                    why_choose: { ...prev.why_choose, badge_text: e.target.value },
+                  }))
+                }
+                placeholder="Why SolarKits?"
+                className="w-full px-3 py-2 bg-surface border border-border rounded-lg text-xs font-bold text-text-primary"
+              />
+            </div>
             <div>
               <label className="text-[10px] font-bold text-text-secondary uppercase block mb-1">
                 Main Heading
@@ -3054,125 +3094,7 @@ export default function SolarStoreWebsite() {
         </div>
       )}
 
-      {/* ── Tab 5: Brand Partners ────────────────────────────────────── */}
-      {activeTab === "brands" && (
-        <div className="bg-surface border border-border rounded-2xl p-6 shadow-sm space-y-6">
-          <div className="border-b border-border pb-4 flex items-center justify-between">
-            <div>
-              <h3 className="text-lg font-bold text-text-primary flex items-center gap-2">
-                <FaHandshake className="text-primary" size={20} />
-                <span>Tier-1 Brand Partners Carousel</span>
-              </h3>
-              <p className="text-xs text-text-secondary mt-0.5">
-                Manage partner manufacturers (Waaree, Adani, Tata, Vikram, Sungrow, Growatt, etc.).
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={handleAddBrand}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary text-white hover:opacity-95 font-bold text-xs shadow-sm transition-all cursor-pointer"
-            >
-              <FiPlus /> Add Partner Brand
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-xl bg-surface-hover border border-border">
-            <div>
-              <label className="text-[10px] font-bold text-text-secondary uppercase block mb-1">
-                Section Heading
-              </label>
-              <input
-                type="text"
-                value={sections.brands?.heading || ""}
-                onChange={(e) =>
-                  setSections((prev) => ({
-                    ...prev,
-                    brands: { ...prev.brands, heading: e.target.value },
-                  }))
-                }
-                className="w-full px-3 py-2 bg-surface border border-border rounded-lg text-xs font-bold text-text-primary"
-              />
-            </div>
-
-            <div>
-              <label className="text-[10px] font-bold text-text-secondary uppercase block mb-1">
-                CTA Button Text
-              </label>
-              <input
-                type="text"
-                value={sections.brands?.cta_label || ""}
-                onChange={(e) =>
-                  setSections((prev) => ({
-                    ...prev,
-                    brands: { ...prev.brands, cta_label: e.target.value },
-                  }))
-                }
-                className="w-full px-3 py-2 bg-surface border border-border rounded-lg text-xs text-primary font-bold"
-              />
-            </div>
-          </div>
-
-          {/* Brands list */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {(sections.brands?.items || []).map((brand, idx) => (
-              <div
-                key={brand.id || idx}
-                className="p-4 rounded-xl border border-border bg-surface shadow-xs space-y-3 relative group"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-black text-text-secondary bg-surface-hover px-2 py-0.5 rounded">
-                    #{idx + 1}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteBrand(idx)}
-                    className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50 transition-colors"
-                  >
-                    <FiTrash2 size={14} />
-                  </button>
-                </div>
-
-                <div>
-                  <label className="text-[10px] font-bold text-text-secondary block">
-                    Brand Name
-                  </label>
-                  <input
-                    type="text"
-                    value={brand.name}
-                    onChange={(e) => handleUpdateBrand(idx, "name", e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-surface-hover border border-border rounded-lg text-xs font-bold text-text-primary"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-[10px] font-bold text-text-secondary block">
-                    Short Description
-                  </label>
-                  <input
-                    type="text"
-                    value={brand.description}
-                    onChange={(e) => handleUpdateBrand(idx, "description", e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-surface-hover border border-border rounded-lg text-xs text-text-secondary"
-                  />
-                </div>
-              </div>
-            ))}
-
-            <button
-              type="button"
-              onClick={handleAddBrand}
-              className="p-6 rounded-xl border-2 border-dashed border-primary/40 hover:border-primary bg-primary/5 hover:bg-primary/10 flex flex-col items-center justify-center gap-2 text-primary font-bold text-xs transition-all cursor-pointer min-h-[160px]"
-            >
-              <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center text-primary text-lg">
-                <FiPlus size={20} />
-              </div>
-              <span className="font-bold text-sm">+ Add Brand Partner</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* ── Tab 6: Customer Stories & Ratings ───────────────────────── */}
+      {/* ── Tab 5: Customer Stories & Ratings ───────────────────────── */}
       {activeTab === "testimonials" && (
         <div className="bg-surface border border-border rounded-2xl p-6 shadow-sm space-y-6">
           <div className="border-b border-border pb-4 flex items-center justify-between">

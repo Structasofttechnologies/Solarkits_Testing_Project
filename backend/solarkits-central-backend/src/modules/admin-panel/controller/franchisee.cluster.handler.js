@@ -11,8 +11,79 @@ const {
 const { CmsUser } = require('../models/user_db');
 const { GeoLevel1, GeoLevel2, Level1, Level2 } = require('../models/geolocation_db');
 const { invalidateGoalCache } = require('../services/franchisee.goal.service');
+const { cleanGeoToken, DISTRICT_SPELLING_ALIASES } = require('../marketing/services/segmentGeo.service');
 const StateLevel = GeoLevel1 || Level1;
 const DistrictLevel = GeoLevel2 || Level2;
+
+/**
+ * Auto-assigns unassigned EPCs (EpcCompany & EpcAccount) whose state + district
+ * fall inside a newly created/updated cluster. Non-fatal if any sub-query fails.
+ */
+const syncUnassignedEpcsForCluster = async (cluster) => {
+  if (!cluster || !cluster._id) return { epcCompaniesUpdated: 0, epcAccountsUpdated: 0 };
+  try {
+    const { EpcAccount } = require('../models/india_solarshop_db');
+    const { EpcCompany } = require('../models/india_core_db');
+
+    const distIds = Array.isArray(cluster.district_ids) ? cluster.district_ids : [];
+    const distNames = Array.isArray(cluster.district_names) ? cluster.district_names.filter(Boolean) : [];
+    const escapeRx = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const distRegexes = distNames.map((n) => new RegExp(`^${escapeRx(n.trim())}$`, 'i'));
+    const stateRegex = cluster.state_name ? new RegExp(`^${escapeRx(cluster.state_name.trim())}$`, 'i') : null;
+
+    const distOr = [];
+    if (distIds.length > 0) distOr.push({ district_id: { $in: distIds } });
+    if (distRegexes.length > 0) distOr.push({ district_name: { $in: distRegexes } });
+    if (distOr.length === 0) return { epcCompaniesUpdated: 0, epcAccountsUpdated: 0 };
+
+    let epcCompaniesUpdated = 0;
+    if (EpcCompany) {
+      const epcQuery = {
+        deleted_at: null,
+        $or: [{ cluster_id: null }, { cluster_id: { $exists: false } }],
+        $and: [{ $or: distOr }],
+      };
+      const stateConds = [];
+      if (stateRegex) stateConds.push({ state_name: stateRegex });
+      if (cluster.state_id) stateConds.push({ working_states: cluster.state_id });
+      if (stateConds.length > 0) {
+        epcQuery.$and.push({ $or: stateConds });
+      }
+      const resCo = await EpcCompany.updateMany(epcQuery, {
+        $set: {
+          cluster_id: cluster._id,
+          cluster_name: cluster.cluster_name,
+          cluster_code: cluster.cluster_code,
+        },
+        $addToSet: { cluster_ids: cluster._id },
+      });
+      epcCompaniesUpdated = Number(resCo?.modifiedCount || 0);
+    }
+
+    let epcAccountsUpdated = 0;
+    if (EpcAccount) {
+      const accQuery = {
+        deleted_at: null,
+        $or: [{ cluster_id: null }, { cluster_id: { $exists: false } }],
+        $and: [{ $or: distOr }],
+      };
+      if (cluster.state_id) {
+        accQuery.$and.push({
+          $or: [{ state_id: cluster.state_id }, ...(stateRegex ? [{ state_name: stateRegex }] : [])],
+        });
+      }
+      const resAcc = await EpcAccount.updateMany(accQuery, {
+        $set: { cluster_id: cluster._id },
+      });
+      epcAccountsUpdated = Number(resAcc?.modifiedCount || 0);
+    }
+
+    return { epcCompaniesUpdated, epcAccountsUpdated };
+  } catch (err) {
+    console.warn('Note: syncUnassignedEpcsForCluster warning:', err.message);
+    return { epcCompaniesUpdated: 0, epcAccountsUpdated: 0 };
+  }
+};
 
 let verifyToken = null;
 try {
@@ -260,14 +331,14 @@ exports.create_cluster = async (req, res) => {
     const stateDoc = await StateLevel.findById(state_id).lean();
     const state_name = stateDoc ? stateDoc.name : 'Unknown State';
 
-    // Optional regional warehouse lookup (clusters are independent of warehouse existence)
+    // Optional regional warehouse lookup (cluster creation is independent of state warehouse)
     const { CompanyWarehouse } = require('../models/company_warehouse_db');
     const existingWarehouse = await CompanyWarehouse.findOne({
       level_1: state_id,
       deleted_at: null,
     }).lean();
 
-    // Auto-inherit warehouse staff if a regional warehouse already exists and has staff assigned
+    // Auto-inherit warehouse staff if a state warehouse already has staff assigned
     const warehouseStaff = existingWarehouse?.assigned_staff_users || [];
     const isStaffed = warehouseStaff.length > 0;
 
@@ -325,34 +396,32 @@ exports.create_cluster = async (req, res) => {
 
     await cluster.save();
 
-    // Automatically link new cluster to the regional warehouse mapping if a warehouse exists
-    if (existingWarehouse) {
-      try {
-        const { WarehouseClusterMapping } = require('../models/core_db');
-        await WarehouseClusterMapping.updateMany(
-          {
-            $or: [
-              { warehouse_id: existingWarehouse._id },
-              { warehouse_code: existingWarehouse.warehouse_code }
-            ],
-            deleted_at: null
-          },
-          {
-            $addToSet: {
-              franchise_cluster_ids: cluster._id,
-              franchise_clusters: {
-                cluster_id: cluster._id,
-                cluster_code: cluster.cluster_code,
-                cluster_name: cluster.cluster_name,
-                state_name: cluster.state_name,
-                district_names: cluster.district_names
-              }
+    // Automatically link new cluster to the regional warehouse mapping
+    try {
+      const { WarehouseClusterMapping } = require('../models/core_db');
+      await WarehouseClusterMapping.updateMany(
+        {
+          $or: [
+            { warehouse_id: existingWarehouse._id },
+            { warehouse_code: existingWarehouse.warehouse_code }
+          ],
+          deleted_at: null
+        },
+        {
+          $addToSet: {
+            franchise_cluster_ids: cluster._id,
+            franchise_clusters: {
+              cluster_id: cluster._id,
+              cluster_code: cluster.cluster_code,
+              cluster_name: cluster.cluster_name,
+              state_name: cluster.state_name,
+              district_names: cluster.district_names
             }
           }
-        );
-      } catch (mapErr) {
-        console.warn('Note: Mapping sync on cluster creation:', mapErr.message);
-      }
+        }
+      );
+    } catch (mapErr) {
+      console.warn('Note: Mapping sync on cluster creation:', mapErr.message);
     }
 
     if (goal_config) {
@@ -362,6 +431,8 @@ exports.create_cluster = async (req, res) => {
         console.error('Error syncing goal config on create:', gErr);
       }
     }
+
+    await syncUnassignedEpcsForCluster(cluster);
 
     return res.status(201).json({
       status: 'success',
@@ -609,6 +680,8 @@ exports.update_cluster = async (req, res) => {
         console.error('Error syncing goal config on update:', gErr);
       }
     }
+
+    await syncUnassignedEpcsForCluster(cluster);
 
     return res.status(200).json({
       status: 'success',
@@ -1281,6 +1354,392 @@ exports.get_unstaffed_clusters = async (req, res) => {
     });
   } catch (err) {
     console.error('Error in get_unstaffed_clusters:', err);
+    return res.status(500).json({ status: 'error', message: err.message || 'Internal server error.' });
+  }
+};
+
+/**
+ * 11. Bulk Import Franchisee Clusters from Dynamic Bulk Upload Modal (CSV / Excel)
+ * Accepts { clusters: [...], default_settings: {...} }
+ */
+exports.bulk_import_clusters = async (req, res) => {
+  try {
+    const rows = Array.isArray(req.body?.clusters) ? req.body.clusters : [];
+    const defaults = req.body?.default_settings || {};
+
+    if (rows.length === 0) {
+      return res.status(400).json({ status: 'error', message: 'No cluster rows provided for bulk import.' });
+    }
+
+    const normalizeGeoToken = (val) =>
+      String(val || '')
+        .toLowerCase()
+        .replace(/&/g, ' and ')
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const sortedTokenKey = (val) =>
+      normalizeGeoToken(val)
+        .split(' ')
+        .filter(Boolean)
+        .sort()
+        .join(' ');
+
+    const parseBool = (val, fallback = false) => {
+      if (typeof val === 'boolean') return val;
+      const s = String(val ?? '').trim().toLowerCase();
+      if (['true', '1', 'yes', 'y'].includes(s)) return true;
+      if (['false', '0', 'no', 'n'].includes(s)) return false;
+      return fallback;
+    };
+
+    const normalizeHexColor = (val, fallback = '#2563eb') => {
+      const s = String(val || '').trim();
+      if (/^#[0-9a-fA-F]{6}$/.test(s) || /^#[0-9a-fA-F]{3}$/.test(s)) return s;
+      if (/^[0-9a-fA-F]{6}$/.test(s)) return `#${s}`;
+      return fallback;
+    };
+
+    // Load all states once for fast resolution
+    const allStates = await StateLevel.find({}).lean();
+    const stateById = new Map();
+    const stateByNorm = new Map();
+    for (const st of allStates) {
+      stateById.set(String(st._id), st);
+      if (st.name) stateByNorm.set(normalizeGeoToken(st.name), st);
+      if (st.iso2) stateByNorm.set(normalizeGeoToken(st.iso2), st);
+    }
+
+    const resolveStateDoc = (stateName, stateId) => {
+      if (stateId && stateById.has(String(stateId))) return stateById.get(String(stateId));
+      const norm = normalizeGeoToken(stateName);
+      if (!norm) return null;
+      if (stateByNorm.has(norm)) return stateByNorm.get(norm);
+      const compact = norm.replace(/\s+/g, '');
+      for (const st of allStates) {
+        const stNorm = normalizeGeoToken(st.name);
+        if (stNorm.replace(/\s+/g, '') === compact) return st;
+        if (stNorm.includes(norm) || norm.includes(stNorm)) return st;
+      }
+      return null;
+    };
+
+    // Cache districts & regional warehouse per stateId
+    const districtCache = new Map();
+    const warehouseCache = new Map();
+    const { CompanyWarehouse } = require('../models/company_warehouse_db');
+    const { WarehouseClusterMapping } = require('../models/core_db');
+
+    const getStateDistricts = async (stateId) => {
+      const key = String(stateId);
+      if (districtCache.has(key)) return districtCache.get(key);
+      const docs = await DistrictLevel.find({
+        $or: [{ level_1: stateId }, { state_id: stateId }],
+      }).lean();
+      districtCache.set(key, docs);
+      return docs;
+    };
+
+    const getStateWarehouse = async (stateId) => {
+      const key = String(stateId);
+      if (warehouseCache.has(key)) return warehouseCache.get(key);
+      const wh = await CompanyWarehouse.findOne({ level_1: stateId, deleted_at: null }).lean();
+      warehouseCache.set(key, wh || null);
+      return wh || null;
+    };
+
+    const matchDistrictDoc = (rawName, stateDistricts) => {
+      const norm = normalizeGeoToken(rawName);
+      if (!norm) return null;
+      // 1. Exact normalized match
+      let found = stateDistricts.find((d) => normalizeGeoToken(d.name) === norm);
+      if (found) return found;
+      // 2. Space-insensitive match (e.g., Banas Kantha -> Banaskantha)
+      const compact = norm.replace(/\s+/g, '');
+      found = stateDistricts.find((d) => normalizeGeoToken(d.name).replace(/\s+/g, '') === compact);
+      if (found) return found;
+      // 3. Token-order insensitive match (e.g., 24 Paraganas North -> North 24 Parganas)
+      const sorted = sortedTokenKey(rawName);
+      found = stateDistricts.find((d) => sortedTokenKey(d.name) === sorted);
+      if (found) return found;
+      // 4. Canonical spelling alias match (e.g., Ahmadabad -> Ahmedabad, Dohad -> Dahod)
+      const geoTok = cleanGeoToken(rawName);
+      const aliased = DISTRICT_SPELLING_ALIASES[geoTok] || geoTok;
+      found = stateDistricts.find((d) => {
+        const dTok = cleanGeoToken(d.name);
+        return dTok === aliased || (DISTRICT_SPELLING_ALIASES[dTok] || dTok) === aliased;
+      });
+      if (found) return found;
+      return null;
+    };
+
+    let added = 0;
+    let duplicate = 0;
+    let failed = 0;
+    const skipped_details = [];
+    const warnings = [];
+    const created_clusters = [];
+
+    for (let idx = 0; idx < rows.length; idx++) {
+      const row = rows[idx] || {};
+      const rowNum = idx + 1;
+      const clusterName = String(row.cluster_name || '').trim();
+      const rawStateName = String(row.state_name || defaults.default_state || '').trim();
+      const rawStateId = row.state_id || defaults.default_state_id || '';
+      const rawDistrictsStr = String(row.districts || row.district_names || '').trim();
+
+      if (!clusterName) {
+        failed++;
+        skipped_details.push({ row_number: rowNum, cluster_name: '(blank)', reason: 'Cluster Name is required' });
+        continue;
+      }
+
+      const stateDoc = resolveStateDoc(rawStateName, rawStateId);
+      if (!stateDoc) {
+        failed++;
+        skipped_details.push({
+          row_number: rowNum,
+          cluster_name: clusterName,
+          reason: `State "${rawStateName || rawStateId}" not found in Geolocation database`,
+        });
+        continue;
+      }
+
+      const districtTokens = rawDistrictsStr
+        .split(/[;|,]+/)
+        .map((d) => d.trim())
+        .filter(Boolean);
+
+      if (districtTokens.length === 0) {
+        failed++;
+        skipped_details.push({ row_number: rowNum, cluster_name: clusterName, reason: 'At least one district is required' });
+        continue;
+      }
+
+      const stateDistricts = await getStateDistricts(stateDoc._id);
+      const matchedDistrictIds = [];
+      const matchedDistrictNames = [];
+      const unmatchedDistricts = [];
+
+      for (const token of districtTokens) {
+        const doc = matchDistrictDoc(token, stateDistricts);
+        if (doc) {
+          if (!matchedDistrictIds.some((id) => String(id) === String(doc._id))) {
+            matchedDistrictIds.push(doc._id);
+            matchedDistrictNames.push(doc.name);
+          }
+        } else {
+          unmatchedDistricts.push(token);
+          // Preserve 2024/new district names in district_names so EPCs with these districts still auto-assign
+          if (!matchedDistrictNames.some((n) => n.toLowerCase() === token.toLowerCase())) {
+            matchedDistrictNames.push(token);
+          }
+        }
+      }
+
+      if (matchedDistrictIds.length === 0) {
+        failed++;
+        skipped_details.push({
+          row_number: rowNum,
+          cluster_name: clusterName,
+          reason: `No districts matched in ${stateDoc.name} (${unmatchedDistricts.join(', ')})`,
+        });
+        continue;
+      }
+
+      if (unmatchedDistricts.length > 0) {
+        warnings.push({
+          row_number: rowNum,
+          cluster_name: clusterName,
+          unmatched_districts: unmatchedDistricts,
+        });
+      }
+
+      // Check duplicate cluster_name or cluster_code
+      const safeNameRegex = clusterName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const requestedCode = String(row.cluster_code || '').trim().toUpperCase();
+      const dupQuery = requestedCode
+        ? {
+            $or: [
+              { cluster_name: { $regex: new RegExp(`^${safeNameRegex}$`, 'i') } },
+              { cluster_code: requestedCode },
+            ],
+            deleted_at: null,
+          }
+        : {
+            cluster_name: { $regex: new RegExp(`^${safeNameRegex}$`, 'i') },
+            deleted_at: null,
+          };
+
+      const existingCluster = await FranchiseeCluster.findOne(dupQuery).lean();
+      if (existingCluster) {
+        duplicate++;
+        skipped_details.push({
+          row_number: rowNum,
+          cluster_name: clusterName,
+          reason: `Already exists (${existingCluster.cluster_name} / ${existingCluster.cluster_code})`,
+        });
+        continue;
+      }
+
+      const allowShared = parseBool(
+        row.is_shared_territory_allowed,
+        parseBool(defaults.default_is_shared_territory_allowed, false)
+      );
+
+      const exclusivityCheck = await checkDistrictExclusivity(matchedDistrictIds, null, allowShared);
+      if (exclusivityCheck.hasConflict) {
+        duplicate++;
+        skipped_details.push({
+          row_number: rowNum,
+          cluster_name: clusterName,
+          reason: exclusivityCheck.message,
+        });
+        continue;
+      }
+
+      const cluster_code = requestedCode || (await generateClusterCode(stateDoc._id));
+      const existingWarehouse = await getStateWarehouse(stateDoc._id);
+      const warehouseStaff = existingWarehouse?.assigned_staff_users || [];
+      const isStaffed = warehouseStaff.length > 0;
+
+      const allowedStatuses = ['available', 'reserved', 'allotted', 'inactive'];
+      const rawStatus = String(row.status || defaults.default_status || 'available').trim().toLowerCase();
+      const status = allowedStatuses.includes(rawStatus) ? rawStatus : 'available';
+
+      const parseNumOrFallback = (val, fallback) => {
+        if (val === undefined || val === null || String(val).trim() === '') return fallback;
+        const n = Number(val);
+        return Number.isFinite(n) && n >= 0 ? n : fallback;
+      };
+
+      const setupFee = parseNumOrFallback(row.setup_fee ?? defaults.default_setup_fee, 100000);
+      const renewalFee = parseNumOrFallback(row.renewal_fee ?? defaults.default_renewal_fee, 10000);
+      const securityDeposit = parseNumOrFallback(row.security_deposit ?? defaults.default_security_deposit, 25000);
+      const rawYears = parseNumOrFallback(row.agreement_duration_years ?? defaults.default_agreement_duration_years, 2);
+      const agreementYears = rawYears >= 1 && rawYears <= 10 ? rawYears : 2;
+
+      const cluster = new FranchiseeCluster({
+        cluster_name: clusterName,
+        cluster_code,
+        country_id: stateDoc.level_0 || new mongoose.Types.ObjectId(),
+        country_name: 'India',
+        state_id: stateDoc._id,
+        state_name: stateDoc.name,
+        district_ids: matchedDistrictIds,
+        district_names: matchedDistrictNames,
+        franchisee_store_type: 'district_wise_franchisee_store',
+        status,
+        color_code: normalizeHexColor(row.color_code, '#2563eb'),
+        assigned_staff_users: warehouseStaff,
+        staffing_status: isStaffed ? 'staffed' : 'unassigned',
+        setup_fee_config: {
+          setup_fee: setupFee,
+          agreement_duration_years: agreementYears,
+          renewal_fee: renewalFee,
+          security_deposit: securityDeposit,
+          additional_charges: [],
+        },
+        effective_date: new Date(),
+        is_shared_territory_allowed: allowShared,
+        audit_history: [
+          {
+            user_id: req.user?._id || null,
+            user_name: req.user?.full_name || 'Admin',
+            action: 'CREATED',
+            timestamp: new Date(),
+            new_state: {
+              cluster_name: clusterName,
+              cluster_code,
+              districts: matchedDistrictNames,
+              status,
+            },
+            reason: String(row.notes || 'Bulk cluster CSV import').trim() || 'Bulk cluster CSV import',
+          },
+        ],
+        created_by: req.user?._id || null,
+      });
+
+      try {
+        await cluster.save();
+        added++;
+        created_clusters.push({ _id: cluster._id, cluster_name: cluster.cluster_name, cluster_code: cluster.cluster_code });
+        await syncUnassignedEpcsForCluster(cluster);
+      } catch (saveErr) {
+        failed++;
+        skipped_details.push({
+          row_number: rowNum,
+          cluster_name: clusterName,
+          reason: saveErr.message || 'Validation failed while saving cluster',
+        });
+        continue;
+      }
+
+      if (existingWarehouse) {
+        try {
+          await WarehouseClusterMapping.updateMany(
+            {
+              $or: [
+                { warehouse_id: existingWarehouse._id },
+                { warehouse_code: existingWarehouse.warehouse_code },
+              ],
+              deleted_at: null,
+            },
+            {
+              $addToSet: {
+                franchise_cluster_ids: cluster._id,
+                franchise_clusters: {
+                  cluster_id: cluster._id,
+                  cluster_code: cluster.cluster_code,
+                  cluster_name: cluster.cluster_name,
+                  state_name: cluster.state_name,
+                  district_names: cluster.district_names,
+                },
+              },
+            }
+          );
+        } catch (mapErr) {
+          console.warn('Mapping sync on bulk cluster create:', mapErr.message);
+        }
+      }
+
+      const monthlyTarget = row.monthly_kits_target ?? defaults.default_monthly_kits_target;
+      const annualTarget = row.annual_kits_target ?? defaults.default_annual_kits_target;
+      const epcGoal = row.annual_epc_goal ?? defaults.default_annual_epc_goal;
+      if (monthlyTarget !== undefined || annualTarget !== undefined || epcGoal !== undefined) {
+        try {
+          await syncClusterGoalConfig(
+            cluster,
+            {
+              monthly_kits_target: Number(monthlyTarget || 500),
+              annual_kits_target: Number(annualTarget || Number(monthlyTarget || 500) * 12),
+              annual_epc_goal: Number(epcGoal || 50),
+              reason: 'Bulk cluster import goal setup',
+            },
+            req.user?._id
+          );
+        } catch (gErr) {
+          console.warn('Goal sync warning on bulk import:', gErr.message);
+        }
+      }
+    }
+
+    return res.status(200).json({
+      status: 'success',
+      message: `Bulk import complete: ${added} cluster(s) created, ${duplicate} skipped (existing/conflict), ${failed} failed.`,
+      summary: {
+        total: rows.length,
+        added,
+        duplicate,
+        failed,
+      },
+      skipped_details,
+      warnings,
+      created_clusters,
+    });
+  } catch (err) {
+    console.error('Error in bulk_import_clusters:', err);
     return res.status(500).json({ status: 'error', message: err.message || 'Internal server error.' });
   }
 };

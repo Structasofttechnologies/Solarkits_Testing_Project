@@ -985,11 +985,47 @@ const extractYouTubeId = (urlOrId) => {
   return match ? match[1] : '';
 };
 
+// ── Helper: Filter out category/industry cards whose IndustryType is deactivated ──
+const filterInactiveIndustryCards = async (sections) => {
+  if (!sections || !sections.categories || !Array.isArray(sections.categories.items)) {
+    return sections;
+  }
+  try {
+    const { IndustryType } = require('../models/core_db');
+    const allIndustries = await IndustryType.find({ deleted_at: null })
+      .select('name slug code is_active')
+      .lean();
+    const inactiveMatchers = allIndustries.filter((ind) => ind.is_active === false);
+    if (inactiveMatchers.length > 0) {
+      sections.categories.items = sections.categories.items.filter((card) => {
+        const cardId = String(card.industry_id || card.id || '').toLowerCase();
+        const cardSlug = String(card.industry_slug || card.slug || '').toLowerCase();
+        const cardName = String(card.name || '').trim().toLowerCase();
+        const isInactive = inactiveMatchers.some((ind) => {
+          const iId = String(ind._id || '').toLowerCase();
+          const iSlug = String(ind.slug || '').toLowerCase();
+          const iName = String(ind.name || '').trim().toLowerCase();
+          return (
+            (cardId && (cardId === iId || cardId === iSlug)) ||
+            (cardSlug && cardSlug === iSlug) ||
+            (cardName && iName && (cardName === iName || cardName.includes(iName) || iName.includes(cardName)))
+          );
+        });
+        return !isInactive;
+      });
+    }
+  } catch (indErr) {
+    console.warn('filterInactiveIndustryCards warning:', indErr.message);
+  }
+  return sections;
+};
+
 // ── GET Content (Admin & Public) ──────────────────────────────────────────────
 exports.get_content = async (req, res) => {
   try {
     const rawKey = req.params.websiteKey || req.params.website_key || 'franchise';
     const website_key = normalizeKey(rawKey);
+    const isPublicRequest = req.path.startsWith('/public/') || req.originalUrl.includes('/public/');
     
     let doc = await WebsiteContent.findOne({ website_key }).lean();
 
@@ -1006,6 +1042,9 @@ exports.get_content = async (req, res) => {
           sections: {},
         });
       }
+      if (doc && typeof doc.toObject === 'function') {
+        doc = doc.toObject();
+      }
     }
 
     // Only backfill completely missing top-level sections without overwriting admin edits/deletions
@@ -1015,12 +1054,20 @@ exports.get_content = async (req, res) => {
         doc.sections.header = DEFAULT_SOLAR_STORE_CONTENT.sections.header;
         needsSave = true;
       }
+      if (!doc.sections.why_choose) {
+        doc.sections.why_choose = DEFAULT_SOLAR_STORE_CONTENT.sections.why_choose;
+        needsSave = true;
+      }
       if (!doc.sections.policies || !doc.sections.policies.privacy_policy) {
         doc.sections.policies = DEFAULT_SOLAR_STORE_CONTENT.sections.policies;
         needsSave = true;
       }
       if (needsSave) {
         await WebsiteContent.updateOne({ _id: doc._id }, { $set: { sections: doc.sections } }).catch(() => {});
+      }
+
+      if (isPublicRequest) {
+        await filterInactiveIndustryCards(doc.sections);
       }
     }
 
@@ -1165,6 +1212,12 @@ exports.get_public_solar_store_content = async (req, res) => {
     if (!sections.header) {
       sections.header = DEFAULT_SOLAR_STORE_CONTENT.sections.header;
     }
+    if (!sections.why_choose) {
+      sections.why_choose = DEFAULT_SOLAR_STORE_CONTENT.sections.why_choose;
+    }
+
+    // Filter out any category/industry cards whose linked IndustryType is deactivated in Product Configurations
+    await filterInactiveIndustryCards(sections);
 
     return res.status(200).json({
       status: 'success',

@@ -223,12 +223,15 @@ export default function FeaturedProducts({ productsConfig }) {
   const selectedDistrict = useSelector((state) => state.slice?.selectedDistrict);
   const selectedPincode = useSelector((state) => state.slice?.selectedPincode);
 
-  const [pincodeInput, setPincodeInput] = useState(selectedPincode || "");
+  const [pincodeInput, setPincodeInput] = useState("");
   const [isResolving, setIsResolving] = useState(false);
   const [pincodeError, setPincodeError] = useState("");
   const [resolvedLoc, setResolvedLoc] = useState(null);
   const [areaKits, setAreaKits] = useState([]);
   const [isAreaSearchActive, setIsAreaSearchActive] = useState(false);
+  const [loadingAreaKits, setLoadingAreaKits] = useState(false);
+  const [areaEmptyReason, setAreaEmptyReason] = useState(null);
+  const [areaSearchQuery, setAreaSearchQuery] = useState({ pincode: "", districtId: "", stateId: "" });
 
   // Regional Dropdown Selector States
   const [filterMode, setFilterMode] = useState("pincode"); // "pincode" | "dropdown"
@@ -307,47 +310,50 @@ export default function FeaturedProducts({ productsConfig }) {
     fetchPincodes();
   }, [selectedDropdownDistrict, districtsList]);
 
-  // Sync input if redux changes out of band
-  useEffect(() => {
-    if (selectedPincode && selectedPincode !== pincodeInput) {
-      setPincodeInput(selectedPincode);
-    }
-  }, [selectedPincode]);
-
-  // Load area kits whenever user explicitly activates area search
+  // Load area kits whenever user explicitly activates area search in this section
   useEffect(() => {
     let isMounted = true;
     const fetchAreaBestSellers = async () => {
       if (!isAreaSearchActive) {
         return;
       }
-      const pin = selectedPincode;
-      const distId = selectedDistrict?.id || selectedDistrict?._id;
-      if (!pin && !distId) {
+      const { pincode: pin, districtId: distId, stateId: stId } = areaSearchQuery;
+      if (!pin && !distId && !stId) {
         setAreaKits([]);
-        setResolvedLoc(null);
+        setAreaEmptyReason(null);
         return;
       }
+      setLoadingAreaKits(true);
+      setAreaEmptyReason(null);
       try {
         const params = {};
         if (pin) params.pincode = pin;
         if (distId) params.district_id = distId;
+        if (stId) params.state_id = stId;
 
         const res = await axiosInstance.get("/india/v1/shop/best-sellers", { params });
         if (isMounted && res.data?.success) {
-          setAreaKits(res.data.data || []);
+          const kits = res.data.data || [];
+          setAreaKits(kits);
+          setAreaEmptyReason(kits.length === 0 ? (res.data.empty_reason || "no_kits_activated") : null);
           if (res.data.location) {
-            setResolvedLoc(res.data.location);
+            setResolvedLoc((prev) => ({ ...prev, ...res.data.location }));
           }
         }
       } catch (err) {
         console.warn("Could not load area best sellers:", err.message);
+        if (isMounted) {
+          setAreaKits([]);
+          setAreaEmptyReason("no_kits_activated");
+        }
+      } finally {
+        if (isMounted) setLoadingAreaKits(false);
       }
     };
 
     fetchAreaBestSellers();
     return () => { isMounted = false; };
-  }, [isAreaSearchActive, selectedPincode, selectedDistrict?.id, selectedDistrict?._id]);
+  }, [isAreaSearchActive, areaSearchQuery]);
 
   // Handle direct pincode submit
   const handlePincodeSubmit = async (e, directPin) => {
@@ -387,6 +393,7 @@ export default function FeaturedProducts({ productsConfig }) {
         setSelectedDropdownState(stName);
         setSelectedDropdownDistrict(distName);
         setSelectedDropdownPincode(pin);
+        setAreaSearchQuery({ pincode: pin, districtId: distId, stateId: stId });
         setIsAreaSearchActive(true);
       } else {
         setPincodeError(`No active district found for PIN ${pin}. Please verify.`);
@@ -400,19 +407,58 @@ export default function FeaturedProducts({ productsConfig }) {
   };
 
   const handleResetToAllIndia = () => {
-    dispatch(setSelectedLocation({
-      selectedState: null,
-      selectedDistrict: null,
-      selectedPincode: null
-    }));
     setPincodeInput("");
     setSelectedDropdownState("");
     setSelectedDropdownDistrict("");
     setSelectedDropdownPincode("");
     setResolvedLoc(null);
     setAreaKits([]);
+    setAreaEmptyReason(null);
+    setAreaSearchQuery({ pincode: "", districtId: "", stateId: "" });
     setIsAreaSearchActive(false);
     setPincodeError("");
+  };
+
+  const handleCheckGujaratBestSellers = async () => {
+    setIsResolving(true);
+    setPincodeError("");
+    try {
+      let currentStates = statesList;
+      if (!currentStates || currentStates.length === 0) {
+        const stRes = await axiosInstance.get("/india/v1/geo/states");
+        currentStates = stRes.data?.states || stRes.data?.data || [];
+        setStatesList(currentStates);
+      }
+      const guj = currentStates.find((s) => (s.name || "").toLowerCase().includes("gujarat"));
+      if (!guj) {
+        setPincodeError("Gujarat warehouse region is currently unavailable.");
+        return;
+      }
+      const stId = guj.id || guj._id;
+      const dRes = await axiosInstance.get("/india/v1/geo/districts", { params: { state_id: stId } });
+      const dList = dRes.data?.districts || dRes.data?.data || [];
+      const rajkot = dList.find((d) => (d.name || "").toLowerCase().includes("rajkot")) || dList[0];
+      const distId = rajkot?.id || rajkot?._id || "";
+      const distName = rajkot?.name || "All Districts";
+
+      setSelectedDropdownState(guj.name);
+      setSelectedDropdownDistrict(distName);
+      setSelectedDropdownPincode("");
+      setPincodeInput("");
+      setResolvedLoc({
+        state_name: guj.name,
+        district_name: distName,
+        pincode: null,
+        locality: ""
+      });
+      setAreaSearchQuery({ pincode: "", districtId: distId, stateId: stId });
+      setIsAreaSearchActive(true);
+    } catch (err) {
+      console.warn("Failed to load Gujarat best sellers:", err);
+      setPincodeError("Could not load Gujarat warehouse kits. Please try again.");
+    } finally {
+      setIsResolving(false);
+    }
   };
 
   const handleDropdownSelectDistrict = (distName) => {
@@ -433,6 +479,11 @@ export default function FeaturedProducts({ productsConfig }) {
         district_name: distName,
         state_name: selectedDropdownState,
         locality: ""
+      });
+      setAreaSearchQuery({
+        pincode: "",
+        districtId: matchedDist.id || matchedDist._id,
+        stateId: matchedState?.id || matchedState?._id || ""
       });
       setIsAreaSearchActive(true);
     }
@@ -457,9 +508,9 @@ export default function FeaturedProducts({ productsConfig }) {
 
   // Compute final items to show in Swiper
   const displayItems = useMemo(() => {
-    // If user explicitly searched by pincode / district in the area finder
-    if (isAreaSearchActive && (selectedPincode || selectedDistrict) && areaKits.length > 0) {
-      const locLabel = resolvedLoc?.district_name || selectedDistrict?.name || "your area";
+    // If user explicitly searched by pincode / district in the area finder, never fall back silently to national cards
+    if (isAreaSearchActive) {
+      const locLabel = resolvedLoc?.district_name || "your area";
       return areaKits.map((k, idx) => {
         const v = k.variants?.[0] || {};
         const price = Number(v.ourPrice || k.base_price_cached || k.price || 48000);
@@ -489,7 +540,7 @@ export default function FeaturedProducts({ productsConfig }) {
 
     // Default National scope: use configured products from Admin
     return configuredItems;
-  }, [isAreaSearchActive, selectedPincode, selectedDistrict, areaKits, resolvedLoc, configuredItems]);
+  }, [isAreaSearchActive, areaKits, resolvedLoc, configuredItems]);
 
   return (
     <section
@@ -557,7 +608,7 @@ export default function FeaturedProducts({ productsConfig }) {
 
             {/* Form / Resolved Location Pill */}
             <div className="shrink-0 w-full lg:w-auto">
-              {isAreaSearchActive && (selectedPincode || resolvedLoc) ? (
+              {isAreaSearchActive && resolvedLoc ? (
                 <div className="flex flex-col sm:flex-row sm:items-center gap-3 bg-white/10 backdrop-blur-md p-4 rounded-2xl border border-white/15">
                   <div className="flex items-center gap-3">
                     <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0 border border-emerald-400/30">
@@ -569,12 +620,12 @@ export default function FeaturedProducts({ productsConfig }) {
                       </span>
                       <p className="text-sm font-extrabold text-white">
                         {resolvedLoc?.locality ? `${resolvedLoc.locality}, ` : ''}
-                        {resolvedLoc?.district_name || selectedDistrict?.name || 'Area'},{" "}
-                        <span className="text-amber-400">{resolvedLoc?.state_name || selectedState?.name || 'India'}</span>
+                        {resolvedLoc?.district_name || 'Area'},{" "}
+                        <span className="text-amber-400">{resolvedLoc?.state_name || 'India'}</span>
                       </p>
-                      {selectedPincode && (
+                      {areaSearchQuery.pincode && (
                         <span className="text-[11px] font-bold text-blue-200">
-                          PIN: {selectedPincode}
+                          PIN: {areaSearchQuery.pincode}
                         </span>
                       )}
                     </div>
@@ -721,6 +772,57 @@ export default function FeaturedProducts({ productsConfig }) {
           </div>
         </motion.div>
 
+        {isAreaSearchActive && loadingAreaKits ? (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pb-8">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="rounded-3xl border border-gray-100 bg-white p-6 shadow-md animate-pulse space-y-4">
+                <div className="h-[240px] rounded-2xl bg-gray-100" />
+                <div className="h-4 w-2/3 bg-gray-100 rounded" />
+                <div className="h-6 w-1/2 bg-gray-100 rounded" />
+              </div>
+            ))}
+          </div>
+        ) : isAreaSearchActive && displayItems.length === 0 ? (
+          <div className="rounded-3xl border border-gray-200 bg-white p-8 md:p-12 text-center shadow-sm max-w-2xl mx-auto">
+            <div className="w-14 h-14 rounded-2xl bg-amber-50 text-amber-500 flex items-center justify-center mx-auto mb-4 border border-amber-200">
+              <FiMapPin size={26} />
+            </div>
+            <h3 className="text-xl font-extrabold text-navy mb-2">
+              {areaEmptyReason === "no_warehouse_mapped" || areaEmptyReason === "pincode_not_mapped"
+                ? "No Warehouse Available in Your Area"
+                : "No Live Solar Kits in Your Area"}
+            </h3>
+            <p className="text-sm text-gray-600 leading-relaxed mb-6">
+              {areaEmptyReason === "no_warehouse_mapped" || areaEmptyReason === "pincode_not_mapped"
+                ? `We currently do not have a warehouse mapped in ${resolvedLoc?.district_name || "your area"}${resolvedLoc?.state_name ? `, ${resolvedLoc.state_name}` : ""}${areaSearchQuery.pincode ? ` (PIN: ${areaSearchQuery.pincode})` : ""}. To check available kits, please select our Gujarat warehouse to view live best-selling kits.`
+                : `No solar kits are currently live in ${resolvedLoc?.district_name || "your area"}${resolvedLoc?.state_name ? `, ${resolvedLoc.state_name}` : ""}${areaSearchQuery.pincode ? ` (PIN: ${areaSearchQuery.pincode})` : ""}.`}
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={handleCheckGujaratBestSellers}
+                disabled={isResolving}
+                className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs shadow-sm transition-all cursor-pointer"
+              >
+                Check Gujarat Best Sellers
+              </button>
+              <button
+                type="button"
+                onClick={handleResetToAllIndia}
+                className="px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs transition-all cursor-pointer"
+              >
+                Change PIN
+              </button>
+              <button
+                type="button"
+                onClick={handleResetToAllIndia}
+                className="px-5 py-2.5 rounded-xl bg-primary-500 hover:bg-primary-600 text-white font-bold text-xs shadow-sm transition-all cursor-pointer"
+              >
+                Show All India Kits
+              </button>
+            </div>
+          </div>
+        ) : (
         <motion.div
           initial={{ opacity: 0, y: 25 }}
           whileInView={{ opacity: 1, y: 0 }}
@@ -763,6 +865,7 @@ export default function FeaturedProducts({ productsConfig }) {
             ))}
           </Swiper>
         </motion.div>
+        )}
       </div>
     </section>
   );

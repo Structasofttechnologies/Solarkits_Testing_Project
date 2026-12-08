@@ -47,6 +47,7 @@ export default function EpcPreferencesProfileTab() {
   const [selectedCategoryIds, setSelectedCategoryIds] = useState([]);
   const [selectedSubcategoryIds, setSelectedSubcategoryIds] = useState([]);
   const [selectedKitIds, setSelectedKitIds] = useState([]);
+  const [historicalInactive, setHistoricalInactive] = useState({ industries: [], categories: [], kits: [] });
   // Preferences loaded via /preferences/epc-details
   const [lastUpdated, setLastUpdated] = useState(null);
 
@@ -80,6 +81,7 @@ export default function EpcPreferencesProfileTab() {
           setSelectedCategoryIds(pref.selected_category_ids || []);
           setSelectedSubcategoryIds(pref.selected_subcategory_ids || []);
           setSelectedKitIds(pref.selected_kit_ids || []);
+          setHistoricalInactive(prefRes.data.data?.historical_inactive || { industries: [], categories: [], kits: [] });
           // Marketing communication consents are captured strictly at login/signup and preserved in DB
           if (pref.updated_at || pref.created_at) {
             setLastUpdated(new Date(pref.updated_at || pref.created_at).toLocaleDateString("en-IN", {
@@ -108,6 +110,18 @@ export default function EpcPreferencesProfileTab() {
       fetchData();
     }
   }, [epcId, API_URL, dispatch]);
+
+  const toggleKit = (kitId, catId, indId) => {
+    setSelectedKitIds((prev) => {
+      const exists = prev.includes(kitId);
+      const next = exists ? prev.filter((id) => id !== kitId) : [...prev, kitId];
+      if (!exists) {
+        if (catId) setSelectedCategoryIds((cPrev) => (cPrev.includes(catId) ? cPrev : [...cPrev, catId]));
+        if (indId) setSelectedIndustryIds((iPrev) => (iPrev.includes(indId) ? iPrev : [...iPrev, indId]));
+      }
+      return next;
+    });
+  };
 
   const toggleSubcategory = (subId, catId, indId) => {
     setSelectedSubcategoryIds((prev) => {
@@ -170,6 +184,7 @@ export default function EpcPreferencesProfileTab() {
           selected_category_ids: selectedCategoryIds,
           selected_subcategory_ids: selectedSubcategoryIds,
           selected_kit_ids: selectedKitIds,
+          country_name: user?.primaryLocation?.country || user?.country_name || "India",
           consent_source: "epc_profile_page"
         },
         { withCredentials: true }
@@ -422,9 +437,51 @@ export default function EpcPreferencesProfileTab() {
                         Direct category. Click "Select All" to include.
                       </p>
                     )}
+
+                    {(cat.kits || []).length > 0 && (
+                      <div className="pt-2 border-t border-border/60 space-y-2">
+                        <div className="text-[11px] font-bold text-text-secondary uppercase tracking-wider">
+                          Solar Kits ({cat.kits.length})
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {cat.kits.map((kit) => {
+                            const isKitSelected = selectedKitIds.includes(kit.id);
+                            return (
+                              <button
+                                key={kit.id}
+                                type="button"
+                                onClick={() => toggleKit(kit.id, cat.id, activeIndustry.id)}
+                                className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                                  isKitSelected
+                                    ? "bg-primary text-white border-primary"
+                                    : "bg-surface text-text-secondary border-border hover:border-primary/50"
+                                }`}
+                              >
+                                {isKitSelected ? "✓ " : ""}{kit.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })
+            )}
+
+            {(historicalInactive.industries.length > 0 || historicalInactive.categories.length > 0 || historicalInactive.kits.length > 0) && (
+              <div className="p-3 rounded-xl border border-amber-300/60 bg-amber-50/40 dark:bg-amber-950/20 text-xs space-y-1.5">
+                <div className="font-bold text-amber-700 dark:text-amber-400">
+                  Archived / Inactive Saved Preferences (Preserved)
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {[...historicalInactive.industries, ...historicalInactive.categories, ...historicalInactive.kits].map((item) => (
+                    <span key={item.id} className="px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 text-[11px] font-semibold">
+                      {item.name} (Inactive)
+                    </span>
+                  ))}
+                </div>
+              </div>
             )}
           </div>
         </div>

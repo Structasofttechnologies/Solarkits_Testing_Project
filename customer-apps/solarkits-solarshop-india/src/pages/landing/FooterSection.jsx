@@ -230,12 +230,17 @@ export default function FooterSection({ footerConfig }) {
           ))}
         </div>
 
-        {/* Social Icons Bar */}
+        {/* Social Icons Bar (URLs to be wired when social pages are live) */}
           <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: "14px", marginBottom: "32px" }}>
-            {SOCIAL_ICONS.map(({ icon: Icon, label, color }) => (
-              <button
+            {SOCIAL_ICONS.map(({ icon: Icon, label, color, url }) => (
+              <a
                 key={label}
+                href={url || undefined}
+                target={url ? "_blank" : undefined}
+                rel={url ? "noopener noreferrer" : undefined}
                 aria-label={label}
+                title={url ? label : `${label} (Coming Soon)`}
+                onClick={(e) => { if (!url) e.preventDefault(); }}
                 style={{
                   width: "44px",
                   height: "44px",
@@ -246,10 +251,11 @@ export default function FooterSection({ footerConfig }) {
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
-                  cursor: "pointer",
+                  cursor: url ? "pointer" : "default",
                   transition: "all 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
                   fontSize: "1.1rem",
                   boxShadow: "0 4px 12px rgba(0, 0, 0, 0.2)",
+                  textDecoration: "none",
                 }}
                 onMouseEnter={(e) => {
                   e.currentTarget.style.background = `${color}30`;
@@ -267,7 +273,7 @@ export default function FooterSection({ footerConfig }) {
                 }}
               >
                 <Icon />
-              </button>
+              </a>
             ))}
           </div>
 

@@ -61,7 +61,7 @@ export default function WhyChooseUs({ whyChooseConfig }) {
   const badgeText = whyChooseConfig?.badge_text || "Why SolarKits?";
   const heading = whyChooseConfig?.heading || "The SolarKits Advantage";
   const subtitle = whyChooseConfig?.subtitle || "We don't just sell solar — we deliver a complete, worry-free solar experience";
-  const items = whyChooseConfig?.items && whyChooseConfig.items.length > 0 ? whyChooseConfig.items : FEATURES;
+  const items = Array.isArray(whyChooseConfig?.items) ? whyChooseConfig.items : FEATURES;
 
   return (
     <section className="py-16 md:py-24 bg-white" id="why-choose">

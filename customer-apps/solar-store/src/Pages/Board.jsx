@@ -6,7 +6,8 @@ import ProtectedRoute from "../Components/ProtectedRoute";
 import LocationChangeCartWarning from "../Components/LocationChangeCartWarning";
 import EpcBusinessPreferenceModal from "../Components/EpcBusinessPreferenceModal";
 import NewKitIntroductionModal from "../Components/NewKitIntroductionModal";
-import { Route, Routes, Navigate } from "react-router-dom";
+import { Route, Routes, Navigate, useLocation } from "react-router-dom";
+import axiosInstance from "@/utils/axiosInstance";
 import Dashboard from "./dashboard/Dashboard";
 import PreconfiguredComboKit from "./dashboard/PreconfiguredComboKit";
 import CustomComboKit from "./dashboard/CustomComboKit";
@@ -27,6 +28,7 @@ import EpcTeamUsers from "./users/EpcTeamUsers";
 import EpcQuotations from "./dashboard/EpcQuotations";
 import EpcQuoteDetail from "./dashboard/EpcQuoteDetail";
 import KnowledgeCenter from "./dashboard/KnowledgeCenter";
+import CompareKitsPage from "./dashboard/CompareKitsPage";
 import { FaGraduationCap } from "react-icons/fa";
 import {
   MdDashboard,
@@ -94,6 +96,68 @@ export default function Board() {
   );
 
   // Menu items for Direct EPC Solar Store
+  const location = useLocation();
+  const cart = useSelector((state) => state.slice.cart || []);
+  const cartCount = cart.length;
+  const [sidebarCounts, setSidebarCounts] = useState({
+    quotations_count: 0,
+    po_orders_count: 0,
+    track_status_count: 0,
+  });
+
+  const seenStorageKey = `solarkits_epc_seen_counts_${user?._id || user?.id || "guest"}`;
+  const [seenCounts, setSeenCounts] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem(seenStorageKey) || "{}");
+    } catch {
+      return {};
+    }
+  });
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const fetchCounts = () => {
+      axiosInstance
+        .get("/india/v1/shop/epc/sidebar-counts")
+        .then((res) => {
+          if (res.data?.data) setSidebarCounts(res.data.data);
+        })
+        .catch(() => {});
+    };
+    fetchCounts();
+    const timer = setInterval(fetchCounts, 30000);
+    return () => clearInterval(timer);
+  }, [isAuthenticated, location.pathname]);
+
+  useEffect(() => {
+    const liveMap = {
+      "/cart": cartCount,
+      "/my-quotes": sidebarCounts.quotations_count,
+      "/po-orders": sidebarCounts.po_orders_count,
+      "/track-status": sidebarCounts.track_status_count,
+    };
+    const path = location.pathname;
+    if (!(path in liveMap)) return;
+    const liveVal = liveMap[path] || 0;
+    setSeenCounts((prev) => {
+      if (prev[path] === liveVal) return prev;
+      const next = { ...prev, [path]: liveVal };
+      try {
+        localStorage.setItem(seenStorageKey, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, [location.pathname, cartCount, sidebarCounts, seenStorageKey]);
+
+  const getBadgeMeta = (path, liveCount) => {
+    if (!isAuthenticated || !liveCount) return { badgeCount: 0, isNew: false };
+    const seen = seenCounts[path] ?? 0;
+    return {
+      badgeCount: liveCount,
+      isNew: liveCount > seen,
+    };
+  };
+
   const menuItems = useMemo(() => {
     const defaultGroup = [
       { name: "Combo Kit", icon: <FaSolarPanel />, path: "/preconfigured-combo-kit" },
@@ -101,12 +165,24 @@ export default function Board() {
       { name: "Know My Margin", icon: <FiTrendingUp />, path: "/know-my-margin" },
       // { name: "Bulk Buy", icon: <FaBoxes />, path: "/bulk-buy", requiresAuth: true },
       // { name: "Request Order", icon: <MdListAlt />, path: "/request-order", requiresAuth: true },
-      { name: "Cart", icon: <MdShoppingCart />, path: "/cart", requiresAuth: true },
+      { name: "Cart", icon: <MdShoppingCart />, path: "/cart", requiresAuth: true, ...getBadgeMeta("/cart", cartCount) },
     ];
 
     if (isAuthenticated) {
-      defaultGroup.push({ name: "Quotations", icon: <FaFileInvoiceDollar />, path: "/my-quotes", requiresAuth: true });
-      defaultGroup.push({ name: "PO Orders", icon: <FaShoppingBag />, path: "/po-orders", requiresAuth: true });
+      defaultGroup.push({
+        name: "Quotations",
+        icon: <FaFileInvoiceDollar />,
+        path: "/my-quotes",
+        requiresAuth: true,
+        ...getBadgeMeta("/my-quotes", sidebarCounts.quotations_count),
+      });
+      defaultGroup.push({
+        name: "PO Orders",
+        icon: <FaShoppingBag />,
+        path: "/po-orders",
+        requiresAuth: true,
+        ...getBadgeMeta("/po-orders", sidebarCounts.po_orders_count),
+      });
     }
 
     return [
@@ -114,11 +190,17 @@ export default function Board() {
       [
         { name: "Knowledge Center", icon: <FaGraduationCap />, path: "/knowledge-center", requiresAuth: true },
         // { name: "Find Nearby Store", icon: <FaMapMarkerAlt />, path: "/store-locator" },
-        { name: "Track Order Status", icon: <MdListAlt />, path: "/track-status", requiresAuth: true },
+        {
+          name: "Track Order Status",
+          icon: <MdListAlt />,
+          path: "/track-status",
+          requiresAuth: true,
+          ...getBadgeMeta("/track-status", sidebarCounts.track_status_count),
+        },
       ],
       // [{ name: "Settings", icon: <MdSettings />, path: "/settings", requiresAuth: true }]
     ];
-  }, [isAuthenticated]);
+  }, [isAuthenticated, cartCount, sidebarCounts, seenCounts]);
 
   useEffect(() => {
     const handleResize = () => {
@@ -178,6 +260,7 @@ export default function Board() {
 
             {/* Direct EPC Store Kit Routes */}
             <Route path="/shop" element={<PreconfiguredComboKit />} />
+            <Route path="/compare" element={<CompareKitsPage />} />
             <Route path="/preconfigured-combo-kit" element={<PreconfiguredComboKit />} />
             <Route path="/custom-combo-kit" element={<ProtectedRoute><CustomComboKit /></ProtectedRoute>} />
             {/* <Route path="/solar-bos-kit" element={<ProtectedRoute><SolarBosKit /></ProtectedRoute>} /> */}

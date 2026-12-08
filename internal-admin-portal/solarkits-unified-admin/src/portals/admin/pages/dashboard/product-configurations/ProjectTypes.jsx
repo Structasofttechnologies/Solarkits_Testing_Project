@@ -15,6 +15,8 @@ import {
   FaImage, FaEdit, FaBuilding
 } from "react-icons/fa";
 import CustomFilePicker from "@/components/CustomFilePicker";
+import IndustryPreferenceMasterTab from "./components/IndustryPreferenceMasterTab";
+import KitIndustryMappingTab from "./components/KitIndustryMappingTab";
 
 const CONFIG_LEVELS = [
   { id: "industryType", label: "Industry Type", icon: <FaBuilding />, parentId: null },
@@ -70,6 +72,7 @@ export default function ProjectTypes({ moduleUniqueId }) {
 
   const [powerUnits, setPowerUnits] = useState([]);
   const [selectedUnit, setSelectedUnit] = useState("");
+  const [activeSectionTab, setActiveSectionTab] = useState("hierarchy");
 
   // --- API FETCH LOGIC ---
   const fetchPowerUnits = async () => {
@@ -388,10 +391,10 @@ export default function ProjectTypes({ moduleUniqueId }) {
         <div>
           <h1 className="text-2xl font-black text-text-primary flex items-center gap-3 tracking-tight">
             <span className="p-2 bg-primary/10 rounded-lg text-primary"><FaProjectDiagram size={20} /></span>
-            Project Logic Management
+            Industry &amp; Kit Preference Settings &amp; Project Types
           </h1>
           <p className="text-sm text-text-secondary font-medium mt-1 ml-12">
-            Configure system hierarchies and capacity-based operational ranges.
+            Configure industries, project types, country applicability, kit-to-industry mappings, and operational ranges.
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -404,6 +407,52 @@ export default function ProjectTypes({ moduleUniqueId }) {
           </div>
         </div>
       </div>
+
+      {/* --- SECTION TABS --- */}
+      <div className="flex flex-wrap gap-2 bg-surface p-2 rounded-2xl border border-border shadow-sm">
+        {[
+          { id: "hierarchy", label: "Hierarchy Explorer (5-Level)" },
+          { id: "master", label: "Industry & Preference Master" },
+          { id: "kit_mapping", label: "Kit-to-Industry Mapping" },
+        ].map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setActiveSectionTab(tab.id)}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+              activeSectionTab === tab.id
+                ? "bg-primary text-white shadow-sm"
+                : "text-text-secondary hover:bg-surface-hover"
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {activeSectionTab === "master" && (
+        <IndustryPreferenceMasterTab
+          moduleUniqueId={moduleUniqueId}
+          onMasterChanged={() => {
+            fetchLevelOptions("industryType");
+            fetchHierarchy();
+            setSelectedValues({
+              industryType: "",
+              category: "",
+              subcategory: "",
+              type: "",
+              projectRange: "",
+            });
+          }}
+        />
+      )}
+
+      {activeSectionTab === "kit_mapping" && (
+        <KitIndustryMappingTab moduleUniqueId={moduleUniqueId} />
+      )}
+
+      {activeSectionTab === "hierarchy" && (
+      <>
 
       {/* --- CURRENT CONFIGURATION (THE "ABOVE CARD") --- */}
       <div className="bg-surface rounded-3xl border-2 border-border p-8 shadow-md relative overflow-hidden">
@@ -561,6 +610,8 @@ export default function ProjectTypes({ moduleUniqueId }) {
         </div>
         )}
       </div>
+      </>
+      )}
 
       {/* --- REFINED MODALS --- */}
       <Dialog isOpen={showTypeDialog} onClose={() => setShowTypeDialog(false)} title="Behavioral Logic Mapping" size="sm">

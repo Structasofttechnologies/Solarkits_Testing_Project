@@ -1,22 +1,37 @@
+const mongoose = require("mongoose");
 const {
     IndustryType, ProjectCategory, ProjectSubcategory, ProjectType,
-    ProjectSubcategoryType, ProjectRange, Unit
+    ProjectSubcategoryType, ProjectRange, Unit, SolarKit
 } = require("../models/core_db");
+const EpcPreference = require("../../solarshop-india/models/india_solarshop_db/epc_preferences.schema");
 
 // ================= CATEGORY =================
 const add_project_category = async (req, res) => {
     try {
-        const { name, industry_type_id } = req.body;
+        const { name, industry_type_id, country_ids, sort_order, is_mandatory, is_active } = req.body;
         if (!name) return res.status(400).json({ status: "error", message: "Name is required" });
+
+        const validCountryIds = Array.isArray(country_ids)
+            ? country_ids.filter((cid) => mongoose.Types.ObjectId.isValid(cid))
+            : [];
 
         const result = await ProjectCategory.create({
             name: name.trim(),
-            industry_type_id: industry_type_id || null
+            industry_type_id: industry_type_id || null,
+            country_ids: validCountryIds,
+            sort_order: sort_order != null ? Number(sort_order) : 0,
+            is_mandatory: Boolean(is_mandatory),
+            is_active: is_active !== false,
+            created_by: req.user?.id || req.user?._id || null,
         });
 
         return res.json({
             status: "success",
-            data: { id: result._id, name: result.name, industry_type_id: result.industry_type_id }
+            data: {
+                id: result._id, name: result.name, industry_type_id: result.industry_type_id,
+                country_ids: result.country_ids, sort_order: result.sort_order,
+                is_mandatory: result.is_mandatory, is_active: result.is_active
+            }
         });
     } catch (error) {
         console.error(error);
@@ -26,13 +41,29 @@ const add_project_category = async (req, res) => {
 
 const get_project_categories = async (req, res) => {
     try {
-        const { industry_type_id } = req.query;
+        const { industry_type_id, active_only } = req.query;
         const query = { deleted_at: null };
-        if (industry_type_id) {
-            query.industry_type_id = industry_type_id;
-        }
-        const rows = await ProjectCategory.find(query).sort({ sort_order: 1, _id: 1 }).lean();
-        const data = rows.map(r => ({ id: r._id, name: r.name, industry_type_id: r.industry_type_id }));
+        if (industry_type_id) query.industry_type_id = industry_type_id;
+        if (active_only === 'true') query.is_active = true;
+
+        const rows = await ProjectCategory.find(query)
+            .populate('created_by', 'name email')
+            .populate('updated_by', 'name email')
+            .sort({ sort_order: 1, _id: 1 })
+            .lean();
+        const data = rows.map(r => ({
+            id: r._id,
+            name: r.name,
+            industry_type_id: r.industry_type_id,
+            country_ids: r.country_ids || [],
+            sort_order: r.sort_order || 0,
+            is_mandatory: Boolean(r.is_mandatory),
+            is_active: r.is_active !== false,
+            created_by: r.created_by ? (r.created_by.name || r.created_by.email) : null,
+            updated_by: r.updated_by ? (r.updated_by.name || r.updated_by.email) : null,
+            created_at: r.created_at,
+            updated_at: r.updated_at,
+        }));
         return res.json({ status: "success", data });
     } catch (error) {
         return res.status(500).json({ status: "error" });
@@ -127,16 +158,31 @@ const get_project_subcategories = async (req, res) => {
 // ================= TYPE =================
 const add_project_type = async (req, res) => {
     try {
-        const { name } = req.body;
+        const { name, industry_type_id, category_id, country_ids, sort_order, is_mandatory, is_active } = req.body;
         if (!name) return res.status(400).json({ status: "error", message: "Name required" });
 
+        const validCountryIds = Array.isArray(country_ids)
+            ? country_ids.filter((cid) => mongoose.Types.ObjectId.isValid(cid))
+            : [];
+
         const result = await ProjectType.create({
-            name: name.trim()
+            name: name.trim(),
+            industry_type_id: industry_type_id || null,
+            category_id: category_id || null,
+            country_ids: validCountryIds,
+            sort_order: sort_order != null ? Number(sort_order) : 0,
+            is_mandatory: Boolean(is_mandatory),
+            is_active: is_active !== false,
+            created_by: req.user?.id || req.user?._id || null,
         });
 
         return res.json({
             status: "success",
-            data: { id: result._id, name: result.name }
+            data: {
+                id: result._id, name: result.name, industry_type_id: result.industry_type_id,
+                category_id: result.category_id, country_ids: result.country_ids,
+                sort_order: result.sort_order, is_mandatory: result.is_mandatory, is_active: result.is_active
+            }
         });
     } catch (err) {
         console.error(err);
@@ -146,8 +192,21 @@ const add_project_type = async (req, res) => {
 
 const get_project_types = async (req, res) => {
     try {
-        const rows = await ProjectType.find({ deleted_at: null }).sort({ name: 1 }).lean();
-        const data = rows.map(r => ({ id: r._id, name: r.name }));
+        const { industry_type_id, category_id } = req.query;
+        const query = { deleted_at: null };
+        if (industry_type_id) query.industry_type_id = industry_type_id;
+        if (category_id) query.category_id = category_id;
+        const rows = await ProjectType.find(query).sort({ sort_order: 1, name: 1 }).lean();
+        const data = rows.map(r => ({
+            id: r._id,
+            name: r.name,
+            industry_type_id: r.industry_type_id || null,
+            category_id: r.category_id || null,
+            country_ids: r.country_ids || [],
+            sort_order: r.sort_order || 0,
+            is_mandatory: Boolean(r.is_mandatory),
+            is_active: r.is_active !== false,
+        }));
         return res.json({ status: "success", data });
     } catch (err) {
         return res.status(500).json({ status: "error" });
@@ -310,8 +369,8 @@ const get_all_project_hierarchy = async (req, res) => {
             };
         });
 
-        // Unassigned categories
-        const unassignedCats = categories.filter(cat => !cat.industry_type_id || !industryTypes.some(ind => String(ind._id) === String(cat.industry_type_id)));
+        // Unassigned categories (only categories with no industry_type_id; do not leak deactivated industries' categories)
+        const unassignedCats = categories.filter(cat => !cat.industry_type_id);
         if (unassignedCats.length > 0) {
             hierarchy.push({
                 id: "unassigned",
@@ -330,13 +389,18 @@ const get_all_project_hierarchy = async (req, res) => {
 
 const update_project_category = async (req, res) => {
     try {
-        const { id, name, industry_type_id } = req.body;
+        const { id, name, industry_type_id, country_ids, sort_order, is_mandatory, is_active } = req.body;
         if (!id || !name) return res.status(400).json({ status: "error", message: "Missing id or name" });
 
-        const updateData = { name: name.trim() };
-        if (industry_type_id !== undefined) {
-            updateData.industry_type_id = industry_type_id || null;
-        }
+        const updateData = {
+            name: name.trim(),
+            updated_by: req.user?.id || req.user?._id || null,
+        };
+        if (industry_type_id !== undefined) updateData.industry_type_id = industry_type_id || null;
+        if (Array.isArray(country_ids)) updateData.country_ids = country_ids.filter((cid) => mongoose.Types.ObjectId.isValid(cid));
+        if (sort_order != null) updateData.sort_order = Number(sort_order);
+        if (is_mandatory !== undefined) updateData.is_mandatory = Boolean(is_mandatory);
+        if (is_active !== undefined) updateData.is_active = Boolean(is_active);
 
         const result = await ProjectCategory.findByIdAndUpdate(
             id,
@@ -347,8 +411,39 @@ const update_project_category = async (req, res) => {
 
         return res.json({
             status: "success",
-            data: { id: result._id, name: result.name, industry_type_id: result.industry_type_id }
+            data: {
+                id: result._id, name: result.name, industry_type_id: result.industry_type_id,
+                country_ids: result.country_ids, sort_order: result.sort_order,
+                is_mandatory: result.is_mandatory, is_active: result.is_active
+            }
         });
+    } catch (error) {
+        console.error(error);
+        return res.status(500).json({ status: "error" });
+    }
+};
+
+const delete_project_category = async (req, res) => {
+    try {
+        const id = req.params.id || req.body.id;
+        if (!id || !mongoose.Types.ObjectId.isValid(id)) {
+            return res.status(400).json({ status: "error", message: "Valid category id is required" });
+        }
+        const [subCount, kitCount, epcCount] = await Promise.all([
+            ProjectSubcategory.countDocuments({ category: id, deleted_at: null }),
+            SolarKit.countDocuments({ category_id: id, deleted_at: null }),
+            EpcPreference.countDocuments({ selected_category_ids: id, deleted_at: null }),
+        ]);
+        if (subCount > 0 || kitCount > 0 || epcCount > 0) {
+            return res.status(409).json({
+                status: "error",
+                message: `Cannot delete category: linked to ${subCount} subcategory(ies), ${kitCount} kit blueprint(s), and ${epcCount} EPC preference(s). Deactivate it instead.`
+            });
+        }
+        await ProjectCategory.findByIdAndUpdate(id, {
+            $set: { deleted_at: new Date(), is_active: false, updated_by: req.user?.id || req.user?._id || null }
+        });
+        return res.json({ status: "success", message: "Project category deleted" });
     } catch (error) {
         console.error(error);
         return res.status(500).json({ status: "error" });
@@ -357,7 +452,7 @@ const update_project_category = async (req, res) => {
 
 const update_project_type = async (req, res) => {
     try {
-        const { id, name } = req.body;
+        const { id, name, industry_type_id, category_id, country_ids, sort_order, is_mandatory, is_active } = req.body;
         if (!id || !name) return res.status(400).json({ status: "error", message: "Missing id or name" });
 
         let typeDoc = null;
@@ -371,12 +466,45 @@ const update_project_type = async (req, res) => {
         if (!typeDoc) return res.status(404).json({ status: "error", message: "System Type not found" });
 
         typeDoc.name = name.trim();
+        if (industry_type_id !== undefined) typeDoc.industry_type_id = industry_type_id || null;
+        if (category_id !== undefined) typeDoc.category_id = category_id || null;
+        if (Array.isArray(country_ids)) typeDoc.country_ids = country_ids.filter((cid) => mongoose.Types.ObjectId.isValid(cid));
+        if (sort_order != null) typeDoc.sort_order = Number(sort_order);
+        if (is_mandatory !== undefined) typeDoc.is_mandatory = Boolean(is_mandatory);
+        if (is_active !== undefined) typeDoc.is_active = Boolean(is_active);
+        typeDoc.updated_by = req.user?.id || req.user?._id || null;
         await typeDoc.save();
 
         return res.json({
             status: "success",
-            data: { id: id, name: typeDoc.name }
+            data: { id: id, name: typeDoc.name, is_active: typeDoc.is_active }
         });
+    } catch (error) {
+        console.error(error);
+        return res.status(500).json({ status: "error" });
+    }
+};
+
+const delete_project_type = async (req, res) => {
+    try {
+        const id = req.params.id || req.body.id;
+        if (!id || !mongoose.Types.ObjectId.isValid(id)) {
+            return res.status(400).json({ status: "error", message: "Valid project type id is required" });
+        }
+        const [mapCount, epcCount] = await Promise.all([
+            ProjectSubcategoryType.countDocuments({ type: id, deleted_at: null }),
+            EpcPreference.countDocuments({ selected_project_type_ids: id, deleted_at: null }),
+        ]);
+        if (mapCount > 0 || epcCount > 0) {
+            return res.status(409).json({
+                status: "error",
+                message: `Cannot delete project type: used in ${mapCount} subcategory mapping(s) and ${epcCount} EPC preference(s). Deactivate it instead.`
+            });
+        }
+        await ProjectType.findByIdAndUpdate(id, {
+            $set: { deleted_at: new Date(), is_active: false, updated_by: req.user?.id || req.user?._id || null }
+        });
+        return res.json({ status: "success", message: "Project type deleted" });
     } catch (error) {
         console.error(error);
         return res.status(500).json({ status: "error" });
@@ -414,12 +542,14 @@ const update_project_range = async (req, res) => {
 module.exports = {
     add_project_category,
     update_project_category,
+    delete_project_category,
     get_project_categories,
     add_project_subcategory,
     update_project_subcategory,
     get_project_subcategories,
     add_project_type,
     update_project_type,
+    delete_project_type,
     get_project_types,
     map_type_to_subcategory,
     get_subcategory_types,

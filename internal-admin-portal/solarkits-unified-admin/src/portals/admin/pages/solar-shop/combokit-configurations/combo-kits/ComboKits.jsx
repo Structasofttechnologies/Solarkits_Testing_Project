@@ -1922,7 +1922,7 @@ export default function ComboKits({ moduleUniqueId = "ADM_COMBO_KITS" }) {
               className="w-full h-full object-cover"
               onError={(e) => {
                 e.target.onerror = null;
-                e.target.src = "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=600&auto=format&fit=crop&q=80";
+                e.target.style.display = "none"; e.target.removeAttribute("src");
               }}
             />
           ) : (

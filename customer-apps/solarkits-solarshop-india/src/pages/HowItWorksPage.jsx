@@ -262,7 +262,9 @@ export default function HowItWorksPage() {
       </section>
 
       {/* 4-Step Ordering Process */}
-      <HowItWorks howItWorksConfig={dynamicContent?.how_it_works} />
+      <div id="how-it-works">
+        <HowItWorks howItWorksConfig={dynamicContent?.how_it_works} />
+      </div>
 
       {/* Choose the Right Kit Type */}
       <section style={{ background: "#ffffff", padding: "clamp(52px, 7vw, 88px) clamp(16px, 4vw, 28px)" }}>

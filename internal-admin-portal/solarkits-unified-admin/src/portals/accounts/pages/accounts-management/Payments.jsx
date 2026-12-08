@@ -30,7 +30,7 @@ import CustomFilePicker from "../../components/CustomFilePicker";
 import ConfirmationPopup from "../../components/ConfirmationPopup";
 
 // ─── Default Product Images for BOM Breakdown ──────────────────────────────
-const DEFAULT_PANEL_IMG = "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=200&auto=format&fit=crop";
+const DEFAULT_PANEL_IMG = null;
 const DEFAULT_INVERTER_IMG = "https://images.unsplash.com/photo-1620714223084-8fcacc6dfd8d?w=200&auto=format&fit=crop";
 const DEFAULT_STRUCTURE_IMG = "https://images.unsplash.com/photo-1545259741-2ea3ebf61fa3?w=200&auto=format&fit=crop";
 const DEFAULT_ACDB_IMG = "https://images.unsplash.com/photo-1558494949-ef010cbdcc31?w=200&auto=format&fit=crop";
@@ -1373,14 +1373,21 @@ function CombinedProcurementBatchesSection({
                             Process supplier proforma payments for all bundled orders in 1 consolidated transaction.
                           </p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => onPayWholeGroup(group)}
-                          className="self-start sm:self-center px-3.5 py-1.5 bg-primary text-white rounded-xl text-xs font-bold hover:bg-primary/90 transition-all shadow-xs flex items-center gap-1.5"
-                        >
-                          <FaCreditCard size={11} />
-                          <span>Combine & Pay Full Batch</span>
-                        </button>
+                        {group.is_fully_paid ? (
+                          <span className="self-start sm:self-center px-3.5 py-1.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-bold flex items-center gap-1.5">
+                            <FaCheckCircle size={11} />
+                            <span>Batch Paid ({(group.linked_pos || []).map(p => p.po_number).join(', ') || 'CPO Created'})</span>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onPayWholeGroup(group)}
+                            className="self-start sm:self-center px-3.5 py-1.5 bg-primary text-white rounded-xl text-xs font-bold hover:bg-primary/90 transition-all shadow-xs flex items-center gap-1.5"
+                          >
+                            <FaCreditCard size={11} />
+                            <span>Combine & Pay Full Batch</span>
+                          </button>
+                        )}
                       </div>
 
                       <div className="overflow-x-auto">
@@ -1426,14 +1433,21 @@ function CombinedProcurementBatchesSection({
                                     ₹{(bom.total_estimated_cost || 0).toLocaleString('en-IN')}
                                   </td>
                                   <td className="py-3 px-3 text-center">
-                                    <button
-                                      type="button"
-                                      onClick={() => onPaySupplierForGroup(group, bom)}
-                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-primary/10 hover:bg-primary text-primary hover:text-white border border-primary/30 rounded-xl text-[11px] font-bold transition-all shadow-2xs"
-                                    >
-                                      <FaCreditCard size={10} />
-                                      <span>Pay Supplier (Combine & Pay)</span>
-                                    </button>
+                                    {bom.is_paid || group.is_fully_paid ? (
+                                      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-xl text-[11px] font-bold">
+                                        <FaCheckCircle size={10} />
+                                        <span>Paid ({bom.paid_po_number || 'CPO Created'})</span>
+                                      </span>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => onPaySupplierForGroup(group, bom)}
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-primary/10 hover:bg-primary text-primary hover:text-white border border-primary/30 rounded-xl text-[11px] font-bold transition-all shadow-2xs"
+                                      >
+                                        <FaCreditCard size={10} />
+                                        <span>Pay Supplier (Combine & Pay)</span>
+                                      </button>
+                                    )}
                                   </td>
                                 </tr>
                               ))

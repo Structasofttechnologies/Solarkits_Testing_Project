@@ -550,7 +550,7 @@ export default function EpcBuyingAnalytics() {
             </h3>
           </div>
           <button
-            onClick={() => navigate("/quotes")}
+            onClick={() => navigate("/my-quotes")}
             className="text-xs font-bold text-primary hover:underline flex items-center gap-1 cursor-pointer"
           >
             <span>View All Quotations</span>

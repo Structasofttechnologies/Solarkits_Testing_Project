@@ -10,6 +10,338 @@ const {
 } = require('../../admin-panel/services/delivery.documents.helper');
 
 /**
+ * Helper: Ensure a Warehouse DeliveryOrder exists for a linked EPC / Franchise order
+ * (used when Combined PO payment is recorded, when Material Inward completes, and as backfill).
+ */
+async function syncDeliveryOrderFromSourceOrder({
+  orderDoc,
+  orderType = 'epc',
+  warehouseId = null,
+  warehouseCode = '',
+  po = null,
+  group = null,
+  isInwardCompleted = false,
+} = {}) {
+  if (!orderDoc) return null;
+  const orderNumber = orderDoc.order_number || orderDoc.po_number;
+  if (!orderNumber) return null;
+
+  const { PurchaseOrder, ProcurementGroup } = require('../../account-panel/models/company_warehouse_db');
+  const { resolveKitComponents } = require('../../account-panel/controller/accounts.handler');
+
+  const resolvedGroup = group || await ProcurementGroup.findOne({
+    $or: [{ order_ids: orderDoc._id }, { order_numbers: orderNumber }],
+  }).lean().catch(() => null);
+
+  const linkedPos = await PurchaseOrder.find({
+    status: { $ne: 'cancelled' },
+    $or: [
+      { 'source_orders.order_id': orderDoc._id },
+      { 'source_orders.order_number': orderNumber },
+    ],
+  }).select('po_number status procurement_type supplier_id supplier_name delivery_date').lean().catch(() => []);
+
+  const rawItems = Array.isArray(orderDoc.items) && orderDoc.items.length > 0
+    ? orderDoc.items
+    : (Array.isArray(po?.items) ? po.items : []);
+
+  // Resolve Combo Kit BOM SKUs via resolveKitComponents
+  let kitBreakdown = null;
+  for (const it of rawItems) {
+    if (it.kit_id) {
+      kitBreakdown = await resolveKitComponents(it.kit_id, Number(it.quantity || 1), it.item_name, it.capacity).catch(() => null);
+      if (kitBreakdown) break;
+    }
+  }
+
+  const isCategoryInwarded = (catText, supName) => {
+    if (isInwardCompleted) return true;
+    const catL = (catText || '').toLowerCase();
+    const supL = (supName || '').toLowerCase();
+    return linkedPos.some(lpo => {
+      if (lpo.status !== 'delivered') return false;
+      const ltype = lpo.procurement_type || 'mixed';
+      if (ltype === 'mixed') return true;
+      if (ltype === 'panel' && (catL.includes('panel') || catL.includes('module'))) return true;
+      if (ltype === 'inverter' && catL.includes('inverter')) return true;
+      const lsup = (lpo.supplier_name || '').toLowerCase();
+      return supL && lsup && (lsup.includes(supL) || supL.includes(lsup));
+    });
+  };
+
+  let mappedItems = [];
+  if (resolvedGroup && Array.isArray(resolvedGroup.supplier_breakdown) && resolvedGroup.supplier_breakdown.length > 0) {
+    mappedItems = resolvedGroup.supplier_breakdown.map((sb) => {
+      const cat = sb.category || 'Component';
+      const catL = cat.toLowerCase();
+      const qty = Math.max(1, Number(sb.total_units || sb.qty || 1));
+      let skuCode = sb.sku_code || '';
+      if (!skuCode) {
+        if ((catL.includes('panel') || catL.includes('module')) && kitBreakdown?.panels?.sku_code) {
+          skuCode = kitBreakdown.panels.sku_code;
+        } else if (catL.includes('inverter') && kitBreakdown?.inverters?.sku_code) {
+          skuCode = kitBreakdown.inverters.sku_code;
+        } else {
+          skuCode = cat.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '');
+        }
+      }
+      const received = isCategoryInwarded(cat, sb.supplier_name);
+      return {
+        sku: skuCode,
+        product_name: sb.component_name || sb.product_name || sb.product || cat,
+        category: cat,
+        ordered_qty: qty,
+        received_qty: received ? qty : 0,
+        pending_qty: received ? 0 : qty,
+        qc_status: received ? 'Passed' : 'Pending',
+        sourcing_type: 'supplier_procurement',
+        supply_fulfilment_method: 'supplier_delivery',
+        supplier_name: sb.supplier_name || po?.supplier_name || '',
+        supplier_id: sb.supplier_id ? String(sb.supplier_id) : (po?.supplier_id ? String(po.supplier_id) : ''),
+        supply_status: received ? 'inward_completed' : 'pending',
+        actual_inward_date: received ? new Date() : null,
+      };
+    });
+  } else if (kitBreakdown) {
+    if (kitBreakdown.panels) {
+      const pQty = Math.max(1, Number(kitBreakdown.panels.total_quantity || 1));
+      const pDone = isCategoryInwarded('Solar Panel', kitBreakdown.panels.brand);
+      mappedItems.push({
+        sku: kitBreakdown.panels.sku_code || 'SOLAR-PANEL',
+        product_name: kitBreakdown.panels.name,
+        category: 'Solar Modules',
+        ordered_qty: pQty,
+        received_qty: pDone ? pQty : 0,
+        pending_qty: pDone ? 0 : pQty,
+        qc_status: pDone ? 'Passed' : 'Pending',
+        sourcing_type: 'supplier_procurement',
+        supply_fulfilment_method: 'supplier_delivery',
+        supplier_name: kitBreakdown.panels.brand || po?.supplier_name || '',
+        supply_status: pDone ? 'inward_completed' : 'pending',
+        actual_inward_date: pDone ? new Date() : null,
+      });
+    }
+    if (kitBreakdown.inverters) {
+      const iQty = Math.max(1, Number(kitBreakdown.inverters.total_quantity || 1));
+      const iDone = isCategoryInwarded('Solar Inverter', kitBreakdown.inverters.brand);
+      mappedItems.push({
+        sku: kitBreakdown.inverters.sku_code || 'SOLAR-INVERTER',
+        product_name: kitBreakdown.inverters.name,
+        category: 'Solar Inverters',
+        ordered_qty: iQty,
+        received_qty: iDone ? iQty : 0,
+        pending_qty: iDone ? 0 : iQty,
+        qc_status: iDone ? 'Passed' : 'Pending',
+        sourcing_type: 'supplier_procurement',
+        supply_fulfilment_method: 'supplier_delivery',
+        supplier_name: kitBreakdown.inverters.brand || po?.supplier_name || '',
+        supply_status: iDone ? 'inward_completed' : 'pending',
+        actual_inward_date: iDone ? new Date() : null,
+      });
+    }
+    for (const bos of (kitBreakdown.bos || [])) {
+      const bQty = Math.max(1, Number(bos.total_quantity || 1));
+      const bDone = isCategoryInwarded(bos.type, bos.brand);
+      mappedItems.push({
+        sku: (bos.type || 'BOS').toUpperCase().replace(/[^A-Z0-9]+/g, '-'),
+        product_name: bos.name,
+        category: bos.type || 'BOS & Mounting',
+        ordered_qty: bQty,
+        received_qty: bDone ? bQty : 0,
+        pending_qty: bDone ? 0 : bQty,
+        qc_status: bDone ? 'Passed' : 'Pending',
+        sourcing_type: 'supplier_procurement',
+        supply_fulfilment_method: 'supplier_delivery',
+        supplier_name: bos.brand || po?.supplier_name || '',
+        supply_status: bDone ? 'inward_completed' : 'pending',
+        actual_inward_date: bDone ? new Date() : null,
+      });
+    }
+  }
+
+  if (mappedItems.length === 0) {
+    mappedItems = rawItems.map((it) => {
+      const qty = Math.max(1, Number(it.quantity || it.qty || 1));
+      return {
+        sku: it.sku_code || it.sku || 'COMBO-KIT',
+        product_name: it.item_name || it.product_name || 'Solar Rooftop Combo Kit',
+        category: 'Combo Kit',
+        ordered_qty: qty,
+        received_qty: isInwardCompleted ? qty : 0,
+        pending_qty: isInwardCompleted ? 0 : qty,
+        qc_status: isInwardCompleted ? 'Passed' : 'Pending',
+        sourcing_type: 'supplier_procurement',
+        supply_fulfilment_method: 'supplier_delivery',
+        supplier_name: po?.supplier_name || '',
+        supplier_id: po?.supplier_id ? String(po.supplier_id) : '',
+        supply_status: isInwardCompleted ? 'inward_completed' : 'pending',
+        actual_inward_date: isInwardCompleted ? new Date() : null,
+      };
+    });
+  }
+
+  let deliveryOrder = await DeliveryOrder.findOne({
+    $or: [
+      { order_number: orderNumber },
+      { order_id: String(orderDoc._id) },
+    ],
+  });
+
+  const targetStatus = isInwardCompleted ? 'inward_completed' : 'new_order';
+  const totalKits = rawItems.reduce((sum, it) => sum + (Number(it.quantity || it.qty) || 1), 0) || 1;
+  const panelCount = mappedItems.filter(m => /panel|module/i.test(m.category)).reduce((s, m) => s + m.ordered_qty, 0) || (kitBreakdown?.panels?.total_quantity || totalKits * 6);
+  const invCount = mappedItems.filter(m => /inverter/i.test(m.category)).reduce((s, m) => s + m.ordered_qty, 0) || (kitBreakdown?.inverters?.total_quantity || totalKits);
+  const vehName = resolvedGroup?.vehicle_details?.vehicle_name || resolvedGroup?.vehicle_type_name || '14ft Eicher (4.0 Ton)';
+  const vehCode = resolvedGroup?.vehicle_details?.vehicle_code || '';
+
+  if (deliveryOrder) {
+    let changed = false;
+    const hasOnlySummaryRow = !Array.isArray(deliveryOrder.items) || deliveryOrder.items.length === 0 || (deliveryOrder.items.length === 1 && deliveryOrder.items[0].sku === 'COMBO-KIT');
+    if (hasOnlySummaryRow && mappedItems.length > 0 && !(mappedItems.length === 1 && mappedItems[0].sku === 'COMBO-KIT')) {
+      deliveryOrder.items = mappedItems;
+      changed = true;
+    }
+    if (resolvedGroup && (!deliveryOrder.incoming_truck_group?.group_id || !deliveryOrder.required_vehicle)) {
+      deliveryOrder.required_vehicle = vehName;
+      deliveryOrder.incoming_truck_group = {
+        ...(deliveryOrder.incoming_truck_group || {}),
+        group_id: resolvedGroup.group_id || '',
+        vehicle_type: vehName,
+        vehicle_number: vehCode || deliveryOrder.incoming_truck_group?.vehicle_number || '',
+      };
+      changed = true;
+    }
+    if (isInwardCompleted && ['confirmed_procurement', 'new_order', 'partially_inwarded'].includes(deliveryOrder.delivery_status)) {
+      deliveryOrder.delivery_status = 'inward_completed';
+      if (!deliveryOrder.kit_preparation_status || deliveryOrder.kit_preparation_status === 'awaiting_components') {
+        deliveryOrder.kit_preparation_status = 'ready_for_assembly';
+      }
+      if (Array.isArray(deliveryOrder.items)) {
+        deliveryOrder.items.forEach((it) => {
+          it.received_qty = it.ordered_qty || it.received_qty || 1;
+          it.pending_qty = 0;
+          it.supply_status = 'inward_completed';
+          it.qc_status = 'Passed';
+          it.actual_inward_date = it.actual_inward_date || new Date();
+        });
+      }
+      changed = true;
+    }
+    if (warehouseId && !deliveryOrder.warehouse_id) {
+      deliveryOrder.warehouse_id = warehouseId;
+      changed = true;
+    }
+    if (warehouseCode && !deliveryOrder.warehouse_code) {
+      deliveryOrder.warehouse_code = warehouseCode;
+      changed = true;
+    }
+    if (changed) {
+      await deliveryOrder.save();
+    }
+    return deliveryOrder;
+  }
+
+  // Generate unique DO-YYYY-XXXX
+  const year = new Date().getFullYear();
+  const doCount = await DeliveryOrder.countDocuments({});
+  let doSeq = doCount + 1;
+  let deliveryOrderId = `DO-${year}-${String(doSeq).padStart(4, '0')}`;
+  while (await DeliveryOrder.findOne({ delivery_order_id: deliveryOrderId })) {
+    doSeq++;
+    deliveryOrderId = `DO-${year}-${String(doSeq).padStart(4, '0')}`;
+  }
+
+  const epcPop = orderDoc.epc_id && typeof orderDoc.epc_id === 'object' ? orderDoc.epc_id : null;
+  const franPop = orderDoc.franchisee_id && typeof orderDoc.franchisee_id === 'object' ? orderDoc.franchisee_id : null;
+  const addr = orderDoc.delivery_address || {};
+
+  const customerName = epcPop?.company_name || epcPop?.name || franPop?.business_name || franPop?.name || orderDoc.buyer_name || orderDoc.customer_name || 'Verified EPC Partner';
+  const customerPhone = epcPop?.whatsapp || franPop?.mobile || addr.phone || orderDoc.buyer_phone || '+91 98765 43210';
+  const customerEmail = epcPop?.email || franPop?.email || orderDoc.buyer_email || 'epc@solarkits.in';
+
+  const destState = addr.state_name || orderDoc.state_name || 'Gujarat';
+  const destDistrict = addr.district_name || orderDoc.district_name || 'Surat';
+  const destPincode = addr.pincode || orderDoc.destination_pincode || '395001';
+  const destAddress = addr.address_line_1 || addr.address_line || orderDoc.destination_address || `${destDistrict}, ${destState} - ${destPincode}`;
+
+  const resolvedWhId = warehouseId || orderDoc.warehouse_id || po?.warehouse_id || null;
+  let resolvedWhCode = warehouseCode || orderDoc.warehouse_code || po?.warehouse_code || '';
+  if (!resolvedWhCode && resolvedWhId) {
+    const wh = await CompanyWarehouse.findById(resolvedWhId).select('warehouse_code').lean().catch(() => null);
+    if (wh?.warehouse_code) resolvedWhCode = wh.warehouse_code;
+  }
+
+  const firstItemName = rawItems[0]?.item_name || 'Solar Combo Kit';
+  const capMatch = firstItemName.match(/(\d+(\.\d+)?)\s*kw/i);
+  const detectedCapacity = capMatch ? `${capMatch[1]} kW` : (rawItems[0]?.capacity || '3 kW');
+
+  deliveryOrder = new DeliveryOrder({
+    delivery_order_id: deliveryOrderId,
+    delivery_number: deliveryOrderId,
+    order_id: String(orderDoc._id),
+    order_number: orderNumber,
+    warehouse_id: resolvedWhId,
+    warehouse_code: resolvedWhCode || 'WH-IND-GJ-001',
+    customer_id: epcPop?._id || franPop?._id || null,
+    customer_name: customerName,
+    customer_phone: customerPhone,
+    customer_email: customerEmail,
+    num_kits: totalKits,
+    system_capacity: detectedCapacity,
+    solarkit_model: firstItemName,
+    destination: {
+      address: destAddress,
+      state: destState,
+      district: destDistrict,
+      pincode: destPincode,
+      landmark: addr.landmark || '',
+    },
+    required_vehicle: vehName,
+    incoming_truck_group: {
+      group_id: resolvedGroup?.group_id || '',
+      vehicle_type: vehName,
+      vehicle_number: vehCode,
+      total_epc_orders_in_truck: resolvedGroup?.order_count || 1,
+    },
+    transport_details: {
+      vehicle_type: vehName,
+      vehicle_number: vehCode,
+      notes: resolvedGroup?.group_id ? `Batch ${resolvedGroup.group_id}` : '',
+    },
+    order_date: orderDoc.created_at || new Date(),
+    delivery_status: targetStatus,
+    delivery_method: 'manual',
+    kit_preparation_status: isInwardCompleted ? 'ready_for_assembly' : 'awaiting_components',
+    items: mappedItems,
+    epcs: [{
+      epc_id: resolvedGroup?.group_id || orderNumber,
+      epc_name: customerName,
+      contact_person: customerName,
+      phone: customerPhone,
+      email: customerEmail,
+      solarkit_model: firstItemName,
+      system_capacity: detectedCapacity,
+      boskit_qty: `${totalKits} Kits`,
+      inverter_qty: `${invCount} Inverters`,
+      panels_qty: `${panelCount} Panels`,
+      structure_qty: `${totalKits} Sets`,
+      share_percentage: 100,
+      destination: {
+        address: destAddress,
+        district: destDistrict,
+        state: destState,
+        pincode: destPincode,
+      },
+    }],
+  });
+
+  await deliveryOrder.save();
+  return deliveryOrder;
+}
+
+exports.syncDeliveryOrderFromSourceOrder = syncDeliveryOrderFromSourceOrder;
+
+/**
  * GET /warehouse-api/delivery-orders
  * List orders with search, filters (state, district, pincode, status, date)
  */
@@ -27,6 +359,48 @@ exports.get_delivery_orders = async (req, res) => {
       page = 1,
       limit = 20
     } = req.query;
+
+    // Backfill: ensure EPC/FPO orders whose procurement started or completed inward have a DeliveryOrder
+    if (Number(page) === 1 && !search) {
+      try {
+        const { EpcOrder } = require('../../admin-panel/models/india_solarshop_db');
+        const { PurchaseOrder, ProcurementGroup } = require('../../account-panel/models/company_warehouse_db');
+        const procuredOrders = await EpcOrder.find({
+          'procurement_status.overall_status': { $in: ['awaiting_material_inward', 'inward_completed'] },
+        })
+          .populate('epc_id', 'name company_name email whatsapp')
+          .sort({ created_at: -1 })
+          .limit(25)
+          .lean();
+
+        if (procuredOrders.length > 0) {
+          const orderNums = procuredOrders.map(o => o.order_number).filter(Boolean);
+          const existingDos = await DeliveryOrder.find({ order_number: { $in: orderNums } }).select('order_number delivery_status items').lean();
+          const doMap = new Map(existingDos.map(d => [d.order_number, d]));
+
+          for (const ord of procuredOrders) {
+            const isInwardDone = ord.procurement_status?.overall_status === 'inward_completed';
+            const existingDo = doMap.get(ord.order_number);
+            const needsComponentExpansion = existingDo && (!Array.isArray(existingDo.items) || existingDo.items.length === 0 || (existingDo.items.length === 1 && existingDo.items[0].sku === 'COMBO-KIT'));
+            if (!existingDo || needsComponentExpansion || (isInwardDone && ['confirmed_procurement', 'new_order', 'partially_inwarded'].includes(existingDo.delivery_status))) {
+              const linkedPo = await PurchaseOrder.findOne({ 'source_orders.order_id': ord._id, status: { $ne: 'cancelled' } }).sort({ createdAt: -1 }).lean();
+              const linkedGroup = await ProcurementGroup.findOne({ $or: [{ order_ids: ord._id }, { order_numbers: ord.order_number }] }).lean();
+              await syncDeliveryOrderFromSourceOrder({
+                orderDoc: ord,
+                orderType: 'epc',
+                warehouseId: ord.warehouse_id || linkedPo?.warehouse_id,
+                warehouseCode: linkedPo?.warehouse_code,
+                po: linkedPo,
+                group: linkedGroup,
+                isInwardCompleted: isInwardDone,
+              });
+            }
+          }
+        }
+      } catch (backfillErr) {
+        console.warn('[get_delivery_orders backfill warning]:', backfillErr.message);
+      }
+    }
 
     const filter = { delivery_order_id: { $exists: true } };
 
@@ -944,6 +1318,22 @@ exports.inward_material = async (req, res) => {
 
     await order.save();
 
+    // Sync EpcOrder.order_status -> 'ready_for_dispatch' ONLY when DeliveryOrder is ready_for_dispatch
+    if (order?.delivery_status === 'ready_for_dispatch') {
+      try {
+        const { EpcOrder } = require('../../admin-panel/models/india_solarshop_db');
+        await EpcOrder.updateOne(
+          {
+            order_number: order.order_number,
+            order_status: { $in: ['pending', 'confirmed', 'processing'] },
+          },
+          { $set: { order_status: 'ready_for_dispatch' } }
+        );
+      } catch (epcSyncErr) {
+        console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
+      }
+    }
+
     return res.status(200).json({
       status: 'success',
       message: totalPending === 0
@@ -1079,7 +1469,9 @@ exports.verify_eway_bill = async (req, res) => {
     order.eway_bill.status = 'generated';
     order.eway_bill.eway_bill_number = generatedEwb;
     order.eway_bill.valid_until = validityDate;
-    order.eway_bill.eway_bill_pdf = eway_bill_pdf || 'https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf';
+    order.eway_bill.eway_bill_pdf = (eway_bill_pdf && !String(eway_bill_pdf).includes('dummy.pdf'))
+      ? eway_bill_pdf
+      : `/api/warehouse-api/delivery-orders/${order._id}/eway-bill-pdf`;
     order.eway_bill.verified_at = new Date();
     order.delivery_status = 'ready_to_initiate';
 
@@ -1107,6 +1499,108 @@ exports.verify_eway_bill = async (req, res) => {
     });
   } catch (error) {
     return res.status(500).json({ status: 'error', message: error.message });
+  }
+};
+
+/**
+ * GET /warehouse-api/delivery-orders/:id/eway-bill-pdf
+ * Dynamic printable GST E-Way Bill document for the Delivery Order (replaces dummy.pdf)
+ */
+exports.get_eway_bill_pdf = async (req, res) => {
+  try {
+    const order = await DeliveryOrder.findById(req.params.id).lean();
+    if (!order) {
+      return res.status(404).send('Delivery order not found');
+    }
+
+    const ewbNo = order.eway_bill?.eway_bill_number || 'PENDING';
+    const validUntil = order.eway_bill?.valid_until ? new Date(order.eway_bill.valid_until).toLocaleString('en-IN') : '-';
+    const issuedAt = order.eway_bill?.verified_at ? new Date(order.eway_bill.verified_at).toLocaleString('en-IN') : new Date().toLocaleString('en-IN');
+    const itemsRows = (order.items || []).map((it, idx) => `
+      <tr>
+        <td style="padding:8px;border:1px solid #d1d5db;text-align:center;">${idx + 1}</td>
+        <td style="padding:8px;border:1px solid #d1d5db;font-family:monospace;">${it.sku || '-'}</td>
+        <td style="padding:8px;border:1px solid #d1d5db;">${it.product_name || '-'}</td>
+        <td style="padding:8px;border:1px solid #d1d5db;">${it.category || '-'}</td>
+        <td style="padding:8px;border:1px solid #d1d5db;text-align:right;font-weight:bold;">${it.ordered_qty || 0}</td>
+      </tr>
+    `).join('');
+
+    const html = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>E-Way Bill #${ewbNo} - ${order.order_number}</title>
+  <style>
+    body { font-family: Arial, sans-serif; color: #111827; margin: 24px; }
+    .box { max-width: 820px; margin: 0 auto; border: 2px solid #1e3a8a; border-radius: 8px; padding: 20px; }
+    .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #e5e7eb; padding-bottom: 12px; margin-bottom: 16px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px; font-size: 13px; }
+    .card { background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px; padding: 10px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+    th { background: #1e3a8a; color: #fff; padding: 8px; border: 1px solid #1e3a8a; text-align: left; }
+    @media print { .no-print { display: none; } }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <div class="header">
+      <div>
+        <h2 style="margin:0;color:#1e3a8a;">GST E-WAY BILL SLIP (FORM GST EWB-01)</h2>
+        <div style="font-size:12px;color:#4b5563;">SolarKits Central Logistics &amp; Accounts Compliance</div>
+      </div>
+      <div style="text-align:right;">
+        <div style="font-size:18px;font-weight:bold;font-family:monospace;color:#047857;">EWB #${ewbNo}</div>
+        <div style="font-size:11px;color:#4b5563;">Issued: ${issuedAt} | Valid Until: ${validUntil}</div>
+      </div>
+    </div>
+    <div class="grid">
+      <div class="card">
+        <strong>Part-A: Consignment Details</strong><br/>
+        Order No: <b>${order.order_number}</b><br/>
+        DO No: <b>${order.delivery_order_id}</b><br/>
+        Dispatch Hub: ${order.warehouse_code || 'Central Warehouse'}
+      </div>
+      <div class="card">
+        <strong>Consignee (EPC / Buyer)</strong><br/>
+        <b>${order.customer_name}</b> (${order.customer_phone || '-'})<br/>
+        ${order.destination?.address || ''}, ${order.destination?.district || ''}, ${order.destination?.state || ''} - ${order.destination?.pincode || ''}
+      </div>
+      <div class="card">
+        <strong>Part-B: Transport &amp; Vehicle</strong><br/>
+        Vehicle: <b>${order.transport_details?.vehicle_number || order.required_vehicle || '-'}</b><br/>
+        Transporter: ${order.transport_details?.transporter_name || 'Direct Transport'}<br/>
+        Driver: ${order.transport_details?.driver_name || '-'} (${order.transport_details?.driver_mobile || '-'})
+      </div>
+      <div class="card">
+        <strong>Docket / LR Reference</strong><br/>
+        Docket No: ${order.transport_details?.docket_number || '-'}<br/>
+        LR No: ${order.transport_details?.lr_number || '-'}<br/>
+        Batch ID: ${order.incoming_truck_group?.group_id || '-'}
+      </div>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th style="text-align:center;">#</th>
+          <th>SKU</th>
+          <th>Component / Item</th>
+          <th>Category</th>
+          <th style="text-align:right;">Qty</th>
+        </tr>
+      </thead>
+      <tbody>${itemsRows}</tbody>
+    </table>
+    <div class="no-print" style="margin-top:16px;text-align:right;">
+      <button onclick="window.print()" style="padding:8px 16px;background:#1e3a8a;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:bold;">Print / Save as PDF</button>
+    </div>
+  </div>
+</body>
+</html>`;
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    return res.send(html);
+  } catch (err) {
+    return res.status(500).send(err.message);
   }
 };
 
@@ -1196,6 +1690,28 @@ exports.initiate_dispatch = async (req, res) => {
     };
 
     order.delivery_status = 'in_transit';
+
+    // Sync EpcOrder.order_status -> 'in_transit' & dispatch_tracking
+    try {
+      const { EpcOrder } = require('../../admin-panel/models/india_solarshop_db');
+      await EpcOrder.updateOne(
+        { order_number: order.order_number },
+        {
+          $set: {
+            order_status: 'in_transit',
+            'dispatch_tracking.tracking_number': order.transport_details?.docket_number || order.eway_bill?.eway_bill_number || order.delivery_order_id,
+            'dispatch_tracking.courier_name': order.transport_details?.transporter_name || 'Direct Fleet',
+            'dispatch_tracking.vehicle_number': order.transport_details?.vehicle_number || order.required_vehicle || '',
+            'dispatch_tracking.driver_name': order.transport_details?.driver_name || '',
+            'dispatch_tracking.driver_phone': order.transport_details?.driver_mobile || '',
+            'dispatch_tracking.eway_bill_number': order.eway_bill?.eway_bill_number || '',
+            'dispatch_tracking.dispatched_at': new Date(),
+          },
+        }
+      );
+    } catch (epcSyncErr) {
+      console.warn('[Initiate Dispatch] EpcOrder sync warning:', epcSyncErr.message);
+    }
 
     // Sync Delivery Schedule & Driver Acceptance into delivery_documents & linked EpcOrder
     const settings = await resolveActiveDeliveryDocSettings(order.warehouse_id);
@@ -1302,6 +1818,22 @@ exports.send_customer_otp = async (req, res) => {
 
     await order.save();
 
+    // Sync EpcOrder.order_status -> 'ready_for_dispatch' ONLY when DeliveryOrder is ready_for_dispatch
+    if (order?.delivery_status === 'ready_for_dispatch') {
+      try {
+        const { EpcOrder } = require('../../admin-panel/models/india_solarshop_db');
+        await EpcOrder.updateOne(
+          {
+            order_number: order.order_number,
+            order_status: { $in: ['pending', 'confirmed', 'processing'] },
+          },
+          { $set: { order_status: 'ready_for_dispatch' } }
+        );
+      } catch (epcSyncErr) {
+        console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
+      }
+    }
+
     return res.status(200).json({
       status: 'success',
       message: `Delivery OTP successfully sent to ${order.customer_name} (${order.customer_phone}).`,
@@ -1362,6 +1894,15 @@ exports.verify_customer_otp = async (req, res) => {
     // OTP Verified Successfully
     order.delivery_status = 'delivered';
     order.delivery_completion.completed_at = now;
+    try {
+      const { EpcOrder } = require('../../admin-panel/models/india_solarshop_db');
+      await EpcOrder.updateOne(
+        { order_number: order.order_number },
+        { $set: { order_status: 'delivered', delivered_at: now } }
+      );
+    } catch (epcDelErr) {
+      console.warn('[Complete Delivery OTP] EpcOrder sync warning:', epcDelErr.message);
+    }
     order.delivery_completion.completed_by_name = performerName;
     order.delivery_completion.method = 'auto_otp';
     order.delivery_completion.verification_mode = 'otp';
@@ -1471,6 +2012,15 @@ exports.complete_manual_delivery = async (req, res) => {
       receiver_phone: finalPhone,
       otp_verified: false
     };
+    try {
+      const { EpcOrder } = require('../../admin-panel/models/india_solarshop_db');
+      await EpcOrder.updateOne(
+        { order_number: order.order_number },
+        { $set: { order_status: 'delivered', delivered_at: completedAt } }
+      );
+    } catch (epcDelErr) {
+      console.warn('[Complete Delivery Manual] EpcOrder sync warning:', epcDelErr.message);
+    }
 
     const podDocEntry = {
       document_code: 'DEL_DOC_POD',
@@ -1645,6 +2195,22 @@ exports.send_for_delivery = async (req, res) => {
 
     await order.save();
 
+    // Sync EpcOrder.order_status -> 'ready_for_dispatch' ONLY when DeliveryOrder is ready_for_dispatch
+    if (order?.delivery_status === 'ready_for_dispatch') {
+      try {
+        const { EpcOrder } = require('../../admin-panel/models/india_solarshop_db');
+        await EpcOrder.updateOne(
+          {
+            order_number: order.order_number,
+            order_status: { $in: ['pending', 'confirmed', 'processing'] },
+          },
+          { $set: { order_status: 'ready_for_dispatch' } }
+        );
+      } catch (epcSyncErr) {
+        console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
+      }
+    }
+
     return res.status(200).json({
       status: 'success',
       message: 'Order sent for delivery successfully! Moved to Out for Delivery tab and Account Manager notified.',
@@ -1669,6 +2235,22 @@ exports.toggle_ungroup = async (req, res) => {
 
     order.is_ungrouped = !order.is_ungrouped;
     await order.save();
+
+    // Sync EpcOrder.order_status -> 'ready_for_dispatch' ONLY when DeliveryOrder is ready_for_dispatch
+    if (order?.delivery_status === 'ready_for_dispatch') {
+      try {
+        const { EpcOrder } = require('../../admin-panel/models/india_solarshop_db');
+        await EpcOrder.updateOne(
+          {
+            order_number: order.order_number,
+            order_status: { $in: ['pending', 'confirmed', 'processing'] },
+          },
+          { $set: { order_status: 'ready_for_dispatch' } }
+        );
+      } catch (epcSyncErr) {
+        console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
+      }
+    }
 
     return res.status(200).json({
       status: 'success',
@@ -1711,6 +2293,22 @@ exports.account_remove_epc = async (req, res) => {
     });
 
     await order.save();
+
+    // Sync EpcOrder.order_status -> 'ready_for_dispatch' ONLY when DeliveryOrder is ready_for_dispatch
+    if (order?.delivery_status === 'ready_for_dispatch') {
+      try {
+        const { EpcOrder } = require('../../admin-panel/models/india_solarshop_db');
+        await EpcOrder.updateOne(
+          {
+            order_number: order.order_number,
+            order_status: { $in: ['pending', 'confirmed', 'processing'] },
+          },
+          { $set: { order_status: 'ready_for_dispatch' } }
+        );
+      } catch (epcSyncErr) {
+        console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
+      }
+    }
 
     return res.status(200).json({
       status: 'success',
@@ -1763,6 +2361,22 @@ exports.verify_epc_payment = async (req, res) => {
     });
 
     await order.save();
+
+    // Sync EpcOrder.order_status -> 'ready_for_dispatch' ONLY when DeliveryOrder is ready_for_dispatch
+    if (order?.delivery_status === 'ready_for_dispatch') {
+      try {
+        const { EpcOrder } = require('../../admin-panel/models/india_solarshop_db');
+        await EpcOrder.updateOne(
+          {
+            order_number: order.order_number,
+            order_status: { $in: ['pending', 'confirmed', 'processing'] },
+          },
+          { $set: { order_status: 'ready_for_dispatch' } }
+        );
+      } catch (epcSyncErr) {
+        console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
+      }
+    }
 
     return res.status(200).json({
       status: 'success',
@@ -1839,6 +2453,28 @@ exports.dispatch_for_delivery = async (req, res) => {
     });
 
     order.delivery_status = 'in_transit';
+
+    // Sync EpcOrder.order_status -> 'in_transit' & dispatch_tracking
+    try {
+      const { EpcOrder } = require('../../admin-panel/models/india_solarshop_db');
+      await EpcOrder.updateOne(
+        { order_number: order.order_number },
+        {
+          $set: {
+            order_status: 'in_transit',
+            'dispatch_tracking.tracking_number': order.transport_details?.docket_number || order.eway_bill?.eway_bill_number || order.delivery_order_id,
+            'dispatch_tracking.courier_name': order.transport_details?.transporter_name || 'Direct Fleet',
+            'dispatch_tracking.vehicle_number': order.transport_details?.vehicle_number || order.required_vehicle || '',
+            'dispatch_tracking.driver_name': order.transport_details?.driver_name || '',
+            'dispatch_tracking.driver_phone': order.transport_details?.driver_mobile || '',
+            'dispatch_tracking.eway_bill_number': order.eway_bill?.eway_bill_number || '',
+            'dispatch_tracking.dispatched_at': new Date(),
+          },
+        }
+      );
+    } catch (epcSyncErr) {
+      console.warn('[Initiate Dispatch] EpcOrder sync warning:', epcSyncErr.message);
+    }
     order.is_ungrouped = true; // Auto-ungroup so tracking is separate for all EPCs
 
     const { vehicle_rear_photo, docket_doc, notes } = req.body || {};
@@ -1859,6 +2495,22 @@ exports.dispatch_for_delivery = async (req, res) => {
     });
 
     await order.save();
+
+    // Sync EpcOrder.order_status -> 'ready_for_dispatch' ONLY when DeliveryOrder is ready_for_dispatch
+    if (order?.delivery_status === 'ready_for_dispatch') {
+      try {
+        const { EpcOrder } = require('../../admin-panel/models/india_solarshop_db');
+        await EpcOrder.updateOne(
+          {
+            order_number: order.order_number,
+            order_status: { $in: ['pending', 'confirmed', 'processing'] },
+          },
+          { $set: { order_status: 'ready_for_dispatch' } }
+        );
+      } catch (epcSyncErr) {
+        console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
+      }
+    }
 
     return res.status(200).json({
       status: 'success',
@@ -1949,6 +2601,22 @@ exports.record_inward_discrepancy = async (req, res) => {
 
     await order.save();
 
+    // Sync EpcOrder.order_status -> 'ready_for_dispatch' ONLY when DeliveryOrder is ready_for_dispatch
+    if (order?.delivery_status === 'ready_for_dispatch') {
+      try {
+        const { EpcOrder } = require('../../admin-panel/models/india_solarshop_db');
+        await EpcOrder.updateOne(
+          {
+            order_number: order.order_number,
+            order_status: { $in: ['pending', 'confirmed', 'processing'] },
+          },
+          { $set: { order_status: 'ready_for_dispatch' } }
+        );
+      } catch (epcSyncErr) {
+        console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
+      }
+    }
+
     return res.status(200).json({
       status: 'success',
       message: damQty > 0 || misQty > 0
@@ -1997,6 +2665,22 @@ exports.update_supply_status = async (req, res) => {
     });
 
     await order.save();
+
+    // Sync EpcOrder.order_status -> 'ready_for_dispatch' ONLY when DeliveryOrder is ready_for_dispatch
+    if (order?.delivery_status === 'ready_for_dispatch') {
+      try {
+        const { EpcOrder } = require('../../admin-panel/models/india_solarshop_db');
+        await EpcOrder.updateOne(
+          {
+            order_number: order.order_number,
+            order_status: { $in: ['pending', 'confirmed', 'processing'] },
+          },
+          { $set: { order_status: 'ready_for_dispatch' } }
+        );
+      } catch (epcSyncErr) {
+        console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
+      }
+    }
 
     return res.status(200).json({
       status: 'success',
@@ -2100,6 +2784,22 @@ exports.update_kit_assembly = async (req, res) => {
 
     await order.save();
 
+    // Sync EpcOrder.order_status -> 'ready_for_dispatch' ONLY when DeliveryOrder is ready_for_dispatch
+    if (order?.delivery_status === 'ready_for_dispatch') {
+      try {
+        const { EpcOrder } = require('../../admin-panel/models/india_solarshop_db');
+        await EpcOrder.updateOne(
+          {
+            order_number: order.order_number,
+            order_status: { $in: ['pending', 'confirmed', 'processing'] },
+          },
+          { $set: { order_status: 'ready_for_dispatch' } }
+        );
+      } catch (epcSyncErr) {
+        console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
+      }
+    }
+
     return res.status(200).json({
       status: 'success',
       message: `BOSKIT preparation successfully updated to stage "${stage}".`,
@@ -2194,6 +2894,22 @@ exports.allocate_preassembled_kit = async (req, res) => {
     });
 
     await order.save();
+
+    // Sync EpcOrder.order_status -> 'ready_for_dispatch' ONLY when DeliveryOrder is ready_for_dispatch
+    if (order?.delivery_status === 'ready_for_dispatch') {
+      try {
+        const { EpcOrder } = require('../../admin-panel/models/india_solarshop_db');
+        await EpcOrder.updateOne(
+          {
+            order_number: order.order_number,
+            order_status: { $in: ['pending', 'confirmed', 'processing'] },
+          },
+          { $set: { order_status: 'ready_for_dispatch' } }
+        );
+      } catch (epcSyncErr) {
+        console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
+      }
+    }
 
     return res.status(200).json({
       status: 'success',

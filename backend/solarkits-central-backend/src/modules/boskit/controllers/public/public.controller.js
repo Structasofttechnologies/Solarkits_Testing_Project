@@ -53,7 +53,7 @@ const get_products = async (req, res) => {
         mrp: mrpVal,
         our_price: ourPriceVal,
         moq: p.moq || 1,
-        image_url: p.image_url || p.image || 'https://images.unsplash.com/photo-1509391365360-2e959784a276?auto=format&fit=crop&w=800&q=80',
+        image_url: p.image_url || p.image || null,
         in_stock: p.stock_quantity !== undefined ? p.stock_quantity > 0 : true,
         rating: 4.9,
         reviews_count: 28,
@@ -206,7 +206,7 @@ const get_product_detail = async (req, res) => {
         moq: product.moq || 1,
         description: product.description,
         specs: product.specifications || {},
-        image_url: product.image_url || product.image || 'https://images.unsplash.com/photo-1509391365360-2e959784a276?auto=format&fit=crop&w=800&q=80',
+        image_url: product.image_url || product.image || null,
         in_stock: product.stock_quantity !== undefined ? product.stock_quantity > 0 : true,
       },
     });

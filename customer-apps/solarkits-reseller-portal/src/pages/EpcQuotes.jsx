@@ -423,6 +423,17 @@ export default function EpcQuotes() {
       {/* Main Tabs Navigation */}
       <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-700 mb-6">
         <button
+          onClick={() => setActiveTab("po_quotes")}
+          className={`px-4 py-3 text-sm font-bold border-b-2 transition flex items-center gap-2 ${activeTab === "po_quotes"
+              ? "border-amber-500 text-amber-600 dark:text-amber-400"
+              : "border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+            }`}
+        >
+          <FiLayers size={16} />
+          <span>PO Quote Requests</span>
+        </button>
+
+        <button
           onClick={() => setActiveTab("quotes")}
           className={`px-4 py-3 text-sm font-bold border-b-2 transition flex items-center gap-2 ${activeTab === "quotes"
               ? "border-amber-500 text-amber-600 dark:text-amber-400"

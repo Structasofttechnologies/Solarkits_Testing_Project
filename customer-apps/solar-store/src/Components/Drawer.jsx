@@ -95,7 +95,21 @@ export default function Drawer({ isOpen, setIsOpen, isMobile, menuItems }) {
         );
 
         const rightIcons = (
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1.5">
+            {!isLocked && item?.isNew && (
+              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-amber-500 text-white leading-none">
+                New
+              </span>
+            )}
+            {!isLocked && item?.badgeCount > 0 && (
+              <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none ${
+                isActive
+                  ? "bg-white/25 text-white border border-white/30"
+                  : "bg-primary/15 text-primary dark:bg-white/20 dark:text-white"
+              }`}>
+                {item.badgeCount}
+              </span>
+            )}
             {isLocked && (
               <span className="text-sm flex justify-center">
                 <FaLock />

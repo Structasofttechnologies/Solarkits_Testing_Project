@@ -105,7 +105,6 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
   const [leadSourcesList, setLeadSourcesList] = useState([]);
   const [showNumericLeadSources, setShowNumericLeadSources] = useState(false);
   const [groupsCatalogList, setGroupsCatalogList] = useState([]);
-  const [lmSubgroupsList, setLmSubgroupsList] = useState([]);
   const [epcTypesCatalogList, setEpcTypesCatalogList] = useState([]);
   const [govtTenderConfigsList, setGovtTenderConfigsList] = useState([]);
   const [queueStatus, setQueueStatus] = useState(null);
@@ -153,11 +152,13 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
     locationBasis: 'registered',
     inactivityWindow: 'all',
     industryPreference: 'ALL',
+    selectedIndustryIds: [],
+    preferenceStatus: 'all',
+    selectedCountryNames: [],
     require_consent: false,
     include_imported_leads: true,
     selectedLeadSources: [],
     selectedGroupNames: [],
-    selectedSubgroupIds: [],
     selectedEpcTypes: [],
     audienceGroups: {
       registered: true,
@@ -255,7 +256,6 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
             }
           });
           setGroupsCatalogList(Array.from(mergedMap.values()));
-          setLmSubgroupsList(Array.isArray(lmMetaRes?.data?.data?.subgroups) ? lmMetaRes.data.data.subgroups : []);
         } else {
           setGroupsCatalogList(baseGroups);
         }
@@ -462,6 +462,18 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                 .map((g) => g.name)
               : [];
 
+            const segMap = {
+              registered: ['registered_epc'],
+              verified: ['verified_epc'],
+              buyer: ['buyer_epc'],
+            };
+            const prefillIndIds = Array.isArray(tPrefill?.selected_industry_ids)
+              ? tPrefill.selected_industry_ids.map(String).filter(Boolean)
+              : [];
+            const prefillAudienceGroups = (tPrefill?.epc_segment && segMap[tPrefill.epc_segment])
+              ? segMap[tPrefill.epc_segment]
+              : null;
+
             setFormData((prev) => ({
               ...prev,
               campaignName: prev.campaignName || (tPrefill?.label ? `${tPrefill.label} EPC Campaign` : ''),
@@ -470,6 +482,11 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
               selectedDistricts: distName ? [distName] : prev.selectedDistricts,
               selectedEpcTypes: matchedEpcTypes.length > 0 ? matchedEpcTypes : prev.selectedEpcTypes,
               selectedGroupNames: matchedGroupNames.length > 0 ? matchedGroupNames : prev.selectedGroupNames,
+              selectedIndustryIds: prefillIndIds.length > 0 ? prefillIndIds : prev.selectedIndustryIds,
+              industryPreference: prefillIndIds.length === 1 ? prefillIndIds[0] : prev.industryPreference,
+              preferenceStatus: tPrefill?.preference_status || prev.preferenceStatus,
+              selectedCountryNames: tPrefill?.country_name ? [tPrefill.country_name] : prev.selectedCountryNames,
+              audienceGroups: prefillAudienceGroups || prev.audienceGroups,
               selectedKitIds: Array.isArray(tPrefill?.selected_kit_ids) && tPrefill.selected_kit_ids.length > 0
                 ? tPrefill.selected_kit_ids.map(String)
                 : prev.selectedKitIds,
@@ -864,9 +881,13 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
       warehouse_names: formData.servingWarehouses,
       location_basis: formData.locationBasis || 'registered',
       purchase_activity: formData.inactivityWindow || 'all',
-      industry_ids: formData.industryPreference && formData.industryPreference !== 'ALL' && /^[a-f\d]{24}$/i.test(formData.industryPreference)
-        ? [formData.industryPreference]
-        : [],
+      industry_ids: (Array.isArray(formData.selectedIndustryIds) && formData.selectedIndustryIds.length > 0)
+        ? formData.selectedIndustryIds
+        : (formData.industryPreference && formData.industryPreference !== 'ALL' && /^[a-f\d]{24}$/i.test(formData.industryPreference)
+          ? [formData.industryPreference]
+          : []),
+      preference_status: formData.preferenceStatus || 'all',
+      country_names: Array.isArray(formData.selectedCountryNames) ? formData.selectedCountryNames : [],
       channel: String(formData.channel || 'both').toLowerCase(),
       include_imported_leads: Boolean(formData.include_imported_leads),
       lead_sources: formData.include_imported_leads ? (formData.selectedLeadSources || []) : [],
@@ -874,7 +895,6 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
       group_ids: groupsCatalogList
         .filter((g) => (formData.selectedGroupNames || []).includes(g.name) && g._id)
         .map((g) => g._id),
-      subgroup_ids: Array.isArray(formData.selectedSubgroupIds) ? formData.selectedSubgroupIds : [],
       epc_types: Array.isArray(formData.selectedEpcTypes) ? formData.selectedEpcTypes : [],
       require_consent: Boolean(formData.require_consent),
       recipient_limit: formData.recipientLimit && Number(formData.recipientLimit) > 0 ? Number(formData.recipientLimit) : null,
@@ -897,11 +917,13 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
     formData.inactivityWindow,
     formData.audienceGroups,
     formData.industryPreference,
+    formData.selectedIndustryIds,
+    formData.preferenceStatus,
+    formData.selectedCountryNames,
     formData.channel,
     formData.include_imported_leads,
     formData.selectedLeadSources,
     formData.selectedGroupNames,
-    formData.selectedSubgroupIds,
     formData.selectedEpcTypes,
     formData.require_consent,
     formData.recipientLimit,
@@ -930,19 +952,6 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
       return {
         ...prev,
         selectedGroupNames: exists ? current.filter((g) => g !== groupName) : [...current, groupName]
-      };
-    });
-  };
-
-  const handleToggleSubgroupId = (sgId) => {
-    if (!sgId) return;
-    const idStr = String(sgId);
-    setFormData((prev) => {
-      const current = prev.selectedSubgroupIds || [];
-      const exists = current.includes(idStr);
-      return {
-        ...prev,
-        selectedSubgroupIds: exists ? current.filter((id) => id !== idStr) : [...current, idStr]
       };
     });
   };
@@ -992,12 +1001,7 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
     };
   }, [audiencePreview]);
 
-  // Reset industry preference to 'ALL' if only registered EPC is selected
-  useEffect(() => {
-    if (isOnlyRegistered && formData.industryPreference !== 'ALL') {
-      setFormData(prev => ({ ...prev, industryPreference: 'ALL' }));
-    }
-  }, [isOnlyRegistered, formData.industryPreference]);
+  // Allow industry preference filtering across all EPC groups (including registered_epc)
 
   // Projected campaign revenue based on selected kits and individual kit targets
   const selectedKitsRevenue = useMemo(() => {
@@ -2251,50 +2255,6 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                   )}
                 </div>
 
-                {/* Lead Sub-Groups Filter (Lead Marketing Panel) */}
-                {isLeadMarketingPanel && lmSubgroupsList.length > 0 && (
-                  <div className="pt-3 border-t border-slate-100 dark:border-slate-700/60 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider block">
-                          Filter by Lead Sub-Group(s)
-                        </label>
-                        <p className="text-[11px] text-slate-500">
-                          Filter uploaded leads by the Sub-Groups tagged during bulk upload or lead creation.
-                        </p>
-                      </div>
-                      {(formData.selectedSubgroupIds || []).length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setFormData((prev) => ({ ...prev, selectedSubgroupIds: [] }))}
-                          className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200 cursor-pointer shrink-0"
-                        >
-                          Clear Sub-Groups ({formData.selectedSubgroupIds.length})
-                        </button>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      {lmSubgroupsList.map((sg) => {
-                        const sgId = String(sg._id || sg.id);
-                        const isSelected = (formData.selectedSubgroupIds || []).includes(sgId);
-                        return (
-                          <button
-                            key={sgId}
-                            type="button"
-                            onClick={() => handleToggleSubgroupId(sgId)}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer inline-flex items-center gap-1.5 ${isSelected
-                              ? 'bg-teal-600 text-white border-teal-600 shadow-xs'
-                              : 'bg-slate-50 dark:bg-slate-900/40 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-teal-400'
-                              }`}
-                          >
-                            <span>{sg.name}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
                 {/* Live Industry Preference Filter (DB Industries) */}
                 {!isLeadMarketingPanel && (
                   <div className="pt-2 border-t border-slate-100 dark:border-slate-700/60">
@@ -2332,34 +2292,67 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                         </div>
                       </div>
                     ) : (
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setFormData({ ...formData, industryPreference: 'ALL' })}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${(formData.industryPreference || 'ALL') === 'ALL'
-                            ? 'bg-indigo-600 text-white shadow-xs'
-                            : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200'
-                            }`}
-                        >
-                          All Industries
-                        </button>
-                        {industriesList.map((ind) => {
-                          const indId = String(ind._id);
-                          const isSelected = formData.industryPreference === indId;
-                          return (
+                      <div className="space-y-3">
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setFormData({ ...formData, industryPreference: 'ALL', selectedIndustryIds: [] })}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${(!formData.selectedIndustryIds?.length && (formData.industryPreference || 'ALL') === 'ALL')
+                              ? 'bg-indigo-600 text-white shadow-xs'
+                              : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200'
+                              }`}
+                          >
+                            All Industries
+                          </button>
+                          {industriesList.map((ind) => {
+                            const indId = String(ind._id);
+                            const currentIds = formData.selectedIndustryIds || [];
+                            const isSelected = currentIds.includes(indId) || formData.industryPreference === indId;
+                            return (
+                              <button
+                                key={indId}
+                                type="button"
+                                onClick={() => {
+                                  const next = currentIds.includes(indId)
+                                    ? currentIds.filter((id) => id !== indId)
+                                    : [...currentIds, indId];
+                                  setFormData({
+                                    ...formData,
+                                    selectedIndustryIds: next,
+                                    industryPreference: next.length === 1 ? next[0] : 'ALL',
+                                  });
+                                }}
+                                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${isSelected
+                                  ? 'bg-indigo-600 text-white shadow-xs'
+                                  : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200'
+                                  }`}
+                              >
+                                {ind.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 text-xs pt-1">
+                          <span className="font-bold text-slate-500">Preference Status:</span>
+                          {[
+                            { id: 'all', label: 'All EPCs' },
+                            { id: 'submitted', label: 'Submitted' },
+                            { id: 'pending', label: 'Pending / Skipped' },
+                          ].map((ps) => (
                             <button
-                              key={indId}
+                              key={ps.id}
                               type="button"
-                              onClick={() => setFormData({ ...formData, industryPreference: indId })}
-                              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${isSelected
-                                ? 'bg-indigo-600 text-white shadow-xs'
-                                : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200'
-                                }`}
+                              onClick={() => setFormData({ ...formData, preferenceStatus: ps.id })}
+                              className={`px-2.5 py-1 rounded-lg font-bold cursor-pointer ${
+                                (formData.preferenceStatus || 'all') === ps.id
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                              }`}
                             >
-                              {ind.name}
+                              {ps.label}
                             </button>
-                          );
-                        })}
+                          ))}
+                        </div>
                       </div>
                     )}
                   </div>

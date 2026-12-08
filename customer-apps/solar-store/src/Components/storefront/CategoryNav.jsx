@@ -25,9 +25,9 @@ export const CATEGORY_LINKS = [
   { name: "Residential", path: "/shop?application=residential", icon: FiHome },
   { name: "Commercial", path: "/shop?application=commercial", icon: FiBriefcase },
   { name: "Shop by Capacity", path: "/shop?view=capacity", icon: FiBarChart2 },
-  { name: "Find Your Solar Kit", path: "/kit-finder", icon: FiSliders },
+  { name: "Find Your Solar Kit", path: "/custom-combo-kit", icon: FiSliders },
   { name: "Compare Kits", path: "/compare", icon: FiLayers },
-  { name: "Kit Buying Guide", path: "/guide", icon: FiHelpCircle },
+  { name: "Kit Buying Guide", path: "/knowledge-center", icon: FiHelpCircle },
 ];
 
 export default function CategoryNav({ className = "" }) {

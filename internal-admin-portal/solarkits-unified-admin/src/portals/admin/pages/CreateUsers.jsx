@@ -1493,14 +1493,18 @@ export default function CreateUsers() {
     const filteredDepartmentsOptions = useMemo(() => {
         // Consolidate Delivery Management and Warehouse Management into single "Warehouse & Delivery Management"
         const unified = [];
-        let mergedWarehouseId = null;
+        const whDepts = departments.filter(d => {
+            const n = (d.name || "").toLowerCase().trim();
+            return n.includes("warehouse") || n.includes("deliver");
+        });
+        const primaryWhDept = whDepts.find(d => (d.name || "").toLowerCase().includes("warehouse")) || whDepts[0];
+        let mergedWarehouseId = primaryWhDept ? String(primaryWhDept.id || primaryWhDept._id) : null;
         const seenNames = new Set();
 
         departments.forEach(d => {
             const nameLower = (d.name || "").toLowerCase().trim();
             if (nameLower.includes("warehouse") || nameLower.includes("deliver")) {
-                if (!mergedWarehouseId) {
-                    mergedWarehouseId = String(d.id || d._id);
+                if (!seenNames.has("warehouse & delivery management") && mergedWarehouseId) {
                     unified.push({ id: mergedWarehouseId, name: "Warehouse & Delivery Management" });
                     seenNames.add("warehouse & delivery management");
                 }
@@ -1557,10 +1561,8 @@ export default function CreateUsers() {
         } else if (deptName.includes("deliver") || deptName.includes("warehouse")) {
             return [
                 { id: "role_wh_mgr", name: "Warehouse Manager" },
-                { id: "role_del_mgr", name: "Delivery Operations Lead" },
-                { id: "role_wh_inv", name: "Inventory & Dispatch Supervisor" },
-                { id: "role_del_fleet", name: "Fleet & Logistics Lead" },
-                { id: "role_wh_assembly", name: "BOS Kit Assembly Lead" }
+                { id: "role_wh_inv", name: "Inventory Supervisor" },
+                { id: "role_del_fleet", name: "Logistics Lead" }
             ];
         } else if (deptName.includes("operat")) {
             return [

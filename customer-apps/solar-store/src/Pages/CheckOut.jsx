@@ -154,7 +154,7 @@ export default function CheckOut() {
       capacityKW: quoteData.kit_capacity_kw || kitSnap.capacity_kw || 0,
       kw: quoteData.kit_capacity_kw || kitSnap.capacity_kw || 0,
       capacity: `${quoteData.kit_capacity_kw || 0} kW`,
-      image: kitSnap.kit_image_url || kitSnap.image || "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=600&auto=format&fit=crop&q=80",
+      image: kitSnap.kit_image_url || kitSnap.image || null,
       is_trial_kit: isTrial,
       trial_kit_quantity: isTrial ? (quoteData.trial_kit_quantity || quoteData.quantity) : null,
       quote_id: quoteData._id,

@@ -16,9 +16,9 @@ import { hasPermission } from "@/utils/permissions";
 import TrialKitOrderModal from "./TrialKitOrderModal";
 import DatasheetModal from "@/Components/storefront/DatasheetModal";
 import CombinedKitDatasheetSection from "@/Components/storefront/CombinedKitDatasheetSection";
-import PoQuoteRequestModal from "@/Components/storefront/PoQuoteRequestModal";
+import PoQuoteRequestModal from "@/Components/PoQuoteRequestModal";
 
-const DEFAULT_KIT_IMAGE = "https://images.unsplash.com/photo-1509391365360-2e959784a276?w=600&auto=format&fit=crop&q=80";
+const DEFAULT_KIT_IMAGE = null;
 
 const resolveImageUrl = (url) => {
   if (!url) return DEFAULT_KIT_IMAGE;
@@ -134,6 +134,8 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
 
   // Active pricing category tab: 'loose' | 'po'
   const [activeTierType, setActiveTierType] = useState(() => (hasLooseQuantities ? "loose" : "po"));
+  const [poQuoteModalOpen, setPoQuoteModalOpen] = useState(false);
+  const [showPoCartPrompt, setShowPoCartPrompt] = useState(false);
 
   // Active quantities array for the selected tab
   const currentCategoryQuantities = useMemo(() => {
@@ -156,8 +158,6 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
   }, [kit?.id, activeTierType, currentCategoryQuantities, initialVariantIndex]);
 
   const [showVariants, setShowVariants] = useState(false);
-  const [showPoQuoteModal, setShowPoQuoteModal] = useState(false);
-  const [showPoCartPrompt, setShowPoCartPrompt] = useState(false);
   const [showVariantComparison, setShowVariantComparison] = useState(false);
   const [showDatasheetModal, setShowDatasheetModal] = useState(false);
   const [showBosPopup, setShowBosPopup] = useState(false);
@@ -185,7 +185,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
       tierColor: kit?.tierColor || null,
       tierBenefits: kit?.tierBenefits || ["Verified Tier-1 Quality", "Factory Direct Supply"],
       includedDeliveryCharge: kit?.includedDeliveryCharge || 0,
-      image: kit?.kitImage || kit?.image_url || kit?.image || kit?.product_image || DEFAULT_KIT_IMAGE,
+      image: kit?.govt_tender_image || kit?.kitImage || kit?.image_url || kit?.image || kit?.product_image || DEFAULT_KIT_IMAGE,
     };
   }, [kit, selectedVariant]);
 
@@ -345,7 +345,7 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
   }, [currentVariant?.marketPrice, currentVariant?.ourPrice, currentVariant?.gstRate, kit, activeTierPricing, selectedOrderQty]);
 
   // Cart actions
-  const executeAddToCart = useCallback(() => {
+  const proceedAddToCart = useCallback(() => {
     const qtyToAdd = hasOrderQuantities ? (selectedOrderQty || currentCategoryQuantities[0] || 1) : 1;
 
     dispatch(addToCart({
@@ -361,15 +361,12 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
       dispatch(setShowAuthDialog(true));
       return;
     }
-    if (activeTierType === "po") {
-      const promptKey = `solarkits_po_prompt_seen_${kit?.id}`;
-      if (!localStorage.getItem(promptKey)) {
-        setShowPoCartPrompt(true);
-        return;
-      }
+    if (activeTierType === "po" && !localStorage.getItem("solarkits_po_cart_prompt_seen")) {
+      setShowPoCartPrompt(true);
+      return;
     }
-    executeAddToCart();
-  }, [dispatch, isAuthenticated, activeTierType, kit?.id, executeAddToCart]);
+    proceedAddToCart();
+  }, [dispatch, isAuthenticated, activeTierType, proceedAddToCart]);
 
   const handleDecreaseQty = useCallback(() => {
     if (hasOrderQuantities) {
@@ -1190,22 +1187,6 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
                   >
                     Add {selectedOrderQty || currentCategoryQuantities[0] || 1} Kits to Cart • ₹{formattedPrices.totalOrderValue}
                   </Button>
-
-                  {activeTierType === "po" && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!isAuthenticated) {
-                          dispatch(setShowAuthDialog(true));
-                          return;
-                        }
-                        setShowPoQuoteModal(true);
-                      }}
-                      className="w-full mt-2 py-2.5 px-4 rounded-xl border-2 border-amber-500 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 font-black text-xs hover:bg-amber-100 transition-colors flex items-center justify-center gap-2"
-                    >
-                      <span>Request Bulk PO Quote (3-Month Price Lock)</span>
-                    </button>
-                  )}
                 </>
               ) : (
                 <div className="space-y-3">
@@ -1244,6 +1225,21 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
                     Remove from Cart
                   </Button>
                 </div>
+              )}
+              {activeTierType === "po" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!isAuthenticated) {
+                      dispatch(setShowAuthDialog(true));
+                      return;
+                    }
+                    setPoQuoteModalOpen(true);
+                  }}
+                  className="w-full mt-2 py-2.5 px-4 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                >
+                  Request Bulk PO Quote (3-Month Price Lock)
+                </button>
               )}
             </div>
           ) : !currentVariant?.inStock ? (
@@ -1596,43 +1592,41 @@ const SelectedKitCard = memo(({ kit, initialVariantIndex = 0, isCart = false, ac
           kit={kit}
         />
       )}
-
       <PoQuoteRequestModal
-        isOpen={showPoQuoteModal}
-        onClose={() => setShowPoQuoteModal(false)}
+        isOpen={poQuoteModalOpen}
+        onClose={() => setPoQuoteModalOpen(false)}
         kit={kit}
-        defaultQuantity={selectedOrderQty || poOrderQuantities[0] || 100}
+        initialQuantity={selectedOrderQty || currentCategoryQuantities[0] || 100}
       />
-
       {showPoCartPrompt && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-surface border border-border rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
-            <h4 className="text-base font-black text-text-primary">
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 dark:border-slate-800">
+            <h3 className="text-base font-black text-slate-900 dark:text-white">
               Want a 3-Month Fixed-Price Bulk PO Quote?
-            </h4>
-            <p className="text-xs text-text-secondary leading-relaxed">
-              You are adding a Bulk PO quantity to your cart. Before ordering, you can send a <strong>Bulk PO Quote Request</strong> to Admin to get special bulk pricing locked for 3 months with dynamic token terms.
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              You selected the Bulk PO tier. You can request a custom locked-price PO quotation from our team, or continue adding these kits directly to your cart.
             </p>
             <div className="flex flex-col sm:flex-row gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => {
-                  localStorage.setItem(`solarkits_po_prompt_seen_${kit?.id}`, "1");
+                  localStorage.setItem("solarkits_po_cart_prompt_seen", "1");
                   setShowPoCartPrompt(false);
-                  setShowPoQuoteModal(true);
+                  setPoQuoteModalOpen(true);
                 }}
-                className="flex-1 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black"
+                className="flex-1 py-2.5 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold cursor-pointer"
               >
                 Request Bulk PO Quote
               </button>
               <button
                 type="button"
                 onClick={() => {
-                  localStorage.setItem(`solarkits_po_prompt_seen_${kit?.id}`, "1");
+                  localStorage.setItem("solarkits_po_cart_prompt_seen", "1");
                   setShowPoCartPrompt(false);
-                  executeAddToCart();
+                  proceedAddToCart();
                 }}
-                className="flex-1 px-4 py-2.5 rounded-xl border border-border text-xs font-bold text-text-primary hover:bg-surface-hover"
+                className="flex-1 py-2.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
               >
                 Continue & Add to Cart
               </button>

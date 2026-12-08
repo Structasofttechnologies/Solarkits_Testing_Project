@@ -11,7 +11,6 @@ const router  = express.Router();
 const check_auth = require('../middlewares/check.auth');
 const check_permissions = require('../middlewares/check.permissions');
 const h = require('../controller/admin.quote.settings.handler');
-const poQuotesHandler = require('../../solarshop-india/controller/epc.po.quotes.handler');
 
 const PERM_VIEW = [{ unique_code: 'ADM_SOLAR_SHOP', permissions: ['view'] }];
 const PERM_EDIT = [{ unique_code: 'ADM_SOLAR_SHOP', permissions: ['edit'] }];
@@ -37,13 +36,14 @@ router.get('/quotes',                        check_auth, check_permissions(PERM_
 router.get('/quotes/:id',                    check_auth, check_permissions(PERM_VIEW), h.get_admin_quote);
 router.get('/quotes/:id/pdf',                check_auth, check_permissions(PERM_VIEW), h.get_quote_pdf);
 
-/* ── EPC / BDE / Franchisee PO Quote Requests ──────────────────────────────── */
-router.get('/po-quotes',                             check_auth, check_permissions(PERM_VIEW), poQuotesHandler.admin_list_po_quote_requests);
-router.get('/po-quotes/:id',                         check_auth, check_permissions(PERM_VIEW), poQuotesHandler.get_po_quote_request_detail);
-router.get('/po-quotes/:id/pdf',                     check_auth, check_permissions(PERM_VIEW), poQuotesHandler.download_po_quote_pdf);
-router.post('/po-quotes/:id/configure',              check_auth, check_permissions(PERM_EDIT), poQuotesHandler.admin_configure_and_share_quote);
-router.put('/po-quotes/:id/status',                  check_auth, check_permissions(PERM_EDIT), poQuotesHandler.admin_update_status);
-router.post('/po-quotes/:id/extend-validity',        check_auth, check_permissions(PERM_EDIT), poQuotesHandler.admin_extend_validity);
-router.post('/po-quotes/transactions/:txId/verify',  check_auth, check_permissions(PERM_EDIT), poQuotesHandler.admin_verify_token_payment);
+/* ── Admin Bulk PO Quote Requests ────────────────────────────────────────── */
+const poQuotesH = require('../../solarshop-india/controller/v1.handlers/epc.po.quotes.handler');
+router.get('/po-quotes',                     check_auth, check_permissions(PERM_VIEW), poQuotesH.list_po_quote_requests);
+router.get('/po-quotes/:id',                 check_auth, check_permissions(PERM_VIEW), poQuotesH.get_po_quote_request);
+router.get('/po-quotes/:id/pdf',             check_auth, check_permissions(PERM_VIEW), poQuotesH.download_po_quote_pdf);
+router.post('/po-quotes/:id/configure',      check_auth, check_permissions(PERM_EDIT), poQuotesH.configure_po_quote);
+router.put('/po-quotes/:id/status',          check_auth, check_permissions(PERM_EDIT), poQuotesH.update_po_quote_status);
+router.post('/po-quotes/:id/extend-validity',check_auth, check_permissions(PERM_EDIT), poQuotesH.extend_po_quote_validity);
+router.post('/po-quotes/transactions/:txId/verify', check_auth, check_permissions(PERM_EDIT), poQuotesH.verify_po_token_payment);
 
 module.exports = router;

@@ -5,6 +5,36 @@ try {
   GeoLevel1 = require('../models/geolocation_db').GeoLevel1;
 } catch (e) {}
 
+const parseBool = (val, fallback) => {
+  if (val === undefined || val === null || val === '') return fallback;
+  if (typeof val === 'boolean') return val;
+  return String(val).trim().toLowerCase() === 'true';
+};
+
+const parseIdList = (raw) => {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (e) {
+        return [];
+      }
+    }
+    return trimmed.split(',').map((s) => s.trim()).filter(Boolean);
+  }
+  return [];
+};
+
+const getUploadedProductImage = (req) => {
+  if (!req.files || !Array.isArray(req.files)) return null;
+  const file = req.files.find((f) => f.fieldname === 'product_image_file');
+  return file ? file.path : null;
+};
+
 /**
  * GET /admin-api/govt-tender-configs
  * Returns all configured government tender kits, filterable by state, status, search.
@@ -77,8 +107,8 @@ const get_govt_tender_configs = async (req, res) => {
         product_image: doc.product_image || null,
         display_image: doc.product_image || kit.product_image || kit.kit_image || kit.image_url || null,
         product_video: doc.product_video,
-        display_tag: doc.display_tag || 'Govt. Tender',
-        secondary_tag: doc.secondary_tag || 'Bulk Supply',
+        display_tag: doc.display_tag !== undefined && doc.display_tag !== null ? doc.display_tag : 'Govt. Tender',
+        secondary_tag: doc.secondary_tag !== undefined && doc.secondary_tag !== null ? doc.secondary_tag : '',
         has_dcr_option: doc.has_dcr_option ?? true,
         priority: doc.priority || 1,
         is_active: doc.is_active,
@@ -152,30 +182,22 @@ const create_govt_tender_config = async (req, res) => {
     }
 
     // Support both single combo_kit_id and multiple combo_kit_ids (JSON or FormData)
-    let parsedKitIds = combo_kit_ids;
-    if (typeof combo_kit_ids === 'string') {
-      try {
-        parsedKitIds = JSON.parse(combo_kit_ids);
-      } catch {
-        parsedKitIds = [combo_kit_ids];
-      }
-    }
-    const rawKitIds = Array.isArray(parsedKitIds) && parsedKitIds.length > 0
+    const parsedKitIds = parseIdList(combo_kit_ids);
+    const rawKitIds = parsedKitIds.length > 0
       ? parsedKitIds
       : (combo_kit_id ? [combo_kit_id] : []);
-
-    const uploadedImageFile = Array.isArray(req.files)
-      ? req.files.find(f => f.fieldname === 'product_image_file' || f.fieldname === 'product_image')
-      : null;
-    const resolvedProductImage = uploadedImageFile
-      ? uploadedImageFile.path
-      : (product_image !== undefined ? ((product_image && String(product_image).trim()) || null) : undefined);
 
     const validKitIds = rawKitIds.filter(id => id && mongoose.Types.ObjectId.isValid(id));
 
     if (validKitIds.length === 0) {
       return res.status(400).json({ status: 'error', message: 'At least one valid Combo Kit ID is required.' });
     }
+
+    const uploadedImageUrl = getUploadedProductImage(req);
+    const normalizedImageInput = product_image !== undefined ? (String(product_image || '').trim() || null) : null;
+    const resolvedCustomImage = uploadedImageUrl || normalizedImageInput;
+    const resolvedHasDcr = parseBool(has_dcr_option, true);
+    const resolvedIsActive = parseBool(is_active, true);
 
     // 1. Resolve State name
     let stateName = req.body.state_name || 'Selected State';
@@ -206,15 +228,17 @@ const create_govt_tender_config = async (req, res) => {
         existing.display_name = (display_name && validKitIds.length === 1) ? display_name.trim() : defaultDisplayName;
         existing.tagline = (tagline && tagline.trim()) || 'Specially Configured for Government Projects';
         existing.tender_description = tender_description || existing.tender_description;
-        if (resolvedProductImage !== undefined) {
-          existing.product_image = resolvedProductImage;
+        if (uploadedImageUrl) {
+          existing.product_image = uploadedImageUrl;
+        } else if (product_image !== undefined) {
+          existing.product_image = normalizedImageInput;
         }
         existing.product_video = product_video !== undefined ? product_video : existing.product_video;
         existing.display_tag = (display_tag || 'Govt. Tender').trim();
         existing.secondary_tag = (secondary_tag || 'Bulk Supply').trim();
-        existing.has_dcr_option = has_dcr_option !== undefined ? (has_dcr_option === true || has_dcr_option === 'true') : true;
+        existing.has_dcr_option = resolvedHasDcr;
         existing.priority = Math.max(1, parseInt(priority, 10) || 1);
-        existing.is_active = is_active === true || is_active === 'true';
+        existing.is_active = resolvedIsActive;
         existing.notes = notes || existing.notes;
         existing.state_name = stateName;
         existing.deleted_at = null; // Un-delete if soft-deleted
@@ -229,13 +253,13 @@ const create_govt_tender_config = async (req, res) => {
           display_name: (display_name && validKitIds.length === 1) ? display_name.trim() : defaultDisplayName,
           tagline: (tagline && tagline.trim()) || 'Specially Configured for Government Projects',
           tender_description: tender_description || null,
-          product_image: resolvedProductImage !== undefined ? resolvedProductImage : null,
+          product_image: resolvedCustomImage,
           product_video: product_video || null,
           display_tag: (display_tag || 'Govt. Tender').trim(),
           secondary_tag: (secondary_tag || 'Bulk Supply').trim(),
-          has_dcr_option: has_dcr_option !== undefined ? (has_dcr_option === true || has_dcr_option === 'true') : true,
+          has_dcr_option: resolvedHasDcr,
           priority: Math.max(1, parseInt(priority, 10) || 1),
-          is_active: is_active === true || is_active === 'true',
+          is_active: resolvedIsActive,
           notes: notes || null,
           created_at: new Date(),
           updated_at: new Date()
@@ -273,6 +297,9 @@ const update_govt_tender_config = async (req, res) => {
     }
 
     const {
+      state_id,
+      state_name,
+      combo_kit_id,
       display_name,
       tagline,
       tender_description,
@@ -286,25 +313,49 @@ const update_govt_tender_config = async (req, res) => {
       notes
     } = req.body;
 
-    const uploadedImageFile = Array.isArray(req.files)
-      ? req.files.find(f => f.fieldname === 'product_image_file' || f.fieldname === 'product_image')
-      : null;
+    if (state_id !== undefined && state_id) {
+      if (!mongoose.Types.ObjectId.isValid(state_id)) {
+        return res.status(400).json({ status: 'error', message: 'Valid State ID is required.' });
+      }
+      config.state_id = state_id;
+    }
+    if (state_name !== undefined) config.state_name = String(state_name || '').trim();
+    if (combo_kit_id !== undefined && combo_kit_id) {
+      if (!mongoose.Types.ObjectId.isValid(combo_kit_id)) {
+        return res.status(400).json({ status: 'error', message: 'Valid Combo Kit ID is required.' });
+      }
+      config.combo_kit_id = combo_kit_id;
+    }
 
     if (display_name !== undefined) config.display_name = display_name?.trim();
     if (tagline !== undefined) config.tagline = tagline?.trim();
     if (tender_description !== undefined) config.tender_description = tender_description;
-    if (uploadedImageFile) {
-      config.product_image = uploadedImageFile.path;
+    const uploadedImageUrl = getUploadedProductImage(req);
+    if (uploadedImageUrl) {
+      config.product_image = uploadedImageUrl;
     } else if (product_image !== undefined) {
-      config.product_image = (product_image && String(product_image).trim()) || null;
+      config.product_image = String(product_image || '').trim() || null;
     }
     if (product_video !== undefined) config.product_video = product_video;
     if (display_tag !== undefined) config.display_tag = display_tag?.trim();
     if (secondary_tag !== undefined) config.secondary_tag = secondary_tag?.trim();
-    if (has_dcr_option !== undefined) config.has_dcr_option = (has_dcr_option === true || has_dcr_option === 'true');
+    if (has_dcr_option !== undefined) config.has_dcr_option = parseBool(has_dcr_option, config.has_dcr_option);
     if (priority !== undefined) config.priority = Math.max(1, parseInt(priority, 10) || 1);
-    if (is_active !== undefined) config.is_active = (is_active === true || is_active === 'true');
+    if (is_active !== undefined) config.is_active = parseBool(is_active, config.is_active);
     if (notes !== undefined) config.notes = notes;
+
+    const duplicate = await GovtTenderKit.findOne({
+      _id: { $ne: config._id },
+      state_id: config.state_id,
+      combo_kit_id: config.combo_kit_id,
+      deleted_at: null
+    });
+    if (duplicate) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Another Govt Tender Kit configuration already exists for this State and Combo Kit.'
+      });
+    }
 
     config.updated_at = new Date();
     await config.save();

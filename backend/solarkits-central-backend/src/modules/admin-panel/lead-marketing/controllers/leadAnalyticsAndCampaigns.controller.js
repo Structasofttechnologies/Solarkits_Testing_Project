@@ -31,6 +31,7 @@ const {
   ResellerAgreement
 } = require('../../models/india_solarshop_db');
 const emailService = require('../../marketing/services/email.service');
+const whatsappService = require('../../marketing/services/whatsapp.service');
 const { buildDateRangeFilter, generateUniqueCode, normalizeEmail } = require('../services/leadGeoResolver.service');
 const { syncLiveConversions, recalculateCampaignStats } = require('../services/leadAttribution.service');
 const { buildLeadFilterQuery, logAudit, VALID_PRIMARY_SEGMENTS } = require('./leadCrm.controller');
@@ -635,30 +636,62 @@ const resolveCampaignTargetLeads = async (targeting = {}) => {
   }
 
   const candidates = await LeadMaster.find(q).lean();
-  const unsubSet = new Set(
+  const channel = targeting.channel || 'email';
+  const unsubDocs =
     enforceSuppress && MarketingUnsubscribe
-      ? (await MarketingUnsubscribe.find({ is_active: true }).select('email').lean()).map((u) => normalizeEmail(u.email)).filter(Boolean)
-      : []
+      ? await MarketingUnsubscribe.find({ is_active: { $ne: false } }).select('email phone').lean()
+      : [];
+  const unsubEmailSet = new Set(unsubDocs.map((u) => normalizeEmail(u.email)).filter(Boolean));
+  const unsubPhoneSet = new Set(
+    unsubDocs.map((u) => String(u.phone || '').replace(/\D/g, '').slice(-10)).filter((p) => p.length === 10)
   );
 
   const eligible = [];
   let suppressedSkipped = 0;
   let noEmailSkipped = 0;
+  let noPhoneSkipped = 0;
 
   for (const lead of candidates) {
     const em = normalizeEmail(lead.email);
-    if (!em || !em.includes('@')) {
-      noEmailSkipped += 1;
-      continue;
-    }
-    if (unsubSet.has(em)) {
-      suppressedSkipped += 1;
-      continue;
+    const hasEmail = Boolean(em && em.includes('@'));
+    const ph10 = String(lead.mobile_normalized || lead.mobile_number || '').replace(/\D/g, '').slice(-10);
+    const hasPhone = ph10.length === 10;
+
+    if (channel === 'email') {
+      if (!hasEmail) {
+        noEmailSkipped += 1;
+        continue;
+      }
+      if (unsubEmailSet.has(em)) {
+        suppressedSkipped += 1;
+        continue;
+      }
+    } else if (channel === 'whatsapp') {
+      if (!hasPhone) {
+        noPhoneSkipped += 1;
+        continue;
+      }
+      if (lead.wa_opted_out || unsubPhoneSet.has(ph10)) {
+        suppressedSkipped += 1;
+        continue;
+      }
+    } else {
+      // 'both': keep lead if at least one active, non-suppressed channel exists
+      const emailOk = hasEmail && !unsubEmailSet.has(em);
+      const phoneOk = hasPhone && !lead.wa_opted_out && !unsubPhoneSet.has(ph10);
+      if (!hasEmail && !hasPhone) {
+        noEmailSkipped += 1;
+        continue;
+      }
+      if (!emailOk && !phoneOk) {
+        suppressedSkipped += 1;
+        continue;
+      }
     }
     eligible.push(lead);
   }
 
-  return { eligible, suppressedSkipped, noEmailSkipped };
+  return { eligible, suppressedSkipped, noEmailSkipped, noPhoneSkipped };
 };
 
 const previewCampaignAudience = async (req, res) => {
@@ -710,9 +743,18 @@ const executeLeadCampaignDispatch = async (campaignId) => {
   }).catch(() => { });
 
   const { eligible } = await resolveCampaignTargetLeads(campaign.toObject());
+  const channel = campaign.channel || 'email';
   const sender = campaign.email_sender_id
     ? await MarketingSender.findById(campaign.email_sender_id).lean()
     : await MarketingSender.findOne({ type: 'email', is_active: true }).sort({ is_default: -1 }).lean();
+  const waSender = (channel === 'whatsapp' || channel === 'both')
+    ? (campaign.whatsapp_sender_id
+      ? await MarketingSender.findById(campaign.whatsapp_sender_id).lean()
+      : await MarketingSender.findOne({ type: 'whatsapp', status: { $in: ['active', 'connected'] } }).sort({ is_default: -1 }).lean())
+    : null;
+  const waTemplate = (channel === 'whatsapp' || channel === 'both') && campaign.whatsapp_template_id
+    ? await MarketingTemplate.findById(campaign.whatsapp_template_id).lean()
+    : null;
 
   const settings = await LeadMarketingSettings.findOne({ key: 'global' }).lean().catch(() => null);
   const ratePerMin = Number(settings?.email_sending_controls?.rate_per_minute || 60);
@@ -752,7 +794,8 @@ const executeLeadCampaignDispatch = async (campaignId) => {
           lead_code: lead.lead_id,
           company_name: lead.company_name,
           contact_person: lead.contact_person || lead.company_name,
-          email: lead.email,
+          email: lead.email || '',
+          phone: lead.mobile_normalized || lead.mobile_number || '',
           primary_segment_key: lead.primary_segment_key,
           subgroup_names: lead.subgroup_names || [],
           country_name: lead.country_name || 'India',
@@ -805,54 +848,131 @@ const executeLeadCampaignDispatch = async (campaignId) => {
         : {})
     };
 
-    const renderedSubject = emailService.interpolate(campaign.subject, vars);
-    const baseHtml = emailService.interpolate(campaign.html_content || `<p>${campaign.preview_text || campaign.campaign_name}</p>`, vars);
-    let renderedHtml = injectOnboardingStep3Blocks(baseHtml, {
-      ...onboardingFlags,
-      bdeInfo
-    });
-    renderedHtml = renderedHtml.includes('</body>') ? renderedHtml.replace('</body>', `${openPixel}</body>`) : `${renderedHtml}${openPixel}`;
+    const hasEmail = Boolean(lead.email && String(lead.email).includes('@'));
+    const cleanPhone10 = String(lead.mobile_normalized || lead.mobile_number || '').replace(/\D/g, '').slice(-10);
 
-    const sendRes = sender
-      ? await emailService.sendEmail({
-        senderId: sender._id,
-        to: lead.email,
-        subject: renderedSubject,
-        htmlContent: renderedHtml,
-        unsubscribeUrl,
-        variables: vars
-      })
-      : { success: false, error: 'No active email sender configured in Email Settings' };
+    let sendRes = null;
+    if ((channel === 'email' || channel === 'both') && hasEmail) {
+      const renderedSubject = emailService.interpolate(campaign.subject || campaign.campaign_name, vars);
+      const baseHtml = emailService.interpolate(campaign.html_content || `<p>${campaign.preview_text || campaign.campaign_name}</p>`, vars);
+      let renderedHtml = injectOnboardingStep3Blocks(baseHtml, {
+        ...onboardingFlags,
+        bdeInfo
+      });
+      renderedHtml = renderedHtml.includes('</body>') ? renderedHtml.replace('</body>', `${openPixel}</body>`) : `${renderedHtml}${openPixel}`;
 
-    if (sendRes.success) {
+      sendRes = sender
+        ? await emailService.sendEmail({
+          senderId: sender._id,
+          to: lead.email,
+          subject: renderedSubject,
+          htmlContent: renderedHtml,
+          unsubscribeUrl,
+          variables: vars
+        })
+        : { success: false, error: 'No active email sender configured in Email Settings' };
+    }
+
+    let waRes = null;
+    if ((channel === 'whatsapp' || channel === 'both') && cleanPhone10.length === 10 && !lead.wa_opted_out) {
+      const tplName = waTemplate?.wa_template_name || campaign.wa_template_name;
+      if (tplName) {
+        waRes = await whatsappService.sendTemplateMessage({
+          senderId: waSender?._id || campaign.whatsapp_sender_id || null,
+          to: cleanPhone10,
+          templateName: tplName,
+          language: waTemplate?.language || campaign.wa_template_language || 'en',
+          components: whatsappService.buildWhatsAppComponents(waTemplate, vars),
+          campaignId: campaign._id,
+          templateId: waTemplate?._id || null,
+          leadId: lead._id,
+          recipientName: lead.contact_person || lead.company_name,
+          sourceType: 'campaign'
+        });
+      } else {
+        const waBody = emailService.interpolate(
+          campaign.whatsapp_body_override || waTemplate?.body_text || `Hello {{name}}, check out SolarKits: {{tracking_url}}`,
+          vars
+        );
+        waRes = await whatsappService.sendTextMessage({
+          senderId: waSender?._id || campaign.whatsapp_sender_id || null,
+          to: cleanPhone10,
+          text: waBody,
+          campaignId: campaign._id,
+          leadId: lead._id,
+          recipientName: lead.contact_person || lead.company_name,
+          sourceType: 'campaign'
+        });
+      }
+    }
+
+    const emailOk = Boolean(sendRes?.success);
+    const waOk = Boolean(waRes?.success);
+    const anyOk = emailOk || waOk;
+
+    if (anyOk) {
       await LeadCampaignRecipient.updateOne(
         { _id: recipient._id },
         {
           $set: {
             status: 'delivered',
-            provider_message_id: sendRes.messageId || null,
+            provider_message_id: sendRes?.messageId || null,
             sent_at: new Date(),
-            delivered_at: new Date()
+            delivered_at: new Date(),
+            ...(waRes ? {
+              wa_status: waOk ? (waRes.simulated ? 'simulated' : 'sent') : 'failed',
+              wa_message_id: waRes.messageId || null,
+              wa_error: waOk ? null : (waRes.error || 'WhatsApp dispatch error')
+            } : {})
           }
         }
       );
-      await LeadCampaignEmailEvent.insertMany([
-        { campaign_id: campaign._id, recipient_id: recipient._id, lead_id: lead._id, event_type: 'sent' },
-        { campaign_id: campaign._id, recipient_id: recipient._id, lead_id: lead._id, event_type: 'delivered' }
-      ]);
+      const eventDocs = [];
+      if (emailOk) {
+        eventDocs.push(
+          { campaign_id: campaign._id, recipient_id: recipient._id, lead_id: lead._id, event_type: 'sent' },
+          { campaign_id: campaign._id, recipient_id: recipient._id, lead_id: lead._id, event_type: 'delivered' }
+        );
+      }
+      if (waOk) {
+        eventDocs.push({ campaign_id: campaign._id, recipient_id: recipient._id, lead_id: lead._id, event_type: 'whatsapp_sent' });
+        if (!emailOk) {
+          eventDocs.push({ campaign_id: campaign._id, recipient_id: recipient._id, lead_id: lead._id, event_type: 'sent' });
+        }
+      }
+      if (eventDocs.length > 0) {
+        await LeadCampaignEmailEvent.insertMany(eventDocs);
+      }
       await LeadActivity.create({
         lead_id: lead._id,
         lead_code: lead.lead_id,
-        activity_type: 'email_sent',
+        activity_type: waOk && !emailOk ? 'whatsapp_sent' : 'email_sent',
         campaign_id: campaign._id,
-        notes: `Email sent via campaign "${campaign.campaign_name}" (${campaign.campaign_code}).`,
+        notes: `${channel.toUpperCase()} sent via campaign "${campaign.campaign_name}" (${campaign.campaign_code}).`,
         actor_name: campaign.campaign_owner_name || 'Admin'
       }).catch(() => { });
     } else {
+      const errParts = [];
+      if (sendRes && !sendRes.success) errParts.push(`Email: ${sendRes.error || 'Dispatch error'}`);
+      if (waRes && !waRes.success) errParts.push(`WhatsApp: ${waRes.error || 'Dispatch error'}`);
       await LeadCampaignRecipient.updateOne(
         { _id: recipient._id },
-        { $set: { status: 'failed', error_message: sendRes.error || 'Dispatch error' } }
+        {
+          $set: {
+            status: 'failed',
+            error_message: errParts.join(' | ') || 'Dispatch error',
+            ...(waRes ? { wa_status: 'failed', wa_error: waRes.error || 'WhatsApp dispatch error' } : {})
+          }
+        }
       );
+      if (waRes && !waRes.success) {
+        await LeadCampaignEmailEvent.create({
+          campaign_id: campaign._id,
+          recipient_id: recipient._id,
+          lead_id: lead._id,
+          event_type: 'whatsapp_failed'
+        }).catch(() => { });
+      }
     }
 
     if (eligible.length > 1) {
@@ -884,16 +1004,24 @@ const executeLeadCampaignDispatch = async (campaignId) => {
 const createLeadCampaign = async (req, res) => {
   try {
     const b = req.body || {};
-    if (!b.campaign_name || !b.subject) {
-      return res.status(400).json({ success: false, message: 'Campaign Name and Email Subject are required.' });
+    const channel = ['email', 'whatsapp', 'both'].includes(b.channel) ? b.channel : 'email';
+    if (!b.campaign_name) {
+      return res.status(400).json({ success: false, message: 'Campaign Name is required.' });
+    }
+    if (channel !== 'whatsapp' && !b.subject) {
+      return res.status(400).json({ success: false, message: 'Email Subject is required for Email/Both campaigns.' });
+    }
+    if (channel !== 'email' && !b.whatsapp_template_id && !b.wa_template_name && !b.whatsapp_body_override) {
+      return res.status(400).json({ success: false, message: 'Select a WhatsApp Template or provide a message body.' });
     }
 
     const code = await generateUniqueCode(LeadCampaign, 'campaign_code', 'LCMP');
-    const preview = await resolveCampaignTargetLeads(b);
+    const preview = await resolveCampaignTargetLeads({ ...b, channel });
 
     const campaign = await LeadCampaign.create({
       campaign_code: code,
       campaign_name: String(b.campaign_name).trim(),
+      channel,
       purpose_id: String(b.purpose_id || '').trim(),
       campaign_objective: b.campaign_objective || '',
       campaign_category: b.campaign_category || '',
@@ -911,7 +1039,12 @@ const createLeadCampaign = async (req, res) => {
       manual_lead_ids: Array.isArray(b.manual_lead_ids) ? b.manual_lead_ids : [],
       email_sender_id: mongoose.Types.ObjectId.isValid(String(b.email_sender_id || '')) ? b.email_sender_id : null,
       email_template_id: mongoose.Types.ObjectId.isValid(String(b.email_template_id || '')) ? b.email_template_id : null,
-      subject: String(b.subject).trim(),
+      whatsapp_sender_id: mongoose.Types.ObjectId.isValid(String(b.whatsapp_sender_id || '')) ? b.whatsapp_sender_id : null,
+      whatsapp_template_id: mongoose.Types.ObjectId.isValid(String(b.whatsapp_template_id || '')) ? b.whatsapp_template_id : null,
+      wa_template_name: String(b.wa_template_name || '').trim(),
+      wa_template_language: String(b.wa_template_language || 'en').trim(),
+      whatsapp_body_override: String(b.whatsapp_body_override || '').trim(),
+      subject: String(b.subject || '').trim(),
       preview_text: b.preview_text || '',
       html_content: b.html_content || '',
       cta_text: b.cta_text || '',
@@ -975,11 +1108,15 @@ const updateLeadCampaign = async (req, res) => {
     }
 
     const b = req.body || {};
-    if (!b.campaign_name || !b.subject) {
-      return res.status(400).json({ success: false, message: 'Campaign Name and Email Subject are required.' });
+    const channel = ['email', 'whatsapp', 'both'].includes(b.channel) ? b.channel : (existing.channel || 'email');
+    if (!b.campaign_name) {
+      return res.status(400).json({ success: false, message: 'Campaign Name is required.' });
+    }
+    if (channel !== 'whatsapp' && !b.subject) {
+      return res.status(400).json({ success: false, message: 'Email Subject is required for Email/Both campaigns.' });
     }
 
-    const preview = await resolveCampaignTargetLeads(b);
+    const preview = await resolveCampaignTargetLeads({ ...b, channel });
     const nextStatus = b.schedule_mode === 'scheduled' ? 'scheduled' : 'draft';
 
     const campaign = await LeadCampaign.findByIdAndUpdate(
@@ -987,6 +1124,7 @@ const updateLeadCampaign = async (req, res) => {
       {
         $set: {
           campaign_name: String(b.campaign_name).trim(),
+          channel,
           purpose_id: String(b.purpose_id ?? existing.purpose_id ?? '').trim(),
           campaign_objective: b.campaign_objective || existing.campaign_objective,
           campaign_category: b.campaign_category || existing.campaign_category,
@@ -1004,7 +1142,12 @@ const updateLeadCampaign = async (req, res) => {
           manual_lead_ids: Array.isArray(b.manual_lead_ids) ? b.manual_lead_ids : [],
           email_sender_id: mongoose.Types.ObjectId.isValid(String(b.email_sender_id || '')) ? b.email_sender_id : null,
           email_template_id: mongoose.Types.ObjectId.isValid(String(b.email_template_id || '')) ? b.email_template_id : null,
-          subject: String(b.subject).trim(),
+          whatsapp_sender_id: mongoose.Types.ObjectId.isValid(String(b.whatsapp_sender_id || '')) ? b.whatsapp_sender_id : null,
+          whatsapp_template_id: mongoose.Types.ObjectId.isValid(String(b.whatsapp_template_id || '')) ? b.whatsapp_template_id : null,
+          wa_template_name: String(b.wa_template_name ?? existing.wa_template_name ?? '').trim(),
+          wa_template_language: String(b.wa_template_language ?? existing.wa_template_language ?? 'en').trim(),
+          whatsapp_body_override: String(b.whatsapp_body_override ?? existing.whatsapp_body_override ?? '').trim(),
+          subject: String(b.subject || '').trim(),
           preview_text: b.preview_text || '',
           html_content: b.html_content || '',
           cta_text: b.cta_text ?? existing.cta_text ?? '',
@@ -1167,7 +1310,53 @@ const rerunLeadCampaign = async (req, res) => {
 
 const testLeadEmail = async (req, res) => {
   try {
-    const { to, subject = 'SolarKits Lead Marketing Test', html_content = '<p>Test message</p>', email_sender_id } = req.body || {};
+    const {
+      channel = 'email',
+      to,
+      test_phone,
+      subject = 'SolarKits Lead Marketing Test',
+      html_content = '<p>Test message</p>',
+      email_sender_id,
+      whatsapp_sender_id,
+      whatsapp_template_id,
+      wa_template_name,
+      wa_template_language = 'en',
+      whatsapp_body_override
+    } = req.body || {};
+
+    if (channel === 'whatsapp' || (test_phone && !to)) {
+      const targetPhone = String(test_phone || to || '').trim();
+      if (!targetPhone) return res.status(400).json({ success: false, message: 'Recipient test phone number required.' });
+      const waTpl = whatsapp_template_id ? await MarketingTemplate.findById(whatsapp_template_id).lean() : null;
+      const tplName = waTpl?.wa_template_name || wa_template_name;
+      let waResult;
+      if (tplName) {
+        waResult = await whatsappService.sendTemplateMessage({
+          senderId: whatsapp_sender_id || null,
+          to: targetPhone,
+          templateName: tplName,
+          language: waTpl?.language || wa_template_language || 'en',
+          components: whatsappService.buildWhatsAppComponents(waTpl, {
+            name: 'Test Lead',
+            company_name: 'SolarKits Test',
+            state: 'Gujarat',
+            tracking_url: 'https://solarkits.in'
+          }),
+          allowInactiveSender: true,
+          sourceType: 'campaign_test'
+        });
+      } else {
+        waResult = await whatsappService.sendTextMessage({
+          senderId: whatsapp_sender_id || null,
+          to: targetPhone,
+          text: whatsapp_body_override || waTpl?.body_text || 'SolarKits Lead Marketing - WhatsApp Test Message',
+          allowInactiveSender: true,
+          sourceType: 'campaign_test'
+        });
+      }
+      return res.status(waResult.success ? 200 : 400).json(waResult);
+    }
+
     if (!to) return res.status(400).json({ success: false, message: 'Recipient test email required.' });
     const sender = email_sender_id
       ? await MarketingSender.findById(email_sender_id).lean()

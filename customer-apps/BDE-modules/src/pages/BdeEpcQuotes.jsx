@@ -371,13 +371,14 @@ export default function BdeEpcQuotes() {
         <button
           onClick={() => setActiveTab('po_quotes')}
           className={`px-4 py-3 text-sm font-semibold border-b-2 transition flex items-center gap-2 ${activeTab === 'po_quotes'
-            ? 'border-indigo-600 text-indigo-600'
+            ? 'border-amber-500 text-amber-600'
             : 'border-transparent text-slate-500 hover:text-slate-900'
             }`}
         >
-          <FileText className="w-4 h-4" />
+          <Box className="w-4 h-4" />
           <span>PO Quote Requests</span>
         </button>
+
         <button
           onClick={() => setActiveTab('quotes')}
           className={`px-4 py-3 text-sm font-semibold border-b-2 transition flex items-center gap-2 ${activeTab === 'quotes'
@@ -415,9 +416,9 @@ export default function BdeEpcQuotes() {
         </button>
       </div>
 
-      {/* ── TAB 1: ALL QUOTES ─────────────────────────────────────────────── */}
       {activeTab === 'po_quotes' && <BdePoQuoteSection />}
 
+      {/* ── TAB 1: ALL QUOTES ─────────────────────────────────────────────── */}
       {activeTab === 'quotes' && (
         <div className="space-y-4">
           {/* Filters */}
