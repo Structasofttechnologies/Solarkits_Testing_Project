@@ -24,6 +24,7 @@ import logoImg from "../assets/images/logo.png";
 import { setAlert } from "../features/alert.slice";
 import { setUser } from "../features/auth.slice";
 import { setSelectedLocation } from "../features/slice";
+import Seo from "../Components/Seo";
 
 // Configure axios defaults for cookie-based auth
 axios.defaults.withCredentials = true;
@@ -492,6 +493,12 @@ export default function Login() {
         background: "linear-gradient(135deg, #f8fafc 0%, #eef2f7 100%)",
       }}
     >
+      <Seo
+        title="Login | SolarKits"
+        description="Log in to your SolarKits EPC account to order solar kits and manage quotes."
+        path="/auth/login"
+        noindex
+      />
       {/* Background decorative blobs */}
       <div
         className="absolute top-[-10%] left-[-5%] w-80 h-80 rounded-full blur-3xl opacity-25 pointer-events-none"

@@ -8,6 +8,7 @@ import CertificationsSection from './landingPage/CertificationsSection';
 import TestimonialsSection from './landingPage/TestimonialsSection';
 import Footer from './landingPage/Footer';
 import { getStoreLandingContent } from '../services/storeLandingService';
+import Seo from '../Components/Seo';
 
 function LandingPage() {
     const [dynamicContent, setDynamicContent] = useState(null);
@@ -27,6 +28,11 @@ function LandingPage() {
 
     return (
         <div className="min-h-screen bg-solarbg">
+            <Seo
+        title="SolarKits | B2B Solar Kits for EPCs"
+        description="SolarKits is a B2B platform for EPC companies to buy complete preconfigured solar kits online. Compare kits by capacity and request quotes."
+        path="/"
+      />
             {/* Navigation */}
             <Navbar headerConfig={dynamicContent?.header} />
 

@@ -96,6 +96,14 @@ router.post('/po/upload-receipt',    verify_reseller_auth, poReceiptUpload, hand
 router.post('/po/:id/reorder',        verify_reseller_auth, handler.reorder_against_po);
 router.get('/goals/my-goal',          verify_reseller_auth, handler.get_my_goal_progress);
 
+// ── Franchisee PO Quote Requests (Admin-Approved PO Quote Flow) ────────────────
+const epcPoQuotesHandler = require('../../controller/epc.po.quotes.handler');
+router.get('/po-quotes/preview-terms', verify_reseller_auth, epcPoQuotesHandler.preview_po_terms);
+router.post('/po-quotes/request',      verify_reseller_auth, epcPoQuotesHandler.submit_po_quote_request);
+router.get('/po-quotes',               verify_reseller_auth, epcPoQuotesHandler.list_my_po_quote_requests);
+router.get('/po-quotes/:id',           verify_reseller_auth, epcPoQuotesHandler.get_po_quote_request_detail);
+router.get('/po-quotes/:id/pdf',       verify_reseller_auth, epcPoQuotesHandler.download_po_quote_pdf);
+
 // Bank Details Routes (commission payout account management)
 router.get('/profile/bank-details',  verify_reseller_auth, handler.get_reseller_bank_details);
 router.put('/profile/bank-details',  verify_reseller_auth, handler.update_reseller_bank_details);

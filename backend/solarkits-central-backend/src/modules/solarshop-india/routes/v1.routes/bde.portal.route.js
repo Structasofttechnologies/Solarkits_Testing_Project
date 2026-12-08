@@ -127,6 +127,14 @@ router.post('/po/:id/reorder', verify_bde_auth, handler.reorder_bde_po);
 router.get('/po/detail/:id', verify_bde_auth, handler.get_bde_po_detail);
 router.get('/shop-hierarchy', verify_bde_auth, require('../../controller/v1.handlers/shop.handler').get_shop_hierarchy);
 
+// ── 13B. BDE PO Quote Requests (Admin-Approved PO Quote Flow) ─────────────────
+const epcPoQuotesHandler = require('../../controller/epc.po.quotes.handler');
+router.get('/po-quotes/preview-terms', verify_bde_auth, epcPoQuotesHandler.preview_po_terms);
+router.post('/po-quotes/request', verify_bde_auth, epcPoQuotesHandler.submit_po_quote_request);
+router.get('/po-quotes', verify_bde_auth, epcPoQuotesHandler.list_my_po_quote_requests);
+router.get('/po-quotes/:id', verify_bde_auth, epcPoQuotesHandler.get_po_quote_request_detail);
+router.get('/po-quotes/:id/pdf', verify_bde_auth, epcPoQuotesHandler.download_po_quote_pdf);
+
 // ── 14. EPC Customer Store Behavior Analytics & Profile Behavior ──────────────
 const epcAnalyticsController = require('../../../admin-panel/controller/epc.analytics.controller');
 router.get('/epc-analytics/behavior', verify_bde_auth, epcAnalyticsController.get_epc_behavior_analytics);
