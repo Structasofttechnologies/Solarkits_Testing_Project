@@ -193,7 +193,24 @@ const findDuplicateEpcAccount = async ({ email, phones = [], gstin = null }) => 
         deleted_at: null,
     }).lean();
 
-    if (!existing) return null;
+    if (!existing) {
+        if (cleanGstin) {
+            const existingGst = await EpcCompanyGst.findOne({
+                gst_number: cleanGstin,
+                deleted_at: null,
+            }).lean();
+            if (existingGst && existingGst.company_id) {
+                const ownerCompany = await EpcCompany.findOne({
+                    _id: existingGst.company_id,
+                    deleted_at: null,
+                }).lean();
+                if (ownerCompany) {
+                    return "This GSTIN is already registered. Please use a different GSTIN.";
+                }
+            }
+        }
+        return null;
+    }
 
     const emailMatched = Boolean(cleanEmail && existing.email && existing.email.toLowerCase() === cleanEmail);
     const existingDigits = [existing.whatsapp, existing.mobile, existing.registered_whatsapp]
