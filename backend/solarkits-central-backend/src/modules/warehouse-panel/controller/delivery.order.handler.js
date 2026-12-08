@@ -2185,11 +2185,11 @@ exports.send_for_delivery = async (req, res) => {
     });
 
     sendAdminNotification({
-      title: `🚚 Order Sent for Delivery: Order #${order.order_number}`,
-      message: `Delivery Order ${order.delivery_order_id} is 100% inwarded and moved to Out for Delivery. Alert sent to Account Manager to verify 2nd half payment across all EPCs.`,
+      title: `🚚 2nd Payment Due / Ready for Delivery: Order #${order.order_number}`,
+      message: `Delivery Order ${order.delivery_order_id} is 100% inwarded and Ready for Dispatch. Alert sent to Account Manager to request & verify 2nd half payment.`,
       category: 'orders',
       priority: 'urgent',
-      action_url: '/account-panel/delivery-management',
+      action_url: '/account-panel/solar-shop/customer-payment-followup',
       metadata: { order_id: order._id, order_number: order.order_number, delivery_order_id: order.delivery_order_id, event: 'sent_for_delivery' }
     }).catch(err => console.warn('[Send for Delivery Notification Error]:', err.message));
 

@@ -4,8 +4,9 @@ const router = express.Router();
 const check_auth = require('../middlewares/check.auth');
 const solarshop_handler = require('../controller/solarshop.accounts.handler');
 
-// 1. Dashboard summary cards stats
+// 1. Dashboard summary cards stats & live sidebar counts
 router.get('/dashboard-stats', check_auth, solarshop_handler.get_dashboard_stats);
+router.get('/sidebar-counts', check_auth, solarshop_handler.get_sidebar_counts);
 
 // 2. Dashboard recent transactions
 router.get('/recent-transactions', check_auth, solarshop_handler.get_recent_transactions);

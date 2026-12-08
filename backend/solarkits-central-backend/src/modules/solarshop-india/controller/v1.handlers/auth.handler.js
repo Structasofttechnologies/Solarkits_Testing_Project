@@ -148,6 +148,76 @@ const normalizeSignupOtpChannel = (channel) => {
     return 'both';
 };
 
+/**
+ * Checks whether an active/pending EpcAccount already exists with the same
+ * email, mobile/whatsapp number (including +91/91/10-digit variants), or GSTIN.
+ * Returns a specific user-facing conflict message, or null if no duplicate exists.
+ */
+const findDuplicateEpcAccount = async ({ email, phones = [], gstin = null }) => {
+    const cleanEmail = email ? String(email).trim().toLowerCase() : null;
+    const phoneVariants = new Set();
+    const tenDigitPhones = new Set();
+
+    for (const raw of phones) {
+        if (!raw) continue;
+        const trimmed = String(raw).trim();
+        if (trimmed) phoneVariants.add(trimmed);
+        const digits = trimmed.replace(/\D/g, '').slice(-10);
+        if (digits && digits.length === 10) {
+            tenDigitPhones.add(digits);
+            phoneVariants.add(digits);
+            phoneVariants.add(`+91${digits}`);
+            phoneVariants.add(`91${digits}`);
+        }
+    }
+
+    const phoneList = Array.from(phoneVariants);
+    const cleanGstin = gstin ? String(gstin).trim().toUpperCase() : null;
+
+    const dupOr = [];
+    if (cleanEmail) dupOr.push({ email: cleanEmail });
+    if (phoneList.length > 0) {
+        dupOr.push(
+            { whatsapp: { $in: phoneList } },
+            { mobile: { $in: phoneList } },
+            { registered_whatsapp: { $in: phoneList } }
+        );
+    }
+    if (cleanGstin) dupOr.push({ gstin: cleanGstin });
+
+    if (dupOr.length === 0) return null;
+
+    const existing = await EpcAccount.findOne({
+        $or: dupOr,
+        status: { $in: ['approved', 'pending'] },
+        deleted_at: null,
+    }).lean();
+
+    if (!existing) return null;
+
+    const emailMatched = Boolean(cleanEmail && existing.email && existing.email.toLowerCase() === cleanEmail);
+    const existingDigits = [existing.whatsapp, existing.mobile, existing.registered_whatsapp]
+        .filter(Boolean)
+        .map((p) => String(p).replace(/\D/g, '').slice(-10))
+        .filter((d) => d.length === 10);
+    const phoneMatched = Array.from(tenDigitPhones).some((d) => existingDigits.includes(d));
+    const gstinMatched = Boolean(cleanGstin && existing.gstin && existing.gstin.toUpperCase() === cleanGstin);
+
+    if (emailMatched && phoneMatched) {
+        return "This email and mobile number are already registered. Please change the email and mobile number.";
+    }
+    if (emailMatched) {
+        return "This email is already registered. Please change the email.";
+    }
+    if (phoneMatched) {
+        return "This mobile number is already registered. Please change the mobile number.";
+    }
+    if (gstinMatched) {
+        return "This GSTIN is already registered. Please use a different GSTIN.";
+    }
+    return "Account already exists with this email, mobile number, or GSTIN.";
+};
+
 const dispatchSignupOtps = async (req, res, requestedChannel = 'both') => {
     try {
         let {
@@ -208,22 +278,17 @@ const dispatchSignupOtps = async (req, res, requestedChannel = 'both') => {
         const shouldSendMobile = normalizedChannel === 'both' || normalizedChannel === 'mobile';
         const ip = req.ip;
 
-        // 🔥 Duplicate check
-        const existing = await EpcAccount.findOne({
-            $or: [
-                { email: email },
-                { whatsapp: finalWhatsapp },
-                { whatsapp: cleanMobile },
-                { registered_whatsapp: finalWhatsapp },
-                { registered_whatsapp: cleanMobile }
-            ],
-            deleted_at: null
+        // 🔥 Duplicate check across email, mobile/whatsapp, registered_whatsapp (and optional GSTIN)
+        const dupMessage = await findDuplicateEpcAccount({
+            email,
+            phones: [finalWhatsapp, registered_whatsapp, registered_number, whatsapp, mobile, phone],
+            gstin: req.body?.gstin || null,
         });
 
-        if (existing) {
-            return res.status(400).json({
+        if (dupMessage) {
+            return res.status(409).json({
                 success: false,
-                message: "Account already exists with this email or mobile number"
+                message: dupMessage
             });
         }
 
@@ -583,31 +648,17 @@ const create_account = async (req, res) => {
         }
 
         // 🔥 Duplicate check across email, mobile/whatsapp, registered_whatsapp, and GSTIN
-        const cleanGstinDup = gstin ? String(gstin).trim().toUpperCase() : null;
-        const dupOr = [
-            { email: email },
-            { whatsapp: finalWhatsapp },
-            { mobile: finalWhatsapp },
-            { registered_whatsapp: finalWhatsapp },
-            ...(cleanWhatsapp ? [
-                { whatsapp: cleanWhatsapp },
-                { mobile: cleanWhatsapp },
-                { registered_whatsapp: cleanWhatsapp }
-            ] : [])
-        ];
-        if (cleanGstinDup) dupOr.push({ gstin: cleanGstinDup });
-
-        const existing = await EpcAccount.findOne({
-            $or: dupOr,
-            status: { $in: ['approved', 'pending'] },
-            deleted_at: null
+        const dupMessage = await findDuplicateEpcAccount({
+            email,
+            phones: [finalWhatsapp, registered_whatsapp, registered_number, whatsapp],
+            gstin,
         });
 
-        if (existing) {
+        if (dupMessage) {
             await session.abortTransaction();
             return res.status(409).json({
                 success: false,
-                message: "Account already exists with this email, mobile number, or GSTIN"
+                message: dupMessage
             });
         }
 

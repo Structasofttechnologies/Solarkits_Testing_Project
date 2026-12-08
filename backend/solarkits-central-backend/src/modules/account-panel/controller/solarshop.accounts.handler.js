@@ -4166,7 +4166,10 @@ const accounts_verify_epc_payment = async (req, res) => {
           const isM2Pending = m2 && (m2.payment_status === 'pending_verification' || order.payment_milestones?.milestone_verification_status === 'final_payment_pending_verification');
 
           if (hasMilestones && !isM2Pending) {
-            order.order_status = 'confirmed';
+            const curStatus1 = String(order.order_status || '').toLowerCase();
+            if (!curStatus1 || ['pending', 'new'].includes(curStatus1)) {
+              order.order_status = 'confirmed';
+            }
             order.payment_status = 'pending_verification';
 
             const m1 = order.payment_milestones.milestones.find(m => m.milestone_number === 1);
@@ -4441,7 +4444,10 @@ const admin_approve_epc_payment = async (req, res) => {
         }
 
         if (hasMilestones && targetMilestoneNum === 1) {
-          order.order_status = 'confirmed';
+          const curStatus2 = String(order.order_status || '').toLowerCase();
+          if (!curStatus2 || ['pending', 'new'].includes(curStatus2)) {
+            order.order_status = 'confirmed';
+          }
           order.payment_status = 'pending_verification';
 
           const m1 = order.payment_milestones.milestones.find(m => m.milestone_number === 1);
@@ -5484,6 +5490,123 @@ const record_milestone_two_payment = async (req, res) => {
   }
 };
 
+/**
+ * GET /accounts/solar-shop/sidebar-counts
+ * Fast live counter badges for the Solar Shop Accounts sidebar.
+ */
+const get_sidebar_counts = async (req, res) => {
+  try {
+    const epcFollowupBaseQuery = {
+      $or: [
+        { 'payment_milestones.milestone_verification_status': { $in: ['advance_verified', 'awaiting_final_payment', 'final_payment_pending_verification'] } },
+        { 'payment_milestones.milestones': { $elemMatch: { milestone_number: 2, utr_number: { $exists: true, $ne: null }, verified_by: null } } },
+        {
+          $and: [
+            { $or: [{ 'offline_payment.admin_approval_status': 'approved' }, { is_official_order_generated: true }] },
+            { payment_status: { $nin: ['paid', 'captured'] } }
+          ]
+        }
+      ],
+      payment_status: { $nin: ['refunded', 'failed', 'rejected'] }
+    };
+
+    const fpoFollowupBaseQuery = {
+      $or: [
+        { 'po_origin.is_po_drawdown': true },
+        { 'po_origin.is_po_reorder': true },
+        { is_reorder: true },
+        { parent_po_id: { $exists: true, $ne: null } },
+        { created_by_role: 'SOLAR_EPC' },
+        { epc_id: { $exists: true, $ne: null } },
+      ],
+      status: { $in: ['CONFIRMED', 'ADVANCE_PAID', 'PROCESSING', 'STOCK_ALLOCATED', 'READY_FOR_DISPATCH', 'FINAL_PAYMENT_SUBMITTED', 'AWAITING_PAYMENT', 'PARTIALLY_PAID', 'VALIDATED', 'PAID'] },
+      deleted_at: null,
+      $or: [
+        { status: { $ne: 'PAID' } },
+        { 'payment_milestones.milestone_verification_status': 'final_payment_pending_verification' },
+        { 'payment_milestones.milestones': { $elemMatch: { milestone_number: 2, payment_status: 'pending_verification' } } },
+        { 'offline_payment_m2.verification_status': 'pending' },
+        { 'follow_up.status': 'second_payment_submitted' },
+      ]
+    };
+
+    const [
+      epcFollowupTotal,
+      fpoFollowupTotal,
+      epcSecondPayActionCount,
+      fpoSecondPayActionCount,
+      epcOrdersPendingCount,
+      fpoOrdersPendingCount,
+    ] = await Promise.all([
+      EpcOrder.countDocuments(epcFollowupBaseQuery),
+      FpoOrder.countDocuments(fpoFollowupBaseQuery),
+      EpcOrder.countDocuments({
+        ...epcFollowupBaseQuery,
+        $and: [
+          {
+            $or: [
+              { 'payment_milestones.milestone_verification_status': 'final_payment_pending_verification' },
+              { 'follow_up.status': 'second_payment_submitted' },
+              { 'payment_milestones.milestones': { $elemMatch: { milestone_number: 2, payment_status: 'pending_verification' } } },
+              { 'payment_milestones.milestones': { $elemMatch: { milestone_number: 2, utr_number: { $exists: true, $ne: null }, verified_by: null } } },
+              { order_status: 'ready_for_dispatch' },
+            ]
+          }
+        ]
+      }),
+      FpoOrder.countDocuments({
+        ...fpoFollowupBaseQuery,
+        $and: [
+          {
+            $or: [
+              { 'payment_milestones.milestone_verification_status': 'final_payment_pending_verification' },
+              { 'follow_up.status': 'second_payment_submitted' },
+              { status: { $in: ['FINAL_PAYMENT_SUBMITTED', 'READY_FOR_DISPATCH'] } },
+              { 'offline_payment_m2.verification_status': 'pending' },
+              { 'payment_milestones.milestones': { $elemMatch: { milestone_number: 2, payment_status: 'pending_verification' } } },
+            ]
+          }
+        ]
+      }),
+      EpcOrder.countDocuments({
+        'offline_payment.verification_status': 'pending',
+        payment_method: { $ne: 'icici_ecollection' },
+        payment_gateway_used: { $ne: 'icici_ecollection' },
+        payment_status: { $nin: ['refunded', 'failed', 'rejected'] },
+      }),
+      FpoOrder.countDocuments({
+        deleted_at: null,
+        status: { $nin: ['DRAFT', 'PAID', 'REJECTED'] },
+        payment_status: { $nin: ['paid', 'captured'] },
+        payment_method: { $ne: 'icici_ecollection' },
+        payment_gateway_used: { $ne: 'icici_ecollection' },
+        $or: [
+          { 'offline_payment.verification_status': 'pending' },
+          { status: 'PENDING_APPROVAL' },
+          { 'payment_milestones.milestones.0.payment_status': 'pending_verification' },
+        ],
+      }),
+    ]);
+
+    return res.status(200).json({
+      status: 'success',
+      data: {
+        customer_payment_followup: {
+          total: epcFollowupTotal + fpoFollowupTotal,
+          pending: epcSecondPayActionCount + fpoSecondPayActionCount,
+        },
+        epc_orders: {
+          total: null,
+          pending: epcOrdersPendingCount + fpoOrdersPendingCount,
+        },
+      },
+    });
+  } catch (err) {
+    console.error('get_sidebar_counts error:', err);
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+};
+
 module.exports = {
   get_unified_epc_orders,
   check_duplicate_utr,
@@ -5513,6 +5636,7 @@ module.exports = {
   get_customer_payment_followups,
   log_customer_payment_followup,
   record_milestone_two_payment,
+  get_sidebar_counts,
   // Module 1: 8-Stage Transition Handlers
   stage_processing,
   stage_assign_vehicle,
