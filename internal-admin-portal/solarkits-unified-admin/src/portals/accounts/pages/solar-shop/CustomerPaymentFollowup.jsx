@@ -266,6 +266,7 @@ export default function CustomerPaymentFollowup() {
           submitting: false,
         });
         fetchFollowups();
+        window.dispatchEvent(new CustomEvent("accounts:badge-refresh"));
       }
     } catch (err) {
       console.error("Failed to log customer follow-up:", err);
@@ -284,6 +285,7 @@ export default function CustomerPaymentFollowup() {
       if (res.status === "success") {
         alert(`2nd Payment request sent for Order #${order.order_number}! EPC screen par payment box unlock ho gaya hai.`);
         fetchFollowups();
+        window.dispatchEvent(new CustomEvent("accounts:badge-refresh"));
       }
     } catch (err) {
       alert("Failed to send 2nd payment request: " + (err.response?.data?.message || err.message));
@@ -366,6 +368,7 @@ export default function CustomerPaymentFollowup() {
         setMilestoneModal((prev) => ({ ...prev, isOpen: false, submitting: false }));
         alert("Milestone 2 payment recorded & verified successfully! Order is unlocked for dispatch.");
         fetchFollowups();
+        window.dispatchEvent(new CustomEvent("accounts:badge-refresh"));
       }
     } catch (err) {
       console.error("Failed to record milestone payment:", err);
@@ -1492,6 +1495,7 @@ export default function CustomerPaymentFollowup() {
           onClose={() => setJourneyOrder(null)}
           onOrderUpdated={() => {
             fetchFollowups();
+        window.dispatchEvent(new CustomEvent("accounts:badge-refresh"));
             setJourneyOrder(null);
           }}
         />

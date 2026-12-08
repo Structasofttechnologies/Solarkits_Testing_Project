@@ -1091,9 +1091,15 @@ const mark_purchase_order_delivered = async (req, res) => {
             doc.payment_status = 'captured';
 
             if (src.order_type === 'epc') {
-              doc.order_status = 'processing';
+              const curOrderStatus = String(doc.order_status || '').toLowerCase();
+              if (!curOrderStatus || ['pending', 'confirmed', 'new', 'accepted'].includes(curOrderStatus)) {
+                doc.order_status = 'processing';
+              }
             } else {
-              doc.status = 'PROCESSING';
+              const curPoStatus = String(doc.status || '').toUpperCase();
+              if (!curPoStatus || ['PENDING', 'CONFIRMED', 'NEW', 'ACCEPTED'].includes(curPoStatus)) {
+                doc.status = 'PROCESSING';
+              }
             }
             console.log(`[InwardHandler] Both Panel & Inverter inwarded for ${src.order_type} order ${doc.order_number || doc.po_number}. Released to delivery queue!`);
           } else {

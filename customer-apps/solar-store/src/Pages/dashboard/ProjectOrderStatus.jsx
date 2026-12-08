@@ -1344,27 +1344,31 @@ export default function ProjectOrderStatus() {
                                         </div>
                                       </div>
 
-                                      {lockFutureStages && (
-                                        <div className={`mt-2 p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${tlDispatchReady ? "bg-primary/5 border-primary/30" : "bg-surface-hover border-border"}`}>
-                                          <div className="flex items-center gap-2">
-                                            <FaLock size={12} className={tlDispatchReady ? "text-primary shrink-0" : "text-text-muted shrink-0"} />
-                                            <span className="font-bold text-text-primary">
-                                              {tlDispatchReady
-                                                ? "2nd Half Payment Required: Complete your balance payment to unlock Dispatch, In-Transit tracking & Delivery (Stages 5–8)."
-                                                : "Stages 5–8 (Dispatch & Delivery) are locked until Warehouse is Ready for Dispatch and 2nd Half Payment is completed."}
-                                            </span>
+                                      {lockFutureStages && (() => {
+                                        const m2Banner = order.payment_milestones?.milestones?.find(m => m.milestone_number === 2);
+                                        const bannerRemPct = order.payment_milestones?.remaining_percentage ?? (m2Banner?.percentage || (100 - (order.payment_milestones?.advance_percentage || 30)));
+                                        return (
+                                          <div className={`mt-2 p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${tlDispatchReady ? "bg-primary/5 border-primary/30" : "bg-surface-hover border-border"}`}>
+                                            <div className="flex items-center gap-2">
+                                              <FaLock size={12} className={tlDispatchReady ? "text-primary shrink-0" : "text-text-muted shrink-0"} />
+                                              <span className="font-bold text-text-primary">
+                                                {tlDispatchReady
+                                                  ? `Remaining Balance (${bannerRemPct}%) Payment Required: Complete your balance payment to unlock Dispatch, In-Transit tracking & Delivery (Stages 5–8).`
+                                                  : `Stages 5–8 (Dispatch & Delivery) are locked until Warehouse is Ready for Dispatch and Remaining Balance (${bannerRemPct}%) Payment is completed.`}
+                                              </span>
+                                            </div>
+                                            {tlDispatchReady && (
+                                              <button
+                                                type="button"
+                                                onClick={() => handleOpenMilestonePay(order)}
+                                                className="px-3.5 py-1.5 rounded-lg bg-primary hover:bg-primary/90 text-white font-black text-xs shadow-sm shrink-0 cursor-pointer"
+                                              >
+                                                {`Pay ${bannerRemPct}% Balance Now →`}
+                                              </button>
+                                            )}
                                           </div>
-                                          {tlDispatchReady && (
-                                            <button
-                                              type="button"
-                                              onClick={() => handleOpenMilestonePay(order)}
-                                              className="px-3.5 py-1.5 rounded-lg bg-primary hover:bg-primary/90 text-white font-black text-xs shadow-sm shrink-0 cursor-pointer"
-                                            >
-                                              Pay 2nd Half Balance Now →
-                                            </button>
-                                          )}
-                                        </div>
-                                      )}
+                                        );
+                                      })()}
                                     </>
                                   );
                                 })()}

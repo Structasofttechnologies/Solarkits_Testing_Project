@@ -1,0 +1,466 @@
+import { useEffect, useState, useCallback } from "react";
+import { Link } from "react-router-dom";
+import {
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  BarChart,
+  Bar,
+  PieChart,
+  Pie,
+  Cell,
+} from "recharts";
+import {
+  TrendingUp,
+  TrendingDown,
+  Target,
+  Activity,
+  Search,
+  CheckCircle2,
+  ListTodo,
+  FileText,
+  Globe,
+  Sliders,
+} from "lucide-react";
+import {
+  getSeoCountries,
+  getSeoOverview,
+  getSeoWebsites,
+  updateSeoHealthWeights,
+} from "../../api/seoApi";
+import { GoalStatusBadge, SeoFilterBar, fmtNum, fmtPct } from "./SeoShared";
+
+const DEVICE_COLORS = ["#263880", "#0ea5e9", "#f59e0b"];
+
+function KpiCard({ title, actual, target, achievementPct, deltaPct, subtitle, icon: Icon }) {
+  const positive = Number(deltaPct || 0) >= 0;
+  return (
+    <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs flex flex-col justify-between">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{title}</p>
+          <div className="mt-1.5 flex items-baseline gap-2">
+            <span className="text-2xl font-bold text-slate-900">{fmtNum(actual)}</span>
+            {target > 0 && <span className="text-xs text-slate-500">/ {fmtNum(target)} goal</span>}
+          </div>
+        </div>
+        <div className="w-9 h-9 rounded-lg bg-blue-50 text-[#263880] flex items-center justify-center shrink-0">
+          <Icon className="w-4 h-4" />
+        </div>
+      </div>
+
+      <div className="mt-3 flex items-center justify-between text-xs">
+        <span
+          className={`inline-flex items-center gap-1 font-medium px-2 py-0.5 rounded-full ${
+            achievementPct === null || achievementPct === undefined
+              ? "bg-slate-100 text-slate-600"
+              : achievementPct >= 100
+              ? "bg-emerald-100 text-emerald-800"
+              : achievementPct >= 80
+              ? "bg-blue-100 text-blue-800"
+              : achievementPct >= 50
+              ? "bg-amber-100 text-amber-800"
+              : "bg-rose-100 text-rose-800"
+          }`}
+        >
+          {achievementPct !== null && achievementPct !== undefined ? `${fmtPct(achievementPct)} achieved` : subtitle || "No goal set"}
+        </span>
+
+        {deltaPct !== undefined && deltaPct !== null && (
+          <span className={`inline-flex items-center gap-0.5 font-medium ${positive ? "text-emerald-600" : "text-rose-600"}`}>
+            {positive ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
+            {deltaPct > 0 ? `+${deltaPct}%` : `${deltaPct}%`}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export default function SeoOverviewDashboard() {
+  const [websites, setWebsites] = useState([]);
+  const [countries, setCountries] = useState([]);
+  const [websiteId, setWebsiteId] = useState("all");
+  const [countryCode, setCountryCode] = useState("ALL");
+  const [period, setPeriod] = useState("30d");
+  const [granularity, setGranularity] = useState("daily");
+
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [weightModalOpen, setWeightModalOpen] = useState(false);
+  const [weights, setWeights] = useState({
+    technical: 25,
+    onPage: 20,
+    content: 20,
+    performance: 15,
+    indexing: 10,
+    links: 10,
+  });
+
+  const loadMeta = useCallback(async () => {
+    try {
+      const [wRes, cRes] = await Promise.all([getSeoWebsites(), getSeoCountries()]);
+      setWebsites(wRes.data || []);
+      setCountries(cRes.data || []);
+    } catch (err) {
+      console.error("Failed loading SEO meta", err);
+    }
+  }, []);
+
+  const loadOverview = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const res = await getSeoOverview({ websiteId, countryCode, period, granularity });
+      setData(res.data);
+      if (res.data?.healthBreakdown?.weights) {
+        setWeights(res.data.healthBreakdown.weights);
+      }
+    } catch (err) {
+      setError(err?.response?.data?.message || err.message || "Failed to load SEO overview");
+    } finally {
+      setLoading(false);
+    }
+  }, [websiteId, countryCode, period, granularity]);
+
+  useEffect(() => {
+    loadMeta();
+  }, [loadMeta]);
+
+  useEffect(() => {
+    loadOverview();
+  }, [loadOverview]);
+
+  const handleSaveWeights = async (e) => {
+    e.preventDefault();
+    const targetSite = websiteId !== "all" ? websiteId : websites[0]?._id;
+    if (!targetSite) return;
+    try {
+      await updateSeoHealthWeights(targetSite, weights);
+      setWeightModalOpen(false);
+      loadOverview();
+    } catch (err) {
+      alert(err?.response?.data?.message || "Weights must total 100%");
+    }
+  };
+
+  const kpis = data?.kpis || {};
+  const searchMetrics = data?.searchMetrics || {};
+  const connectedCount = (data?.integrations || []).filter((i) => i.status === "connected").length;
+
+  return (
+    <div className="p-4 md:p-6 space-y-5 bg-slate-50 min-h-screen">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">SOLARKITS SEO Overview Dashboard</h1>
+          <p className="text-sm text-slate-600">
+            Central control for <span className="font-medium">solarkits.in</span>,{" "}
+            <span className="font-medium">store.solarkits.in</span> & country websites ({data?.totalTrackedPages || 0} tracked pages)
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            to="/admin-panel/seo/websites"
+            className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            Websites & Pages
+          </Link>
+          <Link
+            to="/admin-panel/seo/goals"
+            className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            Set SEO Goals
+          </Link>
+          <Link
+            to="/admin-panel/seo/integrations"
+            className="px-3 py-2 rounded-lg bg-[#263880] text-white text-xs font-semibold hover:bg-[#1e2d66]"
+          >
+            Integrations ({connectedCount}/{(data?.integrations || []).length})
+          </Link>
+        </div>
+      </div>
+
+      {/* Filters */}
+      <SeoFilterBar
+        websites={websites}
+        countries={countries}
+        websiteId={websiteId}
+        setWebsiteId={setWebsiteId}
+        countryCode={countryCode}
+        setCountryCode={setCountryCode}
+        period={period}
+        setPeriod={setPeriod}
+        granularity={granularity}
+        setGranularity={setGranularity}
+        onRefresh={loadOverview}
+        loading={loading}
+      />
+
+      {error && (
+        <div className="rounded-xl bg-rose-50 border border-rose-200 p-3 text-sm text-rose-700">{error}</div>
+      )}
+
+      {/* 6 KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+        <KpiCard
+          title="Organic Visitors"
+          actual={kpis.organicVisitors?.actual || 0}
+          target={kpis.organicVisitors?.target || 0}
+          achievementPct={kpis.organicVisitors?.achievementPct}
+          deltaPct={kpis.organicVisitors?.deltaPct}
+          icon={Activity}
+        />
+        <KpiCard
+          title="SEO Health Score"
+          actual={kpis.seoHealthScore?.actual || 0}
+          target={kpis.seoHealthScore?.target || 80}
+          achievementPct={kpis.seoHealthScore?.achievementPct}
+          deltaPct={kpis.seoHealthScore?.delta}
+          icon={CheckCircle2}
+        />
+        <KpiCard
+          title="Keywords Top 10"
+          actual={kpis.keywordsTop10?.actual || 0}
+          target={kpis.keywordsTop10?.target || 0}
+          achievementPct={kpis.keywordsTop10?.achievementPct}
+          deltaPct={kpis.keywordsTop10?.deltaPct}
+          icon={Search}
+        />
+        <KpiCard
+          title="Organic Conversions"
+          actual={kpis.organicConversions?.actual || 0}
+          target={kpis.organicConversions?.target || 0}
+          achievementPct={kpis.organicConversions?.achievementPct}
+          deltaPct={kpis.organicConversions?.deltaPct}
+          icon={Target}
+        />
+        <KpiCard
+          title="SEO Tasks Pending"
+          actual={kpis.seoTasksPending?.actual || 0}
+          target={0}
+          achievementPct={null}
+          subtitle="Phase 3 Module"
+          icon={ListTodo}
+        />
+        <KpiCard
+          title="Content Published"
+          actual={kpis.contentPublishing?.published || 0}
+          target={kpis.contentPublishing?.planned || 0}
+          achievementPct={null}
+          subtitle="Phase 4 Module"
+          icon={FileText}
+        />
+      </div>
+
+      {/* Search Console Summary Strip */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <div className="bg-white rounded-xl border border-slate-200 p-3.5">
+          <p className="text-xs text-slate-500 font-medium">Search Impressions</p>
+          <p className="text-lg font-bold text-slate-900 mt-0.5">{fmtNum(searchMetrics.impressions || 0)}</p>
+        </div>
+        <div className="bg-white rounded-xl border border-slate-200 p-3.5">
+          <p className="text-xs text-slate-500 font-medium">Organic Clicks</p>
+          <p className="text-lg font-bold text-slate-900 mt-0.5">{fmtNum(searchMetrics.clicks || 0)}</p>
+        </div>
+        <div className="bg-white rounded-xl border border-slate-200 p-3.5">
+          <p className="text-xs text-slate-500 font-medium">Average CTR</p>
+          <p className="text-lg font-bold text-slate-900 mt-0.5">{fmtPct(searchMetrics.ctr || 0)}</p>
+        </div>
+        <div className="bg-white rounded-xl border border-slate-200 p-3.5">
+          <p className="text-xs text-slate-500 font-medium">Average Position</p>
+          <p className="text-lg font-bold text-slate-900 mt-0.5">{searchMetrics.avgPosition || "—"}</p>
+        </div>
+      </div>
+
+      {/* Charts Row */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-4">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-sm font-bold text-slate-800">Organic Visitors & Clicks Trend</h2>
+            <span className="text-xs text-slate-500 capitalize">{granularity} view</span>
+          </div>
+          <div className="h-64">
+            {(data?.trend || []).length === 0 ? (
+              <div className="h-full flex flex-col items-center justify-center text-slate-400 text-sm">
+                <Globe className="w-8 h-8 mb-2 opacity-50" />
+                Connect Google Search Console / GA4 in Integrations to stream live trend data.
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={data.trend}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                  <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+                  <YAxis tick={{ fontSize: 11 }} />
+                  <Tooltip />
+                  <Area type="monotone" dataKey="visitors" stroke="#263880" fill="#dbeafe" name="Organic Visitors" />
+                  <Area type="monotone" dataKey="clicks" stroke="#0ea5e9" fill="#e0f2fe" name="Search Clicks" />
+                </AreaChart>
+              </ResponsiveContainer>
+            )}
+          </div>
+        </div>
+
+        <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between mb-2">
+              <h2 className="text-sm font-bold text-slate-800">SEO Health Score Weights</h2>
+              <button
+                onClick={() => setWeightModalOpen(true)}
+                className="inline-flex items-center gap-1 text-xs text-[#263880] font-medium hover:underline cursor-pointer"
+              >
+                <Sliders className="w-3.5 h-3.5" /> Configure
+              </button>
+            </div>
+            <p className="text-xs text-slate-500 mb-3">
+              Internal diagnostic indicator (total 100%).
+            </p>
+            <div className="space-y-2 text-xs">
+              {Object.entries(weights).map(([k, v]) => (
+                <div key={k} className="flex items-center justify-between">
+                  <span className="capitalize text-slate-600">{k.replace(/([A-Z])/g, " $1")}</span>
+                  <span className="font-semibold text-slate-800">{v}%</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-4 pt-3 border-t border-slate-100">
+            <h3 className="text-xs font-bold text-slate-700 mb-2">Visitors by Device</h3>
+            <div className="h-28">
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie data={data?.byDevice || []} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={45}>
+                    {(data?.byDevice || []).map((_, idx) => (
+                      <Cell key={idx} fill={DEVICE_COLORS[idx % DEVICE_COLORS.length]} />
+                    ))}
+                  </Pie>
+                  <Tooltip />
+                </PieChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Country Breakdown & Page-wise Goal Achievement */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div className="bg-white rounded-xl border border-slate-200 p-4">
+          <h2 className="text-sm font-bold text-slate-800 mb-3">Visitors by Country</h2>
+          <div className="h-56">
+            {(data?.byCountry || []).length === 0 ? (
+              <div className="h-full flex items-center justify-center text-xs text-slate-400">
+                No country analytics synced yet.
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={data.byCountry}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                  <XAxis dataKey="countryCode" tick={{ fontSize: 11 }} />
+                  <YAxis tick={{ fontSize: 11 }} />
+                  <Tooltip />
+                  <Bar dataKey="visitors" fill="#263880" radius={[4, 4, 0, 0]} name="Visitors" />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
+          </div>
+        </div>
+
+        <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-4 overflow-x-auto">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-sm font-bold text-slate-800">Page-wise Goal Achievement & Performance</h2>
+            <Link to="/admin-panel/seo/goals" className="text-xs text-[#263880] font-medium hover:underline">
+              Manage Page Goals →
+            </Link>
+          </div>
+          <table className="w-full text-left text-xs">
+            <thead>
+              <tr className="border-b border-slate-200 text-slate-500 uppercase">
+                <th className="py-2 pr-3">Page URL</th>
+                <th className="py-2 px-2">Visitors / Goal</th>
+                <th className="py-2 px-2">CTR</th>
+                <th className="py-2 px-2">Avg Pos</th>
+                <th className="py-2 px-2">Achievement</th>
+                <th className="py-2 pl-2">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {(data?.pagePerformance || []).length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-8 text-center text-slate-400">
+                    No page analytics recorded yet. Import your sitemap and connect GSC/GA4.
+                  </td>
+                </tr>
+              ) : (
+                data.pagePerformance.map((row, idx) => (
+                  <tr key={row.pageId || idx} className="hover:bg-slate-50">
+                    <td className="py-2.5 pr-3 max-w-[240px] truncate font-medium text-slate-800" title={row.url}>
+                      {row.url}
+                    </td>
+                    <td className="py-2.5 px-2">
+                      {fmtNum(row.visitors)}
+                      {row.targetVisitors > 0 && <span className="text-slate-400"> / {fmtNum(row.targetVisitors)}</span>}
+                    </td>
+                    <td className="py-2.5 px-2">{fmtPct(row.ctr)}</td>
+                    <td className="py-2.5 px-2">{row.avgPosition || "—"}</td>
+                    <td className="py-2.5 px-2 font-semibold">{fmtPct(row.trafficAchievement)}</td>
+                    <td className="py-2.5 pl-2">
+                      <GoalStatusBadge status={row.status} />
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Health Weight Modal */}
+      {weightModalOpen && (
+        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
+          <form onSubmit={handleSaveWeights} className="bg-white rounded-xl max-w-md w-full p-5 space-y-4 shadow-xl">
+            <h3 className="text-base font-bold text-slate-900">Configure SEO Health Score Weights</h3>
+            <p className="text-xs text-slate-500">All 6 category weights must total 100%.</p>
+            <div className="grid grid-cols-2 gap-3">
+              {Object.keys(weights).map((key) => (
+                <div key={key}>
+                  <label className="text-xs font-medium text-slate-700 capitalize">
+                    {key.replace(/([A-Z])/g, " $1")} (%)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    value={weights[key]}
+                    onChange={(e) => setWeights({ ...weights, [key]: Number(e.target.value) })}
+                    className="mt-1 w-full h-9 rounded-lg border border-slate-300 px-2.5 text-sm"
+                  />
+                </div>
+              ))}
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setWeightModalOpen(false)}
+                className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-lg bg-[#263880] text-white text-xs font-semibold cursor-pointer"
+              >
+                Save Weights
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
