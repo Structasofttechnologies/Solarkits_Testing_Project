@@ -131,6 +131,9 @@ export default function OurBestSellerSection() {
               <h4 className="text-base font-bold text-text-primary">
                 No Best Sellers Tagged Yet for {currentRegionText}
               </h4>
+              <p className="text-xs text-text-secondary mt-1 max-w-md mx-auto">
+                Top-performing turnkey combo kits for your district will appear here soon. Explore our full catalogue below.
+              </p>
             </div>
           )}
         </div>

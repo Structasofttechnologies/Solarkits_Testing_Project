@@ -85,6 +85,9 @@ export default function HeroSection({ heroConfig }) {
 
   return (
     <section id="hero" className="relative w-full">
+            <h1 className="sr-only">
+        SolarKits: Complete Solar Kits for EPCs
+      </h1>
       <Swiper
         key={slides.map((s, i) => `${s.id || i}-${s.title}-${s.image || ''}-${s.image_opacity || ''}`).join('_')}
         modules={[Autoplay, Pagination, EffectFade]}

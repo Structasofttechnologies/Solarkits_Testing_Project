@@ -436,6 +436,13 @@ export default function ProjectTypes({ moduleUniqueId }) {
           onMasterChanged={() => {
             fetchLevelOptions("industryType");
             fetchHierarchy();
+            setSelectedValues({
+              industryType: "",
+              category: "",
+              subcategory: "",
+              type: "",
+              projectRange: "",
+            });
           }}
         />
       )}

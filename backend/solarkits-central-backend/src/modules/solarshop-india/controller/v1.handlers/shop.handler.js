@@ -466,6 +466,13 @@ const get_combo_kits_by_district = async (req, res) => {
       const pDoc = await GeoLevel2.findOne({ 'pincodes.pincode': resolvedPincode, deleted_at: null }).lean();
       if (pDoc) {
         targetDistrictId = pDoc._id.toString();
+      } else if (!queryStateId && !queryClusterId) {
+        return res.status(200).json({
+          success: true,
+          source: "db",
+          data: [],
+          empty_reason: "pincode_not_mapped"
+        });
       }
     }
     if (!targetDistrictId || !mongoose.Types.ObjectId.isValid(targetDistrictId)) {
@@ -2290,10 +2297,12 @@ const get_best_seller_kits = async (req, res) => {
     }
 
     let resolvedKits = [];
+    let emptyReason = null;
     const mockRes = {
       status: () => mockRes,
       json: (payload) => {
         if (payload && payload.data) resolvedKits = payload.data;
+        if (payload && payload.empty_reason) emptyReason = payload.empty_reason;
         return mockRes;
       }
     };
@@ -2301,8 +2310,8 @@ const get_best_seller_kits = async (req, res) => {
     await get_combo_kits_by_district(req, mockRes);
 
     let locationMeta = {
-      state_name: "Gujarat",
-      district_name: "Rajkot",
+      state_name: targetStateId ? null : "Gujarat",
+      district_name: targetDistrictId ? null : "Rajkot",
       pincode: targetPincode || null,
       locality: localityName || null,
       is_fallback: false
@@ -2330,18 +2339,39 @@ const get_best_seller_kits = async (req, res) => {
       }
     }
 
-    // National Best Seller auto-ranking by real India sales + Admin ON/OFF toggle
+    if (!resolvedKits || resolvedKits.length === 0) {
+      return res.status(200).json({
+        success: true,
+        data: [],
+        empty_reason: emptyReason || 'no_kits_activated',
+        location: locationMeta
+      });
+    }
+
+    // Best Seller auto-ranking by real India sales + Admin ON/OFF toggle (District > State > National)
     const BestSellerKit = require("../../../admin-panel/models/india_solarshop_db").BestSellerKit;
-    const nationalConfigs = await BestSellerKit.find({
-      state_id: null,
-      district_id: null,
+    const bsScopeOr = [{ state_id: null, district_id: null }];
+    if (targetStateId && mongoose.Types.ObjectId.isValid(targetStateId)) {
+      bsScopeOr.push({ state_id: new mongoose.Types.ObjectId(targetStateId), district_id: null });
+    }
+    if (targetDistrictId && mongoose.Types.ObjectId.isValid(targetDistrictId)) {
+      bsScopeOr.push({ district_id: new mongoose.Types.ObjectId(targetDistrictId) });
+    }
+    const scopedConfigs = await BestSellerKit.find({
+      $or: bsScopeOr,
       deleted_at: null
     }).lean().catch(() => []);
 
-    const nationalConfigMap = new Map();
-    nationalConfigs.forEach(cfg => {
+    // Pick highest-specificity config per kit: District (3) > State (2) > National (1)
+    const scopedConfigMap = new Map();
+    scopedConfigs.sort((a, b) => {
+      const aScope = a.district_id ? 3 : (a.state_id ? 2 : 1);
+      const bScope = b.district_id ? 3 : (b.state_id ? 2 : 1);
+      return aScope - bScope;
+    });
+    scopedConfigs.forEach(cfg => {
       if (cfg.combo_kit_id) {
-        nationalConfigMap.set(cfg.combo_kit_id.toString(), cfg);
+        scopedConfigMap.set(cfg.combo_kit_id.toString(), cfg);
       }
     });
 
@@ -2371,12 +2401,12 @@ const get_best_seller_kits = async (req, res) => {
     const bestSellers = resolvedKits
       .filter(k => {
         const kId = (k.id || k._id || '').toString();
-        const cfg = nationalConfigMap.get(kId);
+        const cfg = scopedConfigMap.get(kId);
         return cfg ? cfg.is_active !== false : true;
       })
       .map(k => {
         const kId = (k.id || k._id || '').toString();
-        const cfg = nationalConfigMap.get(kId);
+        const cfg = scopedConfigMap.get(kId);
         const sales = nationalSalesMap[kId] || { units: 0, orders: 0, revenue: 0 };
         return {
           ...k,

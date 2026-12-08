@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import axios from "axios";
 import { motion, AnimatePresence } from "framer-motion";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useSelector } from "react-redux";
@@ -31,6 +32,8 @@ import { MdOutlineAccountBalance } from "react-icons/md";
 import { selectCartTotalItems } from "../../features/slice";
 import PincodeLocationModal from "../../Components/PincodeLocationModal";
 import logo from "../../assets/images/logo.png";
+
+const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:5000").replace(/\/api\/?$/, "");
 const getFranchisePortalUrl = () => {
   if (typeof window !== "undefined") {
     if (
@@ -94,6 +97,27 @@ export default function Navbar({ headerConfig }) {
   const { selectedState, selectedDistrict, selectedPincode } = useSelector((state) => state.slice);
   const [locationModalOpen, setLocationModalOpen] = useState(false);
   const lastPromptedPathRef = useRef(null);
+  const [activeIndustries, setActiveIndustries] = useState([]);
+  const [showIndustriesInStore, setShowIndustriesInStore] = useState(true);
+
+  useEffect(() => {
+    let mounted = true;
+    Promise.all([
+      axios.get(`${API_BASE}/admin-api/industry-types/public/list`).catch(() => null),
+      axios.get(`${API_BASE}/admin-api/website-content/public/solar-store`).catch(() => null),
+    ]).then(([indRes, webRes]) => {
+      if (!mounted) return;
+      const list = indRes?.data?.data || [];
+      setActiveIndustries(Array.isArray(list) ? list.filter((i) => i.is_active !== false) : []);
+      const catsCfg = webRes?.data?.data?.categories;
+      if (catsCfg && catsCfg.enabled === false) {
+        setShowIndustriesInStore(false);
+      } else {
+        setShowIndustriesInStore(true);
+      }
+    });
+    return () => { mounted = false; };
+  }, []);
 
   // Auto-open region/pincode selector whenever user visits without a saved location
   useEffect(() => {
@@ -409,25 +433,39 @@ export default function Navbar({ headerConfig }) {
                             <p className="text-[11px] text-gray-600 leading-relaxed mb-3">
                               Explore solutions tailored for residential, commercial, industrial and agricultural sectors.
                             </p>
-                            <div className="space-y-1 mb-3">
-                              {[
-                                { label: "Residential Solar", icon: FiHome },
-                                { label: "Commercial Solar", icon: FiBriefcase },
-                                { label: "Industrial Solar", icon: FiPackage },
-                                { label: "Agricultural Solar", icon: FiSun },
-                              ].map((sec) => {
-                                const SecIcon = sec.icon;
-                                return (
-                                  <div
-                                    key={sec.label}
-                                    onClick={() => handleNavClick("/browse/industry")}
-                                    className="flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-blue-100/60 transition-colors cursor-pointer text-[11px] font-semibold text-gray-700 hover:text-blue-700"
-                                  >
-                                    <SecIcon size={12} className="text-blue-500" />
-                                    <span>{sec.label}</span>
-                                  </div>
-                                );
-                              })}
+                            <div className="space-y-1 mb-3 max-h-40 overflow-y-auto">
+                              {!showIndustriesInStore ? (
+                                <p className="text-[11px] text-gray-400 italic px-2 py-1">
+                                  Industry catalog is currently hidden by admin.
+                                </p>
+                              ) : activeIndustries.length === 0 ? (
+                                <p className="text-[11px] text-gray-400 italic px-2 py-1">
+                                  No active industries configured.
+                                </p>
+                              ) : (
+                                activeIndustries.map((ind) => {
+                                  const nameLower = (ind.name || "").toLowerCase();
+                                  const SecIcon = nameLower.includes("agri")
+                                    ? FiSun
+                                    : nameLower.includes("ev")
+                                    ? FiZap
+                                    : nameLower.includes("storage") || nameLower.includes("bess")
+                                    ? FiPackage
+                                    : nameLower.includes("comm") || nameLower.includes("ind")
+                                    ? FiBriefcase
+                                    : FiGrid;
+                                  return (
+                                    <div
+                                      key={ind.id || ind._id || ind.slug}
+                                      onClick={() => handleNavClick(`/browse/industry?slug=${encodeURIComponent(ind.slug || ind.id || ind._id)}`)}
+                                      className="flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-blue-100/60 transition-colors cursor-pointer text-[11px] font-semibold text-gray-700 hover:text-blue-700"
+                                    >
+                                      <SecIcon size={12} className="text-blue-500 shrink-0" />
+                                      <span className="truncate">{ind.name}</span>
+                                    </div>
+                                  );
+                                })
+                              )}
                             </div>
                           </div>
                           <button

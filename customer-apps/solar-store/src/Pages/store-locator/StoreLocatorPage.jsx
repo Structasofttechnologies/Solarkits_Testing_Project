@@ -10,6 +10,7 @@ import {
   FiCheckCircle,
 } from "react-icons/fi";
 import { fetchNearbyStores, calculateDistanceKm, FALLBACK_STORES } from "@/services/storeLocatorService";
+import Seo from "../../Components/Seo";
 
 const STATES_LIST = [
   "All States",
@@ -102,6 +103,11 @@ export default function StoreLocatorPage() {
 
   return (
     <div className="w-full space-y-6 pb-8 animate-in fade-in duration-200">
+            <Seo
+        title="Find a SolarKits Store Near You"
+        description="Find SolarKits authorized stores, warehouses and EPC partner hubs near you by PIN code, city or state."
+        path="/store-locator"
+      />
       
       {/* Blue Header Banner matching Dashboard styling */}
       <div className="bg-gradient-to-r from-blue-600 to-blue-700 rounded-2xl p-6 text-white shadow-md flex flex-col md:flex-row md:items-center justify-between gap-4">

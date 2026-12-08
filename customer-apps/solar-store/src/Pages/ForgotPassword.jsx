@@ -10,6 +10,7 @@ import OTPInput from "../Components/OTPInput";
 import { setAlert } from"../features/alert.slice";
 import axios from"axios";
 import { useTheme } from"../hooks/useTheme";
+import Seo from "../Components/Seo";
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
@@ -275,6 +276,12 @@ export default function ForgotPassword() {
 
   return (
     <div className="min-h-screen bg-gradient-bg-subtle transition-colors duration-300">
+       <Seo
+        title="Reset Password | SolarKits"
+        description="Reset your SolarKits account password."
+        path="/auth/forgot-password"
+        noindex
+      />
       {/* Header with gradient */}
       <div className="bg-gradient-to-r from-primary to-primary-end rounded-b-3xl shadow-lg mb-8 relative">
         <div className="absolute top-4 right-4 z-10">

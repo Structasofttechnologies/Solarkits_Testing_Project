@@ -1,3 +1,4 @@
+
 import { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import Navbar from "./landingPage/Navbar";
@@ -5,6 +6,7 @@ import Footer from "./landingPage/Footer";
 import PreconfiguredComboKit from "./dashboard/PreconfiguredComboKit";
 import { fetchShopHierarchy, getAvailableKitData, fetchLiveInventory } from "../features/slice";
 import { getStoreLandingContent } from "../services/storeLandingService";
+import Seo from "../Components/Seo";
 
 export default function ShopPage() {
   const dispatch = useDispatch();
@@ -14,7 +16,6 @@ export default function ShopPage() {
 
   useEffect(() => {
     window.scrollTo(0, 0);
-    document.title = "Solar Shop — Complete Solar Combo Kits | SolarKits";
     getStoreLandingContent()
       .then((data) => {
         if (data) setDynamicContent(data.sections || data);
@@ -39,12 +40,17 @@ export default function ShopPage() {
 
   return (
     <div className="min-h-screen bg-solarbg text-text-primary flex flex-col selection:bg-primary-500 selection:text-white">
+      <Seo
+        title="Buy Solar Kits Online for EPC Projects | SolarKits"
+        description="Shop preconfigured solar kits for your EPC projects. Compare kits by capacity and price, and order online."
+        path="/shop"
+      />
       {/* Public Website Sticky Navbar */}
       <Navbar headerConfig={dynamicContent?.header} />
 
       {/* Main Shop Container — Full Width Outside the ERP Dashboard */}
       <main className="flex-1 w-full px-4 sm:px-6 lg:px-8 py-5 space-y-10">
-        <PreconfiguredComboKit />
+        <PreconfiguredComboKit withSeo={false}/>
       </main>
 
       {/* Public Website Footer */}

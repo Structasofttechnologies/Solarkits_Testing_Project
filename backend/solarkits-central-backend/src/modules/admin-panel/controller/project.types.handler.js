@@ -369,8 +369,8 @@ const get_all_project_hierarchy = async (req, res) => {
             };
         });
 
-        // Unassigned categories
-        const unassignedCats = categories.filter(cat => !cat.industry_type_id || !industryTypes.some(ind => String(ind._id) === String(cat.industry_type_id)));
+        // Unassigned categories (only categories with no industry_type_id; do not leak deactivated industries' categories)
+        const unassignedCats = categories.filter(cat => !cat.industry_type_id);
         if (unassignedCats.length > 0) {
             hierarchy.push({
                 id: "unassigned",

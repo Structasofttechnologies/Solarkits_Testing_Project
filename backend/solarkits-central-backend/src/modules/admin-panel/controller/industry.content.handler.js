@@ -112,7 +112,7 @@ const list_content = async (req, res) => {
       mediaByContent[cid].push({ ...m, id: m._id });
     });
 
-    const data = items.map(item => {
+    const data = activeItems.map(item => {
       const contentMedia = mediaByContent[item._id.toString()] || [];
       const primaryMedia = contentMedia.find(m => m.is_primary) || contentMedia[0] || null;
       const thumbnail = primaryMedia?.thumbnail_url || primaryMedia?.poster_url || primaryMedia?.url || null;
@@ -1035,7 +1035,17 @@ const list_public_content = async (req, res) => {
       filter.content_type = content_type;
     }
     if (content_category) {
-      filter.content_category = content_category;
+      if (content_category === 'INDUSTRY') {
+        filter.$and.push({
+          $or: [
+            { content_category: 'INDUSTRY' },
+            { content_category: null },
+            { content_category: { $exists: false } },
+          ],
+        });
+      } else {
+        filter.content_category = content_category;
+      }
     }
     if (placement) {
       filter.placement = placement;
@@ -1089,10 +1099,24 @@ const list_public_content = async (req, res) => {
       const ind = await IndustryType.findOne({ slug: industry_slug, deleted_at: null, is_active: true }).lean();
       if (ind) {
         targetIndustryId = ind._id;
+      } else {
+        return res.json({
+          status: 'success',
+          data: [],
+          pagination: { page: Number(page), limit: Number(limit), total: 0, pages: 0 },
+        });
       }
     }
 
     if (targetIndustryId && mongoose.Types.ObjectId.isValid(targetIndustryId)) {
+      const activeInd = await IndustryType.exists({ _id: targetIndustryId, deleted_at: null, is_active: true });
+      if (!activeInd) {
+        return res.json({
+          status: 'success',
+          data: [],
+          pagination: { page: Number(page), limit: Number(limit), total: 0, pages: 0 },
+        });
+      }
       const maps = await IndustryContentIndustryMap.find({
         industry_type_id: targetIndustryId,
         deleted_at: null,
@@ -1168,10 +1192,12 @@ const list_public_content = async (req, res) => {
     }
 
     const mapByContent = {};
+    const allMapsCountByContent = {};
     maps.forEach(m => {
       const cid = m.content_id.toString();
+      allMapsCountByContent[cid] = (allMapsCountByContent[cid] || 0) + 1;
       if (!mapByContent[cid]) mapByContent[cid] = [];
-      if (m.industry_type_id) {
+      if (m.industry_type_id && m.industry_type_id.is_active !== false) {
         mapByContent[cid].push({
           id: m.industry_type_id._id,
           name: m.industry_type_id.name,
@@ -1181,6 +1207,15 @@ const list_public_content = async (req, res) => {
       }
     });
 
+    // Exclude items whose mapped industries are all deactivated
+    const activeItems = items.filter(item => {
+      const cid = item._id.toString();
+      if ((allMapsCountByContent[cid] || 0) > 0 && (mapByContent[cid]?.length || 0) === 0) {
+        return false;
+      }
+      return true;
+    });
+
     const mediaByContent = {};
     mediaList.forEach(m => {
       const cid = m.content_id.toString();
@@ -1188,7 +1223,7 @@ const list_public_content = async (req, res) => {
       mediaByContent[cid].push({ ...m, id: m._id });
     });
 
-    const data = items.map(item => {
+    const data = activeItems.map(item => {
       const contentMedia = mediaByContent[item._id.toString()] || [];
       const primaryMedia = contentMedia.find(m => m.is_primary) || contentMedia[0] || null;
       const thumbnail = primaryMedia?.thumbnail_url || primaryMedia?.poster_url || primaryMedia?.url || null;
