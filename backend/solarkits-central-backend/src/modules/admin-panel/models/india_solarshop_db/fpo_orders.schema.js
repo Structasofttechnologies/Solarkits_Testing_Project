@@ -440,6 +440,19 @@ const schema = new mongoose.Schema(
         inward_grn_no: { type: String, default: null },
         inward_at:     { type: Date, default: null },
       },
+      bos: {
+        required:      { type: Boolean, default: true },
+        po_id:         { type: mongoose.Schema.Types.ObjectId, ref: 'purchase_orders', default: null },
+        po_number:     { type: String, default: null },
+        supplier_id:   { type: mongoose.Schema.Types.ObjectId, ref: 'suppliers', default: null },
+        supplier_name: { type: String, default: null },
+        supplier_brand:{ type: String, default: null },
+        supplier_gst:  { type: String, default: null },
+        status:        { type: String, enum: ['pending_payment', 'paid_awaiting_inward', 'inwarded'], default: 'pending_payment' },
+        inward_grn_id: { type: mongoose.Schema.Types.ObjectId, ref: 'warehouse_inwards', default: null },
+        inward_grn_no: { type: String, default: null },
+        inward_at:     { type: Date, default: null },
+      },
       overall_status: {
         type: String,
         enum: [

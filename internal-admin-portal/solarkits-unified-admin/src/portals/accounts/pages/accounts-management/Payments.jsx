@@ -28,6 +28,14 @@ import DropdownWithSearchInput from "../../components/DropdownWithSearchInput";
 import Dialog from "../../components/Dialog";
 import CustomFilePicker from "../../components/CustomFilePicker";
 import ConfirmationPopup from "../../components/ConfirmationPopup";
+import {
+  getUtrRule,
+  sanitizeUtrInput,
+  sanitizePiInput,
+  validateUtrFormat,
+  validatePiNumber,
+  validatePaymentDate,
+} from "../../utils/paymentValidation";
 
 // ─── Default Product Images for BOM Breakdown ──────────────────────────────
 const DEFAULT_PANEL_IMG = null;
@@ -479,6 +487,41 @@ function CustomerOrdersTable({
                                   To: {order.procurement_status.inverter.supplier_name}
                                 </span>
                               )}
+                              <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                                <span className={`px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wide border ${order.bos_paid
+                                  ? "bg-indigo-100 text-indigo-800 border-indigo-300"
+                                  : "bg-indigo-50 text-indigo-900 border-indigo-300"
+                                  }`}>
+                                  📦 Kit/BOS: {order.bos_paid ? (order.bos_inwarded ? "Inwarded" : "Paid") : "Pending"}
+                                </span>
+                                {order.bos_paid ? (
+                                  <button
+                                    type="button"
+                                    disabled
+                                    className="px-2 py-0.5 rounded-md bg-gray-200 text-gray-500 text-[9px] font-black uppercase tracking-wider cursor-not-allowed"
+                                    title="Kit / BOS already paid"
+                                  >
+                                    ✓ Paid
+                                  </button>
+                                ) : onPayOrderComponent && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onPayOrderComponent("bos", orderId);
+                                    }}
+                                    className="px-2.5 py-0.5 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-[9px] font-black uppercase tracking-wider transition-all cursor-pointer shadow-xs flex items-center gap-1"
+                                    title="Pay Kit / BOS Supplier for this order"
+                                  >
+                                    📦 Pay Kit/BOS
+                                  </button>
+                                )}
+                              </div>
+                              {order.procurement_status?.bos?.supplier_name && (
+                                <span className="text-[9px] font-bold text-gray-700">
+                                  To: {order.procurement_status.bos.supplier_name}
+                                </span>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -661,6 +704,46 @@ function CustomerOrdersTable({
                                   Paid to: <span className="font-black text-gray-900">{order.procurement_status.inverter.supplier_name}</span>
                                   {order.procurement_status.inverter.po_number && (
                                     <span className="text-gray-500 block text-[9px]">({order.procurement_status.inverter.po_number})</span>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                            <div>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wide border inline-flex items-center gap-1 ${order.bos_paid
+                                  ? "bg-indigo-100 text-indigo-800 border-indigo-300"
+                                  : "bg-indigo-50 text-indigo-900 border-indigo-300"
+                                  }`}>
+                                  📦 Kit/BOS: {order.bos_paid ? (order.bos_inwarded ? "Inwarded" : "Paid") : "Pending"}
+                                </span>
+                                {order.bos_paid ? (
+                                  <button
+                                    type="button"
+                                    disabled
+                                    className="px-2 py-0.5 rounded-md bg-gray-200 text-gray-500 text-[9px] font-black uppercase tracking-wider cursor-not-allowed"
+                                    title="Kit / BOS already paid"
+                                  >
+                                    ✓ Paid
+                                  </button>
+                                ) : onPayOrderComponent && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onPayOrderComponent("bos", orderId);
+                                    }}
+                                    className="px-2.5 py-0.5 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-[9px] font-black uppercase tracking-wider transition-all cursor-pointer shadow-xs flex items-center gap-1"
+                                    title="Procure & Pay Kit / BOS for this order"
+                                  >
+                                    📦 Pay Kit/BOS
+                                  </button>
+                                )}
+                              </div>
+                              {order.procurement_status?.bos?.supplier_name && (
+                                <div className="text-[10px] font-bold text-gray-700 mt-0.5 truncate max-w-[190px]">
+                                  Paid to: <span className="font-black text-gray-900">{order.procurement_status.bos.supplier_name}</span>
+                                  {order.procurement_status.bos.po_number && (
+                                    <span className="text-gray-500 block text-[9px]">({order.procurement_status.bos.po_number})</span>
                                   )}
                                 </div>
                               )}
@@ -1972,6 +2055,8 @@ export default function Payments() {
     const anyPanelPaid = selected.some(o => o.panel_paid);
     const allInvertersPaid = selected.length > 0 && selected.every(o => o.inverter_paid);
     const anyInverterPaid = selected.some(o => o.inverter_paid);
+    const allBosPaid = selected.length > 0 && selected.every(o => o.bos_paid);
+    const anyBosPaid = selected.some(o => o.bos_paid);
 
     return {
       totalOrderAmount,
@@ -1984,15 +2069,18 @@ export default function Payments() {
       allPanelsPaid,
       anyPanelPaid,
       allInvertersPaid,
-      anyInverterPaid
+      anyInverterPaid,
+      allBosPaid,
+      anyBosPaid
     };
   }, [pendingEpcOrders, selectedOrderIds]);
 
   useEffect(() => {
-    const { panelTotal, inverterTotal, totalOrderAmount } = procurementAmountBreakdown;
+    const { panelTotal, inverterTotal, otherTotal, totalOrderAmount } = procurementAmountBreakdown;
     let autoAmount = "";
     if (combineProcurementType === "panel") autoAmount = panelTotal;
     else if (combineProcurementType === "inverter") autoAmount = inverterTotal;
+    else if (combineProcurementType === "bos") autoAmount = otherTotal;
     else if (combineProcurementType === "mixed") autoAmount = totalOrderAmount;
     if (autoAmount > 0) {
       setCombineForm(prev => ({ ...prev, amount: String(autoAmount) }));
@@ -2440,16 +2528,21 @@ export default function Payments() {
     const targetOrders = (pendingEpcOrders || []).filter(o => targetSelectedIds.has(o.id || o._id));
     const allPanelsPaid = targetOrders.length > 0 && targetOrders.every(o => o.panel_paid);
     const allInvertersPaid = targetOrders.length > 0 && targetOrders.every(o => o.inverter_paid);
+    const allBosPaid = targetOrders.length > 0 && targetOrders.every(o => o.bos_paid);
 
     let resolvedType = "panel";
-    if (typeOverride && ["panel", "inverter", "mixed"].includes(typeOverride)) {
+    if (typeOverride && ["panel", "inverter", "bos", "mixed"].includes(typeOverride)) {
       resolvedType = typeOverride;
-    } else if (allPanelsPaid && !allInvertersPaid) {
+    } else if (!allPanelsPaid) {
+      resolvedType = procurementComponentFilter === "inverter" && !allInvertersPaid
+        ? "inverter"
+        : procurementComponentFilter === "bos" && !allBosPaid
+          ? "bos"
+          : "panel";
+    } else if (!allInvertersPaid) {
       resolvedType = "inverter";
-    } else if (allInvertersPaid && !allPanelsPaid) {
-      resolvedType = "panel";
-    } else if (procurementComponentFilter === "inverter") {
-      resolvedType = "inverter";
+    } else if (!allBosPaid) {
+      resolvedType = "bos";
     } else {
       resolvedType = "panel";
     }
@@ -2528,6 +2621,35 @@ export default function Payments() {
       return;
     }
 
+    const trimmedUtr = String(combineForm.reference_no || "").trim();
+    if (!/^[A-Za-z0-9\-/]{6,40}$/.test(trimmedUtr)) {
+      setCombineError("Please enter a valid UTR / Reference Number (6–40 alphanumeric characters, no spaces).");
+      return;
+    }
+
+    const utrCheck = validateUtrFormat(combineForm.reference_no, combineForm.payment_mode);
+    if (!utrCheck.valid) {
+      setCombineError(utrCheck.error);
+      return;
+    }
+
+    const piCheck = validatePiNumber(combineForm.proforma_invoice_no, { required: false });
+    if (!piCheck.valid) {
+      setCombineError(piCheck.error);
+      return;
+    }
+
+    const dateCheck = validatePaymentDate(combineForm.payment_date);
+    if (!dateCheck.valid) {
+      setCombineError(dateCheck.error);
+      return;
+    }
+
+    if (!Number.isFinite(Number(combineForm.amount)) || Number(combineForm.amount) <= 0) {
+      setCombineError("Payment amount must be greater than zero.");
+      return;
+    }
+
     setCombineSubmitting(true);
     let receiptUrl = combineForm.receipt_url;
 
@@ -2568,6 +2690,12 @@ export default function Payments() {
       calculatedQty = procurementAmountBreakdown.inverterQty || 1;
       itemDescription = "Solar Inverters (On-Grid / String Inverters)";
       itemSkuCode = "INVERTER-PROCUREMENT";
+    } else if (combineProcurementType === "bos") {
+      calculatedQty = selectedOrders.reduce((acc, o) => {
+        return acc + (o.items || []).reduce((s, it) => s + (Number(it.quantity) || 1), 0);
+      }, 0) || 1;
+      itemDescription = "BOS & Kit Components";
+      itemSkuCode = "BOS-KIT-PROCUREMENT";
     } else {
       calculatedQty = selectedOrders.reduce((acc, o) => {
         return acc + (o.items || []).reduce((s, it) => s + (Number(it.quantity) || 1), 0);
@@ -2592,8 +2720,8 @@ export default function Payments() {
         benchmark_price: unitPrice,
       }],
       payment: {
-        reference_no: combineForm.reference_no,
-        proforma_invoice_no: combineForm.proforma_invoice_no,
+        reference_no: utrCheck.normalized,
+        proforma_invoice_no: piCheck.normalized,
         payment_date: combineForm.payment_date,
         amount: totalAmount,
         payment_mode: combineForm.payment_mode,
@@ -2605,10 +2733,17 @@ export default function Payments() {
       const res = await createCombinedSupplierPayment(payload);
       if (res?.status === "success") {
         const justPaidType = combineProcurementType;
+        const pendingComps = Array.isArray(res.pending_components) ? res.pending_components : [];
+        const pendingNotice = pendingComps.length > 0
+          ? ` ⚠️ Pending components before Warehouse Inward: ${pendingComps.join(", ")}. Please pay remaining component(s) too.`
+          : " All 3 components paid — order is now ready for Warehouse Inward!";
+
         if (justPaidType === "panel") {
-          setCombineSuccess(`✅ Solar Panels procurement payment recorded! Switching to Inverter procurement...`);
+          setCombineSuccess(`✅ Solar Panels payment recorded!${pendingNotice}`);
         } else if (justPaidType === "inverter") {
-          setCombineSuccess(`✅ Inverter procurement payment recorded successfully!`);
+          setCombineSuccess(`✅ Inverter payment recorded!${pendingNotice}`);
+        } else if (justPaidType === "bos") {
+          setCombineSuccess(`✅ Kit / BOS payment recorded!${pendingNotice}`);
         } else {
           setCombineSuccess(`✅ ${res.message || "Combined PO created and payment recorded!"}`);
         }
@@ -2616,10 +2751,12 @@ export default function Payments() {
         setSelectedOrderIds(new Set());
         fetchOrders();
 
-        if (justPaidType === "panel") {
-          // Intelligently switch tab to Inverter stream so the order card remains visible for the inverter payment
+        if (justPaidType === "panel" && pendingComps.includes("Inverters")) {
           setProcurementComponentFilter("inverter");
           fetchPendingEpcOrders("inverter");
+        } else if ((justPaidType === "panel" || justPaidType === "inverter") && pendingComps.includes("Kit / BOS")) {
+          setProcurementComponentFilter("bos");
+          fetchPendingEpcOrders("bos");
         } else {
           fetchPendingEpcOrders();
         }
@@ -2628,7 +2765,7 @@ export default function Payments() {
         setTimeout(() => {
           setCombineModalOpen(false);
           setCombineSuccess("");
-        }, 2200);
+        }, 2800);
       } else {
         setCombineError(res.message || "Failed to create combined payment.");
       }
@@ -2699,7 +2836,25 @@ export default function Payments() {
       return;
     }
 
-    if (Number(payForm.amount) <= 0) {
+    const payPiCheck = validatePiNumber(payForm.proforma_invoice_no, { required: true });
+    if (!payPiCheck.valid) {
+      setFormError(payPiCheck.error);
+      return;
+    }
+
+    const payUtrCheck = validateUtrFormat(payForm.reference_no, payForm.payment_mode);
+    if (!payUtrCheck.valid) {
+      setFormError(payUtrCheck.error);
+      return;
+    }
+
+    const payDateCheck = validatePaymentDate(payForm.payment_date);
+    if (!payDateCheck.valid) {
+      setFormError(payDateCheck.error);
+      return;
+    }
+
+    if (!Number.isFinite(Number(payForm.amount)) || Number(payForm.amount) <= 0) {
       setFormError("Amount must be greater than zero.");
       return;
     }
@@ -2767,8 +2922,8 @@ export default function Payments() {
 
     try {
       const res = await payPurchaseOrder(selectedPO._id || selectedPO.id, {
-        reference_no: payForm.reference_no.trim(),
-        proforma_invoice_no: payForm.proforma_invoice_no.trim(),
+        reference_no: payUtrCheck.normalized,
+        proforma_invoice_no: payPiCheck.normalized,
         payment_date: payForm.payment_date,
         amount: Number(payForm.amount),
         payment_mode: payForm.payment_mode,
@@ -4575,6 +4730,20 @@ export default function Payments() {
               <span>⚡</span>
               <span>Pending Inverter Supplier Payment</span>
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                setProcurementComponentFilter("bos");
+                fetchPendingEpcOrders("bos");
+              }}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer shadow-sm ${procurementComponentFilter === "bos"
+                ? "bg-indigo-600 text-white"
+                : "bg-indigo-50 text-indigo-900 border border-indigo-300 hover:bg-indigo-100"
+                }`}
+            >
+              <span>📦</span>
+              <span>Pending Kit/BOS Supplier Payment</span>
+            </button>
           </div>
 
           {selectedOrderIds.size > 0 && (
@@ -5619,7 +5788,14 @@ export default function Payments() {
               <label className="text-[10px] font-black text-gray-600 uppercase">Select Payment Mode *</label>
               <DropdownWithSearchInput
                 value={payForm.payment_mode}
-                onChange={(val) => setPayForm({ ...payForm, payment_mode: val })}
+                onChange={(val) => {
+                  setFormError("");
+                  setPayForm((prev) => ({
+                    ...prev,
+                    payment_mode: val,
+                    reference_no: sanitizeUtrInput(prev.reference_no, val),
+                  }));
+                }}
                 options={[
                   { value: "NEFT", text: "NEFT Bank Transfer" },
                   { value: "RTGS", text: "RTGS Bank Transfer" },
@@ -5638,18 +5814,52 @@ export default function Payments() {
                 label="Proforma Invoice Number (PI No) *"
                 placeholder="e.g. PI-2026-0041"
                 required
+                minLength={3}
+                maxLength={30}
                 value={payForm.proforma_invoice_no}
-                onChange={(e) => setPayForm({ ...payForm, proforma_invoice_no: e.target.value })}
+                onChange={(e) => {
+                  setFormError("");
+                  setPayForm({ ...payForm, proforma_invoice_no: sanitizePiInput(e.target.value) });
+                }}
               />
+              {(() => {
+                const piRes = payForm.proforma_invoice_no ? validatePiNumber(payForm.proforma_invoice_no, { required: true }) : null;
+                return piRes && !piRes.valid ? (
+                  <p className="text-[10px] text-red-600 font-bold mt-1">{piRes.error}</p>
+                ) : null;
+              })()}
             </div>
 
-            <CustomInput
-              label="Transaction reference / UTR No. *"
-              placeholder="e.g. UTR123456789"
-              required
-              value={payForm.reference_no}
-              onChange={(e) => setPayForm({ ...payForm, reference_no: e.target.value })}
-            />
+            <div>
+              {(() => {
+                const rule = getUtrRule(payForm.payment_mode);
+                const utrRes = payForm.reference_no ? validateUtrFormat(payForm.reference_no, payForm.payment_mode) : null;
+                return (
+                  <>
+                    <CustomInput
+                      label="Transaction reference / UTR No. *"
+                      placeholder={`e.g. ${rule.example}`}
+                      required
+                      minLength={rule.minLength}
+                      maxLength={rule.maxLength}
+                      value={payForm.reference_no}
+                      onChange={(e) => {
+                        setFormError("");
+                        setPayForm({ ...payForm, reference_no: sanitizeUtrInput(e.target.value, payForm.payment_mode) });
+                      }}
+                    />
+                    <div className="flex items-center justify-between mt-1 px-0.5 text-[10px]">
+                      <span className={utrRes && !utrRes.valid ? "text-red-600 font-bold" : "text-gray-500"}>
+                        {utrRes && !utrRes.valid ? utrRes.error : rule.hint}
+                      </span>
+                      <span className="font-mono font-bold text-gray-500 ml-2 shrink-0">
+                        {payForm.reference_no.length}/{rule.maxLength}
+                      </span>
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
 
             <CustomInput
               label="Payment Date *"
@@ -5819,7 +6029,8 @@ export default function Payments() {
         onClose={() => !combineSubmitting && setCombineModalOpen(false)}
         title={`Combine & Pay Supplier — ${selectedOrderIds.size} Orders — ${combineProcurementType === "panel" ? "☀️ Panel Procurement"
           : combineProcurementType === "inverter" ? "⚡ Inverter Procurement"
-            : "📦 Mixed/Full Kit"
+            : combineProcurementType === "bos" ? "📦 Kit / BOS Procurement"
+              : "📦 Mixed/Full Kit"
           }`}
         size="lg"
       >
@@ -5894,15 +6105,30 @@ export default function Payments() {
               </button>
               <button
                 type="button"
-                disabled={procurementAmountBreakdown.anyPanelPaid || procurementAmountBreakdown.anyInverterPaid}
+                disabled={procurementAmountBreakdown.allBosPaid}
+                onClick={() => setCombineProcurementType("bos")}
+                className={`flex-1 justify-center px-4 py-2.5 rounded-lg text-xs uppercase tracking-wide transition-all flex items-center gap-2 ${procurementAmountBreakdown.allBosPaid
+                  ? "bg-gray-200 text-gray-400 cursor-not-allowed border border-gray-300 font-semibold"
+                  : combineProcurementType === "bos"
+                    ? "bg-primary text-white shadow-md font-extrabold cursor-pointer"
+                    : "text-gray-700 hover:text-gray-900 hover:bg-white font-bold cursor-pointer"
+                  }`}
+              >
+                <span>📦</span>
+                <span>Kit / BOS {procurementAmountBreakdown.allBosPaid ? "(Already Paid)" : "Procurement"}</span>
+                {procurementAmountBreakdown.allBosPaid && <FaCheckCircle className="text-green-600 ml-1 text-xs" />}
+              </button>
+              <button
+                type="button"
+                disabled={procurementAmountBreakdown.anyPanelPaid || procurementAmountBreakdown.anyInverterPaid || procurementAmountBreakdown.anyBosPaid}
                 onClick={() => setCombineProcurementType("mixed")}
-                className={`flex-1 justify-center px-4 py-2.5 rounded-lg text-xs uppercase tracking-wide transition-all flex items-center gap-2 ${procurementAmountBreakdown.anyPanelPaid || procurementAmountBreakdown.anyInverterPaid
+                className={`flex-1 justify-center px-4 py-2.5 rounded-lg text-xs uppercase tracking-wide transition-all flex items-center gap-2 ${procurementAmountBreakdown.anyPanelPaid || procurementAmountBreakdown.anyInverterPaid || procurementAmountBreakdown.anyBosPaid
                   ? "bg-gray-200 text-gray-400 cursor-not-allowed border border-gray-300 font-semibold"
                   : combineProcurementType === "mixed"
                     ? "bg-primary text-white shadow-md font-extrabold cursor-pointer"
                     : "text-gray-700 hover:text-gray-900 hover:bg-white font-bold cursor-pointer"
                   }`}
-                title={procurementAmountBreakdown.anyPanelPaid || procurementAmountBreakdown.anyInverterPaid ? "Mixed kit is disabled because items are already being procured separately" : ""}
+                title={procurementAmountBreakdown.anyPanelPaid || procurementAmountBreakdown.anyInverterPaid || procurementAmountBreakdown.anyBosPaid ? "Mixed kit is disabled because items are already being procured separately" : ""}
               >
                 <span>📦</span> Mixed / Full Kit
               </button>
@@ -5927,7 +6153,13 @@ export default function Payments() {
                 {combineProcurementType === "inverter" && (
                   <>
                     <strong className="font-black text-gray-900">⚡ Inverter Procurement Mode:</strong>{" "}
-                    Yeh payment sirf Inverters ke liye hogi (~25%). Select an Inverter supplier below. Panel ka payment alag supplier ko alag transaction mein hota hai.
+                    Yeh payment sirf Inverters ke liye hogi (~25%). Select an Inverter supplier below. Panel aur Kit/BOS ka payment alag supplier ko alag transaction mein hota hai.
+                  </>
+                )}
+                {combineProcurementType === "bos" && (
+                  <>
+                    <strong className="font-black text-gray-900">📦 Kit / BOS Procurement Mode:</strong>{" "}
+                    Yeh payment sirf Other / BOS Kit components ke liye hogi (~15%). Teeno components (Panel + Inverter + Kit/BOS) pay hone ke baad hi order Warehouse Inward ke liye ready hoga.
                   </>
                 )}
                 {combineProcurementType === "mixed" && (
@@ -5963,7 +6195,7 @@ export default function Payments() {
             </div>
             <div>
               <label className="text-xs font-bold text-gray-800 uppercase tracking-wide block mb-1.5">
-                {combineProcurementType === "panel" ? "☀️ Panel Supplier *" : combineProcurementType === "inverter" ? "⚡ Inverter Supplier *" : "Supplier *"}
+                {combineProcurementType === "panel" ? "☀️ Panel Supplier *" : combineProcurementType === "inverter" ? "⚡ Inverter Supplier *" : combineProcurementType === "bos" ? "📦 Kit / BOS Supplier *" : "Supplier *"}
               </label>
               <select
                 value={combineForm.supplier_id}
@@ -5998,11 +6230,22 @@ export default function Payments() {
               <label className="text-xs font-bold text-gray-800 uppercase tracking-wide block mb-1.5">PI / Reference No. (Optional)</label>
               <input
                 type="text"
+                minLength={3}
+                maxLength={30}
                 value={combineForm.proforma_invoice_no}
-                onChange={(e) => setCombineForm({ ...combineForm, proforma_invoice_no: e.target.value })}
+                onChange={(e) => {
+                  setCombineError("");
+                  setCombineForm({ ...combineForm, proforma_invoice_no: sanitizePiInput(e.target.value) });
+                }}
                 placeholder="e.g. PI-2026-001"
                 className="w-full rounded-xl border border-gray-300 bg-white text-gray-900 text-xs font-semibold px-3.5 py-2.5 focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all"
               />
+              {(() => {
+                const piRes = combineForm.proforma_invoice_no ? validatePiNumber(combineForm.proforma_invoice_no, { required: false }) : null;
+                return piRes && !piRes.valid ? (
+                  <p className="text-[10px] text-red-600 font-bold mt-1">{piRes.error}</p>
+                ) : null;
+              })()}
             </div>
           </div>
 
@@ -6156,22 +6399,51 @@ export default function Payments() {
                 <label className="text-xs font-bold text-gray-800 uppercase tracking-wide block mb-1.5">Payment Mode *</label>
                 <select
                   value={combineForm.payment_mode}
-                  onChange={(e) => setCombineForm({ ...combineForm, payment_mode: e.target.value })}
+                  onChange={(e) => {
+                    const nextMode = e.target.value;
+                    setCombineError("");
+                    setCombineForm((prev) => ({
+                      ...prev,
+                      payment_mode: nextMode,
+                      reference_no: sanitizeUtrInput(prev.reference_no, nextMode),
+                    }));
+                  }}
                   className="w-full rounded-xl border border-gray-300 bg-white text-gray-900 text-xs font-semibold px-3.5 py-2.5 focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all"
                 >
                   {["NEFT", "RTGS", "IMPS", "UPI", "Card", "Cash"].map(m => <option key={m} value={m}>{m}</option>)}
                 </select>
               </div>
               <div>
-                <label className="text-xs font-bold text-gray-800 uppercase tracking-wide block mb-1.5">UTR / Reference No. *</label>
-                <input
-                  type="text"
-                  placeholder="e.g. UTR123456789"
-                  value={combineForm.reference_no}
-                  onChange={(e) => setCombineForm({ ...combineForm, reference_no: e.target.value })}
-                  className="w-full rounded-xl border border-gray-300 bg-white text-gray-900 text-xs font-semibold px-3.5 py-2.5 focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all"
-                  required
-                />
+                {(() => {
+                  const rule = getUtrRule(combineForm.payment_mode);
+                  const utrRes = combineForm.reference_no ? validateUtrFormat(combineForm.reference_no, combineForm.payment_mode) : null;
+                  return (
+                    <>
+                      <label className="text-xs font-bold text-gray-800 uppercase tracking-wide block mb-1.5">UTR / Reference No. *</label>
+                      <input
+                        type="text"
+                        placeholder={`e.g. ${rule.example}`}
+                        minLength={rule.minLength}
+                        maxLength={rule.maxLength}
+                        value={combineForm.reference_no}
+                        onChange={(e) => {
+                          setCombineError("");
+                          setCombineForm({ ...combineForm, reference_no: sanitizeUtrInput(e.target.value, combineForm.payment_mode) });
+                        }}
+                        className={`w-full rounded-xl border bg-white text-gray-900 text-xs font-semibold px-3.5 py-2.5 focus:ring-2 focus:ring-primary/20 outline-none transition-all ${utrRes && !utrRes.valid ? "border-red-400 focus:border-red-500" : "border-gray-300 focus:border-primary"}`}
+                        required
+                      />
+                      <div className="flex items-center justify-between mt-1 px-0.5 text-[10px]">
+                        <span className={utrRes && !utrRes.valid ? "text-red-600 font-bold" : "text-gray-500"}>
+                          {utrRes && !utrRes.valid ? utrRes.error : rule.hint}
+                        </span>
+                        <span className="font-mono font-bold text-gray-500 ml-2 shrink-0">
+                          {combineForm.reference_no.length}/{rule.maxLength}
+                        </span>
+                      </div>
+                    </>
+                  );
+                })()}
               </div>
               <div>
                 <label className="text-xs font-bold text-gray-800 uppercase tracking-wide block mb-1.5">Payment Date *</label>
@@ -6234,10 +6506,18 @@ export default function Payments() {
                       </div>
                     )}
                     {procurementAmountBreakdown.otherTotal > 0 && (
-                      <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-gray-200 bg-white/70 text-xs font-semibold text-gray-700">
+                      <div className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-xs transition-all ${combineProcurementType === "bos"
+                        ? "bg-white border-2 border-primary shadow-sm"
+                        : "bg-white/70 border-gray-200 font-semibold text-gray-700"
+                        }`}>
                         <span className="flex items-center gap-2">
                           <span className="text-sm">📦</span>
                           <span className="font-bold text-gray-900">Other / BOS Components</span>
+                          {combineProcurementType === "bos" && (
+                            <span className="text-[9px] font-black bg-primary text-white px-2 py-0.5 rounded-full uppercase tracking-wider">
+                              AUTO-SELECTED
+                            </span>
+                          )}
                         </span>
                         <span className="font-bold text-gray-900">
                           ₹{procurementAmountBreakdown.otherTotal.toLocaleString("en-IN")}
@@ -6259,7 +6539,8 @@ export default function Payments() {
                 <label className="text-xs font-black uppercase block mb-1.5 text-gray-900">
                   {combineProcurementType === "panel" ? "☀️ Panel Payment Amount (₹) *" :
                     combineProcurementType === "inverter" ? "⚡ Inverter Payment Amount (₹) *" :
-                      "Amount Paid (₹) *"}
+                      combineProcurementType === "bos" ? "📦 Kit / BOS Payment Amount (₹) *" :
+                        "Amount Paid (₹) *"}
                 </label>
                 <div className="relative">
                   <input
@@ -6283,7 +6564,9 @@ export default function Payments() {
                     ? "☀️ Sirf Solar Panel items ka total auto-fill hua hai. Manual override kar sakte hain."
                     : combineProcurementType === "inverter"
                       ? "⚡ Sirf Inverter items ka total auto-fill hua hai. Manual override kar sakte hain."
-                      : "📦 Sabhi items ka grand total auto-fill hua hai."}
+                      : combineProcurementType === "bos"
+                        ? "📦 Sirf Other / BOS Kit components ka total auto-fill hua hai. Manual override kar sakte hain."
+                        : "📦 Sabhi items ka grand total auto-fill hua hai."}
                 </p>
               </div>
               <div className="col-span-1 sm:col-span-2">
@@ -6314,7 +6597,13 @@ export default function Payments() {
             </button>
             <button
               type="submit"
-              disabled={combineSubmitting}
+              disabled={
+                combineSubmitting ||
+                (combineProcurementType === "panel" && procurementAmountBreakdown.allPanelsPaid) ||
+                (combineProcurementType === "inverter" && procurementAmountBreakdown.allInvertersPaid) ||
+                (combineProcurementType === "bos" && procurementAmountBreakdown.allBosPaid) ||
+                (combineProcurementType === "mixed" && (procurementAmountBreakdown.anyPanelPaid || procurementAmountBreakdown.anyInverterPaid || procurementAmountBreakdown.anyBosPaid))
+              }
               className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-primary hover:bg-primary/90 text-white text-xs font-black uppercase tracking-wider transition-all shadow-md disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
             >
               {combineSubmitting ? <FaSpinner className="animate-spin" /> : <FaCheckCircle />}

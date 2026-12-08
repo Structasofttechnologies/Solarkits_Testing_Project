@@ -1008,6 +1008,7 @@ const mark_purchase_order_delivered = async (req, res) => {
         const procType = po.procurement_type || 'mixed';
         const isPanelProc = procType === 'panel' || procType === 'mixed';
         const isInverterProc = procType === 'inverter' || procType === 'mixed';
+        const isBosProc = procType === 'bos' || procType === 'mixed';
 
         for (const src of po.source_orders) {
           const Model = src.order_type === 'epc' ? EpcOrder : FpoOrder;
@@ -1018,6 +1019,7 @@ const mark_purchase_order_delivered = async (req, res) => {
             doc.procurement_status = {
               panel: { required: true, status: 'pending_payment' },
               inverter: { required: true, status: 'pending_payment' },
+              bos: { required: true, status: 'pending_payment' },
               overall_status: 'awaiting_supplier_procurement'
             };
           }
@@ -1038,6 +1040,19 @@ const mark_purchase_order_delivered = async (req, res) => {
           if (isInverterProc) {
             doc.procurement_status.inverter = {
               ...(doc.procurement_status.inverter || {}),
+              required: true,
+              status: 'inwarded',
+              po_id: po._id,
+              po_number: po.po_number,
+              inward_grn_id: inward[0]?._id || null,
+              inward_grn_no: grn_no,
+              inward_at: new Date(),
+            };
+          }
+
+          if (isBosProc) {
+            doc.procurement_status.bos = {
+              ...(doc.procurement_status.bos || {}),
               required: true,
               status: 'inwarded',
               po_id: po._id,
@@ -1076,14 +1091,26 @@ const mark_purchase_order_delivered = async (req, res) => {
                 inward_at: lpo.delivery_date || new Date(),
               };
             }
+            if ((ltype === 'bos' || ltype === 'mixed') && doc.procurement_status.bos?.status !== 'inwarded') {
+              doc.procurement_status.bos = {
+                ...(doc.procurement_status.bos || {}),
+                required: true,
+                status: 'inwarded',
+                po_id: lpo._id,
+                po_number: lpo.po_number,
+                inward_at: lpo.delivery_date || new Date(),
+              };
+            }
           }
 
-          // Check if BOTH Panel and Inverter are inwarded (or not required)
+          // Check if ALL 3 (Panel, Inverter, Kit/BOS) are inwarded (or not required)
           const panelRequired = doc.procurement_status.panel?.required !== false;
           const inverterRequired = doc.procurement_status.inverter?.required !== false;
+          const bosRequired = doc.procurement_status.bos?.required !== false;
           const panelInwarded = !panelRequired || doc.procurement_status.panel?.status === 'inwarded';
           const inverterInwarded = !inverterRequired || doc.procurement_status.inverter?.status === 'inwarded';
-          const bothInwarded = panelInwarded && inverterInwarded;
+          const bosInwarded = !bosRequired || doc.procurement_status.bos?.status === 'inwarded';
+          const bothInwarded = panelInwarded && inverterInwarded && bosInwarded;
 
           if (bothInwarded) {
             doc.procurement_status.overall_status = 'inward_completed';
