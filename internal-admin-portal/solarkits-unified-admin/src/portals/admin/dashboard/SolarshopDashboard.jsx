@@ -714,12 +714,6 @@ const menus = [
                     path: "/admin-panel/solar-shop/quote-settings/analytics",
                     unique_id: "00000000"
                 },
-                {
-                    name: "EPC PO Quote Requests",
-                    icon: <FiFileText />,
-                    path: "/admin-panel/solar-shop/quote-settings/po-quotes",
-                    unique_id: "00000000"
-                },
             ]
         },
         // ── Know My Margin (KMM) Module ─────────────────────────────────────
@@ -1818,22 +1812,6 @@ export default function SolarShopDashboard() {
                                         element={
                                             <Suspense fallback={<Loader text="Loading Quote Analytics..." />}>
                                                 <QuoteAnalyticsAdmin />
-                                            </Suspense>
-                                        }
-                                    />
-                                    <Route
-                                        path="/quote-settings/po-quotes"
-                                        element={
-                                            <Suspense fallback={<Loader text="Loading EPC PO Quote Requests..." />}>
-                                                <EpcPoQuoteRequestsAdmin />
-                                            </Suspense>
-                                        }
-                                    />
-                                    <Route
-                                        path="/:countryName/quote-settings/po-quotes"
-                                        element={
-                                            <Suspense fallback={<Loader text="Loading EPC PO Quote Requests..." />}>
-                                                <EpcPoQuoteRequestsAdmin />
                                             </Suspense>
                                         }
                                     />
