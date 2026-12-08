@@ -36,10 +36,10 @@ const schema = new mongoose.Schema({
     enum: ['pending', 'accepted', 'invoiced', 'paid', 'delivered', 'cancelled', 'pending_price_approval'],
     default: 'pending'
   },
-  // ── Procurement Type: 'panel' | 'inverter' | 'mixed' ──
+  // ── Procurement Type: 'panel' | 'inverter' | 'bos' | 'mixed' ──
   procurement_type: {
     type: String,
-    enum: ['panel', 'inverter', 'mixed', null],
+    enum: ['panel', 'inverter', 'bos', 'mixed', null],
     default: null
   },
   // ── PO Type: indicates whether this PO was created from EPC/Franchise combined payment ──

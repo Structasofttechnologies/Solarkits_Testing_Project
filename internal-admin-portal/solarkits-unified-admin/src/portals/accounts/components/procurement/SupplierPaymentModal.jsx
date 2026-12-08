@@ -7,6 +7,7 @@ import Dialog from "../Dialog";
 import Button from "../Button";
 import CustomInput from "../CustomInput";
 import { recordBankPayment, requestSupplierPayment } from "../../api/accounts";
+import { getUtrRule, sanitizeUtrInput, validateUtrFormat, validatePaymentDate } from "../../utils/paymentValidation";
 
 export default function SupplierPaymentModal({
   isOpen,
@@ -78,6 +79,7 @@ export default function SupplierPaymentModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isRequesting, setIsRequesting] = useState(false);
   const [copiedUtr, setCopiedUtr] = useState("");
+  const [formError, setFormError] = useState("");
 
   // Bank record form states
   const [utrNumber, setUtrNumber] = useState("");
@@ -85,6 +87,10 @@ export default function SupplierPaymentModal({
   const [paymentMode, setPaymentMode] = useState("RTGS");
   const [paymentDate, setPaymentDate] = useState(new Date().toISOString().split("T")[0]);
   const [remarks, setRemarks] = useState("");
+
+  const utrRule = getUtrRule(paymentMode);
+  const utrValidation = utrNumber ? validateUtrFormat(utrNumber, paymentMode) : { valid: true, error: null };
+  const maxPayableAmount = selectedMilestone === "balance" ? (balanceDue > 0 ? balanceDue : balanceAmount) : advanceAmount;
 
   useEffect(() => {
     if (purchaseIndent) {
@@ -129,8 +135,27 @@ export default function SupplierPaymentModal({
 
   const handleBankRecordSubmit = async (e) => {
     e.preventDefault();
-    if (!utrNumber.trim()) {
-      alert("Bank UTR Number is required.");
+    setFormError("");
+
+    const utrCheck = validateUtrFormat(utrNumber, paymentMode);
+    if (!utrCheck.valid) {
+      setFormError(utrCheck.error);
+      return;
+    }
+
+    const dateCheck = validatePaymentDate(paymentDate);
+    if (!dateCheck.valid) {
+      setFormError(dateCheck.error);
+      return;
+    }
+
+    const numericAmount = Number(paidAmount);
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+      setFormError("Paid amount must be greater than 0.");
+      return;
+    }
+    if (maxPayableAmount > 0 && numericAmount > maxPayableAmount) {
+      setFormError(`Paid amount cannot exceed ₹${maxPayableAmount.toLocaleString("en-IN")}.`);
       return;
     }
 
@@ -138,8 +163,8 @@ export default function SupplierPaymentModal({
       pi_id: purchaseIndent._id,
       payment_type: selectedMilestone,
       milestone: selectedMilestone,
-      utr_number: utrNumber.trim().toUpperCase(),
-      paid_amount: Number(paidAmount) || (selectedMilestone === "balance" ? balanceDue : advanceAmount),
+      utr_number: utrCheck.normalized,
+      paid_amount: numericAmount,
       payment_mode: paymentMode,
       payment_date: paymentDate,
       remarks: remarks || `Disbursed ${paymentMode} ${selectedMilestone} payment`
@@ -374,6 +399,11 @@ export default function SupplierPaymentModal({
         {/* TAB 1: RECORD BANK PAYMENT (ADVANCE OR BALANCE) */}
         {activeTab === "record" && (
           <form onSubmit={handleBankRecordSubmit} className="space-y-4">
+            {formError && (
+              <div className="p-3 bg-red-500/10 border border-red-500/30 text-red-700 dark:text-red-300 rounded-xl text-xs font-bold">
+                ⚠️ {formError}
+              </div>
+            )}
             {/* Approval Workflow State Banner */}
             {!isCurrentMilestoneApproved ? (
               isCurrentMilestoneRequested ? (
@@ -452,22 +482,41 @@ export default function SupplierPaymentModal({
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <CustomInput
-                label={`Bank UTR Number / Reference (${selectedMilestone.toUpperCase()}) *`}
-                required
-                disabled={!isCurrentMilestoneApproved}
-                value={utrNumber}
-                onChange={(e) => setUtrNumber(e.target.value)}
-                placeholder="e.g. ICICR20261014000123"
-              />
+              <div>
+                <CustomInput
+                  label={`Bank UTR Number / Reference (${selectedMilestone.toUpperCase()}) *`}
+                  required
+                  disabled={!isCurrentMilestoneApproved}
+                  minLength={utrRule.minLength}
+                  maxLength={utrRule.maxLength}
+                  value={utrNumber}
+                  onChange={(e) => {
+                    setFormError("");
+                    setUtrNumber(sanitizeUtrInput(e.target.value, paymentMode));
+                  }}
+                  placeholder={`e.g. ${utrRule.example}`}
+                />
+                <div className="flex items-center justify-between mt-1 px-0.5 text-[10px]">
+                  <span className={!utrValidation.valid && utrNumber ? "text-red-600 font-bold" : "text-text-muted"}>
+                    {!utrValidation.valid && utrNumber ? utrValidation.error : utrRule.hint}
+                  </span>
+                  <span className="font-mono font-bold text-text-muted ml-2 shrink-0">
+                    {utrNumber.length}/{utrRule.maxLength}
+                  </span>
+                </div>
+              </div>
               <CustomInput
                 label={`Amount Paid (₹) * [${selectedMilestone === "balance" ? `${balPct}% Balance Due` : `${advPct}% Advance`}]`}
                 type="number"
                 required
                 disabled={!isCurrentMilestoneApproved}
                 min="1"
+                max={maxPayableAmount > 0 ? maxPayableAmount : undefined}
                 value={paidAmount}
-                onChange={(e) => setPaidAmount(parseFloat(e.target.value) || 0)}
+                onChange={(e) => {
+                  setFormError("");
+                  setPaidAmount(parseFloat(e.target.value) || 0);
+                }}
               />
               <div>
                 <label className="text-[11px] font-bold text-text-muted uppercase block mb-1">
@@ -476,7 +525,12 @@ export default function SupplierPaymentModal({
                 <select
                   value={paymentMode}
                   disabled={!isCurrentMilestoneApproved}
-                  onChange={(e) => setPaymentMode(e.target.value)}
+                  onChange={(e) => {
+                    const nextMode = e.target.value;
+                    setFormError("");
+                    setPaymentMode(nextMode);
+                    setUtrNumber((prev) => sanitizeUtrInput(prev, nextMode));
+                  }}
                   className="w-full p-2.5 bg-bg border border-border rounded-xl text-xs font-bold text-text-primary outline-none focus:border-primary disabled:opacity-50"
                 >
                   <option value="RTGS">RTGS</option>
@@ -491,8 +545,12 @@ export default function SupplierPaymentModal({
                 type="date"
                 required
                 disabled={!isCurrentMilestoneApproved}
+                max={new Date().toLocaleDateString("en-CA")}
                 value={paymentDate}
-                onChange={(e) => setPaymentDate(e.target.value)}
+                onChange={(e) => {
+                  setFormError("");
+                  setPaymentDate(e.target.value);
+                }}
               />
             </div>
 

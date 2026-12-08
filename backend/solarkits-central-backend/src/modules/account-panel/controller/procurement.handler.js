@@ -35,6 +35,7 @@ const {
 
 const Supplier = require('../../supplier-panel/models/supplier.schema');
 const SupplierWarehouse = require('../../supplier-panel/models/supplier_warehouse.schema');
+const { validateUtrFormat, validatePaymentAmount, validatePaymentDate, checkDuplicateUtr } = require('../utils/paymentValidation');
 
 /**
  * Helper: Generate unique PI-YYYY-XXXXX
@@ -1931,6 +1932,18 @@ exports.record_bank_payment = async (req, res) => {
       return res.status(400).json({ status: 'error', message: 'pi_id, utr_number, and payment_mode are required.' });
     }
 
+    const utrCheck = validateUtrFormat(utr_number, payment_mode);
+    if (!utrCheck.valid) {
+      return res.status(400).json({ status: 'error', message: utrCheck.error });
+    }
+
+    if (payment_date) {
+      const dateCheck = validatePaymentDate(payment_date);
+      if (!dateCheck.valid) {
+        return res.status(400).json({ status: 'error', message: dateCheck.error });
+      }
+    }
+
     // Determine target milestone:
     let targetMilestone = (payment_type || milestone || '').toLowerCase();
     const hasAdvance = Boolean(pi.payment?.advance_payment?.utr_number || pi.payment?.payment_status === 'Advance Paid');
@@ -1976,10 +1989,24 @@ exports.record_bank_payment = async (req, res) => {
     const currentPaid = pi.payment?.total_paid_amount || (pi.payment?.advance_payment?.paid_amount || 0);
     const maxPayable = Math.max(0, pi.total_pi_value - (targetMilestone === 'balance' ? currentPaid : 0));
 
-    if (amountPaid > maxPayable) {
+    const amtCheck = validatePaymentAmount(amountPaid, { maxAmount: maxPayable });
+    if (!amtCheck.valid) {
       return res.status(400).json({
         status: 'error',
-        message: `Disbursement of ₹${amountPaid.toLocaleString('en-IN')} exceeds approved remaining PO balance of ₹${maxPayable.toLocaleString('en-IN')}. Overpayment is prohibited.`
+        message: amtCheck.error
+      });
+    }
+
+    const dupCheck = await checkDuplicateUtr(utrCheck.normalized, {
+      PurchaseOrder,
+      PurchaseIndent,
+      excludePiId: targetPiId,
+      excludeMilestone: targetMilestone
+    });
+    if (dupCheck.isDuplicate) {
+      return res.status(409).json({
+        status: 'error',
+        message: `Duplicate UTR rejected: ${utrCheck.normalized} is already recorded on ${dupCheck.conflictSource}.`
       });
     }
 
@@ -1988,7 +2015,7 @@ exports.record_bank_payment = async (req, res) => {
     const userName = req.user?.name || req.user?.email || 'Accounts Team';
 
     const paymentRecord = {
-      utr_number: utr_number.trim().toUpperCase(),
+      utr_number: utrCheck.normalized,
       paid_amount: amountPaid,
       payment_date: pDate,
       payment_mode,

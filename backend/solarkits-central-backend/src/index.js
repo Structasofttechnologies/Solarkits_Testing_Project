@@ -296,6 +296,11 @@ adminRouter.use('/email-management', emailManagementRouter);
 app.use('/api/admin/email-management', emailManagementRouter);
 app.use('/api/email-management', emailManagementRouter);
 
+// ─── SOLARKITS: SEO Management Panel ───
+const seoRouter = require('./modules/admin-panel/seo/routes/seo.route');
+adminRouter.use('/seo', seoRouter);
+app.use('/api/admin/seo', seoRouter);
+
 
 
 app.use('/admin-api', adminRouter);

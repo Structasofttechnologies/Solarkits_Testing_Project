@@ -12,6 +12,13 @@ export const getSolarShopDashboardStats = async (params = {}) => {
   return res.data;
 };
 
+export const getSolarShopSidebarCounts = async () => {
+  const res = await axios.get(`${BASE_URL}/sidebar-counts`, {
+    headers: authHeaderObj(),
+  });
+  return res.data;
+};
+
 export const getSolarShopRecentTransactions = async (params = {}) => {
   const query = new URLSearchParams(params).toString();
   const res = await axios.get(`${BASE_URL}/recent-transactions${query ? `?${query}` : ''}`, {

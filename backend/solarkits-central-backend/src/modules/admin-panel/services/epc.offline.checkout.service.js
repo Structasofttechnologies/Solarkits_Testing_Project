@@ -2030,6 +2030,27 @@ async function updateOrderStage({ order_id, new_status, admin_user_id, dispatch_
   order.order_status = new_status;
   await order.save();
 
+  // Notify Account Manager when order becomes Ready for Dispatch and 2nd payment is still pending
+  if (
+    new_status === 'ready_for_dispatch' &&
+    order.payment_status !== 'paid' &&
+    order.payment_milestones?.milestone_verification_status !== 'fully_paid'
+  ) {
+    try {
+      const { sendAdminNotification } = require('./admin.notification.service');
+      sendAdminNotification({
+        title: `2nd Payment Due: Order #${order.order_number} Ready for Dispatch`,
+        message: `Order #${order.order_number} is Ready for Dispatch. Please follow up / verify the 2nd (balance) payment to unlock dispatch.`,
+        category: 'orders',
+        priority: 'high',
+        action_url: '/account-panel/solar-shop/customer-payment-followup',
+        metadata: { order_id: order._id, order_number: order.order_number, event: 'second_payment_due' }
+      }).catch(err => console.warn('[ReadyForDispatch Notification Warning]:', err.message));
+    } catch (notifErr) {
+      console.warn('[ReadyForDispatch Notification Error]:', notifErr.message);
+    }
+  }
+
   if (resolvedAdminId) {
     await logAudit({
       actor_type: 'cms_user',

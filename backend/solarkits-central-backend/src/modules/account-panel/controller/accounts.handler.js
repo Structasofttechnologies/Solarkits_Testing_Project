@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
-const { WarehouseInward, WarehouseStock, CompanyWarehouse, PurchaseOrder, PoRequest, ProcurementGroup } = require('../models/company_warehouse_db');
+const { WarehouseInward, WarehouseStock, CompanyWarehouse, PurchaseOrder, PoRequest, ProcurementGroup, PurchaseIndent } = require('../models/company_warehouse_db');
+const { validateUtrFormat, validatePiNumber, validatePaymentAmount, validatePaymentDate, checkDuplicateUtr } = require('../utils/paymentValidation');
 const { ProductSku, Product, Brand, ProductTemplate, ProductSkuPrice, ProductAttributeValue, SubtypeAttribute, Unit, AttributeOption, ComboKit, SolarKit, WarehouseKitActivation, ProductSubtype } = require('../models/core_db');
 const { company_warehouse_db, supplier_db } = require('../config/databases');
 const { Cluster, GeoLevel2, GeoLevel0, GeoLevel1 } = require('../models/geolocation_db');
@@ -1405,8 +1406,36 @@ const pay_purchase_order = async (req, res) => {
       return res.status(400).json({ status: "error", message: "Reference number, payment date, amount, and payment mode are required." });
     }
 
+    const utrCheck = validateUtrFormat(reference_no, payment_mode);
+    if (!utrCheck.valid) {
+      return res.status(400).json({ status: "error", message: utrCheck.error });
+    }
+
+    const piCheck = validatePiNumber(proforma_invoice_no, { required: false });
+    if (!piCheck.valid) {
+      return res.status(400).json({ status: "error", message: piCheck.error });
+    }
+
+    const amtCheck = validatePaymentAmount(amount);
+    if (!amtCheck.valid) {
+      return res.status(400).json({ status: "error", message: amtCheck.error });
+    }
+
+    const dateCheck = validatePaymentDate(payment_date);
+    if (!dateCheck.valid) {
+      return res.status(400).json({ status: "error", message: dateCheck.error });
+    }
+
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({ status: "error", message: "Invalid purchase order ID." });
+    }
+
+    const dupCheck = await checkDuplicateUtr(utrCheck.normalized, { PurchaseOrder, PurchaseIndent, excludePoId: id });
+    if (dupCheck.isDuplicate) {
+      return res.status(409).json({
+        status: "error",
+        message: `Duplicate UTR rejected: ${utrCheck.normalized} is already recorded on ${dupCheck.conflictSource}.`
+      });
     }
 
     const po = await PurchaseOrder.findById(id);
@@ -1420,14 +1449,14 @@ const pay_purchase_order = async (req, res) => {
 
     po.status = 'paid';
     po.payment_details = {
-      reference_no,
-      payment_date: new Date(payment_date),
-      amount: Number(amount),
+      reference_no: utrCheck.normalized,
+      payment_date: dateCheck.date,
+      amount: amtCheck.value,
       payment_mode,
       receipt_url: receipt_url || null
     };
-    if (proforma_invoice_no) {
-      po.proforma_invoice_no = proforma_invoice_no.trim();
+    if (piCheck.normalized) {
+      po.proforma_invoice_no = piCheck.normalized;
     }
     if (req.body.proforma_invoice_pdf) {
       po.proforma_invoice_pdf = req.body.proforma_invoice_pdf;
@@ -2475,19 +2504,18 @@ const get_pending_epc_franchise_orders = async (req, res) => {
       .sort({ created_at: -1 })
       .lean();
 
-    const targetProcurementType = (req.query.procurement_type || 'all').toLowerCase(); // 'panel' | 'inverter' | 'all'
+    const targetProcurementType = (req.query.procurement_type || 'all').toLowerCase(); // 'panel' | 'inverter' | 'bos' | 'all'
 
-    // 3. Check which orders are linked to paid/pending POs separately for Panel and Inverter
+    // 3. Check which orders are linked to paid/pending POs separately for Panel, Inverter and BOS/Kit
     const existingPOs = await PurchaseOrder.find({
       status: { $in: ['pending', 'accepted', 'invoiced', 'paid', 'delivered'] }
     }).select('source_orders status procurement_type po_number supplier_id supplier_name supplier_brand').populate('supplier_id', 'company_name brand_name gst_number').lean();
 
     const panelLinkedMap = new Map();   // order_id -> { po_id, po_number, status, supplier_name, supplier_brand }
     const inverterLinkedMap = new Map(); // order_id -> { po_id, po_number, status, supplier_name, supplier_brand }
+    const bosLinkedMap = new Map();      // order_id -> { po_id, po_number, status, supplier_name, supplier_brand }
 
     for (const po of existingPOs) {
-      const isPanel = po.procurement_type === 'panel' || po.procurement_type === 'mixed' || !po.procurement_type;
-      const isInverter = po.procurement_type === 'inverter' || po.procurement_type === 'mixed' || !po.procurement_type;
       const supName = po.supplier_id?.company_name || po.supplier_name || null;
       const supBrand = po.supplier_id?.brand_name || po.supplier_brand || supName || null;
       const poData = { po_id: po._id, po_number: po.po_number, status: po.status, supplier_name: supName, supplier_brand: supBrand };
@@ -2499,10 +2527,13 @@ const get_pending_epc_franchise_orders = async (req, res) => {
           panelLinkedMap.set(idStr, poData);
         } else if (po.procurement_type === 'inverter') {
           inverterLinkedMap.set(idStr, poData);
+        } else if (po.procurement_type === 'bos') {
+          bosLinkedMap.set(idStr, poData);
         } else {
-          // mixed or legacy PO -> covers both
+          // mixed or legacy PO -> covers all components
           panelLinkedMap.set(idStr, poData);
           inverterLinkedMap.set(idStr, poData);
+          bosLinkedMap.set(idStr, poData);
         }
       }
     }
@@ -2512,17 +2543,21 @@ const get_pending_epc_franchise_orders = async (req, res) => {
       const idStr = order._id.toString();
       const panelStatus = order.procurement_status?.panel?.status;
       const inverterStatus = order.procurement_status?.inverter?.status;
+      const bosStatus = order.procurement_status?.bos?.status;
 
       const isPanelPaid = panelStatus === 'paid_awaiting_inward' || panelStatus === 'inwarded' || panelLinkedMap.has(idStr);
       const isInverterPaid = inverterStatus === 'paid_awaiting_inward' || inverterStatus === 'inwarded' || inverterLinkedMap.has(idStr);
+      const isBosPaid = bosStatus === 'paid_awaiting_inward' || bosStatus === 'inwarded' || bosLinkedMap.has(idStr);
 
       if (targetType === 'panel') {
         return !isPanelPaid; // Show only orders where panel supplier is NOT yet paid
       } else if (targetType === 'inverter') {
         return !isInverterPaid; // Show only orders where inverter supplier is NOT yet paid
+      } else if (targetType === 'bos') {
+        return !isBosPaid; // Show only orders where BOS/Kit supplier is NOT yet paid
       } else {
-        // 'all': Show orders that are missing AT LEAST ONE supplier payment
-        return !isPanelPaid || !isInverterPaid;
+        // 'all': Show orders that are missing AT LEAST ONE supplier payment (Panel, Inverter, or Kit/BOS)
+        return !isPanelPaid || !isInverterPaid || !isBosPaid;
       }
     };
 
@@ -2590,10 +2625,13 @@ const get_pending_epc_franchise_orders = async (req, res) => {
       const idStr = o._id.toString();
       const panelStatus = o.procurement_status?.panel?.status;
       const inverterStatus = o.procurement_status?.inverter?.status;
+      const bosStatus = o.procurement_status?.bos?.status;
       const isPanelPaid = panelStatus === 'paid_awaiting_inward' || panelStatus === 'inwarded' || panelLinkedMap.has(idStr);
       const isInverterPaid = inverterStatus === 'paid_awaiting_inward' || inverterStatus === 'inwarded' || inverterLinkedMap.has(idStr);
+      const isBosPaid = bosStatus === 'paid_awaiting_inward' || bosStatus === 'inwarded' || bosLinkedMap.has(idStr);
       const isPanelInwarded = panelStatus === 'inwarded';
       const isInverterInwarded = inverterStatus === 'inwarded';
+      const isBosInwarded = bosStatus === 'inwarded';
 
       return {
         id: o._id,
@@ -2608,8 +2646,10 @@ const get_pending_epc_franchise_orders = async (req, res) => {
         order_amount: (o.grand_total_paise || 0) / 100,
         panel_paid: isPanelPaid,
         inverter_paid: isInverterPaid,
+        bos_paid: isBosPaid,
         panel_inwarded: isPanelInwarded,
         inverter_inwarded: isInverterInwarded,
+        bos_inwarded: isBosInwarded,
         procurement_status: {
           panel: {
             status: isPanelPaid ? (isPanelInwarded ? 'inwarded' : 'paid_awaiting_inward') : 'pending_payment',
@@ -2625,8 +2665,15 @@ const get_pending_epc_franchise_orders = async (req, res) => {
             supplier_brand: o.procurement_status?.inverter?.supplier_brand || inverterLinkedMap.get(idStr)?.supplier_brand || null,
             inward_grn_no: o.procurement_status?.inverter?.inward_grn_no || null,
           },
-          overall_status: (isPanelPaid && isInverterPaid)
-            ? ((isPanelInwarded && isInverterInwarded) ? 'inward_completed' : 'awaiting_material_inward')
+          bos: {
+            status: isBosPaid ? (isBosInwarded ? 'inwarded' : 'paid_awaiting_inward') : 'pending_payment',
+            po_number: o.procurement_status?.bos?.po_number || bosLinkedMap.get(idStr)?.po_number || null,
+            supplier_name: o.procurement_status?.bos?.supplier_name || bosLinkedMap.get(idStr)?.supplier_name || null,
+            supplier_brand: o.procurement_status?.bos?.supplier_brand || bosLinkedMap.get(idStr)?.supplier_brand || null,
+            inward_grn_no: o.procurement_status?.bos?.inward_grn_no || null,
+          },
+          overall_status: (isPanelPaid && isInverterPaid && isBosPaid)
+            ? ((isPanelInwarded && isInverterInwarded && isBosInwarded) ? 'inward_completed' : 'awaiting_material_inward')
             : 'awaiting_supplier_procurement'
         },
         delivery_address: {
@@ -2696,10 +2743,13 @@ const get_pending_epc_franchise_orders = async (req, res) => {
       const idStr = o._id.toString();
       const panelStatus = o.procurement_status?.panel?.status;
       const inverterStatus = o.procurement_status?.inverter?.status;
+      const bosStatus = o.procurement_status?.bos?.status;
       const isPanelPaid = panelStatus === 'paid_awaiting_inward' || panelStatus === 'inwarded' || panelLinkedMap.has(idStr);
       const isInverterPaid = inverterStatus === 'paid_awaiting_inward' || inverterStatus === 'inwarded' || inverterLinkedMap.has(idStr);
+      const isBosPaid = bosStatus === 'paid_awaiting_inward' || bosStatus === 'inwarded' || bosLinkedMap.has(idStr);
       const isPanelInwarded = panelStatus === 'inwarded';
       const isInverterInwarded = inverterStatus === 'inwarded';
+      const isBosInwarded = bosStatus === 'inwarded';
 
       return {
         id: o._id,
@@ -2714,8 +2764,10 @@ const get_pending_epc_franchise_orders = async (req, res) => {
         order_amount: (o.grand_total_paise || 0) / 100,
         panel_paid: isPanelPaid,
         inverter_paid: isInverterPaid,
+        bos_paid: isBosPaid,
         panel_inwarded: isPanelInwarded,
         inverter_inwarded: isInverterInwarded,
+        bos_inwarded: isBosInwarded,
         procurement_status: {
           panel: {
             status: isPanelPaid ? (isPanelInwarded ? 'inwarded' : 'paid_awaiting_inward') : 'pending_payment',
@@ -2731,8 +2783,15 @@ const get_pending_epc_franchise_orders = async (req, res) => {
             supplier_brand: o.procurement_status?.inverter?.supplier_brand || inverterLinkedMap.get(idStr)?.supplier_brand || null,
             inward_grn_no: o.procurement_status?.inverter?.inward_grn_no || null,
           },
-          overall_status: (isPanelPaid && isInverterPaid)
-            ? ((isPanelInwarded && isInverterInwarded) ? 'inward_completed' : 'awaiting_material_inward')
+          bos: {
+            status: isBosPaid ? (isBosInwarded ? 'inwarded' : 'paid_awaiting_inward') : 'pending_payment',
+            po_number: o.procurement_status?.bos?.po_number || bosLinkedMap.get(idStr)?.po_number || null,
+            supplier_name: o.procurement_status?.bos?.supplier_name || bosLinkedMap.get(idStr)?.supplier_name || null,
+            supplier_brand: o.procurement_status?.bos?.supplier_brand || bosLinkedMap.get(idStr)?.supplier_brand || null,
+            inward_grn_no: o.procurement_status?.bos?.inward_grn_no || null,
+          },
+          overall_status: (isPanelPaid && isInverterPaid && isBosPaid)
+            ? ((isPanelInwarded && isInverterInwarded && isBosInwarded) ? 'inward_completed' : 'awaiting_material_inward')
             : 'awaiting_supplier_procurement'
         },
         delivery_address: {
@@ -2878,6 +2937,34 @@ const create_combined_supplier_payment = async (req, res) => {
     }
     if (!payment || !payment.reference_no || !payment.payment_date || !payment.amount || !payment.payment_mode) {
       return res.status(400).json({ status: 'error', message: 'Payment details (reference_no, payment_date, amount, payment_mode) are required.' });
+    }
+
+    const utrCheck = validateUtrFormat(payment.reference_no, payment.payment_mode);
+    if (!utrCheck.valid) {
+      return res.status(400).json({ status: 'error', message: utrCheck.error });
+    }
+
+    const piCheck = validatePiNumber(payment.proforma_invoice_no, { required: false });
+    if (!piCheck.valid) {
+      return res.status(400).json({ status: 'error', message: piCheck.error });
+    }
+
+    const amtCheck = validatePaymentAmount(payment.amount);
+    if (!amtCheck.valid) {
+      return res.status(400).json({ status: 'error', message: amtCheck.error });
+    }
+
+    const dateCheck = validatePaymentDate(payment.payment_date);
+    if (!dateCheck.valid) {
+      return res.status(400).json({ status: 'error', message: dateCheck.error });
+    }
+
+    const dupCheck = await checkDuplicateUtr(utrCheck.normalized, { PurchaseOrder, PurchaseIndent });
+    if (dupCheck.isDuplicate) {
+      return res.status(409).json({
+        status: 'error',
+        message: `Duplicate UTR rejected: ${utrCheck.normalized} is already recorded on ${dupCheck.conflictSource}.`
+      });
     }
 
     const warehouse = await CompanyWarehouse.findById(warehouse_id).lean();
@@ -3050,7 +3137,7 @@ const create_combined_supplier_payment = async (req, res) => {
         fallbackSku = await ProductSku.findOne({}).populate({ path: 'product_id' }).lean();
       }
 
-      const typeLabel = procurement_type === 'panel' ? 'SOLAR-PANEL' : procurement_type === 'inverter' ? 'INVERTER' : 'MIXED-KIT';
+      const typeLabel = procurement_type === 'panel' ? 'SOLAR-PANEL' : procurement_type === 'inverter' ? 'INVERTER' : procurement_type === 'bos' ? 'BOS-KIT' : 'MIXED-KIT';
       const targetQty = defaultTargetQty;
       const unitPrice = Math.round(Number(payment.amount) / targetQty);
 
@@ -3058,7 +3145,9 @@ const create_combined_supplier_payment = async (req, res) => {
         ? (fallbackSku?.product_id?.name ? `${fallbackSku.product_id.name} (${targetQty} Pcs)` : `Solar PV Modules (${targetQty} Pcs)`)
         : procurement_type === 'inverter'
           ? (fallbackSku?.product_id?.name ? `${fallbackSku.product_id.name} (${targetQty} Pcs)` : `Solar Inverters (${targetQty} Pcs)`)
-          : `Solar Combo Kits (${targetQty} Units)`;
+          : procurement_type === 'bos'
+            ? `BOS & Kit Components (${targetQty} Sets)`
+            : `Solar Combo Kits (${targetQty} Units)`;
 
       processedItems.push({
         sku_id: fallbackSku?._id || new mongoose.Types.ObjectId(),
@@ -3083,7 +3172,7 @@ const create_combined_supplier_payment = async (req, res) => {
         $or: [
           { procurement_type: reqProcType },
           { procurement_type: 'mixed' },
-          ...(reqProcType === 'mixed' ? [{ procurement_type: { $in: ['panel', 'inverter', null] } }] : []),
+          ...(reqProcType === 'mixed' ? [{ procurement_type: { $in: ['panel', 'inverter', 'bos', null] } }] : []),
         ],
       }).select('po_number status').lean();
 
@@ -3124,20 +3213,21 @@ const create_combined_supplier_payment = async (req, res) => {
       source_orders: enrichedSourceOrders,
       status: 'paid', // Combined PO goes straight to paid (payment made immediately)
       payment_details: {
-        reference_no: payment.reference_no,
-        payment_date: new Date(payment.payment_date),
-        amount: Number(payment.amount),
+        reference_no: utrCheck.normalized,
+        payment_date: dateCheck.date,
+        amount: amtCheck.value,
         payment_mode: payment.payment_mode,
         receipt_url: payment.receipt_url || null,
       },
-      proforma_invoice_no: payment.proforma_invoice_no || null,
+      proforma_invoice_no: piCheck.normalized || null,
       created_by: userId,
     });
 
     await newPO.save();
 
-    // Update source orders procurement_status (Panel or Inverter or Mixed)
-    // NOTE: Order is NOT moved to delivery queue ('processing') yet! It must wait for Material Inward.
+    // Update source orders procurement_status (Panel, Inverter, BOS, or Mixed)
+    // NOTE: Order is NOT moved to delivery queue until all 3 components are paid & inwarded!
+    const pendingComponentsSummary = [];
     if (enrichedSourceOrders.length > 0) {
       const { EpcOrder, FpoOrder } = require('../../admin-panel/models/india_solarshop_db');
 
@@ -3151,12 +3241,14 @@ const create_combined_supplier_payment = async (req, res) => {
             doc.procurement_status = {
               panel: { required: true, status: 'pending_payment' },
               inverter: { required: true, status: 'pending_payment' },
+              bos: { required: true, status: 'pending_payment' },
               overall_status: 'awaiting_supplier_procurement'
             };
           }
 
           const isProcPanel = procurement_type === 'panel' || procurement_type === 'mixed' || !procurement_type;
           const isProcInverter = procurement_type === 'inverter' || procurement_type === 'mixed' || !procurement_type;
+          const isProcBos = procurement_type === 'bos' || procurement_type === 'mixed' || !procurement_type;
 
           if (isProcPanel) {
             doc.procurement_status.panel = {
@@ -3186,10 +3278,30 @@ const create_combined_supplier_payment = async (req, res) => {
             };
           }
 
+          if (isProcBos) {
+            doc.procurement_status.bos = {
+              ...(doc.procurement_status.bos || {}),
+              required: true,
+              status: 'paid_awaiting_inward',
+              po_id: newPO._id,
+              po_number: po_number,
+              supplier_id: supplier._id,
+              supplier_name: supplier.company_name,
+              supplier_brand: supplier.brand_name || supplier.company_name,
+              supplier_gst: supplier.gst_number || null,
+            };
+          }
+
           const panelDone = doc.procurement_status.panel?.status === 'paid_awaiting_inward' || doc.procurement_status.panel?.status === 'inwarded';
           const inverterDone = doc.procurement_status.inverter?.status === 'paid_awaiting_inward' || doc.procurement_status.inverter?.status === 'inwarded';
+          const bosDone = doc.procurement_status.bos?.status === 'paid_awaiting_inward' || doc.procurement_status.bos?.status === 'inwarded';
+          const allThreePaid = panelDone && inverterDone && bosDone;
 
-          if (panelDone && inverterDone) {
+          if (!panelDone) pendingComponentsSummary.push('Solar Panels');
+          if (!inverterDone) pendingComponentsSummary.push('Inverters');
+          if (!bosDone) pendingComponentsSummary.push('Kit / BOS');
+
+          if (allThreePaid) {
             doc.procurement_status.overall_status = 'awaiting_material_inward';
           } else {
             doc.procurement_status.overall_status = 'awaiting_supplier_procurement';
@@ -3213,19 +3325,21 @@ const create_combined_supplier_payment = async (req, res) => {
             });
           }
 
-          // Push to Warehouse New Orders queue so warehouse team can track inward pending
-          try {
-            const { syncDeliveryOrderFromSourceOrder } = require('../../warehouse-panel/controller/delivery.order.handler');
-            await syncDeliveryOrderFromSourceOrder({
-              orderDoc: doc,
-              orderType: src.order_type,
-              warehouseId: warehouse_id,
-              warehouseCode: warehouse.warehouse_code,
-              po: newPO,
-              isInwardCompleted: false,
-            });
-          } catch (doSyncErr) {
-            console.warn(`DeliveryOrder sync warning for order ${src.order_id}:`, doSyncErr.message);
+          // Only push to Warehouse New Orders queue once ALL 3 components (Panel, Inverter, Kit/BOS) are paid
+          if (allThreePaid) {
+            try {
+              const { syncDeliveryOrderFromSourceOrder } = require('../../warehouse-panel/controller/delivery.order.handler');
+              await syncDeliveryOrderFromSourceOrder({
+                orderDoc: doc,
+                orderType: src.order_type,
+                warehouseId: warehouse_id,
+                warehouseCode: warehouse.warehouse_code,
+                po: newPO,
+                isInwardCompleted: false,
+              });
+            } catch (doSyncErr) {
+              console.warn(`DeliveryOrder sync warning for order ${src.order_id}:`, doSyncErr.message);
+            }
           }
         } catch (orderUpdateErr) {
           console.error(`Error updating source order ${src.order_id}:`, orderUpdateErr.message);
@@ -3233,10 +3347,14 @@ const create_combined_supplier_payment = async (req, res) => {
       }
     }
 
+    const uniquePendingComponents = [...new Set(pendingComponentsSummary)];
+
     return res.status(201).json({
       status: 'success',
       message: `Combined Purchase Order ${po_number} created and payment recorded. ${enrichedSourceOrders.length} source order(s) linked.`,
-      data: newPO
+      data: newPO,
+      all_components_paid: uniquePendingComponents.length === 0,
+      pending_components: uniquePendingComponents,
     });
   } catch (err) {
     console.error('Error in create_combined_supplier_payment:', err);

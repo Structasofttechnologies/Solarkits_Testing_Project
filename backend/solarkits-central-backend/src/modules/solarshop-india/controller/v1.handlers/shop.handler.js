@@ -4766,12 +4766,12 @@ const submit_epc_milestone_payment = async (req, res) => {
     try {
       const { sendAdminNotification } = require("../../../admin-panel/services/admin.notification.service");
       sendAdminNotification({
-        title: `Remaining Milestone Payment Uploaded (${updatedOrder.order_number})`,
-        message: `EPC buyer submitted remaining payment proof for order ${updatedOrder.order_number}. Verification pending before dispatch.`,
+        title: `New 2nd Payment Submitted (${updatedOrder.order_number})`,
+        message: `EPC buyer submitted 2nd/remaining milestone payment proof for order ${updatedOrder.order_number}. Verification pending before dispatch.`,
         category: 'orders',
-        priority: 'high',
-        action_url: '/account-panel/solar-shop/epc-orders',
-        metadata: { order_id: updatedOrder._id, epc_id }
+        priority: 'urgent',
+        action_url: '/account-panel/solar-shop/customer-payment-followup',
+        metadata: { order_id: updatedOrder._id, order_number: updatedOrder.order_number, epc_id, event: 'second_payment_submitted' }
       }).catch(err => console.warn('[Order Notification Warning]:', err.message));
     } catch (notifErr) { }
 

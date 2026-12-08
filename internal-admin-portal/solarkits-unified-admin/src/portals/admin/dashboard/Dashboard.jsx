@@ -95,6 +95,12 @@ const OrderJourneyDashboard = lazy(() => import("../pages/solar-shop/order-manag
 /* ===================== Email Management & Monitoring Module ===================== */
 const EmailManagementHub = lazy(() => import("../pages/email-management/EmailManagementHub"));
 
+/* ===================== SEO Management Panel (Phase 1) ===================== */
+const SeoOverviewDashboard = lazy(() => import("../pages/seo/SeoOverviewDashboard"));
+const SeoWebsitePageManager = lazy(() => import("../pages/seo/SeoWebsitePageManager"));
+const SeoGoalSettings = lazy(() => import("../pages/seo/SeoGoalSettings"));
+const SeoIntegrationsPage = lazy(() => import("../pages/seo/SeoIntegrationsPage"));
+
 /* ===================== MENU CONFIG ===================== */
 
 const menus = [
@@ -144,6 +150,38 @@ const menus = [
       icon: <FaEnvelope />,
       path: "/admin-panel/email-management",
       unique_id: "00000000",
+    },
+    {
+      name: "SEO Management",
+      icon: <FaGlobe />,
+      path: "/admin-panel/seo/dashboard",
+      unique_id: "00000000",
+      subMenu: [
+        {
+          name: "1. SEO Overview Dashboard",
+          icon: <FaChartLine />,
+          path: "/admin-panel/seo/dashboard",
+          unique_id: "00000000",
+        },
+        {
+          name: "2. SEO Goal & Target Settings",
+          icon: <FaClipboardCheck />,
+          path: "/admin-panel/seo/goals",
+          unique_id: "00000000",
+        },
+        {
+          name: "3. Website & Page Management",
+          icon: <FaGlobe />,
+          path: "/admin-panel/seo/websites",
+          unique_id: "00000000",
+        },
+        {
+          name: "16. SEO Integrations & API",
+          icon: <MdSettings />,
+          path: "/admin-panel/seo/integrations",
+          unique_id: "00000000",
+        },
+      ],
     },
     {
       name: "BDE Dashboard",
@@ -1094,6 +1132,41 @@ export default function Dashboard() {
                     element={
                       <Suspense fallback={<Loader text="Loading Email Management..." />}>
                         <EmailManagementHub />
+                      </Suspense>
+                    }
+                  />
+
+                  {/* SEO Management Panel Routes (Phase 1) */}
+                  <Route path="/seo" element={<Navigate to="/admin-panel/seo/dashboard" replace />} />
+                  <Route
+                    path="/seo/dashboard"
+                    element={
+                      <Suspense fallback={<Loader text="Loading SEO Overview..." />}>
+                        <SeoOverviewDashboard />
+                      </Suspense>
+                    }
+                  />
+                  <Route
+                    path="/seo/goals"
+                    element={
+                      <Suspense fallback={<Loader text="Loading SEO Goal Settings..." />}>
+                        <SeoGoalSettings />
+                      </Suspense>
+                    }
+                  />
+                  <Route
+                    path="/seo/websites"
+                    element={
+                      <Suspense fallback={<Loader text="Loading Website & Page Master..." />}>
+                        <SeoWebsitePageManager />
+                      </Suspense>
+                    }
+                  />
+                  <Route
+                    path="/seo/integrations"
+                    element={
+                      <Suspense fallback={<Loader text="Loading SEO Integrations..." />}>
+                        <SeoIntegrationsPage />
                       </Suspense>
                     }
                   />

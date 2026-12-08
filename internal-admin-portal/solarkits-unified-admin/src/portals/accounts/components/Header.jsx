@@ -43,6 +43,8 @@ export default function Header({ isOpen, setIsOpen, isMobile, title = "Dashboard
     const [showNotifications, setShowNotifications] = useState(false);
     const [notifications, setNotifications] = useState([]);
     const [unreadCount, setUnreadCount] = useState(0);
+    const [liveToast, setLiveToast] = useState(null);
+    const liveToastTimerRef = useRef(null);
 
     const popupRef = useRef(null);
     const notificationsRef = useRef(null);
@@ -406,9 +408,59 @@ export default function Header({ isOpen, setIsOpen, isMobile, title = "Dashboard
     useEffect(() => {
         fetchNotifications();
         const interval = setInterval(fetchNotifications, 60000);
+
+        // Real-time SSE listener for instant 2nd payment & new order notifications
+        let es = null;
+        try {
+            es = new EventSource(`${API_URL}/notifications/stream`);
+            es.onmessage = (event) => {
+                try {
+                    const parsed = JSON.parse(event.data);
+                    if (parsed.type === 'NEW_NOTIFICATION') {
+                        const n = parsed.data?.notification;
+                        const updatedCount = parsed.data?.unread_count;
+                        if (n) {
+                            const mapped = {
+                                id: n._id || n.id,
+                                title: n.title,
+                                message: n.message,
+                                time: 'Just now',
+                                read: !!n.is_read,
+                                category: n.category,
+                                priority: n.priority,
+                                action_url: n.action_url,
+                            };
+                            setNotifications((prev) => {
+                                if (prev.some((x) => x.id === mapped.id)) return prev;
+                                return [mapped, ...prev].slice(0, 25);
+                            });
+                            setLiveToast(mapped);
+                            if (liveToastTimerRef.current) clearTimeout(liveToastTimerRef.current);
+                            liveToastTimerRef.current = setTimeout(() => setLiveToast(null), 10000);
+                        }
+                        if (typeof updatedCount === 'number') {
+                            setUnreadCount(updatedCount);
+                        } else {
+                            setUnreadCount((c) => c + 1);
+                        }
+                        window.dispatchEvent(new CustomEvent('accounts:badge-refresh'));
+                    } else if (parsed.type === 'UNREAD_COUNT_UPDATE') {
+                        if (typeof parsed.data?.unread_count === 'number') {
+                            setUnreadCount(parsed.data.unread_count);
+                        }
+                    }
+                } catch (_) {}
+            };
+            es.onerror = () => {
+                if (es) es.close();
+            };
+        } catch (_) {}
+
         return () => {
             clearInterval(interval);
             if (notifAbortRef.current) notifAbortRef.current.abort();
+            if (es) es.close();
+            if (liveToastTimerRef.current) clearTimeout(liveToastTimerRef.current);
         };
     }, []);
 
@@ -858,6 +910,37 @@ export default function Header({ isOpen, setIsOpen, isMobile, title = "Dashboard
                     )}
                 </div>
             </div>
+
+            {liveToast && (
+                <div
+                    onClick={() => {
+                        const target = liveToast;
+                        setLiveToast(null);
+                        handleNotificationClick(target);
+                    }}
+                    className="fixed top-16 right-4 z-[99999] max-w-sm w-full bg-surface border-2 border-primary rounded-2xl shadow-2xl p-4 cursor-pointer hover:bg-surface-hover transition-all"
+                >
+                    <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-start gap-2.5 min-w-0">
+                            <span className="mt-1 w-2.5 h-2.5 rounded-full bg-orange-500 animate-ping shrink-0" />
+                            <div className="min-w-0">
+                                <p className="text-xs font-black text-text-primary truncate">{liveToast.title}</p>
+                                <p className="text-[11px] text-text-secondary line-clamp-2 mt-0.5">{liveToast.message}</p>
+                            </div>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                setLiveToast(null);
+                            }}
+                            className="text-text-muted hover:text-text-primary text-xs font-bold px-1"
+                        >
+                            ✕
+                        </button>
+                    </div>
+                </div>
+            )}
         </header>
     );
 }

@@ -137,8 +137,33 @@ const update_epc_request_status = async (req, res) => {
         }
 
         if (resolvedAction === "approve") {
+            const cleanGstin = request.gstin ? String(request.gstin).trim().toUpperCase() : null;
+
             // ⚡ Find or Create the EPC Company in core DB
             let epcCompany = await EpcCompany.findOne({ email: request.email, deleted_at: null });
+
+            // Check for existing GST record before upserting to prevent E11000 duplicate key 500 errors
+            let existingGstDoc = null;
+            if (cleanGstin) {
+                existingGstDoc = await EpcCompanyGst.findOne({ gst_number: cleanGstin }).lean();
+                if (existingGstDoc && !existingGstDoc.deleted_at && existingGstDoc.company_id) {
+                    const isSameCompany = epcCompany && String(existingGstDoc.company_id) === String(epcCompany._id);
+                    if (!isSameCompany) {
+                        const ownerCompany = await EpcCompany.findOne({
+                            _id: existingGstDoc.company_id,
+                            deleted_at: null
+                        }).lean();
+                        if (ownerCompany) {
+                            if (req.files) delete_uploaded_files(req.files);
+                            return res.status(409).json({
+                                status: "error",
+                                message: `GSTIN ${cleanGstin} is already registered with another company (${ownerCompany.name || 'Existing EPC'}).`
+                            });
+                        }
+                    }
+                }
+            }
+
             if (!epcCompany) {
                 epcCompany = await EpcCompany.create({
                     name: request.company_name,
@@ -153,16 +178,21 @@ const update_epc_request_status = async (req, res) => {
                 status: 'approved',
                 company_id: epcCompany._id
             };
-            if (request.gstin) {
+            if (cleanGstin) {
                 accountUpdate.gst_verification_status = 'verified_admin';
                 accountUpdate.gst_verification_context = null;
                 accountUpdate.is_gstin_active = true;
                 accountUpdate.gstin_verified_at = new Date();
                 if (request.state_id) {
+                    const gstFilter = existingGstDoc
+                        ? { _id: existingGstDoc._id }
+                        : { company_id: epcCompany._id, state_id: request.state_id };
                     await EpcCompanyGst.findOneAndUpdate(
-                        { company_id: epcCompany._id, state_id: request.state_id },
+                        gstFilter,
                         {
-                            gst_number: String(request.gstin).trim().toUpperCase(),
+                            company_id: epcCompany._id,
+                            state_id: request.state_id,
+                            gst_number: cleanGstin,
                             verification_status: 'verified_admin',
                             verified_at: new Date(),
                             deleted_at: null
