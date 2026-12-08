@@ -90,6 +90,9 @@ const STATE_ALIASES = {
 };
 
 const DISTRICT_SPELLING_ALIASES = {
+  ananthapuramu: 'anantapur',
+  kadapa: 'ysr',
+  ysrkadapa: 'ysr',
   ahmadabad: 'ahmedabad',
   baroda: 'vadodara',
   broach: 'bharuch',
@@ -372,13 +375,13 @@ const buildGeoAndClusterResolver = async () => {
       }
     }
 
-    // Fallback when State was omitted or differed: resolve Cluster directly from global configured districts
-    if (!matchedCluster && distTokens.length > 0) {
+    // Fallback ONLY when State was omitted: resolve Cluster directly from global configured districts
+    // (Never cross-match districts into another state when stateDoc is already known)
+    if (!matchedCluster && !stateDoc && distTokens.length > 0) {
       for (const tok of distTokens) {
         const hits = globalClusterByDistrictTok.get(tok) || [];
         if (hits.length > 0) {
-          matchedCluster =
-            (stateDoc && hits.find((c) => String(c.state_id) === String(stateDoc._id))) || hits[0];
+          matchedCluster = hits[0];
           matchedDistTok = tok;
           break;
         }

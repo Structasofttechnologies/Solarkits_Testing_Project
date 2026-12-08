@@ -25,6 +25,7 @@ router.get('/unstaffed', clusterHandler.get_unstaffed_clusters);
 router.get('/list', clusterHandler.get_clusters);
 router.get('/:id', clusterHandler.get_cluster_by_id);
 router.post('/create', clusterHandler.create_cluster);
+router.post('/bulk-import', clusterHandler.bulk_import_clusters);
 router.post('/:id/assign-staff', clusterHandler.assign_staff_to_cluster);
 router.post('/:id/unassign-staff', clusterHandler.unassign_staff_from_cluster);
 router.put('/:id', clusterHandler.update_cluster);

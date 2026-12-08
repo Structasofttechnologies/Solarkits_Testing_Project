@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react";
+import { useSearchParams } from "react-router-dom";
 import axios from "axios";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -171,12 +172,14 @@ function ContentCard({ item, palette, onOpen }) {
 
 // ─── Main Page ────────────────────────────────────────────────────────────────
 export default function BrowseByIndustry() {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [industries, setIndustries] = useState([]);
   const [content, setContent] = useState([]);
+  const [allCount, setAllCount] = useState(0);
   const [loadingIndustries, setLoadingIndustries] = useState(true);
   const [loadingContent, setLoadingContent] = useState(true);
   const [error, setError] = useState(null);
-  const [selectedIndustryId, setSelectedIndustryId] = useState("all");
+  const [selectedIndustryId, setSelectedIndustryId] = useState(searchParams.get("industry") || "all");
   const [searchQuery, setSearchQuery] = useState("");
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState(0);
@@ -191,11 +194,24 @@ export default function BrowseByIndustry() {
       .get(`${API_BASE}/admin-api/industry-types/public/list`)
       .then((res) => {
         const data = res.data?.data || res.data || [];
-        setIndustries(Array.isArray(data) ? data.filter((i) => i.is_active !== false) : []);
+        const activeList = Array.isArray(data) ? data.filter((i) => i.is_active !== false) : [];
+        setIndustries(activeList);
+
+        const slugParam = searchParams.get("slug");
+        const indParam = searchParams.get("industry");
+        if (slugParam) {
+          const matched = activeList.find(
+            (i) => i.slug === slugParam || String(i.id || i._id) === slugParam
+          );
+          if (matched) setSelectedIndustryId(matched.id || matched._id);
+        } else if (indParam) {
+          const matched = activeList.find((i) => String(i.id || i._id) === indParam);
+          if (matched) setSelectedIndustryId(matched.id || matched._id);
+        }
       })
       .catch(() => setError("Failed to load industry types."))
       .finally(() => setLoadingIndustries(false));
-  }, []);
+  }, [searchParams]);
 
   const fetchContent = useCallback((industryId) => {
     setLoadingContent(true);
@@ -205,10 +221,26 @@ export default function BrowseByIndustry() {
       .get(`${API_BASE}/admin-api/industry-content/public/list`, { params })
       .then((res) => {
         const data = res.data?.data || [];
-        setContent(Array.isArray(data) ? data : []);
+        const list = Array.isArray(data) ? data : [];
+        setContent(list);
+        if (!industryId || industryId === "all") {
+          setAllCount(list.length);
+        }
       })
       .catch(() => setError("Failed to load content."))
       .finally(() => setLoadingContent(false));
+  }, []);
+
+  useEffect(() => {
+    axios
+      .get(`${API_BASE}/admin-api/industry-content/public/list`, {
+        params: { content_category: "INDUSTRY", limit: 100 },
+      })
+      .then((res) => {
+        const data = res.data?.data || [];
+        if (Array.isArray(data)) setAllCount(data.length);
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => { fetchContent(selectedIndustryId); }, [selectedIndustryId, fetchContent]);
@@ -276,13 +308,16 @@ export default function BrowseByIndustry() {
               </div>
               <div className="space-y-1">
                 <button
-                  onClick={() => setSelectedIndustryId("all")}
+                  onClick={() => {
+                    setSelectedIndustryId("all");
+                    setSearchParams({});
+                  }}
                   className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${selectedIndustryId === "all" ? "bg-primary text-white shadow-xs" : "text-text-secondary hover:text-primary hover:bg-primary-soft"}`}
                 >
                   <FiGrid size={14} className={selectedIndustryId === "all" ? "text-white" : "text-primary/60"} />
                   <span>All Industries</span>
                   <span className={`ml-auto text-[10px] font-black px-1.5 py-0.5 rounded-full ${selectedIndustryId === "all" ? "bg-white/20 text-white" : "bg-surface-hover text-text-muted"}`}>
-                    {content.length}
+                    {allCount}
                   </span>
                 </button>
                 {loadingIndustries ? (

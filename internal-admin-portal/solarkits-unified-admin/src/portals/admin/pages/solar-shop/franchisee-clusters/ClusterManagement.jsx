@@ -24,7 +24,14 @@ import {
   FiCheck,
   FiChevronRight,
   FiTarget,
+  FiUploadCloud,
+  FiDownload,
 } from 'react-icons/fi';
+import DynamicBulkUploadModal from '@/components/bulk-upload/DynamicBulkUploadModal';
+import {
+  FRANCHISEE_CLUSTER_FIELD_OPTIONS,
+  FRANCHISEE_CLUSTER_PRESETS,
+} from '@/components/bulk-upload/bulkUploadSchemas';
 import Button from '@/components/Button';
 import CustomInput from '@/components/CustomInput';
 import Dropdown from '@/components/Dropdown';
@@ -83,6 +90,7 @@ export default function ClusterManagement({ onOpenMapWithDistrict, onOpenGoalTra
 
   // Create / Edit Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [showBulkUploadModal, setShowBulkUploadModal] = useState(false);
   const [editingCluster, setEditingCluster] = useState(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -583,6 +591,19 @@ export default function ClusterManagement({ onOpenMapWithDistrict, onOpenGoalTra
           </div>
         </div>
         <div className="flex items-center gap-2">
+          <a
+            href="/india_franchisee_clusters_147.csv"
+            download="india_franchisee_clusters_147.csv"
+            className="flex items-center gap-2 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 rounded-xl font-bold text-sm shadow-xs transition-all"
+          >
+            <FiDownload size={16} /> Download 147-Cluster CSV
+          </a>
+          <Button
+            onClick={() => setShowBulkUploadModal(true)}
+            className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-sm shadow-sm transition-all"
+          >
+            <FiUploadCloud size={16} /> Bulk Upload Clusters
+          </Button>
           <Button
             onClick={handleOpenCreateModal}
             className="flex items-center gap-2 px-4 py-2.5 bg-orange-600 hover:bg-orange-700 text-white rounded-xl font-bold text-sm shadow-sm transition-all"
@@ -1518,6 +1539,90 @@ export default function ClusterManagement({ onOpenMapWithDistrict, onOpenGoalTra
         onCancel={() => setDeletePopup({ isOpen: false, cluster: null })}
         confirmButtonText="Delete"
         variant="danger"
+      />
+
+      {/* ── DYNAMIC BULK UPLOAD CLUSTERS MODAL ────────────────────────────── */}
+      <DynamicBulkUploadModal
+        isOpen={showBulkUploadModal}
+        onClose={() => setShowBulkUploadModal(false)}
+        title="Bulk Upload Franchisee Clusters"
+        subtitle="Import state-wise clusters, hex colors, districts, and targets in bulk via CSV or Excel (.xlsx) with dynamic field selection"
+        badgeText="147-Cluster Atlas Ready"
+        fieldOptions={FRANCHISEE_CLUSTER_FIELD_OPTIONS}
+        presets={FRANCHISEE_CLUSTER_PRESETS}
+        defaultSelectedKeys={[
+          'cluster_name',
+          'cluster_code',
+          'state_name',
+          'districts',
+          'color_code',
+          'status',
+          'monthly_kits_target',
+          'annual_kits_target',
+          'annual_epc_goal',
+          'notes',
+        ]}
+        enableDefaultFields={{
+          state: true,
+          district: false,
+          cluster: false,
+          epcType: false,
+          leadSource: false,
+          remarks: false,
+        }}
+        allowCustomColumns={false}
+        sampleFileName="india_franchisee_clusters_sample.csv"
+        submitLabel="Import Clusters"
+        onSubmitImport={async (validRows, { batchDefaults, requiredFields, onProgress }) => {
+          const CHUNK_SIZE = 50;
+          let added = 0;
+          let duplicate = 0;
+          let failed = 0;
+          const mergedSkipped = [];
+
+          for (let i = 0; i < validRows.length; i += CHUNK_SIZE) {
+            const chunk = validRows.slice(i, i + CHUNK_SIZE);
+            const res = await axios.post(
+              `${API_URL}/franchise-clusters/bulk-import`,
+              { clusters: chunk, default_settings: { ...batchDefaults, required_fields: requiredFields } },
+              { headers: authHeaderObj() }
+            );
+            const summary = res.data?.summary || {};
+            added += Number(summary.added || 0);
+            duplicate += Number(summary.duplicate || 0);
+            failed += Number(summary.failed || 0);
+
+            if (Array.isArray(res.data?.skipped_details)) {
+              for (const d of res.data.skipped_details) {
+                mergedSkipped.push({
+                  ...d,
+                  row_number: d.row_number ? d.row_number + i : undefined,
+                  name: d.cluster_name,
+                });
+              }
+            }
+            onProgress?.(Math.min(i + CHUNK_SIZE, validRows.length), validRows.length);
+          }
+
+          if (added > 0) {
+            fetchClusters();
+          }
+
+          const msg = `Created ${added} cluster(s). Skipped ${duplicate} existing/conflicting and ${failed} failed.`;
+          dispatch(
+            setAlert({
+              title: added > 0 ? 'Bulk Import Complete' : 'Bulk Import Finished',
+              message: msg,
+              type: added > 0 ? 'success' : 'warning',
+            })
+          );
+
+          return {
+            success: true,
+            message: msg,
+            skippedDetails: mergedSkipped,
+          };
+        }}
       />
     </div>
   );
