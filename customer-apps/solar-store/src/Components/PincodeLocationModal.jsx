@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useSelector, useDispatch } from "react-redux";
 import axios from "axios";
-import { setSelectedLocation, setAlert, getAvailableKitData, fetchLiveInventory } from "../features/slice";
+import { setSelectedLocation, setAlert, getAvailableKitData, fetchLiveInventory, incrementLocationPopupDismiss, detectLocationByIp } from "../features/slice";
 import Dialog from "./Dialog";
 import Button from "./Button";
 import {
@@ -20,7 +20,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
   const dispatch = useDispatch();
   const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
-  const { selectedState, selectedDistrict, selectedPincode } = useSelector(
+  const { selectedState, selectedDistrict, selectedPincode, locationSource } = useSelector(
     (state) => state.slice
   );
   const { user } = useSelector((state) => state.auth_slice);
@@ -164,6 +164,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
         selectedState: stateObj,
         selectedDistrict: distObj,
         selectedPincode: r.pincode || pincodeInput,
+        source: "manual",
       })
     );
 
@@ -203,6 +204,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
         selectedState: foundState,
         selectedDistrict: foundDist,
         selectedPincode: null,
+        source: "manual",
       })
     );
 
@@ -223,10 +225,18 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
     if (onClose) onClose();
   };
 
+  const handleDismiss = () => {
+    if (locationSource !== "manual" && locationSource !== "account") {
+      dispatch(incrementLocationPopupDismiss());
+      dispatch(detectLocationByIp());
+    }
+    if (onClose) onClose();
+  };
+
   return (
     <Dialog
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={handleDismiss}
       title="Select Your Delivery Region / Pincode"
       size="md"
     >

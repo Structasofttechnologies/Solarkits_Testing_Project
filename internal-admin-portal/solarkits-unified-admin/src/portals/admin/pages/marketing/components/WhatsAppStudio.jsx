@@ -69,10 +69,12 @@ export default function WhatsAppStudio({
   useEffect(() => {
     let active = true;
     marketingHttp
-      .get('/templates?channel=whatsapp')
+      .get('/templates?channel=whatsapp&wa_status=APPROVED')
       .then((res) => {
         if (!active) return;
-        const rows = res.data?.data || res.data?.templates || [];
+        const rows = (res.data?.data || res.data?.templates || []).filter(
+          (t) => t.wa_status === 'APPROVED' && t.meta_template_id
+        );
         setSavedWaTemplates(rows);
       })
       .catch(() => { });
@@ -314,9 +316,9 @@ export default function WhatsAppStudio({
     });
   };
 
-  const updateButtonText = (btnId, text) => {
+  const updateButtonField = (btnId, patch) => {
     updateWa({
-      buttons: (wa.buttons || []).map(b => b.id === btnId ? { ...b, text } : b)
+      buttons: (wa.buttons || []).map(b => b.id === btnId ? { ...b, ...patch } : b)
     });
   };
 
@@ -500,7 +502,28 @@ export default function WhatsAppStudio({
                     <div
                       key={tmpl._id}
                       onClick={() => {
-                        updateWa({ body: tmpl.body_text || tmpl.body || '' });
+                        const nextMediaType =
+                          tmpl.header_type === 'IMAGE'
+                            ? 'image'
+                            : tmpl.header_type === 'DOCUMENT'
+                              ? 'document'
+                              : 'none';
+                        const nextButtons = Array.isArray(tmpl.buttons)
+                          ? tmpl.buttons.map((b, bi) => ({
+                              id: `btn_${bi}_${Date.now()}`,
+                              type: b.type === 'PHONE_NUMBER' ? 'call' : b.type === 'QUICK_REPLY' ? 'quick_reply' : 'url',
+                              text: b.text || '',
+                              url: b.url || '',
+                              phone: b.phone_number || ''
+                            }))
+                          : [];
+                        updateWa({
+                          body: tmpl.body_text || tmpl.body || '',
+                          mediaType: nextMediaType,
+                          mediaDetails: tmpl.header_media_url ? { url: tmpl.header_media_url, name: 'Template Banner' } : null,
+                          footerText: tmpl.footer_text || '',
+                          buttons: nextButtons
+                        });
                         setFormData((prev) => ({
                           ...prev,
                           selectedWhatsAppTemplateId: String(tmpl._id),
@@ -513,7 +536,7 @@ export default function WhatsAppStudio({
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-bold text-slate-900 dark:text-white">{tmpl.name}</span>
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-                          {tmpl.status || 'draft'}
+                          APPROVED (Meta)
                         </span>
                       </div>
                       <p className="text-[11px] text-slate-500 line-clamp-2 leading-relaxed">{tmpl.body_text || 'Template body'}</p>
@@ -689,26 +712,60 @@ export default function WhatsAppStudio({
                     )}
                   </div>
 
-                  <div className="space-y-1.5">
+                  <div className="space-y-2">
                     {(wa.buttons || []).map((btn) => (
-                      <div key={btn.id} className="flex items-center gap-2 bg-slate-50 dark:bg-slate-900 p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
-                        <span className="text-[10px] font-bold uppercase text-slate-400 w-16 shrink-0">
-                          {btn.type === 'url' ? '🌐 URL' : btn.type === 'call' ? '📞 Call' : '💬 Reply'}
-                        </span>
-                        <input
-                          type="text"
-                          value={btn.text}
-                          onChange={(e) => updateButtonText(btn.id, e.target.value)}
-                          placeholder="Button label..."
-                          className="flex-1 px-2.5 py-1 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => removeButton(btn.id)}
-                          className="text-slate-400 hover:text-red-500 p-1 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                      <div key={btn.id} className="bg-slate-50 dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs space-y-2">
+                        <div className="flex items-center gap-2">
+                          <select
+                            value={btn.type || 'url'}
+                            onChange={(e) => updateButtonField(btn.id, { type: e.target.value })}
+                            className="px-2 py-1 text-[11px] font-bold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 cursor-pointer"
+                          >
+                            <option value="url">🌐 URL</option>
+                            <option value="call">📞 Call</option>
+                            <option value="quick_reply">💬 Reply</option>
+                          </select>
+                          <div className="flex-1 relative">
+                            <input
+                              type="text"
+                              maxLength={25}
+                              value={btn.text || ''}
+                              onChange={(e) => updateButtonField(btn.id, { text: e.target.value })}
+                              placeholder="Button label (max 25 chars)..."
+                              className="w-full px-2.5 py-1 pr-10 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                            />
+                            <span className="absolute right-2 top-1.5 text-[9px] text-slate-400">
+                              {(btn.text || '').length}/25
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => removeButton(btn.id)}
+                            className="text-slate-400 hover:text-red-500 p-1 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        {btn.type === 'url' && (
+                          <input
+                            type="url"
+                            value={btn.url || ''}
+                            onChange={(e) => updateButtonField(btn.id, { url: e.target.value })}
+                            placeholder="Destination URL (e.g. https://store.solarkits.in/preconfigured-combo-kit)"
+                            className="w-full px-2.5 py-1.5 text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono"
+                          />
+                        )}
+
+                        {btn.type === 'call' && (
+                          <input
+                            type="tel"
+                            value={btn.phone || ''}
+                            onChange={(e) => updateButtonField(btn.id, { phone: e.target.value })}
+                            placeholder="Phone with country code (e.g. +917777939842)"
+                            className="w-full px-2.5 py-1.5 text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono"
+                          />
+                        )}
                       </div>
                     ))}
                   </div>

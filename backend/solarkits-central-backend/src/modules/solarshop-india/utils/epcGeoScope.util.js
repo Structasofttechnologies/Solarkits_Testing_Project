@@ -46,7 +46,7 @@ async function resolveEpcRegisteredGeoAndGst(accountDoc) {
       ? EpcCompanyGst.find({
           company_id: companyId,
           deleted_at: null,
-          verification_status: { $nin: ["pending_admin", "rejected"] }
+          verification_status: { $in: ["verified_automatic", "verified_admin"] }
         }).lean()
       : Promise.resolve([]),
     companyId

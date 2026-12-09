@@ -2518,6 +2518,7 @@ exports.get_dashboard_bootstrap = async (req, res) => {
           epcStates,
           leadStates,
           orderStates,
+          franchiseeClusters,
         ] = await Promise.all([
           getCachedGeoStates(force),
           GeoLevel2.find({ is_active: { $ne: false } }, 'name district_name level_1 state_id state_name')
@@ -2531,7 +2532,24 @@ exports.get_dashboard_bootstrap = async (req, res) => {
           EpcAccount.distinct('state_name', { is_archived: { $ne: true }, deleted_at: null }).catch(() => []),
           EpcLead.distinct('state_name').catch(() => []),
           EpcOrder.distinct('delivery_address.state_name').catch(() => []),
+          FranchiseeCluster.find({ deleted_at: null, is_active: true }, 'cluster_name state_name district_ids district_names')
+            .sort({ cluster_name: 1 })
+            .lean()
+            .catch(() => []),
         ]);
+
+        const districtIdToCluster = new Map();
+        const districtNameToCluster = new Map();
+        (franchiseeClusters || []).forEach((cl) => {
+          const cName = (cl.cluster_name || '').trim();
+          if (!cName) return;
+          (cl.district_ids || []).forEach((did) => {
+            if (did) districtIdToCluster.set(did.toString(), cName);
+          });
+          (cl.district_names || []).forEach((dn) => {
+            if (dn) districtNameToCluster.set(String(dn).trim().toLowerCase(), cName);
+          });
+        });
 
         const distinctRealStates = Array.from(new Set([...epcStates, ...leadStates, ...orderStates].filter(Boolean)));
         const stateMap = new Map();
@@ -2576,13 +2594,21 @@ exports.get_dashboard_bootstrap = async (req, res) => {
         const finalDistricts = (districts || [])
           .map((d) => {
             const dName = (d.name || d.district_name || '').trim();
+            const dId = d._id ? d._id.toString() : null;
             const stateId = d.level_1 ? d.level_1.toString() : d.state_id ? d.state_id.toString() : null;
             const stateName = (stateId && stateIdToName.get(stateId)) || normalizeStateName(d.state_name) || null;
+            const clusterName =
+              (dId && districtIdToCluster.get(dId)) ||
+              (dName && districtNameToCluster.get(dName.toLowerCase())) ||
+              null;
             return {
-              id: d._id ? d._id.toString() : dName,
+              id: dId || dName,
               name: dName,
               state_id: stateId,
               state_name: stateName,
+              stateName,
+              cluster_name: clusterName,
+              clusterName,
             };
           })
           .filter((d) => Boolean(d.name));
@@ -3401,6 +3427,7 @@ exports.get_drill_down_records = async (req, res) => {
       cluster,
       district,
       website,
+      search,
       epcStatus,
       activeEpcDays: queryActiveEpcDays,
       dateRange = 'last_30_days',
@@ -3427,6 +3454,24 @@ exports.get_drill_down_records = async (req, res) => {
       if (district && district !== 'all' && district !== 'ALL') {
         q.district_name = new RegExp(`^${escapeRegex(String(district).trim())}$`, 'i');
       }
+      if (search && String(search).trim()) {
+        const sRe = new RegExp(escapeRegex(String(search).trim()), 'i');
+        q.$or = [
+          { visitor_id: sRe },
+          { visitor_session_id: sRe },
+          { site_domain: sRe },
+          { state_name: sRe },
+          { cluster_name: sRe },
+          { district_name: sRe },
+          { city_name: sRe },
+          { utm_source: sRe },
+          { utm_campaign: sRe },
+          { utm_term: sRe },
+          { last_search_query: sRe },
+          { landing_url: sRe },
+          { referrer: sRe },
+        ];
+      }
       const [count, rawVisits] = await Promise.all([
         UtmVisit.countDocuments(q),
         UtmVisit.find(q).sort({ created_at: -1 }).skip(skip).limit(limitNum).lean(),
@@ -3439,16 +3484,20 @@ exports.get_drill_down_records = async (req, res) => {
           website_key: r.website_key || siteInfo.website_key,
           site_domain: r.site_domain || siteInfo.site_domain,
           site_label: siteInfo.label,
+          country_name: r.country_name || null,
           state_name: r.state_name || null,
           cluster_name: r.cluster_name || null,
-          district_name: r.district_name || r.city_name || null,
+          district_name: r.district_name || null,
+          city_name: r.city_name || null,
+          last_search_query: r.last_search_query || null,
+          search_queries: Array.isArray(r.search_queries) ? r.search_queries : [],
           traffic_source_label: classifyTrafficSource(r),
           duration_seconds: getSessionDurationSeconds(r),
           page_views: r.page_views || r.visit_count || 1,
         };
       });
     } else if (section === 'enquiries') {
-      const q = buildDateMatch('created_at', currentStart, currentEnd);
+      const q = { ...buildDateMatch('created_at', currentStart, currentEnd), is_archived: { $ne: true } };
       if (state && state !== 'all') q.state_name = new RegExp(`^${escapeRegex(state.trim())}$`, 'i');
       if (district && district !== 'all') q.district_name = new RegExp(`^${escapeRegex(district.trim())}$`, 'i');
 
@@ -3522,7 +3571,7 @@ exports.get_drill_down_records = async (req, res) => {
         };
       });
     } else if (section === 'pipeline' || section === 'leads' || kpiId === 'total_sales_leads') {
-      const q = buildDateMatch('created_at', currentStart, currentEnd);
+      const q = { ...buildDateMatch('created_at', currentStart, currentEnd), is_archived: { $ne: true } };
       if (state && state !== 'all') q.state_name = new RegExp(`^${escapeRegex(state.trim())}$`, 'i');
       if (district && district !== 'all') q.district_name = new RegExp(`^${escapeRegex(district.trim())}$`, 'i');
 
@@ -3558,7 +3607,11 @@ exports.get_drill_down_records = async (req, res) => {
       );
       records = combined.slice(skip, skip + limitNum);
     } else if (section === 'revenue' || section === 'orders') {
+      const archivedEpcIds = await getCachedArchivedEpcIds(isForceRefresh(req.query));
       const q = buildDateMatch('created_at', currentStart, currentEnd);
+      if (archivedEpcIds.length > 0) {
+        q.epc_id = { $nin: archivedEpcIds };
+      }
       if (state && state !== 'all') q['delivery_address.state_name'] = new RegExp(`^${escapeRegex(state.trim())}$`, 'i');
       if (district && district !== 'all') q['delivery_address.district_name'] = new RegExp(`^${escapeRegex(district.trim())}$`, 'i');
 
@@ -3573,10 +3626,26 @@ exports.get_drill_down_records = async (req, res) => {
         EpcOrder.countDocuments(q),
         EpcOrder.find(q).sort({ created_at: -1 }).skip(skip).limit(limitNum).lean(),
       ]);
+      const epcIds = Array.from(new Set(rows.map((r) => r.epc_id).filter(Boolean).map(String)));
+      const epcAccounts = epcIds.length > 0
+        ? await EpcAccount.find({ _id: { $in: epcIds } }, 'name company_name whatsapp').lean().catch(() => [])
+        : [];
+      const epcMap = new Map(epcAccounts.map((e) => [String(e._id), e]));
       totalCount = count;
-      records = rows;
+      records = rows.map((r) => {
+        const epc = r.epc_id ? epcMap.get(String(r.epc_id)) : null;
+        return {
+          ...r,
+          epc_name: epc?.name || null,
+          epc_company_name: epc?.company_name || epc?.name || null,
+        };
+      });
     } else if (section === 'quotes' || section === 'demand' || kpiId === 'total_quotations' || kpiId === 'estimated_kit_demand') {
+      const archivedEpcIds = await getCachedArchivedEpcIds(isForceRefresh(req.query));
       const q = buildDateMatch('created_at', currentStart, currentEnd);
+      if (archivedEpcIds.length > 0) {
+        q.epc_id = { $nin: archivedEpcIds };
+      }
       if (state && state !== 'all') q['territory.state_name'] = new RegExp(`^${escapeRegex(state.trim())}$`, 'i');
       if (district && district !== 'all') q['territory.district_name'] = new RegExp(`^${escapeRegex(district.trim())}$`, 'i');
 

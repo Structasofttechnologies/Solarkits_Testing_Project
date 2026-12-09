@@ -118,12 +118,16 @@ router.post('/notifications-config/test', controller.testNotificationPing);
 router.get('/activity-logs', controller.getActivityLogs);
 
 // Templates CRUD & Testing
+router.get('/whatsapp/region-languages', controller.getRegionLanguages);
 router.get('/templates', controller.getTemplates);
 router.post('/templates', controller.createTemplate);
+router.post('/templates/sync-meta', controller.syncMetaTemplates);
+router.post('/templates/suggest-translation', controller.suggestTemplateTranslation);
 router.put('/templates/:id', controller.updateTemplate);
 router.delete('/templates/:id', controller.deleteTemplate);
 router.patch('/templates/:id/status', controller.patchTemplateStatus);
 router.post('/templates/:id/test', controller.testTemplate);
+router.post('/templates/:id/submit-meta', controller.submitTemplateToMeta);
 
 // Tracking Links, Visitor Cookie Profiles & UTM Manager
 router.get('/tracking-links', controller.getTrackingLinks);

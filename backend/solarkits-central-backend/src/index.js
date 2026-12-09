@@ -300,6 +300,11 @@ app.use('/api/email-management', emailManagementRouter);
 const seoRouter = require('./modules/admin-panel/seo/routes/seo.route');
 adminRouter.use('/seo', seoRouter);
 app.use('/api/admin/seo', seoRouter);
+app.use('/seo-api', seoRouter);
+app.use('/api/seo', seoRouter);
+
+// ─── SOLARKITS: HR Settings (Temporary In-Charge) ───
+adminRouter.use('/hr-settings', require('./modules/admin-panel/routes/hr_settings.route'));
 
 
 

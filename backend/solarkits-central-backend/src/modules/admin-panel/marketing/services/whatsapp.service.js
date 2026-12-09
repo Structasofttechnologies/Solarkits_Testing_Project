@@ -1,5 +1,6 @@
 const axios = require('axios');
-const { MarketingSender, MarketingDeliveryLog, MarketingUnsubscribe } = require('../models');
+const crypto = require('crypto');
+const { MarketingSender, MarketingDeliveryLog, MarketingUnsubscribe, MarketingTemplate, MarketingPlatformConfig, MarketingCampaign } = require('../models');
 const { decryptSecret } = require('../utils/crypto.util');
 
 const META_BASE_URL = 'https://graph.facebook.com';
@@ -133,6 +134,97 @@ const verifyWhatsAppConnection = async ({ senderId = null, allowInactive = true 
   }
 };
 
+const getIstDateKey = (date = new Date()) => {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).format(date);
+};
+
+const getIstDayStartUtc = (date = new Date()) => {
+  const istDateStr = getIstDateKey(date);
+  return new Date(`${istDateStr}T00:00:00+05:30`);
+};
+
+/**
+ * Shared campaign guardrail checks: opt-out, quiet hours (IST),
+ * Meta 131049 24h backoff, and daily promotional cap (default 1/day in IST).
+ */
+const checkWhatsAppCampaignGuardrails = async (cleanTo) => {
+  const last10 = cleanTo.slice(-10);
+  const isOptedOut = await MarketingUnsubscribe.findOne({ phone: last10, is_active: { $ne: false } }).select('_id').lean().catch(() => null);
+  if (isOptedOut) {
+    return {
+      success: false,
+      provider: 'meta_cloud_api',
+      simulated: false,
+      errorCode: 'OPTED_OUT',
+      error: 'Contact has opted out of WhatsApp marketing.'
+    };
+  }
+
+  const platformCfg = await MarketingPlatformConfig.findOne({ config_key: 'global' }).select('wa_controls').lean().catch(() => null);
+  const waControls = platformCfg?.wa_controls || {};
+  if (waControls.quiet_hours_enabled) {
+    const istHour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: waControls.timezone || 'Asia/Kolkata', hour: '2-digit', hour12: false }).format(new Date()));
+    const qStart = Number(waControls.quiet_start_hour ?? 21);
+    const qEnd = Number(waControls.quiet_end_hour ?? 9);
+    const inQuiet = qStart > qEnd ? (istHour >= qStart || istHour < qEnd) : (istHour >= qStart && istHour < qEnd);
+    if (inQuiet) {
+      return {
+        success: false,
+        provider: 'meta_cloud_api',
+        simulated: false,
+        errorCode: 'QUIET_HOURS',
+        error: `Blocked by quiet hours (${qStart}:00–${qEnd}:00 IST).`
+      };
+    }
+  }
+
+  // Respect Meta per-user frequency cap (error 131049) with a 24h backoff
+  const twentyFourHoursAgo = new Date(Date.now() - 86400000);
+  const metaCapHit = await MarketingDeliveryLog.findOne({
+    channel: 'whatsapp',
+    recipient_phone: { $regex: `${last10}$` },
+    error_code: '131049',
+    dispatched_at: { $gte: twentyFourHoursAgo }
+  }).select('_id').lean().catch(() => null);
+  if (metaCapHit) {
+    return {
+      success: false,
+      provider: 'meta_cloud_api',
+      simulated: false,
+      errorCode: 'META_FREQUENCY_CAP_BACKOFF',
+      error: `Skipped due to Meta frequency cap (131049) within last 24h for +91${last10}.`
+    };
+  }
+
+  const dailyCap = Number(waControls.daily_promotional_cap ?? 1);
+  if (dailyCap > 0) {
+    const dayStart = getIstDayStartUtc();
+    const todayCount = await MarketingDeliveryLog.countDocuments({
+      channel: 'whatsapp',
+      source_type: 'campaign',
+      recipient_phone: { $regex: `${last10}$` },
+      status: { $in: ['sent', 'delivered'] },
+      dispatched_at: { $gte: dayStart }
+    }).catch(() => 0);
+    if (todayCount >= dailyCap) {
+      return {
+        success: false,
+        provider: 'meta_cloud_api',
+        simulated: false,
+        errorCode: 'DAILY_CAP_REACHED',
+        error: `Daily promotional cap (${dailyCap}/day) reached for +91${last10}.`
+      };
+    }
+  }
+
+  return null;
+};
+
 /**
  * Send WhatsApp Template Message via Meta Cloud API.
  */
@@ -150,10 +242,13 @@ const sendTemplateMessage = async ({
   leadId = null,
   recipientName = null,
   jobId = null,
+  uniqueSendKey = null,
+  bypassGuardrails = false,
   attempt = 1,
   skipLog = false
 }) => {
   const cleanTo = normalizePhone(to);
+  const computedSendKey = uniqueSendKey || (campaignId && cleanTo ? `wa:${campaignId}:${cleanTo}:${templateName}:${getIstDateKey()}` : null);
 
   const finalize = async (result, resolvedSender = null) => {
     if (!skipLog) {
@@ -164,6 +259,7 @@ const sendTemplateMessage = async ({
         epc_id: epcId || null,
         lead_id: leadId || null,
         job_id: jobId || null,
+        ...(computedSendKey && result.success && !result.duplicatePrevented ? { unique_send_key: computedSendKey } : {}),
         source_type: sourceType,
         recipient_name: recipientName || null,
         recipient_phone: cleanTo || String(to || ''),
@@ -188,6 +284,31 @@ const sendTemplateMessage = async ({
       errorCode: 'INVALID_PHONE',
       error: 'Valid 10+ digit WhatsApp phone number is required.'
     });
+  }
+
+  // 1. Idempotency / Duplicate prevention (Boss Spec Page 7)
+  if (computedSendKey && sourceType === 'campaign') {
+    const existingSend = await MarketingDeliveryLog.findOne({
+      unique_send_key: computedSendKey,
+      status: { $in: ['sent', 'delivered'] }
+    }).select('message_id').lean().catch(() => null);
+    if (existingSend) {
+      return {
+        success: true,
+        provider: 'meta_cloud_api',
+        messageId: existingSend.message_id || null,
+        duplicatePrevented: true,
+        simulated: false
+      };
+    }
+  }
+
+  // 2. Opt-out, Quiet Hours (Asia/Kolkata), Meta 131049 Backoff & Daily Promotional Cap (1/day IST)
+  if (sourceType === 'campaign' && !bypassGuardrails) {
+    const guardrailBlocked = await checkWhatsAppCampaignGuardrails(cleanTo);
+    if (guardrailBlocked) {
+      return finalize(guardrailBlocked);
+    }
   }
 
   const resolved = await getWhatsAppSender(senderId, allowInactiveSender);
@@ -280,9 +401,12 @@ const sendTextMessage = async ({
   epcId = null,
   leadId = null,
   recipientName = null,
+  uniqueSendKey = null,
+  bypassGuardrails = false,
   skipLog = false
 }) => {
   const cleanTo = normalizePhone(to);
+  const computedSendKey = uniqueSendKey || null;
 
   const finalize = async (result, resolvedSender = null) => {
     if (!skipLog) {
@@ -314,6 +438,31 @@ const sendTextMessage = async ({
       errorCode: 'INVALID_PHONE',
       error: 'Valid 10+ digit WhatsApp phone number is required.'
     });
+  }
+
+  // 1. Idempotency / Duplicate prevention (Boss Spec Page 7)
+  if (computedSendKey && sourceType === 'campaign') {
+    const existingSend = await MarketingDeliveryLog.findOne({
+      unique_send_key: computedSendKey,
+      status: { $in: ['sent', 'delivered'] }
+    }).select('message_id').lean().catch(() => null);
+    if (existingSend) {
+      return {
+        success: true,
+        provider: 'meta_cloud_api',
+        messageId: existingSend.message_id || null,
+        duplicatePrevented: true,
+        simulated: false
+      };
+    }
+  }
+
+  // 2. Opt-out, Quiet Hours (Asia/Kolkata), Meta 131049 Backoff & Daily Promotional Cap (1/day IST)
+  if (sourceType === 'campaign' && !bypassGuardrails) {
+    const guardrailBlocked = await checkWhatsAppCampaignGuardrails(cleanTo);
+    if (guardrailBlocked) {
+      return finalize(guardrailBlocked);
+    }
   }
 
   const resolved = await getWhatsAppSender(senderId, allowInactiveSender);
@@ -393,6 +542,17 @@ const sendTextMessage = async ({
  * Build Meta Cloud API template body parameters from {{1}}, {{2}} or named {{key}} tokens.
  */
 const buildWhatsAppComponents = (waTemplate, vars = {}) => {
+  const result = [];
+
+  // Prepend Header media parameter when template has IMAGE or DOCUMENT header
+  const headerType = String(waTemplate?.header_type || 'NONE').toUpperCase();
+  const mediaUrl = String(vars.header_media_url || waTemplate?.header_media_url || '').trim();
+  if (headerType === 'IMAGE' && mediaUrl) {
+    result.push({ type: 'header', parameters: [{ type: 'image', image: { link: mediaUrl } }] });
+  } else if (headerType === 'DOCUMENT' && mediaUrl) {
+    result.push({ type: 'header', parameters: [{ type: 'document', document: { link: mediaUrl, filename: 'SolarKits_Brochure.pdf' } }] });
+  }
+
   const bodyText = waTemplate?.body_text || '';
   const orderedFallback = [
     vars.name || 'Solar Partner',
@@ -402,21 +562,20 @@ const buildWhatsAppComponents = (waTemplate, vars = {}) => {
   ];
 
   const tokens = bodyText.match(/\{\{[^}]+\}\}/g) || [];
-  if (tokens.length === 0) {
-    return [];
+  if (tokens.length > 0) {
+    const parameters = tokens.map((rawToken, idx) => {
+      const key = rawToken.replace(/[{}]/g, '').trim();
+      if (/^\d+$/.test(key)) {
+        const nIdx = parseInt(key, 10) - 1;
+        return { type: 'text', text: String(orderedFallback[nIdx] || orderedFallback[idx] || 'SolarKits') };
+      }
+      const mapped = vars[key] || orderedFallback[idx] || '';
+      return { type: 'text', text: String(mapped || 'SolarKits') };
+    });
+    result.push({ type: 'body', parameters });
   }
 
-  const parameters = tokens.map((rawToken, idx) => {
-    const key = rawToken.replace(/[{}]/g, '').trim();
-    if (/^\d+$/.test(key)) {
-      const nIdx = parseInt(key, 10) - 1;
-      return { type: 'text', text: String(orderedFallback[nIdx] || orderedFallback[idx] || 'SolarKits') };
-    }
-    const mapped = vars[key] || orderedFallback[idx] || '';
-    return { type: 'text', text: String(mapped || 'SolarKits') };
-  });
-
-  return [{ type: 'body', parameters }];
+  return result;
 };
 
 /**
@@ -455,23 +614,79 @@ const processWhatsAppWebhookPayload = async (payload = {}) => {
               : 'sent';
 
         const errObj = Array.isArray(st.errors) && st.errors.length ? st.errors[0] : null;
+        if (rawStatus === 'failed' || errObj) {
+          console.error(`❌ [WA_WEBHOOK_FAILED] msgId=${msgId} | to=${st.recipient_id || ''} | code=${errObj?.code || 'ERR'} | reason=${errObj?.title || errObj?.message || 'Unknown'}`);
+        } else {
+          console.log(`📩 [WA_WEBHOOK_STATUS] msgId=${msgId} | to=${st.recipient_id || ''} | status=${rawStatus.toUpperCase()}`);
+        }
+        const errReason = errObj ? `${errObj.title || errObj.message || 'Meta delivery failed'}${errObj.error_data?.details ? ` (${errObj.error_data.details})` : ''}` : null;
+        const errCode = errObj ? `META_${errObj.code || 'ERR'}` : null;
         const updateDoc = {
           status: mappedStatus,
-          ...(errObj ? { error_code: `META_${errObj.code || 'ERR'}`, error_message: errObj.title || errObj.message || 'Meta delivery failed' } : {}),
+          ...(errObj ? { error_code: errCode, error_message: errReason } : {}),
           provider_response: st
         };
 
         const logRes = await MarketingDeliveryLog.updateMany({ message_id: msgId }, { $set: updateDoc });
         statusesUpdated += logRes.modifiedCount || 0;
 
+        // Sync directly to EPC MarketingCampaign.recipients & recompute stats
+        if (MarketingCampaign) {
+          const recStatus = rawStatus === 'read' ? 'read' : rawStatus === 'delivered' ? 'delivered' : rawStatus === 'failed' ? 'failed' : 'sent';
+          const recUpdate = {
+            'recipients.$.status': recStatus,
+            ...(rawStatus === 'delivered' ? { 'recipients.$.delivered_at': new Date() } : {}),
+            ...(rawStatus === 'read' ? { 'recipients.$.read_at': new Date(), 'recipients.$.delivered_at': new Date() } : {}),
+            ...(errObj ? { 'recipients.$.error_code': errCode, 'recipients.$.error_message': errReason } : {})
+          };
+          const matchedCamp = await MarketingCampaign.findOneAndUpdate(
+            { 'recipients.wa_message_id': msgId },
+            { $set: recUpdate },
+            { new: true }
+          ).select('recipients stats').catch(() => null);
+
+          if (matchedCamp && Array.isArray(matchedCamp.recipients)) {
+            let sent = 0; let delivered = 0; let read = 0; let failed = 0; let unsubscribed = 0;
+            for (const r of matchedCamp.recipients) {
+              if (['sent', 'delivered', 'read', 'opened', 'clicked', 'visited', 'submitted_form', 'converted'].includes(r.status)) sent += 1;
+              if (['delivered', 'read', 'opened', 'clicked', 'visited', 'submitted_form', 'converted'].includes(r.status)) delivered += 1;
+              if (['read', 'opened'].includes(r.status)) read += 1;
+              if (r.status === 'failed') failed += 1;
+              if (['unsubscribed', 'skipped_unsubscribed'].includes(r.status)) unsubscribed += 1;
+            }
+            await MarketingCampaign.updateOne(
+              { _id: matchedCamp._id },
+              {
+                $set: {
+                  'stats.sent': sent,
+                  'stats.delivered': delivered,
+                  'stats.read': read,
+                  'stats.failed': failed,
+                  'stats.unsubscribed': unsubscribed
+                }
+              }
+            ).catch(() => {});
+          }
+        }
+
         if (LeadCampaignRecipient) {
           const leadUpdate = {
             wa_status: rawStatus || mappedStatus,
-            ...(rawStatus === 'delivered' ? { wa_delivered_at: new Date() } : {}),
-            ...(rawStatus === 'read' ? { wa_read_at: new Date(), wa_delivered_at: new Date() } : {}),
-            ...(errObj ? { wa_error: errObj.title || errObj.message || 'Meta delivery failed' } : {})
+            ...(rawStatus === 'delivered' ? { wa_delivered_at: new Date(), delivered_at: new Date(), status: 'delivered' } : {}),
+            ...(rawStatus === 'read' ? { wa_read_at: new Date(), wa_delivered_at: new Date(), delivered_at: new Date(), status: 'delivered' } : {}),
+            ...(rawStatus === 'failed' ? { status: 'failed', error_message: errReason || 'Meta delivery failed', wa_error: errReason || 'Meta delivery failed' } : {})
           };
+          const affectedRecs = await LeadCampaignRecipient.find({ wa_message_id: msgId }).select('campaign_id').lean().catch(() => []);
           await LeadCampaignRecipient.updateMany({ wa_message_id: msgId }, { $set: leadUpdate });
+          if (affectedRecs.length > 0) {
+            try {
+              const { recalculateCampaignStats } = require('../../lead-marketing/services/leadAttribution.service');
+              const campIds = [...new Set(affectedRecs.map((r) => String(r.campaign_id)).filter(Boolean))];
+              for (const cid of campIds) {
+                await recalculateCampaignStats(cid).catch(() => {});
+              }
+            } catch (_) {}
+          }
         }
       }
 
@@ -499,10 +714,35 @@ const processWhatsAppWebhookPayload = async (payload = {}) => {
           if (LeadMaster) {
             await LeadMaster.updateMany(
               { $or: [{ mobile_number: { $regex: `${last10}$` } }, { whatsapp_number: { $regex: `${last10}$` } }] },
-              { $set: { wa_opted_out: true, wa_opted_out_at: new Date() } }
+              { $set: { wa_opted_out: true, wa_opted_out_at: new Date(), wa_last_inbound_at: new Date() } }
             ).catch(() => {});
           }
           optOutsRecorded += 1;
+        } else if (last10.length === 10 && textBody) {
+          // Record 24h customer service window & route quote/interested replies to CRM
+          if (LeadMaster) {
+            const matchedLeads = await LeadMaster.find({
+              $or: [{ mobile_number: { $regex: `${last10}$` } }, { whatsapp_number: { $regex: `${last10}$` } }]
+            }).select('_id lead_id assigned_bde_id assigned_bde_name').lean().catch(() => []);
+            await LeadMaster.updateMany(
+              { $or: [{ mobile_number: { $regex: `${last10}$` } }, { whatsapp_number: { $regex: `${last10}$` } }] },
+              { $set: { wa_last_inbound_at: new Date(), wa_last_reply_text: textBody.slice(0, 250) } }
+            ).catch(() => {});
+            if (/INTERESTED|QUOTE|PRICE|CALLBACK|YES|INFO/i.test(textBody) && matchedLeads.length > 0) {
+              try {
+                const { LeadActivity } = require('../../lead-marketing/models');
+                for (const ld of matchedLeads) {
+                  await LeadActivity.create({
+                    lead_id: ld._id,
+                    lead_code: ld.lead_id,
+                    activity_type: 'whatsapp_reply',
+                    notes: `WhatsApp inbound reply from +91${last10}: "${msg.text?.body || msg.button?.text || textBody}". Routed to BDE (${ld.assigned_bde_name || 'Unassigned'}).`,
+                    actor_name: 'Meta Webhook'
+                  }).catch(() => {});
+                }
+              } catch (_) {}
+            }
+          }
         }
       }
     }
@@ -511,11 +751,421 @@ const processWhatsAppWebhookPayload = async (payload = {}) => {
   return { statusesUpdated, optOutsRecorded };
 };
 
+/**
+ * Verify Meta X-Hub-Signature-256 header when META_APP_SECRET is configured.
+ */
+const verifyMetaWebhookSignature = (rawBody, signatureHeader) => {
+  const secret = process.env.META_APP_SECRET;
+  if (!secret || !signatureHeader) return true;
+  try {
+    const expected = 'sha256=' + crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+    const a = Buffer.from(expected);
+    const b = Buffer.from(String(signatureHeader));
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  } catch (_) {
+    return false;
+  }
+};
+
+/**
+ * Submit a WhatsApp template directly to Meta Business Cloud API for approval.
+ */
+const submitTemplateToMeta = async ({ template, senderId = null }) => {
+  const resolved = await getWhatsAppSender(senderId, true);
+  if (resolved.error || !resolved.hasRealCredentials) {
+    return {
+      success: false,
+      errorCode: 'MISSING_META_CREDENTIALS',
+      error: resolved.error || 'Meta WhatsApp Cloud API credentials missing.'
+    };
+  }
+
+  const wabaId = String(resolved.sender?.waba_id || process.env.META_WABA_ID || '').trim();
+  if (!wabaId) {
+    return {
+      success: false,
+      errorCode: 'MISSING_WABA_ID',
+      error: 'META_WABA_ID is required to submit templates to Meta.'
+    };
+  }
+
+  const cleanName = String(template.wa_template_name || template.name || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_]/g, '_')
+    .replace(/^_+|_+$/g, '');
+  if (!cleanName) {
+    return { success: false, errorCode: 'INVALID_TEMPLATE_NAME', error: 'Template name is required.' };
+  }
+
+  // Convert named tokens ({{name}}) to Meta positional {{1}}, {{2}} while collecting sample values
+  let rawBody = String(template.body_text || '').trim();
+  if (!rawBody) {
+    return { success: false, errorCode: 'MISSING_BODY', error: 'Template body text is required.' };
+  }
+
+  const sampleLookup = {
+    name: 'Rajesh Solar',
+    kit_name: '5kW On-Grid Combo Kit',
+    company_name: 'SunPower EPC',
+    campaign_price: 'Rs 1,45,000',
+    coupon_code: 'SOLAR500',
+    state: 'Gujarat',
+    tracking_url: 'https://store.solarkits.in/preconfigured-combo-kit',
+    ...(template.sample_values || {})
+  };
+
+  let nextPos = 1;
+  const posSamples = [];
+  const tokenMap = new Map();
+  rawBody = rawBody.replace(/\{\{([^}]+)\}\}/g, (_, rawKey) => {
+    const key = String(rawKey).trim();
+    if (/^\d+$/.test(key)) {
+      const idx = parseInt(key, 10);
+      if (!posSamples[idx - 1]) {
+        const defaultByIdx = ['Rajesh Solar', '5kW Combo Kit', 'Rs 1,45,000', 'https://solarkits.in'];
+        posSamples[idx - 1] = String(sampleLookup[key] || defaultByIdx[idx - 1] || `Sample_${idx}`);
+      }
+      return `{{${idx}}}`;
+    }
+    if (!tokenMap.has(key)) {
+      tokenMap.set(key, nextPos);
+      posSamples[nextPos - 1] = String(sampleLookup[key] || `Sample_${key}`);
+      nextPos += 1;
+    }
+    return `{{${tokenMap.get(key)}}}`;
+  });
+
+  const components = [];
+  if (template.header_type === 'TEXT' && template.header_text) {
+    components.push({ type: 'HEADER', format: 'TEXT', text: String(template.header_text).trim() });
+  } else if (['IMAGE', 'DOCUMENT'].includes(template.header_type) && template.header_media_url) {
+    const appId = String(resolved.sender?.meta_app_id || process.env.META_APP_ID || '').trim();
+    if (!appId) {
+      return { success: false, errorCode: 'MISSING_APP_ID', error: 'META_APP_ID is required to upload banner media to Meta.' };
+    }
+    try {
+      const fileResp = await axios.get(template.header_media_url, { responseType: 'arraybuffer', timeout: 20000 });
+      const fileBuffer = Buffer.from(fileResp.data);
+      const contentType = fileResp.headers?.['content-type'] || (template.header_type === 'DOCUMENT' ? 'application/pdf' : 'image/jpeg');
+      const sessionResp = await axios.post(
+        `${META_BASE_URL}/${META_VERSION}/${appId}/uploads`,
+        null,
+        {
+          params: {
+            file_length: fileBuffer.length,
+            file_type: contentType.split(';')[0].trim(),
+            access_token: resolved.accessToken
+          },
+          timeout: 15000
+        }
+      );
+      const uploadSessionId = sessionResp.data?.id;
+      if (!uploadSessionId) {
+        return { success: false, errorCode: 'META_UPLOAD_SESSION_ERROR', error: 'Failed to create Meta media upload session.' };
+      }
+      const uploadResp = await axios.post(
+        `${META_BASE_URL}/${META_VERSION}/${uploadSessionId}`,
+        fileBuffer,
+        {
+          headers: {
+            Authorization: `OAuth ${resolved.accessToken}`,
+            file_offset: 0,
+            'Content-Type': 'application/octet-stream'
+          },
+          timeout: 25000
+        }
+      );
+      const headerHandle = uploadResp.data?.h;
+      if (!headerHandle) {
+        return { success: false, errorCode: 'META_UPLOAD_HANDLE_ERROR', error: 'Meta upload did not return a header handle.' };
+      }
+      components.push({
+        type: 'HEADER',
+        format: template.header_type,
+        example: { header_handle: [headerHandle] }
+      });
+    } catch (mediaErr) {
+      return {
+        success: false,
+        errorCode: 'META_MEDIA_UPLOAD_ERROR',
+        error: `Banner upload to Meta failed: ${mediaErr.response?.data?.error?.message || mediaErr.message}`
+      };
+    }
+  }
+  const bodyComp = { type: 'BODY', text: rawBody };
+  if (posSamples.length > 0) {
+    bodyComp.example = { body_text: [posSamples] };
+  }
+  components.push(bodyComp);
+
+  if (template.footer_text) {
+    components.push({ type: 'FOOTER', text: String(template.footer_text).slice(0, 60) });
+  }
+
+  if (Array.isArray(template.buttons) && template.buttons.length > 0) {
+    const metaButtons = template.buttons
+      .slice(0, 3)
+      .map((b) => {
+        if (b.type === 'PHONE_NUMBER' && b.phone_number) {
+          return { type: 'PHONE_NUMBER', text: String(b.text || 'Call Us').slice(0, 25), phone_number: b.phone_number };
+        }
+        if (b.type === 'QUICK_REPLY') {
+          return { type: 'QUICK_REPLY', text: String(b.text || 'Interested').slice(0, 25) };
+        }
+        if (b.url) {
+          const cleanUrl = String(b.url).includes('{{') ? 'https://store.solarkits.in/preconfigured-combo-kit' : b.url;
+          return { type: 'URL', text: String(b.text || 'View Offer').slice(0, 25), url: cleanUrl };
+        }
+        return null;
+      })
+      .filter(Boolean);
+    if (metaButtons.length > 0) {
+      components.push({ type: 'BUTTONS', buttons: metaButtons });
+    }
+  }
+
+  const url = `${META_BASE_URL}/${META_VERSION}/${wabaId}/message_templates`;
+  const payload = {
+    name: cleanName,
+    language: template.language || 'en_US',
+    category: template.category || 'MARKETING',
+    components
+  };
+
+  try {
+    const response = await axios.post(url, payload, {
+      headers: { Authorization: `Bearer ${resolved.accessToken}`, 'Content-Type': 'application/json' },
+      timeout: 20000
+    });
+    return {
+      success: true,
+      metaTemplateId: response.data?.id || null,
+      status: String(response.data?.status || 'PENDING').toUpperCase(),
+      category: String(response.data?.category || payload.category).toUpperCase(),
+      name: cleanName,
+      language: payload.language,
+      details: response.data
+    };
+  } catch (error) {
+    const metaErr = error.response?.data?.error;
+    return {
+      success: false,
+      errorCode: metaErr?.code ? `META_${metaErr.code}` : 'META_TEMPLATE_SUBMIT_ERROR',
+      error: metaErr?.error_user_msg || metaErr?.message || error.message,
+      details: metaErr || null
+    };
+  }
+};
+
+/**
+ * Sync WhatsApp message templates and live approval statuses from Meta WABA.
+ */
+const syncTemplatesFromMeta = async ({ senderId = null } = {}) => {
+  const resolved = await getWhatsAppSender(senderId, true);
+  if (resolved.error || !resolved.hasRealCredentials) {
+    return {
+      success: false,
+      errorCode: 'MISSING_META_CREDENTIALS',
+      error: resolved.error || 'Meta WhatsApp Cloud API credentials missing.'
+    };
+  }
+
+  const wabaId = String(resolved.sender?.waba_id || process.env.META_WABA_ID || '').trim();
+  if (!wabaId) {
+    return { success: false, errorCode: 'MISSING_WABA_ID', error: 'META_WABA_ID is required.' };
+  }
+
+  const url = `${META_BASE_URL}/${META_VERSION}/${wabaId}/message_templates?limit=100`;
+  try {
+    const response = await axios.get(url, {
+      headers: { Authorization: `Bearer ${resolved.accessToken}` },
+      timeout: 20000
+    });
+    const metaList = Array.isArray(response.data?.data) ? response.data.data : [];
+    const allowedStatuses = new Set(['APPROVED', 'PENDING', 'REJECTED', 'PAUSED', 'DISABLED']);
+    let updated = 0;
+    let created = 0;
+
+    for (const mt of metaList) {
+      const waStatus = allowedStatuses.has(String(mt.status).toUpperCase()) ? String(mt.status).toUpperCase() : 'PENDING';
+      const headerComp = (mt.components || []).find((c) => c.type === 'HEADER');
+      const headerFormat = ['TEXT', 'IMAGE', 'DOCUMENT', 'VIDEO'].includes(String(headerComp?.format || '').toUpperCase())
+        ? String(headerComp.format).toUpperCase()
+        : 'NONE';
+      const bodyComp = (mt.components || []).find((c) => c.type === 'BODY');
+      const footerComp = (mt.components || []).find((c) => c.type === 'FOOTER');
+      const existing = await MarketingTemplate.findOne({
+        channel: 'whatsapp',
+        wa_template_name: String(mt.name).toLowerCase(),
+        language: mt.language
+      });
+
+      if (existing) {
+        existing.meta_template_id = mt.id || existing.meta_template_id;
+        existing.wa_status = waStatus;
+        existing.category = mt.category || existing.category;
+        existing.header_type = headerFormat !== 'NONE' ? headerFormat : existing.header_type;
+        existing.rejection_reason = mt.rejected_reason || null;
+        existing.last_synced_at = new Date();
+        if (bodyComp?.text && !existing.body_text) existing.body_text = bodyComp.text;
+        await existing.save();
+        updated += 1;
+      } else {
+        await MarketingTemplate.create({
+          name: `${mt.name} (${mt.language})`,
+          channel: 'whatsapp',
+          purpose: 'product_promotion',
+          sub_heading: 'Meta Synced Template',
+          type: mt.category === 'UTILITY' ? 'utility' : 'marketing',
+          wa_template_name: String(mt.name).toLowerCase(),
+          language: mt.language || 'en_US',
+          category: mt.category || 'MARKETING',
+          wa_status: waStatus,
+          header_type: headerFormat,
+          meta_template_id: mt.id || null,
+          rejection_reason: mt.rejected_reason || null,
+          body_text: bodyComp?.text || '',
+          footer_text: footerComp?.text || '',
+          last_synced_at: new Date(),
+          is_active: true
+        });
+        created += 1;
+      }
+    }
+
+    return {
+      success: true,
+      totalMetaTemplates: metaList.length,
+      updated,
+      created,
+      templates: metaList.map((t) => ({
+        id: t.id,
+        name: t.name,
+        language: t.language,
+        status: t.status,
+        category: t.category
+      }))
+    };
+  } catch (error) {
+    const metaErr = error.response?.data?.error;
+    return {
+      success: false,
+      errorCode: metaErr?.code ? `META_${metaErr.code}` : 'META_TEMPLATE_SYNC_ERROR',
+      error: metaErr?.message || error.message
+    };
+  }
+};
+
+/**
+ * Supported Indian region-to-WhatsApp-language catalog & translation suggestion helper.
+ */
+const REGION_LANGUAGE_CATALOG = [
+  { code: 'en_US', label: 'English (Pan-India Default)', googleCode: 'en', states: [] },
+  { code: 'hi', label: 'Hindi (North & Central India)', googleCode: 'hi', states: ['Rajasthan', 'Madhya Pradesh', 'Uttar Pradesh', 'Delhi', 'Haryana', 'Bihar', 'Jharkhand', 'Chhattisgarh', 'Uttarakhand', 'Himachal Pradesh'] },
+  { code: 'gu', label: 'Gujarati (Gujarat)', googleCode: 'gu', states: ['Gujarat', 'Dadra and Nagar Haveli', 'Daman and Diu'] },
+  { code: 'mr', label: 'Marathi (Maharashtra & Goa)', googleCode: 'mr', states: ['Maharashtra', 'Goa'] },
+  { code: 'ta', label: 'Tamil (Tamil Nadu)', googleCode: 'ta', states: ['Tamil Nadu', 'Puducherry'] },
+  { code: 'te', label: 'Telugu (Telangana & AP)', googleCode: 'te', states: ['Telangana', 'Andhra Pradesh'] },
+  { code: 'kn', label: 'Kannada (Karnataka)', googleCode: 'kn', states: ['Karnataka'] },
+  { code: 'ml', label: 'Malayalam (Kerala)', googleCode: 'ml', states: ['Kerala'] },
+  { code: 'bn', label: 'Bengali (West Bengal)', googleCode: 'bn', states: ['West Bengal', 'Tripura'] },
+  { code: 'pa', label: 'Punjabi (Punjab)', googleCode: 'pa', states: ['Punjab', 'Chandigarh'] }
+];
+
+const translatePreservingTokens = async (text = '', targetGoogleCode = 'hi') => {
+  const raw = String(text || '');
+  if (!raw.trim() || targetGoogleCode === 'en') return raw;
+
+  const tokens = [];
+  const masked = raw.replace(/(\{\{[^}]+\}\}|https?:\/\/\S+|\bSTOP\b)/g, (match) => {
+    const idx = tokens.length;
+    tokens.push(match);
+    return `VARTOKEN${idx}END`;
+  });
+
+  try {
+    const resp = await axios.get('https://translate.googleapis.com/translate_a/single', {
+      params: { client: 'gtx', sl: 'auto', tl: targetGoogleCode, dt: 't', q: masked },
+      timeout: 10000
+    });
+    const segments = Array.isArray(resp.data?.[0]) ? resp.data[0] : [];
+    let translated = segments.map((seg) => seg?.[0] || '').join('');
+    if (!translated) return raw;
+    translated = translated.replace(/VARTOKEN\s*(\d+)\s*END/gi, (_, i) => tokens[Number(i)] ?? '');
+    return translated;
+  } catch (_) {
+    return raw;
+  }
+};
+
+const suggestTemplateTranslation = async ({ bodyText = '', targetLanguage = 'hi', buttonTexts = [] }) => {
+  const entry = REGION_LANGUAGE_CATALOG.find((r) => r.code === targetLanguage || r.googleCode === targetLanguage) || REGION_LANGUAGE_CATALOG[1];
+  const translatedBody = await translatePreservingTokens(bodyText, entry.googleCode);
+  const translatedButtons = [];
+  for (const bt of Array.isArray(buttonTexts) ? buttonTexts : []) {
+    const tb = await translatePreservingTokens(bt, entry.googleCode);
+    translatedButtons.push(String(tb || bt).slice(0, 25));
+  }
+  return {
+    success: true,
+    targetLanguage: entry.code,
+    languageLabel: entry.label,
+    translatedBody,
+    translatedButtons
+  };
+};
+
+/**
+ * Resolve state-mapped approved WhatsApp template version when wa_language_mode === 'region_mapped'.
+ * Always falls back safely to the primary approved template if the regional version is not APPROVED.
+ */
+const resolveRegionalTemplateVersion = async ({
+  baseTemplate = null,
+  templateName = '',
+  defaultLanguage = 'en_US',
+  stateName = '',
+  waLanguageMode = 'fixed',
+  stateLanguageMap = {}
+}) => {
+  const baseName = String(baseTemplate?.wa_template_name || templateName || '').trim().toLowerCase();
+  const baseLang = String(baseTemplate?.language || defaultLanguage || 'en_US').trim();
+  if (waLanguageMode !== 'region_mapped' || !baseName || !stateLanguageMap || typeof stateLanguageMap !== 'object') {
+    return { template: baseTemplate, templateName: baseName, language: baseLang };
+  }
+
+  const stateKey = Object.keys(stateLanguageMap).find(
+    (k) => k.toLowerCase() === String(stateName || '').trim().toLowerCase()
+  );
+  const chosenLang = (stateKey ? stateLanguageMap[stateKey] : stateLanguageMap.__default__) || baseLang;
+  if (!chosenLang || chosenLang === baseLang) {
+    return { template: baseTemplate, templateName: baseName, language: baseLang };
+  }
+
+  const regionalTpl = await MarketingTemplate.findOne({
+    channel: 'whatsapp',
+    wa_template_name: baseName,
+    language: chosenLang,
+    wa_status: 'APPROVED',
+    is_active: true
+  }).lean().catch(() => null);
+
+  if (regionalTpl) {
+    return { template: regionalTpl, templateName: regionalTpl.wa_template_name, language: regionalTpl.language };
+  }
+  return { template: baseTemplate, templateName: baseName, language: baseLang };
+};
+
 module.exports = {
   getWhatsAppSender,
   verifyWhatsAppConnection,
   sendTemplateMessage,
   sendTextMessage,
   buildWhatsAppComponents,
-  processWhatsAppWebhookPayload
+  processWhatsAppWebhookPayload,
+  verifyMetaWebhookSignature,
+  submitTemplateToMeta,
+  syncTemplatesFromMeta,
+  REGION_LANGUAGE_CATALOG,
+  suggestTemplateTranslation,
+  resolveRegionalTemplateVersion
 };

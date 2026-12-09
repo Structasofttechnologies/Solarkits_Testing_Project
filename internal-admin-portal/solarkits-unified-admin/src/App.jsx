@@ -34,6 +34,7 @@ const DeveloperPortalApp = lazy(() => import("./portals/developer/App.jsx"));
 const BoskitAdminPortalApp = lazy(() => import("./portals/boskit/App.jsx"));
 const MarketingPortalApp = lazy(() => import("./portals/marketing/App.jsx"));
 const LeadMarketingPortalApp = lazy(() => import("./portals/lead-marketing/App.jsx"));
+const SeoPortalApp = lazy(() => import("./portals/seo/App.jsx"));
 
 
 function NavigateToStore() {
@@ -68,6 +69,10 @@ export default function App() {
           {/* Dedicated Lead Marketing Panel Portal */}
           <Route path="/lead-marketing-panel/*" element={<LeadMarketingPortalApp />} />
           <Route path="/lead-marketing-panel" element={<Navigate to="/lead-marketing-panel/dashboard" replace />} />
+
+          {/* Dedicated SEO Management Panel Portal */}
+          <Route path="/seo-panel/*" element={<SeoPortalApp />} />
+          <Route path="/seo-panel" element={<Navigate to="/seo-panel/dashboard" replace />} />
 
           {/* Accounts Panel */}
           <Route path="/account-panel/*" element={<AccountsPortalApp />} />

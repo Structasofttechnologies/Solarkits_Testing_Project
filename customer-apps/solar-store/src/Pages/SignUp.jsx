@@ -710,7 +710,10 @@ export default function SignUp() {
       const mobileNumber = payload.whatsapp;
       dispatch(setAlert({
         type: "success",
-        message: `Verification codes sent to ${formData.epcEmail} and mobile SMS ${mobileNumber} (valid for ${expiryMins} minutes)`
+        title: "OTP Sent Successfully",
+        message: `Verification codes sent to ${formData.epcEmail} and mobile SMS ${mobileNumber} (valid for ${expiryMins} minutes).`,
+        hint: "Can't find the email OTP in your Inbox? Your OTP email may also go to your Spam / Junk folder — please check there as well.",
+        duration: 8000,
       }));
 
       setCurrentStep(2);
@@ -831,7 +834,10 @@ export default function SignUp() {
         setFormData(prev => ({ ...prev, emailOTP: "" }));
         dispatch(setAlert({
           type: "info",
-          message: `New verification code sent to ${formData.epcEmail} (valid for ${expiryMins} minutes)`
+          title: "Email OTP Resent",
+          message: `New verification code sent to ${formData.epcEmail} (valid for ${expiryMins} minutes).`,
+          hint: "Can't find the email OTP in your Inbox? Your OTP email may also go to your Spam / Junk folder — please check there as well.",
+          duration: 8000,
         }));
       } else {
         startWhatsappTimer(cooldownSeconds);
@@ -1728,6 +1734,10 @@ export default function SignUp() {
                         onChange={handleEmailOTPChange}
                         disabled={loading.verifyOtp || isVerified}
                       />
+
+                      <p className="text-xs text-amber-600 dark:text-amber-400 mt-2 font-medium">
+                        Note: If you don&apos;t see the OTP in your Inbox, please check your Spam / Junk folder as well.
+                      </p>
 
                       <div className="flex items-center justify-between mt-3">
                         <p className={`text-sm ${otpSent && emailExpiryTimer === 0 && !isVerified ? "text-danger font-medium" : "text-text-secondary"}`}>

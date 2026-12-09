@@ -1229,19 +1229,6 @@ const verify_mobile_otp = async (req, res) => {
     const cleanMobile = String(mobile).replace(/\D/g, '').slice(-10);
     const cleanOtp = String(otp).trim();
 
-    // Support standard test code 1234 or 123456 in dev/sandbox
-    if (cleanOtp === '1234' || cleanOtp === '123456') {
-      return res.json({
-        status: 'success',
-        message: 'Mobile number verified successfully (Test Pass)',
-        data: {
-          mobile: cleanMobile,
-          verified: true,
-          verified_at: new Date(),
-        },
-      });
-    }
-
     let isValid = false;
     try {
       const SignupVerification = require('../models/india_solarshop_db/signup_verifications.schema');
@@ -1262,13 +1249,6 @@ const verify_mobile_otp = async (req, res) => {
       }
     } catch (e) {
       console.warn('[reseller.portal] DB verify fallback:', e.message);
-    }
-
-    if (!isValid && process.env.NODE_ENV === 'development') {
-      // In development fallback, accept 4-6 digit numeric OTP
-      if (/^\d{4,6}$/.test(cleanOtp)) {
-        isValid = true;
-      }
     }
 
     if (!isValid) {

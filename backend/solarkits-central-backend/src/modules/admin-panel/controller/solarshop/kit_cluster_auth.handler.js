@@ -18,7 +18,7 @@ const { GeoLevel1, GeoLevel2 } = require('../../models/geolocation_db');
  */
 exports.get_filter_options = async (req, res) => {
   try {
-    const [states, clusters, districts] = await Promise.all([
+    const [states, clusters, districts, mappings, companyWarehouses] = await Promise.all([
       GeoLevel1.find({
         $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }],
         $or: [{ is_active: true }, { is_active: { $exists: false } }]
@@ -32,8 +32,72 @@ exports.get_filter_options = async (req, res) => {
       GeoLevel2.find({
         deleted_at: null,
         $or: [{ is_active: true }, { is_active: { $exists: false } }]
-      }).select('_id name level_1 cluster').lean()
+      }).select('_id name level_1 cluster').lean(),
+
+      WarehouseClusterMapping.find({
+        status: 'Active',
+        deleted_at: null
+      }).lean(),
+
+      CompanyWarehouse.find({
+        is_active: true,
+        deleted_at: null
+      }).select('_id warehouse_code warehouse_name name').lean()
     ]);
+
+    // Build lookup of CompanyWarehouses by _id and warehouse_code
+    const cwById = new Map();
+    const cwByCode = new Map();
+    companyWarehouses.forEach(cw => {
+      const idStr = cw._id.toString();
+      cwById.set(idStr, cw);
+      if (cw.warehouse_code) {
+        cwByCode.set(cw.warehouse_code.trim().toUpperCase(), cw);
+      }
+    });
+
+    const activeClusterIdSet = new Set(clusters.map(c => c._id.toString()));
+    const clusterToWarehouseIds = new Map();
+    const warehouseMap = new Map();
+
+    mappings.forEach(m => {
+      const cwDoc =
+        (m.warehouse_id && cwById.get(m.warehouse_id.toString())) ||
+        (m.warehouse_code && cwByCode.get(m.warehouse_code.trim().toUpperCase())) ||
+        null;
+
+      const whId = (cwDoc?._id || m.warehouse_id)?.toString();
+      if (!whId) return;
+
+      const whCode = cwDoc?.warehouse_code || m.warehouse_code || '';
+      const whName = cwDoc?.warehouse_name || cwDoc?.name || m.warehouse_name || whCode || 'Warehouse';
+
+      if (!warehouseMap.has(whId)) {
+        warehouseMap.set(whId, {
+          id: whId,
+          warehouse_id: whId,
+          warehouse_code: whCode,
+          warehouse_name: whName,
+          states: new Set(),
+          franchise_cluster_ids: new Set()
+        });
+      }
+      const whEntry = warehouseMap.get(whId);
+
+      (m.states || []).forEach(st => {
+        if (st && typeof st === 'string') whEntry.states.add(st.trim());
+      });
+
+      (m.franchise_cluster_ids || []).forEach(fcId => {
+        const fcIdStr = fcId?.toString();
+        if (!fcIdStr || !activeClusterIdSet.has(fcIdStr)) return;
+        whEntry.franchise_cluster_ids.add(fcIdStr);
+        if (!clusterToWarehouseIds.has(fcIdStr)) {
+          clusterToWarehouseIds.set(fcIdStr, new Set());
+        }
+        clusterToWarehouseIds.get(fcIdStr).add(whId);
+      });
+    });
 
     // Map clusters by state name / state id
     const clustersByStateName = {};
@@ -43,16 +107,28 @@ exports.get_filter_options = async (req, res) => {
     clusters.forEach(fc => {
       const stateNameKey = (fc.state_name || '').trim().toLowerCase();
       const stateIdKey = fc.state_id ? fc.state_id.toString() : '';
+      const fcIdStr = fc._id.toString();
+      const whIds = Array.from(clusterToWarehouseIds.get(fcIdStr) || []);
+
+      // Ensure warehouse entry also carries the state_name of its mapped active clusters
+      whIds.forEach(whId => {
+        const whEntry = warehouseMap.get(whId);
+        if (whEntry && fc.state_name) {
+          whEntry.states.add(fc.state_name.trim());
+        }
+      });
 
       const fcData = {
-        id: fc._id.toString(),
-        cluster_id: fc._id.toString(),
+        id: fcIdStr,
+        cluster_id: fcIdStr,
         cluster_code: fc.cluster_code,
         cluster_name: fc.cluster_name,
         state_id: fc.state_id ? fc.state_id.toString() : null,
         state_name: fc.state_name,
+        district_ids: (fc.district_ids || []).map(id => id.toString()),
         district_names: fc.district_names || [],
-        district_count: (fc.district_names || []).length,
+        district_count: (fc.district_names || []).length || (fc.district_ids || []).length,
+        warehouse_ids: whIds,
         status: fc.status || 'available',
         color_code: fc.color_code || '#2563eb'
       };
@@ -68,6 +144,17 @@ exports.get_filter_options = async (req, res) => {
         clustersByStateId[stateIdKey].push(fcData);
       }
     });
+
+    const formattedWarehouses = Array.from(warehouseMap.values())
+      .map(w => ({
+        id: w.id,
+        warehouse_id: w.warehouse_id,
+        warehouse_code: w.warehouse_code,
+        warehouse_name: w.warehouse_name,
+        states: Array.from(w.states),
+        franchise_cluster_ids: Array.from(w.franchise_cluster_ids)
+      }))
+      .sort((a, b) => (a.warehouse_code || a.warehouse_name).localeCompare(b.warehouse_code || b.warehouse_name));
 
     // Format states and filter only those with active franchise clusters
     const formattedStates = states.map(s => {
@@ -88,6 +175,7 @@ exports.get_filter_options = async (req, res) => {
     return res.status(200).json({
       status: 'success',
       data: {
+        warehouses: formattedWarehouses,
         states: formattedStates,
         clusters: allClustersFormatted,
         districts: districts.map(d => ({
@@ -111,7 +199,7 @@ exports.get_filter_options = async (req, res) => {
  */
 exports.get_cluster_kits = async (req, res) => {
   try {
-    const { state_id, state_name, cluster_id, district_id } = req.query;
+    const { state_id, state_name, cluster_id, district_id, warehouse_id } = req.query;
 
     if (!cluster_id && !state_name && !state_id) {
       return res.status(400).json({
@@ -182,8 +270,17 @@ exports.get_cluster_kits = async (req, res) => {
       });
     }
 
-    // Ensure unique ObjectId instances
-    const uniqueWhIds = Array.from(new Set(warehouseIds.map(id => id.toString()))).map(id => new mongoose.Types.ObjectId(id));
+    // Ensure unique ObjectId instances (optionally filtered to a specific warehouse_id)
+    let uniqueWhIdStrings = Array.from(new Set(warehouseIds.map(id => id.toString())));
+    if (warehouse_id && mongoose.Types.ObjectId.isValid(warehouse_id)) {
+      const targetWhStr = warehouse_id.toString();
+      uniqueWhIdStrings = uniqueWhIdStrings.filter(id => id === targetWhStr);
+      // Clean warehouseInfoMap to only the selected warehouse
+      Object.keys(warehouseInfoMap).forEach(k => {
+        if (k !== targetWhStr) delete warehouseInfoMap[k];
+      });
+    }
+    const uniqueWhIds = uniqueWhIdStrings.map(id => new mongoose.Types.ObjectId(id));
 
     if (uniqueWhIds.length === 0) {
       return res.status(200).json({
@@ -240,23 +337,38 @@ exports.get_cluster_kits = async (req, res) => {
       }
     });
 
-    // 4. Fetch existing KitClusterAuthorization records for this cluster
+    // 4. Fetch existing KitClusterAuthorization records for this cluster (and optional district override)
     let authQuery = { deleted_at: null };
     if (cluster_id && mongoose.Types.ObjectId.isValid(cluster_id)) {
       authQuery.cluster_id = new mongoose.Types.ObjectId(cluster_id);
     }
-    if (district_id && mongoose.Types.ObjectId.isValid(district_id)) {
-      authQuery.district_id = new mongoose.Types.ObjectId(district_id);
+    const hasDistrictFilter = Boolean(district_id && mongoose.Types.ObjectId.isValid(district_id));
+    if (hasDistrictFilter) {
+      authQuery.$or = [
+        { district_id: new mongoose.Types.ObjectId(district_id) },
+        { district_id: null }
+      ];
+    } else {
+      authQuery.district_id = null;
     }
 
     const authDocs = await KitClusterAuthorization.find(authQuery).lean();
     const authMap = new Map();
-    authDocs.forEach(ad => {
-      const kIdStr = ad.combo_kit_id?.toString();
-      if (kIdStr) {
-        authMap.set(kIdStr, ad);
-      }
-    });
+    // Apply cluster-level defaults first, then district-level overrides if district_id is filtered
+    authDocs
+      .filter(ad => !ad.district_id)
+      .forEach(ad => {
+        const kIdStr = ad.combo_kit_id?.toString();
+        if (kIdStr) authMap.set(kIdStr, ad);
+      });
+    if (hasDistrictFilter) {
+      authDocs
+        .filter(ad => ad.district_id && ad.district_id.toString() === district_id.toString())
+        .forEach(ad => {
+          const kIdStr = ad.combo_kit_id?.toString();
+          if (kIdStr) authMap.set(kIdStr, ad);
+        });
+    }
 
     // 5. Build enriched list of kits with live toggle state
     let authorizedCount = 0;

@@ -1528,17 +1528,17 @@ const getWarehouseDashboardAnalytics = async (warehouseId = null) => {
   const validWarehouseId = (warehouseId && warehouseId !== 'null' && warehouseId !== 'undefined' && mongoose.Types.ObjectId.isValid(warehouseId)) ? warehouseId : null;
   const filter = validWarehouseId ? { warehouse_id: validWarehouseId } : {};
 
-  // 1. Core 8 KPIs
-  const queueResult = await getDeliveryQueue({ warehouse_id: validWarehouseId, limit: 1000 });
-  const ordersAwaitingDelivery = queueResult.total;
-
+  // 1. Core 8 KPIs & Consolidation Scan (parallelized)
   const [
+    queueResult,
     deliveriesCreated,
     vehiclesAssigned,
     inTransit,
     delivered,
     allTrips,
+    scanSuggestions,
   ] = await Promise.all([
+    getDeliveryQueue({ warehouse_id: validWarehouseId, limit: 1000 }),
     DeliveryOrder.countDocuments({ ...filter }),
     DeliveryVehicleFleet.countDocuments({ current_status: 'Assigned', is_deleted: false }),
     DeliveryOrder.countDocuments({ ...filter, status: 'in_transit' }),
@@ -1547,8 +1547,10 @@ const getWarehouseDashboardAnalytics = async (warehouseId = null) => {
       .populate('warehouse_id', 'warehouse_name city state')
       .populate('service_provider_id', 'name')
       .lean(),
+    validWarehouseId ? scanQueueForConsolidation(validWarehouseId) : Promise.resolve([]),
   ]);
 
+  const ordersAwaitingDelivery = queueResult.total;
   const totalDeliveryCost = allTrips.reduce((sum, t) => sum + (t.actual_vendor_cost || 0), 0);
   const totalKitsDelivered = allTrips.reduce((sum, t) => sum + (t.cargo_summary?.total_kits || 0), 0);
   const avgDeliveryCostPerKit = totalKitsDelivered > 0 ? Math.round(totalDeliveryCost / totalKitsDelivered) : 0;
@@ -1557,9 +1559,6 @@ const getWarehouseDashboardAnalytics = async (warehouseId = null) => {
   const consolidatedTrips = allTrips.filter(t => t.delivery_type === 'consolidated_master_trip');
   const combinedDeliveriesCount = consolidatedTrips.length;
   const totalSavings = consolidatedTrips.reduce((sum, t) => sum + (t.estimated_savings || 0), 0);
-
-  // Available for combination
-  const scanSuggestions = validWarehouseId ? await scanQueueForConsolidation(validWarehouseId) : [];
   const ordersAvailableForCombination = scanSuggestions.reduce((sum, s) => sum + s.order_count, 0);
 
   const waitingForConsolidation = queueResult.orders.filter(o => o.hours_waiting < 48).length;

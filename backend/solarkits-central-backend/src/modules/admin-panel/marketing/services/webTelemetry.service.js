@@ -1,18 +1,32 @@
 const crypto = require('crypto');
 const mongoose = require('mongoose');
 const axios = require('axios');
+const geoip = require('geoip-lite');
 const {
   UtmVisit,
   MarketingVisitorProfile,
   MarketingCampaign,
   MarketingCookieConfig
 } = require('../models');
-const { EpcAccount, Reseller } = require('../../models/india_solarshop_db');
+const { EpcAccount, Reseller, FranchiseeCluster } = require('../../models/india_solarshop_db');
 const { resolveWebsiteInfo, extractHostFromValue } = require('../constants/websiteRegistry');
 const { KNOWN_USER_COOKIE_NAME, verifyCookieJson } = require('../../../../utils/cookieConfig.util');
 const { verifyToken } = require('../../../../utils/jwtKeyProvider');
 
 const ipGeoCache = new Map();
+
+const IN_STATE_CODES = {
+  AN: 'Andaman and Nicobar Islands', AP: 'Andhra Pradesh', AR: 'Arunachal Pradesh', AS: 'Assam',
+  BR: 'Bihar', CH: 'Chandigarh', CT: 'Chhattisgarh', CG: 'Chhattisgarh',
+  DN: 'Dadra and Nagar Haveli and Daman and Diu', DD: 'Dadra and Nagar Haveli and Daman and Diu',
+  DH: 'Dadra and Nagar Haveli and Daman and Diu', DL: 'Delhi', GA: 'Goa', GJ: 'Gujarat',
+  HR: 'Haryana', HP: 'Himachal Pradesh', JK: 'Jammu and Kashmir', JH: 'Jharkhand',
+  KA: 'Karnataka', KL: 'Kerala', LA: 'Ladakh', LD: 'Lakshadweep', MP: 'Madhya Pradesh',
+  MH: 'Maharashtra', MN: 'Manipur', ML: 'Meghalaya', MZ: 'Mizoram', NL: 'Nagaland',
+  OR: 'Odisha', OD: 'Odisha', PY: 'Puducherry', PB: 'Punjab', RJ: 'Rajasthan',
+  SK: 'Sikkim', TN: 'Tamil Nadu', TG: 'Telangana', TS: 'Telangana', TR: 'Tripura',
+  UP: 'Uttar Pradesh', UT: 'Uttarakhand', UK: 'Uttarakhand', WB: 'West Bengal',
+};
 
 function isPrivateIp(ip) {
   if (!ip) return true;
@@ -27,62 +41,131 @@ function isPrivateIp(ip) {
   );
 }
 
+async function mapGeoToMasters({ countryName, regionName, cityName }) {
+  let stateName = regionName || null;
+  let districtName = null;
+  let clusterName = null;
+  const cleanCity = cityName ? String(cityName).trim() : null;
+
+  try {
+    const { GeoLevel1, GeoLevel2, Cluster } = require('../../models/geolocation_db');
+    let stDoc = null;
+    if (stateName && GeoLevel1) {
+      const escapedState = String(stateName).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      stDoc = await GeoLevel1.findOne({
+        name: new RegExp(`^${escapedState}$`, 'i'),
+        deleted_at: null,
+      }).select('_id name').lean();
+      if (stDoc) stateName = stDoc.name;
+    }
+
+    let dtDoc = null;
+    if (cleanCity && GeoLevel2) {
+      const escapedCity = cleanCity.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const baseFilter = { deleted_at: null, ...(stDoc ? { level_1: stDoc._id } : {}) };
+      dtDoc = await GeoLevel2.findOne({
+        ...baseFilter,
+        name: new RegExp(`^${escapedCity}$`, 'i'),
+      }).select('_id name cluster').lean();
+
+      if (!dtDoc) {
+        dtDoc = await GeoLevel2.findOne({
+          ...baseFilter,
+          name: new RegExp(escapedCity, 'i'),
+        }).select('_id name cluster').lean();
+      }
+      if (dtDoc) {
+        districtName = dtDoc.name;
+      }
+    }
+
+    // 1. Prefer FranchiseeCluster (real district->cluster master)
+    if (FranchiseeCluster && (dtDoc?._id || cleanCity)) {
+      const orClauses = [];
+      if (dtDoc?._id) orClauses.push({ district_ids: dtDoc._id });
+      if (districtName) {
+        orClauses.push({ district_names: new RegExp(`^${districtName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') });
+      }
+      if (cleanCity && cleanCity !== districtName) {
+        orClauses.push({ district_names: new RegExp(`^${cleanCity.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') });
+      }
+      if (orClauses.length > 0) {
+        const fcDoc = await FranchiseeCluster.findOne({
+          deleted_at: null,
+          is_active: true,
+          $or: orClauses,
+        }).select('cluster_name').lean();
+        if (fcDoc?.cluster_name) clusterName = fcDoc.cluster_name;
+      }
+    }
+
+    // 2. Fallback to geolocation_db.Cluster
+    if (!clusterName && dtDoc?.cluster && Cluster) {
+      const clDoc = await Cluster.findById(dtDoc.cluster).select('name cluster_name').lean();
+      if (clDoc) clusterName = clDoc.cluster_name || clDoc.name || null;
+    }
+  } catch (_) {
+    // Non-fatal: keep raw resolved names
+  }
+
+  return {
+    country_name: countryName || null,
+    state_name: stateName,
+    district_name: districtName || cleanCity || null,
+    cluster_name: clusterName,
+    city_name: cleanCity,
+  };
+}
+
 async function resolveIpGeoLocation(rawIp) {
   const cleanIp = String(rawIp || '').split(',')[0].trim().replace(/^::ffff:/, '');
   if (!cleanIp || isPrivateIp(cleanIp)) return null;
   if (ipGeoCache.has(cleanIp)) return ipGeoCache.get(cleanIp);
 
+  let countryName = null;
+  let regionName = null;
+  let cityName = null;
+
+  // 1. Fast offline MaxMind lookup (zero latency, no rate limit)
   try {
-    const resp = await axios.get(
-      `http://ip-api.com/json/${encodeURIComponent(cleanIp)}?fields=status,country,regionName,city`,
-      { timeout: 1800 }
-    );
-    const data = resp?.data;
-    if (data?.status !== 'success') return null;
+    const localGeo = geoip.lookup(cleanIp);
+    if (localGeo) {
+      countryName = localGeo.country === 'IN' ? 'India' : localGeo.country || null;
+      regionName = (localGeo.country === 'IN' && IN_STATE_CODES[localGeo.region]) || localGeo.region || null;
+      cityName = localGeo.city || null;
+    }
+  } catch (_) {}
 
-    let stateName = data.regionName || null;
-    let districtName = data.city || null;
-    let clusterName = null;
-
+  // 2. Live HTTP enrichment if offline DB lacks city or region
+  if (!cityName || !regionName) {
     try {
-      const { GeoLevel1, GeoLevel2, Cluster } = require('../../models/geolocation_db');
-      if (stateName && GeoLevel1) {
-        const stDoc = await GeoLevel1.findOne({
-          name: new RegExp(`^${String(stateName).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'),
-          deleted_at: null
-        }).select('_id name').lean();
-        if (stDoc) stateName = stDoc.name;
-      }
-      if (districtName && GeoLevel2) {
-        const dtDoc = await GeoLevel2.findOne({
-          name: new RegExp(`^${String(districtName).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'),
-          deleted_at: null
-        }).select('name cluster').lean();
-        if (dtDoc) {
-          districtName = dtDoc.name;
-          if (dtDoc.cluster && Cluster) {
-            const clDoc = await Cluster.findById(dtDoc.cluster).select('name cluster_name').lean();
-            if (clDoc) clusterName = clDoc.cluster_name || clDoc.name || null;
-          }
-        }
+      const resp = await axios.get(
+        `http://ip-api.com/json/${encodeURIComponent(cleanIp)}?fields=status,country,regionName,city`,
+        { timeout: 1800 }
+      );
+      if (resp?.data?.status === 'success') {
+        countryName = countryName || resp.data.country || null;
+        regionName = regionName || resp.data.regionName || null;
+        cityName = cityName || resp.data.city || null;
       }
     } catch (_) {
-      // Non-fatal: keep IP-API resolved names
+      try {
+        const resp2 = await axios.get(`https://ipwho.is/${encodeURIComponent(cleanIp)}`, { timeout: 1800 });
+        if (resp2?.data?.success) {
+          countryName = countryName || resp2.data.country || null;
+          regionName = regionName || resp2.data.region || null;
+          cityName = cityName || resp2.data.city || null;
+        }
+      } catch (_) {}
     }
-
-    const result = {
-      country_name: data.country || null,
-      state_name: stateName,
-      district_name: districtName,
-      cluster_name: clusterName,
-      city_name: data.city || null,
-    };
-    if (ipGeoCache.size > 5000) ipGeoCache.clear();
-    ipGeoCache.set(cleanIp, result);
-    return result;
-  } catch (_) {
-    return null;
   }
+
+  if (!countryName && !regionName && !cityName) return null;
+
+  const result = await mapGeoToMasters({ countryName, regionName, cityName });
+  if (ipGeoCache.size > 5000) ipGeoCache.clear();
+  ipGeoCache.set(cleanIp, result);
+  return result;
 }
 
 const VALID_VISITOR_ID_REGEX = /^[a-zA-Z0-9_-]{6,80}$/;
@@ -183,11 +266,49 @@ const detectDeviceType = (explicitDevice, userAgent = '') => {
 };
 
 const extractClientIp = (req = {}) => {
+  const cfIp = req.headers?.['cf-connecting-ip'];
+  if (cfIp && typeof cfIp === 'string' && !isPrivateIp(cfIp)) {
+    return cfIp.trim();
+  }
+  const realIp = req.headers?.['x-real-ip'];
+  if (realIp && typeof realIp === 'string' && !isPrivateIp(realIp)) {
+    return realIp.trim();
+  }
   const fwd = req.headers?.['x-forwarded-for'];
   if (fwd && typeof fwd === 'string') {
-    return fwd.split(',')[0].trim();
+    const parts = fwd.split(',').map((s) => s.trim()).filter(Boolean);
+    const publicIp = parts.find((ip) => !isPrivateIp(ip));
+    return publicIp || parts[0] || null;
   }
   return req.ip || req.connection?.remoteAddress || null;
+};
+
+const extractSearchQuery = (payload = {}, referrer = null) => {
+  const direct = cleanString(payload.search_query || payload.search_term || payload.query, 160);
+  if (direct) return direct;
+
+  const rawPaths = [payload.current_path, payload.page_path, payload.landing_url];
+  for (const p of rawPaths) {
+    if (!p || !String(p).includes('?')) continue;
+    try {
+      const qs = new URLSearchParams(String(p).split('?')[1]);
+      for (const k of ['q', 'search', 'keyword', 'query', 's', 'term']) {
+        const val = cleanString(qs.get(k), 160);
+        if (val) return val;
+      }
+    } catch (_) {}
+  }
+
+  if (referrer && String(referrer).includes('?')) {
+    try {
+      const u = new URL(String(referrer));
+      for (const k of ['q', 'p', 'query', 'search']) {
+        const val = cleanString(u.searchParams.get(k), 160);
+        if (val) return val;
+      }
+    } catch (_) {}
+  }
+  return null;
 };
 
 const sanitizePayloadObject = (obj) => {
@@ -276,6 +397,7 @@ const recordVisitEvent = async (rawPayload, req = {}) => {
   const utmCampaign = isEssentialOnly ? null : cleanString(payload.utm_campaign || signedAttr?.utm_campaign, 160);
   const utmContent = isEssentialOnly ? null : cleanString(payload.utm_content || signedAttr?.utm_content, 160);
   const utmTerm = isEssentialOnly ? null : cleanString(payload.utm_term || signedAttr?.utm_term, 160);
+  const searchQuery = isEssentialOnly ? null : extractSearchQuery(payload, payload.referrer || req.headers?.referer);
   const signedCampaignId = !isEssentialOnly && signedAttr?.cid && /^[a-f\d]{24}$/i.test(String(signedAttr.cid)) ? signedAttr.cid : null;
 
   const profileSync = await upsertDeduplicatedVisitorProfile({
@@ -350,6 +472,10 @@ const recordVisitEvent = async (rawPayload, req = {}) => {
     const isFormEvent = eventType === 'form_submit';
     const isEngaged = initialPageViews > 1 || initialDuration >= 10 || isFormEvent;
     const ipGeo = await resolveIpGeoLocation(clientIp);
+    const resolvedState = ipGeo?.state_name || cleanString(payload.state_name, 100) || null;
+    const resolvedCluster = ipGeo?.cluster_name || cleanString(payload.cluster_name, 100) || null;
+    const resolvedDistrict = ipGeo?.district_name || cleanString(payload.district_name, 100) || null;
+    const resolvedCity = ipGeo?.city_name || cleanString(payload.city_name, 100) || null;
 
     const createDoc = {
       website_key: websiteInfo.website_key,
@@ -363,6 +489,8 @@ const recordVisitEvent = async (rawPayload, req = {}) => {
       utm_campaign: utmCampaign,
       utm_content: utmContent,
       utm_term: utmTerm,
+      last_search_query: searchQuery || null,
+      search_queries: searchQuery ? [searchQuery] : [],
       landing_url: landingPath,
       page_path: currentPath,
       visited_pages: [currentPath],
@@ -372,10 +500,10 @@ const recordVisitEvent = async (rawPayload, req = {}) => {
       referrer,
       ip_address: clientIp,
       country_name: ipGeo?.country_name || null,
-      state_name: ipGeo?.state_name || cleanString(payload.state_name, 100) || null,
-      cluster_name: ipGeo?.cluster_name || cleanString(payload.cluster_name, 100) || null,
-      district_name: ipGeo?.district_name || cleanString(payload.district_name, 100) || null,
-      city_name: ipGeo?.city_name || cleanString(payload.district_name, 100) || null,
+      state_name: resolvedState,
+      cluster_name: resolvedCluster,
+      district_name: resolvedDistrict,
+      city_name: resolvedCity,
       user_agent: userAgent,
       device_type: deviceType,
       browser_language: cleanString(payload.browser_language, 32),
@@ -397,9 +525,18 @@ const recordVisitEvent = async (rawPayload, req = {}) => {
         ...(resolvedIdentity?.contactName ? { recipient_name: resolvedIdentity.contactName } : {}),
         ...(resolvedIdentity?.epcId ? { epc_id: resolvedIdentity.epcId } : {})
       });
+      const profileGeoSet = { last_seen_at: now };
+      if (ipGeo?.country_name) profileGeoSet.country_name = ipGeo.country_name;
+      if (resolvedState) profileGeoSet.state_name = resolvedState;
+      if (resolvedCluster) profileGeoSet.cluster_name = resolvedCluster;
+      if (resolvedDistrict) profileGeoSet.district_name = resolvedDistrict;
+      if (resolvedCity) profileGeoSet.city_name = resolvedCity;
+      if (searchQuery) profileGeoSet.last_search_query = searchQuery;
+      const profileUpdate = { $inc: { total_visits: 1 }, $set: profileGeoSet };
+      if (searchQuery) profileUpdate.$addToSet = { search_queries: searchQuery };
       await MarketingVisitorProfile.updateOne(
         { visitor_id: visitorId },
-        { $inc: { total_visits: 1 }, $set: { last_seen_at: now } }
+        profileUpdate
       ).catch(() => { });
       return {
         created: true,
@@ -443,8 +580,30 @@ const recordVisitEvent = async (rawPayload, req = {}) => {
   if (!targetDoc.utm_content && utmContent) updateSet.utm_content = utmContent;
   if (!targetDoc.utm_term && utmTerm) updateSet.utm_term = utmTerm;
   if (!targetDoc.referrer && referrer) updateSet.referrer = referrer;
+  if (searchQuery) updateSet.last_search_query = searchQuery;
+
+  // Backfill missing geo fields on subsequent events
+  if (!targetDoc.state_name || !targetDoc.district_name || !targetDoc.cluster_name || !targetDoc.city_name) {
+    const ipGeo = await resolveIpGeoLocation(clientIp || targetDoc.ip_address);
+    if (!targetDoc.country_name && ipGeo?.country_name) updateSet.country_name = ipGeo.country_name;
+    if (!targetDoc.state_name && (ipGeo?.state_name || payload.state_name)) {
+      updateSet.state_name = ipGeo?.state_name || cleanString(payload.state_name, 100);
+    }
+    if (!targetDoc.cluster_name && (ipGeo?.cluster_name || payload.cluster_name)) {
+      updateSet.cluster_name = ipGeo?.cluster_name || cleanString(payload.cluster_name, 100);
+    }
+    if (!targetDoc.district_name && (ipGeo?.district_name || payload.district_name)) {
+      updateSet.district_name = ipGeo?.district_name || cleanString(payload.district_name, 100);
+    }
+    if (!targetDoc.city_name && (ipGeo?.city_name || payload.city_name)) {
+      updateSet.city_name = ipGeo?.city_name || cleanString(payload.city_name, 100);
+    }
+  }
 
   const updateOps = { $set: updateSet };
+  if (searchQuery) {
+    updateOps.$addToSet = { search_queries: searchQuery };
+  }
 
   let nextPageViews = targetDoc.page_views || targetDoc.visit_count || 1;
   if (eventType === 'page_view') {
@@ -1060,20 +1219,32 @@ const linkLeadToVisit = async (tracking = {}, { lead_id, lead_model, form_key, w
       visitor_session_id: visitorSessionId,
     });
 
+    const clientIp = cleanString(extractClientIp(req), 80);
+    const ipGeo = await resolveIpGeoLocation(clientIp || existing?.ip_address);
+
     if (existing) {
-      await UtmVisit.updateOne(
-        { _id: existing._id },
-        {
-          $set: {
-            has_form_submitted: true,
-            form_key: cleanString(form_key || tracking?.form_key, 80) || existing.form_key || 'website_enquiry',
-            lead_id: lead_id || existing.lead_id,
-            lead_model: lead_model || existing.lead_model,
-            is_bounce: false,
-            last_touch_at: now,
-          },
-        }
-      );
+      const linkSet = {
+        has_form_submitted: true,
+        form_key: cleanString(form_key || tracking?.form_key, 80) || existing.form_key || 'website_enquiry',
+        lead_id: lead_id || existing.lead_id,
+        lead_model: lead_model || existing.lead_model,
+        is_bounce: false,
+        last_touch_at: now,
+      };
+      if (!existing.country_name && ipGeo?.country_name) linkSet.country_name = ipGeo.country_name;
+      if (!existing.state_name && (ipGeo?.state_name || tracking?.state_name)) {
+        linkSet.state_name = ipGeo?.state_name || cleanString(tracking?.state_name, 100);
+      }
+      if (!existing.cluster_name && (ipGeo?.cluster_name || tracking?.cluster_name)) {
+        linkSet.cluster_name = ipGeo?.cluster_name || cleanString(tracking?.cluster_name, 100);
+      }
+      if (!existing.district_name && (ipGeo?.district_name || tracking?.district_name)) {
+        linkSet.district_name = ipGeo?.district_name || cleanString(tracking?.district_name, 100);
+      }
+      if (!existing.city_name && (ipGeo?.city_name || tracking?.city_name)) {
+        linkSet.city_name = ipGeo?.city_name || cleanString(tracking?.city_name, 100);
+      }
+      await UtmVisit.updateOne({ _id: existing._id }, { $set: linkSet });
     } else {
       await UtmVisit.create({
         website_key: info.website_key,
@@ -1094,7 +1265,12 @@ const linkLeadToVisit = async (tracking = {}, { lead_id, lead_model, form_key, w
         duration_seconds: 0,
         is_bounce: false,
         referrer: normalizeReferrer(tracking?.referrer || req.headers?.referer, info.site_domain),
-        ip_address: cleanString(extractClientIp(req), 80),
+        ip_address: clientIp,
+        country_name: ipGeo?.country_name || null,
+        state_name: ipGeo?.state_name || cleanString(tracking?.state_name, 100) || null,
+        cluster_name: ipGeo?.cluster_name || cleanString(tracking?.cluster_name, 100) || null,
+        district_name: ipGeo?.district_name || cleanString(tracking?.district_name, 100) || null,
+        city_name: ipGeo?.city_name || cleanString(tracking?.city_name, 100) || null,
         user_agent: cleanString(req.headers?.['user-agent'], 500),
         device_type: detectDeviceType(tracking?.device_type, req.headers?.['user-agent']),
         has_form_submitted: true,

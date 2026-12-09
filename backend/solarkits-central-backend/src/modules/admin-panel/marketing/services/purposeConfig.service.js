@@ -304,7 +304,7 @@ const SUB_HEADING_CATALOG = [
       'Instant branded solar quotation PDF generator for end clients',
       'Priority WhatsApp & BDE account onboarding assistance'
     ],
-    cta_text: 'Complete EPC KYC Onboarding →',
+    cta_text: 'Complete EPC KYC →',
     destination_url: 'https://store.solarkits.in/?action=kyc&utm_source=solarkits_onboarding',
     primary_color: '#065f46',
     accent_color: '#10b981',
@@ -689,12 +689,12 @@ const DEFAULT_PURPOSE_CONFIGS = [
       'Generate branded customer solar quotes directly inside your portal',
       'Dedicated relationship manager support (+91 77779 39842)'
     ],
-    cta_text: 'Complete EPC KYC Onboarding',
+    cta_text: 'Complete EPC KYC',
     destination_url: 'https://store.solarkits.in/?action=kyc&utm_source=solarkits_onboarding',
     cta_buttons: [
       {
         button_key: 'complete_kyc',
-        label: 'Complete EPC KYC Onboarding',
+        label: 'Complete EPC KYC',
         button_type: 'primary',
         target_url: 'https://store.solarkits.in/?action=kyc&utm_source=solarkits_onboarding',
         link_source: 'website_form',

@@ -75,10 +75,10 @@ exports.create_state_request = async (req, res) => {
         // Find existing verified GST to match PAN
         const existingGst = (supplier.gst_list || []).find(g => g.is_verified && g.pan_number);
         const existingPan = existingGst?.pan_number || supplier.pan_number;
-        const isDev = process.env.NODE_ENV !== 'production';
+        const skipPanMatch = process.env.SKIP_PAN_MATCH === 'true';
         if (existingPan && existingPan !== newPan) {
-            if (isDev || existingPan === 'AAAAA1111A') {
-                console.warn(`[DEV/MOCK] Bypassing PAN validation mismatch in create_state_request: GSTIN PAN (${newPan}) vs Registered PAN (${existingPan})`);
+            if (skipPanMatch) {
+                console.warn(`[SKIP_PAN_MATCH] Bypassing PAN validation mismatch in create_state_request: GSTIN PAN (${newPan}) vs Registered PAN (${existingPan})`);
             } else {
                 return res.status(400).json({
                     status: 'error',
@@ -180,10 +180,10 @@ exports.add_gst = async (req, res) => {
         const newPan = formattedGstin.substring(2, 12);
         const existingGst = (supplier.gst_list || []).find(g => g.is_verified && g.pan_number);
         const existingPan = existingGst?.pan_number || supplier.pan_number;
-        const isDev = process.env.NODE_ENV !== 'production';
+        const skipPanMatch = process.env.SKIP_PAN_MATCH === 'true';
         if (existingPan && existingPan !== newPan) {
-            if (isDev || existingPan === 'AAAAA1111A') {
-                console.warn(`[DEV/MOCK] Bypassing PAN validation mismatch in add_gst: GSTIN PAN (${newPan}) vs Registered PAN (${existingPan})`);
+            if (skipPanMatch) {
+                console.warn(`[SKIP_PAN_MATCH] Bypassing PAN validation mismatch in add_gst: GSTIN PAN (${newPan}) vs Registered PAN (${existingPan})`);
             } else {
                 return res.status(400).json({
                     status: 'error',

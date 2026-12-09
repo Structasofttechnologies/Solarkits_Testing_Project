@@ -1,5 +1,7 @@
 const mongoose = require('mongoose');
 const axios = require('axios');
+const NodeCache = require('node-cache');
+const marketingAnalyticsCache = new NodeCache({ stdTTL: 45, checkperiod: 15 });
 const { validateLeadEmail, validateLeadPhone } = require('../../../../utils/leadValidation');
 const {
   MarketingCampaign,
@@ -509,6 +511,11 @@ const getMarketingResources = async (req, res) => {
 // ── 1. Dashboard Analytics (100% Real MongoDB Aggregation) ─────────────────
 const getDashboardAnalytics = async (req, res) => {
   try {
+    const cacheKey = 'mkt_dashboard_analytics_v1';
+    if (req.query.refresh !== 'true') {
+      const cached = marketingAnalyticsCache.get(cacheKey);
+      if (cached) return res.json(cached);
+    }
     const [
       campaigns,
       epcs,
@@ -994,7 +1001,7 @@ const getDashboardAnalytics = async (req, res) => {
         };
       });
 
-    res.json({
+    const payload = {
       success: true,
       data: {
         summary: {
@@ -1060,7 +1067,9 @@ const getDashboardAnalytics = async (req, res) => {
         uniqueLinksReport,
         campaignAttributedLeads
       }
-    });
+    };
+    marketingAnalyticsCache.set(cacheKey, payload);
+    res.json(payload);
   } catch (error) {
     console.error('❌ [Marketing] getDashboardAnalytics error:', error);
     res.status(500).json({ success: false, message: error.message });
@@ -2011,6 +2020,13 @@ const verifyWhatsAppWebhook = (req, res) => {
 };
 
 const handleWhatsAppWebhook = async (req, res) => {
+  const sig = req.headers['x-hub-signature-256'];
+  if (sig && process.env.META_APP_SECRET) {
+    const raw = Buffer.isBuffer(req.rawBody) ? req.rawBody : JSON.stringify(req.body || {});
+    if (!whatsappService.verifyMetaWebhookSignature(raw, sig)) {
+      return res.status(401).json({ success: false, message: 'Invalid Meta webhook signature' });
+    }
+  }
   // Acknowledge Meta immediately to prevent retries
   res.status(200).send('EVENT_RECEIVED');
   try {
@@ -2474,6 +2490,9 @@ const getCampaignLogs = async (req, res) => {
         phone: r.phone || '',
         source_type: r.source_type || 'epc_account',
         delivery_status: r.status || 'queued',
+        error_code: r.error_code || null,
+        error_message: r.error_message || null,
+        wa_message_id: r.wa_message_id || null,
         sent_at: r.sent_at || null,
         delivered_at: r.delivered_at || null,
         read_at: r.read_at || null,
@@ -3036,6 +3055,13 @@ const getActivityLogs = async (_req, res) => {
 const getTemplates = async (req, res) => {
   try {
     const { channel, wa_status, is_active, purpose, sub_heading } = req.query;
+    // Never show fake/static APPROVED status for WhatsApp templates not synced from Meta
+    if (!channel || channel === 'whatsapp') {
+      await MarketingTemplate.updateMany(
+        { channel: 'whatsapp', wa_status: 'APPROVED', $or: [{ meta_template_id: null }, { meta_template_id: '' }, { meta_template_id: { $exists: false } }] },
+        { $set: { wa_status: 'DRAFT' } }
+      ).catch(() => {});
+    }
     const filter = {};
     if (channel) filter.channel = channel;
     if (wa_status) filter.wa_status = wa_status;
@@ -3053,6 +3079,9 @@ const getTemplates = async (req, res) => {
 const createTemplate = async (req, res) => {
   try {
     const payload = { ...req.body };
+    if (payload.channel === 'whatsapp' && !payload.meta_template_id) {
+      payload.wa_status = 'DRAFT';
+    }
     if (req.user?.id && mongoose.Types.ObjectId.isValid(String(req.user.id))) {
       payload.created_by = req.user.id;
     }
@@ -3065,9 +3094,13 @@ const createTemplate = async (req, res) => {
 
 const updateTemplate = async (req, res) => {
   try {
+    const updatePayload = { ...req.body };
+    if (updatePayload.channel === 'whatsapp' && !updatePayload.meta_template_id && updatePayload.wa_status === 'APPROVED') {
+      updatePayload.wa_status = 'DRAFT';
+    }
     const template = await MarketingTemplate.findByIdAndUpdate(
       req.params.id,
-      { $set: req.body },
+      { $set: updatePayload },
       { new: true, runValidators: true }
     );
     if (!template) return res.status(404).json({ success: false, message: 'Template not found' });
@@ -3090,6 +3123,14 @@ const deleteTemplate = async (req, res) => {
 const patchTemplateStatus = async (req, res) => {
   try {
     const { wa_status, is_active } = req.body;
+    const existing = await MarketingTemplate.findById(req.params.id);
+    if (!existing) return res.status(404).json({ success: false, message: 'Template not found' });
+    if (existing.channel === 'whatsapp' && wa_status === 'APPROVED' && !existing.meta_template_id) {
+      return res.status(400).json({
+        success: false,
+        message: 'WhatsApp templates can only be marked APPROVED after Meta approval & sync.'
+      });
+    }
     const updateSet = {};
     if (wa_status) updateSet.wa_status = wa_status;
     if (is_active !== undefined) updateSet.is_active = Boolean(is_active);
@@ -3098,7 +3139,6 @@ const patchTemplateStatus = async (req, res) => {
       { $set: updateSet },
       { new: true, runValidators: true }
     );
-    if (!template) return res.status(404).json({ success: false, message: 'Template not found' });
     res.json({ success: true, data: template });
   } catch (error) {
     res.status(400).json({ success: false, message: error.message });
@@ -3140,14 +3180,29 @@ const testTemplate = async (req, res) => {
         templateId: template._id
       });
     } else {
-      const bodyText = emailService.interpolate(template.body_text || template.name, sampleVars);
-      result = await whatsappService.sendTextMessage({
-        senderId: sender_id || null,
-        to: test_target,
-        text: bodyText,
-        allowInactiveSender: true,
-        sourceType: 'template_test'
-      });
+      if (template.wa_template_name && template.wa_status === 'APPROVED') {
+        result = await whatsappService.sendTemplateMessage({
+          senderId: sender_id || null,
+          to: test_target,
+          templateName: template.wa_template_name,
+          language: template.language || 'en_US',
+          components: whatsappService.buildWhatsAppComponents(template, sampleVars),
+          allowInactiveSender: true,
+          sourceType: 'template_test',
+          templateId: template._id,
+          bypassGuardrails: true
+        });
+      } else {
+        const bodyText = emailService.interpolate(template.body_text || template.name, sampleVars);
+        result = await whatsappService.sendTextMessage({
+          senderId: sender_id || null,
+          to: test_target,
+          text: bodyText,
+          allowInactiveSender: true,
+          sourceType: 'template_test',
+          bypassGuardrails: true
+        });
+      }
     }
 
     template.last_tested_at = new Date();
@@ -3156,6 +3211,61 @@ const testTemplate = async (req, res) => {
     await template.save();
 
     res.json({ ...result, template });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+const submitTemplateToMeta = async (req, res) => {
+  try {
+    const template = await MarketingTemplate.findById(req.params.id);
+    if (!template || template.channel !== 'whatsapp') {
+      return res.status(404).json({ success: false, message: 'WhatsApp template not found.' });
+    }
+    const { sender_id = null } = req.body || {};
+    const result = await whatsappService.submitTemplateToMeta({ template: template.toObject(), senderId: sender_id });
+    if (result.success) {
+      template.wa_template_name = result.name;
+      template.language = result.language;
+      template.category = result.category;
+      template.wa_status = result.status || 'PENDING';
+      template.meta_template_id = result.metaTemplateId || template.meta_template_id;
+      template.last_synced_at = new Date();
+      template.last_error = null;
+      await template.save();
+    } else {
+      template.last_error = result.error || 'Meta template submission failed';
+      await template.save();
+    }
+    res.status(result.success ? 200 : 400).json({ ...result, template });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+const syncMetaTemplates = async (req, res) => {
+  try {
+    const { sender_id = null } = req.body || {};
+    const result = await whatsappService.syncTemplatesFromMeta({ senderId: sender_id });
+    res.status(result.success ? 200 : 400).json(result);
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+const getRegionLanguages = (req, res) => {
+  res.json({ success: true, data: whatsappService.REGION_LANGUAGE_CATALOG });
+};
+
+const suggestTemplateTranslation = async (req, res) => {
+  try {
+    const { body_text = '', target_language = 'hi', button_texts = [] } = req.body || {};
+    const result = await whatsappService.suggestTemplateTranslation({
+      bodyText: body_text,
+      targetLanguage: target_language,
+      buttonTexts: button_texts
+    });
+    res.json(result);
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -5195,6 +5305,10 @@ module.exports = {
   deleteTemplate,
   patchTemplateStatus,
   testTemplate,
+  submitTemplateToMeta,
+  syncMetaTemplates,
+  getRegionLanguages,
+  suggestTemplateTranslation,
   getFormMappings,
   updateFormMapping,
   bulkUpdateFormMappings,

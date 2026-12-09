@@ -96,6 +96,14 @@ const schema = new mongoose.Schema(
     trust_metrics: { type: [trustMetricSchema], default: [] },
     automation_rules: { type: [automationRuleSchema], default: [] },
     notification_configs: { type: [notificationConfigSchema], default: [] },
+    wa_controls: {
+      daily_promotional_cap: { type: Number, default: 1, min: 0 },
+      weekly_promotional_cap: { type: Number, default: 0, min: 0 }, // Legacy/optional; superseded by daily_promotional_cap
+      quiet_hours_enabled: { type: Boolean, default: true },
+      quiet_start_hour: { type: Number, default: 21, min: 0, max: 23 },
+      quiet_end_hour: { type: Number, default: 9, min: 0, max: 23 },
+      timezone: { type: String, default: 'Asia/Kolkata' }
+    },
     updated_by: { type: mongoose.Schema.Types.ObjectId, ref: 'cms_users', default: null }
   },
   {

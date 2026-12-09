@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import WhatsAppRegionLanguagePanel from './components/WhatsAppRegionLanguagePanel';
 import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import {
   FaBullhorn,
@@ -120,6 +121,7 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
     consent_breakdown: { email_consented: 0, whatsapp_consented: 0, total_accounts: 0, imported_leads: 0 }
   });
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [audienceChannelFilter, setAudienceChannelFilter] = useState('all');
   const [savingCampaign, setSavingCampaign] = useState(false);
   const [submitError, setSubmitError] = useState(null);
 
@@ -189,6 +191,8 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
     // Step 4: Creative & Message Template Studio
     templateMode: 'custom', // 'preset' | 'custom'
     selectedWhatsAppTemplateId: '',
+    wa_language_mode: 'fixed',
+    wa_state_language_map: {},
     selectedEmailTemplateId: '',
     emailSubject: '',
     emailPreviewText: '',
@@ -1358,6 +1362,8 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
         whatsapp_sender_id: /^[a-f\d]{24}$/i.test(String(formData.whatsapp_sender_id)) ? formData.whatsapp_sender_id : null,
         email_template_id: /^[a-f\d]{24}$/i.test(String(formData.selectedEmailTemplateId)) ? formData.selectedEmailTemplateId : null,
         whatsapp_template_id: /^[a-f\d]{24}$/i.test(String(formData.selectedWhatsAppTemplateId)) ? formData.selectedWhatsAppTemplateId : null,
+        wa_language_mode: formData.wa_language_mode || 'fixed',
+        wa_state_language_map: formData.wa_state_language_map || {},
         email_subject: resolvedEmailSubject,
         email_html_content: resolvedEmailHtml,
         email_subject_override: resolvedEmailSubject,
@@ -2424,15 +2430,41 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
 
                     <div>
                       <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider block mb-1">
-                        Search Specific Email / Name / Group
+                        Search / Pick by Phone, Email, Name or Group
                       </label>
-                      <input
-                        type="text"
-                        value={formData.audienceSearch || ''}
-                        onChange={(e) => setFormData((p) => ({ ...p, audienceSearch: e.target.value }))}
-                        placeholder="Search by name, email, phone, or tier..."
-                        className="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
-                      />
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          value={formData.audienceSearch || ''}
+                          onChange={(e) => setFormData((p) => ({ ...p, audienceSearch: e.target.value }))}
+                          placeholder="Type name, email, or 10-digit phone..."
+                          className="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
+                        />
+                        {(() => {
+                          const rawQ = String(formData.audienceSearch || '').trim();
+                          const digits10 = rawQ.replace(/\D/g, '').slice(-10);
+                          const isEmailQ = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawQ);
+                          const isPhoneQ = !isEmailQ && digits10.length === 10;
+                          if (!isEmailQ && !isPhoneQ) return null;
+                          const addVal = isEmailQ ? rawQ.toLowerCase() : digits10;
+                          return (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFormData((p) => ({
+                                  ...p,
+                                  selectedRecipientEmails: (p.selectedRecipientEmails || []).includes(addVal)
+                                    ? p.selectedRecipientEmails
+                                    : [...(p.selectedRecipientEmails || []), addVal]
+                                }))
+                              }
+                              className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold whitespace-nowrap cursor-pointer"
+                            >
+                              + Select {isPhoneQ ? 'Phone' : 'Email'}
+                            </button>
+                          );
+                        })()}
+                      </div>
                     </div>
                   </div>
 
@@ -2517,11 +2549,31 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
 
                   {/* Live Matching EPCs Preview Table */}
                   <div className="rounded-lg bg-slate-800/80 border border-slate-700 overflow-hidden">
-                    <div className="px-3 py-2 border-b border-slate-700 flex items-center justify-between text-[11px]">
+                    <div className="px-3 py-2 border-b border-slate-700 flex flex-wrap items-center justify-between gap-2 text-[11px]">
                       <span className="font-bold text-slate-200">
-                        Live Matching EPCs & Leads Preview (Showing {(audiencePreview?.sample_preview || []).length.toLocaleString('en-IN')} of {audienceCalculation.deduplicatedTotal.toLocaleString('en-IN')})
+                        Live Matching EPCs &amp; Leads Preview (Showing {(audiencePreview?.sample_preview || []).length.toLocaleString('en-IN')} of {audienceCalculation.deduplicatedTotal.toLocaleString('en-IN')})
                       </span>
-                      <span className="text-slate-400">Live MongoDB Query</span>
+                      <div className="flex flex-wrap items-center gap-1">
+                        {[
+                          { id: 'all', label: 'All' },
+                          { id: 'whatsapp', label: 'Has Phone (WA)' },
+                          { id: 'email', label: 'Has Email' },
+                          { id: 'both', label: 'Both' }
+                        ].map((f) => (
+                          <button
+                            key={f.id}
+                            type="button"
+                            onClick={() => setAudienceChannelFilter(f.id)}
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                              audienceChannelFilter === f.id
+                                ? 'bg-emerald-500 text-slate-950'
+                                : 'bg-slate-700 text-slate-300 hover:bg-slate-600'
+                            }`}
+                          >
+                            {f.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                     {previewLoading ? (
                       <div className="p-3 text-center text-[11px] text-slate-400">Querying live MongoDB audience...</div>
@@ -2539,19 +2591,33 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                               <th className="py-1.5 px-2.5">Name</th>
                               <th className="py-1.5 px-2.5">Email</th>
                               <th className="py-1.5 px-2.5">Phone</th>
+                              <th className="py-1.5 px-2.5">Channel</th>
                               <th className="py-1.5 px-2.5">Tier</th>
                               <th className="py-1.5 px-2.5">State / District</th>
                               <th className="py-1.5 px-2.5">Source</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-700/70 text-slate-200">
-                            {(audiencePreview?.sample_preview || []).map((rec, idx) => {
+                            {(audiencePreview?.sample_preview || [])
+                              .filter((rec) => {
+                                const hasE = Boolean(rec.email && String(rec.email).includes('@'));
+                                const hasP = String(rec.phone || '').replace(/\D/g, '').length >= 10;
+                                if (audienceChannelFilter === 'whatsapp') return hasP;
+                                if (audienceChannelFilter === 'email') return hasE;
+                                if (audienceChannelFilter === 'both') return hasE && hasP;
+                                return true;
+                              })
+                              .map((rec, idx) => {
                               const recEmail = String(rec.email || '').trim().toLowerCase();
-                              const isPicked = recEmail && (formData.selectedRecipientEmails || []).includes(recEmail);
+                              const recPhone10 = String(rec.phone || '').replace(/\D/g, '').slice(-10);
+                              const recKey = recEmail || (recPhone10.length === 10 ? recPhone10 : '');
+                              const hasE = Boolean(recEmail && recEmail.includes('@'));
+                              const hasP = recPhone10.length === 10;
+                              const isPicked = recKey && (formData.selectedRecipientEmails || []).includes(recKey);
                               return (
-                                <tr key={`${rec.epc_id || rec.lead_id || rec.segment_contact_id || rec.email || idx}`} className="hover:bg-slate-700/40">
+                                <tr key={`${rec.epc_id || rec.lead_id || rec.segment_contact_id || recKey || idx}`} className="hover:bg-slate-700/40">
                                   <td className="py-1.5 px-2.5">
-                                    {recEmail ? (
+                                    {recKey ? (
                                       <input
                                         type="checkbox"
                                         checked={Boolean(isPicked)}
@@ -2560,9 +2626,9 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                                             const curr = p.selectedRecipientEmails || [];
                                             return {
                                               ...p,
-                                              selectedRecipientEmails: curr.includes(recEmail)
-                                                ? curr.filter((e) => e !== recEmail)
-                                                : [...curr, recEmail]
+                                              selectedRecipientEmails: curr.includes(recKey)
+                                                ? curr.filter((e) => e !== recKey)
+                                                : [...curr, recKey]
                                             };
                                           })
                                         }
@@ -2574,6 +2640,17 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                                   <td className="py-1.5 px-2.5 font-semibold truncate max-w-[140px]">{rec.name || 'Solar Partner'}</td>
                                   <td className="py-1.5 px-2.5 font-mono text-[10px] truncate max-w-[150px]">{rec.email || '—'}</td>
                                   <td className="py-1.5 px-2.5 font-mono text-[10px]">{rec.phone || '—'}</td>
+                                  <td className="py-1.5 px-2.5">
+                                    <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                                      hasE && hasP
+                                        ? 'bg-emerald-500/20 text-emerald-300'
+                                        : hasP
+                                          ? 'bg-cyan-500/20 text-cyan-300'
+                                          : 'bg-blue-500/20 text-blue-300'
+                                    }`}>
+                                      {hasE && hasP ? 'Email + WA' : hasP ? 'WA Only' : 'Email Only'}
+                                    </span>
+                                  </td>
                                   <td className="py-1.5 px-2.5">
                                     <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-200 text-[10px] font-semibold">
                                       {rec.epc_tier || (rec.is_buyer ? 'Buyer EPC' : rec.is_verified ? 'Verified EPC' : 'Registered EPC')}
@@ -3100,7 +3177,7 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                         buttons: Array.isArray(sel.buttons)
                           ? sel.buttons.map((b, i) => ({
                             id: `btn_${i}`,
-                            type: b.type === 'PHONE_NUMBER' ? 'call' : 'url',
+                            type: b.type === 'PHONE_NUMBER' ? 'call' : b.type === 'QUICK_REPLY' ? 'quick_reply' : 'url',
                             text: b.text,
                             url: b.url,
                             phone: b.phone_number
@@ -3122,10 +3199,10 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                   >
                     <option value="">-- Use Custom WhatsApp Studio Message Below --</option>
                     {dbTemplates
-                      .filter((t) => t.channel === 'whatsapp' && (showAllPurposeTemplates || !t.purpose || t.purpose === formData.objective))
+                      .filter((t) => t.channel === 'whatsapp' && t.wa_status === 'APPROVED' && t.meta_template_id && (showAllPurposeTemplates || !t.purpose || t.purpose === formData.objective))
                       .map((t) => (
                         <option key={t._id} value={String(t._id)}>
-                          {t.name}{t.sub_heading ? ` — [${t.sub_heading}]` : ''}
+                          {t.name} ({t.language || 'en_US'}){t.sub_heading ? ` — [${t.sub_heading}]` : ''}
                         </option>
                       ))}
                   </select>
@@ -3136,19 +3213,38 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
 
           {/* Render Active Studio */}
           {(formData.channel === 'WHATSAPP' || (formData.channel === 'BOTH' && creativeChannelTab === 'WHATSAPP')) && (
-            <WhatsAppStudio
-              formData={formData}
-              setFormData={setFormData}
-              selectedKitObjects={selectedKitObjects}
-              allKitsCatalog={dynamicAreaKits}
-              warehousesList={warehousesList}
-              purpose={formData.objective}
-              subHeading={formData.subHeading}
-              purposeConfigs={purposeConfigs}
-              subHeadingCatalog={subHeadingCatalog}
-              platformProfile={platformProfile}
-              platformLinks={platformLinks}
-            />
+            <div className="space-y-4">
+              {formData.selectedWhatsAppTemplateId && (() => {
+                const chosenWa = dbTemplates.find((t) => String(t._id) === String(formData.selectedWhatsAppTemplateId));
+                const approvedLangs = dbTemplates
+                  .filter((t) => t.channel === 'whatsapp' && t.wa_template_name === chosenWa?.wa_template_name && t.wa_status === 'APPROVED')
+                  .map((t) => t.language);
+                return (
+                  <WhatsAppRegionLanguagePanel
+                    waLanguageMode={formData.wa_language_mode || 'fixed'}
+                    onChangeMode={(mode) => setFormData((p) => ({ ...p, wa_language_mode: mode }))}
+                    stateLanguageMap={formData.wa_state_language_map || {}}
+                    onChangeStateMap={(m) => setFormData((p) => ({ ...p, wa_state_language_map: m }))}
+                    targetStates={(formData.selectedStates || []).map((s) => s?.name || s).filter(Boolean)}
+                    approvedLanguages={approvedLangs.length > 0 ? approvedLangs : [chosenWa?.language || 'en_US']}
+                    defaultLanguage={chosenWa?.language || 'en_US'}
+                  />
+                );
+              })()}
+              <WhatsAppStudio
+                formData={formData}
+                setFormData={setFormData}
+                selectedKitObjects={selectedKitObjects}
+                allKitsCatalog={dynamicAreaKits}
+                warehousesList={warehousesList}
+                purpose={formData.objective}
+                subHeading={formData.subHeading}
+                purposeConfigs={purposeConfigs}
+                subHeadingCatalog={subHeadingCatalog}
+                platformProfile={platformProfile}
+                platformLinks={platformLinks}
+              />
+            </div>
           )}
 
           {(formData.channel === 'EMAIL' || (formData.channel === 'BOTH' && creativeChannelTab === 'EMAIL')) && (

@@ -150,10 +150,19 @@ export default function AudienceManagementPage() {
   const [isDragging, setIsDragging] = useState(false);
   const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
   const [hoveredArea, setHoveredArea] = useState(null);
-  const [tooltipPos, setTooltipPos] = useState({ x: 0, y: 0 });
+  const tooltipRef = useRef(null);
   const mapContainerRef = useRef(null);
   const mapWidth = 520;
   const mapHeight = 580;
+
+  // Pagination & debounced search to prevent main-thread freeze on 20k+ rows
+  const PAGE_SIZE = 50;
+  const [currentPage, setCurrentPage] = useState(1);
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search), 300);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   const [importFeedback, setImportFeedback] = useState(null);
 
@@ -163,7 +172,7 @@ export default function AudienceManagementPage() {
     setErrorMessage(null);
     try {
       const params = new URLSearchParams();
-      if (search.trim()) params.append('search', search.trim());
+      if (debouncedSearch.trim()) params.append('search', debouncedSearch.trim());
       if (selectedGroup !== 'ALL') params.append('epc_type', selectedGroup);
       if (selectedEpcSubtype !== 'ALL') params.append('epc_subtype', selectedEpcSubtype);
       if (selectedKitGroup !== 'ALL') params.append('group', selectedKitGroup);
@@ -185,7 +194,7 @@ export default function AudienceManagementPage() {
     } finally {
       setLoading(false);
     }
-  }, [search, selectedGroup, selectedEpcSubtype, selectedKitGroup, selectedState, selectedCluster, selectedWarehouse]);
+  }, [debouncedSearch, selectedGroup, selectedEpcSubtype, selectedKitGroup, selectedState, selectedCluster, selectedWarehouse]);
 
   const fetchSegmentsAndSuppression = useCallback(async () => {
     try {
@@ -271,20 +280,26 @@ export default function AudienceManagementPage() {
     return { projection: proj, pathGenerator: pathGen };
   }, [geoData, mapWidth, mapHeight]);
 
-  // Geo features
-  const { districtFeatures, stateBoundaries } = useMemo(() => {
-    if (!geoData?.features) return { districtFeatures: [], stateBoundaries: [] };
-    const dFeatures = [];
-    const sBoundaries = [];
+  // Geo features + precomputed SVG paths (computed once when geoData loads)
+  const { districtPaths, stateBoundaryPaths } = useMemo(() => {
+    if (!geoData?.features || !pathGenerator) {
+      return { districtPaths: [], stateBoundaryPaths: [] };
+    }
+    const dPaths = [];
+    const sPaths = [];
     for (const f of geoData.features) {
+      const d = pathGenerator(f);
+      if (!d) continue;
       if (f.properties?.district && f.properties.district.trim()) {
-        dFeatures.push(f);
+        const sName = f.properties?.st_nm || '';
+        const dName = f.properties?.district || '';
+        dPaths.push({ d, sName, dName, cleanState: clean(sName) });
       } else {
-        sBoundaries.push(f);
+        sPaths.push({ d });
       }
     }
-    return { districtFeatures: dFeatures, stateBoundaries: sBoundaries };
-  }, [geoData]);
+    return { districtPaths: dPaths, stateBoundaryPaths: sPaths };
+  }, [geoData, pathGenerator]);
 
   // Distinct Filter Lists (100% Dynamic from Live MongoDB Masters & Loaded Audiences)
   const availableStates = useMemo(() => {
@@ -293,6 +308,8 @@ export default function AudienceManagementPage() {
     audiences.forEach(a => { if (a.state) set.add(a.state); });
     return Array.from(set).sort();
   }, [liveStates, audiences]);
+
+  const availableStatesSet = useMemo(() => new Set(availableStates.map(clean)), [availableStates]);
 
   const availableClusters = useMemo(() => {
     const set = new Set();
@@ -380,6 +397,43 @@ export default function AudienceManagementPage() {
     });
   }, [audiences, search, selectedGroup, selectedEpcSubtype, selectedState, selectedCluster, selectedWarehouse]);
 
+  // Reset to page 1 when filters change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [search, selectedGroup, selectedEpcSubtype, selectedKitGroup, selectedState, selectedCluster, selectedWarehouse]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredAudiences.length / PAGE_SIZE));
+  const paginatedAudiences = useMemo(() => {
+    const start = (currentPage - 1) * PAGE_SIZE;
+    return filteredAudiences.slice(start, start + PAGE_SIZE);
+  }, [filteredAudiences, currentPage]);
+
+  // Pre-index hover stats by state & district in O(n) once so map hover is O(1)
+  const { stateHoverStats, districtHoverStats } = useMemo(() => {
+    const sMap = new Map();
+    const dMap = new Map();
+    const bump = (map, key, type, orders) => {
+      if (!key) return;
+      let entry = map.get(key);
+      if (!entry) {
+        entry = { buyer_epcs: 0, verified_epcs: 0, registered_epcs: 0, total_epcs: 0, total_orders: 0 };
+        map.set(key, entry);
+      }
+      entry.total_epcs++;
+      entry.total_orders += orders;
+      if (type === 'Buyer EPC') entry.buyer_epcs++;
+      else if (type === 'Verified EPC') entry.verified_epcs++;
+      else entry.registered_epcs++;
+    };
+    for (const a of audiences) {
+      const type = a.type || classifyEpc(a);
+      const orders = Number(a.lifetimeOrders) || 0;
+      bump(sMap, clean(a.state), type, orders);
+      bump(dMap, clean(a.district), type, orders);
+    }
+    return { stateHoverStats: sMap, districtHoverStats: dMap };
+  }, [audiences]);
+
   // Aggregated Cluster Map Metrics
   const clusterMapPoints = useMemo(() => {
     const clusterMap = new Map();
@@ -432,19 +486,19 @@ export default function AudienceManagementPage() {
       setHoveredArea(null);
       setPan({ x: e.clientX - dragStart.x, y: e.clientY - dragStart.y });
     }
-    if (mapContainerRef.current) {
+    if (mapContainerRef.current && tooltipRef.current) {
       const rect = mapContainerRef.current.getBoundingClientRect();
-      setTooltipPos({
-        x: e.clientX - rect.left,
-        y: e.clientY - rect.top
-      });
+      const tx = Math.min(Math.max(e.clientX - rect.left - 112, 10), mapWidth - 235);
+      const ty = Math.max(e.clientY - rect.top - 130, 10);
+      tooltipRef.current.style.left = `${tx}px`;
+      tooltipRef.current.style.top = `${ty}px`;
     }
   };
 
   const handleMapMouseUp = () => setIsDragging(false);
 
-  // Dynamic Hover Handler for any District or State polygon on the map
-  const handleHoverDistrict = (sName, dName) => {
+  // O(1) Dynamic Hover Handler for any District or State polygon on the map
+  const handleHoverDistrict = useCallback((sName, dName) => {
     if (isDragging) return;
     if (!sName && !dName) {
       setHoveredArea(null);
@@ -453,30 +507,20 @@ export default function AudienceManagementPage() {
 
     const cleanS = clean(sName);
     const cleanD = clean(dName);
-
-    const matchingEpcs = audiences.filter(a => {
-      const aState = clean(a.state);
-      const aCluster = clean(a.cluster);
-      return (cleanS && aState === cleanS) || (cleanD && (aCluster.includes(cleanD) || cleanD.includes(aCluster)));
-    });
+    const matched = (cleanD && districtHoverStats.get(cleanD)) || (cleanS && stateHoverStats.get(cleanS)) || null;
 
     const title = dName ? `${dName}` : sName;
-    const subtitle = dName && sName && dName !== sName ? sName : (matchingEpcs.length > 0 ? 'Active Solar Hub' : 'No Active EPCs');
+    const subtitle = dName && sName && dName !== sName ? sName : (matched ? 'Active Solar Hub' : 'No Active EPCs');
 
-    if (matchingEpcs.length > 0) {
-      const buyer = matchingEpcs.filter(a => (a.type || classifyEpc(a)) === 'Buyer EPC').length;
-      const verified = matchingEpcs.filter(a => (a.type || classifyEpc(a)) === 'Verified EPC').length;
-      const registered = matchingEpcs.filter(a => (a.type || classifyEpc(a)) === 'Registered EPC').length;
-      const totalOrders = matchingEpcs.reduce((acc, a) => acc + (Number(a.lifetimeOrders) || 0), 0);
-
+    if (matched && matched.total_epcs > 0) {
       setHoveredArea({
         title,
         subtitle,
-        buyer_epcs: buyer,
-        verified_epcs: verified,
-        registered_epcs: registered,
-        total_epcs: matchingEpcs.length,
-        total_orders: totalOrders,
+        buyer_epcs: matched.buyer_epcs,
+        verified_epcs: matched.verified_epcs,
+        registered_epcs: matched.registered_epcs,
+        total_epcs: matched.total_epcs,
+        total_orders: matched.total_orders,
         hasData: true
       });
     } else {
@@ -491,7 +535,7 @@ export default function AudienceManagementPage() {
         hasData: false
       });
     }
-  };
+  }, [isDragging, districtHoverStats, stateHoverStats]);
 
   // Dynamic Hover Handler for Cluster Pin markers
   const handleHoverCluster = (cluster) => {
@@ -758,33 +802,31 @@ export default function AudienceManagementPage() {
             ) : (
               <svg viewBox={`0 0 ${mapWidth} ${mapHeight}`} className="w-full h-full block">
                 <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
-                  {/* Districts Outline */}
-                  {districtFeatures.map((f, i) => {
-                    const sName = f.properties?.st_nm || '';
-                    const dName = f.properties?.district || '';
-                    const isStateActive = availableStates.some(st => clean(st) === clean(sName));
+                  {/* Districts Outline (precomputed paths, O(1) active state lookup) */}
+                  {districtPaths.map((item, i) => {
+                    const isStateActive = availableStatesSet.has(item.cleanState);
 
                     return (
                       <path
                         key={i}
-                        d={pathGenerator(f)}
+                        d={item.d}
                         fill={isStateActive ? '#e0e7ff' : '#f1f5f9'}
                         fillOpacity={isStateActive ? 0.75 : 0.5}
                         stroke="#cbd5e1"
                         strokeWidth={0.4 / zoom}
                         className="transition-colors hover:fill-indigo-300/60"
-                        onClick={() => handleStateClick(sName)}
-                        onMouseEnter={() => handleHoverDistrict(sName, dName)}
+                        onClick={() => handleStateClick(item.sName)}
+                        onMouseEnter={() => handleHoverDistrict(item.sName, item.dName)}
                         onMouseLeave={() => setHoveredArea(null)}
                       />
                     );
                   })}
 
-                  {/* State Outer Boundaries */}
-                  {stateBoundaries.map((s, idx) => (
+                  {/* State Outer Boundaries (precomputed paths) */}
+                  {stateBoundaryPaths.map((s, idx) => (
                     <path
                       key={`sb-${idx}`}
-                      d={pathGenerator(s)}
+                      d={s.d}
                       fill="none"
                       stroke="#475569"
                       strokeWidth={0.9 / zoom}
@@ -863,14 +905,12 @@ export default function AudienceManagementPage() {
               </svg>
             )}
 
-            {/* Floating Dynamic Area Tooltip */}
+            {/* Floating Dynamic Area Tooltip (positioned via ref to avoid re-renders) */}
             {hoveredArea && !isDragging && (
               <div
-                className="absolute z-20 pointer-events-none bg-slate-900/95 text-white p-2.5 rounded-2xl shadow-2xl border border-slate-700/80 text-xs backdrop-blur-md space-y-1.5 w-56 transition-all duration-75"
-                style={{
-                  left: `${Math.min(Math.max(tooltipPos.x - 112, 10), mapWidth - 235)}px`,
-                  top: `${Math.max(tooltipPos.y - 130, 10)}px`
-                }}
+                ref={tooltipRef}
+                className="absolute z-20 pointer-events-none bg-slate-900/95 text-white p-2.5 rounded-2xl shadow-2xl border border-slate-700/80 text-xs backdrop-blur-md space-y-1.5 w-56 transition-colors duration-75"
+                style={{ left: '16px', top: '16px' }}
               >
                 <div className="flex items-center justify-between border-b border-slate-700/80 pb-1">
                   <span className="font-extrabold text-xs text-indigo-300 truncate">{hoveredArea.title}</span>
@@ -1196,7 +1236,7 @@ export default function AudienceManagementPage() {
                         </td>
                       </tr>
                     ) : (
-                      filteredAudiences.map((item) => {
+                      paginatedAudiences.map((item) => {
                         const computedType = item.type || classifyEpc(item);
 
                         return (
@@ -1275,6 +1315,37 @@ export default function AudienceManagementPage() {
                   </tbody>
                 </table>
               </div>
+
+              {filteredAudiences.length > PAGE_SIZE && (
+                <div className="px-4 py-2.5 border-t border-slate-100 dark:border-slate-700 flex items-center justify-between text-xs text-slate-600 dark:text-slate-300 bg-slate-50/60 dark:bg-slate-900/30">
+                  <span>
+                    Showing <strong>{(currentPage - 1) * PAGE_SIZE + 1}</strong>–
+                    <strong>{Math.min(currentPage * PAGE_SIZE, filteredAudiences.length)}</strong> of{' '}
+                    <strong>{filteredAudiences.length}</strong> partners
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={currentPage <= 1}
+                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                      className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-white dark:hover:bg-slate-800 font-semibold cursor-pointer"
+                    >
+                      Prev
+                    </button>
+                    <span className="font-bold">
+                      Page {currentPage} / {totalPages}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={currentPage >= totalPages}
+                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                      className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-white dark:hover:bg-slate-800 font-semibold cursor-pointer"
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -1368,6 +1439,37 @@ export default function AudienceManagementPage() {
                   </tbody>
                 </table>
               </div>
+
+              {filteredAudiences.length > PAGE_SIZE && (
+                <div className="px-4 py-2.5 border-t border-slate-100 dark:border-slate-700 flex items-center justify-between text-xs text-slate-600 dark:text-slate-300 bg-slate-50/60 dark:bg-slate-900/30">
+                  <span>
+                    Showing <strong>{(currentPage - 1) * PAGE_SIZE + 1}</strong>–
+                    <strong>{Math.min(currentPage * PAGE_SIZE, filteredAudiences.length)}</strong> of{' '}
+                    <strong>{filteredAudiences.length}</strong> partners
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={currentPage <= 1}
+                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                      className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-white dark:hover:bg-slate-800 font-semibold cursor-pointer"
+                    >
+                      Prev
+                    </button>
+                    <span className="font-bold">
+                      Page {currentPage} / {totalPages}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={currentPage >= totalPages}
+                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                      className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-white dark:hover:bg-slate-800 font-semibold cursor-pointer"
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

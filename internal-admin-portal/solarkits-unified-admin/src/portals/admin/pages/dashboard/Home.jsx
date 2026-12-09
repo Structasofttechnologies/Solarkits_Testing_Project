@@ -484,6 +484,7 @@ export default function Home() {
         filters={filters}
         activeEpcDays={effectiveActiveEpcDays}
         bootstrapData={bootstrapData}
+        onArchived={() => loadDashboardData({ forceRefresh: true })}
       />
     </div>
   );
