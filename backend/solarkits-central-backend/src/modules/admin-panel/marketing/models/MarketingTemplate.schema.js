@@ -39,7 +39,12 @@ const schema = new mongoose.Schema(
     body_text: { type: String },
     footer_text: { type: String },
     buttons: [buttonSchema],
-    wa_status: { type: String, enum: ['APPROVED', 'PENDING', 'REJECTED', 'DRAFT'], default: 'APPROVED' },
+    wa_status: { type: String, enum: ['APPROVED', 'PENDING', 'REJECTED', 'PAUSED', 'DISABLED', 'DRAFT'], default: 'DRAFT' },
+    meta_template_id: { type: String, default: null, trim: true },
+    rejection_reason: { type: String, default: null, trim: true },
+    last_synced_at: { type: Date, default: null },
+    version: { type: Number, default: 1 },
+    sample_values: { type: mongoose.Schema.Types.Mixed, default: {} },
 
     // Dynamic variable tokens: e.g. ['{{name}}', '{{company}}', '{{kit_name}}', '{{price}}']
     dynamic_variables: [{ type: String }],

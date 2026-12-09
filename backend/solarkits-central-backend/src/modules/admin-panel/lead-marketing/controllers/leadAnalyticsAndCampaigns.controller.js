@@ -2,6 +2,8 @@ const mongoose = require('mongoose');
 const crypto = require('crypto');
 const XLSX = require('xlsx');
 const PDFDocument = require('pdfkit');
+const NodeCache = require('node-cache');
+const leadSegmentCache = new NodeCache({ stdTTL: 30, checkperiod: 10 });
 
 const {
   LeadMaster,
@@ -287,9 +289,18 @@ const getSegmentDashboard = async (req, res) => {
     }
     if (req.query.sync === 'true') await syncLiveConversions().catch(() => { });
 
+    const cacheKey = `seg_${segmentKey}_${JSON.stringify(req.query || {})}`;
+    if (req.query.sync !== 'true' && req.query.refresh !== 'true') {
+      const cached = leadSegmentCache.get(cacheKey);
+      if (cached) return res.json(cached);
+    }
+
     const filter = buildLeadFilterQuery({ ...req.query, primary_segment_key: segmentKey });
     const [rawLeads, liveClusters] = await Promise.all([
-      LeadMaster.find(filter).sort({ created_at: -1 }).lean(),
+      LeadMaster.find(filter)
+        .select('lead_id company_name contact_person mobile_number email state_name district_name cluster_name cluster_code primary_segment_key secondary_segment_key subgroup_names lead_source lead_status gst_number milestones created_at')
+        .sort({ created_at: -1 })
+        .lean(),
       FranchiseeCluster
         ? FranchiseeCluster.find({ deleted_at: null, is_active: true })
           .select('_id state_name status cluster_name cluster_code district_names color_code')
@@ -421,7 +432,7 @@ const getSegmentDashboard = async (req, res) => {
       }
     };
 
-    res.json({
+    const responsePayload = {
       success: true,
       data: {
         segment_key: segmentKey,
@@ -430,7 +441,9 @@ const getSegmentDashboard = async (req, res) => {
         cluster_masters: liveClusters,
         leads: visibleLeads
       }
-    });
+    };
+    leadSegmentCache.set(cacheKey, responsePayload);
+    res.json(responsePayload);
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -697,12 +710,20 @@ const resolveCampaignTargetLeads = async (targeting = {}) => {
 const previewCampaignAudience = async (req, res) => {
   try {
     const result = await resolveCampaignTargetLeads(req.body || {});
+    const emailEligibleCount = result.eligible.filter((l) => l.email && String(l.email).includes('@')).length;
+    const waEligibleCount = result.eligible.filter((l) => {
+      const ph = String(l.mobile_normalized || l.mobile_number || '').replace(/\D/g, '').slice(-10);
+      return ph.length === 10 && !l.wa_opted_out;
+    }).length;
     res.json({
       success: true,
       data: {
         eligible_count: result.eligible.length,
         suppressed_skipped: result.suppressedSkipped,
         no_email_skipped: result.noEmailSkipped,
+        no_phone_skipped: result.noPhoneSkipped || 0,
+        email_eligible_count: emailEligibleCount,
+        wa_eligible_count: waEligibleCount,
         sample: result.eligible.slice(0, 40)
       }
     });
@@ -877,14 +898,22 @@ const executeLeadCampaignDispatch = async (campaignId) => {
     if ((channel === 'whatsapp' || channel === 'both') && cleanPhone10.length === 10 && !lead.wa_opted_out) {
       const tplName = waTemplate?.wa_template_name || campaign.wa_template_name;
       if (tplName) {
+        const resolvedTpl = await whatsappService.resolveRegionalTemplateVersion({
+          baseTemplate: waTemplate,
+          templateName: tplName,
+          defaultLanguage: waTemplate?.language || campaign.wa_template_language || 'en_US',
+          stateName: lead.state_name || '',
+          waLanguageMode: campaign.wa_language_mode || 'fixed',
+          stateLanguageMap: campaign.wa_state_language_map || {}
+        });
         waRes = await whatsappService.sendTemplateMessage({
           senderId: waSender?._id || campaign.whatsapp_sender_id || null,
           to: cleanPhone10,
-          templateName: tplName,
-          language: waTemplate?.language || campaign.wa_template_language || 'en',
-          components: whatsappService.buildWhatsAppComponents(waTemplate, vars),
+          templateName: resolvedTpl.templateName,
+          language: resolvedTpl.language,
+          components: whatsappService.buildWhatsAppComponents(resolvedTpl.template || waTemplate, vars),
           campaignId: campaign._id,
-          templateId: waTemplate?._id || null,
+          templateId: resolvedTpl.template?._id || waTemplate?._id || null,
           leadId: lead._id,
           recipientName: lead.contact_person || lead.company_name,
           sourceType: 'campaign'
@@ -915,10 +944,10 @@ const executeLeadCampaignDispatch = async (campaignId) => {
         { _id: recipient._id },
         {
           $set: {
-            status: 'delivered',
+            status: emailOk ? 'delivered' : 'sent',
             provider_message_id: sendRes?.messageId || null,
             sent_at: new Date(),
-            delivered_at: new Date(),
+            delivered_at: emailOk ? new Date() : null,
             ...(waRes ? {
               wa_status: waOk ? (waRes.simulated ? 'simulated' : 'sent') : 'failed',
               wa_message_id: waRes.messageId || null,
@@ -1043,6 +1072,8 @@ const createLeadCampaign = async (req, res) => {
       whatsapp_template_id: mongoose.Types.ObjectId.isValid(String(b.whatsapp_template_id || '')) ? b.whatsapp_template_id : null,
       wa_template_name: String(b.wa_template_name || '').trim(),
       wa_template_language: String(b.wa_template_language || 'en').trim(),
+      wa_language_mode: b.wa_language_mode === 'region_mapped' ? 'region_mapped' : 'fixed',
+      wa_state_language_map: b.wa_state_language_map && typeof b.wa_state_language_map === 'object' ? b.wa_state_language_map : {},
       whatsapp_body_override: String(b.whatsapp_body_override || '').trim(),
       subject: String(b.subject || '').trim(),
       preview_text: b.preview_text || '',
@@ -1146,6 +1177,8 @@ const updateLeadCampaign = async (req, res) => {
           whatsapp_template_id: mongoose.Types.ObjectId.isValid(String(b.whatsapp_template_id || '')) ? b.whatsapp_template_id : null,
           wa_template_name: String(b.wa_template_name ?? existing.wa_template_name ?? '').trim(),
           wa_template_language: String(b.wa_template_language ?? existing.wa_template_language ?? 'en').trim(),
+          wa_language_mode: b.wa_language_mode === 'region_mapped' ? 'region_mapped' : (existing.wa_language_mode || 'fixed'),
+          wa_state_language_map: b.wa_state_language_map !== undefined ? b.wa_state_language_map : (existing.wa_state_language_map || {}),
           whatsapp_body_override: String(b.whatsapp_body_override ?? existing.whatsapp_body_override ?? '').trim(),
           subject: String(b.subject || '').trim(),
           preview_text: b.preview_text || '',

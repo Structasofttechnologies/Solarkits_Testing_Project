@@ -1,16 +1,11 @@
-const nodemailer = require('nodemailer');
+const { createSmtpTransporter, getOtpFromHeader } = require('../../../utils/smtpTransporter');
 
-const transporter = nodemailer.createTransport({
-  service: 'gmail',
+const transporter = createSmtpTransporter({
   pool: true,
   maxConnections: 5,
   connectionTimeout: 8000,
   greetingTimeout: 8000,
   socketTimeout: 10000,
-  auth: {
-    user: process.env.EMAIL_USER,
-    pass: process.env.EMAIL_PASS,
-  },
 });
 
 const sendOTP = async (to, title = "Your Verification Code", message = "Use this OTP to verify your account:", customOtp = null) => {
@@ -18,9 +13,10 @@ const sendOTP = async (to, title = "Your Verification Code", message = "Use this
     const otp = customOtp || Math.floor(100000 + Math.random() * 900000).toString();
 
     await transporter.sendMail({
-      from: `"No Reply" <${process.env.EMAIL_USER}>`,
+      from: getOtpFromHeader('SolarKits'),
       to,
       subject: 'Your OTP Code',
+      text: `${title}\n\n${message}\n\nYour OTP Code: ${otp}\n\nThis code will expire in 3 minutes.`,
       html: `
         <div style="font-family: Arial, sans-serif; text-align: center;">
           <h2>${title}</h2>
@@ -52,7 +48,7 @@ const sendOTP = async (to, title = "Your Verification Code", message = "Use this
 const send_mail = async (to, subject, message) => {
   try {
     await transporter.sendMail({
-      from: `"No Reply" <${process.env.EMAIL_USER}>`,
+      from: getOtpFromHeader('SolarKits'),
       to,
       subject,
       html: message,

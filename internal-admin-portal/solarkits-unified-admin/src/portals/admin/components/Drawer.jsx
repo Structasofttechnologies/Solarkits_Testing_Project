@@ -109,6 +109,27 @@ function NavigationDrawer({
   const location = useLocation();
   const navigate = useNavigate();
   const { pipelineStatus, sidebarCounts } = usePipelineStatus();
+  const [seenMap, setSeenMap] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("admin_sidebar_seen_map") || "{}");
+    } catch {
+      return {};
+    }
+  });
+
+  const markKeysAsSeen = (keys) => {
+    const valid = keys.filter(Boolean);
+    if (valid.length === 0) return;
+    const now = Date.now();
+    setSeenMap((prev) => {
+      const next = { ...prev };
+      valid.forEach((k) => { next[k] = now; });
+      try {
+        localStorage.setItem("admin_sidebar_seen_map", JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
 
   const getItemBadgeInfo = (item, isSubItem = false) => {
     if (!item) return null;
@@ -128,12 +149,14 @@ function NavigationDrawer({
       let subTotal = 0;
       let subPending = 0;
       let hasUrgent = false;
+      let subUseGrey = false;
       for (const sub of item.subMenu) {
         const subInfo = getItemBadgeInfo(sub, true);
         if (subInfo) {
           subTotal += Number(subInfo.total ?? subInfo.count ?? 0);
           subPending += Number(subInfo.pending ?? (subInfo.isUrgent ? subInfo.count : 0));
           if (subInfo.isUrgent || subPending > 0) hasUrgent = true;
+          if (subInfo.useGrey) subUseGrey = true;
         }
       }
       if (subTotal > 0 || subPending > 0) {
@@ -143,7 +166,8 @@ function NavigationDrawer({
           count: subTotal,
           hasPendingDot: hasUrgent,
           isUrgent: hasUrgent,
-          tooltip: `${subTotal} total • ${subPending} new/pending in ${item.name}`,
+          useGrey: subUseGrey,
+          tooltip: `${subTotal} active/pending${subPending > 0 ? ` • ${subPending} new/unseen` : ''} in ${item.name}`,
         };
       }
       // If subTotal is 0, check if parent has a direct count in sidebarCounts
@@ -204,8 +228,25 @@ function NavigationDrawer({
             if (typeof data === "number" && data > 0) {
               count = data;
               tooltip = `${count} active item(s)`;
-            } else if (data && typeof data === "object" && Number(data.count) > 0) {
-              count = Number(data.count);
+            } else if (data && typeof data === "object" && (Number(data.count) > 0 || Array.isArray(data.recent_timestamps))) {
+              count = Number(data.count) || 0;
+              if (Array.isArray(data.recent_timestamps)) {
+                const seenKey = item.badgeKey || item.step || lastSegment || k;
+                const lastSeenMs = Number(seenMap[seenKey] || seenMap[k] || (Date.now() - 24 * 60 * 60 * 1000));
+                const unseenCount = data.recent_timestamps.filter((ts) => {
+                  const t = new Date(ts).getTime();
+                  return Number.isFinite(t) && t > lastSeenMs;
+                }).length;
+                return {
+                  total: count,
+                  pending: unseenCount,
+                  count,
+                  hasPendingDot: unseenCount > 0,
+                  isUrgent: unseenCount > 0,
+                  useGrey: Boolean(data.use_grey),
+                  tooltip: data.tooltip || `${count} active/pending${unseenCount > 0 ? ` • ${unseenCount} unseen new` : ""}`,
+                };
+              }
               if (data.new_count !== undefined && data.new_count !== null) {
                 const newCount = Number(data.new_count) || 0;
                 return {
@@ -514,6 +555,11 @@ function NavigationDrawer({
 
     traverse(menuItems);
 
+    if (activeLeafItem) {
+      const lastSeg = activeLeafItem.path ? activeLeafItem.path.split("/").filter(Boolean).pop() : null;
+      markKeysAsSeen([activeLeafItem.badgeKey, activeLeafItem.step, lastSeg]);
+    }
+
     if (Object.keys(activeParents).length > 0) {
       setOpenMenus((prev) => {
         const nextOpen = { ...prev };
@@ -574,6 +620,7 @@ function NavigationDrawer({
                           total={badgeInfo.total ?? (badgeInfo.isUrgent ? null : badgeInfo.count)}
                           pending={badgeInfo.pending ?? (badgeInfo.isUrgent ? badgeInfo.count : 0)}
                           label={badgeInfo.tooltip}
+                          useGrey={Boolean(badgeInfo.useGrey)}
                         />
                       )}
                       {badgeInfo?.hasPendingDot && !badgeInfo?.isUrgent && !badgeInfo?.pending && (
@@ -598,6 +645,8 @@ function NavigationDrawer({
                     whileHover={{ scale: 1.01 }}
                     whileTap={{ scale: 0.99 }}
                     onClick={() => {
+                      const lastSeg = item.path ? item.path.split("/").filter(Boolean).pop() : null;
+                      markKeysAsSeen([item.badgeKey, item.step, lastSeg]);
                       if (isMobile && setIsOpen) setIsOpen(false);
                     }}
                     title={item.name}
@@ -627,6 +676,7 @@ function NavigationDrawer({
                           total={badgeInfo.total ?? (badgeInfo.isUrgent ? null : badgeInfo.count)}
                           pending={badgeInfo.pending ?? (badgeInfo.isUrgent ? badgeInfo.count : 0)}
                           label={badgeInfo.tooltip}
+                          useGrey={Boolean(badgeInfo.useGrey)}
                         />
                       )}
                       {badgeInfo?.hasPendingDot && !badgeInfo?.isUrgent && !badgeInfo?.pending && !isLeafActive && (

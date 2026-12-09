@@ -25,9 +25,9 @@ function DeveloperPortalInner() {
     <>
       <Routes>
         <Route path='/*' element={<ProtectedRoutes />}>
-          {/* Redirect SaaS product solar-shop to the real solar shop dashboard */}
-          <Route path='solar-shop/*' element={<Navigate to="/admin-panel/solar-shop/india/home" replace />} />
-          <Route path='solar-shop' element={<Navigate to="/admin-panel/solar-shop/india/home" replace />} />
+          {/* Keep /developer-panel/solar-shop inside Developer Panel instead of bouncing to Admin Panel */}
+          <Route path='solar-shop/*' element={<Navigate to="/developer-panel/home" replace />} />
+          <Route path='solar-shop' element={<Navigate to="/developer-panel/home" replace />} />
           <Route path='*' element={<Suspense fallback={<Loader />}><Dashboard /></Suspense>} />
         </Route>
       </Routes>

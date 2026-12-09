@@ -166,19 +166,19 @@ export default function SeoOverviewDashboard() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Link
-            to="/admin-panel/seo/websites"
+            to="/seo-panel/websites"
             className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
             Websites & Pages
           </Link>
           <Link
-            to="/admin-panel/seo/goals"
+            to="/seo-panel/goals"
             className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
             Set SEO Goals
           </Link>
           <Link
-            to="/admin-panel/seo/integrations"
+            to="/seo-panel/integrations"
             className="px-3 py-2 rounded-lg bg-[#263880] text-white text-xs font-semibold hover:bg-[#1e2d66]"
           >
             Integrations ({connectedCount}/{(data?.integrations || []).length})
@@ -374,7 +374,7 @@ export default function SeoOverviewDashboard() {
         <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-4 overflow-x-auto">
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-sm font-bold text-slate-800">Page-wise Goal Achievement & Performance</h2>
-            <Link to="/admin-panel/seo/goals" className="text-xs text-[#263880] font-medium hover:underline">
+            <Link to="/seo-panel/goals" className="text-xs text-[#263880] font-medium hover:underline">
               Manage Page Goals →
             </Link>
           </div>

@@ -20,10 +20,14 @@ function TabLoader() {
   );
 }
 
-export default function ApproveNewEPC({ moduleUniqueId = "ADM_APPROVE_EPC" }) {
-  const [activeTab, setActiveTab] = useState("self_registered");
+export default function ApproveNewEPC({ moduleUniqueId = "ADM_APPROVE_EPC", initialTab = "self_registered" }) {
+  const [activeTab, setActiveTab] = useState(initialTab);
   const [gstSummary, setGstSummary] = useState({ total_pending: 0, checkout_urgent_count: 0 });
   const [showCheckoutPopup, setShowCheckoutPopup] = useState(false);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
 
   useEffect(() => {
     let mounted = true;

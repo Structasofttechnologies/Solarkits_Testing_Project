@@ -7,6 +7,25 @@ import { clearUser } from "./auth.slice";
 // Thunks
 // ─────────────────────────────────────────────────────────────────
 
+export const detectLocationByIp = createAsyncThunk(
+  "solar/detectLocationByIp",
+  async (_, { getState, rejectWithValue }) => {
+    try {
+      const { slice, auth_slice } = getState();
+      if (slice.locationSource === "manual" || slice.locationSource === "account") {
+        return { skipped: true };
+      }
+      if (auth_slice?.user?.primaryLocation?.district) {
+        return { skipped: true };
+      }
+      const response = await axiosInstance.get("/india/v1/geo/ip-location");
+      return response.data;
+    } catch (error) {
+      return rejectWithValue(error.response?.data?.message || "IP location detection failed");
+    }
+  }
+);
+
 export const fetchCart = createAsyncThunk(
   "solar/fetchCart",
   async (_, { getState, dispatch, rejectWithValue }) => {
@@ -214,6 +233,26 @@ const slice = createSlice({
         return localStorage.getItem("selectedPincode") || null;
       } catch (e) {
         return null;
+      }
+    })(),
+    locationSource: (() => {
+      try {
+        const saved = localStorage.getItem("locationSource");
+        if (saved) return saved;
+        if (localStorage.getItem("selectedDistrict") || localStorage.getItem("selectedPincode")) {
+          return "manual";
+        }
+        return null;
+      } catch (e) {
+        return null;
+      }
+    })(),
+    locationPopupDismissCount: (() => {
+      try {
+        const val = parseInt(localStorage.getItem("locationPopupDismissCount") || "0", 10);
+        return Number.isFinite(val) ? val : 0;
+      } catch (e) {
+        return 0;
       }
     })(),
   },
@@ -876,6 +915,8 @@ const slice = createSlice({
           localStorage.removeItem("selectedDistrict");
         }
         state.pendingLocationChange = null;
+        state.locationSource = "manual";
+        localStorage.setItem("locationSource", "manual");
         if (clearCartOnChange) {
           state.cart = [];
           state.cartDistrictId = null;
@@ -885,7 +926,7 @@ const slice = createSlice({
     },
 
     setSelectedLocation: (state, action) => {
-      const { selectedState, selectedDistrict, selectedPincode } = action.payload;
+      const { selectedState, selectedDistrict, selectedPincode, source = "manual" } = action.payload;
       state.selectedState = selectedState;
       state.selectedDistrict = selectedDistrict;
       if (selectedPincode !== undefined) {
@@ -905,6 +946,19 @@ const slice = createSlice({
         localStorage.setItem("selectedDistrict", JSON.stringify(selectedDistrict));
       } else {
         localStorage.removeItem("selectedDistrict");
+      }
+      if (source) {
+        state.locationSource = source;
+        localStorage.setItem("locationSource", source);
+      }
+    },
+
+    incrementLocationPopupDismiss: (state) => {
+      state.locationPopupDismissCount = (state.locationPopupDismissCount || 0) + 1;
+      try {
+        localStorage.setItem("locationPopupDismissCount", String(state.locationPopupDismissCount));
+      } catch (e) {
+        // ignore storage errors
       }
     },
 
@@ -967,6 +1021,29 @@ const slice = createSlice({
       .addCase(getAvailableKitData.rejected, (state, action) => {
         state.status = "failed";
         state.error = action.error.message;
+      })
+      .addCase(detectLocationByIp.fulfilled, (state, action) => {
+        const data = action.payload;
+        if (!data || data.skipped || !data.success || !data.state || !data.district) return;
+        if (state.locationSource === "manual" || state.locationSource === "account") return;
+
+        state.selectedState = data.state;
+        state.selectedDistrict = data.district;
+        state.selectedPincode = data.pincode || null;
+        state.locationSource = "ip";
+
+        try {
+          localStorage.setItem("selectedState", JSON.stringify(data.state));
+          localStorage.setItem("selectedDistrict", JSON.stringify(data.district));
+          if (data.pincode) {
+            localStorage.setItem("selectedPincode", data.pincode);
+          } else {
+            localStorage.removeItem("selectedPincode");
+          }
+          localStorage.setItem("locationSource", "ip");
+        } catch (e) {
+          // ignore storage errors
+        }
       })
       .addCase(fetchShopHierarchy.fulfilled, (state, action) => {
         state.shopHierarchy = Array.isArray(action.payload) ? action.payload : [];
@@ -1142,6 +1219,7 @@ export const {
   updateBulkCartVariant,
   clearBulkCart,
   setSelectedLocation,
+  incrementLocationPopupDismiss,
   setPendingLocationChange,
   clearPendingLocationChange,
   commitLocationChange,

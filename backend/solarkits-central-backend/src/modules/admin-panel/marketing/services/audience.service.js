@@ -325,6 +325,7 @@ const resolveAudience = async (inputConfig = {}) => {
     import_batch_id = null,
     require_consent = true,
     selected_recipient_emails = [],
+    selected_recipient_phones = [],
     recipient_limit = null,
     audience_search = '',
     scope = '',
@@ -401,21 +402,21 @@ const resolveAudience = async (inputConfig = {}) => {
         lmExcluded++;
         continue;
       }
-      if (chLower === 'whatsapp' && !cleanPhone10) {
+      if (chLower === 'whatsapp' && (!cleanPhone10 || lm.wa_opted_out || (require_consent && lm.whatsapp_consent !== true))) {
         lmExcluded++;
         continue;
       }
-      if (chLower === 'both' && !cleanEmail && !cleanPhone10) {
+      if (chLower === 'both' && !cleanEmail && (!cleanPhone10 || lm.wa_opted_out)) {
         lmExcluded++;
         continue;
       }
 
-      const dedupKey = cleanEmail ? `e:${cleanEmail}` : `p:${cleanPhone10}`;
+      const dedupKey = chLower === 'whatsapp' ? `p:${cleanPhone10}` : (cleanEmail ? `e:${cleanEmail}` : `p:${cleanPhone10}`);
       if (lmSeen.has(dedupKey)) continue;
       lmSeen.add(dedupKey);
 
       if (cleanEmail) lmEmailCount++;
-      if (cleanPhone10) lmWaCount++;
+      if (cleanPhone10 && lm.whatsapp_consent === true && !lm.wa_opted_out) lmWaCount++;
 
       lmRecipients.push({
         recipient_id: String(lm._id),
@@ -431,7 +432,7 @@ const resolveAudience = async (inputConfig = {}) => {
         group_names: lm.group_names || [],
         subgroup_names: lm.subgroup_names || [],
         has_email_consent: Boolean(cleanEmail),
-        has_whatsapp_consent: Boolean(cleanPhone10),
+        has_whatsapp_consent: Boolean(cleanPhone10 && lm.whatsapp_consent === true && !lm.wa_opted_out),
         status: 'queued'
       });
     }
@@ -443,6 +444,14 @@ const resolveAudience = async (inputConfig = {}) => {
         [r.name, r.email, r.phone, r.state_name, r.district_name, r.epc_tier, r.source_type]
           .some((v) => String(v || '').toLowerCase().includes(q))
       );
+    }
+
+    if (selectedEmailSet.size > 0 || selectedPhoneSet.size > 0) {
+      finalLmRecipients = finalLmRecipients.filter((r) => {
+        const em = normalizeEmail(r.email);
+        const ph = normalizePhone10(r.phone);
+        return matchesSelectedFilter(em, ph);
+      });
     }
 
     const uncappedLm = finalLmRecipients.length;
@@ -488,11 +497,25 @@ const resolveAudience = async (inputConfig = {}) => {
     ? lead_sources.map((s) => String(s || '').trim()).filter(Boolean)
     : [];
 
+  const rawSelectedList = [
+    ...(Array.isArray(selected_recipient_emails) ? selected_recipient_emails : []),
+    ...(Array.isArray(selected_recipient_phones) ? selected_recipient_phones : [])
+  ];
   const selectedEmailSet = new Set(
-    (Array.isArray(selected_recipient_emails) ? selected_recipient_emails : [])
-      .map((e) => normalizeEmail(e))
-      .filter(isValidEmail)
+    rawSelectedList.map((e) => normalizeEmail(e)).filter(isValidEmail)
   );
+  const selectedPhoneSet = new Set(
+    rawSelectedList
+      .filter((v) => !String(v || '').includes('@'))
+      .map((v) => normalizePhone10(v))
+      .filter((p) => p.length >= 10)
+  );
+  const matchesSelectedFilter = (emailVal, phone10Val) => {
+    if (selectedEmailSet.size === 0 && selectedPhoneSet.size === 0) return true;
+    const matchEmail = isValidEmail(emailVal) && selectedEmailSet.has(emailVal);
+    const matchPhone = String(phone10Val || '').length >= 10 && selectedPhoneSet.has(phone10Val);
+    return matchEmail || matchPhone;
+  };
 
   const validSegmentIds = Array.isArray(segment_ids)
     ? segment_ids.filter((id) => id && mongoose.Types.ObjectId.isValid(String(id))).map((id) => new mongoose.Types.ObjectId(String(id)))
@@ -664,7 +687,7 @@ const resolveAudience = async (inputConfig = {}) => {
           if (!territoryOk) continue;
         }
 
-        if (selectedEmailSet.size > 0 && (!isValidEmail(cleanEmail) || !selectedEmailSet.has(cleanEmail))) {
+        if (!matchesSelectedFilter(cleanEmail, cleanPhone10)) {
           excludedCount++;
           continue;
         }
@@ -972,7 +995,7 @@ const resolveAudience = async (inputConfig = {}) => {
         const rawPhone = candidate.phone || '';
         const cleanPhone10 = normalizePhone10(rawPhone);
 
-        if (selectedEmailSet.size > 0 && (!isValidEmail(cleanEmail) || !selectedEmailSet.has(cleanEmail))) {
+        if (!matchesSelectedFilter(cleanEmail, cleanPhone10)) {
           excludedCount++;
           return;
         }
@@ -1207,7 +1230,7 @@ const resolveAudience = async (inputConfig = {}) => {
       const cleanEmail = normalizeEmail(contact.email);
       const cleanPhone10 = normalizePhone10(contact.phone_normalized || contact.phone);
 
-      if (selectedEmailSet.size > 0 && (!isValidEmail(cleanEmail) || !selectedEmailSet.has(cleanEmail))) {
+      if (!matchesSelectedFilter(cleanEmail, cleanPhone10)) {
         excludedCount++;
         continue;
       }

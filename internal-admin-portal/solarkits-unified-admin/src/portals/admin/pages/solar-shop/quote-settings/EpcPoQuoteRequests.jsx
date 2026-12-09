@@ -302,26 +302,32 @@ export default function EpcPoQuoteRequests() {
 
       {/* 3 Channel Tabs */}
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
-        {CHANNELS.map((ch) => (
-          <button
-            key={ch.key}
-            onClick={() => setActiveChannel(ch.key)}
-            className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer transition ${
-              activeChannel === ch.key
-                ? "bg-slate-900 text-white shadow-sm"
-                : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-50"
-            }`}
-          >
-            <span>{ch.label}</span>
-            <span
-              className={`px-2 py-0.5 rounded-full text-[11px] ${
-                activeChannel === ch.key ? "bg-orange-500 text-white" : "bg-slate-100 text-slate-700"
+        {CHANNELS.map((ch) => {
+          const rawVal = channelCounts[ch.key];
+          const countVal = typeof rawVal === "object" && rawVal !== null ? (rawVal.pending ?? rawVal.total ?? 0) : (Number(rawVal) || 0);
+          return (
+            <button
+              key={ch.key}
+              onClick={() => setActiveChannel(ch.key)}
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
+                activeChannel === ch.key
+                  ? "bg-slate-900 text-white shadow-sm"
+                  : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
               }`}
             >
-              {channelCounts[ch.key] || 0}
-            </span>
-          </button>
-        ))}
+              <span>{ch.label}</span>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                  activeChannel === ch.key
+                    ? "bg-orange-500 text-white"
+                    : "bg-slate-200 text-slate-700"
+                }`}
+              >
+                {countVal}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
       {/* Filters */}

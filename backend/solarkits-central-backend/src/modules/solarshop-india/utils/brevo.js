@@ -1,13 +1,23 @@
 const axios = require('axios');
-const { sendOTP: nodemailerSendOTP } = require('./nodemailer');
+const { send_mail } = require('./nodemailer');
+const { getOtpFromEmail } = require('../../../utils/smtpTransporter');
 
 /**
- * Send Transactional Email using Brevo (Sendinblue) API v3
- * Fallback to Nodemailer if Brevo API fails or key is missing.
+ * Send Transactional Email using Hostinger SMTP (primary for OTPs) or Brevo API v3.
  */
 const sendBrevoEmail = async ({ to, subject, htmlContent, senderName, senderEmail }) => {
+    // Prefer Hostinger SMTP directly when SMTP_HOST & SMTP_USER are configured
+    if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
+        try {
+            await send_mail(to, subject, htmlContent);
+            return { success: true, provider: 'hostinger-smtp' };
+        } catch (smtpErr) {
+            console.error('[Hostinger SMTP Error]', smtpErr.message);
+        }
+    }
+
     const apiKey = process.env.BREVO_API_KEY || process.env.SENDINBLUE_API_KEY;
-    const fromEmail = senderEmail || process.env.BREVO_SENDER_EMAIL || process.env.EMAIL_USER || 'support@solarkits.com';
+    const fromEmail = senderEmail || getOtpFromEmail();
     const fromName = senderName || process.env.BREVO_SENDER_NAME || 'SolarKits Security';
 
     if (apiKey && apiKey.trim().length > 10) {
@@ -47,10 +57,8 @@ const sendBrevoEmail = async ({ to, subject, htmlContent, senderName, senderEmai
 
     // Nodemailer fallback
     try {
-        if (nodemailerSendOTP) {
-            await nodemailerSendOTP(to, subject, htmlContent, fromName);
-            return { success: true, provider: 'nodemailer' };
-        }
+        await send_mail(to, subject, htmlContent);
+        return { success: true, provider: 'nodemailer' };
     } catch (fallbackErr) {
         console.error('[Email Fallback Error]', fallbackErr.message);
     }
@@ -108,7 +116,7 @@ const sendPinResetOtpEmail = async (email, otp, companyName = 'Solar EPC Partner
             </div>
             <!-- Footer -->
             <div style="background-color: #f8fafc; padding: 18px; text-align: center; border-top: 1px solid #f1f5f9; font-size: 11px; color: #94a3b8;">
-              <p style="margin: 0;">Sent via Brevo API to <strong>${email}</strong></p>
+              <p style="margin: 0;">Sent to <strong>${email}</strong></p>
               <p style="margin: 4px 0 0 0;">&copy; ${new Date().getFullYear()} SolarKits. All rights reserved.</p>
             </div>
           </div>
@@ -120,7 +128,7 @@ const sendPinResetOtpEmail = async (email, otp, companyName = 'Solar EPC Partner
         subject,
         htmlContent,
         senderName: 'SolarKits Security',
-        senderEmail: process.env.BREVO_SENDER_EMAIL || process.env.EMAIL_USER,
+        senderEmail: getOtpFromEmail(),
     });
 };
 

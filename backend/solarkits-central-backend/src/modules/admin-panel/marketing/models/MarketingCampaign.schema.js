@@ -106,6 +106,8 @@ const campaignSchema = new mongoose.Schema(
     repeat_frequency: { type: String, enum: ['daily', 'weekly', 'monthly', 'custom'], default: 'daily' },
     send_time: { type: String, default: '10:00' },
     timezone: { type: String, default: 'Asia/Kolkata' },
+    wa_language_mode: { type: String, enum: ['fixed', 'region_mapped'], default: 'fixed' },
+    wa_state_language_map: { type: mongoose.Schema.Types.Mixed, default: {} },
 
     // Financial & Goal Targets
     budget: { type: Number, default: 0 },

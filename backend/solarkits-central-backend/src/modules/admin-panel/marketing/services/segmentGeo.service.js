@@ -195,14 +195,45 @@ const DISTRICT_SPELLING_ALIASES = {
   amd: 'ahmedabad',
   pnq: 'pune',
   ngp: 'nagpur',
-  nsk: 'nashik'
+  nsk: 'nashik',
+  lakhimpurkheri: 'kheri',
+  farukkhabad: 'farrukhabad',
+  bulandshahar: 'bulandshahr',
+  santkabirnagar: 'santkabeernagar',
+  sankabirnagar: 'santkabeernagar',
+  roparrupnagar: 'rupnagar',
+  fgs: 'fatehgarhsahib',
+  ferozpur: 'ferozepur',
+  firozpur: 'ferozepur',
+  srimukatsarsahib: 'srimuktsarsahib',
+  muktsar: 'srimuktsarsahib',
+  nellore: 'spsrnellore',
+  sripottisriramulunellore: 'spsrnellore',
+  spsnellore: 'spsrnellore',
+  vijayawada: 'ntr',
+  rajahmendravaram: 'eastgodavari',
+  rajahmundry: 'eastgodavari',
+  tirupathi: 'tirupati',
+  praksam: 'prakasam',
+  ongole: 'prakasam',
+  srisatyasai: 'srisathyasai',
+  parvatipuram: 'parvathipurammanyam',
+  parvathipuram: 'parvathipurammanyam',
+  viluppuram: 'villupuram',
+  tiruvallur: 'thiruvallur',
+  kancheepuram: 'kanchipuram',
+  tiruvarur: 'thiruvarur',
+  thoothukudi: 'tuticorin',
+  thoothukkudi: 'tuticorin',
+  kanyakumari: 'kanniyakumari',
+  nilgiris: 'thenilgiris'
 };
 
 const cleanGeoToken = (val) => {
   const base = String(val || '')
     .toLowerCase()
     .replace(/bhoomi/g, 'bhumi')
-    .replace(/\b(district|dist|region|division|cluster|urban|rural|city|taluka|tehsil|state)\b/g, ' ')
+    .replace(/\b(district|dist|region|division|cluster|urban|rural|city|taluka|tehsil|state|dvvnl|kesco|pvvnl|mvvnl|puvvnl|npcl|uppcl|msedcl|dgvcl|mgvcl|pgvcl|ugvcl|bescom|mescom|hescom|gescom|cesc|tangedco|apepdcl|apspdcl|tsspdcl|tsnpdcl|pspcl|uhbvn|dhbvn)\b/g, ' ')
     .replace(/[^a-z0-9]/g, '');
   return DISTRICT_SPELLING_ALIASES[base] || base;
 };

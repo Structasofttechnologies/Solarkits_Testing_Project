@@ -318,6 +318,98 @@ const get_performance_dashboard = async (req, res) => {
     const ninetyDaysAgo = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
 
     const performanceRows = [];
+    const clusterIds = clusters.map(c => c._id);
+    const franchiseeIds = [...new Set(clusters.map(c => c.assigned_franchisee_id?._id).filter(Boolean))];
+    const allDistrictIds = [...new Set(clusters.flatMap(c => c.district_ids || []).filter(Boolean))];
+
+    const startOfMonth = new Date(currentYear, currentMonth - 1, 1);
+    const endOfMonth = new Date(currentYear, currentMonth, 0, 23, 59, 59);
+
+    const [goals, allApprovedEpcs, fpoAgg] = await Promise.all([
+      clusterIds.length > 0
+        ? FranchiseeClusterGoal.find({
+            cluster_id: { $in: clusterIds },
+            financial_year: fy,
+            deleted_at: null,
+          }).lean()
+        : [],
+      franchiseeIds.length > 0 || allDistrictIds.length > 0
+        ? EpcAccount.find({
+            $or: [
+              ...(franchiseeIds.length > 0
+                ? [{ onboarded_by_reseller_id: { $in: franchiseeIds } }, { primary_reseller_id: { $in: franchiseeIds } }]
+                : []),
+              ...(allDistrictIds.length > 0 ? [{ districts: { $in: allDistrictIds } }] : []),
+            ],
+            status: 'approved',
+            deleted_at: null,
+            is_archived: { $ne: true },
+          })
+            .select('_id onboarded_by_reseller_id primary_reseller_id districts last_activity_at')
+            .lean()
+        : [],
+      franchiseeIds.length > 0
+        ? FpoOrder.aggregate([
+            {
+              $match: {
+                reseller_id: { $in: franchiseeIds },
+                status: { $in: validStatuses },
+              },
+            },
+            {
+              $group: {
+                _id: '$reseller_id',
+                annualKits: { $sum: { $ifNull: ['$total_kits_count', { $ifNull: ['$total_quantity', 1] }] } },
+                annualRevenuePaise: { $sum: { $ifNull: ['$total_amount_paise', 0] } },
+                monthlyKits: {
+                  $sum: {
+                    $cond: [
+                      { $and: [{ $gte: ['$created_at', startOfMonth] }, { $lte: ['$created_at', endOfMonth] }] },
+                      { $ifNull: ['$total_kits_count', { $ifNull: ['$total_quantity', 1] }] },
+                      0,
+                    ],
+                  },
+                },
+                monthlyRevenuePaise: {
+                  $sum: {
+                    $cond: [
+                      { $and: [{ $gte: ['$created_at', startOfMonth] }, { $lte: ['$created_at', endOfMonth] }] },
+                      { $ifNull: ['$total_amount_paise', 0] },
+                      0,
+                    ],
+                  },
+                },
+              },
+            },
+          ])
+        : [],
+    ]);
+
+    const goalByCluster = new Map(goals.map(g => [String(g.cluster_id), g]));
+    const fpoByFranchisee = new Map(fpoAgg.map(r => [String(r._id), r]));
+
+    // Pre-index EPCs by reseller ID and by district ID to preserve exact $or semantics in O(1)
+    const epcsByReseller = new Map();
+    const epcsByDistrict = new Map();
+    for (const epc of allApprovedEpcs) {
+      if (epc.onboarded_by_reseller_id) {
+        const k = String(epc.onboarded_by_reseller_id);
+        if (!epcsByReseller.has(k)) epcsByReseller.set(k, []);
+        epcsByReseller.get(k).push(epc);
+      }
+      if (epc.primary_reseller_id && String(epc.primary_reseller_id) !== String(epc.onboarded_by_reseller_id)) {
+        const k = String(epc.primary_reseller_id);
+        if (!epcsByReseller.has(k)) epcsByReseller.set(k, []);
+        epcsByReseller.get(k).push(epc);
+      }
+      if (Array.isArray(epc.districts)) {
+        for (const dId of epc.districts) {
+          const dk = String(dId);
+          if (!epcsByDistrict.has(dk)) epcsByDistrict.set(dk, []);
+          epcsByDistrict.get(dk).push(epc);
+        }
+      }
+    }
 
     for (const clu of clusters) {
       const franchisee = clu.assigned_franchisee_id;
@@ -328,12 +420,7 @@ const get_performance_dashboard = async (req, res) => {
         }
       }
 
-      // Fetch goals for this cluster and FY
-      const goal = await FranchiseeClusterGoal.findOne({
-        cluster_id: clu._id,
-        financial_year: fy,
-        deleted_at: null,
-      }).lean();
+      const goal = goalByCluster.get(String(clu._id));
 
       const epcGoal = goal?.annual_epc_goal || 0;
       const liveEpcGoal = goal?.annual_live_epc_goal || 0;
@@ -354,54 +441,34 @@ const get_performance_dashboard = async (req, res) => {
       let annualRevenueActual = 0;
 
       if (franchisee) {
-        // EPC counts
-        const approvedEpcs = await EpcAccount.find({
-          $or: [
-            { onboarded_by_reseller_id: franchisee._id },
-            { primary_reseller_id: franchisee._id },
-            { districts: { $in: clu.district_ids } },
-          ],
-          status: 'approved',
-          deleted_at: null,
-          is_archived: { $ne: true },
-        }).lean();
+        const seenEpcIds = new Set();
+        let liveCnt = 0;
+        const collectEpc = (epc) => {
+          const id = String(epc._id);
+          if (seenEpcIds.has(id)) return;
+          seenEpcIds.add(id);
+          if (epc.last_activity_at && new Date(epc.last_activity_at) >= ninetyDaysAgo) liveCnt++;
+        };
+        (epcsByReseller.get(String(franchisee._id)) || []).forEach(collectEpc);
+        (clu.district_ids || []).forEach(dId => {
+          (epcsByDistrict.get(String(dId)) || []).forEach(collectEpc);
+        });
 
-        epcActual = approvedEpcs.length;
-        liveEpcActual = approvedEpcs.filter(
-          e => e.last_activity_at && new Date(e.last_activity_at) >= ninetyDaysAgo
-        ).length;
+        epcActual = seenEpcIds.size;
+        liveEpcActual = liveCnt;
 
         aggregateEpcActual += epcActual;
         aggregateLiveEpcActual += liveEpcActual;
 
-        // Monthly orders
-        const startOfMonth = new Date(currentYear, currentMonth - 1, 1);
-        const endOfMonth = new Date(currentYear, currentMonth, 0, 23, 59, 59);
-
-        const monthlyOrders = await FpoOrder.find({
-          reseller_id: franchisee._id,
-          status: { $in: validStatuses },
-          created_at: { $gte: startOfMonth, $lte: endOfMonth },
-        }).lean();
-
-        for (const ord of monthlyOrders) {
-          actualKitsThisMonth += Number(ord.total_kits_count || ord.total_quantity || 1);
-          actualRevenueThisMonth += Number((ord.total_amount_paise || 0) / 100);
+        const ordStats = fpoByFranchisee.get(String(franchisee._id));
+        if (ordStats) {
+          actualKitsThisMonth = Number(ordStats.monthlyKits || 0);
+          actualRevenueThisMonth = Number((ordStats.monthlyRevenuePaise || 0) / 100);
+          annualKitsActual = Number(ordStats.annualKits || 0);
+          annualRevenueActual = Number((ordStats.annualRevenuePaise || 0) / 100);
         }
 
         aggregateMonthlyKitActual += actualKitsThisMonth;
-
-        // Annual orders
-        const allOrders = await FpoOrder.find({
-          reseller_id: franchisee._id,
-          status: { $in: validStatuses },
-        }).lean();
-
-        for (const ord of allOrders) {
-          annualKitsActual += Number(ord.total_kits_count || ord.total_quantity || 1);
-          annualRevenueActual += Number((ord.total_amount_paise || 0) / 100);
-        }
-
         aggregateAnnualRevenue += annualRevenueActual;
       }
 

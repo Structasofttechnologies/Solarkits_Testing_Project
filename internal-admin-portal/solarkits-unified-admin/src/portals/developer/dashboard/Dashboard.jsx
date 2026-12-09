@@ -99,10 +99,8 @@ export default function Dashboard() {
 
   useEffect(() => {
     const normalizedPath = location.pathname.replace(/\/$/, "");
-    if (normalizedPath === "/developer-panel") {
+    if (normalizedPath === "/developer-panel" || normalizedPath.startsWith("/developer-panel/solar-shop")) {
       navigate("/developer-panel/home", { replace: true });
-    } else if (normalizedPath.startsWith("/developer-panel/solar-shop")) {
-      navigate("/admin-panel/solar-shop/india/home", { replace: true });
     }
   }, [location.pathname, navigate]);
 

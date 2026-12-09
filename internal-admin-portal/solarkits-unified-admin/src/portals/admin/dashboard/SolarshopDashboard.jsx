@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { FaHome, FaUserCheck, FaUsers, FaUserShield, FaLayerGroup, FaFileInvoiceDollar, FaCoins, FaToggleOn, FaWallet, FaBoxes, FaStore, FaPercent, FaTruck, FaAward, FaHandshake, FaFilePdf, FaGraduationCap, FaBook, FaExchangeAlt, FaReceipt, FaClipboardCheck, FaMoneyBillWave, FaWarehouse, FaChartLine, FaCreditCard, FaClipboardList, FaLandmark, FaGlobe } from "react-icons/fa";
+import { FaHome, FaUserCheck, FaUsers, FaUserShield, FaLayerGroup, FaFileInvoiceDollar, FaCoins, FaToggleOn, FaWallet, FaBoxes, FaStore, FaPercent, FaTruck, FaAward, FaHandshake, FaFilePdf, FaGraduationCap, FaBook, FaExchangeAlt, FaReceipt, FaClipboardCheck, FaMoneyBillWave, FaWarehouse, FaChartLine, FaCreditCard, FaClipboardList, FaLandmark, FaGlobe, FaShieldAlt } from "react-icons/fa";
 import { HiCube } from "react-icons/hi";
 import { useSelector, useDispatch } from "react-redux";
 import { setAlert } from "../features/alert.slice";
@@ -181,6 +181,13 @@ const menus = [
                     path: "/admin-panel/solar-shop/approve-new-epc",
                     unique_id: "ADM_APPROVE_EPC",
                     badgeKey: "approve-new-epc"
+                },
+                {
+                    name: "GST Verifications",
+                    icon: <FaShieldAlt />,
+                    path: "/admin-panel/solar-shop/gst-verifications",
+                    unique_id: "ADM_APPROVE_EPC",
+                    badgeKey: "gst-verifications"
                 },
                 {
                     name: "Website EPC Leads & Inquiries",
@@ -706,7 +713,8 @@ const menus = [
                     name: "EPC PO Quote Requests",
                     icon: <FiFileText />,
                     path: "/admin-panel/solar-shop/quote-settings/po-quotes",
-                    unique_id: "00000000"
+                    unique_id: "00000000",
+                    badgeKey: "po-quotes"
                 },
                 {
                     name: "Quote Analytics",
@@ -1026,7 +1034,17 @@ export default function SolarShopDashboard() {
                                         element={
                                             <PermissionGuard requiredUniqueId="ADM_APPROVE_EPC">
                                                 <Suspense fallback={<Loader text="Loading content..." />}>
-                                                    <ApproveNewEPC moduleUniqueId="ADM_APPROVE_EPC" />
+                                                    <ApproveNewEPC moduleUniqueId="ADM_APPROVE_EPC" initialTab="self_registered" />
+                                                </Suspense>
+                                            </PermissionGuard>
+                                        }
+                                    />
+                                    <Route
+                                        path="/gst-verifications"
+                                        element={
+                                            <PermissionGuard requiredUniqueId="ADM_APPROVE_EPC">
+                                                <Suspense fallback={<Loader text="Loading GST Verifications..." />}>
+                                                    <ApproveNewEPC moduleUniqueId="ADM_APPROVE_EPC" initialTab="gst_verifications" />
                                                 </Suspense>
                                             </PermissionGuard>
                                         }
@@ -1170,7 +1188,17 @@ export default function SolarShopDashboard() {
                                         element={
                                             <PermissionGuard requiredUniqueId="ADM_APPROVE_EPC">
                                                 <Suspense fallback={<Loader text="Loading content..." />}>
-                                                    <ApproveNewEPC moduleUniqueId="ADM_APPROVE_EPC" />
+                                                    <ApproveNewEPC moduleUniqueId="ADM_APPROVE_EPC" initialTab="self_registered" />
+                                                </Suspense>
+                                            </PermissionGuard>
+                                        }
+                                    />
+                                    <Route
+                                        path="/:countryName/gst-verifications"
+                                        element={
+                                            <PermissionGuard requiredUniqueId="ADM_APPROVE_EPC">
+                                                <Suspense fallback={<Loader text="Loading GST Verifications..." />}>
+                                                    <ApproveNewEPC moduleUniqueId="ADM_APPROVE_EPC" initialTab="gst_verifications" />
                                                 </Suspense>
                                             </PermissionGuard>
                                         }

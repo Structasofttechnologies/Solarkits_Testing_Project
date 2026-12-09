@@ -172,6 +172,7 @@ export default function Login() {
         setSelectedLocation({
           selectedState: user.primaryLocation.state,
           selectedDistrict: user.primaryLocation.district,
+          source: "account"
         })
       );
     }
@@ -392,9 +393,12 @@ export default function Login() {
         dispatch(
           setAlert({
             type: "success",
+            title: "OTP Sent",
             message:
               res.data.message ||
               `OTP sent to registered email ${res.data.masked_email || ""}`,
+            hint: "Can't find the email OTP in your Inbox? Your OTP email may also go to your Spam / Junk folder — please check there as well.",
+            duration: 8000,
           })
         );
       }

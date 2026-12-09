@@ -8,6 +8,7 @@ const GeoLevel1 = require('../../models/geolocation_db/geo_level_1.schema');
 const GeoLevel2 = require('../../models/geolocation_db/geo_level_2.schema');
 const EpcType = require('../../../admin-panel/models/india_solarshop_db/epc_types.schema');
 const { validateGstStateMatch } = require('../../../../utils/gstStateCodes');
+const { buildPhoneVariants, normalizePhone10, handleDuplicateKeyError } = require('../../../../utils/identity.util');
 const { promoteMatchingSegmentLeads } = require('../../../admin-panel/marketing/services/segmentPromotion.service');
 
 /**
@@ -69,19 +70,8 @@ const get_epc_profile = async (req, res) => {
     for (const gst of gstRecords) {
       const sIdStr = gst.state_id?.toString();
       const stateDoc = sIdStr ? geoMap.get(sIdStr) : null;
-      if (gst.verification_status === 'pending_admin') {
-        if (sIdStr) pendingStateIdsFound.add(sIdStr);
-        pendingVerificationStates.push({
-          id: gst._id,
-          state_id: sIdStr,
-          state_name: stateDoc ? stateDoc.name : 'Unknown State',
-          gst_number: gst.gst_number,
-          verification_status: 'pending_admin',
-          verification_context: gst.verification_context || 'multi_state_profile',
-          created_at: gst.created_at,
-          is_verified: false,
-        });
-      } else {
+      const isGstVerified = ['verified_automatic', 'verified_admin'].includes(gst.verification_status);
+      if (isGstVerified) {
         if (sIdStr) stateIdsFound.add(sIdStr);
         onboardedStates.push({
           id: gst._id,
@@ -91,6 +81,18 @@ const get_epc_profile = async (req, res) => {
           verification_status: gst.verification_status || 'verified_admin',
           created_at: gst.created_at,
           is_verified: true,
+        });
+      } else {
+        if (sIdStr) pendingStateIdsFound.add(sIdStr);
+        pendingVerificationStates.push({
+          id: gst._id,
+          state_id: sIdStr,
+          state_name: stateDoc ? stateDoc.name : 'Unknown State',
+          gst_number: gst.gst_number,
+          verification_status: gst.verification_status || 'pending_admin',
+          verification_context: gst.verification_context || 'multi_state_profile',
+          created_at: gst.created_at,
+          is_verified: false,
         });
       }
     }
@@ -366,20 +368,31 @@ const onboard_state_gst = async (req, res) => {
       });
     }
 
-    // Check duplicate GST under a DIFFERENT company
-    if (account.company_id) {
-      const conflictGst = await EpcCompanyGst.findOne({
-        gst_number: formattedGst,
-        company_id: { $ne: account.company_id },
-        deleted_at: null
+    // Check duplicate GST across EpcCompanyGst and EpcAccount (even if account.company_id is null)
+    const conflictGst = await EpcCompanyGst.findOne({
+      gst_number: formattedGst,
+      ...(account.company_id ? { company_id: { $ne: account.company_id } } : {}),
+      deleted_at: null
+    }).lean();
+    if (conflictGst) {
+      return res.status(409).json({
+        success: false,
+        message: `GST number ${formattedGst} is already registered under another entity.`
       });
-      if (conflictGst) {
-        return res.status(409).json({
-          success: false,
-          message: `GST number ${formattedGst} is already registered under another entity.`
-        });
-      }
+    }
+    const conflictAccountGst = await EpcAccount.findOne({
+      gstin: formattedGst,
+      _id: { $ne: account._id },
+      deleted_at: null
+    }).lean();
+    if (conflictAccountGst) {
+      return res.status(409).json({
+        success: false,
+        message: `GST number ${formattedGst} is already linked to another EPC account.`
+      });
+    }
 
+    if (account.company_id) {
       // Check that GSTIN is DIFFERENT from GSTINs already registered in other states for THIS company
       const ownExistingGst = await EpcCompanyGst.findOne({
         company_id: account.company_id,
@@ -406,18 +419,25 @@ const onboard_state_gst = async (req, res) => {
       }
     }
 
-    // If account doesn't have a company yet, create one
+    // If account doesn't have a company yet, find by email or create one
     let companyId = account.company_id;
     if (!companyId) {
-      const company = await EpcCompany.create({
-        name: trade_name || legal_name || account.name,
-        legal_name: legal_name || account.name,
-        brand_name: trade_name || null,
-        email: account.email,
-        source: 'verified',
-        working_states: [state_id]
-      });
-      companyId = company._id;
+      const existingCompany = account.email
+        ? await EpcCompany.findOne({ email: account.email.trim().toLowerCase(), deleted_at: null })
+        : null;
+      if (existingCompany) {
+        companyId = existingCompany._id;
+      } else {
+        const company = await EpcCompany.create({
+          name: trade_name || legal_name || account.name,
+          legal_name: legal_name || account.name,
+          brand_name: trade_name || null,
+          email: account.email,
+          source: 'verified',
+          working_states: [state_id]
+        });
+        companyId = company._id;
+      }
       account.company_id = companyId;
     } else {
       const company = await EpcCompany.findById(companyId);
@@ -927,11 +947,22 @@ const create_epc_user = async (req, res) => {
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    const existing = await EpcAccount.findOne({ email: cleanEmail, deleted_at: null });
+    const phoneVariants = buildPhoneVariants(whatsapp);
+    const cleanPhone10 = normalizePhone10(whatsapp) || whatsapp.trim();
+    const existing = await EpcAccount.findOne({
+      deleted_at: null,
+      $or: [
+        { email: cleanEmail },
+        ...(phoneVariants.length ? [{ whatsapp: { $in: phoneVariants } }, { registered_whatsapp: { $in: phoneVariants } }] : []),
+      ],
+    });
     if (existing) {
+      const isEmailDup = existing.email && existing.email.toLowerCase() === cleanEmail;
       return res.status(409).json({
         success: false,
-        message: 'An account with this email address already exists.'
+        message: isEmailDup
+          ? 'An account with this email address already exists.'
+          : 'An account with this WhatsApp number already exists.'
       });
     }
 
@@ -960,7 +991,7 @@ const create_epc_user = async (req, res) => {
     const newUser = await EpcAccount.create({
       name: name.trim(),
       email: cleanEmail,
-      whatsapp: whatsapp.trim(),
+      whatsapp: cleanPhone10,
       password_hash,
       role: cleanRole,
       permissions: effectivePermissions,
@@ -985,6 +1016,7 @@ const create_epc_user = async (req, res) => {
 
   } catch (error) {
     console.error('create_epc_user error:', error);
+    if (handleDuplicateKeyError(res, error)) return;
     return res.status(500).json({ success: false, message: error.message || 'Failed to create user' });
   }
 };
@@ -1020,7 +1052,20 @@ const update_epc_user = async (req, res) => {
     }
 
     if (name !== undefined) userToUpdate.name = name.trim();
-    if (whatsapp !== undefined) userToUpdate.whatsapp = whatsapp.trim();
+    if (whatsapp !== undefined) {
+      const phoneVariants = buildPhoneVariants(whatsapp);
+      if (phoneVariants.length) {
+        const dupPhone = await EpcAccount.findOne({
+          _id: { $ne: userToUpdate._id },
+          deleted_at: null,
+          $or: [{ whatsapp: { $in: phoneVariants } }, { registered_whatsapp: { $in: phoneVariants } }],
+        }).lean();
+        if (dupPhone) {
+          return res.status(409).json({ success: false, message: 'This WhatsApp number is already registered to another user.' });
+        }
+      }
+      userToUpdate.whatsapp = normalizePhone10(whatsapp) || whatsapp.trim();
+    }
     if (role !== undefined) userToUpdate.role = role;
     if (Array.isArray(permissions)) userToUpdate.permissions = permissions;
     if (is_active !== undefined) userToUpdate.is_active = is_active;
@@ -1356,7 +1401,7 @@ const get_epc_sidebar_counts = async (req, res) => {
       data: {
         quotations_count: activeQuotes + activePoQuotes,
         po_orders_count: activePoOrders,
-        track_status_count: activeTrackOrders,
+        track_status_count: activeTrackOrders + activePoOrders,
       },
     });
   } catch (error) {

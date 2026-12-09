@@ -186,24 +186,45 @@ const register = async (req, res) => {
             return res.status(400).json({ status: 'error', message: 'Phone verification session has expired. Please verify again.' });
         }
 
-        // Validate GST PAN matching
-        const targetGst = gst_list?.[0]?.gst_number || gst_number || null;
-        const derivedPan = targetGst ? targetGst.substring(2, 12).toUpperCase() : null;
-        const targetPan = gst_list?.[0]?.pan_number || derivedPan || (pan_number ? pan_number.trim().toUpperCase() : null);
+        // Re-check email and phone duplicates at register time (closes OTP-to-register race window)
+        const cleanEmail = email.trim().toLowerCase();
+        const rawPhoneDigits = String(phone).replace(/\D/g, '').slice(-10);
+        const phoneVariants = rawPhoneDigits ? [rawPhoneDigits, `+91${rawPhoneDigits}`, `91${rawPhoneDigits}`, phone.trim()] : [phone.trim()];
+        const existingContact = await Supplier.findOne({
+            is_deleted: { $ne: true },
+            $or: [{ email: cleanEmail }, { phone: { $in: phoneVariants } }],
+        }).lean();
+        if (existingContact) {
+            return res.status(409).json({
+                status: 'error',
+                message: existingContact.email === cleanEmail
+                    ? 'An account with this email is already registered.'
+                    : 'An account with this phone number is already registered.'
+            });
+        }
 
-        if (targetGst) {
-            const formattedGst = targetGst.trim().toUpperCase();
+        // Validate GST PAN matching (derive PAN from GSTIN first, never let client PAN override GSTIN PAN)
+        const allSubmittedGsts = Array.from(new Set([
+            ...(Array.isArray(gst_list) ? gst_list.map(g => g?.gst_number).filter(Boolean) : []),
+            ...(gst_number ? [gst_number] : [])
+        ].map(g => String(g).trim().toUpperCase())));
+
+        const targetGst = allSubmittedGsts[0] || null;
+        const derivedPan = targetGst && targetGst.length >= 12 ? targetGst.substring(2, 12).toUpperCase() : null;
+        const targetPan = derivedPan || gst_list?.[0]?.pan_number || (pan_number ? pan_number.trim().toUpperCase() : null);
+
+        if (allSubmittedGsts.length > 0) {
             const existingGstSupplier = await Supplier.findOne({
                 is_deleted: { $ne: true },
                 $or: [
-                    { gst_number: formattedGst },
-                    { 'gst_list.gst_number': formattedGst }
+                    { gst_number: { $in: allSubmittedGsts } },
+                    { 'gst_list.gst_number': { $in: allSubmittedGsts } }
                 ]
             });
             if (existingGstSupplier) {
                 return res.status(409).json({
                     status: 'error',
-                    message: `An account with GST number ${formattedGst} is already registered.`
+                    message: 'An account with this GST number is already registered.'
                 });
             }
         }

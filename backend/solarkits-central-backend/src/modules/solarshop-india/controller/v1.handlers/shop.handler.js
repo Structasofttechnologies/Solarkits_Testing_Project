@@ -347,26 +347,32 @@ const resolveWarehousesForLocation = async ({ targetDistrictId, clusterId, state
   }
 
   // 2. Franchise Cluster & State-wise Cluster & Warehouse Routing
+  let matchedFranchiseClusterIds = [];
   try {
-    let targetFcDoc = null;
+    let matchedFcDocs = [];
     if (clusterId && mongoose.Types.ObjectId.isValid(clusterId)) {
-      targetFcDoc = await FranchiseeCluster.findOne({ _id: clusterId, deleted_at: null }).lean();
+      const fcById = await FranchiseeCluster.findOne({ _id: clusterId, deleted_at: null }).lean();
+      if (fcById) matchedFcDocs = [fcById];
     }
-    if (!targetFcDoc && targetDistrictId && mongoose.Types.ObjectId.isValid(targetDistrictId)) {
-      targetFcDoc = await FranchiseeCluster.findOne({
+    if (matchedFcDocs.length === 0 && targetDistrictId && mongoose.Types.ObjectId.isValid(targetDistrictId)) {
+      matchedFcDocs = await FranchiseeCluster.find({
         district_ids: new mongoose.Types.ObjectId(targetDistrictId),
         deleted_at: null
       }).lean();
     }
 
-    // If district belongs to a FranchiseeCluster that is inactive or explicitly unmapped/unchecked, do not leak via state/district fallback
+    const activeFcDocs = matchedFcDocs.filter(fc => fc.is_active);
+    const primaryFcDoc = activeFcDocs[0] || matchedFcDocs[0] || null;
+
+    // If district belongs to FranchiseeCluster(s) that are all inactive or unmapped, do not leak via state/district fallback
     let clusterMappings = [];
-    if (targetFcDoc) {
-      if (!targetFcDoc.is_active) {
-        return { warehouses: [], stateName, isClusterRouted: true, clusterMappings: [], matchedFranchiseCluster: targetFcDoc, unmappedCluster: true };
+    if (matchedFcDocs.length > 0) {
+      if (activeFcDocs.length === 0) {
+        return { warehouses: [], stateName, isClusterRouted: true, clusterMappings: [], matchedFranchiseCluster: primaryFcDoc, matchedFranchiseClusterIds: [], unmappedCluster: true };
       }
+      const activeFcIds = activeFcDocs.map(fc => fc._id);
       clusterMappings = await WarehouseClusterMapping.find({
-        franchise_cluster_ids: targetFcDoc._id,
+        franchise_cluster_ids: { $in: activeFcIds },
         status: 'Active',
         deleted_at: null
       }).lean();
@@ -393,8 +399,17 @@ const resolveWarehousesForLocation = async ({ targetDistrictId, clusterId, state
       }
     }
 
-    if (targetFcDoc && clusterMappings.length === 0) {
-      return { warehouses: [], stateName, isClusterRouted: true, clusterMappings: [], matchedFranchiseCluster: targetFcDoc, unmappedCluster: true };
+    if (matchedFcDocs.length > 0 && clusterMappings.length === 0) {
+      return { warehouses: [], stateName, isClusterRouted: true, clusterMappings: [], matchedFranchiseCluster: primaryFcDoc, matchedFranchiseClusterIds: [], unmappedCluster: true };
+    }
+
+    if (matchedFcDocs.length > 0 && clusterMappings.length > 0) {
+      const mappedFcIdSet = new Set(
+        clusterMappings.flatMap(m => (m.franchise_cluster_ids || []).map(id => id.toString()))
+      );
+      matchedFranchiseClusterIds = activeFcDocs
+        .map(fc => fc._id)
+        .filter(id => mappedFcIdSet.has(id.toString()));
     }
 
     if (clusterMappings.length > 0) {
@@ -413,7 +428,7 @@ const resolveWarehousesForLocation = async ({ targetDistrictId, clusterId, state
         }).lean();
 
         if (mappedWarehouses.length > 0) {
-          return { warehouses: mappedWarehouses, stateName, isClusterRouted: true, clusterMappings, matchedFranchiseCluster: targetFcDoc };
+          return { warehouses: mappedWarehouses, stateName, isClusterRouted: true, clusterMappings, matchedFranchiseCluster: primaryFcDoc, matchedFranchiseClusterIds };
         }
       }
     }
@@ -593,7 +608,7 @@ const get_combo_kits_by_district = async (req, res) => {
     }
 
     // Resolve fulfillment warehouses (Priority 1: Cluster Routing, Priority 2: District sub, Priority 3: Master)
-    const { warehouses, stateName: resolvedStateName } = await resolveWarehousesForLocation({
+    const { warehouses, stateName: resolvedStateName, matchedFranchiseClusterIds } = await resolveWarehousesForLocation({
       targetDistrictId,
       clusterId,
       stateId
@@ -664,40 +679,93 @@ const get_combo_kits_by_district = async (req, res) => {
     }
 
     // Filter out kits deauthorized/hidden under Kit Cluster Authorizations
+    // Specificity: District-level rule > Cluster-level rule > State-level rule
     let deauthorizedKitIdSet = new Set();
     try {
       const { KitClusterAuthorization, FranchiseeCluster } = require('../../../admin-panel/models/india_solarshop_db');
       if (KitClusterAuthorization && (clusterId || targetDistrictId || stateId)) {
-        let fcIds = [];
-        if (targetDistrictId && districtDoc?.name) {
+        let fcIds = Array.isArray(matchedFranchiseClusterIds) && matchedFranchiseClusterIds.length > 0
+          ? [...matchedFranchiseClusterIds]
+          : [];
+
+        if (fcIds.length === 0 && targetDistrictId && mongoose.Types.ObjectId.isValid(targetDistrictId)) {
           const fcMatches = await FranchiseeCluster.find({
-            district_names: { $regex: new RegExp(`^${districtDoc.name.trim()}$`, 'i') },
-            deleted_at: null
+            is_active: true,
+            deleted_at: null,
+            $or: [
+              { district_ids: new mongoose.Types.ObjectId(targetDistrictId) },
+              ...(districtDoc?.name ? [{ district_names: { $regex: new RegExp(`^${districtDoc.name.trim()}$`, 'i') } }] : [])
+            ]
           }).select('_id').lean();
           fcIds = fcMatches.map(f => f._id);
         }
-        if (clusterId) fcIds.push(clusterId);
+        if (clusterId && mongoose.Types.ObjectId.isValid(clusterId) && !fcIds.some(id => id.toString() === clusterId.toString())) {
+          fcIds.push(new mongoose.Types.ObjectId(clusterId));
+        }
+
+        const targetDistObjId = targetDistrictId && mongoose.Types.ObjectId.isValid(targetDistrictId)
+          ? new mongoose.Types.ObjectId(targetDistrictId)
+          : null;
+        const targetStateObjId = stateId && mongoose.Types.ObjectId.isValid(stateId)
+          ? new mongoose.Types.ObjectId(stateId)
+          : null;
 
         const orConditions = [];
-        if (fcIds.length > 0) orConditions.push({ cluster_id: { $in: fcIds } });
-        if (targetDistrictId && mongoose.Types.ObjectId.isValid(targetDistrictId)) {
-          orConditions.push({ district_id: new mongoose.Types.ObjectId(targetDistrictId) });
+        if (targetDistObjId) {
+          orConditions.push({ district_id: targetDistObjId });
         }
-        if (stateId && mongoose.Types.ObjectId.isValid(stateId)) {
-          orConditions.push({ state_id: new mongoose.Types.ObjectId(stateId), district_id: null });
+        if (fcIds.length > 0) {
+          orConditions.push({ cluster_id: { $in: fcIds }, district_id: null });
+        }
+        if (targetStateObjId) {
+          orConditions.push({ state_id: targetStateObjId, cluster_id: null, district_id: null });
         }
 
         if (orConditions.length > 0) {
-          const deauthorizedDocs = await KitClusterAuthorization.find({
+          const authDocs = await KitClusterAuthorization.find({
             combo_kit_id: { $in: kitIds },
-            is_authorized: false,
             deleted_at: null,
             $or: orConditions
-          }).select('combo_kit_id').lean();
+          }).select('combo_kit_id cluster_id district_id state_id is_authorized updated_at').sort({ updated_at: -1 }).lean();
 
-          if (deauthorizedDocs.length > 0) {
-            deauthorizedKitIdSet = new Set(deauthorizedDocs.map(d => d.combo_kit_id?.toString()));
-            kits = kits.filter(k => !deauthorizedKitIdSet.has(k._id.toString()) || govtTenderMap.has(k._id.toString()));
+          if (authDocs.length > 0) {
+            const rulesByKit = new Map();
+            for (const doc of authDocs) {
+              const kId = doc.combo_kit_id?.toString();
+              if (!kId) continue;
+              if (!rulesByKit.has(kId)) {
+                rulesByKit.set(kId, { district: [], cluster: [], state: [] });
+              }
+              const bucket = rulesByKit.get(kId);
+              if (doc.district_id && targetDistObjId && doc.district_id.toString() === targetDistObjId.toString()) {
+                bucket.district.push(doc);
+              } else if (doc.cluster_id && !doc.district_id) {
+                bucket.cluster.push(doc);
+              } else if (doc.state_id && !doc.cluster_id && !doc.district_id) {
+                bucket.state.push(doc);
+              }
+            }
+
+            for (const [kId, bucket] of rulesByKit.entries()) {
+              let effectiveAuth = true;
+              if (bucket.district.length > 0) {
+                // District-level override wins; most recently updated rule decides
+                effectiveAuth = Boolean(bucket.district[0].is_authorized);
+              } else if (bucket.cluster.length > 0) {
+                // If district is in multiple mapped clusters, allow if any mapped cluster authorizes it
+                effectiveAuth = bucket.cluster.some(r => Boolean(r.is_authorized));
+              } else if (bucket.state.length > 0) {
+                effectiveAuth = Boolean(bucket.state[0].is_authorized);
+              }
+
+              if (!effectiveAuth) {
+                deauthorizedKitIdSet.add(kId);
+              }
+            }
+
+            if (deauthorizedKitIdSet.size > 0) {
+              kits = kits.filter(k => !deauthorizedKitIdSet.has(k._id.toString()) || govtTenderMap.has(k._id.toString()));
+            }
           }
         }
       }
@@ -3572,13 +3640,7 @@ const gst_verify_otp = async (req, res) => {
 
     let otpVerified = false;
 
-    // 1. Simulator / Sandbox dev test code (1234 or 123456)
-    if (cleanOtp === '1234' || cleanOtp === '123456') {
-      otpVerified = true;
-      console.log(`[GST OTP] Simulator test code accepted: ${cleanOtp}`);
-    }
-
-    // 2. Check in-memory store
+    // 1. Check in-memory store
     if (!otpVerified && request_id && _gstOtpStore.has(request_id)) {
       const stored = _gstOtpStore.get(request_id);
       if (stored && Date.now() <= stored.expiresAt && stored.otp === cleanOtp) {

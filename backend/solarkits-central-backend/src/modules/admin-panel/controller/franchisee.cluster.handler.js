@@ -29,6 +29,7 @@ const syncUnassignedEpcsForCluster = async (cluster) => {
     const distNames = Array.isArray(cluster.district_names) ? cluster.district_names.filter(Boolean) : [];
     const escapeRx = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const distRegexes = distNames.map((n) => new RegExp(`^${escapeRx(n.trim())}$`, 'i'));
+    const clusterDistTokens = new Set(distNames.map((n) => cleanGeoToken(n)).filter(Boolean));
     const stateRegex = cluster.state_name ? new RegExp(`^${escapeRx(cluster.state_name.trim())}$`, 'i') : null;
 
     const distOr = [];
@@ -58,6 +59,33 @@ const syncUnassignedEpcsForCluster = async (cluster) => {
         $addToSet: { cluster_ids: cluster._id },
       });
       epcCompaniesUpdated = Number(resCo?.modifiedCount || 0);
+
+      // Fuzzy / alias fallback for unassigned EPCs in the same state whose cleaned district token matches
+      if (clusterDistTokens.size > 0 && stateConds.length > 0) {
+        const candidates = await EpcCompany.find({
+          deleted_at: null,
+          $or: [{ cluster_id: null }, { cluster_id: { $exists: false } }],
+          district_name: { $nin: [null, ''] },
+          $and: [{ $or: stateConds }],
+        }).select('_id district_name').lean();
+        const matchedIds = candidates
+          .filter((c) => clusterDistTokens.has(cleanGeoToken(c.district_name)))
+          .map((c) => c._id);
+        if (matchedIds.length > 0) {
+          const resFuzzy = await EpcCompany.updateMany(
+            { _id: { $in: matchedIds } },
+            {
+              $set: {
+                cluster_id: cluster._id,
+                cluster_name: cluster.cluster_name,
+                cluster_code: cluster.cluster_code,
+              },
+              $addToSet: { cluster_ids: cluster._id },
+            }
+          );
+          epcCompaniesUpdated += Number(resFuzzy?.modifiedCount || 0);
+        }
+      }
     }
 
     let epcAccountsUpdated = 0;

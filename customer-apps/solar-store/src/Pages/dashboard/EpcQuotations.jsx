@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   FiFileText,
@@ -50,12 +50,16 @@ function formatINR(paise) {
 
 export default function EpcQuotations() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const requestedTab = searchParams.get('tab');
   const [quotes, setQuotes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [downloadingId, setDownloadingId] = useState(null);
   const [search, setSearch] = useState('');
   const [statusTab, setStatusTab] = useState('all'); // all | drafts | active | converted
-  const [sectionTab, setSectionTab] = useState('proposals'); // proposals | po_quotes
+  const [sectionTab, setSectionTab] = useState(
+    requestedTab === 'po_requests' || requestedTab === 'po_quotes' ? 'po_quotes' : 'proposals'
+  ); // proposals | po_quotes
   const [poQuotesCount, setPoQuotesCount] = useState(0);
   const [errorState, setErrorState] = useState(null);
 
@@ -94,6 +98,13 @@ export default function EpcQuotations() {
       .catch(() => {});
   }, [fetchQuotes]);
 
+  useEffect(() => {
+    if (requestedTab === 'po_requests' || requestedTab === 'po_quotes') {
+      setSectionTab('po_quotes');
+    } else if (!loading && !requestedTab && quotes.length === 0 && poQuotesCount > 0) {
+      setSectionTab('po_quotes');
+    }
+  }, [requestedTab, loading, quotes.length, poQuotesCount]);
   // Handle PDF Download
   const handleDownloadPdf = async (e, quote) => {
     e.stopPropagation();

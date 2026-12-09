@@ -352,6 +352,18 @@ const launchCampaign = async (campaignId, options = {}) => {
     throw new Error('Campaign not found or is already running/completed/cancelled.');
   }
 
+  // Strict Meta Template Approval Gate (Boss Spec Page 3 & 8)
+  if (['whatsapp', 'both'].includes(campaign.campaign_type) && campaign.whatsapp_template_id) {
+    const waTpl = campaign.whatsapp_template_id;
+    if (waTpl.wa_status && waTpl.wa_status !== 'APPROVED') {
+      await MarketingCampaign.updateOne(
+        { _id: campaign._id },
+        { $set: { status: 'draft', last_error: `Blocked: WhatsApp template "${waTpl.wa_template_name || waTpl.name}" is ${waTpl.wa_status}, not APPROVED.` } }
+      );
+      throw new Error(`WhatsApp template "${waTpl.wa_template_name || waTpl.name}" is ${waTpl.wa_status}. Only APPROVED templates may run.`);
+    }
+  }
+
   const alreadySentKeys = new Set();
   for (const r of campaign.recipients || []) {
     if (['sent', 'delivered', 'read', 'opened', 'clicked', 'converted'].includes(r.status)) {
@@ -664,14 +676,22 @@ const enqueueCampaignDispatch = async (campaign, pendingIndices, options = {}) =
 
         if ((channel === 'whatsapp' || channel === 'both') && cleanPhone10.length >= 10) {
           if (waTemplate?.wa_template_name) {
+            const resolvedTpl = await whatsappService.resolveRegionalTemplateVersion({
+              baseTemplate: waTemplate,
+              templateName: waTemplate.wa_template_name,
+              defaultLanguage: waTemplate.language || 'en_US',
+              stateName: recipient.state_name || '',
+              waLanguageMode: campaign.wa_language_mode || 'fixed',
+              stateLanguageMap: campaign.wa_state_language_map || {}
+            });
             waRes = await whatsappService.sendTemplateMessage({
               senderId: campaign.whatsapp_sender_id?._id || campaign.whatsapp_sender_id,
               to: recipient.phone,
-              templateName: waTemplate.wa_template_name,
-              language: waTemplate.language || 'en',
-              components: whatsappService.buildWhatsAppComponents(waTemplate, vars),
+              templateName: resolvedTpl.templateName,
+              language: resolvedTpl.language,
+              components: whatsappService.buildWhatsAppComponents(resolvedTpl.template || waTemplate, vars),
               campaignId: campaign._id,
-              templateId: waTemplate._id,
+              templateId: resolvedTpl.template?._id || waTemplate._id,
               epcId: recipient.epc_id || null,
               leadId: recipient.lead_id || null,
               recipientName: recipient.name,

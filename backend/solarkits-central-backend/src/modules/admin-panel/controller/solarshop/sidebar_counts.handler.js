@@ -12,6 +12,7 @@ const {
   Reseller,
   ResellerPayoutRequest,
   EpcQuote,
+  EpcPoQuoteRequest,
   ProjectBomItem,
   BulkKitSetting,
   ComboKitVariant,
@@ -38,6 +39,7 @@ const { CompanyMargin: CoreCompanyMargin, Brand: CoreBrand } = require('../../mo
 const { CmsUser } = require('../../models/user_db');
 const LeadMaster = require('../../lead-marketing/models/LeadMaster.schema');
 const WarehouseKitActivation = require('../../../solarshop-india/models/india_core_db/warehouse_kit_activations.schema');
+const EpcCompanyGst = require('../../../solarshop-india/models/india_core_db/epc_company_gst.schema');
 const { PurchaseIndent } = require('../../../account-panel/models/company_warehouse_db');
 
 /**
@@ -51,8 +53,15 @@ const get_sidebar_counts = async (req, res) => {
     const todayStart = new Date();
     todayStart.setHours(0, 0, 0, 0);
 
-    // 1. Approve New EPC / Website EPC Leads (separate counts + today's new counts)
-    const [pendingEpcSignupsCount, newEpcSignupsCount, pendingWebsiteEpcLeadsCount, newWebsiteEpcLeadsCount] = await Promise.all([
+    // 1. Approve New EPC / GST Verifications / Website EPC Leads (separate counts + today's new counts)
+    const [
+      pendingEpcSignupsCount,
+      newEpcSignupsCount,
+      pendingWebsiteEpcLeadsCount,
+      newWebsiteEpcLeadsCount,
+      pendingGstAccounts,
+      pendingCompanyGsts,
+    ] = await Promise.all([
       EpcSignupRequest.countDocuments({ deleted_at: null, status: 'pending' }).catch(() => 0),
       EpcSignupRequest.countDocuments({ deleted_at: null, status: 'pending', created_at: { $gte: todayStart } }).catch(() => 0),
       WebsiteEpcLead.countDocuments({
@@ -66,8 +75,40 @@ const get_sidebar_counts = async (req, res) => {
         lead_status: { $nin: ['Onboarded', 'Converted', 'Assigned to Franchisee'] },
         created_at: { $gte: todayStart },
       }).catch(() => 0),
+      EpcAccount.find({
+        deleted_at: null,
+        gst_verification_status: 'pending_admin',
+        gstin: { $nin: [null, ''] },
+      }).select('_id gstin updated_at created_at').lean().catch(() => []),
+      EpcCompanyGst.find({
+        deleted_at: null,
+        verification_status: 'pending_admin',
+      }).select('_id gst_number requested_by_account_id created_at').lean().catch(() => []),
     ]);
-    const epcApprovalPromise = Promise.resolve(pendingEpcSignupsCount + pendingWebsiteEpcLeadsCount);
+
+    // Deduplicate pending GST verifications (same logic as get_pending_gst_verifications)
+    const seenGstKeys = new Set();
+    let pendingGstCount = 0;
+    let newGstCount = 0;
+    for (const g of pendingCompanyGsts) {
+      const key = `${g.requested_by_account_id || ''}:${g.gst_number || ''}`;
+      if (!seenGstKeys.has(key)) {
+        seenGstKeys.add(key);
+        pendingGstCount += 1;
+        if (g.created_at && new Date(g.created_at) >= todayStart) newGstCount += 1;
+      }
+    }
+    for (const acc of pendingGstAccounts) {
+      const key = `${acc._id}:${acc.gstin || ''}`;
+      if (!seenGstKeys.has(key)) {
+        seenGstKeys.add(key);
+        pendingGstCount += 1;
+        const dt = acc.updated_at || acc.created_at;
+        if (dt && new Date(dt) >= todayStart) newGstCount += 1;
+      }
+    }
+
+    const epcApprovalPromise = Promise.resolve(pendingEpcSignupsCount + pendingGstCount + pendingWebsiteEpcLeadsCount);
 
     // 2. Solar Kit Configurations (total active configured combo kits)
     const kitConfigsPromise = IndiaComboKit.countDocuments({
@@ -76,20 +117,47 @@ const get_sidebar_counts = async (req, res) => {
       is_custom: false,
     }).catch(() => 0);
 
-    // 3. Franchisee PO Orders in movement (pending approvals or submitted) + pending refund requests
+    // 3. Franchisee PO Orders (active/pending only — excludes COMPLETED, DELIVERED, CANCELLED, REJECTED, REFUNDED) + pending refund requests
     const poOrdersPromise = Promise.all([
-      FpoOrder.countDocuments({
-        status: { $in: ['PENDING_APPROVAL', 'SUBMITTED', 'CHANGES_REQUESTED'] },
+      FpoOrder.find({
+        status: { $nin: ['COMPLETED', 'DELIVERED', 'CANCELLED', 'REJECTED', 'REFUNDED'] },
         is_loose: { $ne: true },
-      }).catch(() => 0),
-      PoRefundRequest.countDocuments({ status: 'pending' }).catch(() => 0),
-    ]).then(([orders, refunds]) => orders + refunds).catch(() => 0);
+      }).select('created_at').lean().catch(() => []),
+      PoRefundRequest.find({ status: 'pending' }).select('created_at').lean().catch(() => []),
+    ]).then(([orders, refunds]) => {
+      const timestamps = [
+        ...orders.map(o => o.created_at).filter(Boolean),
+        ...refunds.map(r => r.created_at).filter(Boolean),
+      ];
+      return {
+        count: orders.length + refunds.length,
+        timestamps,
+        ordersCount: orders.length,
+        refundsCount: refunds.length,
+      };
+    }).catch(() => ({ count: 0, timestamps: [], ordersCount: 0, refundsCount: 0 }));
 
-    // 4. Loose Orders in active processing pipeline
-    const looseOrdersPromise = FpoOrder.countDocuments({
-      is_loose: true,
-      status: { $in: ['PENDING_APPROVAL', 'SUBMITTED', 'CONFIRMED', 'PROCESSING'] },
-    }).catch(() => 0);
+    // 4. Loose Orders (active/pending FpoOrder is_loose=true + active/pending Direct EpcOrder — excludes completed/delivered/cancelled/rejected)
+    const looseOrdersPromise = Promise.all([
+      FpoOrder.find({
+        is_loose: true,
+        status: { $nin: ['COMPLETED', 'DELIVERED', 'CANCELLED', 'REJECTED', 'REFUNDED'] },
+      }).select('created_at').lean().catch(() => []),
+      EpcOrder.find({
+        order_status: { $nin: ['delivered', 'completed', 'cancelled', 'rejected'] },
+      }).select('created_at').lean().catch(() => []),
+    ]).then(([fpoLoose, epcLoose]) => {
+      const timestamps = [
+        ...fpoLoose.map(o => o.created_at).filter(Boolean),
+        ...epcLoose.map(o => o.created_at).filter(Boolean),
+      ];
+      return {
+        count: fpoLoose.length + epcLoose.length,
+        timestamps,
+        fpoCount: fpoLoose.length,
+        epcCount: epcLoose.length,
+      };
+    }).catch(() => ({ count: 0, timestamps: [], fpoCount: 0, epcCount: 0 }));
 
     // 5. EPC Orders pending payment verification or approval
     const epcOrdersPromise = EpcOrder.countDocuments({
@@ -201,10 +269,21 @@ const get_sidebar_counts = async (req, res) => {
       ResellerPayoutRequest.countDocuments({ status: 'pending' }).catch(() => 0),
     ]).then(([resellers, payouts]) => resellers + payouts).catch(() => 0);
 
-    // 12. EPC Quote Management (Pending custom quote requests)
-    const quoteMgmtPromise = EpcQuote.countDocuments({
-      status: { $in: ['submitted', 'pending', 'under_review'] },
-    }).catch(() => 0);
+    // 12. EPC Quote Management (Pending custom quote requests + active/pending Bulk PO Quote Requests)
+    const quoteMgmtPromise = Promise.all([
+      EpcQuote.countDocuments({
+        status: { $in: ['submitted', 'pending', 'under_review'] },
+      }).catch(() => 0),
+      EpcPoQuoteRequest.find({
+        deleted_at: null,
+        status: { $nin: ['PO_INITIATED', 'REJECTED', 'EXPIRED', 'CANCELLED'] },
+      }).select('created_at source_channel').lean().catch(() => []),
+    ]).then(([customQuotesCount, activePoQuotes]) => ({
+      customQuotesCount,
+      poQuotesCount: activePoQuotes.length,
+      poQuoteTimestamps: activePoQuotes.map(q => q.created_at).filter(Boolean),
+      totalCount: customQuotesCount + activePoQuotes.length,
+    })).catch(() => ({ customQuotesCount: 0, poQuotesCount: 0, poQuoteTimestamps: [], totalCount: 0 }));
 
     // 13. Know My Margin (Project BOM Items active)
     const knowMyMarginPromise = ProjectBomItem.countDocuments({
@@ -342,9 +421,10 @@ const get_sidebar_counts = async (req, res) => {
 
     // Sub-menu breakdown counts mapped by last segment, unique_id, and badgeKey
     const sub_counts = {
-      // ── Approve New EPC (Self-Registered vs Website Leads) ───
+      // ── Approve New EPC (Self-Registered vs GST Verifications vs Website Leads) ───
       "approve-new-epc": { count: pendingEpcSignupsCount, new_count: newEpcSignupsCount, is_urgent: newEpcSignupsCount > 0, tooltip: `${pendingEpcSignupsCount} Self-Registered EPC(s) pending approval${newEpcSignupsCount > 0 ? ` (${newEpcSignupsCount} new today)` : ''}` },
       "self-registered-epcs": { count: pendingEpcSignupsCount, new_count: newEpcSignupsCount, is_urgent: newEpcSignupsCount > 0, tooltip: `${pendingEpcSignupsCount} Self-Registered EPC(s) pending approval${newEpcSignupsCount > 0 ? ` (${newEpcSignupsCount} new today)` : ''}` },
+      "gst-verifications": { count: pendingGstCount, new_count: newGstCount, is_urgent: pendingGstCount > 0, tooltip: `${pendingGstCount} GST verification(s) pending admin review${newGstCount > 0 ? ` (${newGstCount} new today)` : ''}` },
       "website-epc-leads": { count: pendingWebsiteEpcLeadsCount, new_count: newWebsiteEpcLeadsCount, is_urgent: newWebsiteEpcLeadsCount > 0, tooltip: `${pendingWebsiteEpcLeadsCount} Website EPC Lead(s) pending onboarding${newWebsiteEpcLeadsCount > 0 ? ` (${newWebsiteEpcLeadsCount} new today)` : ''}` },
       // ── Solar Kit Configurations ─────────────────────────────
       "combo-kits": { count: kitConfigs, is_urgent: false, tooltip: `${kitConfigs} standard combo kit(s) configured` },
@@ -389,8 +469,40 @@ const get_sidebar_counts = async (req, res) => {
       "wallet": { count: franchiseePayoutsCount, is_urgent: franchiseePayoutsCount > 0, tooltip: `${franchiseePayoutsCount} payout request(s) awaiting review` },
       "resellers": { count: activeStoresCount, is_urgent: false, tooltip: `${activeStoresCount} active franchise store(s)` },
 
+      // ── PO Orders & Loose Orders (Active/Pending + Unseen Timestamps) ──
+      "04": {
+        count: poOrders.count,
+        recent_timestamps: poOrders.timestamps,
+        use_grey: true,
+        tooltip: `${poOrders.count} active/pending PO Order(s)`,
+      },
+      "po-orders": {
+        count: poOrders.count,
+        recent_timestamps: poOrders.timestamps,
+        use_grey: true,
+        tooltip: `${poOrders.count} active/pending PO Order(s)`,
+      },
+      "05": {
+        count: looseOrders.count,
+        recent_timestamps: looseOrders.timestamps,
+        use_grey: true,
+        tooltip: `${looseOrders.count} active/pending Loose Order(s)`,
+      },
+      "loose-orders": {
+        count: looseOrders.count,
+        recent_timestamps: looseOrders.timestamps,
+        use_grey: true,
+        tooltip: `${looseOrders.count} active/pending Loose Order(s)`,
+      },
+
       // ── EPC Quote Management ─────────────────────────────────
-      "quote-settings": { count: quoteMgmt, is_urgent: false, tooltip: `${quoteMgmt} active custom quote request(s)` },
+      "quote-settings": { count: quoteMgmt.customQuotesCount, is_urgent: false, tooltip: `${quoteMgmt.customQuotesCount} active custom quote request(s)` },
+      "po-quotes": {
+        count: quoteMgmt.poQuotesCount,
+        recent_timestamps: quoteMgmt.poQuoteTimestamps,
+        use_grey: true,
+        tooltip: `${quoteMgmt.poQuotesCount} active/pending Bulk PO Quote Request(s)`,
+      },
 
       // ── Know My Margin ───────────────────────────────────────
       "project-bom-settings": { count: knowMyMargin, is_urgent: false, tooltip: `${knowMyMargin} active project BOM item(s)` },
@@ -404,8 +516,8 @@ const get_sidebar_counts = async (req, res) => {
       "01": 0, // Dashboard overview
       "02": epcApprovals,
       "03": kitConfigs,
-      "04": poOrders,
-      "05": looseOrders,
+      "04": poOrders.count,
+      "05": looseOrders.count,
       "06": epcOrders,
       "07": stageApprovals,
       "08": deliveryMgmt,
@@ -414,7 +526,7 @@ const get_sidebar_counts = async (req, res) => {
       "11": overdueOrdersCount, // Order Management Settings (overdue orders)
       "12": serviceTickets,
       "13": franchiseeMgmt,
-      "14": quoteMgmt,
+      "14": quoteMgmt.totalCount,
       "15": knowMyMargin,
       "16": paymentConfig,
 
@@ -447,8 +559,8 @@ const get_sidebar_counts = async (req, res) => {
       },
       total_active_movements:
         epcApprovals +
-        poOrders +
-        looseOrders +
+        poOrders.count +
+        looseOrders.count +
         epcOrders +
         stageApprovals +
         deliveryMgmt +
@@ -456,7 +568,7 @@ const get_sidebar_counts = async (req, res) => {
         pipeline.activationCount +
         serviceTickets +
         franchiseeMgmt +
-        quoteMgmt +
+        quoteMgmt.totalCount +
         paymentConfig,
 
       // Sub-menu granular breakdown counts
@@ -517,7 +629,7 @@ const get_sidebar_counts = async (req, res) => {
     ]);
 
     counts.tabs = {
-      '/admin-panel/executive-finance': { total: totalFpoOrders + totalEpcOrders, pending: poOrders + epcOrders, label: 'All orders & pending approvals' },
+      '/admin-panel/executive-finance': { total: totalFpoOrders + totalEpcOrders, pending: poOrders.count + epcOrders, label: 'All orders & pending approvals' },
       '/admin-panel/delivery-management/dashboard': { total: totalDeliveries, pending: deliveryMgmt, label: 'Deliveries & pending dispatch' },
       '/admin-panel/configuration-dashboard': { total: kitConfigs, pending: pipeline.marginCount, label: 'Active kits & margin pending' },
       '/admin-panel/franchisee-performance': { total: totalResellers, pending: franchiseeMgmt, label: 'Franchisees & pending actions' },
