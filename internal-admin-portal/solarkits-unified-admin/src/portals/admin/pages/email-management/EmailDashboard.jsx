@@ -13,9 +13,12 @@ import {
 } from "react-icons/fa";
 import { getDashboardOverview } from "../../api/emailManagementApi";
 import ProviderQuotaCards from "../../components/email/ProviderQuotaCards";
+import { marketingHttp } from "../marketing/services/marketingApi";
+import { FaWhatsapp, FaEdit } from "react-icons/fa";
 
 export default function EmailDashboard({ onNavigateTab }) {
   const [data, setData] = useState(null);
+  const [waQuota, setWaQuota] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -23,11 +26,17 @@ export default function EmailDashboard({ onNavigateTab }) {
     try {
       setLoading(true);
       setError(null);
-      const res = await getDashboardOverview();
+      const [res, wRes] = await Promise.all([
+        getDashboardOverview(),
+        marketingHttp.get("/whatsapp-quota").catch(() => null)
+      ]);
       if (res?.success) {
         setData(res.data);
       } else {
         setError(res?.message || "Failed to load dashboard metrics");
+      }
+      if (wRes?.data?.success && wRes?.data?.data) {
+        setWaQuota(wRes.data.data);
       }
     } catch (err) {
       setError(err?.response?.data?.message || err.message);
@@ -82,7 +91,7 @@ export default function EmailDashboard({ onNavigateTab }) {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-extrabold text-slate-900">
-                Live Provider Quota Overview (Resend • AWS SES • SMTP)
+                Live Provider Quota Overview (Resend • AWS SES • SMTP • Meta WhatsApp)
               </h2>
               <p className="text-[11px] text-slate-500">
                 Real-time active sender accounts, daily &amp; monthly usage from database, and instant top-up / plan links.
@@ -99,6 +108,45 @@ export default function EmailDashboard({ onNavigateTab }) {
             providers={providerCards}
             onAdjustQuota={() => onNavigateTab("quotas")}
           />
+
+          {waQuota && (
+            <div className="bg-white border border-emerald-200 rounded-2xl p-4 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center">
+                    <FaWhatsapp className="w-4 h-4" />
+                  </span>
+                  <span className="text-sm font-extrabold text-slate-900">Meta WhatsApp Cloud API</span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">ACTIVE</span>
+                </div>
+                <div className="text-xs text-slate-600 flex flex-wrap gap-x-4 gap-y-1">
+                  <span>Used Today: <strong>{(waQuota.used_today ?? 0).toLocaleString()}</strong></span>
+                  <span>Used This Period: <strong>{(waQuota.used_this_period ?? 0).toLocaleString()}</strong> / <strong>{waQuota.allocated_limit > 0 ? waQuota.allocated_limit.toLocaleString() : "Unlimited"}</strong></span>
+                  <span>Remaining: <strong className="text-emerald-700">{waQuota.remaining_credits !== null ? waQuota.remaining_credits.toLocaleString() : "Unlimited"}</strong></span>
+                  <span>Total Sent: <strong>{(waQuota.total_all_time ?? 0).toLocaleString()}</strong></span>
+                  <span>Failed: <strong className="text-rose-600">{(waQuota.failed_all_time ?? 0).toLocaleString()}</strong></span>
+                  <span>Delivery: <strong className="text-emerald-700">{waQuota.total_all_time > 0 ? `${Math.round(((waQuota.delivered_all_time ?? 0) / waQuota.total_all_time) * 1000) / 10}%` : "100%"}</strong></span>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={waQuota.topup_url || "https://business.facebook.com/billing_hub/accounts"}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  Top Up / Meta Billing <FaExternalLinkAlt className="w-3 h-3" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab("quotas")}
+                  className="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <FaEdit className="w-3 h-3" /> Edit
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

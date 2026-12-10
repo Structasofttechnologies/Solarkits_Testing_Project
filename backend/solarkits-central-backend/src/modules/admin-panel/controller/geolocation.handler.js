@@ -9,6 +9,14 @@ const { sendOTP } = require("../utils/nodemailer");
 const { geolocation_db } = require("../config/databases");
 const mongoose = require("mongoose");
 const { CompanyWarehouse } = require('../models/company_warehouse_db');
+const NodeCache = require('node-cache');
+const geoCountriesCache = new NodeCache({ stdTTL: 120, checkperiod: 30, useClones: false });
+const geoEndpointCache = new NodeCache({ stdTTL: 600, checkperiod: 120, useClones: false });
+
+const clearGeoCache = () => {
+  geoCountriesCache.flushAll();
+  geoEndpointCache.flushAll();
+};
 
 /**
  * Sends OTP for deactivation of country, state, or district.
@@ -88,6 +96,10 @@ const deactivation_otp = async (req, res) => {
  */
 const get_countries = async (req, res) => {
   try {
+    if (req.query.refresh !== 'true') {
+      const cached = geoCountriesCache.get('countries_list_v1');
+      if (cached) return res.status(200).json(cached);
+    }
     // ΓöÇΓöÇ 1. Fetch countries & boundary metadata in parallel ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
     const [countries_raw, boundaries] = await Promise.all([
       GeoLevel0.find(
@@ -198,12 +210,14 @@ const get_countries = async (req, res) => {
       };
     }).sort((a, b) => a.name.localeCompare(b.name));
 
-    return res.status(200).json({
+    const payload = {
       message: "Fetched all countries successfully.",
       status: "success",
       countries,
       data: countries,
-    });
+    };
+    geoCountriesCache.set('countries_list_v1', payload);
+    return res.status(200).json(payload);
   } catch (err) {
     console.error("Γ¥î get_countries error:", err);
     return res.status(500).json({
@@ -318,6 +332,7 @@ const activate_country = async (req, res) => {
     }
 
     await GeoLevel0.updateOne({ _id: country_id }, { $set: { is_active: true } });
+    clearGeoCache();
 
     return res.status(200).json({
       message: `Country '${country.name}' has been activated successfully.`,
@@ -405,6 +420,13 @@ const deactivate_country_logic = async (country_id) => {
 const get_states = async (req, res) => {
   try {
     let country_id = req.params?.country_id || req.body?.country_id || req.query?.country_id || req.body?.country;
+    const cacheKey = `states:${country_id || 'default'}`;
+    res.set('Cache-Control', 'private, max-age=60');
+    const cached = geoEndpointCache.get(cacheKey);
+    if (cached) {
+      return res.status(200).json(cached);
+    }
+
     let countryObjId = null;
 
     if (country_id && mongoose.Types.ObjectId.isValid(country_id)) {
@@ -413,7 +435,7 @@ const get_states = async (req, res) => {
       const geoByName = await GeoLevel0.findOne({
         name: { $regex: new RegExp(`^${country_id}$`, "i") },
         $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }]
-      });
+      }).select('_id').lean();
       if (geoByName) countryObjId = geoByName._id;
     }
 
@@ -421,7 +443,7 @@ const get_states = async (req, res) => {
       const defaultCountry = await GeoLevel0.findOne({ 
         is_active: true, 
         $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }] 
-      }).sort({ name: 1 });
+      }).select('_id').sort({ name: 1 }).lean();
       if (defaultCountry) countryObjId = defaultCountry._id;
     }
 
@@ -432,101 +454,72 @@ const get_states = async (req, res) => {
       });
     }
 
-    const geoCountry = await GeoLevel0.findById(countryObjId);
+    const geoCountry = await GeoLevel0.findById(countryObjId).select('_id iso2').lean();
     if (!geoCountry) {
       return res.status(404).json({ message: "Country not found", status: "error" });
     }
 
-    const states_raw = await GeoLevel1.aggregate([
-      { 
-        $match: { 
-          level_0: countryObjId, 
-          $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }] 
-        } 
-      },
-      {
-        $lookup: {
-          from: 'geolocation_level_2',
-          let: { stateId: '$_id' },
-          pipeline: [
-            { 
-              $match: { 
-                $expr: { 
-                  $and: [ 
-                    { $eq: ['$level_1', '$$stateId'] }, 
-                    { $eq: ['$is_active', true] }, 
-                    { $or: [{ $eq: ['$deleted_at', null] }, { $not: ['$deleted_at'] }] } 
-                  ] 
-                } 
-              } 
-            }
-          ],
-          as: 'active_districts'
-        }
-      },
-      {
-        $lookup: {
-          from: 'clusters',
-          let: { stateId: '$_id' },
-          pipeline: [
-            { 
-              $match: { 
-                $expr: { 
-                  $and: [ 
-                    { $eq: ['$level_1', '$$stateId'] }, 
-                    { $eq: ['$is_active', true] }, 
-                    { $or: [{ $eq: ['$deleted_at', null] }, { $not: ['$deleted_at'] }] } 
-                  ] 
-                } 
-              } 
-            }
-          ],
-          as: 'active_clusters'
-        }
-      },
-      {
-        $lookup: {
-          from: 'zones',
-          let: { clusterIds: { $ifNull: ['$active_clusters._id', []] } },
-          pipeline: [
-            { 
-              $match: { 
-                $expr: { 
-                  $and: [ 
-                    { $in: ['$cluster', '$$clusterIds'] }, 
-                    { $or: [{ $eq: ['$deleted_at', null] }, { $not: ['$deleted_at'] }] } 
-                  ] 
-                } 
-              } 
-            }
-          ],
-          as: 'active_zones'
-        }
-      },
-      {
-        $project: {
-          id: { $toString: '$_id' },
-          name: 1,
-          is_active: 1,
-          active_districts_count: { $size: { $ifNull: ['$active_districts', []] } },
-          total_pincodes_count: {
-            $sum: {
-              $map: {
-                input: { $ifNull: ['$active_districts', []] },
-                as: 'd',
-                in: { $size: { $ifNull: ['$$d.pincodes', []] } }
-              }
-            }
-          },
-          active_clusters_count: { $size: { $ifNull: ['$active_clusters', []] } },
-          active_zones_count: { $size: { $ifNull: ['$active_zones', []] } }
-        }
-      },
-      { $sort: { name: 1 } }
+    const [states_raw, boundaryCountry] = await Promise.all([
+      GeoLevel1.aggregate([
+        { 
+          $match: { 
+            level_0: countryObjId, 
+            $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }] 
+          } 
+        },
+        {
+          $lookup: {
+            from: 'geolocation_level_2',
+            localField: '_id',
+            foreignField: 'level_1',
+            pipeline: [
+              { $match: { is_active: true, $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }] } },
+              { $project: { _id: 1, pincode_count: { $size: { $ifNull: ['$pincodes', []] } } } }
+            ],
+            as: 'active_districts'
+          }
+        },
+        {
+          $lookup: {
+            from: 'clusters',
+            localField: '_id',
+            foreignField: 'level_1',
+            pipeline: [
+              { $match: { is_active: true, $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }] } },
+              { $project: { _id: 1 } }
+            ],
+            as: 'active_clusters'
+          }
+        },
+        {
+          $lookup: {
+            from: 'zones',
+            let: { clusterIds: { $ifNull: ['$active_clusters._id', []] } },
+            pipeline: [
+              { $match: { $expr: { $in: ['$cluster', '$$clusterIds'] } } },
+              { $match: { $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }] } },
+              { $project: { _id: 1 } }
+            ],
+            as: 'active_zones'
+          }
+        },
+        {
+          $project: {
+            id: { $toString: '$_id' },
+            name: 1,
+            is_active: 1,
+            active_districts_count: { $size: { $ifNull: ['$active_districts', []] } },
+            total_pincodes_count: { $sum: '$active_districts.pincode_count' },
+            active_clusters_count: { $size: { $ifNull: ['$active_clusters', []] } },
+            active_zones_count: { $size: { $ifNull: ['$active_zones', []] } }
+          }
+        },
+        { $sort: { name: 1 } }
+      ]),
+      BoundaryLevel0.findOne({ iso2: geoCountry.iso2 }).select('_id').lean()
     ]);
 
     // Merge boundary data
-    const boundaryCountry = await BoundaryLevel0.findOne({ iso2: geoCountry.iso2 }).select('_id').lean();
     let bMap = {};
     if (boundaryCountry) {
       const boundaries = await BoundaryLevel1.find({ level_0: boundaryCountry._id }).select('name lat lng geometry_type').lean();
@@ -547,12 +540,14 @@ const get_states = async (req, res) => {
       };
     });
 
-    return res.status(200).json({
+    const responseBody = {
       message: "Fetched states successfully.",
       status: "success",
       states,
       data: states,
-    });
+    };
+    geoEndpointCache.set(cacheKey, responseBody);
+    return res.status(200).json(responseBody);
   } catch (err) {
     console.error("Γ¥î get_states error:", err);
     return res.status(500).json({
@@ -570,20 +565,29 @@ const get_states = async (req, res) => {
 const get_active_states = async (req, res) => {
   try {
     const country_id = req.body?.country_id || req.query?.country_id || req.body?.country;
+    const cacheKey = `active_states:${country_id || 'all'}`;
+    res.set('Cache-Control', 'private, max-age=60');
+    const cached = geoEndpointCache.get(cacheKey);
+    if (cached) {
+      return res.status(200).json(cached);
+    }
+
     const query = { 
       is_active: true, 
       $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }] 
     };
     if (country_id) query.level_0 = country_id;
 
-    const states = await GeoLevel1.find(query).sort({ name: 1 });
-    const formatted = states.map(s => ({ ...s.toObject({ virtuals: true }), id: s._id.toString(), country_id: s.level_0 ? s.level_0.toString() : null }));
-    return res.status(200).json({
+    const states = await GeoLevel1.find(query).sort({ name: 1 }).lean();
+    const formatted = states.map(s => ({ ...s, id: s._id.toString(), country_id: s.level_0 ? s.level_0.toString() : null }));
+    const responseBody = {
       message: "Fetched all active states successfully.",
       status: "success",
       states: formatted,
       data: formatted,
-    });
+    };
+    geoEndpointCache.set(cacheKey, responseBody);
+    return res.status(200).json(responseBody);
   } catch (err) {
     console.error("Γ¥î get_active_states error:", err);
     return res.status(500).json({
@@ -700,6 +704,7 @@ const activate_state = async (req, res) => {
     }
 
     await GeoLevel1.updateOne({ _id: state_id }, { $set: { is_active: true } });
+    clearGeoCache();
 
     return res.status(200).json({
       message: `State '${state.name}' has been activated successfully.`,
@@ -787,6 +792,12 @@ const deactivate_state_logic = async (state_id) => {
 const get_districts = async (req, res) => {
   try {
     const state_id = req.params?.state_id || req.body?.state_id || req.query?.state_id || req.body?.state;
+    const cacheKey = `districts:${state_id || 'all'}`;
+    res.set('Cache-Control', 'private, max-age=60');
+    const cached = geoEndpointCache.get(cacheKey);
+    if (cached) {
+      return res.status(200).json(cached);
+    }
     
     // When state_id is omitted or 'all', return all active districts across India
     if (!state_id || state_id === 'all') {
@@ -811,12 +822,14 @@ const get_districts = async (req, res) => {
         lng: d.lng || 0
       }));
 
-      return res.status(200).json({
+      const responseBody = {
         message: "Fetched all active districts successfully.",
         status: "success",
         districts,
         data: districts
-      });
+      };
+      geoEndpointCache.set(cacheKey, responseBody);
+      return res.status(200).json(responseBody);
     }
 
     let stateObjId = null;
@@ -851,6 +864,7 @@ const get_districts = async (req, res) => {
           from: 'geolocation_level_3',
           localField: '_id',
           foreignField: 'level_2',
+          pipeline: [{ $project: { _id: 1 } }],
           as: 'urban_cities'
         }
       },
@@ -859,7 +873,8 @@ const get_districts = async (req, res) => {
           from: 'geolocation_level_4',
           let: { urbanIds: { $ifNull: ['$urban_cities._id', []] } },
           pipeline: [
-            { $match: { $expr: { $in: ['$level_3', '$$urbanIds'] } } }
+            { $match: { $expr: { $in: ['$level_3', '$$urbanIds'] } } },
+            { $project: { _id: 1 } }
           ],
           as: 'rural_cities'
         }
@@ -907,12 +922,14 @@ const get_districts = async (req, res) => {
       };
     });
 
-    return res.status(200).json({
+    const responseBody = {
       message: "Fetched districts successfully.",
       status: "success",
       districts,
       data: districts,
-    });
+    };
+    geoEndpointCache.set(cacheKey, responseBody);
+    return res.status(200).json(responseBody);
   } catch (err) {
     console.error("Γ¥î get_districts error:", err);
     return res.status(500).json({
@@ -1079,6 +1096,7 @@ const activate_district = async (req, res) => {
     }
 
     await GeoLevel2.updateOne({ _id: district_id }, { $set: { is_active: true } });
+    clearGeoCache();
 
     return res.status(200).json({
       message: `District '${district.name}' has been activated successfully.`,

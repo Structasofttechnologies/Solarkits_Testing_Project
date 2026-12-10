@@ -97,12 +97,34 @@ const schema = new mongoose.Schema(
     automation_rules: { type: [automationRuleSchema], default: [] },
     notification_configs: { type: [notificationConfigSchema], default: [] },
     wa_controls: {
-      daily_promotional_cap: { type: Number, default: 1, min: 0 },
+      daily_promotional_cap: { type: Number, default: 0, min: 0 },
       weekly_promotional_cap: { type: Number, default: 0, min: 0 }, // Legacy/optional; superseded by daily_promotional_cap
       quiet_hours_enabled: { type: Boolean, default: true },
       quiet_start_hour: { type: Number, default: 21, min: 0, max: 23 },
       quiet_end_hour: { type: Number, default: 9, min: 0, max: 23 },
       timezone: { type: String, default: 'Asia/Kolkata' }
+    },
+    wa_quota: {
+      plan_name: { type: String, default: 'Meta WhatsApp Cloud API' },
+      allocated_limit: { type: Number, default: 0, min: 0 },
+      daily_limit: { type: Number, default: 0, min: 0 },
+      monthly_limit: { type: Number, default: 0, min: 0 },
+      low_quota_threshold: { type: Number, default: 100, min: 0 },
+      topup_url: { type: String, default: 'https://business.facebook.com/billing_hub/accounts' },
+      last_reset_at: { type: Date, default: null },
+      is_panel_split_enabled: { type: Boolean, default: false },
+      panel_allocations: {
+        epc_marketing: { allocated_limit: { type: Number, default: 0, min: 0 } },
+        lead_marketing: { allocated_limit: { type: Number, default: 0, min: 0 } }
+      },
+      topup_history: [
+        {
+          amount: { type: Number, required: true },
+          note: { type: String, default: '' },
+          added_by: { type: String, default: 'Admin' },
+          added_at: { type: Date, default: Date.now }
+        }
+      ]
     },
     updated_by: { type: mongoose.Schema.Types.ObjectId, ref: 'cms_users', default: null }
   },

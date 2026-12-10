@@ -230,7 +230,8 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
     async function loadResources() {
       setLoadingData(true);
       try {
-        const statesPromise = fetchMarketingStates()
+        // Fire secondary resources non-blocking so the wizard renders as soon as core master resources resolve
+        fetchMarketingStates()
           .then((list) => {
             const safeList = Array.isArray(list) ? list : [];
             if (mounted && safeList.length > 0) {
@@ -239,48 +240,80 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                 prev.length > 0 ? prev : safeList.map((s) => ({ ...s, id: String(s._id || s.id) }))
               );
             }
-            return safeList;
           })
-          .catch(() => []);
+          .catch(() => {});
 
-        const [resourcesRaw, sendersRes, templatesRes, leadSrcRes, groupsRes, epcTypesRes, qStatus, mktStatesRes, lmMetaRes] = await Promise.all([
-          fetchMarketingMasterResources(false).catch((err) => {
-            console.warn('[CreateCampaignWizard] Master resources unavailable:', err?.message || err);
-            return null;
-          }),
-          marketingHttp.get('/senders').catch(() => null),
-          marketingHttp.get('/templates').catch(() => null),
-          fetchMarketingLeadSources().catch(() => []),
+        marketingHttp.get('/senders')
+          .then((sendersRes) => {
+            if (!mounted) return;
+            const allSenders = sendersRes?.data?.data || sendersRes?.data?.senders || [];
+            setSendersList(allSenders);
+            const defaultEmailSender = allSenders.find((s) => s.type === 'email' && s.is_active && s.is_default) || allSenders.find((s) => s.type === 'email' && s.is_active) || allSenders.find((s) => s.type === 'email');
+            const defaultWaSender = allSenders.find((s) => s.type === 'whatsapp' && s.is_active && s.is_default) || allSenders.find((s) => s.type === 'whatsapp' && s.is_active) || allSenders.find((s) => s.type === 'whatsapp');
+            setFormData((prev) => ({
+              ...prev,
+              email_sender_id: prev.email_sender_id || (defaultEmailSender ? String(defaultEmailSender._id) : ''),
+              whatsapp_sender_id: prev.whatsapp_sender_id || (defaultWaSender ? String(defaultWaSender._id) : '')
+            }));
+          })
+          .catch(() => {});
+
+        marketingHttp.get('/templates')
+          .then((templatesRes) => {
+            if (!mounted) return;
+            const allTemplates = templatesRes?.data?.data || templatesRes?.data?.templates || [];
+            setDbTemplates(allTemplates);
+          })
+          .catch(() => {});
+
+        fetchMarketingLeadSources()
+          .then((leadSrcRes) => {
+            if (mounted) setLeadSourcesList(Array.isArray(leadSrcRes) ? leadSrcRes : []);
+          })
+          .catch(() => {});
+
+        fetchLiveQueueStatus()
+          .then((qStatus) => {
+            if (mounted) setQueueStatus(qStatus);
+          })
+          .catch(() => {});
+
+        Promise.all([
           marketingHttp.get('/groups').catch(() => null),
           marketingHttp.get(`${ADMIN_API_BASE}/epc-types/active`).catch(() => null),
-          fetchLiveQueueStatus().catch(() => null),
-          statesPromise,
           isLeadMarketingPanel ? leadMarketingHttp.get('/meta?scope=lead_marketing').catch(() => null) : Promise.resolve(null)
-        ]);
+        ]).then(([groupsRes, epcTypesRes, lmMetaRes]) => {
+          if (!mounted) return;
+          const baseGroups = Array.isArray(groupsRes?.data?.data) ? groupsRes.data.data : [];
+          if (isLeadMarketingPanel) {
+            const lmGroups = Array.isArray(lmMetaRes?.data?.data?.groups) ? lmMetaRes.data.data.groups : [];
+            const mergedMap = new Map();
+            [...lmGroups, ...baseGroups].forEach((g) => {
+              const name = String(g?.name || g || '').trim();
+              if (!name) return;
+              const key = name.toLowerCase();
+              if (!mergedMap.has(key)) {
+                mergedMap.set(key, typeof g === 'object' ? g : { _id: name, name });
+              }
+            });
+            setGroupsCatalogList(Array.from(mergedMap.values()));
+          } else {
+            setGroupsCatalogList(baseGroups);
+          }
+          const lmEpcTypes = isLeadMarketingPanel ? lmMetaRes?.data?.data?.epc_types : null;
+          const rawEpcTypes = (Array.isArray(lmEpcTypes) && lmEpcTypes.length > 0)
+            ? lmEpcTypes
+            : (epcTypesRes?.data?.data || epcTypesRes?.data?.types || []);
+          setEpcTypesCatalogList(Array.isArray(rawEpcTypes) ? rawEpcTypes : []);
+        });
+
+        const resourcesRaw = await fetchMarketingMasterResources(false).catch((err) => {
+          console.warn('[CreateCampaignWizard] Master resources unavailable:', err?.message || err);
+          return null;
+        });
         const tList = [];
         if (!mounted) return;
         const resources = resourcesRaw || {};
-        const baseGroups = Array.isArray(groupsRes?.data?.data) ? groupsRes.data.data : [];
-        if (isLeadMarketingPanel) {
-          const lmGroups = Array.isArray(lmMetaRes?.data?.data?.groups) ? lmMetaRes.data.data.groups : [];
-          const mergedMap = new Map();
-          [...lmGroups, ...baseGroups].forEach((g) => {
-            const name = String(g?.name || g || '').trim();
-            if (!name) return;
-            const key = name.toLowerCase();
-            if (!mergedMap.has(key)) {
-              mergedMap.set(key, typeof g === 'object' ? g : { _id: name, name });
-            }
-          });
-          setGroupsCatalogList(Array.from(mergedMap.values()));
-        } else {
-          setGroupsCatalogList(baseGroups);
-        }
-        const lmEpcTypes = isLeadMarketingPanel ? lmMetaRes?.data?.data?.epc_types : null;
-        const rawEpcTypes = (Array.isArray(lmEpcTypes) && lmEpcTypes.length > 0)
-          ? lmEpcTypes
-          : (epcTypesRes?.data?.data || epcTypesRes?.data?.types || []);
-        setEpcTypesCatalogList(Array.isArray(rawEpcTypes) ? rawEpcTypes : []);
 
         const normClusters = (resources.clusters || []).map((c) => ({
           ...c,
@@ -323,12 +356,11 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
 
         setClustersList(normClusters);
         setWarehousesList(normWarehouses);
-        setActiveStatesList((resources.states || []).map((s) => ({ ...s, id: String(s._id || s.id) })));
+        setActiveStatesList((prev) => prev.length > 0 ? prev : (resources.states || []).map((s) => ({ ...s, id: String(s._id || s.id) })));
         setLiveKitsCatalog(normKits);
         setOwnersList(resources.owners || []);
         setIndustriesList(resources.industries || []);
         setCouponsList(resources.coupons || []);
-        setMarketingStates(Array.isArray(mktStatesRes) ? mktStatesRes : []);
         if (Array.isArray(tList)) setGovtTenderConfigsList(tList);
         const loadedPurposes = Array.isArray(resources.purposes) ? resources.purposes : [];
         const loadedSubHeadings = Array.isArray(resources.subHeadings) ? resources.subHeadings : [];
@@ -359,15 +391,6 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
           }));
         }
 
-        const allSenders = sendersRes?.data?.data || sendersRes?.data?.senders || [];
-        setSendersList(allSenders);
-        const allTemplates = templatesRes?.data?.data || templatesRes?.data?.templates || [];
-        setDbTemplates(allTemplates);
-        setLeadSourcesList(Array.isArray(leadSrcRes) ? leadSrcRes : []);
-        setQueueStatus(qStatus);
-
-        const defaultEmailSender = allSenders.find((s) => s.type === 'email' && s.is_active && s.is_default) || allSenders.find((s) => s.type === 'email' && s.is_active) || allSenders.find((s) => s.type === 'email');
-        const defaultWaSender = allSenders.find((s) => s.type === 'whatsapp' && s.is_active && s.is_default) || allSenders.find((s) => s.type === 'whatsapp' && s.is_active) || allSenders.find((s) => s.type === 'whatsapp');
         const firstOwner = (resources.owners || [])[0];
 
         const firstEpcPurpose =
@@ -399,9 +422,9 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
             assigned_manager: prev.assigned_manager || (firstOwner ? String(firstOwner._id) : ''),
             owner: prev.owner || 'Ravi Harsoda',
             owner_email: prev.owner_email || 'ravi.s@sunnovative.com',
-            email_sender_id: prev.email_sender_id || (defaultEmailSender ? String(defaultEmailSender._id) : ''),
+            email_sender_id: prev.email_sender_id || '',
             sender_email: prev.sender_email || 'marketing@solarkits.in',
-            whatsapp_sender_id: prev.whatsapp_sender_id || (defaultWaSender ? String(defaultWaSender._id) : ''),
+            whatsapp_sender_id: prev.whatsapp_sender_id || '',
             ...(built
               ? {
                 objective: initialObjective,

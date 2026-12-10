@@ -16,6 +16,19 @@ const safeParse = (key, fallback = null) => {
 
 let isRefreshing = false;
 let failedQueue = [];
+let inFlightRefreshPromise = null;
+
+const decodeTokenExp = (token) => {
+  if (!token || typeof token !== 'string') return null;
+  try {
+    const parts = token.replace(/^Bearer\s+/i, '').split('.');
+    if (parts.length !== 3) return null;
+    const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
+    return payload?.exp ? payload.exp * 1000 : Date.now() + 14 * 60 * 1000;
+  } catch {
+    return Date.now() + 14 * 60 * 1000;
+  }
+};
 
 const processQueue = (error, token = null) => {
   failedQueue.forEach((prom) => {
@@ -165,49 +178,57 @@ axios.interceptors.response.use(
 export const refreshAccessToken = createAsyncThunk(
   'auth/refreshAccessToken',
   async (_, { rejectWithValue, getState }) => {
-    try {
-      const localToken = getState()?.auth?.token || safeParse('login', null)?.token;
-      const storedRefreshToken = localStorage.getItem('refresh_token');
-      const headers = {};
-      if (localToken) {
-        headers['Authorization'] = localToken.startsWith('Bearer ') ? localToken : `Bearer ${localToken}`;
-      }
-      if (storedRefreshToken) {
-        headers['x-refresh-token'] = storedRefreshToken;
-      }
-
-      const res = await axios.post(
-        `${getAuthApiBaseUrl()}/refresh-access-token`,
-        storedRefreshToken ? { refresh_token: storedRefreshToken } : {},
-        {
-          headers,
-          withCredentials: true,
-          timeout: ms_conversion('30s'),
-        }
-      );
-
-      const { token, refresh_token: newRefreshToken, url_prefix } = res.data || {};
-      if (token) {
-        localStorage.setItem('login', JSON.stringify({ token }));
-      }
-      if (newRefreshToken) {
-        localStorage.setItem('refresh_token', newRefreshToken);
-      }
-      if (token && typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('token_refreshed', { detail: token }));
-      }
-      return { token: token || null, refresh_token: newRefreshToken || null, url_prefix: url_prefix || null };
-    } catch (err) {
-      const message = err.response?.data?.message || err.message || 'Failed to refresh access token';
-      if (err.response?.data?.auth === false || err.response?.status === 401) {
-        localStorage.removeItem('login');
-        localStorage.removeItem('refresh_token');
-        if (typeof window !== 'undefined' && !window.location.pathname.includes('/login')) {
-          window.location.href = getAuthPortalUrl();
-        }
-      }
-      return rejectWithValue(message);
+    if (inFlightRefreshPromise) {
+      return inFlightRefreshPromise;
     }
+    inFlightRefreshPromise = (async () => {
+      try {
+        const localToken = getState()?.auth?.token || safeParse('login', null)?.token;
+        const storedRefreshToken = localStorage.getItem('refresh_token');
+        const headers = {};
+        if (localToken) {
+          headers['Authorization'] = localToken.startsWith('Bearer ') ? localToken : `Bearer ${localToken}`;
+        }
+        if (storedRefreshToken) {
+          headers['x-refresh-token'] = storedRefreshToken;
+        }
+
+        const res = await axios.post(
+          `${getAuthApiBaseUrl()}/refresh-access-token?minimal=true`,
+          storedRefreshToken ? { refresh_token: storedRefreshToken } : {},
+          {
+            headers,
+            withCredentials: true,
+            timeout: ms_conversion('30s'),
+          }
+        );
+
+        const { token, refresh_token: newRefreshToken, url_prefix } = res.data || {};
+        if (token) {
+          localStorage.setItem('login', JSON.stringify({ token }));
+        }
+        if (newRefreshToken) {
+          localStorage.setItem('refresh_token', newRefreshToken);
+        }
+        if (token && typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('token_refreshed', { detail: token }));
+        }
+        return { token: token || null, refresh_token: newRefreshToken || null, url_prefix: url_prefix || null };
+      } catch (err) {
+        const message = err.response?.data?.message || err.message || 'Failed to refresh access token';
+        if (err.response?.data?.auth === false || err.response?.status === 401) {
+          localStorage.removeItem('login');
+          localStorage.removeItem('refresh_token');
+          if (typeof window !== 'undefined' && !window.location.pathname.includes('/login')) {
+            window.location.href = getAuthPortalUrl();
+          }
+        }
+        return rejectWithValue(message);
+      } finally {
+        inFlightRefreshPromise = null;
+      }
+    })();
+    return inFlightRefreshPromise;
   }
 );
 
@@ -219,7 +240,7 @@ export const ensureValidAccessToken = createAsyncThunk(
       const auth = state.auth || {};
       const now = Date.now();
 
-      if (auth.token && auth.expiresAt && auth.expiresAt > now) {
+      if (auth.token && auth.expiresAt && auth.expiresAt - now > 5 * 60 * 1000) {
         return auth.token;
       }
 
@@ -261,7 +282,7 @@ const initialToken = safeParse('login', null)?.token || null;
 const initialState = {
   token: initialToken,
   url_prefix: localStorage.getItem('url_prefix') || null,
-  expiresAt: initialToken ? Date.now() + 14 * 60 * 1000 : null,
+  expiresAt: decodeTokenExp(initialToken),
   status: 'idle',
   error: null,
 };
@@ -272,7 +293,7 @@ const authSlice = createSlice({
   reducers: {
     setAuthToken(state, action) {
       state.token = action.payload;
-      state.expiresAt = action.payload ? Date.now() + 14 * 60 * 1000 : null;
+      state.expiresAt = decodeTokenExp(action.payload);
     },
     clearAuth(state) {
       state.token = null;
@@ -293,8 +314,7 @@ const authSlice = createSlice({
         state.token = action.payload.token || null;
         state.url_prefix = action.payload.url_prefix || null;
         state.error = null;
-        const EXPIRE_MS = 14 * 60 * 1000;
-        state.expiresAt = state.token ? Date.now() + EXPIRE_MS : null;
+        state.expiresAt = decodeTokenExp(state.token);
       })
       .addCase(refreshAccessToken.rejected, (state, action) => {
         state.status = 'failed';

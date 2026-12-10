@@ -6,12 +6,15 @@ const { cleanStateToken, cleanGeoToken, buildGeoAndClusterResolver } = require('
 const { resolveGroupAssignments, createGroupAssignmentResolver } = require('../../marketing/services/groupCatalog.service');
 const { EpcAccount, EpcOrder, EpcType } = require('../../models/india_solarshop_db');
 const { validateLeadEmail, validateLeadPhone } = require('../../../../utils/leadValidation');
+const NodeCache = require('node-cache');
+const epcStatsCache = new NodeCache({ stdTTL: 45, checkperiod: 15 });
 
 // Short-lived cache for directory-wide geo/cluster group breakdown (invalidated on write)
 let epcDirectoryGroupsCache = null;
-const EPC_GROUPS_CACHE_TTL_MS = 30 * 1000;
+const EPC_GROUPS_CACHE_TTL_MS = 120 * 1000;
 const invalidateEpcDirectoryGroupsCache = () => {
     epcDirectoryGroupsCache = null;
+    epcStatsCache.flushAll();
 };
 
 const chunkArray = (arr, size = 1000) => {
@@ -946,32 +949,40 @@ const get_epcs = async (req, res) => {
             return result;
         };
 
-        const [epcs, totalRecords, statsAgg, geoGroups] = await Promise.all([
+        const statsCacheKey = `epc_stats_${JSON.stringify({ search, status, source, fromDate, toDate, ids, stateIds, clusterId, clusterName, group, stateScope })}`;
+        const cachedStats = req.query.refresh === 'true' ? null : epcStatsCache.get(statsCacheKey);
+
+        const [epcs, statsAgg, geoGroups] = await Promise.all([
             EpcCompany.find(matchStage)
                 .sort(sortStage)
                 .skip(skip)
                 .limit(limitNum)
                 .lean(),
-            EpcCompany.countDocuments(matchStage),
-            EpcCompany.aggregate([
-                { $match: matchStage },
-                {
-                    $group: {
-                        _id: null,
-                        total_epcs: { $sum: 1 },
-                        total_valid_emails: { $sum: { $cond: [{ $regexMatch: { input: { $ifNull: ["$email", ""] }, regex: "^[A-Za-z0-9._%+&-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$" } }, 1, 0] } },
-                        total_invalid_emails: { $sum: { $cond: [{ $regexMatch: { input: { $ifNull: ["$email", ""] }, regex: "^[A-Za-z0-9._%+&-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$" } }, 0, 1] } },
-                        total_state_assignments: { $sum: { $size: { $ifNull: ["$working_states", []] } } },
-                        total_multi_state_epcs: { $sum: { $cond: [{ $gt: [{ $size: { $ifNull: ["$working_states", []] } }, 1] }, 1, 0] } },
-                        total_government: { $sum: { $cond: [{ $eq: [{ $ifNull: ["$source", "government"] }, "government"] }, 1, 0] } },
-                        total_other: { $sum: { $cond: [{ $ne: [{ $ifNull: ["$source", "government"] }, "government"] }, 1, 0] } }
+            cachedStats
+                ? Promise.resolve([cachedStats])
+                : EpcCompany.aggregate([
+                    { $match: matchStage },
+                    {
+                        $group: {
+                            _id: null,
+                            total_epcs: { $sum: 1 },
+                            total_valid_emails: { $sum: { $cond: [{ $regexMatch: { input: { $ifNull: ["$email", ""] }, regex: "^[A-Za-z0-9._%+&-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$" } }, 1, 0] } },
+                            total_invalid_emails: { $sum: { $cond: [{ $regexMatch: { input: { $ifNull: ["$email", ""] }, regex: "^[A-Za-z0-9._%+&-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$" } }, 0, 1] } },
+                            total_state_assignments: { $sum: { $size: { $ifNull: ["$working_states", []] } } },
+                            total_multi_state_epcs: { $sum: { $cond: [{ $gt: [{ $size: { $ifNull: ["$working_states", []] } }, 1] }, 1, 0] } },
+                            total_government: { $sum: { $cond: [{ $eq: [{ $ifNull: ["$source", "government"] }, "government"] }, 1, 0] } },
+                            total_other: { $sum: { $cond: [{ $ne: [{ $ifNull: ["$source", "government"] }, "government"] }, 1, 0] } }
+                        }
                     }
-                }
-            ]),
+                ]),
             getGeoGroups()
         ]);
 
         const overallStats = statsAgg[0] || { total_epcs: 0, total_valid_emails: 0, total_invalid_emails: 0, total_state_assignments: 0 };
+        if (!cachedStats && statsAgg[0]) {
+            epcStatsCache.set(statsCacheKey, statsAgg[0]);
+        }
+        const totalRecords = overallStats.total_epcs || 0;
 
         // Bulk resolve state names only for the current page
         const pageStateIds = [...new Set(epcs.flatMap(e => e.working_states || []))];

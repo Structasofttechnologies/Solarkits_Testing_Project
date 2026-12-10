@@ -59,7 +59,7 @@ const BANNER_ASSETS = {
   pm_surya_ghar: 'https://res.cloudinary.com/dggmbagax/image/upload/v1795939040/solarkits/marketing-creatives/hero-banners/pm_surya_ghar.jpg',
   commercial_kits: 'https://res.cloudinary.com/dggmbagax/image/upload/v1795939041/solarkits/marketing-creatives/hero-banners/commercial_kits.jpg',
   epc_franchise: 'https://res.cloudinary.com/dggmbagax/image/upload/v1795939042/solarkits/marketing-creatives/hero-banners/epc_franchise.jpg',
-  three_systems: 'https://res.cloudinary.com/dggmbagax/image/upload/v1795252068/solarkits/branding/solarkits_hero_three_systems.png'
+  three_systems: 'https://res.cloudinary.com/dggmbagax/image/upload/v1795939041/solarkits/marketing-creatives/hero-banners/commercial_kits.jpg'
 };
 
 const DEFAULT_PHONE_DISPLAY = '+91 77779 39842';

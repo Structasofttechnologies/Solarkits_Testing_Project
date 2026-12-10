@@ -57,6 +57,7 @@ const schema = new mongoose.Schema(
     last_tested_at: { type: Date, default: null },
     last_test_target: { type: String, default: null },
     last_error: { type: String, default: null },
+    last_error_source: { type: String, enum: ['test', 'submit', null], default: null },
 
     created_by: { type: mongoose.Schema.Types.ObjectId, ref: 'cms_users', default: null }
   },

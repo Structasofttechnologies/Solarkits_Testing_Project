@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const { CmsPanel, Otp, CmsUser } = require('../models/user_db');
 const bcrypt = require('bcrypt');
 const { sendOTP } = require("../utils/nodemailer");
+const { clearPermissionCache } = require('../../admin-panel/middlewares/check.permissions');
 
 const get_panels = async (req, res) => {
     try {
@@ -170,6 +171,7 @@ const update_panel = async (req, res) => {
             }
         }
 
+        clearPermissionCache();
         res.status(200).json({ status: 'success', message: 'Panel updated successfully' });
 
     } catch (error) {

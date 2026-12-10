@@ -2,6 +2,7 @@ const { CmsRole, CmsDepartment, CmsLevel, CmsUser, Otp, CmsRoleWiseModule, CmsMo
 const bcrypt = require('bcrypt');
 const { sendOTP } = require("../utils/nodemailer");
 const mongoose = require('mongoose');
+const { clearPermissionCache } = require('../middlewares/check.permissions');
 
 // Helper to check for circular hierarchy
 async function isCircularParent(roleId, parentId) {
@@ -749,6 +750,7 @@ const assign_module_to_role = async (req, res) => {
             can_edit: false,
             can_delete: false
         });
+        clearPermissionCache();
 
         return res.status(200).json({ status: 'success', message: 'Module assigned successfully' });
     } catch (error) {
@@ -834,6 +836,7 @@ const update_module_permissions = async (req, res) => {
             }
         }
 
+        clearPermissionCache();
         return res.status(200).json({ status: 'success', message: 'Module permissions updated successfully' });
     } catch (error) {
         return res.status(500).json({ status: 'error', message: error.message || 'Internal Server Error', error: error.message });
@@ -940,6 +943,7 @@ const unassign_module_from_role = async (req, res) => {
             { role_id: role._id, module_id: { $in: idsToRemove }, deleted_at: null },
             { $set: { deleted_at: new Date() } }
         );
+        clearPermissionCache();
 
         return res.status(200).json({ status: 'success', message: 'Module and its children unassigned successfully' });
     } catch (error) {
@@ -992,6 +996,7 @@ const delete_role = async (req, res) => {
         // Clean up role panels and role module links
         await RolePanel.deleteMany({ role_id: id }).catch(() => {});
         await CmsRoleWiseModule.deleteMany({ role_id: id }).catch(() => {});
+        clearPermissionCache();
 
         return res.status(200).json({ status: 'success', message: `Role "${role.name}" deleted successfully.` });
     } catch (error) {
@@ -1029,6 +1034,7 @@ const update_role_panels = async (req, res) => {
         }
 
         const updatedRolePanels = await RolePanel.find({ role_id: id }).populate('panel_id').lean();
+        clearPermissionCache();
 
         return res.status(200).json({
             status: 'success',
