@@ -682,18 +682,38 @@ export default function WhatsAppStudio({
                 )}
 
                 {/* Body Textarea */}
-                <div className="relative">
-                  <textarea
-                    rows={6}
-                    value={wa.body || ''}
-                    onChange={(e) => updateWa({ body: e.target.value })}
-                    placeholder="Write your WhatsApp message here or insert variables..."
-                    className="w-full px-3.5 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-normal leading-relaxed focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 outline-none transition-all"
-                  />
-                  <div className="text-[10px] text-slate-400 text-right mt-1">
-                    {(wa.body || '').length} characters • WhatsApp standard formatting (*bold*, _italic_) supported
-                  </div>
-                </div>
+                {(() => {
+                  const bodyText = wa.body || '';
+                  const bodyLen = bodyText.length;
+                  const overLimit = bodyLen > 1024;
+                  const strippedVars = bodyText.replace(/\{\{[a-zA-Z0-9_]+\}\}/g, '');
+                  const hasMalformedVar = strippedVars.includes('{') || strippedVars.includes('}');
+                  const hasBodyErr = overLimit || hasMalformedVar;
+                  return (
+                    <div className="relative">
+                      <textarea
+                        rows={6}
+                        value={bodyText}
+                        onChange={(e) => updateWa({ body: e.target.value })}
+                        placeholder="Write your WhatsApp message here or insert variables..."
+                        className={`w-full px-3.5 py-3 rounded-xl border bg-white dark:bg-slate-900 text-xs font-normal leading-relaxed outline-none transition-all ${
+                          hasBodyErr
+                            ? 'border-rose-500 ring-2 ring-rose-500/20 focus:border-rose-600'
+                            : 'border-slate-200 dark:border-slate-700 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600'
+                        }`}
+                      />
+                      <div className="flex items-center justify-between mt-1 gap-2">
+                        <div className="text-[11px] font-semibold text-rose-600">
+                          {hasMalformedVar && 'Invalid/incomplete variable syntax — use {{variable_name}} or {{1}} only. '}
+                          {overLimit && `Meta 1024-character limit exceeded (${bodyLen}/1024).`}
+                        </div>
+                        <div className={`text-[10px] font-bold shrink-0 ${overLimit ? 'text-rose-600' : 'text-slate-400'}`}>
+                          {bodyLen} / 1024 chars • *bold*, _italic_
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Action Buttons Editor */}
                 <div className="pt-2 border-t border-slate-100 dark:border-slate-700 space-y-2">
@@ -747,25 +767,51 @@ export default function WhatsAppStudio({
                           </button>
                         </div>
 
-                        {btn.type === 'url' && (
-                          <input
-                            type="url"
-                            value={btn.url || ''}
-                            onChange={(e) => updateButtonField(btn.id, { url: e.target.value })}
-                            placeholder="Destination URL (e.g. https://store.solarkits.in/preconfigured-combo-kit)"
-                            className="w-full px-2.5 py-1.5 text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono"
-                          />
-                        )}
+                        {btn.type === 'url' && (() => {
+                          const u = String(btn.url || '').trim();
+                          const okUrl = !u || /^\{\{(tracking_url|checkout_link)\}\}$/i.test(u) || /^https:\/\/[^\s/$.?#].[^\s]*$/i.test(u);
+                          return (
+                            <div>
+                              <input
+                                type="url"
+                                value={btn.url || ''}
+                                onChange={(e) => updateButtonField(btn.id, { url: e.target.value })}
+                                placeholder="Destination URL (e.g. https://store.solarkits.in/preconfigured-combo-kit)"
+                                className={`w-full px-2.5 py-1.5 text-[11px] rounded-lg border bg-white dark:bg-slate-800 font-mono outline-none ${
+                                  okUrl ? 'border-slate-200 dark:border-slate-700' : 'border-rose-500 ring-2 ring-rose-500/20'
+                                }`}
+                              />
+                              {!okUrl && (
+                                <p className="text-[10px] font-semibold text-rose-600 mt-1">
+                                  URL must start with https:// (e.g. https://store.solarkits.in/...)
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })()}
 
-                        {btn.type === 'call' && (
-                          <input
-                            type="tel"
-                            value={btn.phone || ''}
-                            onChange={(e) => updateButtonField(btn.id, { phone: e.target.value })}
-                            placeholder="Phone with country code (e.g. +917777939842)"
-                            className="w-full px-2.5 py-1.5 text-[11px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono"
-                          />
-                        )}
+                        {btn.type === 'call' && (() => {
+                          const p = String(btn.phone || '').replace(/[\s-]/g, '');
+                          const okPhone = !p || /^\+[1-9]\d{9,14}$/.test(p);
+                          return (
+                            <div>
+                              <input
+                                type="tel"
+                                value={btn.phone || ''}
+                                onChange={(e) => updateButtonField(btn.id, { phone: e.target.value })}
+                                placeholder="Phone with country code (e.g. +917777939842)"
+                                className={`w-full px-2.5 py-1.5 text-[11px] rounded-lg border bg-white dark:bg-slate-800 font-mono outline-none ${
+                                  okPhone ? 'border-slate-200 dark:border-slate-700' : 'border-rose-500 ring-2 ring-rose-500/20'
+                                }`}
+                              />
+                              {!okPhone && (
+                                <p className="text-[10px] font-semibold text-rose-600 mt-1">
+                                  Country code zaroori hai (e.g. +917777939842)
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     ))}
                   </div>

@@ -14,20 +14,15 @@ export default function PoQuoteRequestModal({ isOpen, onClose, kit, initialQuant
   const [step, setStep] = useState(1);
   const [terms, setTerms] = useState(null);
   const [termsLoading, setTermsLoading] = useState(false);
+  const [govtTenders, setGovtTenders] = useState([]);
+  const [selectedTenderOption, setSelectedTenderOption] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [createdRequest, setCreatedRequest] = useState(null);
 
   const [form, setForm] = useState({
-    company_name: "",
-    contact_person: "",
-    mobile: "",
-    email: "",
     expected_quantity: initialQuantity || 100,
     project_name: "",
-    state_name: "",
-    district_name: "",
     tender_reference: "",
-    expected_procurement_date: "",
     required_delivery_timeline: "",
     additional_requirements: "",
   });
@@ -36,38 +31,46 @@ export default function PoQuoteRequestModal({ isOpen, onClose, kit, initialQuant
     if (!isOpen) return;
     setStep(1);
     setCreatedRequest(null);
+    setSelectedTenderOption("");
     setForm({
-      company_name: user?.company_name || user?.name || "",
-      contact_person: user?.name || user?.contact_person || "",
-      mobile: user?.whatsapp || user?.mobile || user?.phone || "",
-      email: user?.email || "",
       expected_quantity: initialQuantity || 100,
       project_name: "",
-      state_name: selectedState?.name || "",
-      district_name: selectedDistrict?.name || "",
       tender_reference: "",
-      expected_procurement_date: "",
       required_delivery_timeline: "",
       additional_requirements: "",
     });
-  }, [isOpen, user, selectedState, selectedDistrict, initialQuantity]);
+  }, [isOpen, initialQuantity]);
 
   useEffect(() => {
     if (!isOpen || !kit) return;
     const kitId = kit.id || kit._id;
     if (!kitId) return;
+    const stateId = selectedState?.id || selectedState?._id || undefined;
     setTermsLoading(true);
     axiosInstance
       .get("/india/v1/shop/po-quotes/preview-terms", {
         params: {
           kit_id: kitId,
           quantity: initialQuantity || 100,
-          state_id: selectedState?.id || selectedState?._id || undefined,
+          state_id: stateId,
         },
       })
       .then((res) => setTerms(res.data?.data || null))
       .catch(() => setTerms(null))
       .finally(() => setTermsLoading(false));
+
+    axiosInstance
+      .get("/india/v1/shop/po-quotes/govt-tenders", {
+        params: {
+          combo_kit_id: kitId,
+          state_id: stateId,
+        },
+      })
+      .then((res) => {
+        const list = res.data?.data || [];
+        setGovtTenders(Array.isArray(list) ? list : []);
+      })
+      .catch(() => setGovtTenders([]));
   }, [isOpen, kit, initialQuantity, selectedState]);
 
   if (!isOpen || !kit) return null;
@@ -77,10 +80,20 @@ export default function PoQuoteRequestModal({ isOpen, onClose, kit, initialQuant
   const kitKw = Number(kit.capacity_kw || kit.total_kw || 0);
   const totalKw = kitKw ? (kitKw * Number(form.expected_quantity || 0)).toFixed(2) : "—";
 
+  const handleTenderSelectChange = (val) => {
+    setSelectedTenderOption(val);
+    if (val === "__OTHER__") {
+      setForm((prev) => ({ ...prev, project_name: "" }));
+    } else {
+      setForm((prev) => ({ ...prev, project_name: val }));
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!form.company_name.trim() || !form.contact_person.trim() || !form.project_name.trim()) {
-      toast.error("Please fill Company Name, Contact Person, and Project / Tender Name");
+    const finalProjectName = form.project_name.trim();
+    if (!finalProjectName) {
+      toast.error("Please select or enter Project / Tender Name");
       return;
     }
     setSubmitting(true);
@@ -88,19 +101,14 @@ export default function PoQuoteRequestModal({ isOpen, onClose, kit, initialQuant
       const res = await axiosInstance.post("/india/v1/shop/po-quotes/request", {
         combo_kit_id: kitId,
         expected_quantity: Number(form.expected_quantity),
-        company_name: form.company_name.trim(),
-        contact_person: form.contact_person.trim(),
-        mobile: form.mobile.trim(),
-        email: form.email.trim(),
-        project_name: form.project_name.trim(),
+        project_name: finalProjectName,
         project_location: {
           state_id: selectedState?.id || selectedState?._id || null,
-          state_name: form.state_name.trim(),
+          state_name: selectedState?.name || user?.state_name || "",
           district_id: selectedDistrict?.id || selectedDistrict?._id || null,
-          district_name: form.district_name.trim(),
+          district_name: selectedDistrict?.name || user?.district_name || "",
         },
         tender_reference: form.tender_reference.trim() || null,
-        expected_procurement_date: form.expected_procurement_date || null,
         required_delivery_timeline: form.required_delivery_timeline.trim() || null,
         additional_requirements: form.additional_requirements.trim() || null,
       });
@@ -176,10 +184,7 @@ export default function PoQuoteRequestModal({ isOpen, onClose, kit, initialQuant
                 <p className="font-black text-slate-900 dark:text-white">How Bulk PO Quote & Price Lock Works:</p>
                 <ul className="list-disc pl-4 space-y-1.5 leading-relaxed">
                   <li>
-                    <strong>Rate Price Lock:</strong> Once Admin approves and shares your PO quote, the special per-kit rate stays <strong>fixed for {terms?.po_lock_days ? `${terms.po_lock_days} days` : "the validity period configured by Admin"}</strong> (Admin can customize validity days in the panel).
-                  </li>
-                  <li>
-                    <strong>Admin-Configured Token Amount:</strong> The final token amount (% or fixed ₹) is decided by Admin when preparing your quotation — you will pay the exact token amount shown in the shared quote.
+                    <strong>Fixed Rate & Partial Deliveries:</strong> If you like the PO rates for this kit, you can place a bulk order and take deliveries in smaller parts at the same <strong>fixed rate for {terms?.po_lock_days ? `${terms.po_lock_days} days` : "the quote validity period"}</strong> — you don&apos;t have to take the entire quantity all at once.
                   </li>
                   <li>
                     <strong>Token to Direct PO Order:</strong> After you accept the quote and submit your token payment (UTR / bank proof), Admin verifies it and your <strong>PO Order automatically starts in PO Orders</strong>, where you can place drawdown deliveries anytime within the lock period.
@@ -210,41 +215,6 @@ export default function PoQuoteRequestModal({ isOpen, onClose, kit, initialQuant
             <form onSubmit={handleSubmit} className="space-y-4 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">EPC Company Name *</label>
-                  <input
-                    required
-                    value={form.company_name}
-                    onChange={(e) => setForm({ ...form, company_name: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                  />
-                </div>
-                <div>
-                  <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Contact Person *</label>
-                  <input
-                    required
-                    value={form.contact_person}
-                    onChange={(e) => setForm({ ...form, contact_person: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                  />
-                </div>
-                <div>
-                  <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Mobile Number</label>
-                  <input
-                    value={form.mobile}
-                    onChange={(e) => setForm({ ...form, mobile: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                  />
-                </div>
-                <div>
-                  <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Email</label>
-                  <input
-                    type="email"
-                    value={form.email}
-                    onChange={(e) => setForm({ ...form, email: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                  />
-                </div>
-                <div>
                   <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Expected Bulk Quantity (Kits) *</label>
                   <input
                     type="number"
@@ -265,62 +235,57 @@ export default function PoQuoteRequestModal({ isOpen, onClose, kit, initialQuant
                 </div>
               </div>
 
+              <div className="space-y-2">
+                <label className="font-bold text-slate-700 dark:text-slate-300 block">Project / Tender Name *</label>
+                <select
+                  required={selectedTenderOption !== "__OTHER__"}
+                  value={selectedTenderOption}
+                  onChange={(e) => handleTenderSelectChange(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                >
+                  <option value="">Select Govt Tender / Scheme...</option>
+                  {govtTenders.map((t) => (
+                    <option key={t.id} value={t.name}>
+                      {t.name}{t.state_name ? ` (${t.state_name})` : ""}
+                    </option>
+                  ))}
+                  <option value="__OTHER__">Other (Not listed in Govt Tenders)</option>
+                </select>
+                {selectedTenderOption === "__OTHER__" && (
+                  <input
+                    required
+                    placeholder="Enter your Project / Tender Name"
+                    value={form.project_name}
+                    onChange={(e) => setForm({ ...form, project_name: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                )}
+              </div>
+
               <div>
-                <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Project / Tender Name *</label>
+                <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Tender Reference Number</label>
                 <input
-                  required
-                  placeholder="e.g. PM Surya Ghar / State Govt Solar Tender"
-                  value={form.project_name}
-                  onChange={(e) => setForm({ ...form, project_name: e.target.value })}
+                  placeholder="Optional"
+                  value={form.tender_reference}
+                  onChange={(e) => setForm({ ...form, tender_reference: e.target.value })}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">State</label>
-                  <input
-                    value={form.state_name}
-                    onChange={(e) => setForm({ ...form, state_name: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                  />
-                </div>
-                <div>
-                  <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">District / City</label>
-                  <input
-                    value={form.district_name}
-                    onChange={(e) => setForm({ ...form, district_name: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                  />
-                </div>
-                <div>
-                  <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Tender Reference Number</label>
-                  <input
-                    placeholder="Optional"
-                    value={form.tender_reference}
-                    onChange={(e) => setForm({ ...form, tender_reference: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                  />
-                </div>
-                <div>
-                  <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Expected Procurement Date</label>
-                  <input
-                    type="date"
-                    value={form.expected_procurement_date}
-                    onChange={(e) => setForm({ ...form, expected_procurement_date: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                  />
-                </div>
-              </div>
-
               <div>
-                <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Required Delivery Timeline</label>
-                <input
-                  placeholder="e.g. Staggered over 90 days / Within 30 days"
+                <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                  When would you like to place order if you like the PO order rate?
+                </label>
+                <select
                   value={form.required_delivery_timeline}
                   onChange={(e) => setForm({ ...form, required_delivery_timeline: e.target.value })}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                />
+                >
+                  <option value="">Select timeline...</option>
+                  <option value="Within 7 days">Within 7 days</option>
+                  <option value="Within 15 days">Within 15 days</option>
+                  <option value="Within 30 days">Within 30 days</option>
+                </select>
               </div>
 
               <div>

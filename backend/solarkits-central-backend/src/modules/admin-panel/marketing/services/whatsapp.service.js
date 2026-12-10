@@ -150,7 +150,7 @@ const getIstDayStartUtc = (date = new Date()) => {
 
 /**
  * Shared campaign guardrail checks: opt-out, quiet hours (IST),
- * Meta 131049 24h backoff, and daily promotional cap (default 1/day in IST).
+ * and Meta 131049 24h backoff (no daily per-number promotional cap).
  */
 const checkWhatsAppCampaignGuardrails = async (cleanTo) => {
   const last10 = cleanTo.slice(-10);
@@ -199,27 +199,6 @@ const checkWhatsAppCampaignGuardrails = async (cleanTo) => {
       errorCode: 'META_FREQUENCY_CAP_BACKOFF',
       error: `Skipped due to Meta frequency cap (131049) within last 24h for +91${last10}.`
     };
-  }
-
-  const dailyCap = Number(waControls.daily_promotional_cap ?? 1);
-  if (dailyCap > 0) {
-    const dayStart = getIstDayStartUtc();
-    const todayCount = await MarketingDeliveryLog.countDocuments({
-      channel: 'whatsapp',
-      source_type: 'campaign',
-      recipient_phone: { $regex: `${last10}$` },
-      status: { $in: ['sent', 'delivered'] },
-      dispatched_at: { $gte: dayStart }
-    }).catch(() => 0);
-    if (todayCount >= dailyCap) {
-      return {
-        success: false,
-        provider: 'meta_cloud_api',
-        simulated: false,
-        errorCode: 'DAILY_CAP_REACHED',
-        error: `Daily promotional cap (${dailyCap}/day) reached for +91${last10}.`
-      };
-    }
   }
 
   return null;
@@ -554,11 +533,43 @@ const buildWhatsAppComponents = (waTemplate, vars = {}) => {
   }
 
   const bodyText = waTemplate?.body_text || '';
+  const firstName = String(vars.first_name || vars.name || 'Solar Partner').split(/\s+/)[0] || 'Solar Partner';
+  const resolvedCompany = vars.company_name || vars.company || 'Solar Partner EPC';
+  const resolvedKit = vars.product_name || vars.kit_name || 'Solar Combo Kit';
+  const resolvedPrice = vars.campaign_price || vars.price || 'Wholesale Price';
+  const resolvedDiscount = vars.discount_value || 'Special B2B Offer';
+  const resolvedCoupon = vars.coupon_code || 'SOLAR2026';
+  const resolvedWarehouse = vars.warehouse_name || 'Central Solar Depot';
+  const resolvedUrl = vars.checkout_link || vars.tracking_url || 'https://store.solarkits.in';
+  const resolvedExpiry = vars.expiry_date || 'Limited Period Offer';
+
+  const namedLookup = {
+    name: vars.name || 'Solar Partner',
+    first_name: firstName,
+    company: resolvedCompany,
+    company_name: resolvedCompany,
+    kit_name: resolvedKit,
+    product_name: resolvedKit,
+    price: resolvedPrice,
+    campaign_price: resolvedPrice,
+    discount_value: resolvedDiscount,
+    coupon_code: resolvedCoupon,
+    warehouse_name: resolvedWarehouse,
+    state: vars.state || 'India',
+    tracking_url: resolvedUrl,
+    checkout_link: resolvedUrl,
+    expiry_date: resolvedExpiry
+  };
+
   const orderedFallback = [
-    vars.name || 'Solar Partner',
-    vars.kit_name || vars.company_name || 'Solar Combo Kit',
-    vars.campaign_price || vars.coupon_code || vars.state || 'Wholesale Price',
-    vars.tracking_url || 'https://solarkits.in'
+    vars.name || firstName,
+    resolvedKit || resolvedCompany,
+    resolvedPrice || resolvedCoupon,
+    resolvedUrl,
+    resolvedCompany,
+    resolvedWarehouse,
+    resolvedDiscount,
+    resolvedExpiry
   ];
 
   const tokens = bodyText.match(/\{\{[^}]+\}\}/g) || [];
@@ -567,9 +578,10 @@ const buildWhatsAppComponents = (waTemplate, vars = {}) => {
       const key = rawToken.replace(/[{}]/g, '').trim();
       if (/^\d+$/.test(key)) {
         const nIdx = parseInt(key, 10) - 1;
-        return { type: 'text', text: String(orderedFallback[nIdx] || orderedFallback[idx] || 'SolarKits') };
+        const val = vars[key] || orderedFallback[nIdx] || orderedFallback[idx] || `SolarKits_${key}`;
+        return { type: 'text', text: String(val) };
       }
-      const mapped = vars[key] || orderedFallback[idx] || '';
+      const mapped = vars[key] ?? namedLookup[key] ?? orderedFallback[idx] ?? `SolarKits_${key}`;
       return { type: 'text', text: String(mapped || 'SolarKits') };
     });
     result.push({ type: 'body', parameters });
@@ -1099,20 +1111,39 @@ const translatePreservingTokens = async (text = '', targetGoogleCode = 'hi') => 
   }
 };
 
+/**
+ * Trim translated button labels at a word boundary so regional words (Hindi/etc.)
+ * are never cut mid-word at Meta's 25-char button limit.
+ */
+const trimAtWordBoundary = (text = '', maxLen = 25) => {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxLen) return { text: clean, wasTrimmed: false };
+  const slice = clean.slice(0, maxLen);
+  const lastSpace = slice.lastIndexOf(' ');
+  const safe = lastSpace >= Math.floor(maxLen * 0.45) ? slice.slice(0, lastSpace).trim() : slice.trim();
+  return { text: safe || slice, wasTrimmed: true, originalLength: clean.length };
+};
+
 const suggestTemplateTranslation = async ({ bodyText = '', targetLanguage = 'hi', buttonTexts = [] }) => {
   const entry = REGION_LANGUAGE_CATALOG.find((r) => r.code === targetLanguage || r.googleCode === targetLanguage) || REGION_LANGUAGE_CATALOG[1];
   const translatedBody = await translatePreservingTokens(bodyText, entry.googleCode);
   const translatedButtons = [];
+  const buttonWarnings = [];
   for (const bt of Array.isArray(buttonTexts) ? buttonTexts : []) {
     const tb = await translatePreservingTokens(bt, entry.googleCode);
-    translatedButtons.push(String(tb || bt).slice(0, 25));
+    const trimmed = trimAtWordBoundary(tb || bt, 25);
+    translatedButtons.push(trimmed.text);
+    if (trimmed.wasTrimmed) {
+      buttonWarnings.push(`"${tb}" (${trimmed.originalLength} chars) > 25 char Meta limit -> "${trimmed.text}"`);
+    }
   }
   return {
     success: true,
     targetLanguage: entry.code,
     languageLabel: entry.label,
     translatedBody,
-    translatedButtons
+    translatedButtons,
+    buttonWarnings
   };
 };
 

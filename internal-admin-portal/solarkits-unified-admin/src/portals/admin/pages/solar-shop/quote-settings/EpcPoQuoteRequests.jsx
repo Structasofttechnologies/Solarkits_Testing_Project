@@ -169,8 +169,40 @@ export default function EpcPoQuoteRequests() {
     }
   };
 
+  const calcPreview = (() => {
+    const qty = Number(form.approved_quantity || 0);
+    const unitPrice = Number(form.special_po_kit_price || 0);
+    const gstRate = Number(form.gst_rate || 0);
+    const otherCharges = Number(form.other_charges || 0);
+    const subtotalInr = Math.max(0, qty * unitPrice);
+    const gstAmountInr = Math.round((subtotalInr * gstRate) / 100);
+    const totalQuoteInr = subtotalInr + gstAmountInr + Math.max(0, otherCharges);
+    const tokenInr = !form.token_required
+      ? 0
+      : form.token_calculation_type === "FIXED"
+      ? Math.max(0, Number(form.token_amount || 0))
+      : Math.round((totalQuoteInr * Number(form.token_percentage || 0)) / 100);
+    const balanceInr = Math.max(0, totalQuoteInr - tokenInr);
+    return { subtotalInr, gstAmountInr, totalQuoteInr, tokenInr, balanceInr };
+  })();
+
   const handleConfigure = async (shareNow) => {
     if (!selected) return;
+    if (form.token_required) {
+      if (form.token_calculation_type === "PERCENTAGE") {
+        const pct = Number(form.token_percentage || 0);
+        if (Number.isNaN(pct) || pct < 0 || pct > 100) {
+          showToast("error", "Token percentage must be between 0 and 100");
+          return;
+        }
+      } else {
+        const amt = Number(form.token_amount || 0);
+        if (Number.isNaN(amt) || amt < 0 || amt > calcPreview.totalQuoteInr) {
+          showToast("error", "Fixed token amount must be between ₹0 and Total Quote Value");
+          return;
+        }
+      }
+    }
     setSaving(true);
     try {
       await axios.post(
@@ -637,6 +669,29 @@ export default function EpcPoQuoteRequests() {
                         <option value="FINAL_ORDER">Final Order</option>
                         <option value="UPFRONT">Upfront</option>
                       </select>
+                    </div>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+                    <div>
+                      <span className="text-[10px] uppercase text-slate-500 block">Subtotal</span>
+                      <strong className="text-slate-900">₹{calcPreview.subtotalInr.toLocaleString("en-IN")}</strong>
+                    </div>
+                    <div>
+                      <span className="text-[10px] uppercase text-slate-500 block">GST ({form.gst_rate || 0}%)</span>
+                      <strong className="text-slate-900">₹{calcPreview.gstAmountInr.toLocaleString("en-IN")}</strong>
+                    </div>
+                    <div>
+                      <span className="text-[10px] uppercase text-slate-500 block">Total Quote Value</span>
+                      <strong className="text-slate-900">₹{calcPreview.totalQuoteInr.toLocaleString("en-IN")}</strong>
+                    </div>
+                    <div>
+                      <span className="text-[10px] uppercase text-amber-700 block">Token Payable</span>
+                      <strong className="text-amber-700">₹{calcPreview.tokenInr.toLocaleString("en-IN")}</strong>
+                    </div>
+                    <div>
+                      <span className="text-[10px] uppercase text-emerald-700 block">Balance After Token</span>
+                      <strong className="text-emerald-700">₹{calcPreview.balanceInr.toLocaleString("en-IN")}</strong>
                     </div>
                   </div>
 

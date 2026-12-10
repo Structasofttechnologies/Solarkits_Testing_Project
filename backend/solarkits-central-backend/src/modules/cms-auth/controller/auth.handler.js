@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const NodeCache = require('node-cache');
 const nodemailer = require('../utils/nodemailer');
 const yourbulksms = require('../utils/yourbulksms');
 const jwt = require('../utils/jsonwebtoken');
@@ -27,65 +28,70 @@ const ms_conversion = (time) => {
   return map[unit] ? value * map[unit] : null;
 };
 
-const _get_url_prefix = async (userId, userRoleId = null) => {
-  const roleId = userRoleId || (await CmsUser.findById(userId, { role_id: 1 }).lean())?.role_id;
-  if (!roleId) {
-    console.warn(`[Auth] User ${userId} has no role_id assigned.`);
-    return null;
-  }
-  const role = await CmsRole.findById(roleId, { department_id: 1, name: 1 }).lean();
-  if (!role) {
-    console.warn(`[Auth] Role ${roleId} not found.`);
-    return null;
-  }
-  const rolePanel = await RolePanel.findOne({ role_id: role._id }).lean();
-  if (rolePanel) {
-    const panel = await CmsPanel.findById(rolePanel.panel_id, { url_prefix: 1 }).lean();
-    if (panel?.url_prefix) return panel.url_prefix;
-  }
+const countriesCache = new NodeCache({ stdTTL: 600, checkperiod: 120, useClones: false });
+const authPayloadCache = new NodeCache({ stdTTL: 30, checkperiod: 15, useClones: false });
 
-  const adminPanel = await CmsPanel.findOne({ url_prefix: '/admin-panel', is_active: true, is_deleted: false }).lean();
-  if (adminPanel?.url_prefix) return adminPanel.url_prefix;
-  const firstPanel = await CmsPanel.findOne({ is_active: true, is_deleted: false }).lean();
-  return firstPanel?.url_prefix || null;
+const clearAuthPayloadCache = () => {
+  authPayloadCache.flushAll();
 };
 
-const _get_detailed_auth_response = async (userDoc) => {
-  const role = userDoc.role_id ? await CmsRole.findById(userDoc.role_id).lean() : null;
-  const dept = role?.department_id ? await CmsDept.findById(role.department_id).lean() : null;
+const _build_auth_payload = async (userDoc, { minimal = false } = {}) => {
+  const userIdStr = (userDoc._id || userDoc.id || '').toString();
+  const tokenVersion = userDoc.token_version ?? 0;
+  const cacheKey = `${userIdStr}:${tokenVersion}:${minimal ? 'min' : 'full'}`;
+  const cached = authPayloadCache.get(cacheKey);
+  if (cached) return cached;
+
+  const role = userDoc.role_id ? await CmsRole.findById(userDoc.role_id).select('_id name department_id').lean() : null;
+  const [dept, rolePanels] = await Promise.all([
+    role?.department_id ? CmsDept.findById(role.department_id).select('_id name level').lean() : Promise.resolve(null),
+    role ? RolePanel.find({ role_id: role._id }).select('panel_id').lean() : Promise.resolve([])
+  ]);
 
   const isSuperAdmin = role?.name === 'Super Admin' || dept?.level === 'global';
 
-  // 1. Get Allowed Panels
+  // Fetch allowedPanels + active admin fallback panels in one query when possible
   let allowedPanels = [];
+  let url_prefix = null;
+  const rolePanelIds = rolePanels.map(rp => rp.panel_id).filter(Boolean);
+
   if (isSuperAdmin) {
-    allowedPanels = await CmsPanel.find({ is_active: true, is_deleted: false }).lean();
+    allowedPanels = await CmsPanel.find({ is_active: true, is_deleted: false }).select('_id name url_prefix slug').lean();
+    if (rolePanelIds.length > 0) {
+      const firstId = rolePanelIds[0].toString();
+      const matched = allowedPanels.find(p => (p._id || p.id || '').toString() === firstId);
+      if (matched?.url_prefix) url_prefix = matched.url_prefix;
+    }
+    if (!url_prefix) {
+      const adminPanel = allowedPanels.find(p => p.url_prefix === '/admin-panel');
+      url_prefix = adminPanel?.url_prefix || allowedPanels[0]?.url_prefix || null;
+    }
   } else if (role) {
-    const rolePanels = await RolePanel.find({ role_id: role._id }).lean();
-    const panelIds = rolePanels.map(rp => rp.panel_id);
-    allowedPanels = await CmsPanel.find({ _id: { $in: panelIds }, is_active: true, is_deleted: false }).lean();
-  }
-
-  // 2. Resolve Country SaaS Products
-  let activeProductIds = [];
-  if (!isSuperAdmin) {
-    let countryId = null;
-    if (mongoose.Types.ObjectId.isValid(userDoc.country)) {
-      countryId = new mongoose.Types.ObjectId(userDoc.country);
-    } else if (userDoc.country) {
-      const countryDoc = await GeoLevel0.findOne({ name: userDoc.country }).lean();
-      if (countryDoc) countryId = countryDoc._id;
+    allowedPanels = rolePanelIds.length > 0
+      ? await CmsPanel.find({ _id: { $in: rolePanelIds }, is_active: true, is_deleted: false }).select('_id name url_prefix slug').lean()
+      : [];
+    if (rolePanelIds.length > 0) {
+      const firstId = rolePanelIds[0].toString();
+      const matched = allowedPanels.find(p => (p._id || p.id || '').toString() === firstId);
+      if (matched?.url_prefix) url_prefix = matched.url_prefix;
     }
-    if (countryId) {
-      const countryProducts = await CountrySaaSProduct.find({ country_id: countryId, is_active: true }).lean();
-      activeProductIds = countryProducts.map(cp => cp.saas_product_id.toString());
+    if (!url_prefix) {
+      const fallbackPanel = await CmsPanel.findOne({ url_prefix: '/admin-panel', is_active: true, is_deleted: false }).select('url_prefix').lean()
+        || await CmsPanel.findOne({ is_active: true, is_deleted: false }).select('url_prefix').lean();
+      url_prefix = fallbackPanel?.url_prefix || null;
     }
   }
 
-  // 3. Map panels with products (Batched queries to prevent 15+ roundtrips over remote MongoDB)
+  if (minimal) {
+    const result = { url_prefix };
+    authPayloadCache.set(cacheKey, result);
+    return result;
+  }
+
+  // 2 & 3. Resolve Country SaaS Products + Panel/User products in parallel
   const panelsData = [];
   if (isSuperAdmin) {
-    const products = await SaaSProduct.find({ is_active: true, is_deleted: false }).lean();
+    const products = await SaaSProduct.find({ is_active: true, is_deleted: false }).select('_id name slug description').lean();
     const mappedProds = products.map(prod => ({
       id: (prod._id || prod.id || '').toString(),
       _id: (prod._id || prod.id || '').toString(),
@@ -108,10 +114,27 @@ const _get_detailed_auth_response = async (userDoc) => {
     }
   } else {
     const panelIds = allowedPanels.map(p => p._id);
-    const [allPanelProducts, allUserPanels] = await Promise.all([
-      PanelSaaSProduct.find({ panel_id: { $in: panelIds } }).lean(),
-      UserPanel.find({ user_id: userDoc._id, panel_id: { $in: panelIds } }).lean()
+    const resolveCountryId = async () => {
+      if (mongoose.Types.ObjectId.isValid(userDoc.country)) {
+        return new mongoose.Types.ObjectId(userDoc.country);
+      }
+      if (userDoc.country) {
+        const countryDoc = await GeoLevel0.findOne({ name: userDoc.country }).select('_id').lean();
+        return countryDoc?._id || null;
+      }
+      return null;
+    };
+
+    const [countryId, allPanelProducts, allUserPanels] = await Promise.all([
+      resolveCountryId(),
+      panelIds.length > 0 ? PanelSaaSProduct.find({ panel_id: { $in: panelIds } }).select('panel_id saas_product_id').lean() : Promise.resolve([]),
+      panelIds.length > 0 ? UserPanel.find({ user_id: userDoc._id, panel_id: { $in: panelIds } }).select('panel_id saas_product_ids').lean() : Promise.resolve([])
     ]);
+
+    const countryProducts = countryId
+      ? await CountrySaaSProduct.find({ country_id: countryId, is_active: true }).select('saas_product_id').lean()
+      : [];
+    const activeProductIds = countryProducts.map(cp => cp.saas_product_id.toString());
 
     const userPanelMap = new Map();
     allUserPanels.forEach(up => {
@@ -140,7 +163,7 @@ const _get_detailed_auth_response = async (userDoc) => {
     });
 
     const products = neededProductIds.size > 0
-      ? await SaaSProduct.find({ _id: { $in: Array.from(neededProductIds) }, is_active: true, is_deleted: false }).lean()
+      ? await SaaSProduct.find({ _id: { $in: Array.from(neededProductIds) }, is_active: true, is_deleted: false }).select('_id name slug description').lean()
       : [];
 
     const productMap = new Map(products.map(prod => [(prod._id || prod.id || '').toString(), {
@@ -170,9 +193,10 @@ const _get_detailed_auth_response = async (userDoc) => {
     }
   }
 
-  return {
+  const result = {
+    url_prefix,
     user: {
-      id: (userDoc._id || userDoc.id || '').toString(),
+      id: userIdStr,
       name: userDoc.name || 'User',
       email: userDoc.email,
       phone: userDoc.phone,
@@ -189,24 +213,31 @@ const _get_detailed_auth_response = async (userDoc) => {
     },
     allowed_panels: panelsData
   };
+  authPayloadCache.set(cacheKey, result);
+  return result;
 };
 
 // ─── GET /countries ───────────────────────────────────────────────────────────
 const get_active_countries = async (req, res) => {
   try {
-    const rows = await GeoLevel0.find(
-      { min_phone_length: { $ne: 0 }, max_phone_length: { $ne: 0 } },
-      { _id: 1, name: 1, iso2: 1, phone_code: 1, min_phone_length: 1, max_phone_length: 1 }
-    ).sort({ name: 1 }).lean();
+    res.set('Cache-Control', 'public, max-age=300');
+    let data = countriesCache.get('active_countries');
+    if (!data) {
+      const rows = await GeoLevel0.find(
+        { min_phone_length: { $ne: 0 }, max_phone_length: { $ne: 0 } },
+        { _id: 1, name: 1, iso2: 1, phone_code: 1, min_phone_length: 1, max_phone_length: 1 }
+      ).sort({ name: 1 }).lean();
 
-    const data = rows.map(r => ({
-      id: r._id.toString(),
-      name: r.name,
-      iso2: r.iso2,
-      phone_code: r.phone_code,
-      min_phone_length: r.min_phone_length,
-      max_phone_length: r.max_phone_length,
-    }));
+      data = rows.map(r => ({
+        id: r._id.toString(),
+        name: r.name,
+        iso2: r.iso2,
+        phone_code: r.phone_code,
+        min_phone_length: r.min_phone_length,
+        max_phone_length: r.max_phone_length,
+      }));
+      countriesCache.set('active_countries', data);
+    }
     return res.status(200).json({ message: 'Get all active countries phone codes successfully.', status: 'success', data });
   } catch (err) {
     console.error("Error in get_active_countries:", err);
@@ -415,7 +446,7 @@ const set_passcode = async (req, res) => {
 const login = async (req, res) => {
   try {
     const { auth_type, email, passcode, phone, phone_code } = req.body;
-    console.log('🔑 [CMS Login Attempt]:', { auth_type, email, phone, phone_code });
+    console.log('🔑 [CMS Login Attempt]:', { auth_type });
 
     if (!auth_type || !passcode) return res.status(400).json({ status: 'error', message: 'Please provide auth_type and passcode.' });
     if (!['email', 'phone'].includes(auth_type)) return res.status(400).json({ status: 'error', message: "auth_type must be 'email' or 'phone'." });
@@ -444,12 +475,6 @@ const login = async (req, res) => {
       const normalizedEmail = email.trim().toLowerCase();
 
       userDoc = await CmsUser.findOne({ email: normalizedEmail }).lean();
-      if (!userDoc) {
-        const escaped = normalizedEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        userDoc = await CmsUser.findOne({
-          email: { $regex: new RegExp(`^${escaped}$`, 'i') }
-        }).lean();
-      }
     }
 
     if (auth_type === 'phone') {
@@ -551,12 +576,9 @@ const login = async (req, res) => {
       process.env.AUTH_JWT_ACCESS_EXPIRES || '7d'
     );
 
-    const [url_prefix, detailedPayload] = await Promise.all([
-      _get_url_prefix(userIdStr, userDoc.role_id),
-      _get_detailed_auth_response(userDoc)
-    ]);
+    const { url_prefix, user: userPayload, allowed_panels } = await _build_auth_payload(userDoc);
 
-    console.log(`✅ [Login Success] User ${userDoc.email} logged in successfully. Destination: ${url_prefix}`);
+    console.log(`✅ [Login Success] User ${userIdStr} logged in successfully. Destination: ${url_prefix}`);
 
     return res.status(200).json({
       status: 'success',
@@ -564,14 +586,14 @@ const login = async (req, res) => {
       token,
       refresh_token,
       url_prefix: url_prefix || null,
-      ...detailedPayload
+      user: userPayload,
+      allowed_panels
     });
   } catch (error) {
     console.error('❌ Detailed Error in login:', error);
     return res.status(500).json({
       status: 'error',
-      message: error.message || 'Internal server error.',
-      stack: error.stack
+      message: error.message || 'Internal server error.'
     });
   }
 };
@@ -638,8 +660,7 @@ const identify_user_panel = async (req, res) => {
       return res.status(403).json({ status: 'error', message: 'Your account is inactive, archived, or deleted.', auth: false });
     }
 
-    const url_prefix = await _get_url_prefix(userDoc._id, userDoc.role_id);
-    const detailedPayload = await _get_detailed_auth_response(userDoc);
+    const { url_prefix, user: userPayload, allowed_panels } = await _build_auth_payload(userDoc);
     const token = jwt.generate_token(
       { user: { id: userDoc._id.toString(), token_version: userDoc.token_version, token_type: 'access' } },
       process.env.AUTH_JWT_ACCESS_EXPIRES || '17m'
@@ -651,7 +672,8 @@ const identify_user_panel = async (req, res) => {
       auth: true,
       token,
       url_prefix: url_prefix || null,
-      ...detailedPayload
+      user: userPayload,
+      allowed_panels
     });
   } catch (error) {
     console.error('Error in identify_user_panel:', error);
@@ -717,7 +739,8 @@ const refresh_access_token = async (req, res) => {
       return res.status(403).json({ message: 'Your account is inactive, archived, or deleted.', auth: false });
     }
 
-    const url_prefix = await _get_url_prefix(user._id, user.role_id);
+    const isMinimal = req.query.minimal === 'true' || req.headers['x-minimal'] === '1';
+    const payload = await _build_auth_payload(user, { minimal: isMinimal });
     const token = jwt.generate_token(
       { user: { id: user._id.toString(), token_version: user.token_version, token_type: 'access' } },
       process.env.AUTH_JWT_ACCESS_EXPIRES || '7d'
@@ -733,15 +756,24 @@ const refresh_access_token = async (req, res) => {
       buildCookieOptions(req, ms_conversion(REFRESH_EXP) || 30 * 24 * 60 * 60 * 1000)
     );
 
-    const detailedPayload = await _get_detailed_auth_response(user);
+    if (isMinimal) {
+      return res.status(200).json({
+        message: 'Token refreshed successfully.',
+        auth: true,
+        token,
+        refresh_token: new_refresh_token,
+        url_prefix: payload.url_prefix || null
+      });
+    }
 
     return res.status(200).json({
       message: 'Token refreshed successfully.',
       auth: true,
       token,
       refresh_token: new_refresh_token,
-      url_prefix: url_prefix || null,
-      ...detailedPayload
+      url_prefix: payload.url_prefix || null,
+      user: payload.user,
+      allowed_panels: payload.allowed_panels
     });
   } catch (error) {
     console.error('Error in refresh_access_token:', error);

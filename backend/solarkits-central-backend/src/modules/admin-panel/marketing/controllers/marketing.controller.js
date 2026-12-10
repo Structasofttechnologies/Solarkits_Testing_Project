@@ -6,6 +6,8 @@ const marketingResourcesCache = new NodeCache({ stdTTL: 600, checkperiod: 120, u
 const audiencePreviewCache = new NodeCache({ stdTTL: 90, checkperiod: 30, useClones: false, maxKeys: 100 });
 const marketingTemplatesCache = new NodeCache({ stdTTL: 600, checkperiod: 120, useClones: false, maxKeys: 30 });
 const indiaStatesCache = new NodeCache({ stdTTL: 3600, checkperiod: 600, useClones: false, maxKeys: 2 });
+const audienceListSnapshotCache = new NodeCache({ stdTTL: 90, checkperiod: 30, useClones: false, maxKeys: 2 });
+let audienceListInFlight = null;
 const READ_SWR_TTL_MS = 60_000;
 const resourcesRefreshInFlight = new Map();
 const templatesRefreshInFlight = new Map();
@@ -70,7 +72,8 @@ const {
   MarketingDeliveryLog,
   MarketingSegment,
   MarketingAudienceSegment,
-  MarketingTrackingLink
+  MarketingTrackingLink,
+  MarketingPlatformConfig
 } = require('../models');
 
 const {
@@ -2349,8 +2352,20 @@ const testCampaignSend = async (req, res) => {
           senderId: whatsapp_sender_id || null,
           to: test_phone,
           templateName: waTmpl.wa_template_name,
-          language: waTmpl.language || 'en',
-          components: [],
+          language: waTmpl.language || 'en_US',
+          components: whatsappService.buildWhatsAppComponents(waTmpl, {
+            name: 'Test Solar Partner',
+            company: 'Test EPC Enterprises',
+            company_name: 'Test EPC Enterprises',
+            kit_name: '5kW Commercial Solar Kit',
+            price: '₹1,85,000',
+            campaign_price: '₹1,85,000',
+            coupon_code: 'SOLAR2026',
+            state: 'Gujarat',
+            tracking_url: 'https://solarkits.in',
+            ...(variables || {})
+          }),
+          bypassGuardrails: true,
           allowInactiveSender: true,
           sourceType: 'campaign_test',
           templateId: waTmpl._id
@@ -3269,9 +3284,65 @@ const warmMarketingCaches = async () => {
   ]);
 };
 
+const validateWhatsAppTemplatePayload = async (payload = {}, excludeId = null) => {
+  if (payload.channel !== 'whatsapp') return null;
+
+  const metaName = String(payload.wa_template_name || '').trim();
+  if (!metaName || !/^[a-z0-9_]+$/.test(metaName)) {
+    return 'Meta Template Name sirf lowercase letters, numbers aur underscore (_) me hona chahiye (snake_case).';
+  }
+
+  const bodyText = String(payload.body_text || '');
+  if (!bodyText.trim()) {
+    return 'WhatsApp template body text zaroori hai.';
+  }
+  if (bodyText.length > 1024) {
+    return `Meta WhatsApp body limit 1024 characters hai (abhi ${bodyText.length} chars hain).`;
+  }
+
+  // Check malformed / half-written variables like {name}, {{name}, {name}}, {{}}
+  const strippedValid = bodyText.replace(/\{\{[a-zA-Z0-9_]+\}\}/g, '');
+  if (strippedValid.includes('{') || strippedValid.includes('}')) {
+    return 'Message me variable format galat/adhoora hai — sirf {{variable_name}} ya {{1}} format use karein.';
+  }
+
+  for (const btn of Array.isArray(payload.buttons) ? payload.buttons : []) {
+    if (btn.type === 'URL') {
+      const u = String(btn.url || '').trim();
+      const isVarUrl = /^\{\{(tracking_url|checkout_link)\}\}$/i.test(u);
+      if (!isVarUrl && !/^https:\/\/[^\s/$.?#].[^\s]*$/i.test(u)) {
+        return `Button "${btn.text || 'URL'}" ka URL valid https:// se start hona chahiye.`;
+      }
+    }
+    if (btn.type === 'PHONE_NUMBER') {
+      const p = String(btn.phone_number || '').replace(/[\s-]/g, '');
+      if (!/^\+[1-9]\d{9,14}$/.test(p)) {
+        return `Button "${btn.text || 'Call'}" me country code ke sath phone number daalein (e.g. +917777939842).`;
+      }
+    }
+  }
+
+  const lang = String(payload.language || 'en_US').trim();
+  const dupFilter = {
+    channel: 'whatsapp',
+    wa_template_name: metaName,
+    language: lang,
+    ...(excludeId ? { _id: { $ne: excludeId } } : {})
+  };
+  const existing = await MarketingTemplate.findOne(dupFilter).select('_id wa_status').lean();
+  if (existing) {
+    return `Template name "${metaName}" (${lang}) pehle se save hai (${existing.wa_status || 'DRAFT'}). Naya unique snake_case naam use karein.`;
+  }
+  return null;
+};
+
 const createTemplate = async (req, res) => {
   try {
     const payload = { ...req.body };
+    const waValidationErr = await validateWhatsAppTemplatePayload(payload, null);
+    if (waValidationErr) {
+      return res.status(400).json({ success: false, message: waValidationErr });
+    }
     if (payload.channel === 'whatsapp' && !payload.meta_template_id) {
       payload.wa_status = 'DRAFT';
     }
@@ -3289,8 +3360,16 @@ const createTemplate = async (req, res) => {
 const updateTemplate = async (req, res) => {
   try {
     const updatePayload = { ...req.body };
+    const waValidationErr = await validateWhatsAppTemplatePayload(updatePayload, req.params.id);
+    if (waValidationErr) {
+      return res.status(400).json({ success: false, message: waValidationErr });
+    }
     if (updatePayload.channel === 'whatsapp' && !updatePayload.meta_template_id && updatePayload.wa_status === 'APPROVED') {
       updatePayload.wa_status = 'DRAFT';
+    }
+    if (updatePayload.channel === 'whatsapp') {
+      updatePayload.last_error = null;
+      updatePayload.last_error_source = null;
     }
     const template = await MarketingTemplate.findByIdAndUpdate(
       req.params.id,
@@ -3351,14 +3430,19 @@ const testTemplate = async (req, res) => {
 
     const sampleVars = {
       name: 'Test Solar Partner',
+      first_name: 'Aarav',
       company: 'Test EPC Enterprises',
       company_name: 'Test EPC Enterprises',
       kit_name: '5kW Commercial Solar Kit',
-      price: '₹1,85,000',
-      campaign_price: '₹1,85,000',
+      product_name: '3 kW On-Grid DCR Solar PV Kit',
+      price: 'Rs 1,85,000',
+      campaign_price: 'Rs 1,85,000',
+      discount_value: 'Rs 5,000 OFF',
       coupon_code: 'SOLAR2026',
       warehouse_name: 'Bhiwandi Super Depot',
-      tracking_url: 'https://solarkits.in',
+      tracking_url: 'https://store.solarkits.in',
+      checkout_link: 'https://store.solarkits.in/preconfigured-combo-kit',
+      expiry_date: '31st Dec 2026',
       unsubscribe_url: `${campaignService.resolveBackendBaseUrl(req)}/api/marketing/unsubscribe?email=${encodeURIComponent(test_target)}`,
       ...variables
     };
@@ -3405,6 +3489,7 @@ const testTemplate = async (req, res) => {
     template.last_tested_at = new Date();
     template.last_test_target = test_target;
     template.last_error = result.success ? null : (result.error || 'Template test failed');
+    template.last_error_source = result.success ? null : 'test';
     await template.save();
 
     res.json({ ...result, template });
@@ -3429,9 +3514,11 @@ const submitTemplateToMeta = async (req, res) => {
       template.meta_template_id = result.metaTemplateId || template.meta_template_id;
       template.last_synced_at = new Date();
       template.last_error = null;
+      template.last_error_source = null;
       await template.save();
     } else {
       template.last_error = result.error || 'Meta template submission failed';
+      template.last_error_source = 'submit';
       await template.save();
     }
     marketingTemplatesCache.flushAll();
@@ -3790,13 +3877,21 @@ const getReports = async (req, res) => {
 // ── 9. Live EPC Audience Hub List (100% Real DB — Zero Mock/Offsets) ──────
 const getAudienceList = async (req, res) => {
   try {
-    const { search, epc_type, epc_subtype, state, cluster, district, group, warehouse, include_unsubscribed } = req.query;
+    const { search, epc_type, epc_subtype, state, cluster, district, group, warehouse, include_unsubscribed, refresh } = req.query;
     const groupTokens =
       group && group !== 'ALL' && group !== 'all'
         ? normalizeGroupTokenSet([], [group])
         : new Set();
 
-    const [orders, dbEpcs, dbLeads, adminEpcCompanies, convertedMarketingLeads, clusters, unsubs, geoResolver] = await Promise.all([
+    const loadAudienceSnapshot = async () => {
+      if (refresh !== 'true') {
+        const cached = audienceListSnapshotCache.get('snapshot');
+        if (cached) return cached;
+        if (audienceListInFlight) return audienceListInFlight;
+      }
+
+      const promise = (async () => {
+        const [orders, dbEpcs, dbLeads, adminEpcCompanies, convertedMarketingLeads, clusters, unsubs, geoResolver] = await Promise.all([
       EpcOrder.find({ order_status: { $nin: ['cancelled', 'rejected'] } })
         .select('epc_id delivery_address customer_phone customer_email created_at')
         .lean()
@@ -4050,6 +4145,66 @@ const getAudienceList = async (req, res) => {
     }
 
     const fullList = Array.from(seenMap.values());
+    const buyerEpcs = fullList.filter((i) => i.type === 'Buyer EPC').length;
+    const verifiedEpcs = fullList.filter((i) => i.type === 'Verified EPC').length;
+    const registeredEpcs = fullList.filter((i) => i.type === 'Registered EPC').length;
+    const eligibleEpcs = fullList.filter((i) => !i.isUnsubscribed).length;
+    const totalKitsOrdered = fullList.reduce((acc, i) => acc + (Number(i.lifetimeOrders) || 0), 0);
+
+    const clusterMap = new Map();
+    for (const item of fullList) {
+      const cName = item.cluster || 'Unmapped';
+      if (!clusterMap.has(cName)) {
+        clusterMap.set(cName, {
+          name: cName,
+          state: item.state || '',
+          warehouse: item.warehouse || '',
+          buyer_epcs: 0,
+          verified_epcs: 0,
+          registered_epcs: 0,
+          total_epcs: 0,
+          total_orders: 0,
+        });
+      }
+      const cObj = clusterMap.get(cName);
+      cObj.total_epcs++;
+      cObj.total_orders += Number(item.lifetimeOrders) || 0;
+      if (item.type === 'Buyer EPC') cObj.buyer_epcs++;
+      else if (item.type === 'Verified EPC') cObj.verified_epcs++;
+      else cObj.registered_epcs++;
+    }
+
+    const clusterSummary = Array.from(clusterMap.values()).map((c) => {
+      let dominant = 'Registered EPC';
+      if (c.buyer_epcs >= c.verified_epcs && c.buyer_epcs >= c.registered_epcs) dominant = 'Buyer EPC';
+      else if (c.verified_epcs >= c.registered_epcs) dominant = 'Verified EPC';
+      return { ...c, dominant_type: dominant };
+    });
+
+    const stats = {
+      total_epc_database: fullList.length,
+      unique_eligible_epcs: eligibleEpcs,
+      unsubscribed_epcs: fullList.length - eligibleEpcs,
+      buyer_epcs: buyerEpcs,
+      verified_epcs: verifiedEpcs,
+      registered_epcs: registeredEpcs,
+      lifetime_kits_ordered: totalKitsOrdered,
+      active_clusters_count: clusterSummary.length,
+      active_states_count: new Set(fullList.map((i) => i.state).filter((s) => s && s !== 'Not Specified')).size
+    };
+
+    const snapshot = { fullList, stats, clusters: clusterSummary };
+    audienceListSnapshotCache.set('snapshot', snapshot);
+    return snapshot;
+      })().finally(() => {
+        audienceListInFlight = null;
+      });
+
+      audienceListInFlight = promise;
+      return promise;
+    };
+
+    const { fullList, stats, clusters: clusterSummary } = await loadAudienceSnapshot();
     let filteredList = include_unsubscribed === 'true' ? fullList : fullList.filter((i) => !i.isUnsubscribed);
 
     if (search && search.trim()) {
@@ -4096,56 +4251,10 @@ const getAudienceList = async (req, res) => {
       filteredList = filteredList.filter((item) => (item.warehouse || '').toLowerCase().includes(warehouse.toLowerCase()));
     }
 
-    const buyerEpcs = fullList.filter((i) => i.type === 'Buyer EPC').length;
-    const verifiedEpcs = fullList.filter((i) => i.type === 'Verified EPC').length;
-    const registeredEpcs = fullList.filter((i) => i.type === 'Registered EPC').length;
-    const eligibleEpcs = fullList.filter((i) => !i.isUnsubscribed).length;
-    const totalKitsOrdered = fullList.reduce((acc, i) => acc + (Number(i.lifetimeOrders) || 0), 0);
-
-    const clusterMap = new Map();
-    for (const item of fullList) {
-      const cName = item.cluster || 'Unmapped';
-      if (!clusterMap.has(cName)) {
-        clusterMap.set(cName, {
-          name: cName,
-          state: item.state || '',
-          warehouse: item.warehouse || '',
-          buyer_epcs: 0,
-          verified_epcs: 0,
-          registered_epcs: 0,
-          total_epcs: 0,
-          total_orders: 0,
-        });
-      }
-      const cObj = clusterMap.get(cName);
-      cObj.total_epcs++;
-      cObj.total_orders += Number(item.lifetimeOrders) || 0;
-      if (item.type === 'Buyer EPC') cObj.buyer_epcs++;
-      else if (item.type === 'Verified EPC') cObj.verified_epcs++;
-      else cObj.registered_epcs++;
-    }
-
-    const clusterSummary = Array.from(clusterMap.values()).map((c) => {
-      let dominant = 'Registered EPC';
-      if (c.buyer_epcs >= c.verified_epcs && c.buyer_epcs >= c.registered_epcs) dominant = 'Buyer EPC';
-      else if (c.verified_epcs >= c.registered_epcs) dominant = 'Verified EPC';
-      return { ...c, dominant_type: dominant };
-    });
-
     res.json({
       success: true,
       audiences: filteredList,
-      stats: {
-        total_epc_database: fullList.length,
-        unique_eligible_epcs: eligibleEpcs,
-        unsubscribed_epcs: fullList.length - eligibleEpcs,
-        buyer_epcs: buyerEpcs,
-        verified_epcs: verifiedEpcs,
-        registered_epcs: registeredEpcs,
-        lifetime_kits_ordered: totalKitsOrdered,
-        active_clusters_count: clusterSummary.length,
-        active_states_count: new Set(fullList.map((i) => i.state).filter((s) => s && s !== 'Not Specified')).size
-      },
+      stats,
       clusters: clusterSummary
     });
   } catch (error) {
@@ -5480,7 +5589,340 @@ const requestCampaignCredits = async (req, res) => {
   }
 };
 
+/**
+ * Live WhatsApp Quota & Usage Overview (100% real MongoDB delivery logs + Admin Top-Up ledger).
+ */
+const buildWhatsAppQuotaSnapshot = async () => {
+  const cfg = await MarketingPlatformConfig.findOneAndUpdate(
+    { config_key: 'global' },
+    { $setOnInsert: { config_key: 'global' } },
+    { new: true, upsert: true }
+  ).lean();
+
+  const wq = cfg?.wa_quota || {};
+  const now = new Date();
+  const istDayStart = new Date(now.getTime() + 5.5 * 3600000);
+  istDayStart.setUTCHours(0, 0, 0, 0);
+  const todayStart = new Date(istDayStart.getTime() - 5.5 * 3600000);
+
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  const effectiveSince = wq.last_reset_at && new Date(wq.last_reset_at) > monthStart
+    ? new Date(wq.last_reset_at)
+    : monthStart;
+
+  const [epcPeriodAgg, epcTodayCount, epcAllTimeAgg] = await Promise.all([
+    MarketingDeliveryLog.aggregate([
+      { $match: { channel: 'whatsapp', status: { $in: ['sent', 'delivered', 'opened', 'clicked'] }, dispatched_at: { $gte: effectiveSince } } },
+      { $group: { _id: '$status', count: { $sum: 1 } } }
+    ]),
+    MarketingDeliveryLog.countDocuments({
+      channel: 'whatsapp',
+      status: { $in: ['sent', 'delivered', 'opened', 'clicked'] },
+      dispatched_at: { $gte: todayStart }
+    }),
+    MarketingDeliveryLog.aggregate([
+      { $match: { channel: 'whatsapp' } },
+      { $group: { _id: '$status', count: { $sum: 1 } } }
+    ])
+  ]);
+
+  let leadPeriodCount = 0;
+  let leadTodayCount = 0;
+  let leadAllTimeCount = 0;
+  try {
+    const { LeadCampaignRecipient } = require('../../lead-marketing/models/LeadCampaignAndAnalytics.schema');
+    [leadPeriodCount, leadTodayCount, leadAllTimeCount] = await Promise.all([
+      LeadCampaignRecipient.countDocuments({ channel: 'whatsapp', status: { $in: ['sent', 'delivered', 'clicked', 'converted'] }, sent_at: { $gte: effectiveSince } }),
+      LeadCampaignRecipient.countDocuments({ channel: 'whatsapp', status: { $in: ['sent', 'delivered', 'clicked', 'converted'] }, sent_at: { $gte: todayStart } }),
+      LeadCampaignRecipient.countDocuments({ channel: 'whatsapp', status: { $in: ['sent', 'delivered', 'clicked', 'converted'] } })
+    ]);
+  } catch (_) {
+    // Lead marketing optional
+  }
+
+  const epcPeriodTotal = epcPeriodAgg.reduce((s, r) => s + Number(r.count || 0), 0);
+  const epcAllTimeSent = epcAllTimeAgg
+    .filter((r) => ['sent', 'delivered', 'opened', 'clicked'].includes(r._id))
+    .reduce((s, r) => s + Number(r.count || 0), 0);
+  const epcDelivered = epcAllTimeAgg
+    .filter((r) => ['delivered', 'opened', 'clicked'].includes(r._id))
+    .reduce((s, r) => s + Number(r.count || 0), 0);
+  const epcFailed = epcAllTimeAgg
+    .filter((r) => r._id === 'failed')
+    .reduce((s, r) => s + Number(r.count || 0), 0);
+
+  const usedThisPeriod = epcPeriodTotal + Number(leadPeriodCount || 0);
+  const usedToday = Number(epcTodayCount || 0) + Number(leadTodayCount || 0);
+  const totalAllTime = epcAllTimeSent + Number(leadAllTimeCount || 0);
+  const allocatedLimit = Number(wq.allocated_limit || 0);
+  const remainingCredits = allocatedLimit > 0 ? Math.max(0, allocatedLimit - usedThisPeriod) : null;
+  const usagePct = allocatedLimit > 0 ? Math.min(100, Math.round((usedThisPeriod / allocatedLimit) * 100)) : 0;
+
+  return {
+    provider: 'meta_cloud_api',
+    plan_name: wq.plan_name || 'Meta WhatsApp Cloud API',
+    allocated_limit: allocatedLimit,
+    daily_limit: Number(wq.daily_limit || 0),
+    monthly_limit: Number(wq.monthly_limit || allocatedLimit || 0),
+    low_quota_threshold: Number(wq.low_quota_threshold ?? 100),
+    topup_url: wq.topup_url || 'https://business.facebook.com/billing_hub/accounts',
+    last_reset_at: wq.last_reset_at || null,
+    is_panel_split_enabled: Boolean(wq.is_panel_split_enabled),
+    panel_allocations: {
+      epc_marketing: {
+        allocated_limit: Number(wq.panel_allocations?.epc_marketing?.allocated_limit || 0),
+        used_count: epcPeriodTotal
+      },
+      lead_marketing: {
+        allocated_limit: Number(wq.panel_allocations?.lead_marketing?.allocated_limit || 0),
+        used_count: Number(leadPeriodCount || 0)
+      }
+    },
+    used_this_period: usedThisPeriod,
+    used_today: usedToday,
+    total_all_time: totalAllTime,
+    delivered_all_time: epcDelivered,
+    failed_all_time: epcFailed,
+    remaining_credits: remainingCredits,
+    usage_percentage: usagePct,
+    is_low_quota: allocatedLimit > 0 && remainingCredits <= Number(wq.low_quota_threshold ?? 100),
+    topup_history: Array.isArray(wq.topup_history) ? [...wq.topup_history].reverse().slice(0, 20) : []
+  };
+};
+
+const getWhatsAppQuotaOverview = async (req, res) => {
+  try {
+    const data = await buildWhatsAppQuotaSnapshot();
+    res.json({ success: true, data });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+const updateWhatsAppQuotaConfig = async (req, res) => {
+  try {
+    const {
+      plan_name,
+      allocated_limit,
+      daily_limit,
+      monthly_limit,
+      low_quota_threshold,
+      topup_url,
+      is_panel_split_enabled,
+      panel_allocations
+    } = req.body || {};
+
+    const updateSet = {};
+    if (plan_name !== undefined) updateSet['wa_quota.plan_name'] = String(plan_name || 'Meta WhatsApp Cloud API').trim();
+    if (allocated_limit !== undefined && allocated_limit !== '') updateSet['wa_quota.allocated_limit'] = Math.max(0, Number(allocated_limit));
+    if (daily_limit !== undefined && daily_limit !== '') updateSet['wa_quota.daily_limit'] = Math.max(0, Number(daily_limit));
+    if (monthly_limit !== undefined && monthly_limit !== '') updateSet['wa_quota.monthly_limit'] = Math.max(0, Number(monthly_limit));
+    if (low_quota_threshold !== undefined && low_quota_threshold !== '') updateSet['wa_quota.low_quota_threshold'] = Math.max(0, Number(low_quota_threshold));
+    if (topup_url !== undefined) updateSet['wa_quota.topup_url'] = String(topup_url || '').trim();
+    if (is_panel_split_enabled !== undefined) updateSet['wa_quota.is_panel_split_enabled'] = Boolean(is_panel_split_enabled);
+    if (panel_allocations && typeof panel_allocations === 'object') {
+      updateSet['wa_quota.panel_allocations.epc_marketing.allocated_limit'] = Math.max(0, Number(panel_allocations.epc_marketing?.allocated_limit || 0));
+      updateSet['wa_quota.panel_allocations.lead_marketing.allocated_limit'] = Math.max(0, Number(panel_allocations.lead_marketing?.allocated_limit || 0));
+    }
+
+    await MarketingPlatformConfig.findOneAndUpdate(
+      { config_key: 'global' },
+      { $set: updateSet },
+      { new: true, upsert: true }
+    );
+    const data = await buildWhatsAppQuotaSnapshot();
+    res.json({ success: true, message: 'WhatsApp quota settings updated.', data });
+  } catch (error) {
+    res.status(400).json({ success: false, message: error.message });
+  }
+};
+
+const topUpWhatsAppQuota = async (req, res) => {
+  try {
+    const amount = Number(req.body?.amount || 0);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return res.status(400).json({ success: false, message: 'Valid positive top-up credits amount required.' });
+    }
+    const note = String(req.body?.note || 'Admin WhatsApp Credits Top-Up').trim();
+    const addedBy = String(req.user?.name || req.user?.email || 'Admin');
+
+    await MarketingPlatformConfig.findOneAndUpdate(
+      { config_key: 'global' },
+      {
+        $inc: { 'wa_quota.allocated_limit': amount, 'wa_quota.monthly_limit': amount },
+        $push: {
+          'wa_quota.topup_history': {
+            amount,
+            note,
+            added_by: addedBy,
+            added_at: new Date()
+          }
+        }
+      },
+      { new: true, upsert: true }
+    );
+    const data = await buildWhatsAppQuotaSnapshot();
+    res.json({ success: true, message: `Added +${amount.toLocaleString()} WhatsApp credits.`, data });
+  } catch (error) {
+    res.status(400).json({ success: false, message: error.message });
+  }
+};
+
+const resetWhatsAppQuotaUsage = async (req, res) => {
+  try {
+    await MarketingPlatformConfig.findOneAndUpdate(
+      { config_key: 'global' },
+      { $set: { 'wa_quota.last_reset_at': new Date() } },
+      { new: true, upsert: true }
+    );
+    const data = await buildWhatsAppQuotaSnapshot();
+    res.json({ success: true, message: 'WhatsApp period usage counter reset.', data });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * Export CSV of ONLY recipients who clicked a link/CTA or performed an action in a campaign.
+ */
+const exportCampaignClickedCsv = async (req, res) => {
+  try {
+    const campaign = await MarketingCampaign.findById(req.params.id).lean();
+    if (!campaign) {
+      return res.status(404).json({ success: false, message: 'Campaign not found.' });
+    }
+
+    const visitOr = [{ campaign_id: campaign._id }];
+    if (campaign.campaign_code) visitOr.push({ utm_campaign: campaign.campaign_code });
+    if (campaign.tracking_short_code) visitOr.push({ short_code: campaign.tracking_short_code });
+
+    const [ctaVisits, deliveryClicks] = await Promise.all([
+      UtmVisit.find({
+        $or: visitOr,
+        is_suspected_bot_prefetch: { $ne: true }
+      }).sort({ created_at: -1 }).lean(),
+      MarketingDeliveryLog.find({
+        campaign_id: campaign._id,
+        $or: [{ status: 'clicked' }, { clicked_at: { $ne: null } }]
+      }).sort({ clicked_at: -1, dispatched_at: -1 }).lean()
+    ]);
+
+    const recipByKey = new Map();
+    for (const r of Array.isArray(campaign.recipients) ? campaign.recipients : []) {
+      if (r._id) recipByKey.set(`id:${String(r._id)}`, r);
+      if (r.epc_id) recipByKey.set(`epc:${String(r.epc_id)}`, r);
+      if (r.email) recipByKey.set(`em:${String(r.email).toLowerCase().trim()}`, r);
+      const p10 = String(r.phone || '').replace(/\D/g, '').slice(-10);
+      if (p10.length === 10) recipByKey.set(`ph:${p10}`, r);
+    }
+
+    const resolveRecip = (obj = {}) => {
+      if (obj.recipient_id && recipByKey.has(`id:${String(obj.recipient_id)}`)) return recipByKey.get(`id:${String(obj.recipient_id)}`);
+      if (obj.epc_id && recipByKey.has(`epc:${String(obj.epc_id)}`)) return recipByKey.get(`epc:${String(obj.epc_id)}`);
+      if (obj.recipient_email && recipByKey.has(`em:${String(obj.recipient_email).toLowerCase().trim()}`)) {
+        return recipByKey.get(`em:${String(obj.recipient_email).toLowerCase().trim()}`);
+      }
+      const p10 = String(obj.recipient_phone || '').replace(/\D/g, '').slice(-10);
+      if (p10.length === 10 && recipByKey.has(`ph:${p10}`)) return recipByKey.get(`ph:${p10}`);
+      return null;
+    };
+
+    const rowsMap = new Map();
+    const putRow = (key, row) => {
+      if (!rowsMap.has(key)) rowsMap.set(key, row);
+    };
+
+    for (const r of Array.isArray(campaign.recipients) ? campaign.recipients : []) {
+      const hasCtaClicks = Array.isArray(r.cta_clicks) && r.cta_clicks.length > 0;
+      if (hasCtaClicks || Number(r.click_count || 0) > 0 || r.clicked || r.clicked_at || r.status === 'clicked' || r.converted || r.replied) {
+        const latestClk = hasCtaClicks ? r.cta_clicks[r.cta_clicks.length - 1] : null;
+        const k = String(r._id || r.epc_id || r.email || r.phone || Math.random());
+        putRow(k, {
+          name: r.name || 'Solar Partner',
+          company: r.company_name || r.company || '',
+          email: r.email || '',
+          phone: r.phone || '',
+          state: r.state_name || r.state || '',
+          channel: campaign.channel || 'email',
+          action_type: r.converted ? 'Converted' : r.replied ? 'Replied' : latestClk?.cta_label ? 'CTA Click' : 'Clicked',
+          cta_label: latestClk?.cta_label || '',
+          clicked_url: latestClk?.target_url || '',
+          timestamp: latestClk?.clicked_at || r.clicked_at || r.updated_at || ''
+        });
+      }
+    }
+
+    for (const v of ctaVisits) {
+      const matched = resolveRecip(v);
+      const k = String(v.recipient_id || v.epc_id || v.recipient_email || v.recipient_phone || v.visitor_id || v._id);
+      putRow(k, {
+        name: matched?.name || v.recipient_name || 'Solar Partner',
+        company: matched?.company_name || matched?.company || '',
+        email: matched?.email || v.recipient_email || '',
+        phone: matched?.phone || v.recipient_phone || '',
+        state: matched?.state_name || matched?.state || v.state_name || '',
+        channel: v.channel || campaign.channel || 'email',
+        action_type: v.has_ordered ? 'Ordered' : v.has_form_submitted ? 'Form Submitted' : v.cta_label ? 'CTA Click' : 'Link Visit',
+        cta_label: v.cta_label || v.cta_slot || '',
+        clicked_url: v.target_url || v.landing_url || '',
+        timestamp: v.created_at || v.first_touch_at || ''
+      });
+    }
+
+    for (const d of deliveryClicks) {
+      const matched = resolveRecip(d);
+      const k = String(d.recipient_email || d.recipient_phone || d._id);
+      putRow(k, {
+        name: matched?.name || d.recipient_name || 'Solar Partner',
+        company: matched?.company_name || matched?.company || d.company_name || '',
+        email: matched?.email || d.recipient_email || '',
+        phone: matched?.phone || d.recipient_phone || '',
+        state: matched?.state_name || matched?.state || d.state || '',
+        channel: d.channel || campaign.channel || 'email',
+        action_type: 'Message / Email Click',
+        cta_label: '',
+        clicked_url: '',
+        timestamp: d.clicked_at || d.dispatched_at || ''
+      });
+    }
+
+    const csvEscape = (val) => {
+      const s = String(val ?? '').replace(/\r?\n/g, ' ');
+      return /[",]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+
+    const headers = ['Name', 'Company', 'Email', 'Phone', 'State', 'Channel', 'Action Performed', 'CTA Label', 'Clicked URL', 'Action Timestamp'];
+    const lines = [headers.join(',')];
+    for (const row of rowsMap.values()) {
+      lines.push([
+        csvEscape(row.name),
+        csvEscape(row.company),
+        csvEscape(row.email),
+        csvEscape(row.phone),
+        csvEscape(row.state),
+        csvEscape(row.channel),
+        csvEscape(row.action_type),
+        csvEscape(row.cta_label),
+        csvEscape(row.clicked_url),
+        csvEscape(row.timestamp ? new Date(row.timestamp).toISOString() : '')
+      ].join(','));
+    }
+
+    const safeCode = String(campaign.campaign_code || campaign._id).replace(/[^a-zA-Z0-9_-]/g, '_');
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeCode}_clicked_leads.csv"`);
+    res.status(200).send(lines.join('\n'));
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
 module.exports = {
+  getWhatsAppQuotaOverview,
+  updateWhatsAppQuotaConfig,
+  topUpWhatsAppQuota,
+  resetWhatsAppQuotaUsage,
+  exportCampaignClickedCsv,
   getMarketingResources,
   getDashboardAnalytics,
   getTerritoryMapAnalytics,

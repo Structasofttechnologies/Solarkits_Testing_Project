@@ -67,12 +67,49 @@ async function resolveEpcRegisteredGeoAndGst(accountDoc) {
   ]);
 
   const stateCache = new Map();
+  const districtCache = new Map();
+
+  // Pre-batch all state & district IDs in 2 parallel $in queries instead of sequential findById loops
+  const allStateIds = new Set();
+  const allDistrictIds = new Set();
+  for (const r of companyGsts) if (r.state_id) allStateIds.add(String(r.state_id));
+  for (const loc of accountLocations) {
+    if (loc.state_id) allStateIds.add(String(loc.state_id));
+    if (loc.district_id) allDistrictIds.add(String(loc.district_id));
+  }
+  for (const off of offices) {
+    if (off.state_id) allStateIds.add(String(off.state_id));
+    if (off.district_id) allDistrictIds.add(String(off.district_id));
+  }
+  if (Array.isArray(accountDoc.states)) accountDoc.states.forEach(id => id && allStateIds.add(String(id)));
+  if (Array.isArray(companyDoc?.working_states)) companyDoc.working_states.forEach(id => id && allStateIds.add(String(id)));
+  if (Array.isArray(accountDoc.districts)) accountDoc.districts.forEach(id => id && allDistrictIds.add(String(id)));
+
+  const [prefetchedStates, prefetchedDistricts] = await Promise.all([
+    allStateIds.size > 0
+      ? GeoLevel1.find({ _id: { $in: Array.from(allStateIds) } }).select("name is_active").lean().catch(() => [])
+      : Promise.resolve([]),
+    allDistrictIds.size > 0
+      ? GeoLevel2.find({ _id: { $in: Array.from(allDistrictIds) } }).select("name level_1").lean().catch(() => [])
+      : Promise.resolve([]),
+  ]);
+  for (const s of prefetchedStates) stateCache.set(String(s._id), s);
+  for (const d of prefetchedDistricts) districtCache.set(String(d._id), d);
+
   const getStateDocById = async (sId) => {
     if (!sId) return null;
     const key = String(sId);
     if (stateCache.has(key)) return stateCache.get(key);
     const doc = await GeoLevel1.findById(sId).select("name is_active").lean().catch(() => null);
     stateCache.set(key, doc);
+    return doc;
+  };
+  const getDistrictDocById = async (dId) => {
+    if (!dId) return null;
+    const key = String(dId);
+    if (districtCache.has(key)) return districtCache.get(key);
+    const doc = await GeoLevel2.findById(dId).select("name level_1").lean().catch(() => null);
+    districtCache.set(key, doc);
     return doc;
   };
 
@@ -158,9 +195,7 @@ async function resolveEpcRegisteredGeoAndGst(accountDoc) {
   for (const loc of accountLocations) {
     const [stDoc, dtDoc] = await Promise.all([
       getStateDocById(loc.state_id),
-      loc.district_id
-        ? GeoLevel2.findById(loc.district_id).select("name level_1").lean().catch(() => null)
-        : Promise.resolve(null),
+      getDistrictDocById(loc.district_id),
     ]);
     if (stDoc) addRegisteredState(stDoc);
     if (dtDoc) addRegisteredDistrict(dtDoc, stDoc?._id);
@@ -175,9 +210,7 @@ async function resolveEpcRegisteredGeoAndGst(accountDoc) {
   for (const off of offices) {
     const [stDoc, dtDoc] = await Promise.all([
       getStateDocById(off.state_id),
-      off.district_id
-        ? GeoLevel2.findById(off.district_id).select("name level_1").lean().catch(() => null)
-        : Promise.resolve(null),
+      getDistrictDocById(off.district_id),
     ]);
     if (stDoc) addRegisteredState(stDoc);
     if (dtDoc) addRegisteredDistrict(dtDoc, stDoc?._id);
@@ -207,7 +240,7 @@ async function resolveEpcRegisteredGeoAndGst(accountDoc) {
   // 5. Collect account.districts / district_name fallbacks
   if (Array.isArray(accountDoc.districts)) {
     for (const dId of accountDoc.districts) {
-      const dtDoc = await GeoLevel2.findById(dId).select("name level_1").lean().catch(() => null);
+      const dtDoc = await getDistrictDocById(dId);
       if (dtDoc) {
         addRegisteredDistrict(dtDoc);
         if (!primaryDistrictDoc) primaryDistrictDoc = dtDoc;

@@ -97,6 +97,28 @@ app.use(require('./modules/admin-panel/middlewares/mongo.sanitize'));
 app.use('/uploads', express.static(path.join(__dirname, '../public/uploads')));
 app.use('/public/uploads', express.static(path.join(__dirname, '../public/uploads')));
 
+// Phase 0: No-DB health check & optional slow-request timing logger
+app.get('/health', (req, res) => res.json({ ok: true }));
+
+if (process.env.LOG_SLOW_REQUESTS === 'true') {
+  app.use((req, res, next) => {
+    const start = process.hrtime.bigint();
+    res.on('finish', () => {
+      const ms = Number(process.hrtime.bigint() - start) / 1e6;
+      const tag = ms > 500 ? '[SLOW] ' : '';
+      console.log(`${tag}${req.method} ${req.originalUrl || req.url} ${res.statusCode} ${ms.toFixed(1)}ms`);
+    });
+    next();
+  });
+
+  const memTimer = setInterval(() => {
+    const m = process.memoryUsage();
+    const toMb = (b) => `${(b / 1048576).toFixed(1)}MB`;
+    console.log(`[Memory] rss=${toMb(m.rss)} heapUsed=${toMb(m.heapUsed)} heapTotal=${toMb(m.heapTotal)}`);
+  }, 60 * 1000);
+  if (typeof memTimer.unref === 'function') memTimer.unref();
+}
+
 // 1. CMS Auth routes (Mounted across all aliases to ensure 100% path coverage)
 const authRouter = require('./modules/cms-auth/routes/auth.route');
 app.use('/auth-api', authRouter);
@@ -308,9 +330,30 @@ adminRouter.use('/hr-settings', require('./modules/admin-panel/routes/hr_setting
 
 
 
+// Mount specific /api/india/v1, /api/v1, and /api/boskit/v1 prefixes BEFORE /api adminRouter
+// so store/EPC/BOSKIT requests do not walk ~150 admin route layers.
+app.use('/api/india/v1/business-profiles', require('./modules/admin-panel/routes/business.profiles.route'));
+app.use('/india/v1/business-profiles', require('./modules/admin-panel/routes/business.profiles.route'));
+app.use('/api/india/v1/reseller/leads/form-config', require('./modules/admin-panel/controller/franchise.form.fields.handler').get_public_franchise_form_fields);
+app.use('/india/v1/reseller/leads/form-config', require('./modules/admin-panel/controller/franchise.form.fields.handler').get_public_franchise_form_fields);
+app.use('/api/india/v1/website-leads', require('./modules/admin-panel/routes/website.epc.lead.route'));
+app.use('/india/v1/website-leads', require('./modules/admin-panel/routes/website.epc.lead.route'));
+app.use('/api/website-leads', require('./modules/admin-panel/routes/website.epc.lead.route'));
+app.use('/api/india/v1/shop/trial-kits', require('./modules/solarshop-india/routes/v1.routes/trial_kit.epc.route'));
+app.use('/api/v1/shop/trial-kits', require('./modules/solarshop-india/routes/v1.routes/trial_kit.epc.route'));
+app.use('/india/v1/shop/trial-kits', require('./modules/solarshop-india/routes/v1.routes/trial_kit.epc.route'));
+app.use('/api/shop/trial-kits', require('./modules/solarshop-india/routes/v1.routes/trial_kit.epc.route'));
+app.use('/api/india/v1', require('./modules/solarshop-india/routes/v1.routes'));
+app.use('/api/v1', require('./modules/solarshop-india/routes/v1.routes'));
+app.use('/india/v1', require('./modules/solarshop-india/routes/v1.routes'));
+
+const boskitModule = require('./modules/boskit/index');
+app.use('/api/boskit/v1', boskitModule);
+
 app.use('/admin-api', adminRouter);
 app.use('/api', adminRouter);
 app.use('/api/admin-api', adminRouter);
+app.use('/admin-api/boskit/v1', boskitModule);
 
 // 3. Developer Panel routes
 const developerRouter = express.Router();
@@ -341,34 +384,13 @@ accountRouter.use('/franchise-clusters', require('./modules/admin-panel/routes/f
 accountRouter.use('/', require('./modules/account-panel/routes/root.route'));
 app.use('/account-api', accountRouter);
 
-// 7. Solarshop India routes
-app.use('/api/india/v1/business-profiles', require('./modules/admin-panel/routes/business.profiles.route'));
-app.use('/india/v1/business-profiles', require('./modules/admin-panel/routes/business.profiles.route'));
-app.use('/api/india/v1/reseller/leads/form-config', require('./modules/admin-panel/controller/franchise.form.fields.handler').get_public_franchise_form_fields);
-app.use('/india/v1/reseller/leads/form-config', require('./modules/admin-panel/controller/franchise.form.fields.handler').get_public_franchise_form_fields);
-app.use('/api/india/v1/website-leads', require('./modules/admin-panel/routes/website.epc.lead.route'));
-app.use('/india/v1/website-leads', require('./modules/admin-panel/routes/website.epc.lead.route'));
-app.use('/api/website-leads', require('./modules/admin-panel/routes/website.epc.lead.route'));
-app.use('/api/india/v1/shop/trial-kits', require('./modules/solarshop-india/routes/v1.routes/trial_kit.epc.route'));
-app.use('/api/v1/shop/trial-kits', require('./modules/solarshop-india/routes/v1.routes/trial_kit.epc.route'));
-app.use('/india/v1/shop/trial-kits', require('./modules/solarshop-india/routes/v1.routes/trial_kit.epc.route'));
-app.use('/api/shop/trial-kits', require('./modules/solarshop-india/routes/v1.routes/trial_kit.epc.route'));
-app.use('/api/india/v1', require('./modules/solarshop-india/routes/v1.routes'));
-app.use('/api/v1', require('./modules/solarshop-india/routes/v1.routes'));
-app.use('/india/v1', require('./modules/solarshop-india/routes/v1.routes'));
-
 // 7.1 BDE Self-Service Portal routes
 app.use('/api/bde/v1/trial-kits', require('./modules/solarshop-india/routes/v1.routes/trial_kit.bde.route'));
 app.use('/api/bde/trial-kits', require('./modules/solarshop-india/routes/v1.routes/trial_kit.bde.route'));
 app.use('/api/bde/v1', require('./modules/solarshop-india/routes/v1.routes/bde.portal.route'));
 app.use('/api/bde', require('./modules/solarshop-india/routes/v1.routes/bde.portal.route'));
 
-// 10. BOSKIT Platform routes (Phase 2+)
-// All BOSKIT collections are registered when this module is required.
-// Accessible from both public (/api/boskit/v1) and admin portal (/admin-api/boskit/v1)
-const boskitModule = require('./modules/boskit/index');
-app.use('/api/boskit/v1', boskitModule);
-app.use('/admin-api/boskit/v1', boskitModule);
+// 10. BOSKIT Platform routes (mounted above /api adminRouter)
 
 // 8. Supplier Panel routes
 const supplierRouter = express.Router();

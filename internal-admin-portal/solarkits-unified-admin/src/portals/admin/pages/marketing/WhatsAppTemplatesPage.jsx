@@ -137,11 +137,12 @@ export default function WhatsAppTemplatesPage() {
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '_')
       .replace(/^_|_$/g, '');
+    const suffix = `v${Math.floor(Date.now() / 1000) % 10000}`;
     return {
       ...prevState,
       purpose: nextPurpose,
       sub_heading: built.resolvedSubHeading,
-      waTemplateName: prevState.waTemplateName || `solarkits_${baseName.slice(0, 40)}`,
+      waTemplateName: prevState.waTemplateName || `sk_${baseName.slice(0, 32)}_${suffix}`,
       ctaText: built.ctaText,
       destinationUrl: built.destinationUrl,
       customCreative: {
@@ -192,9 +193,51 @@ export default function WhatsAppTemplatesPage() {
   const handleSaveTemplate = async () => {
     const wa = modalFormData.customCreative?.whatsapp || {};
     const displayName = modalFormData.templateDisplayName?.trim() || 'WhatsApp Campaign Template';
-    const metaName =
-      modalFormData.waTemplateName?.trim().toLowerCase().replace(/[^a-z0-9_]/g, '_') ||
-      displayName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+    const rawMetaName = modalFormData.waTemplateName?.trim() || '';
+    if (!rawMetaName || !/^[a-z0-9_]+$/.test(rawMetaName)) {
+      setBanner({ type: 'error', text: 'Meta Template Name sirf lowercase letters, numbers aur underscore (_) me hona chahiye (snake_case).' });
+      return;
+    }
+    const bodyText = wa.body || '';
+    if (!bodyText.trim()) {
+      setBanner({ type: 'error', text: 'WhatsApp template body text likhna zaroori hai.' });
+      return;
+    }
+    if (bodyText.length > 1024) {
+      setBanner({ type: 'error', text: `Meta WhatsApp limit 1024 characters hai (abhi ${bodyText.length} chars hain).` });
+      return;
+    }
+    const strippedVars = bodyText.replace(/\{\{[a-zA-Z0-9_]+\}\}/g, '');
+    if (strippedVars.includes('{') || strippedVars.includes('}')) {
+      setBanner({ type: 'error', text: 'Message me variable format galat/adhoora hai — sirf {{variable_name}} ya {{1}} format use karein.' });
+      return;
+    }
+    for (const b of wa.buttons || []) {
+      if (b.type === 'url') {
+        const u = String(b.url || '').trim();
+        const isVarUrl = /^\{\{(tracking_url|checkout_link)\}\}$/i.test(u);
+        if (!isVarUrl && !/^https:\/\/[^\s/$.?#].[^\s]*$/i.test(u)) {
+          setBanner({ type: 'error', text: `Button "${b.text || 'URL'}" ka URL https:// se start hona chahiye.` });
+          return;
+        }
+      }
+      if (b.type === 'call') {
+        const p = String(b.phone || '').replace(/[\s-]/g, '');
+        if (!/^\+[1-9]\d{9,14}$/.test(p)) {
+          setBanner({ type: 'error', text: `Button "${b.text || 'Call'}" me country code (+91...) ke sath valid phone number daalein.` });
+          return;
+        }
+      }
+    }
+    const lang = modalFormData.language || 'en_US';
+    const dupFound = templates.find(
+      (t) => t._id !== editingId && String(t.wa_template_name || '') === rawMetaName && String(t.language || 'en_US') === lang
+    );
+    if (dupFound) {
+      setBanner({ type: 'error', text: `Template name "${rawMetaName}" (${lang}) pehle se save hai. Naya unique snake_case naam daalein.` });
+      return;
+    }
+    const metaName = rawMetaName;
 
     setSaving(true);
     setBanner(null);
@@ -331,7 +374,10 @@ export default function WhatsAppTemplatesPage() {
             }
           }
         }));
-        setBanner({ type: 'success', text: `${d.languageLabel} me translation suggest ho gaya hai — review/edit karke Save & Submit to Meta karein.` });
+        const warnNote = Array.isArray(d.buttonWarnings) && d.buttonWarnings.length > 0
+          ? ` (Note: ${d.buttonWarnings.join('; ')})`
+          : '';
+        setBanner({ type: d.buttonWarnings?.length ? 'info' : 'success', text: `${d.languageLabel} me translation suggest ho gaya hai — review/edit karke Save & Submit to Meta karein.${warnNote}` });
       }
     } catch (err) {
       setBanner({ type: 'error', text: extractApiError(err, 'Translation suggestion failed') });
@@ -563,7 +609,11 @@ export default function WhatsAppTemplatesPage() {
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white mb-1">{t.name}</h3>
                   <p className="text-xs text-slate-500 line-clamp-2 mb-3">{t.body_text}</p>
                   {t.rejection_reason && <p className="text-[11px] text-rose-600 mb-1">Meta Rejection: {t.rejection_reason}</p>}
-                  {t.last_error && <p className="text-[11px] text-rose-600 mb-2">Last Test Error: {t.last_error}</p>}
+                  {t.last_error && (
+                    <p className="text-[11px] text-rose-600 mb-2">
+                      {t.last_error_source === 'submit' ? 'Last Meta Submit Error:' : 'Last Test Error:'} {t.last_error}
+                    </p>
+                  )}
 
                   <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-700" onClick={(e) => e.stopPropagation()}>
                     {!(t.wa_status === 'APPROVED' && t.meta_template_id) && (
@@ -717,7 +767,27 @@ export default function WhatsAppTemplatesPage() {
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs font-bold text-slate-600 mb-1">Meta Template Name (snake_case) *</label>
-                <input type="text" value={modalFormData.waTemplateName} onChange={(e) => setModalFormData({ ...modalFormData, waTemplateName: e.target.value })} placeholder="e.g. solarkits_5kw_promo" className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-mono" />
+                {(() => {
+                  const nm = modalFormData.waTemplateName || '';
+                  const badSnake = Boolean(nm) && !/^[a-z0-9_]+$/.test(nm);
+                  const lang = modalFormData.language || 'en_US';
+                  const dupExists = Boolean(nm) && templates.some((t) => t._id !== editingId && t.wa_template_name === nm && (t.language || 'en_US') === lang);
+                  return (
+                    <>
+                      <input
+                        type="text"
+                        value={nm}
+                        onChange={(e) => setModalFormData({ ...modalFormData, waTemplateName: e.target.value })}
+                        placeholder="e.g. solarkits_5kw_promo"
+                        className={`w-full px-3 py-2 rounded-xl border bg-slate-50 dark:bg-slate-900 text-xs font-mono outline-none ${
+                          badSnake || dupExists ? 'border-rose-500 ring-2 ring-rose-500/20' : 'border-slate-300 dark:border-slate-700'
+                        }`}
+                      />
+                      {badSnake && <p className="text-[10px] font-semibold text-rose-600 mt-1">Sirf lowercase (a-z), numbers (0-9) aur _ allowed hai.</p>}
+                      {!badSnake && dupExists && <p className="text-[10px] font-semibold text-rose-600 mt-1">Ye naam ({lang}) pehle se maujood hai — unique naam daalein.</p>}
+                    </>
+                  );
+                })()}
               </div>
               <div>
                 <label className="block text-xs font-bold text-slate-600 mb-1">Category</label>

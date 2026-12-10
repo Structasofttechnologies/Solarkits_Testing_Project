@@ -91,8 +91,13 @@ router.post('/audience/segments', controller.createAudienceSegment);
 router.put('/audience/segments/:id', controller.updateAudienceSegment);
 router.delete('/audience/segments/:id', controller.deleteAudienceSegment);
 
-// Email & WhatsApp Senders
+// Email & WhatsApp Senders & Quotas
 router.get('/email-quota', QuotaController.getOverview);
+router.get('/whatsapp-quota', controller.getWhatsAppQuotaOverview);
+router.put('/whatsapp-quota/config', controller.updateWhatsAppQuotaConfig);
+router.post('/whatsapp-quota/topup', controller.topUpWhatsAppQuota);
+router.post('/whatsapp-quota/reset', controller.resetWhatsAppQuotaUsage);
+router.get('/campaigns/:id/clicked-csv', controller.exportCampaignClickedCsv);
 router.get('/senders', controller.getSenders);
 router.post('/senders', controller.createSender);
 router.put('/senders/:id', controller.updateSender);

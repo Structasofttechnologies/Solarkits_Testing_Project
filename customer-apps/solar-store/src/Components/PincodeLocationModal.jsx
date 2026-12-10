@@ -245,7 +245,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
         <div className="p-3 bg-primary-50 dark:bg-primary-950/40 border border-primary-200 dark:border-primary-800 rounded-xl flex items-start gap-2.5">
           <FiMapPin className="text-primary-600 dark:text-primary-400 mt-0.5 shrink-0 text-base" />
           <p className="text-xs text-text-secondary leading-relaxed">
-            Enter your <strong>6-digit Pincode</strong> to view available solar combo kits, live stock at regional warehouses, and <strong>top-ranked Best Seller kits</strong> for your area.
+            Enter your <strong>6-digit Pincode</strong> to view available solar combo kits and <strong>top-ranked Best Seller kits</strong> for your area.
           </p>
         </div>
 

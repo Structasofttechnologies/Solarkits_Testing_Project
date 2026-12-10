@@ -559,15 +559,21 @@ const get_roles_by_level = async (req, res) => {
             }
             rows = await CmsRole.find(fallbackQuery, '_id name country_id').lean();
         }
-        const data = await Promise.all(rows.map(async r => {
-            const pivotPanels = await RolePanel.find({ role_id: r._id }).lean();
-            const mappedPanels = pivotPanels.map(p => String(p.panel_id));
-            return {
-                id: String(r._id),
-                name: r.name,
-                country_id: r.country_id ? String(r.country_id) : null,
-                panels: mappedPanels
-            };
+        const roleIds = rows.map(r => r._id);
+        const allPivotPanels = roleIds.length > 0
+            ? await RolePanel.find({ role_id: { $in: roleIds } }).select('role_id panel_id').lean()
+            : [];
+        const panelsByRole = new Map();
+        for (const p of allPivotPanels) {
+            const k = String(p.role_id);
+            if (!panelsByRole.has(k)) panelsByRole.set(k, []);
+            panelsByRole.get(k).push(String(p.panel_id));
+        }
+        const data = rows.map(r => ({
+            id: String(r._id),
+            name: r.name,
+            country_id: r.country_id ? String(r.country_id) : null,
+            panels: panelsByRole.get(String(r._id)) || []
         }));
         res.status(200).json({ success: true, message: 'Roles fetched successfully', data });
     } catch (error) {
@@ -600,15 +606,21 @@ const get_roles_by_level_and_department = async (req, res) => {
             rows = await CmsRole.find(fallbackQuery, '_id name country_id').lean();
         }
 
-        const data = await Promise.all(rows.map(async r => {
-            const pivotPanels = await RolePanel.find({ role_id: r._id }).lean();
-            const mappedPanels = pivotPanels.map(p => String(p.panel_id));
-            return {
-                id: String(r._id),
-                name: r.name,
-                country_id: r.country_id ? String(r.country_id) : null,
-                panels: mappedPanels
-            };
+        const roleIds = rows.map(r => r._id);
+        const allPivotPanels = roleIds.length > 0
+            ? await RolePanel.find({ role_id: { $in: roleIds } }).select('role_id panel_id').lean()
+            : [];
+        const panelsByRole = new Map();
+        for (const p of allPivotPanels) {
+            const k = String(p.role_id);
+            if (!panelsByRole.has(k)) panelsByRole.set(k, []);
+            panelsByRole.get(k).push(String(p.panel_id));
+        }
+        const data = rows.map(r => ({
+            id: String(r._id),
+            name: r.name,
+            country_id: r.country_id ? String(r.country_id) : null,
+            panels: panelsByRole.get(String(r._id)) || []
         }));
         res.status(200).json({ success: true, message: 'Roles fetched successfully', data });
     } catch (error) {

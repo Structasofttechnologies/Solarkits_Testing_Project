@@ -804,51 +804,54 @@ const create_account = async (req, res) => {
 
         await session.commitTransaction();
 
-        if (status === "pending") {
-            try {
-                await sendAdminNotification({
-                    title: "New EPC Approval Request",
-                    message: `${company_name || name} (${email}) registered and is pending admin approval${finalGstin ? ` (GSTIN: ${finalGstin})` : ""}.`,
-                    category: "epc",
-                    priority: "high",
-                    action_url: "/admin-panel/solar-shop/india/approve-new-epc",
-                    metadata: {
-                        account_id: account._id,
-                        company_name: company_name || name,
-                        email,
-                        whatsapp: finalWhatsapp,
-                        gstin: finalGstin || null,
-                    },
-                });
-            } catch (notifErr) {
-                console.warn("[create_account] Admin notification warning:", notifErr.message);
+        // Non-blocking post-commit side effects so signup response returns immediately
+        setImmediate(async () => {
+            if (status === "pending") {
+                try {
+                    await sendAdminNotification({
+                        title: "New EPC Approval Request",
+                        message: `${company_name || name} (${email}) registered and is pending admin approval${finalGstin ? ` (GSTIN: ${finalGstin})` : ""}.`,
+                        category: "epc",
+                        priority: "high",
+                        action_url: "/admin-panel/solar-shop/india/approve-new-epc",
+                        metadata: {
+                            account_id: account._id,
+                            company_name: company_name || name,
+                            email,
+                            whatsapp: finalWhatsapp,
+                            gstin: finalGstin || null,
+                        },
+                    });
+                } catch (notifErr) {
+                    console.warn("[create_account] Admin notification warning:", notifErr.message);
+                }
             }
-        }
 
-        try {
-            const candidateGst = finalGstin || cleanGstin;
-            let verifiedLog = null;
-            let shouldPromote = Boolean(is_gstin_active && candidateGst);
-            if (!shouldPromote && candidateGst) {
-                verifiedLog = await GstVerificationLog.findOne({ gstin: candidateGst, is_valid: true }).lean();
-                if (verifiedLog) shouldPromote = true;
+            try {
+                const candidateGst = finalGstin || cleanGstin;
+                let verifiedLog = null;
+                let shouldPromote = Boolean(is_gstin_active && candidateGst);
+                if (!shouldPromote && candidateGst) {
+                    verifiedLog = await GstVerificationLog.findOne({ gstin: candidateGst, is_valid: true }).lean();
+                    if (verifiedLog) shouldPromote = true;
+                }
+                if (shouldPromote) {
+                    await promoteMatchingSegmentLeads({
+                        email,
+                        phone: finalWhatsapp,
+                        gstin: candidateGst,
+                        epcAccount: account,
+                        legalName: verifiedLog?.legal_name || company_name || name,
+                        tradeName: verifiedLog?.trade_name || company_name || name,
+                        stateId: state,
+                        districtId: district,
+                        verificationStatus: 'verified_automatic'
+                    });
+                }
+            } catch (promoErr) {
+                console.warn('[create_account] Segment promotion notice:', promoErr.message);
             }
-            if (shouldPromote) {
-                await promoteMatchingSegmentLeads({
-                    email,
-                    phone: finalWhatsapp,
-                    gstin: candidateGst,
-                    epcAccount: account,
-                    legalName: verifiedLog?.legal_name || company_name || name,
-                    tradeName: verifiedLog?.trade_name || company_name || name,
-                    stateId: state,
-                    districtId: district,
-                    verificationStatus: 'verified_automatic'
-                });
-            }
-        } catch (promoErr) {
-            console.warn('[create_account] Segment promotion notice:', promoErr.message);
-        }
+        });
 
         return res.json({
             success: true,
@@ -917,39 +920,46 @@ const issueEpcLoginSession = async (req, res, account, { includeAliases = false,
         { expiresIn: "7d" }
     );
 
-    await recordEpcStoreLogin(account._id, refreshToken, req);
     setEpcAuthCookies(req, res, accessToken, refreshToken, includeAliases, account);
 
-    const {
-        primaryLocation,
-        registeredStates,
-        registeredDistricts,
-        gstNumbers,
-        gstCount,
-        gstin: resolvedGstin,
-        stateDoc,
-        districtDoc
-    } = await resolveEpcRegisteredGeoAndGst(account);
-
-    let resellerData = null;
     const resId = account.onboarded_by_reseller_id || account.primary_reseller_id;
-    if (resId) {
+    const fetchReseller = async () => {
+        if (!resId) return null;
         try {
             const { Reseller } = require('../../../admin-panel/models/india_solarshop_db');
             const resDoc = await Reseller.findById(resId).select('business_name email mobile commercial_mode').lean();
-            if (resDoc) {
-                resellerData = {
-                    id: resDoc._id,
-                    business_name: resDoc.business_name,
-                    commercial_mode: resDoc.commercial_mode,
-                    email: resDoc.email,
-                    mobile: resDoc.mobile
-                };
-            }
+            if (!resDoc) return null;
+            return {
+                id: resDoc._id,
+                business_name: resDoc.business_name,
+                commercial_mode: resDoc.commercial_mode,
+                email: resDoc.email,
+                mobile: resDoc.mobile
+            };
         } catch (rErr) {
             console.error("Reseller populate error in login:", rErr.message);
+            return null;
         }
-    }
+    };
+
+    const [
+        ,
+        {
+            primaryLocation,
+            registeredStates,
+            registeredDistricts,
+            gstNumbers,
+            gstCount,
+            gstin: resolvedGstin,
+            stateDoc,
+            districtDoc
+        },
+        resellerData
+    ] = await Promise.all([
+        recordEpcStoreLogin(account._id, refreshToken, req),
+        resolveEpcRegisteredGeoAndGst(account),
+        fetchReseller()
+    ]);
 
     return res.json({
         success: true,

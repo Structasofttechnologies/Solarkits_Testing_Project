@@ -287,35 +287,30 @@ const get_warehouses = async (req, res) => {
       return res.status(200).json({ status: "success", message: "Warehouses fetched successfully.", warehouses: [] });
     }
 
-    // Collect IDs for bulk lookup
     const level0_ids = [...new Set(rows.map(r => r.level_0).filter(Boolean))];
     const level1_ids = [...new Set(rows.map(r => r.level_1).filter(Boolean))];
     const level2_ids = [...new Set(rows.map(r => r.level_2).filter(Boolean))];
-
-    // Bulk Geolocation Lookup with lean queries
-    const [countries, states, districts] = await Promise.all([
-      GeoLevel0.find({ _id: { $in: level0_ids } }).lean(),
-      GeoLevel1.find({ _id: { $in: level1_ids } }).lean(),
-      GeoLevel2.find({ _id: { $in: level2_ids } }).populate('cluster').lean()
-    ]);
-
-    const geoMap = {
-      l0: Object.fromEntries(countries.map(c => [c._id.toString(), c.name])),
-      l1: Object.fromEntries(states.map(s => [s._id.toString(), s.name])),
-      l2: Object.fromEntries(districts.map(d => [d._id.toString(), d.name])),
-      l2Cluster: Object.fromEntries(districts.map(d => [d._id.toString(), d.cluster ? { id: (d.cluster._id || d.cluster.id || d.cluster).toString(), name: d.cluster.name } : null]))
-    };
-
-    // Bulk Customer Details Lookup
     const allTypeIds = [...new Set(rows.flatMap(r => r.customer_types || []))];
-    const type_rows = await CompanyCustomersType.find({ _id: { $in: allTypeIds } }).lean();
-    const typeMap = Object.fromEntries(type_rows.map(t => [t._id.toString(), t.type_name]));
-
-    // Bulk WarehouseUser, FieldStatus, and FieldData Lookup with lean queries
     const warehouse_ids = rows.map(r => r._id);
     const vendor_ids = [...new Set(rows.map(r => r.vendor_id).filter(Boolean))];
 
-    const [warehouseUsers, allStatuses, allSavedData, vendorsList, kitAgg, clusterMappings] = await Promise.all([
+    // Parallel Bulk Lookup (replaces 3 sequential await rounds)
+    const [
+      countries,
+      states,
+      districts,
+      type_rows,
+      warehouseUsers,
+      allStatuses,
+      allSavedData,
+      vendorsList,
+      kitAgg,
+      clusterMappings,
+    ] = await Promise.all([
+      GeoLevel0.find({ _id: { $in: level0_ids } }).select('_id name').lean(),
+      GeoLevel1.find({ _id: { $in: level1_ids } }).select('_id name').lean(),
+      GeoLevel2.find({ _id: { $in: level2_ids } }).select('_id name cluster').populate('cluster', '_id name').lean(),
+      allTypeIds.length > 0 ? CompanyCustomersType.find({ _id: { $in: allTypeIds } }).select('_id type_name').lean() : [],
       WarehouseUser.find({ warehouse_id: { $in: warehouse_ids } }).lean(),
       CompanyWarehouseFieldStatus.find({ warehouse_id: { $in: warehouse_ids }, is_enabled: true }).lean(),
       CompanyWarehouseFieldData.find({ warehouse_id: { $in: warehouse_ids } }).lean(),
@@ -326,6 +321,14 @@ const get_warehouses = async (req, res) => {
       ]),
       WarehouseClusterMapping.find({ deleted_at: null, status: 'Active' }).lean()
     ]);
+
+    const geoMap = {
+      l0: Object.fromEntries(countries.map(c => [c._id.toString(), c.name])),
+      l1: Object.fromEntries(states.map(s => [s._id.toString(), s.name])),
+      l2: Object.fromEntries(districts.map(d => [d._id.toString(), d.name])),
+      l2Cluster: Object.fromEntries(districts.map(d => [d._id.toString(), d.cluster ? { id: (d.cluster._id || d.cluster.id || d.cluster).toString(), name: d.cluster.name } : null]))
+    };
+    const typeMap = Object.fromEntries(type_rows.map(t => [t._id.toString(), t.type_name]));
 
     const vendorMap = Object.fromEntries(vendorsList.map(v => [v._id.toString(), v]));
     const kitCountMap = Object.fromEntries(kitAgg.map(k => [k._id.toString(), k.count]));

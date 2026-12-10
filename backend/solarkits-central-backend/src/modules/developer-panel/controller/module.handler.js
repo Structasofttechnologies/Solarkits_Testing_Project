@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const { CmsLevel, CmsModule, CmsRoleWiseModule, Otp, CmsUser, CmsPanel } = require('../models/user_db');
 const bcrypt = require('bcrypt');
 const { sendOTP } = require("../utils/nodemailer");
+const { clearPermissionCache } = require('../../admin-panel/middlewares/check.permissions');
 
 const get_levels = async (req, res) => {
     try {
@@ -172,6 +173,7 @@ const create_module = async (req, res) => {
             unique_code: trimmedCode,
             is_active: final_is_active
         });
+        clearPermissionCache();
 
         res.status(201).json({ status: 'success', message: 'Module created successfully' });
     } catch (error) {
@@ -422,6 +424,7 @@ const update_module = async (req, res) => {
             await CmsModule.updateMany({ parent_module_id: id }, { panel_id, level_id });
         }
 
+        clearPermissionCache();
         res.status(200).json({ status: 'success', message: 'Module updated successfully' });
 
     } catch (error) {
@@ -578,6 +581,7 @@ const delete_module = async (req, res) => {
             await CmsModule.deleteMany({ _id: { $in: idsToRemove } });
         }
 
+        clearPermissionCache();
         res.status(200).json({ status: 'success', message: 'Module and its children deleted successfully' });
 
     } catch (error) {

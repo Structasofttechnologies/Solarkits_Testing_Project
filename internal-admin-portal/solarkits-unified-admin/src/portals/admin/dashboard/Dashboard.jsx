@@ -140,7 +140,7 @@ const menus = [
     { name: "Store Dashboard", icon: <FaStore />, path: "/admin-panel/store-dashboard", unique_id: "00000000" },
     { name: "EPC Analytics", icon: <FaChartLine />, path: "/admin-panel/epc-analytics", unique_id: "00000000" },
     {
-      name: "Email Management",
+      name: "Email & WhatsApp Management",
       icon: <FaEnvelope />,
       path: "/admin-panel/email-management",
       unique_id: "00000000",

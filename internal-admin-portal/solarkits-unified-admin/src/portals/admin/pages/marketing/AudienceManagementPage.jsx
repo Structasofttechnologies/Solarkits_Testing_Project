@@ -166,8 +166,16 @@ export default function AudienceManagementPage() {
 
   const [importFeedback, setImportFeedback] = useState(null);
 
+  const audienceAbortRef = useRef(null);
+
   // Fetch Audience list, Segments & Unsubscribed list from Backend
   const fetchAudience = useCallback(async () => {
+    if (audienceAbortRef.current) {
+      audienceAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    audienceAbortRef.current = controller;
+
     setLoading(true);
     setErrorMessage(null);
     try {
@@ -180,7 +188,9 @@ export default function AudienceManagementPage() {
       if (selectedCluster !== 'ALL') params.append('cluster', selectedCluster);
       if (selectedWarehouse !== 'ALL') params.append('warehouse', selectedWarehouse);
 
-      const res = await marketingHttp.get(`/audience/list?${params.toString()}`);
+      const res = await marketingHttp.get(`/audience/list?${params.toString()}`, {
+        signal: controller.signal
+      });
 
       if (res.data?.success && Array.isArray(res.data.audiences)) {
         setAudiences(res.data.audiences);
@@ -190,9 +200,12 @@ export default function AudienceManagementPage() {
         setAudiences([]);
       }
     } catch (err) {
+      if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED') return;
       setErrorMessage(extractApiError(err, 'Failed to load EPC audience database'));
     } finally {
-      setLoading(false);
+      if (audienceAbortRef.current === controller) {
+        setLoading(false);
+      }
     }
   }, [debouncedSearch, selectedGroup, selectedEpcSubtype, selectedKitGroup, selectedState, selectedCluster, selectedWarehouse]);
 
