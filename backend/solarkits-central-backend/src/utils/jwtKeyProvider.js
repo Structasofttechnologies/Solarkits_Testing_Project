@@ -7,6 +7,15 @@ const jwt = require('jsonwebtoken');
 
 let cachedPrivateKey = null;
 let cachedPublicKey = null;
+let ephemeralDevSecret = null;
+
+function getEphemeralDevSecret() {
+  if (!ephemeralDevSecret) {
+    ephemeralDevSecret = crypto.randomBytes(32).toString('hex');
+    console.warn('[JWT Key Provider] No RSA key or JWT_ACCESS_SECRET configured — generated ephemeral per-process dev secret.');
+  }
+  return ephemeralDevSecret;
+}
 
 /**
  * Normalizes a PEM string, fixing escaped newlines (\n) commonly caused by
@@ -158,7 +167,7 @@ function getPrivateKey() {
     if (process.env.NODE_ENV === 'production') {
       throw new Error('JWT private key or JWT_ACCESS_SECRET must be configured in production');
     }
-    return 'emergesun_fallback_jwt_secret_key_2026';
+    return getEphemeralDevSecret();
   }
   return secret;
 }
@@ -173,7 +182,7 @@ function getPublicKey() {
     if (process.env.NODE_ENV === 'production') {
       throw new Error('JWT public key or JWT_ACCESS_SECRET must be configured in production');
     }
-    return 'emergesun_fallback_jwt_secret_key_2026';
+    return getEphemeralDevSecret();
   }
   return secret;
 }

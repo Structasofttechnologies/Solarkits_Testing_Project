@@ -100,6 +100,35 @@ export const logCartActivity = createAsyncThunk(
   }
 );
 
+const comboKitsInFlight = new Map();
+const comboKitsRecentCache = new Map();
+
+const fetchComboKitsShared = async (url) => {
+  const now = Date.now();
+  const recent = comboKitsRecentCache.get(url);
+  if (recent && now - recent.ts < 60000) {
+    return recent.data;
+  }
+  if (comboKitsInFlight.has(url)) {
+    return comboKitsInFlight.get(url);
+  }
+  const promise = axiosInstance
+    .get(url)
+    .then((response) => {
+      const data = response.data.data;
+      comboKitsRecentCache.set(url, { data, ts: Date.now() });
+      try {
+        sessionStorage.setItem(`combo_kits_cache:${url}`, JSON.stringify({ data, ts: Date.now() }));
+      } catch (_) {}
+      return data;
+    })
+    .finally(() => {
+      comboKitsInFlight.delete(url);
+    });
+  comboKitsInFlight.set(url, promise);
+  return promise;
+};
+
 export const getAvailableKitData = createAsyncThunk(
   "solar/getAvailableKitData",
   async (params) => {
@@ -108,12 +137,11 @@ export const getAvailableKitData = createAsyncThunk(
     if (districtId) q.push(`district_id=${districtId}`);
     if (stateId) q.push(`state_id=${stateId}`);
     const url = q.length > 0 ? `/india/v1/shop/combo-kits?${q.join("&")}` : `/india/v1/shop/combo-kits`;
-    const response = await axiosInstance.get(url);
-    return response.data.data;
+    return fetchComboKitsShared(url);
   }
 );
 
-// Bulk kits thunk (completely separate for Bulk Buy page)
+// Bulk kits thunk (shares in-flight request with getAvailableKitData for same URL)
 export const getBulkKitBuyData = createAsyncThunk(
   "solar/getBulkKitBuyData",
   async (params) => {
@@ -121,8 +149,7 @@ export const getBulkKitBuyData = createAsyncThunk(
     const url = districtId
       ? `/india/v1/shop/combo-kits?district_id=${districtId}`
       : `/india/v1/shop/combo-kits`;
-    const response = await axiosInstance.get(url);
-    return response.data.data;
+    return fetchComboKitsShared(url);
   }
 );
 

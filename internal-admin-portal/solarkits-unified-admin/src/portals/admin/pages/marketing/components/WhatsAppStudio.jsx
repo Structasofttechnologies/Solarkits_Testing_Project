@@ -5,6 +5,7 @@ import {
   Wifi, CheckCheck, Smartphone, Monitor, Plus, Trash2, X, ChevronDown, Sparkles, Upload
 } from 'lucide-react';
 import { marketingHttp, extractApiError } from '../services/marketingApi';
+import { cachedGet } from '../../../utils/cachedGet';
 import { buildCreativeFromPurposeSubHeading } from '../services/emailTemplateGenerator';
 import { fetchPurposeConfigs } from '../services/marketingDataService';
 
@@ -68,11 +69,10 @@ export default function WhatsAppStudio({
 
   useEffect(() => {
     let active = true;
-    marketingHttp
-      .get('/templates?channel=whatsapp&wa_status=APPROVED')
-      .then((res) => {
+    cachedGet('/templates', { params: { channel: 'whatsapp', wa_status: 'APPROVED', summary: 'true' }, client: marketingHttp, ttlMs: 120000 })
+      .then((data) => {
         if (!active) return;
-        const rows = (res.data?.data || res.data?.templates || []).filter(
+        const rows = (data?.data || data?.templates || []).filter(
           (t) => t.wa_status === 'APPROVED' && t.meta_template_id
         );
         setSavedWaTemplates(rows);

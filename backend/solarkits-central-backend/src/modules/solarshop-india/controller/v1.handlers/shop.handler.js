@@ -1,5 +1,36 @@
 const mongoose = require("mongoose");
+const NodeCache = require("node-cache");
 const { processEpcCheckout, confirmEpcOrderPayment } = require("../../../admin-panel/services/epc.order.service");
+
+const shopStaticCache = new NodeCache({ stdTTL: 600, checkperiod: 120, useClones: false });
+const shopStaticInFlight = new Map();
+const inventoryStatusCache = new NodeCache({ stdTTL: 5, checkperiod: 5, useClones: false });
+
+const getCachedShopStatic = async (key, loader, ttlMs = 300000) => {
+  const hit = shopStaticCache.get(key);
+  if (hit) {
+    if (Date.now() - hit.fetchedAt > ttlMs && !shopStaticInFlight.has(key)) {
+      const bg = loader()
+        .then((data) => {
+          shopStaticCache.set(key, { data, fetchedAt: Date.now() });
+          return data;
+        })
+        .catch(() => hit.data)
+        .finally(() => shopStaticInFlight.delete(key));
+      shopStaticInFlight.set(key, bg);
+    }
+    return hit.data;
+  }
+  if (shopStaticInFlight.has(key)) return shopStaticInFlight.get(key);
+  const p = loader()
+    .then((data) => {
+      shopStaticCache.set(key, { data, fetchedAt: Date.now() });
+      return data;
+    })
+    .finally(() => shopStaticInFlight.delete(key));
+  shopStaticInFlight.set(key, p);
+  return p;
+};
 const { promoteMatchingSegmentLeads } = require("../../../admin-panel/marketing/services/segmentPromotion.service");
 
 const CompanyWarehouse = require("../../models/india_core_db/company_warehouses.schema");
@@ -1017,8 +1048,8 @@ const get_combo_kits_by_district = async (req, res) => {
       console.warn('[get_combo_kits_by_district] Error counting buyer trial orders:', trialCountErr.message);
     }
 
-    // Fetch all solar kits for mapping and manual population
-    const solarKits = await SolarKit.find({ deleted_at: null }).lean();
+    // Fetch all solar kits for mapping and manual population (5-min SWR cached)
+    const solarKits = await getCachedShopStatic('solar_kits_all', () => SolarKit.find({ deleted_at: null }).lean());
 
     // Manually populate solar_kit_id and project_range_id to support cross-connection lookup
     const projectRangeIds = kits.map(k => k.project_range_id).filter(Boolean);
@@ -1053,7 +1084,7 @@ const get_combo_kits_by_district = async (req, res) => {
     const [types, units, industryTypes, activeMilestones, defaultMilestoneDoc] = await Promise.all([
       ProjectType.find({ _id: { $in: typeIds } }).lean(),
       Unit.find({ _id: { $in: unitIds } }).lean(),
-      IndustryType.find({ deleted_at: null }).lean(),
+      getCachedShopStatic('industry_types_all', () => IndustryType.find({ deleted_at: null }).lean()),
       ProductPaymentMilestone.find({ is_active: true, kit_id: { $ne: null } }).lean().catch(() => []),
       ProductPaymentMilestone.findOne({ is_default: true, is_active: true }).lean().catch(() => null),
     ]);
@@ -1112,7 +1143,7 @@ const get_combo_kits_by_district = async (req, res) => {
     const [skuDocs, skuPriceDocs, attrDefs] = await Promise.all([
       ProductSku.find({ _id: { $in: uniqueAllSkuIds }, deleted_at: null }).lean(),
       ProductSkuPrice.find({ sku_id: { $in: uniqueAllSkuIds } }).lean(),
-      SubtypeAttribute.find({}).lean()
+      getCachedShopStatic('subtype_attrs_all', () => SubtypeAttribute.find({}).lean())
     ]);
 
     // Fetch products, brands, and subtypes manually (supporting cross-connection/missing-ref)
@@ -1135,8 +1166,8 @@ const get_combo_kits_by_district = async (req, res) => {
           { product_id: { $in: uniqueProductIds } }
         ]
       }).lean(),
-      AttributeOption.find({}).lean(),
-      Unit.find({}).lean()
+      getCachedShopStatic('attribute_options_all', () => AttributeOption.find({}).lean()),
+      getCachedShopStatic('units_all', () => Unit.find({}).lean())
     ]);
 
     const skuPavMap = {};
@@ -1470,6 +1501,71 @@ const get_combo_kits_by_district = async (req, res) => {
       }
     });
 
+    // Pre-batch all per-kit lookups (margins, warehouse stocks, flash sales, variants) before the loop
+    const nowFlash = new Date();
+    const allKitIds = kits.map(k => k._id);
+    const allKitWarehouseIds = [...new Set([
+      ...warehouseIds.map(id => id.toString()),
+      ...activations.map(a => a.warehouse_id?.toString()).filter(Boolean)
+    ])].map(id => new mongoose.Types.ObjectId(id));
+
+    const flashSaleBulkFilter = {
+      offer_type: 'sales_day',
+      is_active: true,
+      start_date: { $lte: nowFlash },
+      end_date: { $gte: nowFlash },
+      deleted_at: null
+    };
+    if (clusterId) {
+      flashSaleBulkFilter.$or = [{ cluster_id: clusterId }, { cluster_id: null }];
+    } else {
+      flashSaleBulkFilter.cluster_id = null;
+    }
+
+    const [whMargins, fallbackMargins, allWhStocks, candidateFlashOffers, allComboKitVariants] = await Promise.all([
+      allKitIds.length > 0 && allKitWarehouseIds.length > 0
+        ? CompanyMargin.find({
+          warehouse_id: { $in: allKitWarehouseIds },
+          combo_kit_id: { $in: allKitIds },
+          is_active: true,
+          deleted_at: null
+        }).lean()
+        : Promise.resolve([]),
+      allKitIds.length > 0
+        ? CompanyMargin.find({
+          combo_kit_id: { $in: allKitIds },
+          is_active: true,
+          deleted_at: null
+        }).sort({ updated_at: -1 }).lean()
+        : Promise.resolve([]),
+      allKitWarehouseIds.length > 0 && uniqueAllSkuIds.length > 0
+        ? WarehouseStock.find({
+          warehouse_id: { $in: allKitWarehouseIds },
+          sku_id: { $in: uniqueAllSkuIds }
+        }).lean()
+        : Promise.resolve([]),
+      OfferMaster.find(flashSaleBulkFilter).lean(),
+      getCachedShopStatic('combo_kit_variants_all', () => ComboKitVariant.find({ deleted_at: null }).lean())
+    ]);
+
+    const whMarginMap = new Map();
+    for (const m of whMargins) {
+      const k = `${m.warehouse_id?.toString()}_${m.combo_kit_id?.toString()}`;
+      if (!whMarginMap.has(k)) whMarginMap.set(k, m);
+    }
+    const fallbackMarginMap = new Map();
+    for (const m of fallbackMargins) {
+      const k = m.combo_kit_id?.toString();
+      if (k && !fallbackMarginMap.has(k)) fallbackMarginMap.set(k, m);
+    }
+    const whStockGroupMap = new Map();
+    for (const st of allWhStocks) {
+      const k = st.warehouse_id?.toString();
+      if (!k) continue;
+      if (!whStockGroupMap.has(k)) whStockGroupMap.set(k, []);
+      whStockGroupMap.get(k).push(st);
+    }
+
     // Process each kit
     const processedKits = [];
     for (const kit of kits) {
@@ -1525,21 +1621,8 @@ const get_combo_kits_by_district = async (req, res) => {
         }
       }
 
-      // Get margin
-      let marginDoc = await CompanyMargin.findOne({
-        warehouse_id: warehouseId,
-        combo_kit_id: kit._id,
-        is_active: true,
-        deleted_at: null
-      }).lean();
-
-      if (!marginDoc) {
-        marginDoc = await CompanyMargin.findOne({
-          combo_kit_id: kit._id,
-          is_active: true,
-          deleted_at: null
-        }).sort({ updated_at: -1 }).lean();
-      }
+      // Get margin (from pre-batched Maps)
+      let marginDoc = whMarginMap.get(`${warehouseId?.toString()}_${kit._id.toString()}`) || fallbackMarginMap.get(kit._id.toString()) || null;
 
       const standardMargin = marginDoc ? (marginDoc.standard_margin || 15) : 15;
       const showcaseMargin = marginDoc ? (marginDoc.showcase_margin || 25) : 25;
@@ -1558,13 +1641,13 @@ const get_combo_kits_by_district = async (req, res) => {
       const premiumPrice = calculatePriceWithMarginAndGst(totalBasePrice, showcaseMargin, gstRate);
       const basicPrice = calculatePriceWithMarginAndGst(totalBasePrice, poDiscountedMargin, gstRate);
 
-      // Fetch warehouse stock for these SKUs
+      // Fetch warehouse stock for these SKUs (from pre-batched Map)
       const stockMap = {};
       if (uniqueSkuIds.length > 0) {
-        const stocks = await WarehouseStock.find({
-          warehouse_id: warehouseId,
-          sku_id: { $in: uniqueSkuIds }
-        }).lean();
+        const skuIdStrSet = new Set(uniqueSkuIds.map(id => id.toString()));
+        const stocks = (whStockGroupMap.get(warehouseId?.toString()) || []).filter(
+          s => s.sku_id && skuIdStrSet.has(s.sku_id.toString())
+        );
 
         stocks.forEach(stock => {
           if (stock.sku_id) {
@@ -1618,34 +1701,12 @@ const get_combo_kits_by_district = async (req, res) => {
       const displayBadge = false;
       const displayPopup = false;
 
-      // Check flash sale
-      const now = new Date();
-      const flashSaleFilter = {
-        offer_type: 'sales_day',
-        is_active: true,
-        start_date: { $lte: now },
-        end_date: { $gte: now },
-        deleted_at: null,
-        $or: [
-          { products_applicable: kit._id },
-          { products_applicable: { $size: 0 } }
-        ]
-      };
-
-      if (clusterId) {
-        flashSaleFilter.$and = [
-          {
-            $or: [
-              { cluster_id: clusterId },
-              { cluster_id: null }
-            ]
-          }
-        ];
-      } else {
-        flashSaleFilter.cluster_id = null;
-      }
-
-      const flashSaleDoc = await OfferMaster.findOne(flashSaleFilter).lean();
+      // Check flash sale (from pre-batched candidateFlashOffers)
+      const kitIdStrFlash = kit._id.toString();
+      const flashSaleDoc = candidateFlashOffers.find(o => {
+        const prods = Array.isArray(o.products_applicable) ? o.products_applicable : [];
+        return prods.length === 0 || prods.some(pid => pid?.toString() === kitIdStrFlash);
+      }) || null;
 
       // Compute bulk pack details using saved bulk tier settings
       const getBulkPackForPrice = (variantAdditionalPrice = 0, variantWorthPrice = 0) => {
@@ -1713,16 +1774,14 @@ const get_combo_kits_by_district = async (req, res) => {
         const typeMapId = rawSolarKit?.type_id || null;
         const rangeId = typeof kit.project_range_id === 'object' ? kit.project_range_id?._id : kit.project_range_id;
 
-        const query = {
-          deleted_at: null
-        };
-        if (catId) query.category_id = catId;
-        if (subCatId) query.subcategory_id = subCatId;
-        if (typeMapId) query.type_id = typeMapId;
-        if (rangeId) query.project_range_id = rangeId;
-        if (kit.country_id) query.country_id = kit.country_id;
-
-        const customConfig = await ComboKitVariant.findOne(query).lean();
+        const customConfig = allComboKitVariants.find(cfg => {
+          if (catId && String(cfg.category_id || '') !== String(catId)) return false;
+          if (subCatId && String(cfg.subcategory_id || '') !== String(subCatId)) return false;
+          if (typeMapId && String(cfg.type_id || '') !== String(typeMapId)) return false;
+          if (rangeId && String(cfg.project_range_id || '') !== String(rangeId)) return false;
+          if (kit.country_id && String(cfg.country_id || '') !== String(kit.country_id)) return false;
+          return true;
+        }) || null;
 
         if (customConfig && customConfig.variants && customConfig.variants.length > 0) {
           customConfig.variants.forEach(v => {
@@ -2328,6 +2387,7 @@ const get_combo_kits_by_district = async (req, res) => {
       processedKits.push(mappedKit);
     }
 
+    res.set('Cache-Control', 'private, max-age=30, stale-while-revalidate=120');
     return res.status(200).json({
       success: true,
       source: "db",
@@ -2523,6 +2583,11 @@ const get_best_seller_kits = async (req, res) => {
 const get_inventory_status = async (req, res) => {
   try {
     const { district_id } = req.query;
+    const invCacheKey = `inv:${district_id || 'default'}`;
+    const cachedInv = inventoryStatusCache.get(invCacheKey);
+    if (cachedInv) {
+      return res.status(200).json(cachedInv);
+    }
 
     let targetDistrictId = district_id;
     if (!targetDistrictId || !mongoose.Types.ObjectId.isValid(targetDistrictId)) {
@@ -2579,20 +2644,22 @@ const get_inventory_status = async (req, res) => {
     });
     const uniqueSkuIds = [...new Set(allSkuIds.map(id => id.toString()))].map(id => new mongoose.Types.ObjectId(id));
 
-    // Fetch all warehouse stocks in one query
-    const warehouseStocks = await WarehouseStock.find({
-      warehouse_id: { $in: warehouseIds },
-      sku_id: { $in: uniqueSkuIds }
-    }).lean();
+    // Fetch all warehouse stocks, reserved/booked maps, solar panel templates, SKUs, and settings in parallel
+    const { ProductTemplate } = require("../../../admin-panel/models/core_db");
+    const [warehouseStocks, reservedSKUsMap, bookedSKUsMap, solarPanelTemplates, skuDocs, shopSettingsRaw] = await Promise.all([
+      WarehouseStock.find({ warehouse_id: { $in: warehouseIds }, sku_id: { $in: uniqueSkuIds } }).lean(),
+      getReservedSKUsMap(warehouseIds),
+      getBookedSKUsMap(warehouseIds),
+      getCachedShopStatic('solar_panel_templates', () => ProductTemplate.find({ name: /solar panel/i }).lean()),
+      ProductSku.find({ _id: { $in: uniqueSkuIds } }).lean(),
+      SolarShopSettings.findOne({}).lean()
+    ]);
 
     const physicalStockMap = {};
     warehouseStocks.forEach(s => {
       const key = s.sku_id.toString();
       physicalStockMap[key] = (physicalStockMap[key] || 0) + (s.qty || 0);
     });
-
-    const reservedSKUsMap = await getReservedSKUsMap(warehouseIds);
-    const bookedSKUsMap = await getBookedSKUsMap(warehouseIds);
 
     const bookedMap = {};
     const reservedMap = {};
@@ -2605,14 +2672,16 @@ const get_inventory_status = async (req, res) => {
       reservedMap[skuId] = (reservedMap[skuId] || 0) + reservedSKUsMap[key];
     }
 
-    // Fetch PC solar panel template IDs to identify which SKUs are solar panels
-    const { ProductTemplate } = require("../../../admin-panel/models/core_db");
-    const solarPanelTemplates = await ProductTemplate.find({ name: /solar panel/i }).lean();
     const solarPanelTemplateIds = solarPanelTemplates.map(t => t._id.toString());
-
-    const skuDocs = await ProductSku.find({ _id: { $in: uniqueSkuIds } }).lean();
     const productIds = skuDocs.map(sku => sku.product_id).filter(Boolean);
-    const products = await Product.find({ _id: { $in: productIds } }).lean();
+    const shopSettings = shopSettingsRaw || {};
+    const durationMin = shopSettings.checkout_timer_duration || 10;
+    const cartExpiryThreshold = new Date(Date.now() - durationMin * 60 * 1000);
+
+    const [products, activeCarts] = await Promise.all([
+      Product.find({ _id: { $in: productIds } }).lean(),
+      Cart.find({ updated_at: { $gt: cartExpiryThreshold } }).lean()
+    ]);
 
     const panelSkuIdsMap = {};
     skuDocs.forEach(sku => {
@@ -2621,12 +2690,6 @@ const get_inventory_status = async (req, res) => {
         panelSkuIdsMap[sku._id.toString()] = true;
       }
     });
-
-    // Compute other active carts' SKU depletion
-    const shopSettings = await SolarShopSettings.findOne({}).lean() || {};
-    const durationMin = shopSettings.checkout_timer_duration || 10;
-    const cartExpiryThreshold = new Date(Date.now() - durationMin * 60 * 1000);
-    const activeCarts = await Cart.find({ updated_at: { $gt: cartExpiryThreshold } }).lean();
 
     const skuDepletion = {};
     for (const cartDoc of activeCarts) {
@@ -2675,7 +2738,9 @@ const get_inventory_status = async (req, res) => {
       stockResult[kit._id.toString()] = availableStockKits;
     }
 
-    return res.status(200).json({ success: true, stock: stockResult });
+    const invPayload = { success: true, stock: stockResult };
+    inventoryStatusCache.set(invCacheKey, invPayload);
+    return res.status(200).json(invPayload);
 
   } catch (error) {
     console.error("get_inventory_status error:", error);
@@ -5647,74 +5712,75 @@ const get_nearby_stores = async (req, res) => {
 
 const get_shop_hierarchy = async (req, res) => {
   try {
-    const {
-      IndustryType,
-      ProjectCategory,
-      ProjectSubcategory,
-      ProjectType,
-      ProjectSubcategoryType,
-      ProjectRange,
-    } = require("../../../admin-panel/models/core_db");
+    res.set('Cache-Control', 'public, max-age=300');
+    const hierarchy = await getCachedShopStatic('shop_hierarchy_tree', async () => {
+      const {
+        IndustryType,
+        ProjectCategory,
+        ProjectSubcategory,
+        ProjectType,
+        ProjectSubcategoryType,
+        ProjectRange,
+      } = require("../../../admin-panel/models/core_db");
 
-    const industryTypes = await IndustryType.find({ deleted_at: null, is_active: true })
-      .sort({ sort_order: 1, name: 1 })
-      .lean();
-    const categories = await ProjectCategory.find({ deleted_at: null, is_active: true })
-      .sort({ sort_order: 1, _id: 1 })
-      .lean();
-    const subcategories = await ProjectSubcategory.find({ deleted_at: null, is_active: true }).lean();
-    const types = await ProjectType.find({ deleted_at: null, is_active: true }).lean();
-    const maps = await ProjectSubcategoryType.find({ deleted_at: null }).lean();
-    const ranges = await ProjectRange.find({ deleted_at: null }).populate('unit_id').lean();
+      const [industryTypes, categories, subcategories, types, maps, ranges] = await Promise.all([
+        IndustryType.find({ deleted_at: null, is_active: true }).sort({ sort_order: 1, name: 1 }).lean(),
+        ProjectCategory.find({ deleted_at: null, is_active: true }).sort({ sort_order: 1, _id: 1 }).lean(),
+        ProjectSubcategory.find({ deleted_at: null, is_active: true }).lean(),
+        ProjectType.find({ deleted_at: null, is_active: true }).lean(),
+        ProjectSubcategoryType.find({ deleted_at: null }).lean(),
+        ProjectRange.find({ deleted_at: null }).populate('unit_id').lean()
+      ]);
 
-    const buildCategoryTree = (cat) => {
-      const catSubs = subcategories.filter((sc) => String(sc.category || '') === String(cat._id));
-      return {
-        id: cat._id,
-        name: cat.name || "Unnamed Category",
-        industry_type_id: cat.industry_type_id || null,
-        subcategories: catSubs.map((sc) => {
-          const subMaps = maps.filter((m) => String(m.subcategory || '') === String(sc._id));
-          return {
-            id: sc._id,
-            name: sc.name || "Unnamed Subcategory",
-            category_id: sc.category,
-            image: sc.image || null,
-            color: sc.color || null,
-            mappedTypes: subMaps.map((m) => {
-              const type = types.find((t) => String(t._id) === String(m.type));
-              const typeRanges = ranges.filter((r) => String(r.subcategory_type || '') === String(m._id));
-              return {
-                id: m._id,
-                subcategory_type_id: m._id,
-                type_id: type?._id,
-                name: type ? type.name : "Unknown Type",
-                ranges: typeRanges.map((r) => ({
-                  id: r._id,
-                  min_value: r.min_value ?? 0,
-                  max_value: r.max_value ?? 0,
-                  unit_symbol: r.unit_id?.symbol || "kW",
-                  range_label: `${r.min_value} - ${r.max_value} ${r.unit_id?.symbol || 'kW'}`,
-                })),
-              };
-            }),
-          };
-        }),
+      const buildCategoryTree = (cat) => {
+        const catSubs = subcategories.filter((sc) => String(sc.category || '') === String(cat._id));
+        return {
+          id: cat._id,
+          name: cat.name || "Unnamed Category",
+          industry_type_id: cat.industry_type_id || null,
+          subcategories: catSubs.map((sc) => {
+            const subMaps = maps.filter((m) => String(m.subcategory || '') === String(sc._id));
+            return {
+              id: sc._id,
+              name: sc.name || "Unnamed Subcategory",
+              category_id: sc.category,
+              image: sc.image || null,
+              color: sc.color || null,
+              mappedTypes: subMaps.map((m) => {
+                const type = types.find((t) => String(t._id) === String(m.type));
+                const typeRanges = ranges.filter((r) => String(r.subcategory_type || '') === String(m._id));
+                return {
+                  id: m._id,
+                  subcategory_type_id: m._id,
+                  type_id: type?._id,
+                  name: type ? type.name : "Unknown Type",
+                  ranges: typeRanges.map((r) => ({
+                    id: r._id,
+                    min_value: r.min_value ?? 0,
+                    max_value: r.max_value ?? 0,
+                    unit_symbol: r.unit_id?.symbol || "kW",
+                    range_label: `${r.min_value} - ${r.max_value} ${r.unit_id?.symbol || 'kW'}`,
+                  })),
+                };
+              }),
+            };
+          }),
+        };
       };
-    };
 
-    const hierarchy = industryTypes.map((ind) => {
-      const indCats = categories.filter((cat) => String(cat.industry_type_id || '') === String(ind._id));
-      return {
-        id: ind._id,
-        name: ind.name,
-        slug: ind.slug,
-        description: ind.description,
-        categories: indCats.map(buildCategoryTree),
-      };
-    });
+      return industryTypes.map((ind) => {
+        const indCats = categories.filter((cat) => String(cat.industry_type_id || '') === String(ind._id));
+        return {
+          id: ind._id,
+          name: ind.name,
+          slug: ind.slug,
+          description: ind.description,
+          categories: indCats.map(buildCategoryTree),
+        };
+      });
+    }, 300000);
 
-    return res.json({
+    return res.status(200).json({
       status: "success",
       success: true,
       data: hierarchy,

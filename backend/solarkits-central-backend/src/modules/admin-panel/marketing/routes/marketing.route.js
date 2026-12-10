@@ -6,13 +6,13 @@ const GroupCatalogController = require('../controllers/groupCatalog.controller')
 const check_auth = require('../../middlewares/check.auth');
 const { upload_files } = require('../../../account-panel/utils/upload.files');
 
-// Permissive auth for marketing management in dev/staging environments, strict JWT in production
+// Strict JWT auth; optional dev bypass ONLY when explicitly opted in via MARKETING_AUTH_DEV_BYPASS=true
 const marketing_auth = async (req, res, next) => {
   const authHeader = req.headers['authorization'] || (req.query.token ? `Bearer ${req.query.token}` : null);
-  const isProd = process.env.NODE_ENV === 'production';
+  const allowDevBypass = process.env.MARKETING_AUTH_DEV_BYPASS === 'true' && process.env.NODE_ENV !== 'production';
 
   if (!authHeader) {
-    if (!isProd) {
+    if (allowDevBypass) {
       req.user = { is_super_admin: true, name: 'Admin', role_id: 'super_admin' };
       return next();
     }
@@ -21,7 +21,7 @@ const marketing_auth = async (req, res, next) => {
 
   return check_auth(req, res, (err) => {
     if (err) {
-      if (!isProd) {
+      if (allowDevBypass) {
         req.user = { is_super_admin: true, name: 'Admin', role_id: 'super_admin' };
         return next();
       }
@@ -125,6 +125,7 @@ router.get('/activity-logs', controller.getActivityLogs);
 // Templates CRUD & Testing
 router.get('/whatsapp/region-languages', controller.getRegionLanguages);
 router.get('/templates', controller.getTemplates);
+router.get('/templates/:id', controller.getTemplateById);
 router.post('/templates', controller.createTemplate);
 router.post('/templates/sync-meta', controller.syncMetaTemplates);
 router.post('/templates/suggest-translation', controller.suggestTemplateTranslation);

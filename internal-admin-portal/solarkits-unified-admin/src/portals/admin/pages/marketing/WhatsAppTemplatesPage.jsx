@@ -8,6 +8,7 @@ import WhatsAppStudio from './components/WhatsAppStudio';
 import { buildCreativeFromPurposeSubHeading } from './services/emailTemplateGenerator';
 import { fetchPurposeConfigs } from './services/marketingDataService';
 import { marketingHttp, extractApiError } from './services/marketingApi';
+import { cachedGet } from '../../utils/cachedGet';
 
 const DEFAULT_WA_MODAL = {
   templateDisplayName: '',
@@ -73,12 +74,12 @@ export default function WhatsAppTemplatesPage() {
   const loadTemplates = async () => {
     setLoading(true);
     try {
-      const [res, meta] = await Promise.all([
-        marketingHttp.get('/templates?channel=whatsapp'),
+      const [resData, meta] = await Promise.all([
+        cachedGet('/templates', { params: { channel: 'whatsapp', summary: 'true' }, client: marketingHttp, ttlMs: 120000 }),
         fetchPurposeConfigs(false)
       ]);
-      if (res.data?.success) {
-        setTemplates(res.data.data || []);
+      if (resData?.success) {
+        setTemplates(resData.data || []);
         setSelectedIdx(0);
       }
       if (Array.isArray(meta?.purposes)) setPurposeConfigs(meta.purposes);

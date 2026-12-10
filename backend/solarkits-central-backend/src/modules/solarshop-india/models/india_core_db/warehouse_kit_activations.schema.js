@@ -19,6 +19,8 @@ const schema = new mongoose.Schema({
   timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' }
 });
 
+schema.index({ warehouse_id: 1, is_active: 1, is_combokit_active: 1, deleted_at: 1 });
+
 schema.virtual('id').get(function () { return this._id; });
 
 module.exports = db.model('warehouse_kit_activations', schema);

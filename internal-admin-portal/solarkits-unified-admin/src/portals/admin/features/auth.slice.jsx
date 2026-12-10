@@ -2,6 +2,7 @@ import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import axios from "axios";
 import { ms_conversion } from "@/utils/msConversion";
 import { getAuthApiBaseUrl, getAuthPortalUrl } from "@/utils/resolveApiUrl";
+import { invalidateCachedGet } from "@/utils/cachedGet";
 
 // Safe JSON parser — never crashes on bad/null data
 const safeParse = (key, fallback = null) => {
@@ -261,6 +262,7 @@ export const logout = createAsyncThunk(
       });
 
       if (res.data?.status === 'success') {
+        invalidateCachedGet();
         dispatch({ type: 'user/logoutUser' });
         dispatch({ type: 'auth/clearAuth' });
         localStorage.removeItem('login');
