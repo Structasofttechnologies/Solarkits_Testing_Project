@@ -36,9 +36,16 @@ export default function usePipelineStatus() {
   useEffect(() => {
     refresh();
 
-    // Re-check when window regains focus or when custom event fires
+    // Re-check when window regains focus (throttled 15s) or when custom event fires
+    let lastFocusAt = 0;
     const handleRefreshEvent = () => refresh();
-    window.addEventListener('focus', handleRefreshEvent);
+    const handleFocusRefresh = () => {
+      const now = Date.now();
+      if (now - lastFocusAt < 15000) return;
+      lastFocusAt = now;
+      refresh();
+    };
+    window.addEventListener('focus', handleFocusRefresh);
     window.addEventListener('pipeline-status-refresh', handleRefreshEvent);
     window.addEventListener('sidebar-counts-refresh', handleRefreshEvent);
     window.addEventListener('solarshop-movement-update', handleRefreshEvent);
@@ -52,7 +59,7 @@ export default function usePipelineStatus() {
     document.addEventListener('visibilitychange', pollIfVisible);
 
     return () => {
-      window.removeEventListener('focus', handleRefreshEvent);
+      window.removeEventListener('focus', handleFocusRefresh);
       window.removeEventListener('pipeline-status-refresh', handleRefreshEvent);
       window.removeEventListener('sidebar-counts-refresh', handleRefreshEvent);
       window.removeEventListener('solarshop-movement-update', handleRefreshEvent);
