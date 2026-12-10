@@ -105,12 +105,16 @@ export default function Home() {
   };
 
   // Fetch all dashboard data (single consolidated request with graceful fallback)
+  const inFlightRef = useRef(false);
+  const cooldownUntilRef = useRef(0);
+
   const loadDashboardData = useCallback(async ({ forceRefresh = false } = {}) => {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
     }
     const controller = new AbortController();
     abortControllerRef.current = controller;
+    inFlightRef.current = true;
 
     setLoading(true);
     setError(null);
@@ -138,11 +142,16 @@ export default function Home() {
           setSavedActiveEpcDays(Number(summaryRes.meta.activeEpcDays));
         }
         setLastUpdated(new Date().toISOString());
+        if (abortControllerRef.current === controller) inFlightRef.current = false;
         return;
       }
     } catch (summaryErr) {
       if (axios.isCancel(summaryErr) || summaryErr?.code === 'ERR_CANCELED' || summaryErr?.name === 'AbortError') {
+        if (abortControllerRef.current === controller) inFlightRef.current = false;
         return;
+      }
+      if (summaryErr?.response?.status === 429 || summaryErr?.message === 'Network Error') {
+        cooldownUntilRef.current = Date.now() + 60000;
       }
       // Only fall back to legacy multi-endpoint mode if /summary endpoint is not present (404)
       if (summaryErr?.response?.status !== 404) {
@@ -150,6 +159,7 @@ export default function Home() {
         setError(summaryErr.message || 'Failed to load dashboard data. Check database connections.');
         if (abortControllerRef.current === controller) {
           setLoading(false);
+          inFlightRef.current = false;
         }
         return;
       }
@@ -222,6 +232,7 @@ export default function Home() {
     } finally {
       if (abortControllerRef.current === controller) {
         setLoading(false);
+        inFlightRef.current = false;
       }
     }
   }, [filters]);
@@ -284,11 +295,13 @@ export default function Home() {
     };
   }, []);
 
-  // Handle auto-refresh interval timer
+  // Handle auto-refresh interval timer (pauses when hidden, in-flight, or in 429 cooldown)
   useEffect(() => {
     if (timerRef.current) clearInterval(timerRef.current);
     if (autoRefresh > 0) {
       timerRef.current = setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
+        if (inFlightRef.current || Date.now() < cooldownUntilRef.current) return;
         loadDashboardData({ forceRefresh: true });
       }, autoRefresh * 1000);
     }

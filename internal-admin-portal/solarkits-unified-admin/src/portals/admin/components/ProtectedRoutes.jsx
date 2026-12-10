@@ -63,7 +63,7 @@ export default function ProtectedRoutes({ basePath } = {}) {
               } finally {
                 retryInFlight = false;
               }
-            }, 5000);
+            }, 15000);
           }
         } else {
           // other errors (including unauthorized) -- allow redirect logic to run
