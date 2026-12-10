@@ -26,6 +26,8 @@ const schema = new mongoose.Schema(
     utm_campaign: { type: String, trim: true },
     utm_content: { type: String, trim: true },
     utm_term: { type: String, trim: true },
+    last_search_query: { type: String, trim: true, default: null },
+    search_queries: { type: [String], default: [] },
     landing_url: { type: String },
     page_path: { type: String, trim: true },
     visited_pages: { type: [String], default: [] },
@@ -72,6 +74,7 @@ schema.index({ website_key: 1, visitor_session_id: 1 }, { sparse: true });
 schema.index({ visitor_id: 1, website_key: 1 });
 schema.index({ campaign_id: 1, created_at: -1 });
 schema.index({ campaign_id: 1, cta_label: 1 });
+schema.index({ campaign_id: 1, cta_label: 1, is_test_click: 1, is_suspected_bot_prefetch: 1 });
 
 schema.virtual('id').get(function () {
   return this._id;

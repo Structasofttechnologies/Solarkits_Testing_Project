@@ -266,11 +266,26 @@ const buildBasePayload = (eventType, pathOverride = null) => {
   };
 };
 
+const extractSearchFromPath = (pathWithSearch = '') => {
+  try {
+    const raw = String(pathWithSearch || (typeof window !== 'undefined' ? window.location.search : ''));
+    const qPart = raw.includes('?') ? raw.split('?')[1] : (typeof window !== 'undefined' ? window.location.search.replace(/^\?/, '') : '');
+    if (!qPart) return undefined;
+    const qs = new URLSearchParams(qPart);
+    for (const k of ['q', 'search', 'keyword', 'query', 's', 'term']) {
+      const val = qs.get(k)?.trim();
+      if (val) return val.slice(0, 160);
+    }
+  } catch (_) {}
+  return undefined;
+};
+
 export const trackPageView = (pathWithSearch = '/') => {
   if (typeof window === 'undefined') return;
   const now = Date.now();
   const cleanPath = String(pathWithSearch || '/').split('?')[0] || '/';
-  if (lastTrackedPath === cleanPath && now - lastTrackedAt < 1500) {
+  const searchQuery = extractSearchFromPath(pathWithSearch);
+  if (lastTrackedPath === cleanPath && !searchQuery && now - lastTrackedAt < 1500) {
     return;
   }
   lastTrackedPath = cleanPath;
@@ -280,7 +295,21 @@ export const trackPageView = (pathWithSearch = '/') => {
   const prevCount = Number(safeGet(window.sessionStorage, STORAGE_KEYS.pageViews) || 0);
   safeSet(window.sessionStorage, STORAGE_KEYS.pageViews, String(prevCount + 1));
 
-  sendTelemetry(buildBasePayload('page_view', cleanPath));
+  sendTelemetry({
+    ...buildBasePayload('page_view', cleanPath),
+    ...(searchQuery ? { search_query: searchQuery } : {}),
+  });
+};
+
+export const trackSiteSearch = (query) => {
+  if (typeof window === 'undefined') return;
+  const cleanQuery = String(query || '').trim().slice(0, 160);
+  if (!cleanQuery) return;
+  ensureSessionState();
+  sendTelemetry({
+    ...buildBasePayload('site_search'),
+    search_query: cleanQuery,
+  });
 };
 
 export const trackEngagementHeartbeat = (useBeacon = false) => {

@@ -5,6 +5,8 @@ const bcrypt = require('bcrypt');
 const { generate_auth_tokens, set_auth_cookies } = require('../../utils/jsonwebtoken');
 const { logBoskitAudit } = require('../../utils/audit_logger');
 const { sendOTP } = require('../../../solarshop-india/utils/nodemailer');
+const { nextFormattedCode } = require('../../../../utils/sequence.util');
+const { normalizeEmail, buildPhoneVariants, normalizePhone10, normalizeGstin, normalizePan, handleDuplicateKeyError } = require('../../../../utils/identity.util');
 
 /**
  * 1. Dealer Registration (Distributor Invitation or Public Application)
@@ -37,16 +39,26 @@ const register_dealer = async (req, res) => {
     const BoskitDealerApplication = mongoose.model('boskit_dealer_applications');
     const BoskitNotification = mongoose.model('boskit_notifications');
 
-    // Check duplicate
-    const existing = await BoskitDealer.findOne({
-      $or: [{ email: email.toLowerCase() }, { mobile }],
-    });
+    // Check duplicate (normalized email, phone, and GSTIN)
+    const cleanEmail = normalizeEmail(email);
+    const cleanMobile = normalizePhone10(mobile) || String(mobile).trim();
+    const phoneVariants = buildPhoneVariants(mobile);
+    const cleanGstin = normalizeGstin(gst_number);
+    const cleanPan = normalizePan(pan_number);
+
+    const dupOr = [
+      { email: cleanEmail },
+      { mobile: { $in: phoneVariants } },
+    ];
+    if (cleanGstin) dupOr.push({ gst_number: cleanGstin });
+
+    const existing = await BoskitDealer.findOne({ $or: dupOr, deleted_at: null });
 
     if (existing) {
       return res.status(409).json({
         status: 'error',
         success: false,
-        message: 'A dealer account with this email or mobile already exists. Please login.',
+        message: 'A dealer account with this email, mobile, or GSTIN already exists. Please login.',
       });
     }
 
@@ -59,17 +71,17 @@ const register_dealer = async (req, res) => {
 
     const salt = await bcrypt.genSalt(10);
     const password_hash = await bcrypt.hash(password, salt);
-    const dealerCode = `BK-DLR-${Date.now().toString().slice(-4).toUpperCase()}`;
+    const dealerCode = await nextFormattedCode('boskit_dealer_code', 'BK-DLR-', 5);
 
     const [dealer] = await BoskitDealer.create([
       {
         dealer_code: dealerCode,
         business_name,
-        email: email.toLowerCase(),
-        mobile,
+        email: cleanEmail,
+        mobile: cleanMobile,
         password_hash,
-        gst_number: gst_number ? gst_number.toUpperCase() : null,
-        pan_number: pan_number ? pan_number.toUpperCase() : null,
+        gst_number: cleanGstin,
+        pan_number: cleanPan,
         distributor_id: targetDistributorId,
         authorized_person: {
           name: contact_person || business_name,

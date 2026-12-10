@@ -92,9 +92,9 @@ export default function Navbar({ headerConfig }) {
   const brochureDropdownRef = useRef(null);
   const navigate = useNavigate();
   const location = useLocation();
-  const { isAuthenticated } = useSelector((state) => state.auth_slice);
+  const { user, isAuthenticated } = useSelector((state) => state.auth_slice);
   const totalCartItems = useSelector(selectCartTotalItems);
-  const { selectedState, selectedDistrict, selectedPincode } = useSelector((state) => state.slice);
+  const { selectedState, selectedDistrict, selectedPincode, locationSource, locationPopupDismissCount } = useSelector((state) => state.slice);
   const [locationModalOpen, setLocationModalOpen] = useState(false);
   const lastPromptedPathRef = useRef(null);
   const [activeIndustries, setActiveIndustries] = useState([]);
@@ -119,9 +119,14 @@ export default function Navbar({ headerConfig }) {
     return () => { mounted = false; };
   }, []);
 
-  // Auto-open region/pincode selector whenever user visits without a saved location
+  // Auto-open region/pincode selector up to 2 times until user manually sets or logs in
   useEffect(() => {
-    if (selectedDistrict || selectedPincode) {
+    if (
+      locationSource === "manual" ||
+      locationSource === "account" ||
+      (isAuthenticated && user?.primaryLocation?.district) ||
+      locationPopupDismissCount >= 2
+    ) {
       lastPromptedPathRef.current = null;
       return;
     }
@@ -131,7 +136,7 @@ export default function Navbar({ headerConfig }) {
       setLocationModalOpen(true);
     }, 350);
     return () => clearTimeout(timer);
-  }, [location.pathname, selectedDistrict, selectedPincode]);
+  }, [location.pathname, locationSource, locationPopupDismissCount, isAuthenticated, user]);
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 30);
     window.addEventListener("scroll", onScroll, { passive: true });

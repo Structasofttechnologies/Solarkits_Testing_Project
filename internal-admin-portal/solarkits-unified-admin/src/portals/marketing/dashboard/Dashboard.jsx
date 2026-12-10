@@ -39,6 +39,7 @@ const CreateCampaignWizard = lazy(() => import("../../admin/pages/marketing/Crea
 const SeasonalCouponsPage = lazy(() => import("../../admin/pages/marketing/SeasonalCouponsPage"));
 const EmailTemplatesPage = lazy(() => import("../../admin/pages/marketing/EmailTemplatesPage"));
 const WhatsAppTemplatesPage = lazy(() => import("../../admin/pages/marketing/WhatsAppTemplatesPage"));
+const WhatsAppQuotaPage = lazy(() => import("../../admin/pages/marketing/WhatsAppQuotaPage"));
 const AudienceManagementPage = lazy(() => import("../../admin/pages/marketing/AudienceManagementPage"));
 const CentralLeadDatabasePage = lazy(() => import("../../lead-marketing/pages/CentralLeadDatabasePage"));
 const WebsiteFormMappingPage = lazy(() => import("../../admin/pages/marketing/WebsiteFormMappingPage"));
@@ -151,6 +152,12 @@ const menus = [
       icon: <FaComments />,
       path: "/marketing-panel/whatsapp-templates",
       unique_id: "MKT_WA_TPL"
+    },
+    {
+      name: "WhatsApp Quota & Usage",
+      icon: <FaCoins />,
+      path: "/marketing-panel/whatsapp-quota",
+      unique_id: "MKT_WA_QUOTA"
     }
   ],
   [
@@ -301,6 +308,7 @@ export default function MarketingDashboardPortal() {
                   <Route path="/email-templates" element={<Suspense fallback={<Loader text="Loading Email Templates..." />}><EmailTemplatesPage /></Suspense>} />
                   <Route path="/email-quota" element={<Suspense fallback={<Loader text="Loading Email Quota Overview..." />}><EmailQuotaOverviewPage panelLabel="EPC Marketing" /></Suspense>} />
                   <Route path="/whatsapp-templates" element={<Suspense fallback={<Loader text="Loading WhatsApp Templates..." />}><WhatsAppTemplatesPage /></Suspense>} />
+                  <Route path="/whatsapp-quota" element={<Suspense fallback={<Loader text="Loading WhatsApp Quota Overview..." />}><WhatsAppQuotaPage panelLabel="EPC Marketing" /></Suspense>} />
                   <Route path="/audience" element={<Suspense fallback={<Loader text="Loading Audience Management..." />}><AudienceManagementPage /></Suspense>} />
                   <Route path="/central-lead-database" element={<Suspense fallback={<Loader text="Loading Central Lead Database..." />}><CentralLeadDatabasePage /></Suspense>} />
                   <Route path="/form-mapping" element={<Suspense fallback={<Loader text="Loading Website Form Mappings..." />}><WebsiteFormMappingPage /></Suspense>} />

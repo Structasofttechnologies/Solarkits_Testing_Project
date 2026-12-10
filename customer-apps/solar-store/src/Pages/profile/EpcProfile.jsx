@@ -611,9 +611,19 @@ export default function EpcProfile() {
                 <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
                   {account.name || "Solar EPC Partner"}
                 </h1>
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 backdrop-blur-sm">
-                  <FiCheckCircle size={13} /> Certified Solar EPC
-                </span>
+                {account.is_gstin_active || ["verified_automatic", "verified_admin"].includes(account.gst_verification_status) || (profileData?.onboarded_states?.length > 0) ? (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 backdrop-blur-sm">
+                    <FiCheckCircle size={13} /> Verified Solar EPC
+                  </span>
+                ) : account.gst_verification_status === "pending_admin" || (profileData?.pending_verification_states?.length > 0) ? (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-500/25 text-amber-200 border border-amber-400/40 backdrop-blur-sm">
+                    <FiAlertCircle size={13} /> GST Verification Pending
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-slate-500/25 text-slate-200 border border-slate-400/30 backdrop-blur-sm">
+                    <FiAlertCircle size={13} /> Verification Pending
+                  </span>
+                )}
                 <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold bg-white/15 text-white border border-white/20 backdrop-blur-sm">
                   Role: {account.role ? account.role.toUpperCase() : "OWNER"}
                 </span>
@@ -863,18 +873,24 @@ export default function EpcProfile() {
 
           {/* Pending Admin Verification States */}
           {profileData?.pending_verification_states?.length > 0 && (
-            <div className="bg-amber-50 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800 rounded-2xl p-4 space-y-2">
-              <p className="text-xs font-black text-amber-900 dark:text-amber-200 uppercase tracking-wider">
-                Pending Admin GST Verification ({profileData.pending_verification_states.length})
-              </p>
+            <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-700/50 rounded-2xl p-4 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                <p className="text-xs font-black text-amber-900 dark:text-amber-200 uppercase tracking-wider flex items-center gap-1.5">
+                  <FiAlertCircle size={14} className="text-amber-600 dark:text-amber-400" />
+                  Pending Admin GST Verification ({profileData.pending_verification_states.length})
+                </p>
+                <span className="text-[11px] font-medium text-amber-800 dark:text-amber-300">
+                  Once Admin approves, state becomes Active &amp; account upgrades to Verified EPC.
+                </span>
+              </div>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                 {profileData.pending_verification_states.map((pst) => (
-                  <div key={pst.id || pst.state_id} className="bg-surface rounded-xl border border-amber-300 p-3 flex items-center justify-between gap-2">
+                  <div key={pst.id || pst.state_id} className="bg-surface rounded-xl border border-amber-300 dark:border-amber-600/50 p-3 flex items-center justify-between gap-2">
                     <div>
                       <p className="text-xs font-bold text-text-primary">{pst.state_name}</p>
                       <p className="text-[11px] font-mono text-text-secondary">{pst.gst_number}</p>
                     </div>
-                    <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
+                    <span className="px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-300/60 dark:border-amber-500/40 text-[10px] font-bold shrink-0">
                       Pending Admin
                     </span>
                   </div>
@@ -924,7 +940,7 @@ export default function EpcProfile() {
                     {/* State Header */}
                     <div className="flex items-center justify-between mb-3">
                       <div className="flex items-center gap-2.5">
-                        <div className="w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center font-black text-sm">
+                        <div className="w-9 h-9 rounded-xl bg-primary/10 dark:bg-sky-500/15 text-primary dark:text-sky-300 flex items-center justify-center font-black text-sm">
                           {st.state_name.substring(0, 2).toUpperCase()}
                         </div>
                         <div>
@@ -995,7 +1011,7 @@ export default function EpcProfile() {
                         setSelectedStateFilter(st.state_id);
                         setActiveTab("offices");
                       }}
-                      className="text-primary hover:text-primary-hover font-bold flex items-center gap-1 group"
+                      className="text-primary dark:text-sky-300 hover:text-primary-hover dark:hover:text-sky-200 font-bold flex items-center gap-1 group"
                     >
                       View District Offices{" "}
                       <FiArrowRight className="group-hover:translate-x-0.5 transition-transform" />
@@ -1277,8 +1293,8 @@ export default function EpcProfile() {
         size="md"
       >
         <form onSubmit={handleOnboardState} className="space-y-4 py-2">
-          <div className="bg-primary/10 border border-primary/20 rounded-xl p-3.5 text-xs text-primary leading-relaxed flex items-start gap-2.5">
-            <FiShield size={18} className="shrink-0 mt-0.5 text-primary" />
+          <div className="bg-primary/10 dark:bg-sky-500/15 border border-primary/20 dark:border-sky-400/30 rounded-xl p-3.5 text-xs text-primary dark:text-sky-300 leading-relaxed flex items-start gap-2.5">
+            <FiShield size={18} className="shrink-0 mt-0.5 text-primary dark:text-sky-300" />
             <div>
               <p className="font-bold">GST-Based State Activation</p>
               <p className="text-text-secondary mt-0.5">
@@ -1296,7 +1312,7 @@ export default function EpcProfile() {
                 Select State to Onboard <span className="text-danger">*</span>
               </label>
               {selectedOnboardState && (
-                <span className="text-[11px] font-bold text-primary bg-primary/10 px-2 py-0.5 rounded-full">
+                <span className="text-[11px] font-bold text-primary dark:text-sky-300 bg-primary/10 dark:bg-sky-500/15 border border-primary/20 dark:border-sky-400/30 px-2.5 py-0.5 rounded-full">
                   Expected GST Code: {getGstStateCodesForState(selectedOnboardState.name).join(" or ")}
                 </span>
               )}
@@ -1347,7 +1363,7 @@ export default function EpcProfile() {
                   type="button"
                   onClick={handleLookupGst}
                   disabled={isFetchingGst || (gstStateValidation && !gstStateValidation.isValid)}
-                  className="text-xs font-bold text-primary hover:text-primary-hover flex items-center gap-1 bg-primary/10 hover:bg-primary/20 px-2 py-0.5 rounded-md transition-colors disabled:opacity-50"
+                  className="text-xs font-bold text-primary dark:text-sky-300 hover:text-primary-hover dark:hover:text-sky-200 flex items-center gap-1 bg-primary/10 dark:bg-sky-500/15 hover:bg-primary/20 dark:hover:bg-sky-500/25 border border-primary/20 dark:border-sky-400/30 px-2.5 py-0.5 rounded-md transition-colors disabled:opacity-50"
                 >
                   <FiRefreshCw size={12} className={isFetchingGst ? "animate-spin" : ""} />
                   {isFetchingGst ? "Fetching Details..." : "Auto-Fetch Company Info"}
@@ -1429,7 +1445,7 @@ export default function EpcProfile() {
                 type="button"
                 onClick={handleLookupGst}
                 disabled={isFetchingGst}
-                className="w-full py-2 px-3 bg-primary/10 hover:bg-primary/20 border border-primary/30 rounded-xl text-xs font-bold text-primary flex items-center justify-center gap-2 transition-colors"
+                className="w-full py-2.5 px-3 bg-primary/10 dark:bg-sky-500/15 hover:bg-primary/20 dark:hover:bg-sky-500/25 border border-primary/30 dark:border-sky-400/35 rounded-xl text-xs font-bold text-primary dark:text-sky-300 flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
                 <FiRefreshCw size={14} className={isFetchingGst ? "animate-spin" : ""} />
                 {isFetchingGst

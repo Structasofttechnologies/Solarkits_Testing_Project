@@ -11,6 +11,9 @@ const schema = new mongoose.Schema({
   timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' }
 });
 
+schema.index({ sku_id: 1, warehouse_id: 1 });
+schema.index({ warehouse_id: 1, sku_id: 1 });
+
 schema.virtual('id').get(function () { return this._id; });
 
 module.exports = db.model('warehouse_stocks', schema);

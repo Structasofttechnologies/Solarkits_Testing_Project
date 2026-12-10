@@ -5,6 +5,7 @@ require('./keys/config/databases'); // Initialize database connections
 require('./modules/solarshop-india/models/india_solarshop_db/solarkits_service_tickets.schema');
 
 const express = require('express');
+const mongoose = require('mongoose');
 const cookieParser = require('cookie-parser');
 const cors = require('cors');
 const path = require('path');
@@ -46,7 +47,11 @@ app.use(cors({
       return callback(null, true);
     }
 
-    if (process.env.NODE_ENV === 'production' && process.env.STRICT_CORS === 'true' && FRONTEND_URLS.length > 0) {
+    const strictCors = process.env.STRICT_CORS !== undefined
+      ? process.env.STRICT_CORS === 'true'
+      : process.env.NODE_ENV === 'production';
+
+    if (strictCors && FRONTEND_URLS.length > 0) {
       return callback(new Error(`Origin ${origin} not allowed by CORS policy`), false);
     }
 
@@ -96,6 +101,35 @@ app.use(require('./modules/admin-panel/middlewares/mongo.sanitize'));
 // Static uploads folder
 app.use('/uploads', express.static(path.join(__dirname, '../public/uploads')));
 app.use('/public/uploads', express.static(path.join(__dirname, '../public/uploads')));
+
+// Phase 0: No-DB health check, DB readiness check, & optional slow-request timing logger
+app.get('/health', (req, res) => res.json({ ok: true }));
+app.get('/ready', async (req, res) => {
+  const ready = mongoose.connection.readyState === 1;
+  if (!ready) {
+    return res.status(503).json({ ok: false, db: 'disconnected' });
+  }
+  return res.json({ ok: true, db: 'connected' });
+});
+
+if (process.env.LOG_SLOW_REQUESTS === 'true') {
+  app.use((req, res, next) => {
+    const start = process.hrtime.bigint();
+    res.on('finish', () => {
+      const ms = Number(process.hrtime.bigint() - start) / 1e6;
+      const tag = ms > 500 ? '[SLOW] ' : '';
+      console.log(`${tag}${req.method} ${req.originalUrl || req.url} ${res.statusCode} ${ms.toFixed(1)}ms`);
+    });
+    next();
+  });
+
+  const memTimer = setInterval(() => {
+    const m = process.memoryUsage();
+    const toMb = (b) => `${(b / 1048576).toFixed(1)}MB`;
+    console.log(`[Memory] rss=${toMb(m.rss)} heapUsed=${toMb(m.heapUsed)} heapTotal=${toMb(m.heapTotal)}`);
+  }, 60 * 1000);
+  if (typeof memTimer.unref === 'function') memTimer.unref();
+}
 
 // 1. CMS Auth routes (Mounted across all aliases to ensure 100% path coverage)
 const authRouter = require('./modules/cms-auth/routes/auth.route');
@@ -300,14 +334,38 @@ app.use('/api/email-management', emailManagementRouter);
 const seoRouter = require('./modules/admin-panel/seo/routes/seo.route');
 adminRouter.use('/seo', seoRouter);
 app.use('/api/admin/seo', seoRouter);
+app.use('/seo-api', seoRouter);
+app.use('/api/seo', seoRouter);
+
+// ─── SOLARKITS: HR Settings (Temporary In-Charge) ───
+adminRouter.use('/hr-settings', require('./modules/admin-panel/routes/hr_settings.route'));
 
 
+
+// Mount specific /api/india/v1, /api/v1, and /api/boskit/v1 prefixes BEFORE /api adminRouter
+// so store/EPC/BOSKIT requests do not walk ~150 admin route layers.
+app.use('/api/india/v1/business-profiles', require('./modules/admin-panel/routes/business.profiles.route'));
+app.use('/india/v1/business-profiles', require('./modules/admin-panel/routes/business.profiles.route'));
+app.use('/api/india/v1/reseller/leads/form-config', require('./modules/admin-panel/controller/franchise.form.fields.handler').get_public_franchise_form_fields);
+app.use('/india/v1/reseller/leads/form-config', require('./modules/admin-panel/controller/franchise.form.fields.handler').get_public_franchise_form_fields);
+app.use('/api/india/v1/website-leads', require('./modules/admin-panel/routes/website.epc.lead.route'));
+app.use('/india/v1/website-leads', require('./modules/admin-panel/routes/website.epc.lead.route'));
+app.use('/api/website-leads', require('./modules/admin-panel/routes/website.epc.lead.route'));
+app.use('/api/india/v1/shop/trial-kits', require('./modules/solarshop-india/routes/v1.routes/trial_kit.epc.route'));
+app.use('/api/v1/shop/trial-kits', require('./modules/solarshop-india/routes/v1.routes/trial_kit.epc.route'));
+app.use('/india/v1/shop/trial-kits', require('./modules/solarshop-india/routes/v1.routes/trial_kit.epc.route'));
+app.use('/api/shop/trial-kits', require('./modules/solarshop-india/routes/v1.routes/trial_kit.epc.route'));
+app.use('/api/india/v1', require('./modules/solarshop-india/routes/v1.routes'));
+app.use('/api/v1', require('./modules/solarshop-india/routes/v1.routes'));
+app.use('/india/v1', require('./modules/solarshop-india/routes/v1.routes'));
+
+const boskitModule = require('./modules/boskit/index');
+app.use('/api/boskit/v1', boskitModule);
 
 app.use('/admin-api', adminRouter);
 app.use('/api', adminRouter);
 app.use('/api/admin-api', adminRouter);
-// Legacy alias for previously dispatched unsubscribe / short-link URLs
-app.use('/api/admin/marketing', require('./modules/admin-panel/marketing/routes/marketing.route'));
+app.use('/admin-api/boskit/v1', boskitModule);
 
 // 3. Developer Panel routes
 const developerRouter = express.Router();
@@ -338,34 +396,13 @@ accountRouter.use('/franchise-clusters', require('./modules/admin-panel/routes/f
 accountRouter.use('/', require('./modules/account-panel/routes/root.route'));
 app.use('/account-api', accountRouter);
 
-// 7. Solarshop India routes
-app.use('/api/india/v1/business-profiles', require('./modules/admin-panel/routes/business.profiles.route'));
-app.use('/india/v1/business-profiles', require('./modules/admin-panel/routes/business.profiles.route'));
-app.use('/api/india/v1/reseller/leads/form-config', require('./modules/admin-panel/controller/franchise.form.fields.handler').get_public_franchise_form_fields);
-app.use('/india/v1/reseller/leads/form-config', require('./modules/admin-panel/controller/franchise.form.fields.handler').get_public_franchise_form_fields);
-app.use('/api/india/v1/website-leads', require('./modules/admin-panel/routes/website.epc.lead.route'));
-app.use('/india/v1/website-leads', require('./modules/admin-panel/routes/website.epc.lead.route'));
-app.use('/api/website-leads', require('./modules/admin-panel/routes/website.epc.lead.route'));
-app.use('/api/india/v1/shop/trial-kits', require('./modules/solarshop-india/routes/v1.routes/trial_kit.epc.route'));
-app.use('/api/v1/shop/trial-kits', require('./modules/solarshop-india/routes/v1.routes/trial_kit.epc.route'));
-app.use('/india/v1/shop/trial-kits', require('./modules/solarshop-india/routes/v1.routes/trial_kit.epc.route'));
-app.use('/api/shop/trial-kits', require('./modules/solarshop-india/routes/v1.routes/trial_kit.epc.route'));
-app.use('/api/india/v1', require('./modules/solarshop-india/routes/v1.routes'));
-app.use('/api/v1', require('./modules/solarshop-india/routes/v1.routes'));
-app.use('/india/v1', require('./modules/solarshop-india/routes/v1.routes'));
-
 // 7.1 BDE Self-Service Portal routes
 app.use('/api/bde/v1/trial-kits', require('./modules/solarshop-india/routes/v1.routes/trial_kit.bde.route'));
 app.use('/api/bde/trial-kits', require('./modules/solarshop-india/routes/v1.routes/trial_kit.bde.route'));
 app.use('/api/bde/v1', require('./modules/solarshop-india/routes/v1.routes/bde.portal.route'));
 app.use('/api/bde', require('./modules/solarshop-india/routes/v1.routes/bde.portal.route'));
 
-// 10. BOSKIT Platform routes (Phase 2+)
-// All BOSKIT collections are registered when this module is required.
-// Accessible from both public (/api/boskit/v1) and admin portal (/admin-api/boskit/v1)
-const boskitModule = require('./modules/boskit/index');
-app.use('/api/boskit/v1', boskitModule);
-app.use('/admin-api/boskit/v1', boskitModule);
+// 10. BOSKIT Platform routes (mounted above /api adminRouter)
 
 // 8. Supplier Panel routes
 const supplierRouter = express.Router();
@@ -401,13 +438,42 @@ app.use((err, req, res, next) => {
   });
 });
 
-// Process-level safety guards
+// Process-level safety guards & graceful shutdown
 process.on('unhandledRejection', (reason, promise) => {
   console.error('Unhandled Rejection at:', promise, 'reason:', reason);
 });
+
+const gracefulShutdown = (signal, exitCode = 0) => {
+  console.log(`[Shutdown] Received ${signal}. Closing HTTP server and DB connections...`);
+  const forceTimer = setTimeout(() => {
+    console.error('[Shutdown] Forced exit after 10s timeout');
+    process.exit(exitCode || 1);
+  }, 10000);
+  if (typeof forceTimer.unref === 'function') forceTimer.unref();
+
+  try {
+    if (typeof server !== 'undefined' && server && typeof server.close === 'function') {
+      server.close(async () => {
+        try {
+          await mongoose.disconnect();
+        } catch (_) {}
+        process.exit(exitCode);
+      });
+    } else {
+      process.exit(exitCode);
+    }
+  } catch (_) {
+    process.exit(exitCode || 1);
+  }
+};
+
 process.on('uncaughtException', (err) => {
   console.error('Uncaught Exception thrown:', err);
+  gracefulShutdown('uncaughtException', 1);
 });
+
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM', 0));
+process.on('SIGINT', () => gracefulShutdown('SIGINT', 0));
 
 // Start Express unified server
 const server = app.listen(port, '0.0.0.0', () => {
@@ -415,6 +481,22 @@ const server = app.listen(port, '0.0.0.0', () => {
   console.log(`[Server]    Listening on ${ipv4}:${port}`);
   console.log(`[Queue]     Marketing email queue ready (${queueTarget})`);
   console.log('[Scheduler] Active: marketing campaigns, inventory reservations, warehouse auto-submit');
+
+  // Sequential non-blocking cache warm-up (avoids cold contention & heap spikes)
+  const warmTimer = setTimeout(async () => {
+    const t0 = Date.now();
+    try {
+      const { warmAudienceSnapshots } = require('./modules/admin-panel/marketing/services/audience.service');
+      const { warmMarketingCaches, warmLeadSourcesCache } = require('./modules/admin-panel/marketing/controllers/marketing.controller');
+      await warmMarketingCaches().catch((err) => console.warn('[MarketingWarmup] warmMarketingCaches failed:', err?.message || err));
+      await warmLeadSourcesCache().catch((err) => console.warn('[MarketingWarmup] warmLeadSourcesCache failed:', err?.message || err));
+      await warmAudienceSnapshots().catch((err) => console.warn('[MarketingWarmup] warmAudienceSnapshots failed:', err?.message || err));
+      console.log(`⚡ [MarketingWarmup] Caches warmed sequentially in ${Date.now() - t0}ms`);
+    } catch (err) {
+      console.warn('[MarketingWarmup] Error:', err?.message || err);
+    }
+  }, 3000);
+  if (typeof warmTimer.unref === 'function') warmTimer.unref();
 });
 
 server.on('error', (err) => {

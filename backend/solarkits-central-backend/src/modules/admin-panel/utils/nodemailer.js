@@ -1,21 +1,16 @@
-const nodemailer = require('nodemailer');
+const { createSmtpTransporter, getOtpFromHeader } = require('../../../utils/smtpTransporter');
 
-const transporter = nodemailer.createTransport({
-  service: 'gmail',
-  auth: {
-    user: process.env.EMAIL_USER,
-    pass: process.env.EMAIL_PASS,
-  },
-});
+const transporter = createSmtpTransporter();
 
 const sendOTP = async (to, title = "Your Verification Code", message = "Use this OTP to verify your account:") => {
   try {
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
 
     await transporter.sendMail({
-      from: `"No Reply" <${process.env.EMAIL_USER}>`,
+      from: getOtpFromHeader('SolarKits'),
       to,
       subject: 'Your OTP Code',
+      text: `${title}\n\n${message}\n\nYour OTP Code: ${otp}\n\nThis code will expire in 3 minutes.`,
       html: `
         <div style="font-family: Arial, sans-serif; text-align: center;">
           <h2>${title}</h2>
@@ -47,7 +42,7 @@ const sendOTP = async (to, title = "Your Verification Code", message = "Use this
 const send_mail = async (to, subject, message) => {
   try {
     await transporter.sendMail({
-      from: `"SolarKits Official" <${process.env.EMAIL_USER}>`,
+      from: getOtpFromHeader('SolarKits Official'),
       to,
       subject,
       html: message,
@@ -163,7 +158,7 @@ const sendFranchisePartnerCredentialsEmail = async ({
     `;
 
     await transporter.sendMail({
-      from: `"SolarKits Onboarding" <${process.env.EMAIL_USER || process.env.NODEMAILER_FROM}>`,
+      from: getOtpFromHeader('SolarKits Onboarding'),
       to,
       subject,
       html,

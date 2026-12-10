@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const check_auth = require('../../middlewares/check.auth');
 
 const DashboardController = require('../controllers/dashboard.controller');
 const ProviderController = require('../controllers/provider.controller');
@@ -9,6 +10,12 @@ const ResendController = require('../controllers/resend.controller');
 const BillingController = require('../controllers/billing.controller');
 const AnalyticsController = require('../controllers/analytics.controller');
 const WebhooksController = require('../controllers/webhooks.controller');
+
+// Public External Webhooks (SES / Sender delivery & bounce tracking)
+router.post('/webhooks/ses', WebhooksController.handleSesWebhook);
+router.post('/webhooks/sender', WebhooksController.handleSenderWebhook);
+
+router.use(check_auth);
 
 // 1. Dashboard Metrics
 router.get('/dashboard/overview', DashboardController.getOverview);
@@ -43,9 +50,5 @@ router.put('/billing/invoices/:id/pay', BillingController.markInvoicePaid);
 // 7. Analytics
 router.get('/analytics/deliverability', AnalyticsController.getDeliverability);
 router.get('/analytics/providers', AnalyticsController.getProviderMetrics);
-
-// 8. Webhooks (External delivery/bounce tracking)
-router.post('/webhooks/ses', WebhooksController.handleSesWebhook);
-router.post('/webhooks/sender', WebhooksController.handleSenderWebhook);
 
 module.exports = router;

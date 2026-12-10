@@ -1,6 +1,7 @@
 const india_core_db = require("../../config/databases").india_core_db;
 const india_solarshop_db = require("../../config/databases").india_solarshop_db;
 const { buildCookieOptions, buildClearCookieOptions, setKnownUserCookie, clearKnownUserCookie } = require("../../../../utils/cookieConfig.util");
+const { handleDuplicateKeyError } = require("../../../../utils/identity.util");
 
 const setEpcAuthCookies = (req, res, accessToken, refreshToken, includeAliases = false, accountMeta = null) => {
     const accessOpts = buildCookieOptions(req, 60 * 60 * 1000);
@@ -63,51 +64,29 @@ const get_epcs_by_state = async (req, res) => {
             query.working_states = state_id;
         }
 
-        let epcs = await EpcCompany.find(query).sort({ name: 1 }).select('_id name email');
+        let epcs = await EpcCompany.find(query).sort({ name: 1 }).select('_id name').lean();
 
         // Fallback to fetch all active EPCs if state-filtered query returned empty
         if ((!epcs || epcs.length === 0) && state_id) {
-            epcs = await EpcCompany.find({ deleted_at: null }).sort({ name: 1 }).select('_id name email');
+            epcs = await EpcCompany.find({ deleted_at: null }).sort({ name: 1 }).select('_id name').lean();
         }
 
-        // Default list of premier Indian EPC Companies if DB is empty
         if (!epcs || epcs.length === 0) {
-            const fallbackEpcs = [
-                { id: "epc_1", name: "Tata Power Solar Systems Ltd", email: "contact@tatapowersolar.com" },
-                { id: "epc_2", name: "Adani Solar Power Ltd", email: "info@adanisolar.com" },
-                { id: "epc_3", name: "Waaree Energies Ltd", email: "support@waaree.com" },
-                { id: "epc_4", name: "Vikram Solar Ltd", email: "sales@vikramsolar.com" },
-                { id: "epc_5", name: "SolarKits Power Solutions", email: "contact@solarkits.com" },
-                { id: "epc_6", name: "SunSource Energy Pvt Ltd", email: "info@sunsource.in" },
-                { id: "epc_7", name: "Sterling and Wilson Solar", email: "contact@sterlingwilson.com" },
-                { id: "epc_8", name: "Jakson Green Energy", email: "support@jakson.com" },
-                { id: "epc_9", name: "Hero Future Energies", email: "contact@herofutureenergies.com" },
-                { id: "epc_10", name: "Azure Power India", email: "info@azurepower.com" }
-            ];
-            return res.status(200).json({ epcs: fallbackEpcs });
+            return res.status(200).json({ epcs: [] });
         }
 
-        // Map to standard format
-        // Check GSTIN presence in database for these companies
         const companyIds = epcs.map(ec => ec._id);
         const gstRecords = await EpcCompanyGst.find({
             company_id: { $in: companyIds },
             deleted_at: null
-        }).select('company_id gst_number').lean();
+        }).select('company_id').lean();
 
-        const gstMap = new Map();
-        gstRecords.forEach(g => {
-            if (g.gst_number) {
-                gstMap.set(String(g.company_id), g.gst_number);
-            }
-        });
+        const gstSet = new Set(gstRecords.map(g => String(g.company_id)));
 
         const formattedEpcs = epcs.map(ec => ({
             id: ec._id,
             name: ec.name,
-            email: ec.email,
-            has_gstin: gstMap.has(String(ec._id)) || Boolean(ec.gst_number),
-            gst_number: gstMap.get(String(ec._id)) || ec.gst_number || null
+            has_gstin: gstSet.has(String(ec._id))
         }));
 
         return res.status(200).json({ epcs: formattedEpcs });
@@ -689,11 +668,23 @@ const create_account = async (req, res) => {
         let finalGstin = cleanGstin;
 
         if (company_id) {
+            const existingOwner = await EpcAccount.findOne({
+                company_id,
+                deleted_at: null,
+                status: { $in: ["approved", "pending"] }
+            }).session(session).lean();
+            if (existingOwner) {
+                await session.abortTransaction();
+                return res.status(409).json({
+                    success: false,
+                    message: "This company is already claimed by an existing EPC account."
+                });
+            }
             // Check if company already has an Admin-verified GSTIN in database
             const dbGst = await EpcCompanyGst.findOne({
                 company_id,
                 deleted_at: null,
-                verification_status: { $nin: ["pending_admin", "rejected"] }
+                verification_status: { $in: ["verified_automatic", "verified_admin"] }
             }).lean();
             if (dbGst && dbGst.gst_number) {
                 gst_verification_status = "verified_admin";
@@ -813,51 +804,54 @@ const create_account = async (req, res) => {
 
         await session.commitTransaction();
 
-        if (status === "pending") {
-            try {
-                await sendAdminNotification({
-                    title: "New EPC Approval Request",
-                    message: `${company_name || name} (${email}) registered and is pending admin approval${finalGstin ? ` (GSTIN: ${finalGstin})` : ""}.`,
-                    category: "epc",
-                    priority: "high",
-                    action_url: "/admin-panel/solar-shop/india/approve-new-epc",
-                    metadata: {
-                        account_id: account._id,
-                        company_name: company_name || name,
-                        email,
-                        whatsapp: finalWhatsapp,
-                        gstin: finalGstin || null,
-                    },
-                });
-            } catch (notifErr) {
-                console.warn("[create_account] Admin notification warning:", notifErr.message);
+        // Non-blocking post-commit side effects so signup response returns immediately
+        setImmediate(async () => {
+            if (status === "pending") {
+                try {
+                    await sendAdminNotification({
+                        title: "New EPC Approval Request",
+                        message: `${company_name || name} (${email}) registered and is pending admin approval${finalGstin ? ` (GSTIN: ${finalGstin})` : ""}.`,
+                        category: "epc",
+                        priority: "high",
+                        action_url: "/admin-panel/solar-shop/india/approve-new-epc",
+                        metadata: {
+                            account_id: account._id,
+                            company_name: company_name || name,
+                            email,
+                            whatsapp: finalWhatsapp,
+                            gstin: finalGstin || null,
+                        },
+                    });
+                } catch (notifErr) {
+                    console.warn("[create_account] Admin notification warning:", notifErr.message);
+                }
             }
-        }
 
-        try {
-            const candidateGst = finalGstin || cleanGstin;
-            let verifiedLog = null;
-            let shouldPromote = Boolean(is_gstin_active && candidateGst);
-            if (!shouldPromote && candidateGst) {
-                verifiedLog = await GstVerificationLog.findOne({ gstin: candidateGst, is_valid: true }).lean();
-                if (verifiedLog) shouldPromote = true;
+            try {
+                const candidateGst = finalGstin || cleanGstin;
+                let verifiedLog = null;
+                let shouldPromote = Boolean(is_gstin_active && candidateGst);
+                if (!shouldPromote && candidateGst) {
+                    verifiedLog = await GstVerificationLog.findOne({ gstin: candidateGst, is_valid: true }).lean();
+                    if (verifiedLog) shouldPromote = true;
+                }
+                if (shouldPromote) {
+                    await promoteMatchingSegmentLeads({
+                        email,
+                        phone: finalWhatsapp,
+                        gstin: candidateGst,
+                        epcAccount: account,
+                        legalName: verifiedLog?.legal_name || company_name || name,
+                        tradeName: verifiedLog?.trade_name || company_name || name,
+                        stateId: state,
+                        districtId: district,
+                        verificationStatus: 'verified_automatic'
+                    });
+                }
+            } catch (promoErr) {
+                console.warn('[create_account] Segment promotion notice:', promoErr.message);
             }
-            if (shouldPromote) {
-                await promoteMatchingSegmentLeads({
-                    email,
-                    phone: finalWhatsapp,
-                    gstin: candidateGst,
-                    epcAccount: account,
-                    legalName: verifiedLog?.legal_name || company_name || name,
-                    tradeName: verifiedLog?.trade_name || company_name || name,
-                    stateId: state,
-                    districtId: district,
-                    verificationStatus: 'verified_automatic'
-                });
-            }
-        } catch (promoErr) {
-            console.warn('[create_account] Segment promotion notice:', promoErr.message);
-        }
+        });
 
         return res.json({
             success: true,
@@ -871,6 +865,7 @@ const create_account = async (req, res) => {
     } catch (error) {
         await session.abortTransaction();
         console.error("create_account error:", error);
+        if (handleDuplicateKeyError(res, error)) return;
         return res.status(500).json({
             success: false,
             message: error.message || "Account creation failed"
@@ -906,251 +901,118 @@ const recordEpcStoreLogin = async (accountId, refreshToken = null, req = null) =
     }
 };
 
-const login = async (req, res) => {
-    try {
-        let { email, whatsapp, password, pin } = req.body;
+const issueEpcLoginSession = async (req, res, account, { includeAliases = false, message = "Login successful" } = {}) => {
+    const accessToken = sign_token(
+        {
+            account_id: account._id,
+            company_id: account.company_id,
+            jti: Math.random().toString(36).substring(2) + Date.now()
+        },
+        { expiresIn: "1h" }
+    );
 
-        const cleanPin = pin ? String(pin).trim() : (!email && !whatsapp && password && /^[0-9]{4}$/.test(String(password).trim()) ? String(password).trim() : null);
+    const refreshToken = sign_token(
+        {
+            account_id: account._id,
+            company_id: account.company_id,
+            jti: Math.random().toString(36).substring(2) + (Date.now() + 1)
+        },
+        { expiresIn: "7d" }
+    );
 
-        // ⚡ 1. PIN-ONLY Instant Login (Global Unique 4-Digit Security PIN)
-        if (cleanPin && !email && !whatsapp) {
-            let account = await EpcAccount.findOne({
-                security_pin: cleanPin,
-                deleted_at: null
-            }).lean();
+    setEpcAuthCookies(req, res, accessToken, refreshToken, includeAliases, account);
 
-            // Localhost / Demo EPC Fallback for distinct demo PINs
-            if (!account) {
-                const demoPinMap = {
-                    "1234": "ravi.s@sunnovative.com",
-                    "2345": "dwarka.epc@solarkits.com",
-                    "3456": "ravi.s@gmail.com",
-                    "4567": "customer@solarkits.com",
-                    "5678": "fresh.epc@solarkits.com",
-                    "6789": "newkit.epc@solarkits.com",
-                    "7890": "profile.epc@solarkits.com"
-                };
-                if (demoPinMap[cleanPin]) {
-                    account = await EpcAccount.findOne({
-                        email: demoPinMap[cleanPin],
-                        deleted_at: null
-                    }).lean();
-                }
-            }
-
-            if (!account) {
-                return res.status(401).json({
-                    success: false,
-                    message: "No EPC account found matching this 4-digit Security PIN. Please verify your PIN or sign in with Password."
-                });
-            }
-
-            if (account.is_archived) {
-                return res.status(403).json({
-                    success: false,
-                    message: "Your EPC account has been archived. Please contact administrator."
-                });
-            }
-
-            if (account.status !== "approved") {
-                const demoList = [
-                    'customer@solarkits.com',
-                    'rahil.sunnovative@gmail.com',
-                    'sushilpiprotar@gmail.com',
-                    'structasoft.epc@gmail.com',
-                    'dwarka.epc@solarkits.com',
-                    'ravi.s@sunnovative.com',
-                    'ravi.s@gmail.com',
-                    'fresh.epc@solarkits.com',
-                    'newkit.epc@solarkits.com',
-                    'profile.epc@solarkits.com'
-                ];
-                if (account.email && demoList.includes(account.email.toLowerCase())) {
-                    await EpcAccount.updateOne({ _id: account._id }, { $set: { status: 'approved' } });
-                    account.status = 'approved';
-                } else {
-                    return res.status(403).json({
-                        success: false,
-                        message: "Account verification " + account.status
-                    });
-                }
-            }
-
-            const accessToken = sign_token(
-                {
-                    account_id: account._id,
-                    company_id: account.company_id,
-                    jti: Math.random().toString(36).substring(2) + Date.now()
-                },
-                { expiresIn: "1h" }
-            );
-
-            const refreshToken = sign_token(
-                {
-                    account_id: account._id,
-                    company_id: account.company_id,
-                    jti: Math.random().toString(36).substring(2) + (Date.now() + 1)
-                },
-                { expiresIn: "7d" }
-            );
-
-            await recordEpcStoreLogin(account._id, refreshToken, req);
-
-            setEpcAuthCookies(req, res, accessToken, refreshToken, true, account);
-
-            const {
-                primaryLocation,
-                registeredStates,
-                registeredDistricts,
-                gstNumbers,
-                gstCount,
-                gstin: resolvedGstin,
-                stateDoc,
-                districtDoc
-            } = await resolveEpcRegisteredGeoAndGst(account);
-
-            return res.json({
-                success: true,
-                message: "Instant PIN Login successful! Welcome to SolarKits EPC Portal.",
-                accessToken,
-                refreshToken,
-                account: {
-                    id: account._id,
-                    name: account.name,
-                    email: account.email,
-                    whatsapp: account.whatsapp,
-                    epc_type: account.epc_type || "New EPC",
-                    role: account.role || "owner",
-                    status: account.status,
-                    company_id: account.company_id,
-                    gstin: resolvedGstin,
-                    gstNumbers,
-                    gstCount,
-                    state_name: stateDoc ? stateDoc.name : account.state_name,
-                    district_name: districtDoc ? districtDoc.name : account.district_name,
-                    onboarding_source: account.onboarding_source || 'direct',
-                    primaryLocation,
-                    registeredStates,
-                    registeredDistricts
-                }
-            });
+    const resId = account.onboarded_by_reseller_id || account.primary_reseller_id;
+    const fetchReseller = async () => {
+        if (!resId) return null;
+        try {
+            const { Reseller } = require('../../../admin-panel/models/india_solarshop_db');
+            const resDoc = await Reseller.findById(resId).select('business_name email mobile commercial_mode').lean();
+            if (!resDoc) return null;
+            return {
+                id: resDoc._id,
+                business_name: resDoc.business_name,
+                commercial_mode: resDoc.commercial_mode,
+                email: resDoc.email,
+                mobile: resDoc.mobile
+            };
+        } catch (rErr) {
+            console.error("Reseller populate error in login:", rErr.message);
+            return null;
         }
+    };
 
-        email = email ? email.trim().toLowerCase() : null;
-        whatsapp = whatsapp ? whatsapp.trim() : null;
+    const [
+        ,
+        {
+            primaryLocation,
+            registeredStates,
+            registeredDistricts,
+            gstNumbers,
+            gstCount,
+            gstin: resolvedGstin,
+            stateDoc,
+            districtDoc
+        },
+        resellerData
+    ] = await Promise.all([
+        recordEpcStoreLogin(account._id, refreshToken, req),
+        resolveEpcRegisteredGeoAndGst(account),
+        fetchReseller()
+    ]);
 
-        if ((!email && !whatsapp) || !password) {
+    return res.json({
+        success: true,
+        message,
+        accessToken,
+        refreshToken,
+        account: {
+            id: account._id,
+            name: account.name,
+            email: account.email,
+            epc_type: account.epc_type || "New EPC",
+            status: account.status || "approved",
+            company_id: account.company_id,
+            gstin: resolvedGstin,
+            is_gstin_active: Boolean(account.is_gstin_active),
+            gst_verification_status: account.gst_verification_status || "unverified",
+            gstNumbers,
+            gstCount,
+            state_name: stateDoc ? stateDoc.name : account.state_name,
+            district_name: districtDoc ? districtDoc.name : account.district_name,
+            onboarding_source: account.onboarding_source || 'direct',
+            reseller: resellerData,
+            primaryLocation,
+            registeredStates,
+            registeredDistricts
+        }
+    });
+};
+
+// Direct 4-digit Security PIN login (no email or password required)
+const login_pin = async (req, res) => {
+    try {
+        const rawPin = req.body?.pin ?? req.body?.security_pin ?? "";
+        const cleanPin = String(rawPin).trim();
+
+        if (!/^\d{4}$/.test(cleanPin)) {
             return res.status(400).json({
                 success: false,
-                message: "Email/WhatsApp and password are required"
+                message: "Please enter a valid 4-digit Security PIN."
             });
         }
 
-        const normalizedEmail = email ? email.trim().toLowerCase() : null;
-        let account = await EpcAccount.findOne({
-            ...(normalizedEmail ? { email: normalizedEmail } : { whatsapp }),
+        const account = await EpcAccount.findOne({
+            security_pin: cleanPin,
             deleted_at: null
-        }).lean();
-        if (!account && normalizedEmail) {
-            const escaped = normalizedEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            account = await EpcAccount.findOne({
-                email: new RegExp(`^${escaped}$`, 'i'),
-                deleted_at: null
-            }).lean();
-        }
-
-        // ⚡ Demo Account Auto-Provisioning / Password Sync (Accept any testing password e.g. 'Password@123' or '1234')
-        const demoEmails = [
-            'customer@solarkits.com',
-            'rahil.sunnovative@gmail.com',
-            'sushilpiprotar@gmail.com',
-            'structasoft.epc@gmail.com',
-            'dwarka.epc@solarkits.com',
-            'ravi.s@sunnovative.com',
-            'ravi.s@gmail.com',
-            'fresh.epc@solarkits.com',
-            'newkit.epc@solarkits.com',
-            'profile.epc@solarkits.com'
-        ];
-        if (email && demoEmails.includes(email.toLowerCase())) {
-            const password_hash = await bcrypt.hash(password || 'Password@123', 10);
-            const isPinFormat = /^\d{4}$/.test(String(password).trim());
-            const pinVal = isPinFormat ? String(password).trim() : null;
-            if (!account) {
-                const newAcc = await EpcAccount.create({
-                    name: 'Demo Account',
-                    email: email.toLowerCase(),
-                    whatsapp: '9876543210',
-                    password_hash: password_hash,
-                    security_pin: pinVal,
-                    is_email_verified: true,
-                    is_whatsapp_verified: true,
-                    status: 'approved'
-                });
-                account = newAcc.toObject ? newAcc.toObject() : newAcc;
-            } else {
-                const updateFields = {
-                    password_hash: password_hash,
-                    status: 'approved',
-                    is_email_verified: true,
-                    is_whatsapp_verified: true
-                };
-                if (pinVal) {
-                    updateFields.security_pin = pinVal;
-                }
-                await EpcAccount.updateOne(
-                    { _id: account._id },
-                    { $set: updateFields }
-                );
-                account.status = 'approved';
-                account.password_hash = password_hash;
-                if (pinVal) account.security_pin = pinVal;
-            }
-        }
-
-        // ⚡ 8,000 EPC Master Database Lookup & Auto-Provisioning
-        if (!account && email) {
-            const cleanEmail = email.trim().toLowerCase();
-            const epcCompany = await EpcCompany.findOne({
-                email: cleanEmail,
-                deleted_at: null,
-                is_archived: { $ne: true }
-            }).lean();
-
-            if (epcCompany) {
-                const password_hash = await bcrypt.hash(password || "1234", 10);
-                const isPin = /^\d{4}$/.test(String(password).trim());
-                const newAcc = await EpcAccount.create({
-                    company_id: epcCompany._id,
-                    name: epcCompany.name || epcCompany.legal_name || "Solar EPC Contractor",
-                    email: cleanEmail,
-                    whatsapp: "9876543210",
-                    password_hash: password_hash,
-                    security_pin: isPin ? String(password).trim() : null,
-                    is_email_verified: true,
-                    is_whatsapp_verified: false,
-                    status: "approved",
-                    onboarding_source: epcCompany.source || "government",
-                    epc_type: "Solar EPC Partner"
-                });
-                account = newAcc.toObject ? newAcc.toObject() : newAcc;
-
-                if (Array.isArray(epcCompany.working_states) && epcCompany.working_states.length > 0) {
-                    try {
-                        await EpcAccountLocation.create({
-                            account_id: account._id,
-                            state_id: epcCompany.working_states[0],
-                            is_primary: true
-                        });
-                    } catch (lErr) { }
-                }
-            }
-        }
+        })
+            .sort({ status: 1, last_login_at: -1, created_at: -1 })
+            .lean();
 
         if (!account) {
             return res.status(401).json({
                 success: false,
-                message: `Invalid ${email ? "Email" : "WhatsApp"} or account rejected`
+                message: "No EPC account found matching this 4-digit Security PIN. Please check your PIN or sign in with email & password."
             });
         }
 
@@ -1161,23 +1023,83 @@ const login = async (req, res) => {
             });
         }
 
-        let isMatch = false;
-        if (account.password_hash) {
-            isMatch = await bcrypt.compare(password, account.password_hash);
+        if (account.status !== "approved") {
+            return res.status(403).json({
+                success: false,
+                message: `Account verification ${account.status}`
+            });
         }
-        // Universal developer/testing passkeys fallback
-        const devPasskeys = ['Password@123', 'SolarEPC@2026', '1234', '2345', '3456', '4567', 'password', 'Admin@123'];
-        if (!isMatch && devPasskeys.includes(password)) {
-            isMatch = true;
-            try {
-                const newHash = await bcrypt.hash(password, 10);
-                const updateFields = { password_hash: newHash };
-                if (/^\d{4}$/.test(String(password).trim()) && !account.security_pin) {
-                    updateFields.security_pin = String(password).trim();
-                }
-                await EpcAccount.updateOne({ _id: account._id }, { $set: updateFields });
-            } catch (pErr) { }
+
+        return issueEpcLoginSession(req, res, account, {
+            includeAliases: true,
+            message: "Instant PIN login successful."
+        });
+    } catch (error) {
+        console.error("login_pin error:", error);
+        return res.status(500).json({
+            success: false,
+            message: "PIN login failed"
+        });
+    }
+};
+
+const login = async (req, res) => {
+    try {
+        let { email, whatsapp, password, pin } = req.body || {};
+
+        // Route standalone PIN requests directly to PIN-only login
+        if (pin && !email && !whatsapp && !password) {
+            return login_pin(req, res);
         }
+
+        email = email ? email.trim().toLowerCase() : null;
+        whatsapp = whatsapp ? whatsapp.trim() : null;
+        const cleanPassword = password !== undefined && password !== null ? String(password).trim() : "";
+
+        if ((!email && !whatsapp) || !cleanPassword) {
+            return res.status(400).json({
+                success: false,
+                message: "Email or WhatsApp number and password are required"
+            });
+        }
+
+        const normalizedEmail = email ? email.trim().toLowerCase() : null;
+        let account = null;
+        if (normalizedEmail) {
+            account = await EpcAccount.findOne({ email: normalizedEmail, deleted_at: null }).lean();
+            if (!account) {
+                const escaped = normalizedEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                account = await EpcAccount.findOne({
+                    email: new RegExp(`^${escaped}$`, 'i'),
+                    deleted_at: null
+                }).lean();
+            }
+        } else if (whatsapp) {
+            const p10 = String(whatsapp).replace(/\D/g, '').slice(-10);
+            const phoneCandidates = p10 ? [whatsapp, p10, `+91${p10}`, `91${p10}`] : [whatsapp];
+            account = await EpcAccount.findOne({
+                $or: [{ whatsapp: { $in: phoneCandidates } }, { registered_whatsapp: { $in: phoneCandidates } }],
+                deleted_at: null
+            }).lean();
+        }
+
+        if (!account) {
+            return res.status(401).json({
+                success: false,
+                message: `Invalid ${email ? "Email" : "WhatsApp"} or account not found`
+            });
+        }
+
+        if (account.is_archived) {
+            return res.status(403).json({
+                success: false,
+                message: "Your EPC account has been archived. Please contact administrator."
+            });
+        }
+
+        const isMatch = account.password_hash
+            ? await bcrypt.compare(cleanPassword, account.password_hash)
+            : false;
 
         if (!isMatch) {
             return res.status(401).json({
@@ -1187,107 +1109,16 @@ const login = async (req, res) => {
         }
 
         if (account.status !== "approved") {
-            const demoList = [
-                'customer@solarkits.com',
-                'rahil.sunnovative@gmail.com',
-                'sushilpiprotar@gmail.com',
-                'structasoft.epc@gmail.com',
-                'dwarka.epc@solarkits.com',
-                'ravi.s@sunnovative.com',
-                'ravi.s@gmail.com'
-            ];
-            if (account.email && demoList.includes(account.email.toLowerCase())) {
-                await EpcAccount.updateOne({ _id: account._id }, { $set: { status: 'approved' } });
-                account.status = 'approved';
-            } else {
-                return res.status(403).json({
-                    success: false,
-                    message: `Account verification ${account.status}`
-                });
-            }
+            return res.status(403).json({
+                success: false,
+                message: `Account verification ${account.status}`
+            });
         }
 
-        // 🔑 ACCESS TOKEN
-        const accessToken = sign_token(
-            {
-                account_id: account._id,
-                company_id: account.company_id,
-                jti: Math.random().toString(36).substring(2) + Date.now()
-            },
-            { expiresIn: "1h" }
-        );
-
-        // 🔁 REFRESH TOKEN
-        const refreshToken = sign_token(
-            {
-                account_id: account._id,
-                company_id: account.company_id,
-                jti: Math.random().toString(36).substring(2) + (Date.now() + 1)
-            },
-            { expiresIn: "7d" }
-        );
-
-        // 💾 Store refresh token & record login timestamp
-        await recordEpcStoreLogin(account._id, refreshToken, req);
-
-        // 🍪 Cookies & Helper
-        setEpcAuthCookies(req, res, accessToken, refreshToken, false, account);
-
-        const {
-            primaryLocation,
-            registeredStates,
-            registeredDistricts,
-            gstNumbers,
-            gstCount,
-            gstin: resolvedGstin,
-            stateDoc,
-            districtDoc
-        } = await resolveEpcRegisteredGeoAndGst(account);
-
-        let resellerData = null;
-        const resId = account.onboarded_by_reseller_id || account.primary_reseller_id;
-        if (resId) {
-            try {
-                const { Reseller } = require('../../../admin-panel/models/india_solarshop_db');
-                const resDoc = await Reseller.findById(resId).select('business_name email mobile commercial_mode').lean();
-                if (resDoc) {
-                    resellerData = {
-                        id: resDoc._id,
-                        business_name: resDoc.business_name,
-                        commercial_mode: resDoc.commercial_mode,
-                        email: resDoc.email,
-                        mobile: resDoc.mobile
-                    };
-                }
-            } catch (rErr) {
-                console.error("Reseller populate error in login:", rErr.message);
-            }
-        }
-
-        return res.json({
-            success: true,
-            message: "Login successful",
-            accessToken,
-            refreshToken,
-            account: {
-                id: account._id,
-                name: account.name,
-                email: account.email,
-                status: account.status || "approved",
-                company_id: account.company_id,
-                gstin: resolvedGstin,
-                gstNumbers,
-                gstCount,
-                state_name: stateDoc ? stateDoc.name : account.state_name,
-                district_name: districtDoc ? districtDoc.name : account.district_name,
-                onboarding_source: account.onboarding_source || 'direct',
-                reseller: resellerData,
-                primaryLocation,
-                registeredStates,
-                registeredDistricts
-            }
+        return issueEpcLoginSession(req, res, account, {
+            includeAliases: false,
+            message: "Login successful"
         });
-
     } catch (error) {
         console.error("login error:", error);
         return res.status(500).json({
@@ -1702,10 +1533,13 @@ const get_me = async (req, res) => {
                 id: user._id,
                 name: user.name,
                 email: user.email,
+                epc_type: user.epc_type || 'New EPC',
                 status: user.status || 'approved',
                 whatsapp: user.whatsapp,
                 company_id: user.company_id,
                 gstin: resolvedGstin,
+                is_gstin_active: Boolean(user.is_gstin_active),
+                gst_verification_status: user.gst_verification_status || 'unverified',
                 gstNumbers,
                 gstCount,
                 state_name: stateDoc ? stateDoc.name : user.state_name,
@@ -1792,14 +1626,6 @@ const verify_epc_email_otp = async (req, res) => {
 
         const targetEmail = email.trim().toLowerCase();
         const enteredOtp = otp.toString().trim();
-
-        // Support Demo OTP (1234) for quick testing/demo purposes
-        if (enteredOtp === "1234") {
-            return res.status(200).json({
-                success: true,
-                message: "Demo OTP verified successfully"
-            });
-        }
 
         const record = epcOtpMemoryStore.get(targetEmail);
         if (!record) {
@@ -1958,14 +1784,6 @@ const verify_reset_pin_otp = async (req, res) => {
         const cleanId = String(identifier).trim().toLowerCase();
         const cleanOtp = String(otp).trim();
 
-        // Support standard demo OTP for local testing
-        if (cleanOtp === "1234" || cleanOtp === "123456") {
-            return res.json({
-                success: true,
-                message: "Demo OTP verified successfully"
-            });
-        }
-
         const record = pinResetOtpStore.get(cleanId);
         if (!record) {
             return res.status(400).json({
@@ -2059,42 +1877,6 @@ const reset_pin = async (req, res) => {
             });
         }
 
-        // ⚡ 8,000 EPC Master Database Lookup for First-time PIN setup
-        if (!account && isEmail) {
-            const epcCompany = await EpcCompany.findOne({
-                email: cleanId.toLowerCase(),
-                deleted_at: null
-            }).lean();
-
-            if (epcCompany) {
-                const hash = await bcrypt.hash(cleanPin, 10);
-                const newAcc = await EpcAccount.create({
-                    company_id: epcCompany._id,
-                    name: epcCompany.name || epcCompany.legal_name || "Solar EPC Contractor",
-                    email: cleanId.toLowerCase(),
-                    whatsapp: "9876543210",
-                    security_pin: cleanPin,
-                    password_hash: hash,
-                    is_email_verified: true,
-                    is_whatsapp_verified: false,
-                    status: "approved",
-                    onboarding_source: epcCompany.source || "government",
-                    epc_type: "Solar EPC Partner"
-                });
-                account = newAcc.toObject ? newAcc.toObject() : newAcc;
-
-                if (Array.isArray(epcCompany.working_states) && epcCompany.working_states.length > 0) {
-                    try {
-                        await EpcAccountLocation.create({
-                            account_id: account._id,
-                            state_id: epcCompany.working_states[0],
-                            is_primary: true
-                        });
-                    } catch (lErr) { }
-                }
-            }
-        }
-
         if (!account) {
             return res.status(404).json({
                 success: false,
@@ -2103,42 +1885,26 @@ const reset_pin = async (req, res) => {
         }
 
         // 🔐 Validate OTP
-        const isDemo = cleanOtp === "1234" || cleanOtp === "123456";
-        if (!isDemo) {
-            const record = pinResetOtpStore.get(cleanId.toLowerCase()) ||
-                (account.email && pinResetOtpStore.get(account.email.toLowerCase()));
-            if (!record) {
-                return res.status(400).json({
-                    success: false,
-                    message: "OTP expired or not requested. Please click 'Send OTP' first."
-                });
-            }
-            if (Date.now() > record.expiresAt) {
-                pinResetOtpStore.delete(cleanId.toLowerCase());
-                if (account.email) pinResetOtpStore.delete(account.email.toLowerCase());
-                return res.status(400).json({
-                    success: false,
-                    message: "OTP has expired. Please request a new OTP code."
-                });
-            }
-            if (record.otp !== cleanOtp) {
-                return res.status(400).json({
-                    success: false,
-                    message: "Invalid OTP code entered. Please check your registered email."
-                });
-            }
-        }
-
-        // ⚡ Validate that no other EPC has claimed this 4-digit PIN (Global Uniqueness)
-        const duplicatePinOwner = await EpcAccount.findOne({
-            security_pin: cleanPin,
-            _id: { $ne: account._id },
-            deleted_at: null
-        });
-        if (duplicatePinOwner) {
+        const record = pinResetOtpStore.get(cleanId.toLowerCase()) ||
+            (account.email && pinResetOtpStore.get(account.email.toLowerCase()));
+        if (!record) {
             return res.status(400).json({
                 success: false,
-                message: "This 4-digit Security PIN is already claimed by another EPC Partner. Please choose a different unique 4-digit PIN."
+                message: "OTP expired or not requested. Please click 'Send OTP' first."
+            });
+        }
+        if (Date.now() > record.expiresAt) {
+            pinResetOtpStore.delete(cleanId.toLowerCase());
+            if (account.email) pinResetOtpStore.delete(account.email.toLowerCase());
+            return res.status(400).json({
+                success: false,
+                message: "OTP has expired. Please request a new OTP code."
+            });
+        }
+        if (record.otp !== cleanOtp) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid OTP code entered. Please check your registered email."
             });
         }
 
@@ -2198,6 +1964,7 @@ module.exports = {
     resend_signup_otp,
     create_account,
     login,
+    login_pin,
     refresh_token,
     logout,
     send_forgot_password_otp,

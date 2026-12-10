@@ -98,7 +98,7 @@ const add_brand = async (req, res) => {
  */
 const get_brands = async (req, res) => {
     try {
-        const brands = await Brand.find({ deleted_at: null }).sort({ brand_name: 1 });
+        const brands = await Brand.find({ deleted_at: null }).sort({ brand_name: 1 }).lean();
 
         // Bulk Fetch names for mapping
         const all_c_ids = [...new Set(brands.flatMap(b => b.country_ids || []))];
@@ -106,9 +106,9 @@ const get_brands = async (req, res) => {
         const all_d_ids = [...new Set(brands.flatMap(b => b.district_ids || []))];
 
         const [countries, states, districts] = await Promise.all([
-            GeoLevel0.find({ _id: { $in: all_c_ids } }),
-            GeoLevel1.find({ _id: { $in: all_s_ids } }),
-            GeoLevel2.find({ _id: { $in: all_d_ids } })
+            all_c_ids.length ? GeoLevel0.find({ _id: { $in: all_c_ids } }).select('_id name').lean() : [],
+            all_s_ids.length ? GeoLevel1.find({ _id: { $in: all_s_ids } }).select('_id name').lean() : [],
+            all_d_ids.length ? GeoLevel2.find({ _id: { $in: all_d_ids } }).select('_id name').lean() : []
         ]);
 
         const nameMap = {
@@ -123,7 +123,7 @@ const get_brands = async (req, res) => {
             const district_names = (b.district_ids || []).map(id => ({ id, name: nameMap.d[id.toString()] }));
 
             return {
-                id: b.id,
+                id: b._id,
                 brand_name: b.brand_name,
                 company_name: b.company_name,
                 logo: b.logo,

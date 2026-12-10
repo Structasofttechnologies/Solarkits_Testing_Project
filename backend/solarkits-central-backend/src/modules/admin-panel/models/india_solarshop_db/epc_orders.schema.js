@@ -472,6 +472,7 @@ const schema = new mongoose.Schema({
 
 schema.index({ created_at: -1 });
 schema.index({ order_status: 1, created_at: -1 });
+schema.index({ order_status: 1, epc_id: 1, created_at: -1 });
 schema.index({ reseller_id: 1, order_status: 1 });
 schema.index({ epc_id: 1, created_at: -1 });
 schema.index({ 'delivery_address.state_name': 1 });

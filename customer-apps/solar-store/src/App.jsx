@@ -7,7 +7,7 @@ import { Toaster } from "react-hot-toast"
 import AuthDialog from "./Components/AuthDialog"
 import { Suspense, lazy, useEffect } from "react"
 import { checkAuth } from "./features/auth.slice"
-import { fetchCart } from "./features/slice"
+import { fetchCart, detectLocationByIp } from "./features/slice"
 import WebsiteTelemetryTracker from "./Components/WebsiteTelemetryTracker"
 import BulkLeadEngagementManager from "./Components/BulkLeadEngagementManager"
 
@@ -32,6 +32,7 @@ const RouteFallback = () => (
 function AppContent() {
   const dispatch = useDispatch();
   const { isAuthenticated } = useSelector(state => state.auth_slice);
+  const { locationSource, locationPopupDismissCount, selectedDistrict } = useSelector(state => state.slice);
 
   useEffect(() => {
     dispatch(checkAuth());
@@ -42,6 +43,18 @@ function AppContent() {
       dispatch(fetchCart());
     }
   }, [isAuthenticated, dispatch]);
+
+  useEffect(() => {
+    if (
+      !isAuthenticated &&
+      locationSource !== "manual" &&
+      locationSource !== "account" &&
+      locationPopupDismissCount >= 2 &&
+      !selectedDistrict
+    ) {
+      dispatch(detectLocationByIp());
+    }
+  }, [isAuthenticated, locationSource, locationPopupDismissCount, selectedDistrict, dispatch]);
 
   return (
     <>

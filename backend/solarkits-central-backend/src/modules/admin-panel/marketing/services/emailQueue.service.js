@@ -2,6 +2,7 @@
  * Sequential FIFO queue for Email and Campaign dispatches with rate limiting,
  * automatic retries, per-campaign cancellation, and recent error history.
  */
+const mongoose = require('mongoose');
 const emailService = require('./email.service');
 
 class EmailQueueService {
@@ -50,6 +51,18 @@ class EmailQueueService {
 
       this.queue.push(queueItem);
       this.stats.totalQueued++;
+
+      if (typeof task.run !== 'function' && mongoose.connection.readyState === 1) {
+        mongoose.connection.collection('marketing_queue_jobs').insertOne({
+          _id: jobId,
+          campaignId: queueItem.campaignId,
+          task,
+          status: 'queued',
+          enqueuedAt: queueItem.enqueuedAt,
+          retryCount: 0,
+          maxRetries: queueItem.maxRetries
+        }).catch(() => {});
+      }
     }
 
     console.log(`📥 [MARKETING_QUEUE] Enqueued ${taskList.length} job(s). Queue depth: ${this.queue.length}`);
@@ -123,6 +136,9 @@ class EmailQueueService {
       } else if (result && result.success) {
         currentJob.status = 'completed';
         this.stats.totalSent++;
+        if (typeof currentJob.task.run !== 'function' && mongoose.connection.readyState === 1) {
+          mongoose.connection.collection('marketing_queue_jobs').deleteOne({ _id: currentJob.id }).catch(() => {});
+        }
         this.stats.lastProcessedAt = new Date();
         this._recordHistory({
           id: currentJob.id,

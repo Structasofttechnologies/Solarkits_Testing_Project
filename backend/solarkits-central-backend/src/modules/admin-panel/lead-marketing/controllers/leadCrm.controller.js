@@ -1,4 +1,6 @@
 const mongoose = require('mongoose');
+const NodeCache = require('node-cache');
+const epcListCache = new NodeCache({ stdTTL: 30, checkperiod: 10 });
 const {
   LeadMaster,
   LeadPrimarySegment,
@@ -325,7 +327,13 @@ const listLeads = async (req, res) => {
     const limit = Math.min(200, Math.max(1, parseInt(req.query.limit || '50', 10)));
 
     if (req.query.scope === 'epc_marketing') {
-      const allEpcs = await fetchUnifiedPlatformEpcs(req.query);
+      const { page: _p, limit: _l, ...filterParams } = req.query;
+      const cacheKey = `epc_mkt_${JSON.stringify(filterParams)}`;
+      let allEpcs = req.query.refresh === 'true' ? null : epcListCache.get(cacheKey);
+      if (!allEpcs) {
+        allEpcs = await fetchUnifiedPlatformEpcs(req.query);
+        epcListCache.set(cacheKey, allEpcs);
+      }
       const total = allEpcs.length;
       const paged = allEpcs.slice((page - 1) * limit, page * limit);
       return res.json({

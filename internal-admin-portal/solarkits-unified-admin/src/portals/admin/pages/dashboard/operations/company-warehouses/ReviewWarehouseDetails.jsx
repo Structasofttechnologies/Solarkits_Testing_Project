@@ -28,19 +28,22 @@ export default function ReviewWarehouseDetails({ moduleUniqueId }) {
     const fetchData = async () => {
         try {
             setLoading(true);
-            const resWarehouse = await axios.get(`${import.meta.env.VITE_API_URL}/warehouses/${warehouseId}?unique_id=${moduleUniqueId}&req_for=view`, { headers: { ...authHeaderObj() } });
+            const [resWarehouse, resSections] = await Promise.all([
+                axios.get(`${import.meta.env.VITE_API_URL}/warehouses/${warehouseId}?unique_id=${moduleUniqueId}&req_for=view`, { headers: { ...authHeaderObj() } }),
+                axios.get(`${import.meta.env.VITE_API_URL}/warehouses/validation/sections/${warehouseId}?unique_id=${moduleUniqueId}&req_for=view`, { headers: { ...authHeaderObj() } })
+            ]);
             setWarehouse(resWarehouse.data.warehouse);
 
-            const resSections = await axios.get(`${import.meta.env.VITE_API_URL}/warehouses/validation/sections/${warehouseId}?unique_id=${moduleUniqueId}&req_for=view`, { headers: { ...authHeaderObj() } });
             const sectionsData = resSections.data.sections;
             setSections(sectionsData);
 
-            let allFields = [];
-            for (const section of sectionsData) {
-                const resFields = await axios.get(`${import.meta.env.VITE_API_URL}/warehouses/validation/sections/${warehouseId}/${section.id}?unique_id=${moduleUniqueId}&req_for=view`, { headers: { ...authHeaderObj() } });
-                const fieldsWithSectionId = resFields.data.fields.map(f => ({ ...f, section_id: section.id }));
-                allFields = [...allFields, ...fieldsWithSectionId];
-            }
+            const sectionFieldLists = await Promise.all(
+                sectionsData.map(async (section) => {
+                    const resFields = await axios.get(`${import.meta.env.VITE_API_URL}/warehouses/validation/sections/${warehouseId}/${section.id}?unique_id=${moduleUniqueId}&req_for=view`, { headers: { ...authHeaderObj() } });
+                    return resFields.data.fields.map(f => ({ ...f, section_id: section.id }));
+                })
+            );
+            const allFields = sectionFieldLists.flat();
             setFields(allFields);
             
             // Extract submitted data from fields

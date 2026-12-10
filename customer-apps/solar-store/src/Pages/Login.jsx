@@ -172,6 +172,7 @@ export default function Login() {
         setSelectedLocation({
           selectedState: user.primaryLocation.state,
           selectedDistrict: user.primaryLocation.district,
+          source: "account"
         })
       );
     }
@@ -263,10 +264,10 @@ export default function Login() {
     try {
       localStorage.setItem("epc_prefer_pin", "true");
 
-      // Send PIN alone - backend resolves EPC by unique security_pin
+      // Send PIN alone to dedicated PIN login endpoint
       const payload = { pin: pinStr };
 
-      const res = await axios.post(`${API_URL}/india/v1/auth/login`, payload, {
+      const res = await axios.post(`${API_URL}/india/v1/auth/login-pin`, payload, {
         signal: abortControllerRef.current.signal,
         timeout: 10000,
         withCredentials: true,
@@ -392,9 +393,12 @@ export default function Login() {
         dispatch(
           setAlert({
             type: "success",
+            title: "OTP Sent",
             message:
               res.data.message ||
               `OTP sent to registered email ${res.data.masked_email || ""}`,
+            hint: "Can't find the email OTP in your Inbox? Your OTP email may also go to your Spam / Junk folder — please check there as well.",
+            duration: 8000,
           })
         );
       }

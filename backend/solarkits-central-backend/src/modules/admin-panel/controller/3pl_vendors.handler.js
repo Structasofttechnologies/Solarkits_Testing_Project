@@ -1,21 +1,13 @@
 const { ThirdPartyLogisticsVendor, CompanyWarehouse } = require('../models/company_warehouse_db');
 const mongoose = require('mongoose');
+const { nextFormattedCode } = require('../../../utils/sequence.util');
+const { normalizeEmail, buildPhoneVariants, normalizePhone10, normalizeGstin, normalizePan, handleDuplicateKeyError } = require('../../../utils/identity.util');
 
 /**
- * Auto-generates unique 3PL Vendor code: 3PL-VND-001, 3PL-VND-002, etc.
+ * Auto-generates unique 3PL Vendor code atomically: 3PL-VND-001, 3PL-VND-002, etc.
  */
 async function generateVendorCode() {
-  const last = await ThirdPartyLogisticsVendor.findOne({ vendor_code: /^3PL-VND-/ })
-    .sort({ vendor_code: -1 })
-    .lean();
-
-  let nextNum = 1;
-  if (last && last.vendor_code) {
-    const parts = last.vendor_code.split('-');
-    const parsed = parseInt(parts[2], 10);
-    if (!isNaN(parsed)) nextNum = parsed + 1;
-  }
-  return `3PL-VND-${String(nextNum).padStart(3, '0')}`;
+  return nextFormattedCode('3pl_vendor_code', '3PL-VND-', 3);
 }
 
 /**
@@ -42,15 +34,27 @@ const register_vendor = async (req, res) => {
       });
     }
 
-    // Check duplicate email
+    // Check duplicate email, phone, GSTIN, PAN
+    const cleanEmail = normalizeEmail(contact_person.email);
+    const cleanPhone = normalizePhone10(contact_person.phone) || contact_person.phone.trim();
+    const phoneVariants = buildPhoneVariants(contact_person.phone);
+    const cleanGstin = normalizeGstin(gstin);
+    const cleanPan = normalizePan(pan_number);
+    const dupOr = [
+      { 'contact_person.email': cleanEmail },
+      { 'contact_person.phone': { $in: phoneVariants } },
+    ];
+    if (cleanGstin) dupOr.push({ gstin: cleanGstin });
+    if (cleanPan) dupOr.push({ pan_number: cleanPan });
+
     const duplicate = await ThirdPartyLogisticsVendor.findOne({
-      'contact_person.email': contact_person.email.trim().toLowerCase(),
+      $or: dupOr,
       deleted_at: null
-    });
+    }).lean();
     if (duplicate) {
-      return res.status(400).json({
+      return res.status(409).json({
         status: 'error',
-        message: `A 3PL vendor with email '${contact_person.email}' is already registered.`
+        message: 'A 3PL vendor with this email, phone, GSTIN, or PAN is already registered.'
       });
     }
 
@@ -66,11 +70,11 @@ const register_vendor = async (req, res) => {
       contact_person: {
         name: contact_person.name.trim(),
         designation: contact_person.designation?.trim() || 'Logistics Head',
-        email: contact_person.email.trim().toLowerCase(),
-        phone: contact_person.phone.trim(),
+        email: cleanEmail,
+        phone: cleanPhone,
         phone_code: contact_person.phone_code?.trim() || '+91'
       },
-      gstin: gstin ? gstin.trim().toUpperCase() : null,
+      gstin: cleanGstin,
       pan_number: pan_number ? pan_number.trim().toUpperCase() : null,
       registered_address: {
         address_line: registered_address.address_line.trim(),

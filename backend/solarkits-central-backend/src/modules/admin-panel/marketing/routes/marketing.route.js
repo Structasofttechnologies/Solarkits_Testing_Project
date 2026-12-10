@@ -6,13 +6,13 @@ const GroupCatalogController = require('../controllers/groupCatalog.controller')
 const check_auth = require('../../middlewares/check.auth');
 const { upload_files } = require('../../../account-panel/utils/upload.files');
 
-// Permissive auth for marketing management in dev/staging environments, strict JWT in production
+// Strict JWT auth; optional dev bypass ONLY when explicitly opted in via MARKETING_AUTH_DEV_BYPASS=true
 const marketing_auth = async (req, res, next) => {
   const authHeader = req.headers['authorization'] || (req.query.token ? `Bearer ${req.query.token}` : null);
-  const isProd = process.env.NODE_ENV === 'production';
+  const allowDevBypass = process.env.MARKETING_AUTH_DEV_BYPASS === 'true' && process.env.NODE_ENV !== 'production';
 
   if (!authHeader) {
-    if (!isProd) {
+    if (allowDevBypass) {
       req.user = { is_super_admin: true, name: 'Admin', role_id: 'super_admin' };
       return next();
     }
@@ -21,7 +21,7 @@ const marketing_auth = async (req, res, next) => {
 
   return check_auth(req, res, (err) => {
     if (err) {
-      if (!isProd) {
+      if (allowDevBypass) {
         req.user = { is_super_admin: true, name: 'Admin', role_id: 'super_admin' };
         return next();
       }
@@ -91,8 +91,13 @@ router.post('/audience/segments', controller.createAudienceSegment);
 router.put('/audience/segments/:id', controller.updateAudienceSegment);
 router.delete('/audience/segments/:id', controller.deleteAudienceSegment);
 
-// Email & WhatsApp Senders
+// Email & WhatsApp Senders & Quotas
 router.get('/email-quota', QuotaController.getOverview);
+router.get('/whatsapp-quota', controller.getWhatsAppQuotaOverview);
+router.put('/whatsapp-quota/config', controller.updateWhatsAppQuotaConfig);
+router.post('/whatsapp-quota/topup', controller.topUpWhatsAppQuota);
+router.post('/whatsapp-quota/reset', controller.resetWhatsAppQuotaUsage);
+router.get('/campaigns/:id/clicked-csv', controller.exportCampaignClickedCsv);
 router.get('/senders', controller.getSenders);
 router.post('/senders', controller.createSender);
 router.put('/senders/:id', controller.updateSender);
@@ -118,12 +123,17 @@ router.post('/notifications-config/test', controller.testNotificationPing);
 router.get('/activity-logs', controller.getActivityLogs);
 
 // Templates CRUD & Testing
+router.get('/whatsapp/region-languages', controller.getRegionLanguages);
 router.get('/templates', controller.getTemplates);
+router.get('/templates/:id', controller.getTemplateById);
 router.post('/templates', controller.createTemplate);
+router.post('/templates/sync-meta', controller.syncMetaTemplates);
+router.post('/templates/suggest-translation', controller.suggestTemplateTranslation);
 router.put('/templates/:id', controller.updateTemplate);
 router.delete('/templates/:id', controller.deleteTemplate);
 router.patch('/templates/:id/status', controller.patchTemplateStatus);
 router.post('/templates/:id/test', controller.testTemplate);
+router.post('/templates/:id/submit-meta', controller.submitTemplateToMeta);
 
 // Tracking Links, Visitor Cookie Profiles & UTM Manager
 router.get('/tracking-links', controller.getTrackingLinks);

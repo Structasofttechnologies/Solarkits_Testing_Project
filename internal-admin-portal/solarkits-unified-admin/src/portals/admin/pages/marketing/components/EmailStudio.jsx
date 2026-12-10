@@ -21,6 +21,7 @@ import {
   groupPlatformLinks
 } from '../services/emailTemplateGenerator';
 import { marketingHttp, extractApiError } from '../services/marketingApi';
+import { cachedGet } from '../../../utils/cachedGet';
 import { fetchLiveComboKits, fetchPurposeConfigs } from '../services/marketingDataService';
 
 // Rich Section Metadata with intuitive icons, color coding, and editor anchors
@@ -397,9 +398,9 @@ export default function EmailStudio({
 
   const loadDbEmailTemplates = async () => {
     try {
-      const res = await marketingHttp.get('/templates?channel=email');
-      if (res.data?.success && Array.isArray(res.data.data)) {
-        const mapped = res.data.data.map((t) => ({
+      const data = await cachedGet('/templates', { params: { channel: 'email', summary: 'true' }, client: marketingHttp, ttlMs: 120000 });
+      if (data?.success && Array.isArray(data.data)) {
+        const mapped = data.data.map((t) => ({
           id: t._id,
           _id: t._id,
           name: t.name,

@@ -5,10 +5,15 @@ import {
   FaExclamationTriangle,
   FaCheckCircle,
   FaSlidersH,
-  FaRedo
+  FaRedo,
+  FaWhatsapp,
+  FaPlusCircle,
+  FaExternalLinkAlt,
+  FaCreditCard
 } from "react-icons/fa";
 import { getQuotas, updateQuotaConfig, resetQuotaUsage } from "../../api/emailManagementApi";
 import ProviderQuotaCards from "../../components/email/ProviderQuotaCards";
+import { marketingHttp } from "../marketing/services/marketingApi";
 
 export default function QuotaManagement() {
   const [quotas, setQuotas] = useState([]);
@@ -20,6 +25,13 @@ export default function QuotaManagement() {
   const [epcAllocInput, setEpcAllocInput] = useState("");
   const [splitEnabled, setSplitEnabled] = useState(false);
   const [savingSplit, setSavingSplit] = useState(false);
+  const [waQuota, setWaQuota] = useState(null);
+  const [waTopupAmount, setWaTopupAmount] = useState("1000");
+  const [waTopupNote, setWaTopupNote] = useState("Meta WhatsApp Credits Top-Up");
+  const [waLimitInput, setWaLimitInput] = useState("0");
+  const [waTopupUrlInput, setWaTopupUrlInput] = useState("https://business.facebook.com/billing_hub/accounts");
+  const [waSaving, setWaSaving] = useState(false);
+  const [waPack, setWaPack] = useState("5000");
   const [form, setForm] = useState({
     daily_limit: "",
     monthly_limit: "",
@@ -52,6 +64,57 @@ export default function QuotaManagement() {
       setMessage({ type: "error", text: err.message });
     } finally {
       setLoading(false);
+    }
+    try {
+      const wRes = await marketingHttp.get("/whatsapp-quota");
+      if (wRes.data?.success && wRes.data?.data) {
+        setWaQuota(wRes.data.data);
+        setWaLimitInput(String(wRes.data.data.allocated_limit ?? 0));
+        setWaTopupUrlInput(wRes.data.data.topup_url || "https://business.facebook.com/billing_hub/accounts");
+      }
+    } catch (_) {
+      // Optional WhatsApp quota
+    }
+  };
+
+  const handleWaTopUp = async (e) => {
+    e.preventDefault();
+    const amt = Number(waTopupAmount || 0);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setMessage({ type: "error", text: "Valid positive WhatsApp top-up credits required." });
+      return;
+    }
+    try {
+      setWaSaving(true);
+      const res = await marketingHttp.post("/whatsapp-quota/topup", { amount: amt, note: waTopupNote });
+      if (res.data?.success) {
+        setWaQuota(res.data.data);
+        setWaLimitInput(String(res.data.data.allocated_limit ?? 0));
+        setMessage({ type: "success", text: res.data.message });
+      }
+    } catch (err) {
+      setMessage({ type: "error", text: err?.response?.data?.message || err.message });
+    } finally {
+      setWaSaving(false);
+    }
+  };
+
+  const handleWaConfigSave = async (e) => {
+    e.preventDefault();
+    try {
+      setWaSaving(true);
+      const res = await marketingHttp.put("/whatsapp-quota/config", {
+        allocated_limit: Number(waLimitInput || 0),
+        topup_url: waTopupUrlInput
+      });
+      if (res.data?.success) {
+        setWaQuota(res.data.data);
+        setMessage({ type: "success", text: "WhatsApp quota config updated." });
+      }
+    } catch (err) {
+      setMessage({ type: "error", text: err?.response?.data?.message || err.message });
+    } finally {
+      setWaSaving(false);
     }
   };
 
@@ -396,6 +459,143 @@ export default function QuotaManagement() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Admin-Only WhatsApp Quota & Top-Up Management */}
+      {waQuota && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
+                <FaWhatsapp className="text-emerald-600" /> WhatsApp Quota &amp; Credits Management (Admin)
+              </h3>
+              <p className="text-xs text-slate-500">
+                Allocated: <strong>{waQuota.allocated_limit > 0 ? waQuota.allocated_limit.toLocaleString() : "Unlimited"}</strong> • Used This Period:{" "}
+                <strong>{(waQuota.used_this_period ?? 0).toLocaleString()}</strong> • Remaining:{" "}
+                <strong>{waQuota.remaining_credits !== null ? waQuota.remaining_credits.toLocaleString() : "Unlimited"}</strong>
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={waSaving}
+              onClick={async () => {
+                if (!window.confirm("Reset WhatsApp period usage counter?")) return;
+                setWaSaving(true);
+                try {
+                  const res = await marketingHttp.post("/whatsapp-quota/reset");
+                  if (res.data?.success) {
+                    setWaQuota(res.data.data);
+                    setMessage({ type: "success", text: res.data.message });
+                  }
+                } finally {
+                  setWaSaving(false);
+                }
+              }}
+              className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1.5"
+            >
+              <FaRedo className="w-3 h-3" /> Reset WA Period
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <form onSubmit={handleWaTopUp} className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">
+              <div className="text-xs font-bold text-slate-800">Record Purchased Meta WhatsApp Credits (Top-Up)</div>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="number"
+                  min="1"
+                  value={waTopupAmount}
+                  onChange={(e) => setWaTopupAmount(e.target.value)}
+                  placeholder="Credits e.g. 5000"
+                  className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold"
+                />
+                <input
+                  type="text"
+                  value={waTopupNote}
+                  onChange={(e) => setWaTopupNote(e.target.value)}
+                  placeholder="Reference / Payment note"
+                  className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={waSaving}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <FaPlusCircle /> {waSaving ? "Adding..." : "Add WhatsApp Top-Up"}
+              </button>
+            </form>
+
+            <form onSubmit={handleWaConfigSave} className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">
+              <div className="text-xs font-bold text-slate-800">WhatsApp Allocated Limit &amp; Meta Billing URL</div>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="number"
+                  min="0"
+                  value={waLimitInput}
+                  onChange={(e) => setWaLimitInput(e.target.value)}
+                  placeholder="Total Limit (0 = Unlimited)"
+                  className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold"
+                />
+                <input
+                  type="url"
+                  value={waTopupUrlInput}
+                  onChange={(e) => setWaTopupUrlInput(e.target.value)}
+                  placeholder="Meta Billing URL"
+                  className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={waSaving}
+                className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
+              >
+                Save WhatsApp Config
+              </button>
+            </form>
+          </div>
+
+          {/* Direct Meta Billing Payment Card (Moved to Admin Panel) */}
+          <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/50 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="text-xs font-bold text-slate-900 flex items-center gap-2">
+                <FaCreditCard className="text-emerald-600" /> Buy WhatsApp Credits via Meta Billing (Official Meta Payment)
+              </div>
+              <span className="text-[11px] text-slate-500">Selected: {Number(waPack).toLocaleString()} messages</span>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {[
+                  { val: "1000", label: "1,000 Messages" },
+                  { val: "5000", label: "5,000 Messages" },
+                  { val: "10000", label: "10,000 Messages" },
+                  { val: "25000", label: "25,000 Messages" }
+                ].map((pack) => (
+                  <button
+                    key={pack.val}
+                    type="button"
+                    onClick={() => setWaPack(pack.val)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition ${
+                      waPack === pack.val
+                        ? "bg-emerald-600 text-white border-emerald-600"
+                        : "bg-white text-slate-700 border-slate-200"
+                    }`}
+                  >
+                    {pack.label}
+                  </button>
+                ))}
+              </div>
+              <a
+                href={waQuota.topup_url || waTopupUrlInput || "https://business.facebook.com/billing_hub/accounts"}
+                target="_blank"
+                rel="noreferrer"
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <FaExternalLinkAlt className="w-3 h-3" /> Proceed to Meta Payment
+              </a>
+            </div>
           </div>
         </div>
       )}

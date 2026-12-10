@@ -79,6 +79,8 @@ const leadCampaignSchema = new mongoose.Schema(
     },
     wa_template_name: { type: String, trim: true, default: '' },
     wa_template_language: { type: String, trim: true, default: 'en' },
+    wa_language_mode: { type: String, enum: ['fixed', 'region_mapped'], default: 'fixed' },
+    wa_state_language_map: { type: mongoose.Schema.Types.Mixed, default: {} },
     whatsapp_body_override: { type: String, trim: true, default: '' },
     subject: {
       type: String,

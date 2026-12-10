@@ -36,11 +36,13 @@ export default function ResellerProductAuth() {
   const dispatch = useDispatch();
 
   // ── 1. Filter States ────────────────────────────────────────────────────────
+  const [warehouseOptions, setWarehouseOptions] = useState([]);
   const [states, setStates] = useState([]);
   const [clusters, setClusters] = useState([]);
   const [districts, setDistricts] = useState([]);
   const [mapCoverage, setMapCoverage] = useState([]);
 
+  const [selectedWarehouse, setSelectedWarehouse] = useState("");
   const [selectedState, setSelectedState] = useState("");
   const [selectedCluster, setSelectedCluster] = useState("");
   const [selectedDistrict, setSelectedDistrict] = useState("");
@@ -73,6 +75,7 @@ export default function ResellerProductAuth() {
         const d = filterRes.value.data.data;
         initialStates = d.states || [];
         initialClusters = d.clusters || [];
+        setWarehouseOptions(d.warehouses || []);
         setStates(initialStates);
         setClusters(initialClusters);
         setDistricts(d.districts || []);
@@ -105,13 +108,43 @@ export default function ResellerProductAuth() {
     fetchFilterMasters();
   }, []);
 
-  // Cascaded clusters based on selected state with sequential numbering and active kit counters
+  // Cascaded states based on selected warehouse (only states with active clusters mapped to that warehouse)
+  const availableStates = useMemo(() => {
+    if (!selectedWarehouse) return states;
+
+    const matchingClusters = clusters.filter(c =>
+      Array.isArray(c.warehouse_ids) && c.warehouse_ids.includes(selectedWarehouse)
+    );
+
+    return states
+      .map(s => {
+        const stateKey = (s.name || "").trim().toLowerCase();
+        const stateClusters = matchingClusters.filter(
+          c =>
+            (c.state_name || "").trim().toLowerCase() === stateKey ||
+            (c.state_id && c.state_id === s.id)
+        );
+        return {
+          ...s,
+          cluster_count: stateClusters.length
+        };
+      })
+      .filter(s => s.cluster_count > 0);
+  }, [states, clusters, selectedWarehouse]);
+
+  // Cascaded clusters based on selected warehouse & selected state with sequential numbering and active kit counters
   const availableClusters = useMemo(() => {
-    const list = !selectedState
-      ? clusters
-      : clusters.filter(
+    let list = clusters;
+    if (selectedWarehouse) {
+      list = list.filter(
+        c => Array.isArray(c.warehouse_ids) && c.warehouse_ids.includes(selectedWarehouse)
+      );
+    }
+    if (selectedState) {
+      list = list.filter(
         c => (c.state_name || "").toLowerCase() === selectedState.toLowerCase()
       );
+    }
 
     return list.map((c, index) => {
       const covObj = mapCoverage.find(
@@ -131,15 +164,52 @@ export default function ResellerProductAuth() {
         coverage_status: coverageStatus,
       };
     });
-  }, [clusters, selectedState, mapCoverage]);
+  }, [clusters, selectedWarehouse, selectedState, mapCoverage]);
 
-  // When selected state changes, auto-select first cluster if current is not in that state
+  // When selected warehouse changes, cascade state -> active cluster -> reset district
+  const handleWarehouseChange = (newWarehouseId) => {
+    setSelectedWarehouse(newWarehouseId);
+    setSelectedDistrict("");
+
+    const matchingClusters = newWarehouseId
+      ? clusters.filter(c => Array.isArray(c.warehouse_ids) && c.warehouse_ids.includes(newWarehouseId))
+      : clusters;
+
+    if (matchingClusters.length === 0) {
+      setSelectedState("");
+      setSelectedCluster("");
+      return;
+    }
+
+    const validStateNames = new Set(
+      matchingClusters.map(c => (c.state_name || "").trim().toLowerCase()).filter(Boolean)
+    );
+    const keepCurrentState = selectedState && validStateNames.has(selectedState.trim().toLowerCase());
+    const nextState = keepCurrentState ? selectedState : (matchingClusters[0].state_name || "");
+    setSelectedState(nextState);
+
+    const stateClusters = matchingClusters.filter(
+      c => (c.state_name || "").trim().toLowerCase() === nextState.trim().toLowerCase()
+    );
+    if (stateClusters.length > 0) {
+      setSelectedCluster(stateClusters[0].id || stateClusters[0].cluster_id);
+    } else {
+      setSelectedCluster("");
+    }
+  };
+
+  // When selected state changes, auto-select first active cluster (respecting selectedWarehouse)
   const handleStateChange = (newStateName) => {
     setSelectedState(newStateName);
     setSelectedDistrict("");
-    const matchedClusters = clusters.filter(
-      c => (c.state_name || "").toLowerCase() === newStateName.toLowerCase()
-    );
+    const matchedClusters = clusters.filter(c => {
+      const stateMatch = (c.state_name || "").toLowerCase() === newStateName.toLowerCase();
+      if (!stateMatch) return false;
+      if (selectedWarehouse) {
+        return Array.isArray(c.warehouse_ids) && c.warehouse_ids.includes(selectedWarehouse);
+      }
+      return true;
+    });
     if (matchedClusters.length > 0) {
       setSelectedCluster(matchedClusters[0].id || matchedClusters[0].cluster_id);
     } else {
@@ -159,19 +229,31 @@ export default function ResellerProductAuth() {
     );
   }, [availableClusters, clusters, selectedCluster]);
 
-  // Cascaded districts for selected cluster
+  // Cascaded districts for selected cluster (resolved to real GeoLevel2 IDs)
   const availableDistricts = useMemo(() => {
     if (!currentClusterObj) return [];
-    const clusterDistrictNames = currentClusterObj.district_names || [];
-    if (clusterDistrictNames.length > 0) {
-      return clusterDistrictNames.map(name => ({ id: name, name }));
+    const clusterDistrictIds = new Set((currentClusterObj.district_ids || []).map(String));
+    if (clusterDistrictIds.size > 0) {
+      const byId = districts.filter(d => clusterDistrictIds.has(d.id?.toString()));
+      if (byId.length > 0) return byId;
     }
+
+    const clusterDistrictNames = (currentClusterObj.district_names || []).map(n => n.trim().toLowerCase());
+    if (clusterDistrictNames.length > 0) {
+      const nameSet = new Set(clusterDistrictNames);
+      const stateId = currentClusterObj.state_id?.toString();
+      const matched = districts.filter(
+        d => nameSet.has((d.name || "").trim().toLowerCase()) && (!stateId || d.state_id === stateId)
+      );
+      if (matched.length > 0) return matched;
+    }
+
     return districts.filter(
       d => d.cluster_id?.toString() === selectedCluster?.toString()
     );
   }, [currentClusterObj, districts, selectedCluster]);
 
-  // ── 4. Fetch Kits for Selected Cluster / State / District ───────────────────
+  // ── 4. Fetch Kits for Selected Cluster / State / District / Warehouse ───────
   const fetchClusterKits = useCallback(async () => {
     if (!selectedCluster && !selectedState) return;
 
@@ -184,6 +266,9 @@ export default function ResellerProductAuth() {
       };
       if (selectedDistrict) {
         params.district_id = selectedDistrict;
+      }
+      if (selectedWarehouse) {
+        params.warehouse_id = selectedWarehouse;
       }
 
       const res = await axios.get(`${API_BASE}/reseller-mgmt/product-auth/cluster-kits`, {
@@ -201,7 +286,7 @@ export default function ResellerProductAuth() {
     } finally {
       setLoadingKits(false);
     }
-  }, [selectedCluster, selectedState, selectedDistrict, dispatch]);
+  }, [selectedCluster, selectedState, selectedDistrict, selectedWarehouse, dispatch]);
 
   useEffect(() => {
     fetchClusterKits();
@@ -480,18 +565,40 @@ export default function ResellerProductAuth() {
       {/* 3. Cascading Filters Bar */}
       {/* ───────────────────────────────────────────────────────────── */}
       <div className="bg-surface p-4 rounded-xl border border-border shadow-xs space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          {/* Warehouse Filter */}
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-text-secondary mb-1">
+              1. Warehouse Filter
+            </label>
+            <select
+              value={selectedWarehouse}
+              onChange={(e) => handleWarehouseChange(e.target.value)}
+              className="w-full px-3 py-2 text-xs bg-bg border border-border rounded-lg text-text-primary focus:outline-none focus:border-primary font-medium"
+            >
+              <option value="">All Mapped Warehouses ({warehouseOptions.length})</option>
+              {warehouseOptions.map(w => (
+                <option key={w.id} value={w.id}>
+                  {w.warehouse_code ? `${w.warehouse_code} — ${w.warehouse_name}` : w.warehouse_name}
+                </option>
+              ))}
+            </select>
+          </div>
+
           {/* State Filter */}
           <div>
             <label className="block text-[11px] font-bold uppercase tracking-wider text-text-secondary mb-1">
-              1. State Filter *
+              2. State Filter *
             </label>
             <select
               value={selectedState}
               onChange={(e) => handleStateChange(e.target.value)}
               className="w-full px-3 py-2 text-xs bg-bg border border-border rounded-lg text-text-primary focus:outline-none focus:border-primary font-medium"
             >
-              {states.map(s => (
+              {availableStates.length === 0 && (
+                <option value="">No mapped states</option>
+              )}
+              {availableStates.map(s => (
                 <option key={s.id || s.name} value={s.name}>
                   {s.name} ({s.cluster_count} {s.cluster_count === 1 ? "cluster" : "clusters"})
                 </option>
@@ -502,7 +609,7 @@ export default function ResellerProductAuth() {
           {/* Franchise Cluster Filter */}
           <div>
             <label className="block text-[11px] font-bold uppercase tracking-wider text-text-secondary mb-1">
-              2. Franchise Cluster *
+              3. Franchise Cluster *
             </label>
             <select
               value={selectedCluster}
@@ -512,6 +619,9 @@ export default function ResellerProductAuth() {
               }}
               className="w-full px-3 py-2 text-xs bg-bg border border-border rounded-lg text-text-primary focus:outline-none focus:border-primary font-medium"
             >
+              {availableClusters.length === 0 && (
+                <option value="">No active clusters</option>
+              )}
               {availableClusters.map(c => (
                 <option key={c.id || c.cluster_id} value={c.id || c.cluster_id}>
                   {c.cluster_code}: {c.cluster_name} ({c.district_count} dists)
@@ -523,7 +633,7 @@ export default function ResellerProductAuth() {
           {/* District Filter (Optional Drilldown) */}
           <div>
             <label className="block text-[11px] font-bold uppercase tracking-wider text-text-secondary mb-1">
-              3. District Filter (Optional)
+              4. District Filter (Optional)
             </label>
             <select
               value={selectedDistrict}
@@ -542,7 +652,7 @@ export default function ResellerProductAuth() {
           {/* Status Filter */}
           <div>
             <label className="block text-[11px] font-bold uppercase tracking-wider text-text-secondary mb-1">
-              4. Store Status
+              5. Store Status
             </label>
             <select
               value={statusFilter}

@@ -619,8 +619,14 @@ export default function ManufacturingBrands({ moduleUniqueId }) {
                       <div className="relative w-12 h-12">
                         {brand.logo ? (
                           <img
-                            src={brand.logo}
+                            src={
+                              typeof brand.logo === 'string' && brand.logo.includes('res.cloudinary.com/') && brand.logo.includes('/upload/')
+                                ? brand.logo.replace('/upload/', '/upload/w_120,h_120,c_fit,q_auto,f_auto/')
+                                : brand.logo
+                            }
                             alt={brand.brand_name}
+                            loading="lazy"
+                            decoding="async"
                             className="w-full h-full object-contain aspect-square rounded-xl bg-white border border-border shadow-sm p-1"
                           />
                         ) : (

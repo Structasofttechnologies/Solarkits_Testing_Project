@@ -1,4 +1,13 @@
 const mongoose = require('mongoose');
+const NodeCache = require('node-cache');
+const leadSourcesCache = new NodeCache({ stdTTL: 600, checkperiod: 120, useClones: false, maxKeys: 10 });
+const LEAD_SOURCES_SWR_MS = 120_000;
+let leadSourcesInFlight = null;
+
+const warnSegGroup = (queryName, fallback = []) => (err) => {
+  console.warn(`[SegmentGroups] ${queryName} failed:`, err?.message || err);
+  return fallback;
+};
 const { MarketingSegment, MarketingSegmentContact } = require('../models');
 const {
   EpcAccount,
@@ -217,33 +226,69 @@ const syncMissingContactClusters = async (resolver, segmentIdFilter = null) => {
   }
 };
 
-const getLeadSources = async (req, res) => {
-  try {
-    const { CONVERTED_EPC_LEAD_MATCH } = require('../services/audience.service');
+const computeEpcLeadSources = (convertedEpcLeadMatch) => {
+  if (leadSourcesInFlight) return leadSourcesInFlight;
+  const safeToString = (field) => ({
+    $convert: { input: { $ifNull: [field, ''] }, to: 'string', onError: '', onNull: '' }
+  });
 
-    // Scoped EPC lead sources with live counts for EPC Campaign Audience Inclusion
-    if (req.query?.scope === 'epc_leads') {
-      const [leads, adminEpcs, convertedMarketingLeads] = await Promise.all([
-        WebsiteEpcLead
-          ? WebsiteEpcLead.find({ deleted_at: null })
-            .select('lead_source source email phone mobile_number')
-            .lean()
-            .catch(() => [])
-          : [],
-        EpcCompany
-          ? EpcCompany.find({ deleted_at: null })
-            .select('source email mobile_number')
-            .lean()
-            .catch(() => [])
-          : [],
-        LeadMaster
-          ? LeadMaster.find(CONVERTED_EPC_LEAD_MATCH)
-            .select('lead_source email mobile_number')
-            .lean()
-            .catch(() => [])
-          : []
-      ]);
-
+  leadSourcesInFlight = Promise.all([
+    WebsiteEpcLead
+      ? WebsiteEpcLead.find({ deleted_at: null })
+        .select('lead_source source email phone mobile_number')
+        .lean()
+        .catch(warnSegGroup('computeEpcLeadSources.WebsiteEpcLead', []))
+      : [],
+    EpcCompany
+      ? EpcCompany.aggregate([
+        { $match: { deleted_at: null } },
+        {
+          $project: {
+            _id: 0,
+            src: {
+              $let: {
+                vars: { s: { $trim: { input: safeToString('$source') } } },
+                in: { $cond: [{ $eq: ['$$s', ''] }, 'government', '$$s'] }
+              }
+            },
+            hasEmail: {
+              $cond: [
+                { $regexMatch: { input: safeToString('$email'), regex: '@' } },
+                1,
+                0
+              ]
+            },
+            hasPhone: {
+              $cond: [
+                { $regexMatch: { input: safeToString('$mobile_number'), regex: '^(\\D*\\d){10,}' } },
+                1,
+                0
+              ]
+            }
+          }
+        },
+        {
+          $group: {
+            _id: '$src',
+            count: { $sum: 1 },
+            email_count: { $sum: '$hasEmail' },
+            phone_count: { $sum: '$hasPhone' }
+          }
+        }
+      ]).catch(warnSegGroup('computeEpcLeadSources.EpcCompanyAgg', []))
+      : [],
+    LeadMaster
+      ? LeadMaster.find(convertedEpcLeadMatch)
+        .select('lead_source email mobile_number gst_number milestones')
+        .lean()
+        .then((rows) => {
+          const { isConvertedEpcLead } = require('../services/audience.service');
+          return rows.filter(isConvertedEpcLead);
+        })
+        .catch(warnSegGroup('computeEpcLeadSources.LeadMaster', []))
+      : []
+  ])
+    .then(([leads, adminEpcAgg, convertedMarketingLeads]) => {
       const sourceLabelMap = {
         portal: 'Website Bulk Inquiry (Portal)',
         'solar-store-bulk-banner': 'Solar Store Bulk Inquiry Banner',
@@ -259,9 +304,9 @@ const getLeadSources = async (req, res) => {
       };
 
       const bucketMap = new Map();
-      const bumpSource = (rawVal, emailVal, phoneVal) => {
+      const ensureBucket = (rawVal) => {
         const cleanVal = String(rawVal || '').trim();
-        if (!cleanVal) return;
+        if (!cleanVal) return null;
         const key = cleanVal.toLowerCase();
         if (!bucketMap.has(key)) {
           const pretty =
@@ -277,7 +322,12 @@ const getLeadSources = async (req, res) => {
             phone_count: 0
           });
         }
-        const entry = bucketMap.get(key);
+        return bucketMap.get(key);
+      };
+
+      const bumpSource = (rawVal, emailVal, phoneVal) => {
+        const entry = ensureBucket(rawVal);
+        if (!entry) return;
         entry.count += 1;
         if (emailVal && String(emailVal).includes('@')) entry.email_count += 1;
         if (phoneVal && String(phoneVal).replace(/\D/g, '').length >= 10) entry.phone_count += 1;
@@ -286,8 +336,12 @@ const getLeadSources = async (req, res) => {
       for (const row of leads) {
         bumpSource(row.lead_source || row.source || 'portal', row.email, row.phone || row.mobile_number);
       }
-      for (const row of adminEpcs) {
-        bumpSource(row.source || 'government', row.email, row.mobile_number);
+      for (const row of adminEpcAgg) {
+        const entry = ensureBucket(row._id || 'government');
+        if (!entry) continue;
+        entry.count += Number(row.count || 0);
+        entry.email_count += Number(row.email_count || 0);
+        entry.phone_count += Number(row.phone_count || 0);
       }
       for (const row of convertedMarketingLeads) {
         bumpSource('lead_marketing_converted_epc', row.email, row.mobile_number);
@@ -296,6 +350,48 @@ const getLeadSources = async (req, res) => {
       const sources = Array.from(bucketMap.values()).sort(
         (a, b) => b.count - a.count || a.label.localeCompare(b.label)
       );
+      leadSourcesCache.set('epc_leads', { sources, fetchedAt: Date.now() });
+      return sources;
+    })
+    .finally(() => {
+      leadSourcesInFlight = null;
+    });
+
+  return leadSourcesInFlight;
+};
+
+const warmLeadSourcesCache = async () => {
+  const { CONVERTED_EPC_LEAD_MATCH } = require('../services/audience.service');
+  return computeEpcLeadSources(CONVERTED_EPC_LEAD_MATCH);
+};
+
+const invalidateLeadSourcesCache = () => {
+  leadSourcesCache.flushAll();
+};
+
+const notifyAudienceWrite = () => {
+  try {
+    require('./marketing.controller').invalidateAudiencePreviewCache?.();
+  } catch (err) {
+    console.warn('[SegmentGroups] notifyAudienceWrite failed:', err?.message || err);
+  }
+};
+
+const getLeadSources = async (req, res) => {
+  try {
+    const { CONVERTED_EPC_LEAD_MATCH } = require('../services/audience.service');
+
+    // Scoped EPC lead sources with live counts for EPC Campaign Audience Inclusion
+    if (req.query?.scope === 'epc_leads') {
+      const refresh = req.query?.refresh === 'true';
+      const cached = leadSourcesCache.get('epc_leads');
+      if (!refresh && cached) {
+        if (Date.now() - cached.fetchedAt > LEAD_SOURCES_SWR_MS) {
+          computeEpcLeadSources(CONVERTED_EPC_LEAD_MATCH).catch((err) => console.warn('[SegmentGroups] SWR leadSources refresh failed:', err?.message || err));
+        }
+        return res.json({ success: true, data: cached.sources });
+      }
+      const sources = await computeEpcLeadSources(CONVERTED_EPC_LEAD_MATCH);
       return res.json({ success: true, data: sources });
     }
 
@@ -1129,6 +1225,7 @@ const deleteSegment = async (req, res) => {
       { segment_id: id, deleted_at: null },
       { $set: { deleted_at: now, is_admin_deleted: true } }
     );
+    notifyAudienceWrite();
 
     res.json({ success: true, message: 'Segment group deleted successfully.' });
   } catch (error) {
@@ -1639,6 +1736,7 @@ const uploadSegmentCsv = async (req, res) => {
     await segment.save();
     await recalculateSegmentStats([segment._id]);
     const refreshedSegment = await MarketingSegment.findById(segment._id).lean();
+    notifyAudienceWrite();
 
     const duplicatesSkipped =
       skippedRegisteredEpcs +
@@ -1693,6 +1791,7 @@ const deleteSegmentContact = async (req, res) => {
     }
 
     await recalculateSegmentStats([id]);
+    notifyAudienceWrite();
     res.json({ success: true, message: 'Contact removed from segment.' });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -1733,6 +1832,7 @@ const clearSegmentContacts = async (req, res) => {
     }
 
     await recalculateSegmentStats([id]);
+    notifyAudienceWrite();
     res.json({
       success: true,
       cleared_count: result.modifiedCount || 0,
@@ -1763,6 +1863,7 @@ const syncVerifiedEpcsWithSegments = async (req, res) => {
   try {
     const { segment_id = null } = req.body || {};
     const result = await reconcileSegmentLeadsWithVerifiedEpcs(segment_id);
+    notifyAudienceWrite();
     res.json({ success: true, ...result });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -1786,6 +1887,8 @@ module.exports = {
   deleteSegmentContact,
   clearSegmentContacts,
   syncVerifiedEpcsWithSegments,
+  warmLeadSourcesCache,
+  invalidateLeadSourcesCache,
   matchHeaderToDbField,
   cleanGeoToken,
   cleanStateToken,

@@ -158,10 +158,18 @@ export default function ProductModal({ moduleUniqueId, isOpen, onClose, editingP
         const nonVariantAttrs = attrs.filter(attr => attr.is_variant === 0);
         setNonVariantAttributes(nonVariantAttrs);
 
-        for (const attr of nonVariantAttrs) {
-          if (attr.data_type === "dropdown" || attr.data_type === "multiselect") await fetchAttributeValuesById(attr.id);
-          if (attr.data_type === "number" && attr.unit_group_id) await fetchUnitsForGroup(attr.unit_group_id);
-        }
+        await Promise.all(
+          nonVariantAttrs.flatMap((attr) => {
+            const tasks = [];
+            if (attr.data_type === "dropdown" || attr.data_type === "multiselect") {
+              tasks.push(fetchAttributeValuesById(attr.id));
+            }
+            if (attr.data_type === "number" && attr.unit_group_id) {
+              tasks.push(fetchUnitsForGroup(attr.unit_group_id));
+            }
+            return tasks;
+          })
+        );
         // Return attrs so the caller can seed initial values or restore draft
         return nonVariantAttrs;
       }

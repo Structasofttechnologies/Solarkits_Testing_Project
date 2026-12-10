@@ -39,7 +39,12 @@ const schema = new mongoose.Schema(
     body_text: { type: String },
     footer_text: { type: String },
     buttons: [buttonSchema],
-    wa_status: { type: String, enum: ['APPROVED', 'PENDING', 'REJECTED', 'DRAFT'], default: 'APPROVED' },
+    wa_status: { type: String, enum: ['APPROVED', 'PENDING', 'REJECTED', 'PAUSED', 'DISABLED', 'DRAFT'], default: 'DRAFT' },
+    meta_template_id: { type: String, default: null, trim: true },
+    rejection_reason: { type: String, default: null, trim: true },
+    last_synced_at: { type: Date, default: null },
+    version: { type: Number, default: 1 },
+    sample_values: { type: mongoose.Schema.Types.Mixed, default: {} },
 
     // Dynamic variable tokens: e.g. ['{{name}}', '{{company}}', '{{kit_name}}', '{{price}}']
     dynamic_variables: [{ type: String }],
@@ -52,6 +57,7 @@ const schema = new mongoose.Schema(
     last_tested_at: { type: Date, default: null },
     last_test_target: { type: String, default: null },
     last_error: { type: String, default: null },
+    last_error_source: { type: String, enum: ['test', 'submit', null], default: null },
 
     created_by: { type: mongoose.Schema.Types.ObjectId, ref: 'cms_users', default: null }
   },
@@ -64,6 +70,8 @@ const schema = new mongoose.Schema(
 );
 
 schema.index({ channel: 1, purpose: 1, sub_heading: 1 });
+schema.index({ created_at: -1 });
+schema.index({ channel: 1, is_active: 1, created_at: -1 });
 
 schema.virtual('id').get(function () {
   return this._id;

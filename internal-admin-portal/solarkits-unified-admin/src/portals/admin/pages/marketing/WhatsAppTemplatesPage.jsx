@@ -1,21 +1,23 @@
 import React, { useState, useEffect } from 'react';
 import {
   FaWhatsapp, FaPlus, FaCheckCircle, FaMobileAlt, FaDesktop,
-  FaTimes, FaTrash, FaEdit, FaPaperPlane, FaExclamationTriangle
+  FaTimes, FaTrash, FaEdit, FaPaperPlane, FaExclamationTriangle,
+  FaSync, FaCloudUploadAlt, FaDownload, FaUpload
 } from 'react-icons/fa';
 import WhatsAppStudio from './components/WhatsAppStudio';
 import { buildCreativeFromPurposeSubHeading } from './services/emailTemplateGenerator';
 import { fetchPurposeConfigs } from './services/marketingDataService';
 import { marketingHttp, extractApiError } from './services/marketingApi';
+import { cachedGet } from '../../utils/cachedGet';
 
 const DEFAULT_WA_MODAL = {
   templateDisplayName: '',
   waTemplateName: '',
   purpose: 'product_promotion',
   sub_heading: 'Marketing & Promotional',
-  language: 'en',
+  language: 'en_US',
   category: 'MARKETING',
-  waStatus: 'APPROVED',
+  waStatus: 'DRAFT',
   ctaText: 'View Solar Kits',
   couponCode: '',
   discountValue: 0,
@@ -51,17 +53,33 @@ export default function WhatsAppTemplatesPage() {
 
   const [testTargetPhone, setTestTargetPhone] = useState('');
   const [testingId, setTestingId] = useState(null);
+  const [syncingMeta, setSyncingMeta] = useState(false);
+  const [submittingId, setSubmittingId] = useState(null);
+  const [translating, setTranslating] = useState(false);
   const [banner, setBanner] = useState(null);
+
+  const REGION_LANGUAGES = [
+    { code: 'en_US', label: 'English (Pan-India Default)' },
+    { code: 'hi', label: 'Hindi (North & Central India)' },
+    { code: 'gu', label: 'Gujarati (Gujarat)' },
+    { code: 'mr', label: 'Marathi (Maharashtra & Goa)' },
+    { code: 'ta', label: 'Tamil (Tamil Nadu)' },
+    { code: 'te', label: 'Telugu (Telangana & AP)' },
+    { code: 'kn', label: 'Kannada (Karnataka)' },
+    { code: 'ml', label: 'Malayalam (Kerala)' },
+    { code: 'bn', label: 'Bengali (West Bengal)' },
+    { code: 'pa', label: 'Punjabi (Punjab)' }
+  ];
 
   const loadTemplates = async () => {
     setLoading(true);
     try {
-      const [res, meta] = await Promise.all([
-        marketingHttp.get('/templates?channel=whatsapp'),
+      const [resData, meta] = await Promise.all([
+        cachedGet('/templates', { params: { channel: 'whatsapp', summary: 'true' }, client: marketingHttp, ttlMs: 120000 }),
         fetchPurposeConfigs(false)
       ]);
-      if (res.data?.success) {
-        setTemplates(res.data.data || []);
+      if (resData?.success) {
+        setTemplates(resData.data || []);
         setSelectedIdx(0);
       }
       if (Array.isArray(meta?.purposes)) setPurposeConfigs(meta.purposes);
@@ -120,11 +138,12 @@ export default function WhatsAppTemplatesPage() {
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '_')
       .replace(/^_|_$/g, '');
+    const suffix = `v${Math.floor(Date.now() / 1000) % 10000}`;
     return {
       ...prevState,
       purpose: nextPurpose,
       sub_heading: built.resolvedSubHeading,
-      waTemplateName: prevState.waTemplateName || `solarkits_${baseName.slice(0, 40)}`,
+      waTemplateName: prevState.waTemplateName || `sk_${baseName.slice(0, 32)}_${suffix}`,
       ctaText: built.ctaText,
       destinationUrl: built.destinationUrl,
       customCreative: {
@@ -161,7 +180,7 @@ export default function WhatsAppTemplatesPage() {
           mediaDetails: tmpl.header_media_url ? { url: tmpl.header_media_url, name: 'Uploaded Header' } : null,
           buttons: (tmpl.buttons || []).map((b, i) => ({
             id: `btn_${i}`,
-            type: b.type === 'PHONE_NUMBER' ? 'call' : 'url',
+            type: b.type === 'PHONE_NUMBER' ? 'call' : b.type === 'QUICK_REPLY' ? 'quick_reply' : 'url',
             text: b.text,
             url: b.url,
             phone: b.phone_number
@@ -175,9 +194,51 @@ export default function WhatsAppTemplatesPage() {
   const handleSaveTemplate = async () => {
     const wa = modalFormData.customCreative?.whatsapp || {};
     const displayName = modalFormData.templateDisplayName?.trim() || 'WhatsApp Campaign Template';
-    const metaName =
-      modalFormData.waTemplateName?.trim().toLowerCase().replace(/[^a-z0-9_]/g, '_') ||
-      displayName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+    const rawMetaName = modalFormData.waTemplateName?.trim() || '';
+    if (!rawMetaName || !/^[a-z0-9_]+$/.test(rawMetaName)) {
+      setBanner({ type: 'error', text: 'Meta Template Name sirf lowercase letters, numbers aur underscore (_) me hona chahiye (snake_case).' });
+      return;
+    }
+    const bodyText = wa.body || '';
+    if (!bodyText.trim()) {
+      setBanner({ type: 'error', text: 'WhatsApp template body text likhna zaroori hai.' });
+      return;
+    }
+    if (bodyText.length > 1024) {
+      setBanner({ type: 'error', text: `Meta WhatsApp limit 1024 characters hai (abhi ${bodyText.length} chars hain).` });
+      return;
+    }
+    const strippedVars = bodyText.replace(/\{\{[a-zA-Z0-9_]+\}\}/g, '');
+    if (strippedVars.includes('{') || strippedVars.includes('}')) {
+      setBanner({ type: 'error', text: 'Message me variable format galat/adhoora hai — sirf {{variable_name}} ya {{1}} format use karein.' });
+      return;
+    }
+    for (const b of wa.buttons || []) {
+      if (b.type === 'url') {
+        const u = String(b.url || '').trim();
+        const isVarUrl = /^\{\{(tracking_url|checkout_link)\}\}$/i.test(u);
+        if (!isVarUrl && !/^https:\/\/[^\s/$.?#].[^\s]*$/i.test(u)) {
+          setBanner({ type: 'error', text: `Button "${b.text || 'URL'}" ka URL https:// se start hona chahiye.` });
+          return;
+        }
+      }
+      if (b.type === 'call') {
+        const p = String(b.phone || '').replace(/[\s-]/g, '');
+        if (!/^\+[1-9]\d{9,14}$/.test(p)) {
+          setBanner({ type: 'error', text: `Button "${b.text || 'Call'}" me country code (+91...) ke sath valid phone number daalein.` });
+          return;
+        }
+      }
+    }
+    const lang = modalFormData.language || 'en_US';
+    const dupFound = templates.find(
+      (t) => t._id !== editingId && String(t.wa_template_name || '') === rawMetaName && String(t.language || 'en_US') === lang
+    );
+    if (dupFound) {
+      setBanner({ type: 'error', text: `Template name "${rawMetaName}" (${lang}) pehle se save hai. Naya unique snake_case naam daalein.` });
+      return;
+    }
+    const metaName = rawMetaName;
 
     setSaving(true);
     setBanner(null);
@@ -189,18 +250,18 @@ export default function WhatsAppTemplatesPage() {
         sub_heading: modalFormData.sub_heading || 'Marketing & Promotional',
         type: /transactional/i.test(modalFormData.sub_heading || '') ? 'utility' : 'marketing',
         wa_template_name: metaName,
-        language: modalFormData.language || 'en',
+        language: modalFormData.language || 'en_US',
         category: modalFormData.category || 'MARKETING',
-        wa_status: modalFormData.waStatus || 'APPROVED',
+        wa_status: 'DRAFT',
         header_type: wa.mediaType === 'image' ? 'IMAGE' : wa.mediaType === 'document' ? 'DOCUMENT' : 'NONE',
         header_media_url: wa.mediaDetails?.url || '',
         body_text: wa.body || '',
         footer_text: wa.footerText || platformProfile?.contactPhone ? `SolarKits India | WhatsApp: ${platformProfile?.contactPhone || '+91 77779 39842'}` : 'SolarKits India | WhatsApp: +91 77779 39842',
         buttons: (wa.buttons || []).map((b) => ({
-          type: b.type === 'call' ? 'PHONE_NUMBER' : 'URL',
-          text: b.text,
-          url: b.url || undefined,
-          phone_number: b.phone || undefined
+          type: b.type === 'call' ? 'PHONE_NUMBER' : b.type === 'quick_reply' ? 'QUICK_REPLY' : 'URL',
+          text: String(b.text || '').slice(0, 25),
+          url: b.type === 'url' ? (b.url || undefined) : undefined,
+          phone_number: b.type === 'call' ? (b.phone || undefined) : undefined
         })),
         blocks_json: modalFormData
       };
@@ -222,14 +283,11 @@ export default function WhatsAppTemplatesPage() {
     }
   };
 
-  const handleStatusToggle = async (tmpl) => {
-    const nextStatus = tmpl.wa_status === 'APPROVED' ? 'DRAFT' : 'APPROVED';
-    try {
-      await marketingHttp.patch(`/templates/${tmpl._id}/status`, { wa_status: nextStatus });
-      await loadTemplates();
-    } catch (err) {
-      setBanner({ type: 'error', text: extractApiError(err, 'Failed to update status') });
-    }
+  const handleStatusToggle = () => {
+    setBanner({
+      type: 'info',
+      text: 'Approval status sirf Meta se aata hai — "Submit to Meta" aur "Sync from Meta" buttons use karein.'
+    });
   };
 
   const handleDelete = async (tmpl) => {
@@ -265,6 +323,143 @@ export default function WhatsAppTemplatesPage() {
     }
   };
 
+  const handleSyncFromMeta = async () => {
+    setSyncingMeta(true);
+    setBanner({ type: 'info', text: 'Syncing WhatsApp templates & live approval statuses from Meta...' });
+    try {
+      const res = await marketingHttp.post('/templates/sync-meta');
+      const d = res.data || {};
+      if (d.success) {
+        setBanner({ type: 'success', text: `Synced ${d.totalMetaTemplates} Meta templates (${d.created} new, ${d.updated} updated).` });
+        await loadTemplates();
+      } else {
+        setBanner({ type: 'error', text: d.error || 'Meta sync failed' });
+      }
+    } catch (err) {
+      setBanner({ type: 'error', text: extractApiError(err, 'Meta template sync failed') });
+    } finally {
+      setSyncingMeta(false);
+    }
+  };
+
+  const handleSuggestTranslation = async () => {
+    const wa = modalFormData.customCreative?.whatsapp || {};
+    if (!wa.body?.trim()) {
+      setBanner({ type: 'error', text: 'Pehle template body text likhein, fir translate karein.' });
+      return;
+    }
+    if (!modalFormData.language || modalFormData.language.startsWith('en')) {
+      setBanner({ type: 'info', text: 'Pehle koi regional language (Hindi, Gujarati, Marathi, etc.) select karein.' });
+      return;
+    }
+    setTranslating(true);
+    try {
+      const res = await marketingHttp.post('/templates/suggest-translation', {
+        body_text: wa.body,
+        target_language: modalFormData.language,
+        button_texts: (wa.buttons || []).map((b) => b.text || '')
+      });
+      const d = res.data || {};
+      if (d.success) {
+        setModalFormData((prev) => ({
+          ...prev,
+          customCreative: {
+            ...prev.customCreative,
+            whatsapp: {
+              ...(prev.customCreative?.whatsapp || {}),
+              body: d.translatedBody || wa.body,
+              buttons: (wa.buttons || []).map((b, i) => ({
+                ...b,
+                text: d.translatedButtons?.[i] || b.text
+              }))
+            }
+          }
+        }));
+        const warnNote = Array.isArray(d.buttonWarnings) && d.buttonWarnings.length > 0
+          ? ` (Note: ${d.buttonWarnings.join('; ')})`
+          : '';
+        setBanner({ type: d.buttonWarnings?.length ? 'info' : 'success', text: `${d.languageLabel} me translation suggest ho gaya hai — review/edit karke Save & Submit to Meta karein.${warnNote}` });
+      }
+    } catch (err) {
+      setBanner({ type: 'error', text: extractApiError(err, 'Translation suggestion failed') });
+    } finally {
+      setTranslating(false);
+    }
+  };
+
+  const handleSubmitToMeta = async (tmpl) => {
+    setSubmittingId(tmpl._id);
+    setBanner({ type: 'info', text: `Submitting "${tmpl.wa_template_name || tmpl.name}" directly to Meta for approval...` });
+    try {
+      const res = await marketingHttp.post(`/templates/${tmpl._id}/submit-meta`);
+      const d = res.data || {};
+      if (d.success) {
+        setBanner({ type: 'success', text: `Submitted "${d.name}" to Meta! Live status: ${d.status}.` });
+        await loadTemplates();
+      } else {
+        setBanner({ type: 'error', text: `Meta Submit Failed [${d.errorCode || 'META_ERROR'}]: ${d.error}` });
+      }
+    } catch (err) {
+      setBanner({ type: 'error', text: extractApiError(err, 'Meta template submit failed') });
+    } finally {
+      setSubmittingId(null);
+    }
+  };
+
+  const handleExportTemplatesJson = () => {
+    const exportList = templates.map((t) => ({
+      name: t.name,
+      channel: 'whatsapp',
+      purpose: t.purpose,
+      sub_heading: t.sub_heading,
+      type: t.type,
+      wa_template_name: t.wa_template_name,
+      language: t.language,
+      category: t.category,
+      wa_status: t.wa_status,
+      meta_template_id: t.meta_template_id || null,
+      header_type: t.header_type || 'NONE',
+      header_text: t.header_text || '',
+      header_media_url: t.header_media_url || '',
+      body_text: t.body_text || '',
+      footer_text: t.footer_text || '',
+      buttons: t.buttons || [],
+      is_active: t.is_active !== false
+    }));
+    const blob = new Blob([JSON.stringify(exportList, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `solarkits_whatsapp_templates_${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setBanner({ type: 'success', text: `Exported ${exportList.length} WhatsApp templates as JSON!` });
+  };
+
+  const handleImportTemplatesJson = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const list = Array.isArray(parsed) ? parsed : [parsed];
+      let imported = 0;
+      for (const item of list) {
+        if (!item?.name && !item?.wa_template_name) continue;
+        await marketingHttp.post('/templates', {
+          ...item,
+          channel: 'whatsapp'
+        });
+        imported += 1;
+      }
+      setBanner({ type: 'success', text: `Imported ${imported} WhatsApp templates into this database! Click "Sync from Meta" to verify live Meta statuses.` });
+      await loadTemplates();
+    } catch (err) {
+      setBanner({ type: 'error', text: extractApiError(err, 'Invalid JSON file or import failed') });
+    }
+  };
+
   return (
     <div className="space-y-6 text-slate-800 dark:text-slate-100 w-full">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -277,12 +472,34 @@ export default function WhatsAppTemplatesPage() {
           <p className="text-sm text-slate-500">Create, edit, approve internally, and test live WhatsApp templates stored in MongoDB.</p>
         </div>
 
-        <button
-          onClick={openCreateModal}
-          className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-2 cursor-pointer shadow-md shadow-emerald-500/20"
-        >
-          <FaPlus /> Design New Meta Template
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportTemplatesJson}
+            disabled={templates.length === 0}
+            className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            <FaDownload /> Export JSON
+          </button>
+          <label className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer">
+            <FaUpload /> Import JSON
+            <input type="file" accept=".json,application/json" onChange={handleImportTemplatesJson} className="hidden" />
+          </label>
+          <button
+            type="button"
+            disabled={syncingMeta}
+            onClick={handleSyncFromMeta}
+            className="px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-slate-700 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-2 cursor-pointer disabled:opacity-50"
+          >
+            <FaSync className={syncingMeta ? 'animate-spin' : ''} /> {syncingMeta ? 'Syncing...' : 'Sync from Meta'}
+          </button>
+          <button
+            onClick={openCreateModal}
+            className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-2 cursor-pointer shadow-md shadow-emerald-500/20"
+          >
+            <FaPlus /> Design New Meta Template
+          </button>
+        </div>
       </div>
 
       {banner && (
@@ -367,21 +584,49 @@ export default function WhatsAppTemplatesPage() {
                         </span>
                       )}
                     </div>
-                    <button
-                      type="button"
-                      onClick={(e) => { e.stopPropagation(); handleStatusToggle(t); }}
-                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold cursor-pointer ${t.wa_status === 'APPROVED' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
-                        }`}
+                    <span
+                      title={t.meta_template_id ? `Meta ID: ${t.meta_template_id}` : 'Not submitted to Meta yet'}
+                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                        t.wa_status === 'APPROVED' && t.meta_template_id
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : t.wa_status === 'PENDING'
+                            ? 'bg-blue-100 text-blue-800'
+                            : t.wa_status === 'REJECTED'
+                              ? 'bg-rose-100 text-rose-800'
+                              : 'bg-amber-100 text-amber-800'
+                      }`}
                     >
-                      <FaCheckCircle className="w-2.5 h-2.5" /> {t.wa_status || 'DRAFT'}
-                    </button>
+                      <FaCheckCircle className="w-2.5 h-2.5" />
+                      {t.wa_status === 'APPROVED' && t.meta_template_id
+                        ? 'APPROVED (Meta)'
+                        : t.wa_status === 'PENDING'
+                          ? 'PENDING (Meta)'
+                          : t.wa_status === 'REJECTED'
+                            ? 'REJECTED'
+                            : 'DRAFT (Not on Meta)'}
+                    </span>
                   </div>
                   <div className="font-mono text-[10px] font-bold text-slate-400 mb-1">{t.wa_template_name || t.name}</div>
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white mb-1">{t.name}</h3>
                   <p className="text-xs text-slate-500 line-clamp-2 mb-3">{t.body_text}</p>
-                  {t.last_error && <p className="text-[11px] text-rose-600 mb-2">Last Test Error: {t.last_error}</p>}
+                  {t.rejection_reason && <p className="text-[11px] text-rose-600 mb-1">Meta Rejection: {t.rejection_reason}</p>}
+                  {t.last_error && (
+                    <p className="text-[11px] text-rose-600 mb-2">
+                      {t.last_error_source === 'submit' ? 'Last Meta Submit Error:' : 'Last Test Error:'} {t.last_error}
+                    </p>
+                  )}
 
                   <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-700" onClick={(e) => e.stopPropagation()}>
+                    {!(t.wa_status === 'APPROVED' && t.meta_template_id) && (
+                      <button
+                        type="button"
+                        disabled={submittingId === t._id}
+                        onClick={() => handleSubmitToMeta(t)}
+                        className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        <FaCloudUploadAlt className="w-3.5 h-3.5" /> {submittingId === t._id ? 'Submitting...' : 'Submit to Meta'}
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={testingId === t._id}
@@ -523,7 +768,27 @@ export default function WhatsAppTemplatesPage() {
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs font-bold text-slate-600 mb-1">Meta Template Name (snake_case) *</label>
-                <input type="text" value={modalFormData.waTemplateName} onChange={(e) => setModalFormData({ ...modalFormData, waTemplateName: e.target.value })} placeholder="e.g. solarkits_5kw_promo" className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-mono" />
+                {(() => {
+                  const nm = modalFormData.waTemplateName || '';
+                  const badSnake = Boolean(nm) && !/^[a-z0-9_]+$/.test(nm);
+                  const lang = modalFormData.language || 'en_US';
+                  const dupExists = Boolean(nm) && templates.some((t) => t._id !== editingId && t.wa_template_name === nm && (t.language || 'en_US') === lang);
+                  return (
+                    <>
+                      <input
+                        type="text"
+                        value={nm}
+                        onChange={(e) => setModalFormData({ ...modalFormData, waTemplateName: e.target.value })}
+                        placeholder="e.g. solarkits_5kw_promo"
+                        className={`w-full px-3 py-2 rounded-xl border bg-slate-50 dark:bg-slate-900 text-xs font-mono outline-none ${
+                          badSnake || dupExists ? 'border-rose-500 ring-2 ring-rose-500/20' : 'border-slate-300 dark:border-slate-700'
+                        }`}
+                      />
+                      {badSnake && <p className="text-[10px] font-semibold text-rose-600 mt-1">Sirf lowercase (a-z), numbers (0-9) aur _ allowed hai.</p>}
+                      {!badSnake && dupExists && <p className="text-[10px] font-semibold text-rose-600 mt-1">Ye naam ({lang}) pehle se maujood hai — unique naam daalein.</p>}
+                    </>
+                  );
+                })()}
               </div>
               <div>
                 <label className="block text-xs font-bold text-slate-600 mb-1">Category</label>
@@ -533,11 +798,25 @@ export default function WhatsAppTemplatesPage() {
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1">Status</label>
-                <select value={modalFormData.waStatus} onChange={(e) => setModalFormData({ ...modalFormData, waStatus: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-semibold">
-                  <option value="APPROVED">APPROVED</option>
-                  <option value="PENDING">PENDING</option>
-                  <option value="DRAFT">DRAFT</option>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-bold text-slate-600">Region / Language *</label>
+                  <button
+                    type="button"
+                    disabled={translating}
+                    onClick={handleSuggestTranslation}
+                    className="text-[10px] font-bold text-indigo-600 hover:underline cursor-pointer disabled:opacity-50"
+                  >
+                    {translating ? 'Translating...' : '✨ Suggest Translation'}
+                  </button>
+                </div>
+                <select
+                  value={modalFormData.language || 'en_US'}
+                  onChange={(e) => setModalFormData({ ...modalFormData, language: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-semibold cursor-pointer"
+                >
+                  {REGION_LANGUAGES.map((rl) => (
+                    <option key={rl.code} value={rl.code}>{rl.label} ({rl.code})</option>
+                  ))}
                 </select>
               </div>
             </div>

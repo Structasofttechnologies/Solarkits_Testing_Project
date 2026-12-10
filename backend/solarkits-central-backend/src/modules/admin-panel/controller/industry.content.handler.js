@@ -112,7 +112,7 @@ const list_content = async (req, res) => {
       mediaByContent[cid].push({ ...m, id: m._id });
     });
 
-    const data = activeItems.map(item => {
+    const data = items.map(item => {
       const contentMedia = mediaByContent[item._id.toString()] || [];
       const primaryMedia = contentMedia.find(m => m.is_primary) || contentMedia[0] || null;
       const thumbnail = primaryMedia?.thumbnail_url || primaryMedia?.poster_url || primaryMedia?.url || null;
@@ -1223,7 +1223,7 @@ const list_public_content = async (req, res) => {
       mediaByContent[cid].push({ ...m, id: m._id });
     });
 
-    const data = activeItems.map(item => {
+    const data = items.map(item => {
       const contentMedia = mediaByContent[item._id.toString()] || [];
       const primaryMedia = contentMedia.find(m => m.is_primary) || contentMedia[0] || null;
       const thumbnail = primaryMedia?.thumbnail_url || primaryMedia?.poster_url || primaryMedia?.url || null;

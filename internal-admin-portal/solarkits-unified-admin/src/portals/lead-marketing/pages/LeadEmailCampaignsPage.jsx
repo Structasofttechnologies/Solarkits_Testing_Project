@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import WhatsAppRegionLanguagePanel from '../../admin/pages/marketing/components/WhatsAppRegionLanguagePanel';
 import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import {
   FaEnvelopeOpenText,
@@ -65,6 +66,8 @@ const buildDefaultLeadForm = () => ({
   whatsapp_template_id: '',
   wa_template_name: '',
   wa_template_language: 'en',
+  wa_language_mode: 'fixed',
+  wa_state_language_map: {},
   whatsapp_body_override: '',
   subject: '',
   preview_text: '',
@@ -325,8 +328,9 @@ export default function LeadEmailCampaignsPage() {
     try {
       const payload =
         form.audience_mode === 'manual'
-          ? { manual_lead_ids: form.manual_lead_ids }
+          ? { manual_lead_ids: form.manual_lead_ids, channel: form.channel || 'email' }
           : {
+            channel: form.channel || 'email',
             target_primary_segments: form.target_primary_segments,
             target_subgroup_ids: form.target_subgroup_ids,
             target_group_ids: form.target_group_ids,
@@ -512,6 +516,8 @@ export default function LeadEmailCampaignsPage() {
         whatsapp_template_id: form.whatsapp_template_id || null,
         wa_template_name: form.wa_template_name || '',
         wa_template_language: form.wa_template_language || 'en',
+        wa_language_mode: form.wa_language_mode || 'fixed',
+        wa_state_language_map: form.wa_state_language_map || {},
         whatsapp_body_override: form.whatsapp_body_override || '',
         subject: form.subject.trim(),
         preview_text: form.preview_text,
@@ -563,6 +569,8 @@ export default function LeadEmailCampaignsPage() {
       whatsapp_template_id: String(camp.whatsapp_template_id || ''),
       wa_template_name: camp.wa_template_name || '',
       wa_template_language: camp.wa_template_language || 'en',
+      wa_language_mode: camp.wa_language_mode || 'fixed',
+      wa_state_language_map: camp.wa_state_language_map || {},
       whatsapp_body_override: camp.whatsapp_body_override || '',
       campaign_name: camp.campaign_name || '',
       purpose_id: camp.purpose_id || prev.purpose_id || '',
@@ -779,9 +787,20 @@ export default function LeadEmailCampaignsPage() {
                 {visibleCampaigns.map((c) => (
                   <tr key={c._id} className="hover:bg-slate-50 dark:hover:bg-slate-700/30">
                     <td className="px-4 py-3">
-                      <div className="font-mono text-[10px] text-teal-600 font-bold">{c.campaign_code}</div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-[10px] text-teal-600 font-bold">{c.campaign_code}</span>
+                        <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                          c.channel === 'whatsapp'
+                            ? 'bg-emerald-100 text-emerald-700'
+                            : c.channel === 'both'
+                              ? 'bg-indigo-100 text-indigo-700'
+                              : 'bg-slate-100 text-slate-600'
+                        }`}>
+                          {c.channel || 'email'}
+                        </span>
+                      </div>
                       <div className="font-bold text-slate-900 dark:text-white">{c.campaign_name}</div>
-                      <div className="text-[11px] text-slate-400">{c.campaign_category} • {c.subject}</div>
+                      <div className="text-[11px] text-slate-400">{c.campaign_category} • {c.channel === 'whatsapp' ? (c.wa_template_name || 'WhatsApp Template') : (c.subject || c.wa_template_name)}</div>
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap gap-1">
@@ -800,7 +819,12 @@ export default function LeadEmailCampaignsPage() {
                       </div>
                     </td>
                     <td className="px-4 py-3 text-right font-black">{c.total_target_leads || 0}</td>
-                    <td className="px-4 py-3 text-right">{c.delivered_count || 0} / {c.sent_count || 0}</td>
+                    <td className="px-4 py-3 text-right">
+                      <div className="font-bold">{c.delivered_count || 0} / {c.sent_count || 0}</div>
+                      {(c.failed_count || 0) > 0 && (
+                        <div className="text-[10px] font-bold text-rose-600">{c.failed_count} failed</div>
+                      )}
+                    </td>
                     <td className="px-4 py-3 text-right">
                       {c.unique_opens_count || 0} / {c.unique_clicks_count || 0}
                     </td>
@@ -1369,27 +1393,48 @@ export default function LeadEmailCampaignsPage() {
                     <div className="text-xl font-black text-amber-700 dark:text-amber-300">{audiencePreview.suppressed_skipped}</div>
                   </div>
                   <div className="p-3 rounded-xl bg-slate-100 dark:bg-slate-900">
-                    <div className="text-[10px] font-bold text-slate-500">No Email</div>
-                    <div className="text-xl font-black">{audiencePreview.no_email_skipped}</div>
+                    <div className="text-[10px] font-bold text-slate-500">
+                      {form.channel === 'whatsapp' ? 'No Phone' : 'No Email'}
+                    </div>
+                    <div className="text-xl font-black">
+                      {form.channel === 'whatsapp' ? (audiencePreview.no_phone_skipped || 0) : audiencePreview.no_email_skipped}
+                    </div>
                   </div>
                 </div>
 
                 <div className="text-[11px] text-slate-500">
-                  Unsubscribed and blocked emails are automatically stripped prior to campaign queue insertion.
+                  {form.channel === 'whatsapp'
+                    ? 'Only leads with valid phone numbers & no WhatsApp opt-out are included.'
+                    : form.channel === 'both'
+                      ? `Channel split: ${audiencePreview.email_eligible_count ?? 0} Email • ${audiencePreview.wa_eligible_count ?? 0} WhatsApp.`
+                      : 'Unsubscribed and blocked emails are automatically stripped prior to campaign queue insertion.'}
                 </div>
 
                 <div className="space-y-1.5 max-h-72 overflow-y-auto">
-                  {(audiencePreview.sample || []).map((row) => (
-                    <div key={row._id} className="p-2 rounded-xl bg-slate-50 dark:bg-slate-900 flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="font-bold truncate">{row.company_name}</div>
-                        <div className="text-[10px] text-slate-400 truncate">{row.email} • {row.state_name || 'India'}</div>
+                  {(audiencePreview.sample || []).map((row) => {
+                    const hasE = Boolean(row.email && String(row.email).includes('@'));
+                    const hasP = String(row.mobile_normalized || row.mobile_number || '').replace(/\D/g, '').length >= 10;
+                    return (
+                      <div key={row._id} className="p-2 rounded-xl bg-slate-50 dark:bg-slate-900 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-bold truncate">{row.company_name}</div>
+                          <div className="text-[10px] text-slate-400 truncate">
+                            {row.mobile_number || 'No Phone'} • {row.email || 'No Email'} • {row.state_name || 'India'}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                            hasE && hasP ? 'bg-emerald-100 text-emerald-700' : hasP ? 'bg-cyan-100 text-cyan-700' : 'bg-blue-100 text-blue-700'
+                          }`}>
+                            {hasE && hasP ? 'Email + WA' : hasP ? 'WA' : 'Email'}
+                          </span>
+                          <span className="font-mono text-[10px] text-slate-500">{row.lead_id}</span>
+                        </div>
                       </div>
-                      <span className="font-mono text-[10px] text-slate-500">{row.lead_id}</span>
-                    </div>
-                  ))}
+                    );
+                  })}
                   {(audiencePreview.sample || []).length === 0 && (
-                    <div className="text-center py-6 text-slate-400">No eligible email leads matched current criteria.</div>
+                    <div className="text-center py-6 text-slate-400">No eligible leads matched current criteria.</div>
                   )}
                 </div>
               </div>
@@ -1502,6 +1547,19 @@ export default function LeadEmailCampaignsPage() {
                         className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900"
                       />
                     </div>
+                    <WhatsAppRegionLanguagePanel
+                      waLanguageMode={form.wa_language_mode || 'fixed'}
+                      onChangeMode={(mode) => setForm((f) => ({ ...f, wa_language_mode: mode }))}
+                      stateLanguageMap={form.wa_state_language_map || {}}
+                      onChangeStateMap={(m) => setForm((f) => ({ ...f, wa_state_language_map: m }))}
+                      targetStates={form.state_names || []}
+                      approvedLanguages={
+                        (meta.whatsapp_templates || [])
+                          .filter((t) => t.wa_template_name === form.wa_template_name && t.wa_status === 'APPROVED')
+                          .map((t) => t.language)
+                      }
+                      defaultLanguage={form.wa_template_language || 'en_US'}
+                    />
                   </div>
                 )}
 

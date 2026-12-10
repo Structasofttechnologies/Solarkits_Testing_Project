@@ -1,5 +1,71 @@
 const mongoose = require('mongoose');
 const axios = require('axios');
+const NodeCache = require('node-cache');
+const marketingAnalyticsCache = new NodeCache({ stdTTL: 120, checkperiod: 30, useClones: false, maxKeys: 10 });
+const marketingResourcesCache = new NodeCache({ stdTTL: 600, checkperiod: 120, useClones: false, maxKeys: 30 });
+const audiencePreviewCache = new NodeCache({ stdTTL: 90, checkperiod: 30, useClones: false, maxKeys: 100 });
+const marketingTemplatesCache = new NodeCache({ stdTTL: 600, checkperiod: 120, useClones: false, maxKeys: 30 });
+const marketingGeoAnalyticsCache = new NodeCache({ stdTTL: 300, checkperiod: 60, useClones: false, maxKeys: 40 });
+const campaignCtasCache = new NodeCache({ stdTTL: 60, checkperiod: 20, useClones: false, maxKeys: 2 });
+const indiaStatesCache = new NodeCache({ stdTTL: 3600, checkperiod: 600, useClones: false, maxKeys: 2 });
+const audienceListSnapshotCache = new NodeCache({ stdTTL: 90, checkperiod: 30, useClones: false, maxKeys: 2 });
+let audienceListInFlight = null;
+const READ_SWR_TTL_MS = 60_000;
+const GEO_SWR_TTL_MS = 120_000;
+const resourcesRefreshInFlight = new Map();
+const templatesRefreshInFlight = new Map();
+const geoAnalyticsInFlight = new Map();
+let campaignCtasInFlight = null;
+const audiencePreviewInFlight = new Map();
+let indiaStatesInFlight = null;
+let unlinkedWaTemplatesDraftedOnce = false;
+let draftWaTemplatesInFlight = null;
+
+const safeBoundedSet = (cache, maxEntries, key, val) => {
+  try {
+    if (cache.getStats().keys >= maxEntries - 1) {
+      const firstKey = cache.keys()[0];
+      if (firstKey) cache.del(firstKey);
+    }
+    cache.set(key, val);
+  } catch (err) {
+    console.warn('[MarketingController] Bounded cache set failed:', err?.message || err);
+  }
+};
+
+const normalizePreviewKeyValue = (val) => {
+  if (val === undefined || val === null || val === '') return undefined;
+  if (Array.isArray(val)) {
+    const cleaned = val.map(normalizePreviewKeyValue).filter((v) => v !== undefined);
+    return cleaned.length > 0 ? cleaned : undefined;
+  }
+  if (typeof val === 'object' && !(val instanceof Date)) {
+    const out = {};
+    for (const k of Object.keys(val).sort()) {
+      const normalized = normalizePreviewKeyValue(val[k]);
+      if (normalized !== undefined) out[k] = normalized;
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+  }
+  return val;
+};
+
+const invalidateAudiencePreviewCache = () => {
+  audiencePreviewCache.flushAll();
+};
+
+const ensureUnlinkedWaTemplatesDrafted = async () => {
+  if (unlinkedWaTemplatesDraftedOnce) return;
+  if (draftWaTemplatesInFlight) return draftWaTemplatesInFlight;
+  draftWaTemplatesInFlight = MarketingTemplate.updateMany(
+    { channel: 'whatsapp', wa_status: 'APPROVED', $or: [{ meta_template_id: null }, { meta_template_id: '' }, { meta_template_id: { $exists: false } }] },
+    { $set: { wa_status: 'DRAFT' } }
+  )
+    .then(() => { unlinkedWaTemplatesDraftedOnce = true; })
+    .catch((err) => { console.warn('[MarketingController] ensureUnlinkedWaTemplatesDrafted failed:', err?.message || err); })
+    .finally(() => { draftWaTemplatesInFlight = null; });
+  return draftWaTemplatesInFlight;
+};
 const { validateLeadEmail, validateLeadPhone } = require('../../../../utils/leadValidation');
 const {
   MarketingCampaign,
@@ -11,7 +77,8 @@ const {
   MarketingDeliveryLog,
   MarketingSegment,
   MarketingAudienceSegment,
-  MarketingTrackingLink
+  MarketingTrackingLink,
+  MarketingPlatformConfig
 } = require('../models');
 
 const {
@@ -57,7 +124,7 @@ const {
 } = require('../utils/crypto.util');
 
 const audienceService = require('../services/audience.service');
-const { CONVERTED_EPC_LEAD_MATCH, normalizeGroupTokenSet, matchesGroupTokens } = audienceService;
+const { CONVERTED_EPC_LEAD_MATCH, isConvertedEpcLead, normalizeGroupTokenSet, matchesGroupTokens } = audienceService;
 const campaignService = require('../services/campaign.service');
 const emailService = require('../services/email.service');
 const whatsappService = require('../services/whatsapp.service');
@@ -229,12 +296,30 @@ const classifyEpcPartner = ({ gstin, lifetimeOrders, ordersCount, is_buyer, is_v
  * Fetch India GeoLevel1 filter (falls back to all active states if level_0 not found).
  */
 const getIndiaStates = async () => {
-  const indiaCountry = await GeoLevel0.findOne({ name: /india/i, deleted_at: null }).lean().catch(() => null);
-  const query = { deleted_at: null, is_active: true };
-  if (indiaCountry?._id) {
-    query.level_0 = indiaCountry._id;
-  }
-  return GeoLevel1.find(query).select('name is_active level_0').sort({ name: 1 }).lean();
+  const cached = indiaStatesCache.get('india_states');
+  if (cached) return cached;
+  if (indiaStatesInFlight) return indiaStatesInFlight;
+
+  indiaStatesInFlight = (async () => {
+    const indiaCountry = await GeoLevel0.findOne({ name: /india/i, deleted_at: null })
+      .select('_id')
+      .lean()
+      .catch((err) => {
+        console.warn('[MarketingController] GeoLevel0 India lookup failed:', err?.message || err);
+        return null;
+      });
+    const query = { deleted_at: null, is_active: true };
+    if (indiaCountry?._id) {
+      query.level_0 = indiaCountry._id;
+    }
+    const docs = await GeoLevel1.find(query).select('name is_active level_0').sort({ name: 1 }).lean();
+    safeBoundedSet(indiaStatesCache, 2, 'india_states', docs);
+    return docs;
+  })().finally(() => {
+    indiaStatesInFlight = null;
+  });
+
+  return indiaStatesInFlight;
 };
 
 /**
@@ -252,11 +337,9 @@ const STATE_CODE_MAP = {
 };
 
 // ── 0. Dynamic Marketing Master Resources ──────────────────────────────────
-const getMarketingResources = async (req, res) => {
-  try {
-    const { state_id, cluster_id, warehouse_id, skip_kits, skip_districts } = req.query;
-    const skipKitsFlag = skip_kits === '1' || skip_kits === 'true';
-    const skipDistrictsFlag = skip_districts === '1' || skip_districts === 'true';
+const fetchMarketingResourcesPayload = async ({ state_id, cluster_id, warehouse_id, skipKitsFlag, skipDistrictsFlag, reqOrigin }) => {
+    const fallbackOrigin = `${(process.env.IPV4 || 'http://localhost').replace(/\/+$/, '')}:${process.env.PORT || 5000}`;
+    const resolvedReqOrigin = reqOrigin || process.env.BACKEND_PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || fallbackOrigin;
 
     const districtQuery = { deleted_at: null, is_active: true };
     if (state_id && mongoose.Types.ObjectId.isValid(state_id)) {
@@ -281,42 +364,48 @@ const getMarketingResources = async (req, res) => {
       const val = String(rawUrl || '').trim();
       if (!val) return '';
       if (val.includes('localhost:3001')) {
-        const origin = `${req.protocol}://${req.get('host')}`;
-        return val.replace(/https?:\/\/localhost:3001/i, origin);
+        return val.replace(/https?:\/\/localhost:3001/i, resolvedReqOrigin);
       }
       if (/^https?:\/\//i.test(val)) return val;
-      const origin = process.env.BACKEND_PUBLIC_URL || `${req.protocol}://${req.get('host')}`;
+      const origin = process.env.BACKEND_PUBLIC_URL || resolvedReqOrigin;
       return `${String(origin).replace(/\/+$/, '')}/${val.replace(/^\/+/, '')}`;
+    };
+
+    const kitSelectFields = 'name description capacity kit_image datasheet solar_kit_id project_range_id brand_id selling_price_cached base_price_cached loose_order_quantities order_quantities base_components bos_kits state_id cluster_id warehouse_id is_active';
+    const warnRes = (qName, fallback = []) => (err) => {
+      console.warn(`[MarketingResources] ${qName} failed:`, err?.message || err);
+      return fallback;
     };
 
     const [states, districts, clusters, warehouses, warehouseMappings, kitsIndia, kitsCore, industries, epcTypes, owners, coupons, purposes, subHeadings, platformProfile, platformConfig, step3SourceCounts] =
       await Promise.all([
         getIndiaStates(),
-        skipDistrictsFlag ? Promise.resolve([]) : GeoLevel2.find(districtQuery).select('name level_1 cluster').sort({ name: 1 }).lean().catch(() => []),
-        FranchiseeCluster.find(clusterQuery).select('cluster_name cluster_code state_id state_name district_ids district_names status').sort({ cluster_name: 1 }).lean().catch(() => []),
+        skipDistrictsFlag ? Promise.resolve([]) : GeoLevel2.find(districtQuery).select('name level_1 cluster').sort({ name: 1 }).lean().catch(warnRes('GeoLevel2', [])),
+        FranchiseeCluster.find(clusterQuery).select('cluster_name cluster_code state_id state_name district_ids district_names status').sort({ cluster_name: 1 }).lean().catch(warnRes('FranchiseeCluster', [])),
         CompanyWarehouse.find({ deleted_at: null, status_code: { $ne: 'inactive' } })
           .select('warehouse_name warehouse_code warehouse_type level_1 level_2 address status_code')
           .sort({ warehouse_name: 1 })
           .lean()
-          .catch(() => []),
-        WarehouseClusterMapping.find({ deleted_at: null }).select('warehouse_id warehouse_code warehouse_name states state_ids franchise_clusters').lean().catch(() => []),
+          .catch(warnRes('CompanyWarehouse', [])),
+        WarehouseClusterMapping.find({ deleted_at: null }).select('warehouse_id warehouse_code warehouse_name states state_ids franchise_clusters').lean().catch(warnRes('WarehouseClusterMapping', [])),
         skipKitsFlag
           ? Promise.resolve([])
           : WarehouseComboKit.find(kitQuery)
+            .select(kitSelectFields)
             .sort({ name: 1 })
             .limit(250)
             .lean()
-            .catch(() => []),
+            .catch(warnRes('WarehouseComboKit', [])),
         !skipKitsFlag && CoreWarehouseComboKit
-          ? CoreWarehouseComboKit.find(kitQuery).sort({ name: 1 }).limit(250).lean().catch(() => [])
+          ? CoreWarehouseComboKit.find(kitQuery).select(kitSelectFields).sort({ name: 1 }).limit(250).lean().catch(warnRes('CoreWarehouseComboKit', []))
           : Promise.resolve([]),
-        IndustryType.find({ deleted_at: null, is_active: true }).select('name code slug icon for_epc').sort({ sort_order: 1, name: 1 }).lean().catch(() => []),
-        EpcType.find({ deleted_at: null, is_active: true }).select('name code badge_color').sort({ display_order: 1, name: 1 }).lean().catch(() => []),
+        IndustryType.find({ deleted_at: null, is_active: true }).select('name code slug icon for_epc').sort({ sort_order: 1, name: 1 }).lean().catch(warnRes('IndustryType', [])),
+        EpcType.find({ deleted_at: null, is_active: true }).select('name code badge_color').sort({ display_order: 1, name: 1 }).lean().catch(warnRes('EpcType', [])),
         CmsUser.find({ is_deleted: false, deleted_at: null, is_active: true })
           .select('name email phone department_name state_name cluster_name')
           .sort({ name: 1 })
           .lean()
-          .catch(() => []),
+          .catch(warnRes('CmsUser', [])),
         OfferMaster.find({
           deleted_at: null,
           $or: [{ offer_type: 'coupon' }, { coupon_code: { $ne: null } }]
@@ -324,12 +413,12 @@ const getMarketingResources = async (req, res) => {
           .select('offer_name offer_type discount_type discount_value coupon_code start_date end_date is_active products_applicable cluster_id customer_category')
           .sort({ created_at: -1 })
           .lean()
-          .catch(() => []),
-        purposeConfigService.getPurposeConfigs({ activeOnly: false }).catch(() => []),
-        purposeConfigService.getSubHeadingCatalog().catch(() => []),
-        purposeConfigService.getPlatformMarketingProfile().catch(() => null),
-        purposeConfigService.getPlatformConfig().catch(() => null),
-        purposeConfigService.getStep3DataSourceCounts().catch(() => ({}))
+          .catch(warnRes('OfferMaster', [])),
+        purposeConfigService.getPurposeConfigs({ activeOnly: false }).catch(warnRes('getPurposeConfigs', [])),
+        purposeConfigService.getSubHeadingCatalog().catch(warnRes('getSubHeadingCatalog', [])),
+        purposeConfigService.getPlatformMarketingProfile().catch(warnRes('getPlatformMarketingProfile', null)),
+        purposeConfigService.getPlatformConfig().catch(warnRes('getPlatformConfig', null)),
+        purposeConfigService.getStep3DataSourceCounts().catch(warnRes('getStep3DataSourceCounts', {}))
       ]);
 
     const kitsMap = new Map();
@@ -362,21 +451,24 @@ const getMarketingResources = async (req, res) => {
       ...rawKits.flatMap((k) => (k.bos_kits || []).map((bk) => bk.sku_id))
     ]);
 
-    const [solarKitsDocs, brandsDocs, templatesDocs, subtypesDocs, skusDocs, projectRangesDocs] = await Promise.all([
-      solarKitIds.length && SolarKit
-        ? SolarKit.find({ _id: { $in: solarKitIds } })
-          .populate('category_id', 'name')
-          .populate('subcategory_id', 'name')
-          .populate({ path: 'type_id', populate: { path: 'type', model: 'sys_filter_types' } })
-          .lean()
-          .catch(() => [])
-        : [],
-      brandIds.length && Brand ? Brand.find({ _id: { $in: brandIds } }).select('brand_name name logo').lean().catch(() => []) : [],
-      templateIds.length && ProductTemplate ? ProductTemplate.find({ _id: { $in: templateIds } }).populate('qty_unit_id', 'symbol name').lean().catch(() => []) : [],
-      subtypeIds.length && ProductSubtype ? ProductSubtype.find({ _id: { $in: subtypeIds } }).select('name').lean().catch(() => []) : [],
-      skuIds.length && ProductSku ? ProductSku.find({ _id: { $in: skuIds } }).populate('product_id', 'name image').lean().catch(() => []) : [],
-      projectRangeIds.length && ProjectRange ? ProjectRange.find({ _id: { $in: projectRangeIds } }).populate('unit_id', 'symbol').lean().catch(() => []) : []
-    ]);
+    const [solarKitsDocs, brandsDocs, templatesDocs, subtypesDocs, skusDocs, projectRangesDocs] = rawKits.length === 0
+      ? [[], [], [], [], [], []]
+      : await Promise.all([
+        solarKitIds.length && SolarKit
+          ? SolarKit.find({ _id: { $in: solarKitIds } })
+            .select('name category_id subcategory_id type_id')
+            .populate('category_id', 'name')
+            .populate('subcategory_id', 'name')
+            .populate({ path: 'type_id', populate: { path: 'type', model: 'sys_filter_types' } })
+            .lean()
+            .catch(warnRes('SolarKit', []))
+          : [],
+        brandIds.length && Brand ? Brand.find({ _id: { $in: brandIds } }).select('brand_name name logo').lean().catch(warnRes('Brand', [])) : [],
+        templateIds.length && ProductTemplate ? ProductTemplate.find({ _id: { $in: templateIds } }).select('name qty_unit_id').populate('qty_unit_id', 'symbol name').lean().catch(warnRes('ProductTemplate', [])) : [],
+        subtypeIds.length && ProductSubtype ? ProductSubtype.find({ _id: { $in: subtypeIds } }).select('name').lean().catch(warnRes('ProductSubtype', [])) : [],
+        skuIds.length && ProductSku ? ProductSku.find({ _id: { $in: skuIds } }).select('sku_code product_id').populate('product_id', 'name image').lean().catch(warnRes('ProductSku', [])) : [],
+        projectRangeIds.length && ProjectRange ? ProjectRange.find({ _id: { $in: projectRangeIds } }).select('min_value max_value unit_id').populate('unit_id', 'symbol').lean().catch(warnRes('ProjectRange', [])) : []
+      ]);
 
     const solarKitMap = new Map(solarKitsDocs.map((s) => [String(s._id), s]));
     const brandMap = new Map(brandsDocs.map((b) => [String(b._id), b]));
@@ -481,7 +573,7 @@ const getMarketingResources = async (req, res) => {
       };
     });
 
-    res.json({
+    return {
       success: true,
       data: {
         states,
@@ -500,7 +592,41 @@ const getMarketingResources = async (req, res) => {
         platformConfig,
         step3SourceCounts
       }
-    });
+    };
+};
+
+const getMarketingResources = async (req, res) => {
+  try {
+    const { state_id, cluster_id, warehouse_id, skip_kits, skip_districts, refresh } = req.query;
+    const skipKitsFlag = skip_kits === '1' || skip_kits === 'true';
+    const skipDistrictsFlag = skip_districts === '1' || skip_districts === 'true';
+    const cacheKey = `mkt_res:${state_id || ''}:${cluster_id || ''}:${warehouse_id || ''}:${skipKitsFlag}:${skipDistrictsFlag}`;
+    const reqOrigin = `${req.protocol}://${req.get('host')}`;
+
+    const refreshFresh = () => {
+      if (resourcesRefreshInFlight.has(cacheKey)) return resourcesRefreshInFlight.get(cacheKey);
+      const p = fetchMarketingResourcesPayload({ state_id, cluster_id, warehouse_id, skipKitsFlag, skipDistrictsFlag, reqOrigin })
+        .then((payload) => {
+          safeBoundedSet(marketingResourcesCache, 30, cacheKey, { payload, fetchedAt: Date.now() });
+          return payload;
+        })
+        .finally(() => resourcesRefreshInFlight.delete(cacheKey));
+      resourcesRefreshInFlight.set(cacheKey, p);
+      return p;
+    };
+
+    if (refresh !== 'true') {
+      const cached = marketingResourcesCache.get(cacheKey);
+      if (cached) {
+        if (Date.now() - cached.fetchedAt > READ_SWR_TTL_MS) {
+          refreshFresh().catch((err) => console.warn('[MarketingController] SWR resources refresh failed:', err?.message || err));
+        }
+        return res.json(cached.payload);
+      }
+    }
+
+    const payload = await refreshFresh();
+    res.json(payload);
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -509,6 +635,11 @@ const getMarketingResources = async (req, res) => {
 // ── 1. Dashboard Analytics (100% Real MongoDB Aggregation) ─────────────────
 const getDashboardAnalytics = async (req, res) => {
   try {
+    const cacheKey = 'mkt_dashboard_analytics_v1';
+    if (req.query.refresh !== 'true') {
+      const cached = marketingAnalyticsCache.get(cacheKey);
+      if (cached) return res.json(cached);
+    }
     const [
       campaigns,
       epcs,
@@ -540,7 +671,8 @@ const getDashboardAnalytics = async (req, res) => {
         ? LeadMaster.find(CONVERTED_EPC_LEAD_MATCH)
           .select('_id email mobile_number gst_number state_name district_name milestones')
           .lean()
-          .catch(() => [])
+          .then((rows) => rows.filter(isConvertedEpcLead))
+          .catch((err) => { console.warn('[MarketingController] dashboard LeadMaster failed:', err?.message || err); return []; })
         : [],
       EpcOrder.find({ order_status: { $nin: ['cancelled', 'rejected'] } })
         .select('_id epc_id customer_phone grand_total_paise state_name cluster_id created_at')
@@ -994,7 +1126,7 @@ const getDashboardAnalytics = async (req, res) => {
         };
       });
 
-    res.json({
+    const payload = {
       success: true,
       data: {
         summary: {
@@ -1060,7 +1192,9 @@ const getDashboardAnalytics = async (req, res) => {
         uniqueLinksReport,
         campaignAttributedLeads
       }
-    });
+    };
+    marketingAnalyticsCache.set(cacheKey, payload);
+    res.json(payload);
   } catch (error) {
     console.error('❌ [Marketing] getDashboardAnalytics error:', error);
     res.status(500).json({ success: false, message: error.message });
@@ -1069,6 +1203,40 @@ const getDashboardAnalytics = async (req, res) => {
 
 // ── 1B. Live India Territory Map Analytics (100% Dynamic from MongoDB) ───
 const getTerritoryMapAnalytics = async (req, res) => {
+  const { refresh, ...queryRest } = req.query;
+  const cacheKey = `territory:${JSON.stringify(queryRest)}`;
+  if (refresh !== 'true') {
+    const cached = marketingGeoAnalyticsCache.get(cacheKey);
+    if (cached) {
+      if (Date.now() - cached.fetchedAt > GEO_SWR_TTL_MS && !geoAnalyticsInFlight.has(cacheKey)) {
+        const fakeRes = { json: (body) => safeBoundedSet(marketingGeoAnalyticsCache, 40, cacheKey, { body, fetchedAt: Date.now() }), status: () => ({ json: () => {} }) };
+        const bg = _getTerritoryMapAnalyticsCore(req, fakeRes).finally(() => geoAnalyticsInFlight.delete(cacheKey));
+        geoAnalyticsInFlight.set(cacheKey, bg);
+      }
+      return res.json(cached.body);
+    }
+    if (geoAnalyticsInFlight.has(cacheKey)) {
+      const body = await geoAnalyticsInFlight.get(cacheKey);
+      if (body) return res.json(body);
+    }
+  }
+  let capturedBody = null;
+  const captureRes = {
+    json: (body) => {
+      capturedBody = body;
+      if (body?.success) safeBoundedSet(marketingGeoAnalyticsCache, 40, cacheKey, { body, fetchedAt: Date.now() });
+      return res.json(body);
+    },
+    status: (code) => ({ json: (body) => res.status(code).json(body) })
+  };
+  const p = _getTerritoryMapAnalyticsCore(req, captureRes)
+    .then(() => capturedBody)
+    .finally(() => geoAnalyticsInFlight.delete(cacheKey));
+  geoAnalyticsInFlight.set(cacheKey, p);
+  return p;
+};
+
+const _getTerritoryMapAnalyticsCore = async (req, res) => {
   try {
     const { type, objective, state: filterState, cluster: filterCluster, group: filterGroup, segment_id } = req.query;
     const groupTokens =
@@ -1107,7 +1275,8 @@ const getTerritoryMapAnalytics = async (req, res) => {
         ? LeadMaster.find(CONVERTED_EPC_LEAD_MATCH)
           .select('_id email mobile_number gst_number state_name district_name cluster_name cluster_code milestones group_ids group_names subgroup_names kit_capacity_kw')
           .lean()
-          .catch(() => [])
+          .then((rows) => rows.filter(isConvertedEpcLead))
+          .catch((err) => { console.warn('[MarketingController] reports LeadMaster failed:', err?.message || err); return []; })
         : [],
       EpcOrder.find({ order_status: { $nin: ['cancelled', 'rejected'] } })
         .select('_id epc_id customer_phone grand_total_paise state_name')
@@ -1620,17 +1789,11 @@ const getCampaigns = async (req, res) => {
     if (status) filter.status = status;
     if (manager) filter.assigned_manager = manager;
 
-    const [campaigns, ctaGroups] = await Promise.all([
-      MarketingCampaign.find(filter)
-        .select('-recipients')
-        .populate('assigned_manager', 'name email phone')
-        .populate('email_sender_id', 'name sender_email email_provider status')
-        .populate('whatsapp_sender_id', 'name wa_business_name wa_number status')
-        .populate('email_template_id', 'name subject')
-        .populate('whatsapp_template_id', 'name wa_template_name wa_status')
-        .sort({ created_at: -1 })
-        .lean(),
-      UtmVisit.aggregate([
+    const getCampaignCtaGroups = () => {
+      const cachedCtas = campaignCtasCache.get('all');
+      if (cachedCtas) return Promise.resolve(cachedCtas);
+      if (campaignCtasInFlight) return campaignCtasInFlight;
+      campaignCtasInFlight = UtmVisit.aggregate([
         {
           $match: {
             campaign_id: { $ne: null },
@@ -1646,7 +1809,27 @@ const getCampaigns = async (req, res) => {
           }
         },
         { $sort: { clicks: -1 } }
-      ]).catch(() => [])
+      ])
+        .then((rows) => {
+          campaignCtasCache.set('all', rows);
+          return rows;
+        })
+        .catch(() => [])
+        .finally(() => { campaignCtasInFlight = null; });
+      return campaignCtasInFlight;
+    };
+
+    const [campaigns, ctaGroups] = await Promise.all([
+      MarketingCampaign.find(filter)
+        .select('-recipients')
+        .populate('assigned_manager', 'name email phone')
+        .populate('email_sender_id', 'name sender_email email_provider status')
+        .populate('whatsapp_sender_id', 'name wa_business_name wa_number status')
+        .populate('email_template_id', 'name subject')
+        .populate('whatsapp_template_id', 'name wa_template_name wa_status')
+        .sort({ created_at: -1 })
+        .lean(),
+      getCampaignCtaGroups()
     ]);
 
     const ctasByCampaign = new Map();
@@ -1837,15 +2020,20 @@ const createCampaign = async (req, res) => {
 
     const campaign = await MarketingCampaign.create(data);
 
-    // Ensure tracking_full_url uses campaign code + UTM parameters
+    // Ensure tracking_full_url uses campaign code + UTM parameters without re-saving all recipients
     if (!campaign.tracking_full_url) {
-      campaign.tracking_full_url = campaignService.buildUtmDestinationUrl(campaign);
-      await campaign.save();
+      const trackingFullUrl = campaignService.buildUtmDestinationUrl(campaign);
+      if (trackingFullUrl) {
+        await MarketingCampaign.updateOne(
+          { _id: campaign._id },
+          { $set: { tracking_full_url: trackingFullUrl } }
+        );
+      }
     }
 
     let launchResult = null;
     if (launch_immediately === true) {
-      launchResult = await campaignService.launchCampaign(campaign._id, { req });
+      launchResult = await campaignService.launchCampaign(campaign._id, { req, skipInitialAudienceRefresh: true });
     }
 
     const fresh = await MarketingCampaign.findById(campaign._id).select('-recipients').lean();
@@ -2011,6 +2199,13 @@ const verifyWhatsAppWebhook = (req, res) => {
 };
 
 const handleWhatsAppWebhook = async (req, res) => {
+  const sig = req.headers['x-hub-signature-256'];
+  if (sig && process.env.META_APP_SECRET) {
+    const raw = Buffer.isBuffer(req.rawBody) ? req.rawBody : JSON.stringify(req.body || {});
+    if (!whatsappService.verifyMetaWebhookSignature(raw, sig)) {
+      return res.status(401).json({ success: false, message: 'Invalid Meta webhook signature' });
+    }
+  }
   // Acknowledge Meta immediately to prevent retries
   res.status(200).send('EVENT_RECEIVED');
   try {
@@ -2210,8 +2405,20 @@ const testCampaignSend = async (req, res) => {
           senderId: whatsapp_sender_id || null,
           to: test_phone,
           templateName: waTmpl.wa_template_name,
-          language: waTmpl.language || 'en',
-          components: [],
+          language: waTmpl.language || 'en_US',
+          components: whatsappService.buildWhatsAppComponents(waTmpl, {
+            name: 'Test Solar Partner',
+            company: 'Test EPC Enterprises',
+            company_name: 'Test EPC Enterprises',
+            kit_name: '5kW Commercial Solar Kit',
+            price: '₹1,85,000',
+            campaign_price: '₹1,85,000',
+            coupon_code: 'SOLAR2026',
+            state: 'Gujarat',
+            tracking_url: 'https://solarkits.in',
+            ...(variables || {})
+          }),
+          bypassGuardrails: true,
           allowInactiveSender: true,
           sourceType: 'campaign_test',
           templateId: waTmpl._id
@@ -2474,6 +2681,9 @@ const getCampaignLogs = async (req, res) => {
         phone: r.phone || '',
         source_type: r.source_type || 'epc_account',
         delivery_status: r.status || 'queued',
+        error_code: r.error_code || null,
+        error_message: r.error_message || null,
+        wa_message_id: r.wa_message_id || null,
         sent_at: r.sent_at || null,
         delivered_at: r.delivered_at || null,
         read_at: r.read_at || null,
@@ -2656,8 +2866,34 @@ const getDeliveryLogs = async (req, res) => {
 // ── 3. Live Audience Preview ───────────────────────────────────────────────
 const previewAudience = async (req, res) => {
   try {
-    const result = await audienceService.resolveAudience(req.body);
-    res.json({ success: true, data: result });
+    const body = req.body || {};
+    const normalized = normalizePreviewKeyValue(body) || {};
+    const cacheKey = `aud_prev:${JSON.stringify(normalized)}`;
+    const forceRefresh = req.query?.refresh === 'true';
+
+    if (!forceRefresh) {
+      const cached = audiencePreviewCache.get(cacheKey);
+      if (cached) return res.json(cached);
+    }
+
+    if (audiencePreviewInFlight.has(cacheKey)) {
+      const payload = await audiencePreviewInFlight.get(cacheKey);
+      return res.json(payload);
+    }
+
+    const promise = audienceService.resolveAudience({ ...body, previewOnly: true })
+      .then((result) => {
+        const payload = { success: true, data: result };
+        safeBoundedSet(audiencePreviewCache, 100, cacheKey, payload);
+        return payload;
+      })
+      .finally(() => {
+        audiencePreviewInFlight.delete(cacheKey);
+      });
+
+    audiencePreviewInFlight.set(cacheKey, promise);
+    const payload = await promise;
+    res.json(payload);
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -2844,6 +3080,7 @@ const upsertPurposeConfig = async (req, res) => {
       purpose_id: req.params.purposeId || req.body.purpose_id
     };
     const doc = await purposeConfigService.upsertPurposeConfig(payload);
+    marketingResourcesCache.flushAll();
     res.json({ success: true, data: doc, message: 'Purpose configuration saved successfully.' });
   } catch (error) {
     res.status(400).json({ success: false, message: error.message });
@@ -2854,6 +3091,7 @@ const deletePurposeConfig = async (req, res) => {
   try {
     const panel = String(req.query.panel || '').trim();
     const result = await purposeConfigService.deletePurposeConfig(req.params.purposeId, { panel });
+    marketingResourcesCache.flushAll();
     const msg = result?.removedPanelOnly
       ? `Removed "${result.doc?.label}" from ${panel === 'epc_marketing' ? 'EPC Marketing' : 'Lead Marketing'} panel (kept in other panel).`
       : `Purpose "${result?.doc?.label || result?.label}" deleted permanently.`;
@@ -2879,6 +3117,7 @@ const getPlatformConfig = async (_req, res) => {
 const updatePlatformConfig = async (req, res) => {
   try {
     const updated = await purposeConfigService.upsertPlatformConfig(req.body || {}, req.user?.id || null);
+    marketingResourcesCache.flushAll();
     const profile = await purposeConfigService.getPlatformMarketingProfile();
     res.json({ success: true, data: updated, platformProfile: profile, message: 'Platform settings & links updated cleanly.' });
   } catch (error) {
@@ -3033,30 +3272,158 @@ const getActivityLogs = async (_req, res) => {
   }
 };
 
+const fetchMarketingTemplatesList = async ({ channel, wa_status, is_active, purpose, sub_heading, summary } = {}) => {
+  if (!channel || channel === 'whatsapp') {
+    await ensureUnlinkedWaTemplatesDrafted();
+  }
+  const filter = {};
+  if (channel) filter.channel = channel;
+  if (wa_status) filter.wa_status = wa_status;
+  if (is_active !== undefined) filter.is_active = is_active === 'true';
+  if (purpose) filter.purpose = purpose;
+  if (sub_heading) filter.sub_heading = sub_heading;
+
+  const query = MarketingTemplate.find(filter).sort({ created_at: -1 });
+  if (summary === 'true' || summary === true) {
+    query.select('-html_content');
+  }
+  const rawTemplates = await query.lean();
+  return rawTemplates.map((t) =>
+    t.channel === 'whatsapp' && t.wa_status === 'APPROVED' && !t.meta_template_id
+      ? { ...t, wa_status: 'DRAFT' }
+      : t
+  );
+};
+
+const getTemplateById = async (req, res) => {
+  try {
+    const template = await MarketingTemplate.findById(req.params.id).lean();
+    if (!template) {
+      return res.status(404).json({ success: false, message: 'Template not found' });
+    }
+    const normalized =
+      template.channel === 'whatsapp' && template.wa_status === 'APPROVED' && !template.meta_template_id
+        ? { ...template, wa_status: 'DRAFT' }
+        : template;
+    return res.json({ success: true, data: normalized, template: normalized });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
 const getTemplates = async (req, res) => {
   try {
-    const { channel, wa_status, is_active, purpose, sub_heading } = req.query;
-    const filter = {};
-    if (channel) filter.channel = channel;
-    if (wa_status) filter.wa_status = wa_status;
-    if (is_active !== undefined) filter.is_active = is_active === 'true';
-    if (purpose) filter.purpose = purpose;
-    if (sub_heading) filter.sub_heading = sub_heading;
+    const { channel, wa_status, is_active, purpose, sub_heading, summary, refresh } = req.query;
+    const cacheKey = `templates:${JSON.stringify({ channel, wa_status, is_active, purpose, sub_heading, summary })}`;
+    const refreshFresh = () => {
+      if (templatesRefreshInFlight.has(cacheKey)) return templatesRefreshInFlight.get(cacheKey);
+      const p = fetchMarketingTemplatesList({ channel, wa_status, is_active, purpose, sub_heading, summary })
+        .then((templates) => {
+          safeBoundedSet(marketingTemplatesCache, 30, cacheKey, { templates, fetchedAt: Date.now() });
+          return templates;
+        })
+        .finally(() => templatesRefreshInFlight.delete(cacheKey));
+      templatesRefreshInFlight.set(cacheKey, p);
+      return p;
+    };
 
-    const templates = await MarketingTemplate.find(filter).sort({ created_at: -1 }).lean();
+    if (refresh !== 'true') {
+      const cached = marketingTemplatesCache.get(cacheKey);
+      if (cached) {
+        if (Date.now() - cached.fetchedAt > READ_SWR_TTL_MS) {
+          refreshFresh().catch((err) => console.warn('[MarketingController] SWR templates refresh failed:', err?.message || err));
+        }
+        return res.json({ success: true, data: cached.templates });
+      }
+    }
+
+    const templates = await refreshFresh();
     res.json({ success: true, data: templates });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
 };
 
+const warmMarketingCaches = async () => {
+  const resKey = 'mkt_res::::false:false';
+  const tplKey = `templates:${JSON.stringify({})}`;
+  await Promise.all([
+    fetchMarketingResourcesPayload({ state_id: undefined, cluster_id: undefined, warehouse_id: undefined, skipKitsFlag: false, skipDistrictsFlag: false })
+      .then((payload) => safeBoundedSet(marketingResourcesCache, 30, resKey, { payload, fetchedAt: Date.now() }))
+      .catch((err) => console.warn('[MarketingWarmup] resources failed:', err?.message || err)),
+    fetchMarketingTemplatesList({})
+      .then((templates) => safeBoundedSet(marketingTemplatesCache, 30, tplKey, { templates, fetchedAt: Date.now() }))
+      .catch((err) => console.warn('[MarketingWarmup] templates failed:', err?.message || err))
+  ]);
+};
+
+const validateWhatsAppTemplatePayload = async (payload = {}, excludeId = null) => {
+  if (payload.channel !== 'whatsapp') return null;
+
+  const metaName = String(payload.wa_template_name || '').trim();
+  if (!metaName || !/^[a-z0-9_]+$/.test(metaName)) {
+    return 'Meta Template Name sirf lowercase letters, numbers aur underscore (_) me hona chahiye (snake_case).';
+  }
+
+  const bodyText = String(payload.body_text || '');
+  if (!bodyText.trim()) {
+    return 'WhatsApp template body text zaroori hai.';
+  }
+  if (bodyText.length > 1024) {
+    return `Meta WhatsApp body limit 1024 characters hai (abhi ${bodyText.length} chars hain).`;
+  }
+
+  // Check malformed / half-written variables like {name}, {{name}, {name}}, {{}}
+  const strippedValid = bodyText.replace(/\{\{[a-zA-Z0-9_]+\}\}/g, '');
+  if (strippedValid.includes('{') || strippedValid.includes('}')) {
+    return 'Message me variable format galat/adhoora hai — sirf {{variable_name}} ya {{1}} format use karein.';
+  }
+
+  for (const btn of Array.isArray(payload.buttons) ? payload.buttons : []) {
+    if (btn.type === 'URL') {
+      const u = String(btn.url || '').trim();
+      const isVarUrl = /^\{\{(tracking_url|checkout_link)\}\}$/i.test(u);
+      if (!isVarUrl && !/^https:\/\/[^\s/$.?#].[^\s]*$/i.test(u)) {
+        return `Button "${btn.text || 'URL'}" ka URL valid https:// se start hona chahiye.`;
+      }
+    }
+    if (btn.type === 'PHONE_NUMBER') {
+      const p = String(btn.phone_number || '').replace(/[\s-]/g, '');
+      if (!/^\+[1-9]\d{9,14}$/.test(p)) {
+        return `Button "${btn.text || 'Call'}" me country code ke sath phone number daalein (e.g. +917777939842).`;
+      }
+    }
+  }
+
+  const lang = String(payload.language || 'en_US').trim();
+  const dupFilter = {
+    channel: 'whatsapp',
+    wa_template_name: metaName,
+    language: lang,
+    ...(excludeId ? { _id: { $ne: excludeId } } : {})
+  };
+  const existing = await MarketingTemplate.findOne(dupFilter).select('_id wa_status').lean();
+  if (existing) {
+    return `Template name "${metaName}" (${lang}) pehle se save hai (${existing.wa_status || 'DRAFT'}). Naya unique snake_case naam use karein.`;
+  }
+  return null;
+};
+
 const createTemplate = async (req, res) => {
   try {
     const payload = { ...req.body };
+    const waValidationErr = await validateWhatsAppTemplatePayload(payload, null);
+    if (waValidationErr) {
+      return res.status(400).json({ success: false, message: waValidationErr });
+    }
+    if (payload.channel === 'whatsapp' && !payload.meta_template_id) {
+      payload.wa_status = 'DRAFT';
+    }
     if (req.user?.id && mongoose.Types.ObjectId.isValid(String(req.user.id))) {
       payload.created_by = req.user.id;
     }
     const template = await MarketingTemplate.create(payload);
+    marketingTemplatesCache.flushAll();
     res.status(201).json({ success: true, data: template });
   } catch (error) {
     res.status(400).json({ success: false, message: error.message });
@@ -3065,12 +3432,25 @@ const createTemplate = async (req, res) => {
 
 const updateTemplate = async (req, res) => {
   try {
+    const updatePayload = { ...req.body };
+    const waValidationErr = await validateWhatsAppTemplatePayload(updatePayload, req.params.id);
+    if (waValidationErr) {
+      return res.status(400).json({ success: false, message: waValidationErr });
+    }
+    if (updatePayload.channel === 'whatsapp' && !updatePayload.meta_template_id && updatePayload.wa_status === 'APPROVED') {
+      updatePayload.wa_status = 'DRAFT';
+    }
+    if (updatePayload.channel === 'whatsapp') {
+      updatePayload.last_error = null;
+      updatePayload.last_error_source = null;
+    }
     const template = await MarketingTemplate.findByIdAndUpdate(
       req.params.id,
-      { $set: req.body },
+      { $set: updatePayload },
       { new: true, runValidators: true }
     );
     if (!template) return res.status(404).json({ success: false, message: 'Template not found' });
+    marketingTemplatesCache.flushAll();
     res.json({ success: true, data: template });
   } catch (error) {
     res.status(400).json({ success: false, message: error.message });
@@ -3081,6 +3461,7 @@ const deleteTemplate = async (req, res) => {
   try {
     const template = await MarketingTemplate.findByIdAndDelete(req.params.id);
     if (!template) return res.status(404).json({ success: false, message: 'Template not found' });
+    marketingTemplatesCache.flushAll();
     res.json({ success: true, message: 'Template deleted successfully' });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -3090,6 +3471,14 @@ const deleteTemplate = async (req, res) => {
 const patchTemplateStatus = async (req, res) => {
   try {
     const { wa_status, is_active } = req.body;
+    const existing = await MarketingTemplate.findById(req.params.id);
+    if (!existing) return res.status(404).json({ success: false, message: 'Template not found' });
+    if (existing.channel === 'whatsapp' && wa_status === 'APPROVED' && !existing.meta_template_id) {
+      return res.status(400).json({
+        success: false,
+        message: 'WhatsApp templates can only be marked APPROVED after Meta approval & sync.'
+      });
+    }
     const updateSet = {};
     if (wa_status) updateSet.wa_status = wa_status;
     if (is_active !== undefined) updateSet.is_active = Boolean(is_active);
@@ -3098,7 +3487,7 @@ const patchTemplateStatus = async (req, res) => {
       { $set: updateSet },
       { new: true, runValidators: true }
     );
-    if (!template) return res.status(404).json({ success: false, message: 'Template not found' });
+    marketingTemplatesCache.flushAll();
     res.json({ success: true, data: template });
   } catch (error) {
     res.status(400).json({ success: false, message: error.message });
@@ -3114,14 +3503,19 @@ const testTemplate = async (req, res) => {
 
     const sampleVars = {
       name: 'Test Solar Partner',
+      first_name: 'Aarav',
       company: 'Test EPC Enterprises',
       company_name: 'Test EPC Enterprises',
       kit_name: '5kW Commercial Solar Kit',
-      price: '₹1,85,000',
-      campaign_price: '₹1,85,000',
+      product_name: '3 kW On-Grid DCR Solar PV Kit',
+      price: 'Rs 1,85,000',
+      campaign_price: 'Rs 1,85,000',
+      discount_value: 'Rs 5,000 OFF',
       coupon_code: 'SOLAR2026',
       warehouse_name: 'Bhiwandi Super Depot',
-      tracking_url: 'https://solarkits.in',
+      tracking_url: 'https://store.solarkits.in',
+      checkout_link: 'https://store.solarkits.in/preconfigured-combo-kit',
+      expiry_date: '31st Dec 2026',
       unsubscribe_url: `${campaignService.resolveBackendBaseUrl(req)}/api/marketing/unsubscribe?email=${encodeURIComponent(test_target)}`,
       ...variables
     };
@@ -3140,22 +3534,97 @@ const testTemplate = async (req, res) => {
         templateId: template._id
       });
     } else {
-      const bodyText = emailService.interpolate(template.body_text || template.name, sampleVars);
-      result = await whatsappService.sendTextMessage({
-        senderId: sender_id || null,
-        to: test_target,
-        text: bodyText,
-        allowInactiveSender: true,
-        sourceType: 'template_test'
-      });
+      if (template.wa_template_name && template.wa_status === 'APPROVED') {
+        result = await whatsappService.sendTemplateMessage({
+          senderId: sender_id || null,
+          to: test_target,
+          templateName: template.wa_template_name,
+          language: template.language || 'en_US',
+          components: whatsappService.buildWhatsAppComponents(template, sampleVars),
+          allowInactiveSender: true,
+          sourceType: 'template_test',
+          templateId: template._id,
+          bypassGuardrails: true
+        });
+      } else {
+        const bodyText = emailService.interpolate(template.body_text || template.name, sampleVars);
+        result = await whatsappService.sendTextMessage({
+          senderId: sender_id || null,
+          to: test_target,
+          text: bodyText,
+          allowInactiveSender: true,
+          sourceType: 'template_test',
+          bypassGuardrails: true
+        });
+      }
     }
 
     template.last_tested_at = new Date();
     template.last_test_target = test_target;
     template.last_error = result.success ? null : (result.error || 'Template test failed');
+    template.last_error_source = result.success ? null : 'test';
     await template.save();
 
     res.json({ ...result, template });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+const submitTemplateToMeta = async (req, res) => {
+  try {
+    const template = await MarketingTemplate.findById(req.params.id);
+    if (!template || template.channel !== 'whatsapp') {
+      return res.status(404).json({ success: false, message: 'WhatsApp template not found.' });
+    }
+    const { sender_id = null } = req.body || {};
+    const result = await whatsappService.submitTemplateToMeta({ template: template.toObject(), senderId: sender_id });
+    if (result.success) {
+      template.wa_template_name = result.name;
+      template.language = result.language;
+      template.category = result.category;
+      template.wa_status = result.status || 'PENDING';
+      template.meta_template_id = result.metaTemplateId || template.meta_template_id;
+      template.last_synced_at = new Date();
+      template.last_error = null;
+      template.last_error_source = null;
+      await template.save();
+    } else {
+      template.last_error = result.error || 'Meta template submission failed';
+      template.last_error_source = 'submit';
+      await template.save();
+    }
+    marketingTemplatesCache.flushAll();
+    res.status(result.success ? 200 : 400).json({ ...result, template });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+const syncMetaTemplates = async (req, res) => {
+  try {
+    const { sender_id = null } = req.body || {};
+    const result = await whatsappService.syncTemplatesFromMeta({ senderId: sender_id });
+    marketingTemplatesCache.flushAll();
+    res.status(result.success ? 200 : 400).json(result);
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+const getRegionLanguages = (req, res) => {
+  res.json({ success: true, data: whatsappService.REGION_LANGUAGE_CATALOG });
+};
+
+const suggestTemplateTranslation = async (req, res) => {
+  try {
+    const { body_text = '', target_language = 'hi', button_texts = [] } = req.body || {};
+    const result = await whatsappService.suggestTemplateTranslation({
+      bodyText: body_text,
+      targetLanguage: target_language,
+      buttonTexts: button_texts
+    });
+    res.json(result);
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -3481,13 +3950,21 @@ const getReports = async (req, res) => {
 // ── 9. Live EPC Audience Hub List (100% Real DB — Zero Mock/Offsets) ──────
 const getAudienceList = async (req, res) => {
   try {
-    const { search, epc_type, epc_subtype, state, cluster, district, group, warehouse, include_unsubscribed } = req.query;
+    const { search, epc_type, epc_subtype, state, cluster, district, group, warehouse, include_unsubscribed, refresh } = req.query;
     const groupTokens =
       group && group !== 'ALL' && group !== 'all'
         ? normalizeGroupTokenSet([], [group])
         : new Set();
 
-    const [orders, dbEpcs, dbLeads, adminEpcCompanies, convertedMarketingLeads, clusters, unsubs, geoResolver] = await Promise.all([
+    const loadAudienceSnapshot = async () => {
+      if (refresh !== 'true') {
+        const cached = audienceListSnapshotCache.get('snapshot');
+        if (cached) return cached;
+        if (audienceListInFlight) return audienceListInFlight;
+      }
+
+      const promise = (async () => {
+        const [orders, dbEpcs, dbLeads, adminEpcCompanies, convertedMarketingLeads, clusters, unsubs, geoResolver] = await Promise.all([
       EpcOrder.find({ order_status: { $nin: ['cancelled', 'rejected'] } })
         .select('epc_id delivery_address customer_phone customer_email created_at')
         .lean()
@@ -3514,7 +3991,8 @@ const getAudienceList = async (req, res) => {
           .select('lead_id company_name contact_person mobile_number email state_name district_name cluster_name cluster_code gst_number primary_segment_key lead_source group_ids group_names subgroup_names kit_capacity_kw milestones created_at')
           .sort({ created_at: -1 })
           .lean()
-          .catch(() => [])
+          .then((rows) => rows.filter(isConvertedEpcLead))
+          .catch((err) => { console.warn('[MarketingController] audienceList LeadMaster failed:', err?.message || err); return []; })
         : [],
       FranchiseeCluster.find({ deleted_at: null, is_active: true }).select('cluster_name state_name district_names').lean().catch(() => []),
       MarketingUnsubscribe.find({ is_active: true }).select('email phone').lean().catch(() => []),
@@ -3740,6 +4218,66 @@ const getAudienceList = async (req, res) => {
     }
 
     const fullList = Array.from(seenMap.values());
+    const buyerEpcs = fullList.filter((i) => i.type === 'Buyer EPC').length;
+    const verifiedEpcs = fullList.filter((i) => i.type === 'Verified EPC').length;
+    const registeredEpcs = fullList.filter((i) => i.type === 'Registered EPC').length;
+    const eligibleEpcs = fullList.filter((i) => !i.isUnsubscribed).length;
+    const totalKitsOrdered = fullList.reduce((acc, i) => acc + (Number(i.lifetimeOrders) || 0), 0);
+
+    const clusterMap = new Map();
+    for (const item of fullList) {
+      const cName = item.cluster || 'Unmapped';
+      if (!clusterMap.has(cName)) {
+        clusterMap.set(cName, {
+          name: cName,
+          state: item.state || '',
+          warehouse: item.warehouse || '',
+          buyer_epcs: 0,
+          verified_epcs: 0,
+          registered_epcs: 0,
+          total_epcs: 0,
+          total_orders: 0,
+        });
+      }
+      const cObj = clusterMap.get(cName);
+      cObj.total_epcs++;
+      cObj.total_orders += Number(item.lifetimeOrders) || 0;
+      if (item.type === 'Buyer EPC') cObj.buyer_epcs++;
+      else if (item.type === 'Verified EPC') cObj.verified_epcs++;
+      else cObj.registered_epcs++;
+    }
+
+    const clusterSummary = Array.from(clusterMap.values()).map((c) => {
+      let dominant = 'Registered EPC';
+      if (c.buyer_epcs >= c.verified_epcs && c.buyer_epcs >= c.registered_epcs) dominant = 'Buyer EPC';
+      else if (c.verified_epcs >= c.registered_epcs) dominant = 'Verified EPC';
+      return { ...c, dominant_type: dominant };
+    });
+
+    const stats = {
+      total_epc_database: fullList.length,
+      unique_eligible_epcs: eligibleEpcs,
+      unsubscribed_epcs: fullList.length - eligibleEpcs,
+      buyer_epcs: buyerEpcs,
+      verified_epcs: verifiedEpcs,
+      registered_epcs: registeredEpcs,
+      lifetime_kits_ordered: totalKitsOrdered,
+      active_clusters_count: clusterSummary.length,
+      active_states_count: new Set(fullList.map((i) => i.state).filter((s) => s && s !== 'Not Specified')).size
+    };
+
+    const snapshot = { fullList, stats, clusters: clusterSummary };
+    audienceListSnapshotCache.set('snapshot', snapshot);
+    return snapshot;
+      })().finally(() => {
+        audienceListInFlight = null;
+      });
+
+      audienceListInFlight = promise;
+      return promise;
+    };
+
+    const { fullList, stats, clusters: clusterSummary } = await loadAudienceSnapshot();
     let filteredList = include_unsubscribed === 'true' ? fullList : fullList.filter((i) => !i.isUnsubscribed);
 
     if (search && search.trim()) {
@@ -3786,56 +4324,10 @@ const getAudienceList = async (req, res) => {
       filteredList = filteredList.filter((item) => (item.warehouse || '').toLowerCase().includes(warehouse.toLowerCase()));
     }
 
-    const buyerEpcs = fullList.filter((i) => i.type === 'Buyer EPC').length;
-    const verifiedEpcs = fullList.filter((i) => i.type === 'Verified EPC').length;
-    const registeredEpcs = fullList.filter((i) => i.type === 'Registered EPC').length;
-    const eligibleEpcs = fullList.filter((i) => !i.isUnsubscribed).length;
-    const totalKitsOrdered = fullList.reduce((acc, i) => acc + (Number(i.lifetimeOrders) || 0), 0);
-
-    const clusterMap = new Map();
-    for (const item of fullList) {
-      const cName = item.cluster || 'Unmapped';
-      if (!clusterMap.has(cName)) {
-        clusterMap.set(cName, {
-          name: cName,
-          state: item.state || '',
-          warehouse: item.warehouse || '',
-          buyer_epcs: 0,
-          verified_epcs: 0,
-          registered_epcs: 0,
-          total_epcs: 0,
-          total_orders: 0,
-        });
-      }
-      const cObj = clusterMap.get(cName);
-      cObj.total_epcs++;
-      cObj.total_orders += Number(item.lifetimeOrders) || 0;
-      if (item.type === 'Buyer EPC') cObj.buyer_epcs++;
-      else if (item.type === 'Verified EPC') cObj.verified_epcs++;
-      else cObj.registered_epcs++;
-    }
-
-    const clusterSummary = Array.from(clusterMap.values()).map((c) => {
-      let dominant = 'Registered EPC';
-      if (c.buyer_epcs >= c.verified_epcs && c.buyer_epcs >= c.registered_epcs) dominant = 'Buyer EPC';
-      else if (c.verified_epcs >= c.registered_epcs) dominant = 'Verified EPC';
-      return { ...c, dominant_type: dominant };
-    });
-
     res.json({
       success: true,
       audiences: filteredList,
-      stats: {
-        total_epc_database: fullList.length,
-        unique_eligible_epcs: eligibleEpcs,
-        unsubscribed_epcs: fullList.length - eligibleEpcs,
-        buyer_epcs: buyerEpcs,
-        verified_epcs: verifiedEpcs,
-        registered_epcs: registeredEpcs,
-        lifetime_kits_ordered: totalKitsOrdered,
-        active_clusters_count: clusterSummary.length,
-        active_states_count: new Set(fullList.map((i) => i.state).filter((s) => s && s !== 'Not Specified')).size
-      },
+      stats,
       clusters: clusterSummary
     });
   } catch (error) {
@@ -4063,6 +4555,8 @@ const importDynamicCsvLeads = async (req, res) => {
       for (let i = 0; i < docsToInsert.length; i += 500) {
         await WebsiteEpcLead.insertMany(docsToInsert.slice(i, i + 500), { ordered: false });
       }
+      invalidateAudiencePreviewCache();
+      segmentGroupsController.invalidateLeadSourcesCache?.();
     }
 
     res.json({
@@ -4112,6 +4606,7 @@ const createAudienceSegment = async (req, res) => {
       last_computed_at: new Date(),
       created_by: req.user?.id && mongoose.Types.ObjectId.isValid(String(req.user.id)) ? req.user.id : null
     });
+    invalidateAudiencePreviewCache();
     res.status(201).json({ success: true, data: segment });
   } catch (error) {
     res.status(400).json({ success: false, message: error.message });
@@ -4132,6 +4627,7 @@ const updateAudienceSegment = async (req, res) => {
     }
     const segment = await MarketingAudienceSegment.findByIdAndUpdate(req.params.id, { $set: updateSet }, { new: true });
     if (!segment) return res.status(404).json({ success: false, message: 'Segment not found' });
+    invalidateAudiencePreviewCache();
     res.json({ success: true, data: segment });
   } catch (error) {
     res.status(400).json({ success: false, message: error.message });
@@ -4142,6 +4638,7 @@ const deleteAudienceSegment = async (req, res) => {
   try {
     const deleted = await MarketingAudienceSegment.findByIdAndDelete(req.params.id);
     if (!deleted) return res.status(404).json({ success: false, message: 'Segment not found' });
+    invalidateAudiencePreviewCache();
     res.json({ success: true, message: 'Segment deleted successfully' });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -4239,6 +4736,7 @@ const createCoupon = async (req, res) => {
       max_qty: max_qty ? Number(max_qty) : null
     });
 
+    marketingResourcesCache.flushAll();
     res.status(201).json({ success: true, data: offer });
   } catch (error) {
     res.status(400).json({ success: false, message: error.message });
@@ -4257,6 +4755,7 @@ const updateCoupon = async (req, res) => {
       { new: true }
     );
     if (!offer) return res.status(404).json({ success: false, message: 'Coupon offer not found' });
+    marketingResourcesCache.flushAll();
     res.json({ success: true, data: offer });
   } catch (error) {
     res.status(400).json({ success: false, message: error.message });
@@ -4269,6 +4768,7 @@ const toggleCoupon = async (req, res) => {
     if (!offer) return res.status(404).json({ success: false, message: 'Coupon offer not found' });
     offer.is_active = !offer.is_active;
     await offer.save();
+    marketingResourcesCache.flushAll();
     res.json({ success: true, data: offer });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -4283,6 +4783,7 @@ const deleteCoupon = async (req, res) => {
       { new: true }
     );
     if (!offer) return res.status(404).json({ success: false, message: 'Coupon offer not found' });
+    marketingResourcesCache.flushAll();
     res.json({ success: true, message: 'Coupon deleted successfully' });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -4351,6 +4852,8 @@ const handleUnsubscribe = async (req, res) => {
 
     if (action === 'resubscribe') {
       await MarketingUnsubscribe.updateMany(matchFilter, { $set: { is_active: false } });
+      audienceService.invalidateUnsubscribeCache();
+      invalidateAudiencePreviewCache();
       if (email && EpcAccount) {
         await EpcAccount.updateMany({ email }, { $set: { is_marketing_unsubscribed: false, marketing_unsubscribed_at: null } });
       }
@@ -4399,6 +4902,8 @@ const handleUnsubscribe = async (req, res) => {
     if (email && EpcAccount) {
       await EpcAccount.updateMany({ email }, { $set: { is_marketing_unsubscribed: true, marketing_unsubscribed_at: new Date() } });
     }
+    audienceService.invalidateUnsubscribeCache();
+    invalidateAudiencePreviewCache();
 
     const resubscribeUrl = `/api/marketing/unsubscribe?${email ? `email=${encodeURIComponent(email)}` : `phone=${encodeURIComponent(phone)}`}&action=resubscribe`;
 
@@ -4481,6 +4986,8 @@ const suppressContact = async (req, res) => {
     if (cleanEmail && EpcAccount) {
       await EpcAccount.updateMany({ email: cleanEmail }, { $set: { is_marketing_unsubscribed: true, marketing_unsubscribed_at: new Date() } });
     }
+    audienceService.invalidateUnsubscribeCache();
+    invalidateAudiencePreviewCache();
 
     res.status(201).json({ success: true, data: record });
   } catch (error) {
@@ -4507,6 +5014,8 @@ const resubscribeContact = async (req, res) => {
     if (doc.email && EpcAccount) {
       await EpcAccount.updateMany({ email: doc.email }, { $set: { is_marketing_unsubscribed: false, marketing_unsubscribed_at: null } });
     }
+    audienceService.invalidateUnsubscribeCache();
+    invalidateAudiencePreviewCache();
 
     res.json({ success: true, message: 'Contact removed from suppression list.', data: doc });
   } catch (error) {
@@ -4515,6 +5024,40 @@ const resubscribeContact = async (req, res) => {
 };
 
 const getKitDemandGeo = async (req, res) => {
+  const { refresh, ...queryRest } = req.query;
+  const cacheKey = `kit_demand:${JSON.stringify(queryRest)}`;
+  if (refresh !== 'true') {
+    const cached = marketingGeoAnalyticsCache.get(cacheKey);
+    if (cached) {
+      if (Date.now() - cached.fetchedAt > GEO_SWR_TTL_MS && !geoAnalyticsInFlight.has(cacheKey)) {
+        const fakeRes = { json: (body) => safeBoundedSet(marketingGeoAnalyticsCache, 40, cacheKey, { body, fetchedAt: Date.now() }), status: () => ({ json: () => {} }) };
+        const bg = _getKitDemandGeoCore(req, fakeRes).finally(() => geoAnalyticsInFlight.delete(cacheKey));
+        geoAnalyticsInFlight.set(cacheKey, bg);
+      }
+      return res.json(cached.body);
+    }
+    if (geoAnalyticsInFlight.has(cacheKey)) {
+      const body = await geoAnalyticsInFlight.get(cacheKey);
+      if (body) return res.json(body);
+    }
+  }
+  let capturedBody = null;
+  const captureRes = {
+    json: (body) => {
+      capturedBody = body;
+      if (body?.success) safeBoundedSet(marketingGeoAnalyticsCache, 40, cacheKey, { body, fetchedAt: Date.now() });
+      return res.json(body);
+    },
+    status: (code) => ({ json: (body) => res.status(code).json(body) })
+  };
+  const p = _getKitDemandGeoCore(req, captureRes)
+    .then(() => capturedBody)
+    .finally(() => geoAnalyticsInFlight.delete(cacheKey));
+  geoAnalyticsInFlight.set(cacheKey, p);
+  return p;
+};
+
+const _getKitDemandGeoCore = async (req, res) => {
   try {
     const {
       industry_id = '',
@@ -5153,7 +5696,340 @@ const requestCampaignCredits = async (req, res) => {
   }
 };
 
+/**
+ * Live WhatsApp Quota & Usage Overview (100% real MongoDB delivery logs + Admin Top-Up ledger).
+ */
+const buildWhatsAppQuotaSnapshot = async () => {
+  const cfg = await MarketingPlatformConfig.findOneAndUpdate(
+    { config_key: 'global' },
+    { $setOnInsert: { config_key: 'global' } },
+    { new: true, upsert: true }
+  ).lean();
+
+  const wq = cfg?.wa_quota || {};
+  const now = new Date();
+  const istDayStart = new Date(now.getTime() + 5.5 * 3600000);
+  istDayStart.setUTCHours(0, 0, 0, 0);
+  const todayStart = new Date(istDayStart.getTime() - 5.5 * 3600000);
+
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  const effectiveSince = wq.last_reset_at && new Date(wq.last_reset_at) > monthStart
+    ? new Date(wq.last_reset_at)
+    : monthStart;
+
+  const [epcPeriodAgg, epcTodayCount, epcAllTimeAgg] = await Promise.all([
+    MarketingDeliveryLog.aggregate([
+      { $match: { channel: 'whatsapp', status: { $in: ['sent', 'delivered', 'opened', 'clicked'] }, dispatched_at: { $gte: effectiveSince } } },
+      { $group: { _id: '$status', count: { $sum: 1 } } }
+    ]),
+    MarketingDeliveryLog.countDocuments({
+      channel: 'whatsapp',
+      status: { $in: ['sent', 'delivered', 'opened', 'clicked'] },
+      dispatched_at: { $gte: todayStart }
+    }),
+    MarketingDeliveryLog.aggregate([
+      { $match: { channel: 'whatsapp' } },
+      { $group: { _id: '$status', count: { $sum: 1 } } }
+    ])
+  ]);
+
+  let leadPeriodCount = 0;
+  let leadTodayCount = 0;
+  let leadAllTimeCount = 0;
+  try {
+    const { LeadCampaignRecipient } = require('../../lead-marketing/models/LeadCampaignAndAnalytics.schema');
+    [leadPeriodCount, leadTodayCount, leadAllTimeCount] = await Promise.all([
+      LeadCampaignRecipient.countDocuments({ channel: 'whatsapp', status: { $in: ['sent', 'delivered', 'clicked', 'converted'] }, sent_at: { $gte: effectiveSince } }),
+      LeadCampaignRecipient.countDocuments({ channel: 'whatsapp', status: { $in: ['sent', 'delivered', 'clicked', 'converted'] }, sent_at: { $gte: todayStart } }),
+      LeadCampaignRecipient.countDocuments({ channel: 'whatsapp', status: { $in: ['sent', 'delivered', 'clicked', 'converted'] } })
+    ]);
+  } catch (_) {
+    // Lead marketing optional
+  }
+
+  const epcPeriodTotal = epcPeriodAgg.reduce((s, r) => s + Number(r.count || 0), 0);
+  const epcAllTimeSent = epcAllTimeAgg
+    .filter((r) => ['sent', 'delivered', 'opened', 'clicked'].includes(r._id))
+    .reduce((s, r) => s + Number(r.count || 0), 0);
+  const epcDelivered = epcAllTimeAgg
+    .filter((r) => ['delivered', 'opened', 'clicked'].includes(r._id))
+    .reduce((s, r) => s + Number(r.count || 0), 0);
+  const epcFailed = epcAllTimeAgg
+    .filter((r) => r._id === 'failed')
+    .reduce((s, r) => s + Number(r.count || 0), 0);
+
+  const usedThisPeriod = epcPeriodTotal + Number(leadPeriodCount || 0);
+  const usedToday = Number(epcTodayCount || 0) + Number(leadTodayCount || 0);
+  const totalAllTime = epcAllTimeSent + Number(leadAllTimeCount || 0);
+  const allocatedLimit = Number(wq.allocated_limit || 0);
+  const remainingCredits = allocatedLimit > 0 ? Math.max(0, allocatedLimit - usedThisPeriod) : null;
+  const usagePct = allocatedLimit > 0 ? Math.min(100, Math.round((usedThisPeriod / allocatedLimit) * 100)) : 0;
+
+  return {
+    provider: 'meta_cloud_api',
+    plan_name: wq.plan_name || 'Meta WhatsApp Cloud API',
+    allocated_limit: allocatedLimit,
+    daily_limit: Number(wq.daily_limit || 0),
+    monthly_limit: Number(wq.monthly_limit || allocatedLimit || 0),
+    low_quota_threshold: Number(wq.low_quota_threshold ?? 100),
+    topup_url: wq.topup_url || 'https://business.facebook.com/billing_hub/accounts',
+    last_reset_at: wq.last_reset_at || null,
+    is_panel_split_enabled: Boolean(wq.is_panel_split_enabled),
+    panel_allocations: {
+      epc_marketing: {
+        allocated_limit: Number(wq.panel_allocations?.epc_marketing?.allocated_limit || 0),
+        used_count: epcPeriodTotal
+      },
+      lead_marketing: {
+        allocated_limit: Number(wq.panel_allocations?.lead_marketing?.allocated_limit || 0),
+        used_count: Number(leadPeriodCount || 0)
+      }
+    },
+    used_this_period: usedThisPeriod,
+    used_today: usedToday,
+    total_all_time: totalAllTime,
+    delivered_all_time: epcDelivered,
+    failed_all_time: epcFailed,
+    remaining_credits: remainingCredits,
+    usage_percentage: usagePct,
+    is_low_quota: allocatedLimit > 0 && remainingCredits <= Number(wq.low_quota_threshold ?? 100),
+    topup_history: Array.isArray(wq.topup_history) ? [...wq.topup_history].reverse().slice(0, 20) : []
+  };
+};
+
+const getWhatsAppQuotaOverview = async (req, res) => {
+  try {
+    const data = await buildWhatsAppQuotaSnapshot();
+    res.json({ success: true, data });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+const updateWhatsAppQuotaConfig = async (req, res) => {
+  try {
+    const {
+      plan_name,
+      allocated_limit,
+      daily_limit,
+      monthly_limit,
+      low_quota_threshold,
+      topup_url,
+      is_panel_split_enabled,
+      panel_allocations
+    } = req.body || {};
+
+    const updateSet = {};
+    if (plan_name !== undefined) updateSet['wa_quota.plan_name'] = String(plan_name || 'Meta WhatsApp Cloud API').trim();
+    if (allocated_limit !== undefined && allocated_limit !== '') updateSet['wa_quota.allocated_limit'] = Math.max(0, Number(allocated_limit));
+    if (daily_limit !== undefined && daily_limit !== '') updateSet['wa_quota.daily_limit'] = Math.max(0, Number(daily_limit));
+    if (monthly_limit !== undefined && monthly_limit !== '') updateSet['wa_quota.monthly_limit'] = Math.max(0, Number(monthly_limit));
+    if (low_quota_threshold !== undefined && low_quota_threshold !== '') updateSet['wa_quota.low_quota_threshold'] = Math.max(0, Number(low_quota_threshold));
+    if (topup_url !== undefined) updateSet['wa_quota.topup_url'] = String(topup_url || '').trim();
+    if (is_panel_split_enabled !== undefined) updateSet['wa_quota.is_panel_split_enabled'] = Boolean(is_panel_split_enabled);
+    if (panel_allocations && typeof panel_allocations === 'object') {
+      updateSet['wa_quota.panel_allocations.epc_marketing.allocated_limit'] = Math.max(0, Number(panel_allocations.epc_marketing?.allocated_limit || 0));
+      updateSet['wa_quota.panel_allocations.lead_marketing.allocated_limit'] = Math.max(0, Number(panel_allocations.lead_marketing?.allocated_limit || 0));
+    }
+
+    await MarketingPlatformConfig.findOneAndUpdate(
+      { config_key: 'global' },
+      { $set: updateSet },
+      { new: true, upsert: true }
+    );
+    const data = await buildWhatsAppQuotaSnapshot();
+    res.json({ success: true, message: 'WhatsApp quota settings updated.', data });
+  } catch (error) {
+    res.status(400).json({ success: false, message: error.message });
+  }
+};
+
+const topUpWhatsAppQuota = async (req, res) => {
+  try {
+    const amount = Number(req.body?.amount || 0);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return res.status(400).json({ success: false, message: 'Valid positive top-up credits amount required.' });
+    }
+    const note = String(req.body?.note || 'Admin WhatsApp Credits Top-Up').trim();
+    const addedBy = String(req.user?.name || req.user?.email || 'Admin');
+
+    await MarketingPlatformConfig.findOneAndUpdate(
+      { config_key: 'global' },
+      {
+        $inc: { 'wa_quota.allocated_limit': amount, 'wa_quota.monthly_limit': amount },
+        $push: {
+          'wa_quota.topup_history': {
+            amount,
+            note,
+            added_by: addedBy,
+            added_at: new Date()
+          }
+        }
+      },
+      { new: true, upsert: true }
+    );
+    const data = await buildWhatsAppQuotaSnapshot();
+    res.json({ success: true, message: `Added +${amount.toLocaleString()} WhatsApp credits.`, data });
+  } catch (error) {
+    res.status(400).json({ success: false, message: error.message });
+  }
+};
+
+const resetWhatsAppQuotaUsage = async (req, res) => {
+  try {
+    await MarketingPlatformConfig.findOneAndUpdate(
+      { config_key: 'global' },
+      { $set: { 'wa_quota.last_reset_at': new Date() } },
+      { new: true, upsert: true }
+    );
+    const data = await buildWhatsAppQuotaSnapshot();
+    res.json({ success: true, message: 'WhatsApp period usage counter reset.', data });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+/**
+ * Export CSV of ONLY recipients who clicked a link/CTA or performed an action in a campaign.
+ */
+const exportCampaignClickedCsv = async (req, res) => {
+  try {
+    const campaign = await MarketingCampaign.findById(req.params.id).lean();
+    if (!campaign) {
+      return res.status(404).json({ success: false, message: 'Campaign not found.' });
+    }
+
+    const visitOr = [{ campaign_id: campaign._id }];
+    if (campaign.campaign_code) visitOr.push({ utm_campaign: campaign.campaign_code });
+    if (campaign.tracking_short_code) visitOr.push({ short_code: campaign.tracking_short_code });
+
+    const [ctaVisits, deliveryClicks] = await Promise.all([
+      UtmVisit.find({
+        $or: visitOr,
+        is_suspected_bot_prefetch: { $ne: true }
+      }).sort({ created_at: -1 }).lean(),
+      MarketingDeliveryLog.find({
+        campaign_id: campaign._id,
+        $or: [{ status: 'clicked' }, { clicked_at: { $ne: null } }]
+      }).sort({ clicked_at: -1, dispatched_at: -1 }).lean()
+    ]);
+
+    const recipByKey = new Map();
+    for (const r of Array.isArray(campaign.recipients) ? campaign.recipients : []) {
+      if (r._id) recipByKey.set(`id:${String(r._id)}`, r);
+      if (r.epc_id) recipByKey.set(`epc:${String(r.epc_id)}`, r);
+      if (r.email) recipByKey.set(`em:${String(r.email).toLowerCase().trim()}`, r);
+      const p10 = String(r.phone || '').replace(/\D/g, '').slice(-10);
+      if (p10.length === 10) recipByKey.set(`ph:${p10}`, r);
+    }
+
+    const resolveRecip = (obj = {}) => {
+      if (obj.recipient_id && recipByKey.has(`id:${String(obj.recipient_id)}`)) return recipByKey.get(`id:${String(obj.recipient_id)}`);
+      if (obj.epc_id && recipByKey.has(`epc:${String(obj.epc_id)}`)) return recipByKey.get(`epc:${String(obj.epc_id)}`);
+      if (obj.recipient_email && recipByKey.has(`em:${String(obj.recipient_email).toLowerCase().trim()}`)) {
+        return recipByKey.get(`em:${String(obj.recipient_email).toLowerCase().trim()}`);
+      }
+      const p10 = String(obj.recipient_phone || '').replace(/\D/g, '').slice(-10);
+      if (p10.length === 10 && recipByKey.has(`ph:${p10}`)) return recipByKey.get(`ph:${p10}`);
+      return null;
+    };
+
+    const rowsMap = new Map();
+    const putRow = (key, row) => {
+      if (!rowsMap.has(key)) rowsMap.set(key, row);
+    };
+
+    for (const r of Array.isArray(campaign.recipients) ? campaign.recipients : []) {
+      const hasCtaClicks = Array.isArray(r.cta_clicks) && r.cta_clicks.length > 0;
+      if (hasCtaClicks || Number(r.click_count || 0) > 0 || r.clicked || r.clicked_at || r.status === 'clicked' || r.converted || r.replied) {
+        const latestClk = hasCtaClicks ? r.cta_clicks[r.cta_clicks.length - 1] : null;
+        const k = String(r._id || r.epc_id || r.email || r.phone || Math.random());
+        putRow(k, {
+          name: r.name || 'Solar Partner',
+          company: r.company_name || r.company || '',
+          email: r.email || '',
+          phone: r.phone || '',
+          state: r.state_name || r.state || '',
+          channel: campaign.channel || 'email',
+          action_type: r.converted ? 'Converted' : r.replied ? 'Replied' : latestClk?.cta_label ? 'CTA Click' : 'Clicked',
+          cta_label: latestClk?.cta_label || '',
+          clicked_url: latestClk?.target_url || '',
+          timestamp: latestClk?.clicked_at || r.clicked_at || r.updated_at || ''
+        });
+      }
+    }
+
+    for (const v of ctaVisits) {
+      const matched = resolveRecip(v);
+      const k = String(v.recipient_id || v.epc_id || v.recipient_email || v.recipient_phone || v.visitor_id || v._id);
+      putRow(k, {
+        name: matched?.name || v.recipient_name || 'Solar Partner',
+        company: matched?.company_name || matched?.company || '',
+        email: matched?.email || v.recipient_email || '',
+        phone: matched?.phone || v.recipient_phone || '',
+        state: matched?.state_name || matched?.state || v.state_name || '',
+        channel: v.channel || campaign.channel || 'email',
+        action_type: v.has_ordered ? 'Ordered' : v.has_form_submitted ? 'Form Submitted' : v.cta_label ? 'CTA Click' : 'Link Visit',
+        cta_label: v.cta_label || v.cta_slot || '',
+        clicked_url: v.target_url || v.landing_url || '',
+        timestamp: v.created_at || v.first_touch_at || ''
+      });
+    }
+
+    for (const d of deliveryClicks) {
+      const matched = resolveRecip(d);
+      const k = String(d.recipient_email || d.recipient_phone || d._id);
+      putRow(k, {
+        name: matched?.name || d.recipient_name || 'Solar Partner',
+        company: matched?.company_name || matched?.company || d.company_name || '',
+        email: matched?.email || d.recipient_email || '',
+        phone: matched?.phone || d.recipient_phone || '',
+        state: matched?.state_name || matched?.state || d.state || '',
+        channel: d.channel || campaign.channel || 'email',
+        action_type: 'Message / Email Click',
+        cta_label: '',
+        clicked_url: '',
+        timestamp: d.clicked_at || d.dispatched_at || ''
+      });
+    }
+
+    const csvEscape = (val) => {
+      const s = String(val ?? '').replace(/\r?\n/g, ' ');
+      return /[",]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+
+    const headers = ['Name', 'Company', 'Email', 'Phone', 'State', 'Channel', 'Action Performed', 'CTA Label', 'Clicked URL', 'Action Timestamp'];
+    const lines = [headers.join(',')];
+    for (const row of rowsMap.values()) {
+      lines.push([
+        csvEscape(row.name),
+        csvEscape(row.company),
+        csvEscape(row.email),
+        csvEscape(row.phone),
+        csvEscape(row.state),
+        csvEscape(row.channel),
+        csvEscape(row.action_type),
+        csvEscape(row.cta_label),
+        csvEscape(row.clicked_url),
+        csvEscape(row.timestamp ? new Date(row.timestamp).toISOString() : '')
+      ].join(','));
+    }
+
+    const safeCode = String(campaign.campaign_code || campaign._id).replace(/[^a-zA-Z0-9_-]/g, '_');
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeCode}_clicked_leads.csv"`);
+    res.status(200).send(lines.join('\n'));
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
 module.exports = {
+  getWhatsAppQuotaOverview,
+  updateWhatsAppQuotaConfig,
+  topUpWhatsAppQuota,
+  resetWhatsAppQuotaUsage,
+  exportCampaignClickedCsv,
   getMarketingResources,
   getDashboardAnalytics,
   getTerritoryMapAnalytics,
@@ -5190,11 +6066,16 @@ module.exports = {
   testNotificationPing,
   getActivityLogs,
   getTemplates,
+  getTemplateById,
   createTemplate,
   updateTemplate,
   deleteTemplate,
   patchTemplateStatus,
   testTemplate,
+  submitTemplateToMeta,
+  syncMetaTemplates,
+  getRegionLanguages,
+  suggestTemplateTranslation,
   getFormMappings,
   updateFormMapping,
   bulkUpdateFormMappings,
@@ -5250,5 +6131,7 @@ module.exports = {
   resubscribeContact,
   verifyWhatsAppWebhook,
   handleWhatsAppWebhook,
+  warmMarketingCaches,
+  invalidateAudiencePreviewCache,
   ...segmentGroupsController
 };

@@ -87,5 +87,6 @@ schema.virtual('id').get(function () {
 // Index for fast lookups by cluster & kit
 schema.index({ cluster_id: 1, combo_kit_id: 1, district_id: 1, deleted_at: 1 });
 schema.index({ state_id: 1, cluster_id: 1, is_authorized: 1 });
+schema.index({ combo_kit_id: 1, deleted_at: 1, updated_at: -1 });
 
 module.exports = india_solarshop_db.model('kit_cluster_authorizations', schema);

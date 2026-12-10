@@ -40,13 +40,13 @@ export const getUserData = createAsyncThunk(
       }
 
       const authHeader = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+      // Start fetchUserModules in parallel with /user-data instead of waiting sequentially
+      dispatch(fetchUserModules());
       const res = await axios.get(`${getAdminApiBaseUrl()}/user-data`, {
         headers: { Authorization: authHeader },
         timeout: 30000,
       });
 
-      // Dispatch fetchUserModules asynchronously without blocking user data
-      dispatch(fetchUserModules());
       return res.data.data;
     } catch (error) {
       if (error.code === "ECONNABORTED" || error.message === "Network Error") {

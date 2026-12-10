@@ -19,7 +19,7 @@ const ALLOWED_VIDEO_MIMES  = new Set(['video/mp4', 'video/webm']);
 const ALLOWED_MIMES        = new Set([...ALLOWED_IMAGE_MIMES, ...ALLOWED_VIDEO_MIMES]);
 
 const IMAGE_MAX_BYTES      = 10 * 1024 * 1024;   // 10 MB
-const VIDEO_MAX_BYTES      = 200 * 1024 * 1024;  // 200 MB
+const VIDEO_MAX_BYTES      = parseInt(process.env.VIDEO_MAX_BYTES || String(25 * 1024 * 1024), 10);  // 25 MB default on 450MB heap
 
 // Blocked file extensions (safety net)
 const BLOCKED_EXTS = new Set(['.exe', '.php', '.sh', '.bat', '.cmd', '.js', '.ts', '.py', '.rb', '.pl', '.cgi']);

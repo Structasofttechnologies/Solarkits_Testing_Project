@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useSelector, useDispatch } from "react-redux";
 import axios from "axios";
-import { setSelectedLocation, setAlert, getAvailableKitData, fetchLiveInventory } from "../features/slice";
+import { setSelectedLocation, setAlert, getAvailableKitData, fetchLiveInventory, incrementLocationPopupDismiss, detectLocationByIp } from "../features/slice";
 import Dialog from "./Dialog";
 import Button from "./Button";
 import {
@@ -20,7 +20,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
   const dispatch = useDispatch();
   const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
-  const { selectedState, selectedDistrict, selectedPincode } = useSelector(
+  const { selectedState, selectedDistrict, selectedPincode, locationSource } = useSelector(
     (state) => state.slice
   );
   const { user } = useSelector((state) => state.auth_slice);
@@ -164,6 +164,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
         selectedState: stateObj,
         selectedDistrict: distObj,
         selectedPincode: r.pincode || pincodeInput,
+        source: "manual",
       })
     );
 
@@ -203,6 +204,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
         selectedState: foundState,
         selectedDistrict: foundDist,
         selectedPincode: null,
+        source: "manual",
       })
     );
 
@@ -223,10 +225,18 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
     if (onClose) onClose();
   };
 
+  const handleDismiss = () => {
+    if (locationSource !== "manual" && locationSource !== "account") {
+      dispatch(incrementLocationPopupDismiss());
+      dispatch(detectLocationByIp());
+    }
+    if (onClose) onClose();
+  };
+
   return (
     <Dialog
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={handleDismiss}
       title="Select Your Delivery Region / Pincode"
       size="md"
     >
@@ -235,7 +245,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
         <div className="p-3 bg-primary-50 dark:bg-primary-950/40 border border-primary-200 dark:border-primary-800 rounded-xl flex items-start gap-2.5">
           <FiMapPin className="text-primary-600 dark:text-primary-400 mt-0.5 shrink-0 text-base" />
           <p className="text-xs text-text-secondary leading-relaxed">
-            Enter your <strong>6-digit Pincode</strong> to view available solar combo kits, live stock at regional warehouses, and <strong>top-ranked Best Seller kits</strong> for your area.
+            Enter your <strong>6-digit Pincode</strong> to view available solar combo kits and <strong>top-ranked Best Seller kits</strong> for your area.
           </p>
         </div>
 

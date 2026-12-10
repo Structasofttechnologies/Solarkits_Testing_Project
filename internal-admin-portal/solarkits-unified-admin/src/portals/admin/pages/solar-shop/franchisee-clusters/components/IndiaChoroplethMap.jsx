@@ -59,6 +59,26 @@ const clean = (s) =>
     .replace(/bhoomi/g, 'bhumi')
     .replace(/[^a-z0-9]/g, '');
 
+// GeoJSON district name -> DB GeoLevel2 cleaned name aliases
+const GEOJSON_DISTRICT_ALIASES = {
+  thoothukkudi: 'thoothukudi',
+  subarnapur: 'sonepur',
+  uttarbastarkanker: 'kanker',
+  nabarangapur: 'nabarangpur',
+  spsnellore: 'sripottisriramulunellore',
+  dakshinbastardantewada: 'dantewada',
+  komarambheem: 'kumurambheem',
+  kabeerdham: 'kabirdham',
+  bametara: 'bemetara',
+  unokoti: 'unakoti',
+  lakhimpurkheri: 'kheri',
+  shrawasti: 'shravasti',
+  koriya: 'korea',
+  punch: 'poonch',
+  shopiyan: 'shopian',
+  delhi: 'newdelhi',
+};
+
 // ── Vibrant High-Contrast Cluster Territory Color Palette ───────────────────
 // Used for Map 1: Created Clusters View (Colors each cluster across all its member districts)
 export const CLUSTER_PALETTE = [
@@ -270,8 +290,15 @@ export default function IndiaChoroplethMap({
       const sName = feature.properties.st_nm || '';
       const dClean = clean(dName);
       const sClean = clean(sName);
+      const alias = GEOJSON_DISTRICT_ALIASES[dClean];
 
-      return districtLookup.get(`${sClean}__${dClean}`) || districtLookup.get(dClean) || null;
+      return (
+        districtLookup.get(`${sClean}__${dClean}`) ||
+        (alias && districtLookup.get(`${sClean}__${alias}`)) ||
+        districtLookup.get(dClean) ||
+        (alias && districtLookup.get(alias)) ||
+        null
+      );
     },
     [districtLookup]
   );

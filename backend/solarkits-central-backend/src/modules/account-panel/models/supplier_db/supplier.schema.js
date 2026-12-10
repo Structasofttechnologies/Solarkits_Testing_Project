@@ -67,5 +67,5 @@ const supplierSchema = new mongoose.Schema({
 }, { timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' } });
 
 const Supplier = supplier_db.model('suppliers', supplierSchema);
-Supplier.collection.dropIndex('email_1').catch(() => {});
+// Unique index enforcement is managed via schema/DB migration (removed startup dropIndex)
 module.exports = Supplier;

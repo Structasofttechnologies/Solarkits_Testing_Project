@@ -7,8 +7,88 @@ import {
   FiSearch,
   FiFilter,
   FiExternalLink,
+  FiArchive,
 } from 'react-icons/fi';
 import { mainDashboardApi } from '../../../api/mainDashboardApi';
+import ArchiveEntityModal from '../../../components/ArchiveEntityModal';
+
+const getArchiveTargetForRecord = (section, r) => {
+  if (!r) return null;
+  if (section === 'revenue' || section === 'orders') {
+    if (!r.epc_id) return null;
+    return {
+      entityType: 'epc_account',
+      entityId: r.epc_id,
+      entityName: r.epc_company_name || r.epc_name || r.order_number,
+      entityLabel: 'EPC Account',
+    };
+  }
+  if (section === 'epcs') {
+    if (r.source_category === 'database_epc') {
+      return {
+        entityType: 'epc_company',
+        entityId: r.company_id || r._id,
+        entityName: r.company_name || r.name,
+        entityLabel: 'EPC Directory',
+      };
+    }
+    if (r.source_category === 'epc_lead') {
+      return {
+        entityType: 'epc_lead',
+        entityId: r._id,
+        entityName: r.company_name || r.name,
+        entityLabel: 'EPC Lead',
+      };
+    }
+    if (r.source_category === 'marketing_lead') {
+      return {
+        entityType: 'marketing_lead',
+        entityId: r._id,
+        entityName: r.company_name || r.name,
+        entityLabel: 'Marketing Lead',
+      };
+    }
+    const id = r.account_id || r._id;
+    return id
+      ? {
+          entityType: 'epc_account',
+          entityId: id,
+          entityName: r.company_name || r.name,
+          entityLabel: 'EPC Account',
+        }
+      : null;
+  }
+  if (section === 'quotes' || section === 'demand') {
+    if (!r.epc_id) return null;
+    return {
+      entityType: 'epc_account',
+      entityId: r.epc_id,
+      entityName: r.customer_name || r.quote_number,
+      entityLabel: 'EPC Account',
+    };
+  }
+  if (section === 'enquiries') {
+    return r._id
+      ? {
+          entityType: 'epc_lead',
+          entityId: r._id,
+          entityName: r.company_name || r.name || r.lead_id,
+          entityLabel: 'EPC Lead',
+        }
+      : null;
+  }
+  if (section === 'pipeline' || section === 'leads') {
+    if (!r._id) return null;
+    const isBde = r.lead_type === 'BDE Sales Lead';
+    return {
+      entityType: isBde ? 'bde_lead' : 'epc_lead',
+      entityId: r._id,
+      entityName: r.company_name || r.contact_name || r.prospect_name || r.lead_id,
+      entityLabel: isBde ? 'Franchisee Lead' : 'EPC Lead',
+    };
+  }
+  return null;
+};
 
 export default function DashboardDrilldownDrawer({
   isOpen,
@@ -19,6 +99,7 @@ export default function DashboardDrilldownDrawer({
   filters = {},
   activeEpcDays = 30,
   bootstrapData = null,
+  onArchived = null,
 }) {
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -26,10 +107,21 @@ export default function DashboardDrilldownDrawer({
   const [totalPages, setTotalPages] = useState(1);
   const [totalCount, setTotalCount] = useState(0);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [visitorState, setVisitorState] = useState('all');
   const [visitorCluster, setVisitorCluster] = useState('all');
   const [visitorDistrict, setVisitorDistrict] = useState('all');
   const [geoMasters, setGeoMasters] = useState({ states: [], districts: [] });
+  const [archiveTarget, setArchiveTarget] = useState(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
+      if (section === 'website') setPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [search, section]);
 
   useEffect(() => {
     if (!isOpen || section !== 'website') return;
@@ -71,8 +163,10 @@ export default function DashboardDrilldownDrawer({
         cluster: section === 'website' ? visitorCluster : filters.cluster,
         district: section === 'website' ? visitorDistrict : filters.district,
         website: filters.website,
+        search: section === 'website' && debouncedSearch.trim() ? debouncedSearch.trim() : undefined,
         epcStatus: filters.epcStatus,
         activeEpcDays: filters.activeEpcDays || activeEpcDays,
+        refresh: refreshKey > 0 ? 'true' : undefined,
       })
       .then((res) => {
         if (!isMounted) return;
@@ -92,9 +186,28 @@ export default function DashboardDrilldownDrawer({
     return () => {
       isMounted = false;
     };
-  }, [isOpen, section, kpiId, page, filters.dateRange, filters.startDate, filters.endDate, filters.state, filters.district, filters.website, filters.epcStatus, filters.activeEpcDays, activeEpcDays, visitorState, visitorCluster, visitorDistrict]);
+  }, [isOpen, section, kpiId, page, filters.dateRange, filters.startDate, filters.endDate, filters.state, filters.cluster, filters.district, filters.website, filters.epcStatus, filters.activeEpcDays, activeEpcDays, visitorState, visitorCluster, visitorDistrict, debouncedSearch, refreshKey]);
 
   if (!isOpen) return null;
+
+  const renderArchiveAction = (r) => {
+    const target = getArchiveTargetForRecord(section, r);
+    if (!target) return <span className="text-[11px] text-text-secondary">—</span>;
+    return (
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          setArchiveTarget(target);
+        }}
+        className="px-2 py-1 rounded-lg bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-600 hover:text-white text-[11px] font-bold inline-flex items-center gap-1 transition-colors"
+        title={`Archive ${target.entityLabel} (removes from dashboard metrics)`}
+      >
+        <FiArchive className="w-3 h-3" />
+        <span>Archive</span>
+      </button>
+    );
+  };
 
   // Filter records locally by search term
   const filteredRecords = records.filter((r) => {
@@ -112,13 +225,18 @@ export default function DashboardDrilldownDrawer({
       (r.order_number && r.order_number.toLowerCase().includes(s)) ||
       (r.quote_number && r.quote_number.toLowerCase().includes(s)) ||
       (r.state_name && r.state_name.toLowerCase().includes(s)) ||
+      (r.cluster_name && r.cluster_name.toLowerCase().includes(s)) ||
       (r.district_name && r.district_name.toLowerCase().includes(s)) ||
+      (r.city_name && r.city_name.toLowerCase().includes(s)) ||
+      (r.last_search_query && r.last_search_query.toLowerCase().includes(s)) ||
       (r.site_domain && r.site_domain.toLowerCase().includes(s)) ||
       (r.landing_url && r.landing_url.toLowerCase().includes(s)) ||
       (r.traffic_source_label && r.traffic_source_label.toLowerCase().includes(s)) ||
       (r.utm_source && r.utm_source.toLowerCase().includes(s)) ||
       (r.utm_campaign && r.utm_campaign.toLowerCase().includes(s)) ||
       (r.gstin && r.gstin.toLowerCase().includes(s)) ||
+      (r.epc_company_name && r.epc_company_name.toLowerCase().includes(s)) ||
+      (r.epc_name && r.epc_name.toLowerCase().includes(s)) ||
       (r._id && String(r._id).toLowerCase().includes(s))
     );
   });
@@ -143,6 +261,7 @@ export default function DashboardDrilldownDrawer({
   };
 
   return (
+    <>
     <div className="fixed inset-0 z-50 overflow-hidden bg-black/50 backdrop-blur-xs flex justify-end animate-in fade-in duration-200">
       <div className="relative w-full max-w-5xl bg-white dark:bg-card-dark h-full shadow-2xl flex flex-col justify-between border-l border-border dark:border-border-dark animate-in slide-in-from-right duration-300">
         {/* Drawer Header */}
@@ -211,11 +330,14 @@ export default function DashboardDrilldownDrawer({
                 {Array.from(
                   new Set(
                     geoMasters.districts
-                      .filter((d) => visitorState === 'all' || (d.stateName || '').toLowerCase() === visitorState.toLowerCase())
-                      .map((d) => d.clusterName)
+                      .filter((d) => {
+                        const dState = d.stateName || d.state_name || '';
+                        return visitorState === 'all' || dState.toLowerCase() === visitorState.toLowerCase();
+                      })
+                      .map((d) => d.clusterName || d.cluster_name)
                       .filter(Boolean)
                   )
-                ).map((cl) => (
+                ).sort().map((cl) => (
                   <option key={cl} value={cl}>{cl}</option>
                 ))}
               </select>
@@ -229,8 +351,14 @@ export default function DashboardDrilldownDrawer({
               >
                 <option value="all">All Districts</option>
                 {geoMasters.districts
-                  .filter((d) => visitorState === 'all' || (d.stateName || '').toLowerCase() === visitorState.toLowerCase())
-                  .filter((d) => visitorCluster === 'all' || (d.clusterName || '').toLowerCase() === visitorCluster.toLowerCase())
+                  .filter((d) => {
+                    const dState = d.stateName || d.state_name || '';
+                    return visitorState === 'all' || dState.toLowerCase() === visitorState.toLowerCase();
+                  })
+                  .filter((d) => {
+                    const dCluster = d.clusterName || d.cluster_name || '';
+                    return visitorCluster === 'all' || dCluster.toLowerCase() === visitorCluster.toLowerCase();
+                  })
                   .map((d) => (
                     <option key={d.id || d.name} value={d.name}>{d.name}</option>
                   ))}
@@ -277,6 +405,7 @@ export default function DashboardDrilldownDrawer({
                       <th className="py-2.5 px-3 font-semibold">Source</th>
                       <th className="py-2.5 px-3 font-semibold">State & District</th>
                       <th className="py-2.5 px-3 font-semibold">Status</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">Action</th>
                     </tr>
                   )}
                   {section === 'epcs' && (
@@ -287,6 +416,7 @@ export default function DashboardDrilldownDrawer({
                       <th className="py-2.5 px-3 font-semibold">State</th>
                       <th className="py-2.5 px-3 font-semibold">GST Verification</th>
                       <th className="py-2.5 px-3 font-semibold">Orders / Active ({activeEpcDays}d)</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">Action</th>
                     </tr>
                   )}
                   {(section === 'revenue' || section === 'orders') && (
@@ -297,6 +427,7 @@ export default function DashboardDrilldownDrawer({
                       <th className="py-2.5 px-3 font-semibold text-right">Order Value</th>
                       <th className="py-2.5 px-3 font-semibold">Order Status</th>
                       <th className="py-2.5 px-3 font-semibold">Payment Status</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">Action</th>
                     </tr>
                   )}
                   {(section === 'quotes' || section === 'demand') && (
@@ -309,6 +440,7 @@ export default function DashboardDrilldownDrawer({
                       <th className="py-2.5 px-3 font-semibold text-right">Quantity</th>
                       <th className="py-2.5 px-3 font-semibold text-right">Total Amount</th>
                       <th className="py-2.5 px-3 font-semibold">Status</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">Action</th>
                     </tr>
                   )}
                   {(section === 'pipeline' || section === 'leads') && (
@@ -321,6 +453,7 @@ export default function DashboardDrilldownDrawer({
                       <th className="py-2.5 px-3 font-semibold">State & District</th>
                       <th className="py-2.5 px-3 font-semibold">Source</th>
                       <th className="py-2.5 px-3 font-semibold">Status</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">Action</th>
                     </tr>
                   )}
                 </thead>
@@ -342,21 +475,43 @@ export default function DashboardDrilldownDrawer({
                             </span>
                           </td>
                           <td className="py-2.5 px-3 text-text-secondary">
-                            {r.state_name || r.district_name || r.cluster_name ? (
-                              <div>
+                            {r.city_name || r.district_name || r.state_name || r.cluster_name ? (
+                              <div className="space-y-0.5">
                                 <div className="font-semibold text-text-primary dark:text-text-primary-dark">
-                                  {[r.district_name, r.state_name].filter(Boolean).join(', ')}
+                                  {Array.from(
+                                    new Set(
+                                      [r.city_name, r.district_name, r.state_name]
+                                        .filter(Boolean)
+                                        .map((v) => String(v).trim())
+                                    )
+                                  ).join(', ')}
                                 </div>
-                                {r.cluster_name && (
-                                  <div className="text-[10px] text-primary">Cluster: {r.cluster_name}</div>
-                                )}
+                                <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                                  {r.city_name && (
+                                    <span className="text-text-secondary">City: {r.city_name}</span>
+                                  )}
+                                  {r.district_name && (
+                                    <span className="text-text-secondary">Dist: {r.district_name}</span>
+                                  )}
+                                  {r.state_name && (
+                                    <span className="text-text-secondary">State: {r.state_name}</span>
+                                  )}
+                                  {r.cluster_name && (
+                                    <span className="text-primary font-semibold">Cluster: {r.cluster_name}</span>
+                                  )}
+                                </div>
                               </div>
                             ) : (
-                              <span className="text-[11px] text-text-muted">Unknown / Local IP</span>
+                              <span className="text-[11px] text-text-muted">Local / Private IP</span>
                             )}
                           </td>
                           <td className="py-2.5 px-3 font-medium">
-                            {r.traffic_source_label || r.utm_source || r.referrer || 'Direct'}
+                            <div>{r.traffic_source_label || r.utm_source || r.referrer || 'Direct'}</div>
+                            {r.last_search_query && (
+                              <div className="text-[10px] text-indigo-600 dark:text-indigo-400 mt-0.5 truncate max-w-[160px]" title={r.last_search_query}>
+                                Search: "{r.last_search_query}"
+                              </div>
+                            )}
                           </td>
                           <td className="py-2.5 px-3 text-text-secondary">{r.landing_url || '/'}</td>
                           <td className="py-2.5 px-3 text-text-secondary whitespace-nowrap">
@@ -383,6 +538,7 @@ export default function DashboardDrilldownDrawer({
                               {r.lead_status || 'New'}
                             </span>
                           </td>
+                          <td className="py-2.5 px-3 text-right">{renderArchiveAction(r)}</td>
                         </>
                       )}
                       {section === 'epcs' && (
@@ -438,11 +594,19 @@ export default function DashboardDrilldownDrawer({
                               )}
                             </div>
                           </td>
+                          <td className="py-2.5 px-3 text-right">{renderArchiveAction(r)}</td>
                         </>
                       )}
                       {(section === 'revenue' || section === 'orders') && (
                         <>
-                          <td className="py-2.5 px-3 font-bold text-primary">{r.order_number}</td>
+                          <td className="py-2.5 px-3">
+                            <div className="font-bold text-primary">{r.order_number}</div>
+                            {(r.epc_company_name || r.epc_name) && (
+                              <div className="text-[10px] text-text-secondary">
+                                {r.epc_company_name || r.epc_name}
+                              </div>
+                            )}
+                          </td>
                           <td className="py-2.5 px-3 text-text-secondary">{new Date(r.created_at || Date.now()).toLocaleDateString()}</td>
                           <td className="py-2.5 px-3">{r.delivery_address?.state_name || 'Regional'}</td>
                           <td className="py-2.5 px-3 text-right font-black text-emerald-600">
@@ -454,6 +618,7 @@ export default function DashboardDrilldownDrawer({
                             </span>
                           </td>
                           <td className="py-2.5 px-3 text-text-secondary">{r.payment_status || 'pending'}</td>
+                          <td className="py-2.5 px-3 text-right">{renderArchiveAction(r)}</td>
                         </>
                       )}
                       {(section === 'quotes' || section === 'demand') && (
@@ -476,6 +641,7 @@ export default function DashboardDrilldownDrawer({
                               {r.status || 'generated'}
                             </span>
                           </td>
+                          <td className="py-2.5 px-3 text-right">{renderArchiveAction(r)}</td>
                         </>
                       )}
                       {(section === 'pipeline' || section === 'leads') && (
@@ -507,6 +673,7 @@ export default function DashboardDrilldownDrawer({
                               {r.status_label || r.lead_status || 'New'}
                             </span>
                           </td>
+                          <td className="py-2.5 px-3 text-right">{renderArchiveAction(r)}</td>
                         </>
                       )}
                     </tr>
@@ -542,5 +709,19 @@ export default function DashboardDrilldownDrawer({
         </div>
       </div>
     </div>
+
+    <ArchiveEntityModal
+      open={!!archiveTarget}
+      onClose={() => setArchiveTarget(null)}
+      entityType={archiveTarget?.entityType}
+      entityId={archiveTarget?.entityId}
+      entityName={archiveTarget?.entityName}
+      entityLabel={archiveTarget?.entityLabel || 'EPC Account'}
+      onArchived={() => {
+        setRefreshKey((k) => k + 1);
+        onArchived?.();
+      }}
+    />
+    </>
   );
 }

@@ -89,16 +89,20 @@ export default function useAdminNotifications() {
       console.warn('[useAdminNotifications] SSE failed to initialize:', err.message);
     }
 
-    // Fallback sync polling every 45s
-    pollTimerRef.current = setInterval(() => {
+    // Fallback sync polling every 45s (pauses when tab is hidden)
+    const syncUnread = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       fetchUnreadCount()
         .then((count) => setUnreadCount(count))
         .catch(() => {});
-    }, 45000);
+    };
+    pollTimerRef.current = setInterval(syncUnread, 45000);
+    document.addEventListener('visibilitychange', syncUnread);
 
     return () => {
       if (es) es.close();
       if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+      document.removeEventListener('visibilitychange', syncUnread);
     };
   }, []);
 

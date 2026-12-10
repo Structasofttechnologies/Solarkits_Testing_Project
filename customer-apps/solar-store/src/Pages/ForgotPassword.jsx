@@ -117,8 +117,13 @@ export default function ForgotPassword() {
         : formData.phoneNumber;
       
       dispatch(setAlert({
-        type:"success",
-        message:`Verification code sent to ${identifier}`
+        type: "success",
+        title: "OTP Sent",
+        message: `Verification code sent to ${identifier}`,
+        ...(resetMethod === "email" ? {
+          hint: "Can't find the email OTP in your Inbox? Your OTP email may also go to your Spam / Junk folder — please check there as well.",
+          duration: 8000,
+        } : {}),
       }));
       
     } catch (error) {
@@ -238,8 +243,13 @@ export default function ForgotPassword() {
         : formData.phoneNumber;
       
       dispatch(setAlert({
-        type:"info",
-        message:`New verification code sent to ${identifier}`
+        type: "info",
+        title: "OTP Resent",
+        message: `New verification code sent to ${identifier}`,
+        ...(resetMethod === "email" ? {
+          hint: "Can't find the email OTP in your Inbox? Your OTP email may also go to your Spam / Junk folder — please check there as well.",
+          duration: 8000,
+        } : {}),
       }));
       
     } catch (error) {

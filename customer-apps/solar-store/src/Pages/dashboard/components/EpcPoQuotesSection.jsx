@@ -115,9 +115,23 @@ export default function EpcPoQuotesSection() {
                   {row.kit_name} • Qty: {row.commercial?.approved_quantity || row.expected_quantity}
                 </div>
                 {row.commercial?.total_quote_value_paise > 0 && (
-                  <div className="text-slate-500">
-                    Quote Total: <strong>{fmtInr(row.commercial.total_quote_value_paise)}</strong> • Token:{" "}
-                    <strong>{fmtInr(row.token_settings?.token_amount_paise)}</strong>
+                  <div className="text-slate-500 space-y-0.5">
+                    <div>
+                      Locked Rate: <strong>{fmtInr(row.commercial.special_po_kit_price_paise)}/kit</strong> +{" "}
+                      {row.commercial.gst_rate ?? 0}% GST
+                      {row.commercial.other_charges_paise > 0
+                        ? ` + ${fmtInr(row.commercial.other_charges_paise)} Other`
+                        : ""}
+                    </div>
+                    <div>
+                      Quote Total: <strong>{fmtInr(row.commercial.total_quote_value_paise)}</strong> • Token Payable:{" "}
+                      <strong className="text-amber-600">{fmtInr(row.token_settings?.token_amount_paise)}</strong>
+                      {row.token_settings?.token_calculation_type === "PERCENTAGE" &&
+                      row.token_settings?.token_percentage > 0
+                        ? ` (${row.token_settings.token_percentage}%)`
+                        : ""}{" "}
+                      • Balance: <strong>{fmtInr(row.token_settings?.balance_amount_paise)}</strong>
+                    </div>
                   </div>
                 )}
                 {row.converted_po_number && (
@@ -163,9 +177,24 @@ export default function EpcPoQuotesSection() {
             <h3 className="text-sm font-black text-slate-900 dark:text-white">
               Submit Token Payment ({payModal.request_id})
             </h3>
-            <p className="text-slate-500">
-              Token Amount: <strong>{fmtInr(payModal.token_settings?.token_amount_paise)}</strong>
-            </p>
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1 text-slate-600 dark:text-slate-300">
+              <div className="flex justify-between">
+                <span>Locked Rate / Kit:</span>
+                <strong>{fmtInr(payModal.commercial?.special_po_kit_price_paise)} (+{payModal.commercial?.gst_rate ?? 0}% GST)</strong>
+              </div>
+              <div className="flex justify-between">
+                <span>Total Quote Value ({payModal.commercial?.approved_quantity || payModal.expected_quantity} Kits):</span>
+                <strong>{fmtInr(payModal.commercial?.total_quote_value_paise)}</strong>
+              </div>
+              <div className="flex justify-between text-amber-700 dark:text-amber-400">
+                <span>Token Amount to Pay Now:</span>
+                <strong>{fmtInr(payModal.token_settings?.token_amount_paise)}</strong>
+              </div>
+              <div className="flex justify-between border-t border-slate-200 dark:border-slate-700 pt-1">
+                <span>Remaining Balance After Token:</span>
+                <strong>{fmtInr(payModal.token_settings?.balance_amount_paise)}</strong>
+              </div>
+            </div>
             <div>
               <label className="font-bold block mb-1">UTR / Transaction Reference *</label>
               <input

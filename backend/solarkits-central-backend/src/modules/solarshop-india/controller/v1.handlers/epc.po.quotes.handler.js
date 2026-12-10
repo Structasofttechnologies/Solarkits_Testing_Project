@@ -61,6 +61,16 @@ const preview_po_terms = async (req, res) => {
   }
 };
 
+const list_govt_tenders = async (req, res) => {
+  try {
+    const { state_id, combo_kit_id } = req.query;
+    const data = await service.listGovtTenderSchemes({ state_id, combo_kit_id });
+    return res.json({ success: true, status: 'success', data });
+  } catch (err) {
+    return handleError(res, err);
+  }
+};
+
 const create_po_quote_request = async (req, res) => {
   try {
     const actor = resolveActorContext(req);
@@ -236,6 +246,7 @@ const verify_po_token_payment = async (req, res) => {
 
 module.exports = {
   preview_po_terms,
+  list_govt_tenders,
   create_po_quote_request,
   list_po_quote_requests,
   get_po_quote_request,

@@ -1,15 +1,6 @@
-const nodemailer = require('nodemailer');
+const { createSmtpTransporter, getOtpFromHeader } = require('../../../utils/smtpTransporter');
 
-const transporter = nodemailer.createTransport({
-  service: 'gmail',
-  auth: {
-    user: process.env.EMAIL_USER,
-    pass: process.env.EMAIL_PASS,
-  },
-  connectionTimeout: 10000,
-  greetingTimeout: 10000,
-  socketTimeout: 15000,
-});
+const transporter = createSmtpTransporter();
 
 const sendOTP = async (to, title = "Your Verification Code", message = "Use this OTP to verify your account:", companyName = "", customOtp = null, expiryMinutes = 5) => {
   try {
@@ -17,12 +8,13 @@ const sendOTP = async (to, title = "Your Verification Code", message = "Use this
     const validMinutes = Number.isFinite(Number(expiryMinutes)) && Number(expiryMinutes) > 0 ? Number(expiryMinutes) : 5;
 
     const senderName = companyName ? `${companyName} (via SolarKits)` : "SolarKits Solar Ecosystem";
-    const subjectLine = companyName ? `🔐 ${companyName} - OTP Access Code: ${otp}` : `SolarKits - Your 6-Digit Email Verification Code: ${otp}`;
+    const subjectLine = companyName ? `${companyName} - OTP Access Code: ${otp}` : `SolarKits - Your 6-Digit Email Verification Code: ${otp}`;
 
     await transporter.sendMail({
-      from: `"${senderName}" <${process.env.EMAIL_USER}>`,
+      from: getOtpFromHeader(senderName),
       to,
       subject: subjectLine,
+      text: `${title}\n\n${message}\n\nYour OTP Code: ${otp}\n\nThis code expires in ${validMinutes} minutes. Please do not share this code with anyone.`,
       html: `
         <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f1f5f9; padding: 32px 16px; color: #1e293b;">
           <div style="max-width: 520px; margin: 0 auto; background: #ffffff; border-radius: 16px; overflow: hidden; box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.05); border: 1px solid #e2e8f0;">
@@ -83,7 +75,7 @@ const sendOTP = async (to, title = "Your Verification Code", message = "Use this
 const send_mail = async (to, subject, message) => {
   try {
     await transporter.sendMail({
-      from: `"SolarKits Ecosystem" <${process.env.EMAIL_USER}>`,
+      from: getOtpFromHeader('SolarKits Ecosystem'),
       to,
       subject,
       html: message,

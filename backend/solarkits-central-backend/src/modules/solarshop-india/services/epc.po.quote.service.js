@@ -11,6 +11,7 @@ const {
   FranchiseePlanPoSetting,
   PoSetting,
   FpoOrder,
+  GovtTenderKit,
 } = require('../../admin-panel/models/india_solarshop_db');
 const { sendAdminNotification } = require('../../admin-panel/services/admin.notification.service');
 
@@ -134,6 +135,49 @@ async function previewPoTerms({ kit_id, quantity, franchisee_id, state_id }) {
   };
 }
 
+/**
+ * Fetch active Government Tender / Scheme names from govt_tender_kits for PO Quote dropdown.
+ */
+async function listGovtTenderSchemes({ state_id, combo_kit_id } = {}) {
+  const query = { is_active: true, deleted_at: null };
+  if (state_id && mongoose.Types.ObjectId.isValid(state_id)) {
+    query.state_id = state_id;
+  }
+  if (combo_kit_id && mongoose.Types.ObjectId.isValid(combo_kit_id)) {
+    query.combo_kit_id = combo_kit_id;
+  }
+
+  let docs = await GovtTenderKit.find(query)
+    .sort({ priority: 1, created_at: -1 })
+    .select('display_name display_tag secondary_tag state_id state_name combo_kit_id tagline')
+    .lean();
+
+  // If state/kit-specific filter returned empty, fall back to all active govt tender schemes
+  if (docs.length === 0 && (state_id || combo_kit_id)) {
+    docs = await GovtTenderKit.find({ is_active: true, deleted_at: null })
+      .sort({ priority: 1, created_at: -1 })
+      .select('display_name display_tag secondary_tag state_id state_name combo_kit_id tagline')
+      .lean();
+  }
+
+  const seen = new Set();
+  const schemes = [];
+  for (const d of docs) {
+    const label = String(d.display_name || d.display_tag || '').trim();
+    if (!label) continue;
+    const key = label.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    schemes.push({
+      id: d._id,
+      name: label,
+      display_tag: d.display_tag || 'Govt. Tender',
+      state_name: d.state_name || null,
+    });
+  }
+  return schemes;
+}
+
 async function submitPoQuoteRequest({ payload, actor }) {
   const {
     combo_kit_id,
@@ -184,11 +228,40 @@ async function submitPoQuoteRequest({ payload, actor }) {
 
   let epcDoc = null;
   if (resolvedEpcId && mongoose.Types.ObjectId.isValid(resolvedEpcId)) {
-    epcDoc = await EpcAccount.findById(resolvedEpcId).lean();
+    epcDoc = await EpcAccount.findById(resolvedEpcId)
+      .populate('company_id', 'company_name name')
+      .populate('states', 'name')
+      .populate('districts', 'name')
+      .lean();
   } else if (email) {
-    epcDoc = await EpcAccount.findOne({ email: String(email).trim().toLowerCase(), deleted_at: null }).lean();
+    epcDoc = await EpcAccount.findOne({ email: String(email).trim().toLowerCase(), deleted_at: null })
+      .populate('company_id', 'company_name name')
+      .populate('states', 'name')
+      .populate('districts', 'name')
+      .lean();
     if (epcDoc) resolvedEpcId = epcDoc._id;
   }
+
+  const resolvedCompanyName =
+    company_name ||
+    epcDoc?.gstin_trade_name ||
+    epcDoc?.gstin_legal_name ||
+    epcDoc?.company_id?.company_name ||
+    epcDoc?.company_id?.name ||
+    epcDoc?.company_name ||
+    epcDoc?.name ||
+    null;
+  const resolvedContactPerson = contact_person || epcDoc?.name || null;
+  const resolvedMobile = mobile || epcDoc?.whatsapp || epcDoc?.registered_whatsapp || null;
+  const resolvedEmail = email || epcDoc?.email || null;
+  const resolvedLocation = {
+    state_id: project_location?.state_id || epcDoc?.states?.[0]?._id || null,
+    state_name: project_location?.state_name || epcDoc?.state_name || epcDoc?.states?.[0]?.name || null,
+    district_id: project_location?.district_id || epcDoc?.districts?.[0]?._id || null,
+    district_name: project_location?.district_name || epcDoc?.district_name || epcDoc?.districts?.[0]?.name || null,
+    city: project_location?.city || null,
+    pincode: project_location?.pincode || epcDoc?.pincode || null,
+  };
 
   const request_id = await generateRequestId();
   const doc = await EpcPoQuoteRequest.create({
@@ -200,14 +273,14 @@ async function submitPoQuoteRequest({ payload, actor }) {
     combo_kit_id,
     kit_name: kit.kit_name || kit.name || 'Solar Combo Kit',
     kit_kw: kit.capacity_kw || kit.total_kw || null,
-    company_name: company_name || epcDoc?.company_name || epcDoc?.name || null,
-    contact_person: contact_person || epcDoc?.name || null,
-    mobile: mobile || epcDoc?.whatsapp || null,
-    email: email || epcDoc?.email || null,
+    company_name: resolvedCompanyName,
+    contact_person: resolvedContactPerson,
+    mobile: resolvedMobile,
+    email: resolvedEmail,
     gstin: gstin || epcDoc?.gstin || null,
     expected_quantity: qty,
     project_name: project_name || null,
-    project_location: project_location || {},
+    project_location: resolvedLocation,
     tender_reference: tender_reference || null,
     expected_procurement_date: expected_procurement_date ? new Date(expected_procurement_date) : null,
     required_delivery_timeline: required_delivery_timeline || null,
@@ -336,14 +409,28 @@ async function adminConfigureAndShareQuote({ id, payload, actor }) {
 
   const tokenRequired = payload.token_required !== false;
   const tokenCalcType = payload.token_calculation_type === 'FIXED' ? 'FIXED' : 'PERCENTAGE';
-  const tokenPercentage = Number(payload.token_percentage ?? 0);
+  let tokenPercentage = Number(payload.token_percentage ?? 0);
   let tokenAmountPaise = 0;
   if (tokenRequired) {
     if (tokenCalcType === 'FIXED') {
       tokenAmountPaise = Math.round(Number(payload.token_amount_paise ?? (Number(payload.token_amount || 0) * 100)));
+      if (Number.isNaN(tokenAmountPaise) || tokenAmountPaise < 0) {
+        throw Object.assign(new Error('Token amount must be 0 or greater'), { statusCode: 400 });
+      }
+      if (tokenAmountPaise > totalQuoteValuePaise) {
+        throw Object.assign(new Error('Token amount cannot exceed Total Quote Value'), { statusCode: 400 });
+      }
+      tokenPercentage = totalQuoteValuePaise > 0
+        ? Number(((tokenAmountPaise / totalQuoteValuePaise) * 100).toFixed(2))
+        : 0;
     } else {
+      if (Number.isNaN(tokenPercentage) || tokenPercentage < 0 || tokenPercentage > 100) {
+        throw Object.assign(new Error('Token percentage must be between 0 and 100'), { statusCode: 400 });
+      }
       tokenAmountPaise = Math.round((totalQuoteValuePaise * tokenPercentage) / 100);
     }
+  } else {
+    tokenPercentage = 0;
   }
 
   const validFrom = payload.quote_valid_from ? new Date(payload.quote_valid_from) : new Date();
@@ -635,6 +722,7 @@ async function initiateFpoOrderFromQuote(doc, tx, actor) {
     },
     franchisee_id: doc.franchisee_id || null,
     epc_id: doc.epc_id || null,
+    system_capacity_kw: doc.kit_kw || null,
     created_by_role: createdByRole,
     creator_name: doc.company_name || doc.contact_person || null,
     items: [
@@ -644,6 +732,7 @@ async function initiateFpoOrderFromQuote(doc, tx, actor) {
         item_name: doc.kit_name || 'Solar Combo Kit',
         quantity: qty,
         unit_price_paise: unitPricePaise,
+        gst_rate: Number(doc.commercial?.gst_rate ?? 5),
         tax_paise: taxTotalPaise,
         total_price_paise: grandTotalPaise,
       },
@@ -736,6 +825,7 @@ async function adminVerifyTokenPayment({ txId, decision, notes, actor }) {
 module.exports = {
   LOCKED_AFTER_PAYMENT_STATUSES,
   previewPoTerms,
+  listGovtTenderSchemes,
   submitPoQuoteRequest,
   listPoQuoteRequests,
   getPoQuoteRequestById,

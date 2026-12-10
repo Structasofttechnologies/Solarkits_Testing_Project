@@ -123,17 +123,35 @@ export default function CampaignFullDetailModal({ modalState, onClose, initialTa
           ) : (
             <>
               {/* Summary KPI Strip */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
                 <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-700">
-                  <div className="text-[10px] font-bold uppercase text-slate-500">Recipients</div>
+                  <div className="text-[10px] font-bold uppercase text-slate-500">Targeted</div>
                   <div className="text-xl font-black text-slate-900 dark:text-white mt-0.5">
                     {(journeySummary.total_recipients ?? campaign.total_recipients ?? 0).toLocaleString('en-IN')}
+                  </div>
+                </div>
+                <div className="p-3 rounded-2xl bg-cyan-50 dark:bg-cyan-950/30 border border-cyan-200 dark:border-cyan-800/50">
+                  <div className="text-[10px] font-bold uppercase text-cyan-600">Sent</div>
+                  <div className="text-xl font-black text-cyan-900 dark:text-white mt-0.5">
+                    {(campaign.stats?.sent ?? userJourneys.filter((u) => !['queued', 'failed'].includes(u.delivery_status)).length).toLocaleString('en-IN')}
                   </div>
                 </div>
                 <div className="p-3 rounded-2xl bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800/50">
                   <div className="text-[10px] font-bold uppercase text-blue-600">Delivered</div>
                   <div className="text-xl font-black text-blue-900 dark:text-white mt-0.5">
-                    {(journeySummary.delivered ?? campaign.stats?.delivered ?? 0).toLocaleString('en-IN')}
+                    {(campaign.stats?.delivered ?? journeySummary.delivered ?? 0).toLocaleString('en-IN')}
+                  </div>
+                </div>
+                <div className="p-3 rounded-2xl bg-teal-50 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800/50">
+                  <div className="text-[10px] font-bold uppercase text-teal-600">Read</div>
+                  <div className="text-xl font-black text-teal-900 dark:text-white mt-0.5">
+                    {(campaign.stats?.read ?? userJourneys.filter((u) => u.read_at || u.delivery_status === 'read').length).toLocaleString('en-IN')}
+                  </div>
+                </div>
+                <div className="p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/50">
+                  <div className="text-[10px] font-bold uppercase text-rose-600">Failed</div>
+                  <div className="text-xl font-black text-rose-700 dark:text-rose-300 mt-0.5">
+                    {(campaign.stats?.failed ?? userJourneys.filter((u) => u.delivery_status === 'failed').length).toLocaleString('en-IN')}
                   </div>
                 </div>
                 <div className="p-3 rounded-2xl bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/50">
@@ -141,24 +159,18 @@ export default function CampaignFullDetailModal({ modalState, onClose, initialTa
                   <div className="text-xl font-black text-indigo-900 dark:text-white mt-0.5">
                     {(journeySummary.total_cta_clicks ?? 0).toLocaleString('en-IN')}
                     <span className="text-[10px] font-semibold text-indigo-600 ml-1">
-                      ({journeySummary.clicked_users ?? 0} users)
+                      ({journeySummary.clicked_users ?? 0})
                     </span>
                   </div>
                 </div>
-                <div className="p-3 rounded-2xl bg-purple-50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-800/50">
-                  <div className="text-[10px] font-bold uppercase text-purple-600">Visited Site</div>
-                  <div className="text-xl font-black text-purple-900 dark:text-white mt-0.5">
-                    {(journeySummary.visited_users ?? 0).toLocaleString('en-IN')}
-                  </div>
-                </div>
                 <div className="p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/50">
-                  <div className="text-[10px] font-bold uppercase text-emerald-600">Buyers (Bought)</div>
+                  <div className="text-[10px] font-bold uppercase text-emerald-600">Sign-Ups / Buyers</div>
                   <div className="text-xl font-black text-emerald-700 dark:text-emerald-300 mt-0.5">
                     {(journeySummary.buyers_count ?? 0).toLocaleString('en-IN')}
                   </div>
                 </div>
                 <div className="p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50">
-                  <div className="text-[10px] font-bold uppercase text-amber-600">Revenue Booked</div>
+                  <div className="text-[10px] font-bold uppercase text-amber-600">Revenue</div>
                   <div className="text-xl font-black text-amber-900 dark:text-amber-300 mt-0.5">
                     ₹{Number(journeySummary.total_revenue_inr || 0).toLocaleString('en-IN')}
                   </div>
@@ -255,17 +267,25 @@ export default function CampaignFullDetailModal({ modalState, onClose, initialTa
                                 {u.phone && u.email && <div className="text-[10px] text-slate-400 font-mono">{u.phone}</div>}
                               </td>
 
-                              <td className="py-2.5 px-3 whitespace-nowrap">
+                              <td className="py-2.5 px-3 max-w-[230px]">
                                 <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
                                   u.delivery_status === 'failed'
                                     ? 'bg-rose-100 text-rose-700'
-                                    : u.delivery_status === 'queued'
-                                      ? 'bg-slate-100 text-slate-600'
-                                      : 'bg-blue-100 text-blue-700'
+                                    : u.delivery_status === 'read' || u.delivery_status === 'delivered'
+                                      ? 'bg-emerald-100 text-emerald-700'
+                                      : u.delivery_status === 'queued'
+                                        ? 'bg-slate-100 text-slate-600'
+                                        : 'bg-blue-100 text-blue-700'
                                 }`}>
                                   {u.delivery_status}
                                 </span>
-                                {u.sent_at && <div className="text-[10px] text-slate-400 mt-1">{formatDateTime(u.sent_at)}</div>}
+                                {u.error_message && (
+                                  <div className="text-[10px] text-rose-600 font-semibold mt-1 break-words">
+                                    {u.error_code ? `[${u.error_code}] ` : ''}{u.error_message}
+                                  </div>
+                                )}
+                                {u.delivered_at && <div className="text-[10px] text-emerald-600 mt-0.5">Delivered: {formatDateTime(u.delivered_at)}</div>}
+                                {!u.delivered_at && u.sent_at && <div className="text-[10px] text-slate-400 mt-1">{formatDateTime(u.sent_at)}</div>}
                               </td>
 
                               <td className="py-2.5 px-3">

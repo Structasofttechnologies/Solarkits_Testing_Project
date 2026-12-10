@@ -31,6 +31,7 @@ const schema = new mongoose.Schema(
       default: null
     },
     job_id: { type: String, default: null, trim: true },
+    unique_send_key: { type: String, trim: true, unique: true, sparse: true },
     source_type: {
       type: String,
       enum: ['campaign', 'sender_test', 'template_test', 'campaign_test', 'queue_retry', 'test', 'manual'],

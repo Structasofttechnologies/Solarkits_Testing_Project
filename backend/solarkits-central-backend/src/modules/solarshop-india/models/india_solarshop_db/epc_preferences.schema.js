@@ -111,6 +111,7 @@ const schema = new mongoose.Schema({
 schema.virtual('id').get(function () { return this._id; });
 
 schema.index({ epc_id: 1, status: 1 });
+schema.index({ deleted_at: 1, epc_id: 1 });
 schema.index({ selected_industry_ids: 1 });
 schema.index({ selected_kit_ids: 1 });
 schema.index({ email_marketing_consent: 1, whatsapp_marketing_consent: 1 });

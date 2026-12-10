@@ -101,9 +101,11 @@ export default function ProtectedRoutes() {
     }
   }, [fetchCompleted, auth, user, serverError, loading]);
 
-  if (!fetchCompleted || loading) return <Loader />;
+  const hasCachedSession = Boolean(auth && user);
 
-  if (serverError) {
+  if (!hasCachedSession && (!fetchCompleted || loading)) return <Loader />;
+
+  if (!hasCachedSession && serverError) {
     return (
       <div className="flex flex-col items-center justify-center h-screen text-center">
         <h2 className="text-xl font-semibold mb-2 text-text-primary">⚠️ Server not reachable</h2>
@@ -112,7 +114,7 @@ export default function ProtectedRoutes() {
     );
   }
 
-  if (!auth || !user) return <Loader />;
+  if (!hasCachedSession) return <Loader />;
 
   return <Outlet />;
 }

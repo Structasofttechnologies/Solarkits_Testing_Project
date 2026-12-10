@@ -79,6 +79,7 @@ const schema = new mongoose.Schema({
 schema.virtual('id').get(function () { return this._id; });
 
 schema.index({ epc_id: 1, is_active: 1 });
+schema.index({ is_active: 1, withdrawn_at: 1, epc_id: 1 });
 schema.index({ email_consent: 1, whatsapp_consent: 1 });
 
 module.exports = db.model('epc_marketing_consents', schema);

@@ -84,7 +84,17 @@ export default function ProductsTable({
                   {/* Modern Image Container */}
                   <div className={`relative w-20 h-20 rounded-2xl border transition-all duration-500 p-2 flex items-center justify-center shrink-0 ${isSelected ? 'bg-surface border-primary/30 shadow-xl shadow-primary/10 scale-105' : 'bg-surface border-border shadow-sm group-hover:shadow-md group-hover:scale-105'}`}>
                     {product.image ? (
-                      <img src={product.image} alt={product.name} className="w-full h-full object-contain" />
+                      <img
+                        src={
+                          typeof product.image === 'string' && product.image.includes('res.cloudinary.com/') && product.image.includes('/upload/')
+                            ? product.image.replace('/upload/', '/upload/w_160,h_160,c_fit,q_auto,f_auto/')
+                            : product.image
+                        }
+                        alt={product.name}
+                        loading="lazy"
+                        decoding="async"
+                        className="w-full h-full object-contain"
+                      />
                     ) : (
                       <FaImage className="text-text-muted/30" size={24} />
                     )}

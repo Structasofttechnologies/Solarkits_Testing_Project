@@ -45,9 +45,12 @@ export default function ProtectedRoutes({ basePath } = {}) {
           if (!auth || !user) {
             setServerError(true);
           }
-          // start retry loop if not already started
+          // start retry loop if not already started (single-flight so slow timeouts never stack)
           if (!retryInterval.current) {
+            let retryInFlight = false;
             retryInterval.current = setInterval(async () => {
+              if (retryInFlight || (typeof document !== 'undefined' && document.hidden)) return;
+              retryInFlight = true;
               try {
                 await dispatch(getUserData()).unwrap();
                 if (!mounted) return;
@@ -57,8 +60,10 @@ export default function ProtectedRoutes({ basePath } = {}) {
                 retryInterval.current = null;
               } catch (e) {
                 // keep retrying
+              } finally {
+                retryInFlight = false;
               }
-            }, 5000);
+            }, 15000);
           }
         } else {
           // other errors (including unauthorized) -- allow redirect logic to run
@@ -78,9 +83,10 @@ export default function ProtectedRoutes({ basePath } = {}) {
     };
   }, [dispatch, fetchCompleted]);
 
-  // Proactive silent token refresh before JWT expiry (prevents unexpected 10-17 min logouts)
+  // Proactive silent token refresh before JWT expiry (pauses when tab is hidden)
   useEffect(() => {
     const checkAndRefresh = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
       try {
         const raw = localStorage.getItem("login");
         if (!raw) return;
@@ -100,8 +106,15 @@ export default function ProtectedRoutes({ basePath } = {}) {
       }
     };
 
+    const onVisibility = () => {
+      if (!document.hidden) checkAndRefresh();
+    };
     const timer = setInterval(checkAndRefresh, 60 * 1000);
-    return () => clearInterval(timer);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [dispatch]);
 
   useEffect(() => {
@@ -162,9 +175,13 @@ export default function ProtectedRoutes({ basePath } = {}) {
     }
   }, [fetchCompleted, auth, user, serverError, loading, basePath, location.pathname, navigate]);
 
-  if (!fetchCompleted || loading) return <Loader />;
+  // Stale-while-revalidate: render <Outlet /> immediately if cached user + auth exist;
+  // only show full-screen Loader when there is no cached session.
+  const hasCachedSession = Boolean(auth && user);
 
-  if (serverError) {
+  if (!hasCachedSession && (!fetchCompleted || loading)) return <Loader />;
+
+  if (!hasCachedSession && serverError) {
     return (
       <div className="flex flex-col items-center justify-center h-screen text-center">
         <h2 className="text-xl font-semibold mb-2 text-text-primary">⚠️ Server not reachable</h2>
@@ -173,7 +190,7 @@ export default function ProtectedRoutes({ basePath } = {}) {
     );
   }
 
-  if (!auth || !user) return <Loader />;
+  if (!hasCachedSession) return <Loader />;
 
   return <Outlet />;
 }

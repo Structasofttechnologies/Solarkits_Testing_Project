@@ -111,7 +111,8 @@ export default function AuthDialog() {
         if (loggedUser?.primaryLocation?.state && loggedUser?.primaryLocation?.district) {
           dispatch(setSelectedLocation({
             selectedState: loggedUser.primaryLocation.state,
-            selectedDistrict: loggedUser.primaryLocation.district
+            selectedDistrict: loggedUser.primaryLocation.district,
+            source: "account"
           }));
         }
         dispatch(fetchCart());

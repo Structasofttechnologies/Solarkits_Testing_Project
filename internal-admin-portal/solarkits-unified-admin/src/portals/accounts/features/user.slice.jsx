@@ -18,12 +18,15 @@ export const getUserData = createAsyncThunk(
   "user/getUserData",
   async (_, { rejectWithValue, dispatch, getState }) => {
     try {
-      try {
-        await dispatch(refreshAccessToken()).unwrap();
-      } catch (identErr) {
-        console.warn('refreshAccessToken failed', identErr);
+      let token = getState().auth?.token || safeParse('login', null)?.token;
+      if (!token) {
+        try {
+          const refreshed = await dispatch(refreshAccessToken()).unwrap();
+          token = refreshed?.token;
+        } catch (identErr) {
+          console.warn('refreshAccessToken failed', identErr);
+        }
       }
-      const token = getState().auth?.token || safeParse('login', null)?.token;
 
       if (!token) {
         dispatch(setAlert({ type: "error", message: "No token found" }));
@@ -31,13 +34,13 @@ export const getUserData = createAsyncThunk(
       }
 
       const authHeader = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+      dispatch(fetchUserModules());
       const res = await axios.get(`${import.meta.env.VITE_ACCOUNT_API_URL || import.meta.env.VITE_API_URL || 'http://localhost:5000/account-api'}/user-data`, {
         headers: { Authorization: authHeader },
         timeout: 30000,
       });
 
       dispatch(setAlert({ type: "success", message: "User data loaded successfully" }));
-      dispatch(fetchUserModules());
       return res.data.data;
     } catch (error) {
       if (error.code === "ECONNABORTED" || error.message === "Network Error") {

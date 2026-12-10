@@ -212,6 +212,7 @@ const epcPoQuotesHandler = require("../../controller/v1.handlers/epc.po.quotes.h
 const { upload_any_files: uploadPoFiles } = require("../../../admin-panel/utils/upload.files");
 const poTokenProofUpload = uploadPoFiles("public/uploads/po_token_proofs", 10);
 router.get("/po-quotes/preview-terms", verify_auth, epcPoQuotesHandler.preview_po_terms);
+router.get("/po-quotes/govt-tenders", verify_auth, epcPoQuotesHandler.list_govt_tenders);
 router.post("/po-quotes/request", verify_auth, epcPoQuotesHandler.create_po_quote_request);
 router.get("/po-quotes/my-requests", verify_auth, epcPoQuotesHandler.list_po_quote_requests);
 router.get("/po-quotes/:id", verify_auth, epcPoQuotesHandler.get_po_quote_request);

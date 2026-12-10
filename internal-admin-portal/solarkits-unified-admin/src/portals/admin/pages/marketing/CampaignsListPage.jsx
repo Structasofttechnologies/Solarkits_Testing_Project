@@ -5,7 +5,7 @@ import {
   FaBullhorn, FaPlus, FaTrash, FaCopy,
   FaEnvelope, FaWhatsapp, FaFilter, FaSearch, FaCheckCircle,
   FaClock, FaBan, FaListAlt, FaTimes, FaExclamationTriangle, FaMousePointer,
-  FaTrophy, FaCoins, FaRedo
+  FaTrophy, FaCoins, FaRedo, FaDownload
 } from 'react-icons/fa';
 import { marketingHttp, buildShortTrackingUrl, extractApiError } from './services/marketingApi';
 import CampaignLifecycleButtons from './CampaignLifecycleButtons';
@@ -26,6 +26,31 @@ export default function CampaignsListPage() {
   const [logsModalTab, setLogsModalTab] = useState('delivery'); // 'delivery' | 'cta'
   const [logsLoading, setLogsLoading] = useState(false);
   const [requestingCreditsId, setRequestingCreditsId] = useState(null);
+  const [exportingCsvId, setExportingCsvId] = useState(null);
+
+  const handleExportClickedCsv = async (campaign) => {
+    setExportingCsvId(campaign._id);
+    try {
+      const res = await marketingHttp.get(`/campaigns/${campaign._id}/clicked-csv`, {
+        responseType: 'blob'
+      });
+      const blob = new Blob([res.data], { type: 'text/csv;charset=utf-8;' });
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const safeCode = String(campaign.campaign_code || campaign._id).replace(/[^a-zA-Z0-9_-]/g, '_');
+      a.download = `${safeCode}_clicked_leads.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+      setBanner({ type: 'success', text: `Clicked / action-performed leads CSV downloaded for "${campaign.campaign_name}".` });
+    } catch (err) {
+      setBanner({ type: 'error', text: extractApiError(err, 'Failed to export clicked leads CSV') });
+    } finally {
+      setExportingCsvId(null);
+    }
+  };
 
   const isGoalAchieved = (c) => {
     const s = c?.stats || {};
@@ -515,6 +540,16 @@ export default function CampaignsListPage() {
                         >
                           <FaMousePointer className="w-2.5 h-2.5 shrink-0" />
                           <span>CTA Clicks ({c.stats?.link_clicks || 0})</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={exportingCsvId === c._id}
+                          onClick={() => handleExportClickedCsv(c)}
+                          title="Download CSV of recipients who clicked or performed an action"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800 text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          <FaDownload className="w-2.5 h-2.5 shrink-0" />
+                          <span>{exportingCsvId === c._id ? 'Exporting...' : 'Clicked CSV'}</span>
                         </button>
                         <button
                           type="button"

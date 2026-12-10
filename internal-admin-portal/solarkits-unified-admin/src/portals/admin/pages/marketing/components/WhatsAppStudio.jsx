@@ -5,6 +5,7 @@ import {
   Wifi, CheckCheck, Smartphone, Monitor, Plus, Trash2, X, ChevronDown, Sparkles, Upload
 } from 'lucide-react';
 import { marketingHttp, extractApiError } from '../services/marketingApi';
+import { cachedGet } from '../../../utils/cachedGet';
 import { buildCreativeFromPurposeSubHeading } from '../services/emailTemplateGenerator';
 import { fetchPurposeConfigs } from '../services/marketingDataService';
 
@@ -68,11 +69,12 @@ export default function WhatsAppStudio({
 
   useEffect(() => {
     let active = true;
-    marketingHttp
-      .get('/templates?channel=whatsapp')
-      .then((res) => {
+    cachedGet('/templates', { params: { channel: 'whatsapp', wa_status: 'APPROVED', summary: 'true' }, client: marketingHttp, ttlMs: 120000 })
+      .then((data) => {
         if (!active) return;
-        const rows = res.data?.data || res.data?.templates || [];
+        const rows = (data?.data || data?.templates || []).filter(
+          (t) => t.wa_status === 'APPROVED' && t.meta_template_id
+        );
         setSavedWaTemplates(rows);
       })
       .catch(() => { });
@@ -314,9 +316,9 @@ export default function WhatsAppStudio({
     });
   };
 
-  const updateButtonText = (btnId, text) => {
+  const updateButtonField = (btnId, patch) => {
     updateWa({
-      buttons: (wa.buttons || []).map(b => b.id === btnId ? { ...b, text } : b)
+      buttons: (wa.buttons || []).map(b => b.id === btnId ? { ...b, ...patch } : b)
     });
   };
 
@@ -500,7 +502,28 @@ export default function WhatsAppStudio({
                     <div
                       key={tmpl._id}
                       onClick={() => {
-                        updateWa({ body: tmpl.body_text || tmpl.body || '' });
+                        const nextMediaType =
+                          tmpl.header_type === 'IMAGE'
+                            ? 'image'
+                            : tmpl.header_type === 'DOCUMENT'
+                              ? 'document'
+                              : 'none';
+                        const nextButtons = Array.isArray(tmpl.buttons)
+                          ? tmpl.buttons.map((b, bi) => ({
+                              id: `btn_${bi}_${Date.now()}`,
+                              type: b.type === 'PHONE_NUMBER' ? 'call' : b.type === 'QUICK_REPLY' ? 'quick_reply' : 'url',
+                              text: b.text || '',
+                              url: b.url || '',
+                              phone: b.phone_number || ''
+                            }))
+                          : [];
+                        updateWa({
+                          body: tmpl.body_text || tmpl.body || '',
+                          mediaType: nextMediaType,
+                          mediaDetails: tmpl.header_media_url ? { url: tmpl.header_media_url, name: 'Template Banner' } : null,
+                          footerText: tmpl.footer_text || '',
+                          buttons: nextButtons
+                        });
                         setFormData((prev) => ({
                           ...prev,
                           selectedWhatsAppTemplateId: String(tmpl._id),
@@ -513,7 +536,7 @@ export default function WhatsAppStudio({
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-bold text-slate-900 dark:text-white">{tmpl.name}</span>
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-                          {tmpl.status || 'draft'}
+                          APPROVED (Meta)
                         </span>
                       </div>
                       <p className="text-[11px] text-slate-500 line-clamp-2 leading-relaxed">{tmpl.body_text || 'Template body'}</p>
@@ -659,18 +682,38 @@ export default function WhatsAppStudio({
                 )}
 
                 {/* Body Textarea */}
-                <div className="relative">
-                  <textarea
-                    rows={6}
-                    value={wa.body || ''}
-                    onChange={(e) => updateWa({ body: e.target.value })}
-                    placeholder="Write your WhatsApp message here or insert variables..."
-                    className="w-full px-3.5 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-normal leading-relaxed focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 outline-none transition-all"
-                  />
-                  <div className="text-[10px] text-slate-400 text-right mt-1">
-                    {(wa.body || '').length} characters • WhatsApp standard formatting (*bold*, _italic_) supported
-                  </div>
-                </div>
+                {(() => {
+                  const bodyText = wa.body || '';
+                  const bodyLen = bodyText.length;
+                  const overLimit = bodyLen > 1024;
+                  const strippedVars = bodyText.replace(/\{\{[a-zA-Z0-9_]+\}\}/g, '');
+                  const hasMalformedVar = strippedVars.includes('{') || strippedVars.includes('}');
+                  const hasBodyErr = overLimit || hasMalformedVar;
+                  return (
+                    <div className="relative">
+                      <textarea
+                        rows={6}
+                        value={bodyText}
+                        onChange={(e) => updateWa({ body: e.target.value })}
+                        placeholder="Write your WhatsApp message here or insert variables..."
+                        className={`w-full px-3.5 py-3 rounded-xl border bg-white dark:bg-slate-900 text-xs font-normal leading-relaxed outline-none transition-all ${
+                          hasBodyErr
+                            ? 'border-rose-500 ring-2 ring-rose-500/20 focus:border-rose-600'
+                            : 'border-slate-200 dark:border-slate-700 focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600'
+                        }`}
+                      />
+                      <div className="flex items-center justify-between mt-1 gap-2">
+                        <div className="text-[11px] font-semibold text-rose-600">
+                          {hasMalformedVar && 'Invalid/incomplete variable syntax — use {{variable_name}} or {{1}} only. '}
+                          {overLimit && `Meta 1024-character limit exceeded (${bodyLen}/1024).`}
+                        </div>
+                        <div className={`text-[10px] font-bold shrink-0 ${overLimit ? 'text-rose-600' : 'text-slate-400'}`}>
+                          {bodyLen} / 1024 chars • *bold*, _italic_
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Action Buttons Editor */}
                 <div className="pt-2 border-t border-slate-100 dark:border-slate-700 space-y-2">
@@ -689,26 +732,86 @@ export default function WhatsAppStudio({
                     )}
                   </div>
 
-                  <div className="space-y-1.5">
+                  <div className="space-y-2">
                     {(wa.buttons || []).map((btn) => (
-                      <div key={btn.id} className="flex items-center gap-2 bg-slate-50 dark:bg-slate-900 p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
-                        <span className="text-[10px] font-bold uppercase text-slate-400 w-16 shrink-0">
-                          {btn.type === 'url' ? '🌐 URL' : btn.type === 'call' ? '📞 Call' : '💬 Reply'}
-                        </span>
-                        <input
-                          type="text"
-                          value={btn.text}
-                          onChange={(e) => updateButtonText(btn.id, e.target.value)}
-                          placeholder="Button label..."
-                          className="flex-1 px-2.5 py-1 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => removeButton(btn.id)}
-                          className="text-slate-400 hover:text-red-500 p-1 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                      <div key={btn.id} className="bg-slate-50 dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs space-y-2">
+                        <div className="flex items-center gap-2">
+                          <select
+                            value={btn.type || 'url'}
+                            onChange={(e) => updateButtonField(btn.id, { type: e.target.value })}
+                            className="px-2 py-1 text-[11px] font-bold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 cursor-pointer"
+                          >
+                            <option value="url">🌐 URL</option>
+                            <option value="call">📞 Call</option>
+                            <option value="quick_reply">💬 Reply</option>
+                          </select>
+                          <div className="flex-1 relative">
+                            <input
+                              type="text"
+                              maxLength={25}
+                              value={btn.text || ''}
+                              onChange={(e) => updateButtonField(btn.id, { text: e.target.value })}
+                              placeholder="Button label (max 25 chars)..."
+                              className="w-full px-2.5 py-1 pr-10 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                            />
+                            <span className="absolute right-2 top-1.5 text-[9px] text-slate-400">
+                              {(btn.text || '').length}/25
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => removeButton(btn.id)}
+                            className="text-slate-400 hover:text-red-500 p-1 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        {btn.type === 'url' && (() => {
+                          const u = String(btn.url || '').trim();
+                          const okUrl = !u || /^\{\{(tracking_url|checkout_link)\}\}$/i.test(u) || /^https:\/\/[^\s/$.?#].[^\s]*$/i.test(u);
+                          return (
+                            <div>
+                              <input
+                                type="url"
+                                value={btn.url || ''}
+                                onChange={(e) => updateButtonField(btn.id, { url: e.target.value })}
+                                placeholder="Destination URL (e.g. https://store.solarkits.in/preconfigured-combo-kit)"
+                                className={`w-full px-2.5 py-1.5 text-[11px] rounded-lg border bg-white dark:bg-slate-800 font-mono outline-none ${
+                                  okUrl ? 'border-slate-200 dark:border-slate-700' : 'border-rose-500 ring-2 ring-rose-500/20'
+                                }`}
+                              />
+                              {!okUrl && (
+                                <p className="text-[10px] font-semibold text-rose-600 mt-1">
+                                  URL must start with https:// (e.g. https://store.solarkits.in/...)
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })()}
+
+                        {btn.type === 'call' && (() => {
+                          const p = String(btn.phone || '').replace(/[\s-]/g, '');
+                          const okPhone = !p || /^\+[1-9]\d{9,14}$/.test(p);
+                          return (
+                            <div>
+                              <input
+                                type="tel"
+                                value={btn.phone || ''}
+                                onChange={(e) => updateButtonField(btn.id, { phone: e.target.value })}
+                                placeholder="Phone with country code (e.g. +917777939842)"
+                                className={`w-full px-2.5 py-1.5 text-[11px] rounded-lg border bg-white dark:bg-slate-800 font-mono outline-none ${
+                                  okPhone ? 'border-slate-200 dark:border-slate-700' : 'border-rose-500 ring-2 ring-rose-500/20'
+                                }`}
+                              />
+                              {!okPhone && (
+                                <p className="text-[10px] font-semibold text-rose-600 mt-1">
+                                  Country code zaroori hai (e.g. +917777939842)
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     ))}
                   </div>

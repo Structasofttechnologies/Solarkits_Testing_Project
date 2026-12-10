@@ -24,7 +24,7 @@ function AdminPortalInner() {
   useEffect(() => {
     dispatch(ensureValidAccessToken());
     const id = setInterval(() => {
-      dispatch(ensureValidAccessToken());
+      if (!document.hidden) dispatch(ensureValidAccessToken());
     }, ms_conversion(import.meta.env.VITE_AUTH_TIMEOUT));
 
     const handleTokenRefreshed = (e) => {

@@ -47,15 +47,11 @@ async function recordBdeActivity({ bde_id, actor_type = 'admin', actor_id, actor
   }
 }
 
-// Generate Next Unique BDE ID (e.g. BDE-2026-0001)
+// Generate Next Unique BDE ID atomically (e.g. BDE-2026-0001)
+const { nextFormattedCode } = require('../../../utils/sequence.util');
 async function generateNextBdeId() {
   const currentYear = new Date().getFullYear();
-  const prefix = `BDE-${currentYear}-`;
-  const count = await BDEProfile.countDocuments({
-    bde_id: { $regex: `^${prefix}` }
-  });
-  const sequence = String(count + 1).padStart(4, '0');
-  return `${prefix}${sequence}`;
+  return nextFormattedCode(`bde_id_${currentYear}`, `BDE-${currentYear}-`, 4);
 }
 
 // Masking helpers

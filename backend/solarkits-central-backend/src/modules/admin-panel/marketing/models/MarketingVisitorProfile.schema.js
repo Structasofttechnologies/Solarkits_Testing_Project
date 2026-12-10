@@ -56,6 +56,13 @@ const schema = new mongoose.Schema(
     last_identified_at: { type: Date, default: null },
 
     ip_address: { type: String, trim: true, default: null },
+    country_name: { type: String, trim: true, default: null },
+    state_name: { type: String, trim: true, default: null },
+    cluster_name: { type: String, trim: true, default: null },
+    district_name: { type: String, trim: true, default: null },
+    city_name: { type: String, trim: true, default: null },
+    last_search_query: { type: String, trim: true, default: null },
+    search_queries: { type: [String], default: [] },
     device_type: { type: String, trim: true, default: 'desktop' },
     browser_language: { type: String, trim: true, default: null },
     screen_resolution: { type: String, trim: true, default: null },

@@ -79,6 +79,13 @@ export default function ChoosePanel() {
           btnColor: "bg-teal-600 hover:bg-teal-700 dark:bg-teal-500 dark:hover:bg-teal-600 shadow-teal-500/20",
           desc: "Centralized Lead CRM across Franchisee, EPC Signup & EPC Sales segments, multi-sheet Excel uploads, World/India cluster map & First/Last-Touch order attribution."
         };
+      case 'seo-panel':
+        return {
+          icon: <HiGlobeAlt className="w-8 h-8" />,
+          color: "from-blue-500/10 to-sky-600/10 dark:from-blue-500/20 dark:to-sky-600/20 border-blue-500/20 dark:border-blue-400/30 text-blue-600 dark:text-blue-400 hover:shadow-blue-500/10",
+          btnColor: "bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600 shadow-blue-500/20",
+          desc: "Central SEO control for solarkits.in, store.solarkits.in & country websites: traffic/ranking goals, GSC/GA4 sync, audits & competitor tracking."
+        };
       case 'developer-panel':
         return {
           icon: <HiCpuChip className="w-8 h-8" />,
@@ -202,6 +209,19 @@ export default function ChoosePanel() {
                   { id: 'lm-prod-1', name: 'Lead CRM & 3 Segments' },
                   { id: 'lm-prod-2', name: 'Geo Intelligence Map' },
                   { id: 'lm-prod-3', name: 'Order Attribution' }
+                ]
+              });
+            }
+            if (!panels.some(p => p.slug === 'seo-panel')) {
+              panels.push({
+                id: 'seo-panel-gateway',
+                name: 'SEO Management Panel',
+                slug: 'seo-panel',
+                url_prefix: '/seo-panel',
+                products: [
+                  { id: 'seo-prod-1', name: 'solarkits.in & Store SEO' },
+                  { id: 'seo-prod-2', name: 'Goals & Health Score' },
+                  { id: 'seo-prod-3', name: 'GSC & GA4 Sync' }
                 ]
               });
             }

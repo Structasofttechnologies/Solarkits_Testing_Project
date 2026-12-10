@@ -26,7 +26,7 @@ import axios from "axios";
 
 export default function Header({ isOpen, setIsOpen, isMobile }) {
   const { toggleTheme, isDark } = useTheme();
-  const { cart, selectedState, selectedDistrict, selectedPincode } = useSelector((state) => state.slice);
+  const { cart, selectedState, selectedDistrict, selectedPincode, locationSource, locationPopupDismissCount } = useSelector((state) => state.slice);
   const [pincodeModalOpen, setPincodeModalOpen] = useState(false);
   const totalCartItems = useSelector(selectCartTotalItems);
   const milestoneGroups = useSelector(selectCartGroupedByMilestones);
@@ -99,21 +99,27 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
       if (!stateMatches || (!hasValidDistrictForState && epcRegisteredDistrict)) {
         dispatch(setSelectedLocation({
           selectedState: epcRegisteredState,
-          selectedDistrict: hasValidDistrictForState ? selectedDistrict : epcRegisteredDistrict
+          selectedDistrict: hasValidDistrictForState ? selectedDistrict : epcRegisteredDistrict,
+          source: "account"
         }));
       }
-    } else if (user && user.primaryLocation && !selectedState && !selectedDistrict) {
+    } else if (user && user.primaryLocation && locationSource !== "account" && locationSource !== "manual") {
       const { state, district } = user.primaryLocation;
       if (state && district) {
-        dispatch(setSelectedLocation({ selectedState: state, selectedDistrict: district }));
+        dispatch(setSelectedLocation({ selectedState: state, selectedDistrict: district, source: "account" }));
       }
     }
-  }, [isEpcUser, epcRegisteredState, epcRegisteredDistrict, user, selectedState, selectedDistrict, dispatch]);
+  }, [isEpcUser, epcRegisteredState, epcRegisteredDistrict, user, selectedState, selectedDistrict, locationSource, dispatch]);
 
-  // Auto-open region/pincode selector for visitors without a configured location
+  // Auto-open region/pincode selector up to 2 times until user manually sets or logs in
   const hasPromptedRef = useRef(false);
   useEffect(() => {
-    if (loading || selectedDistrict || selectedPincode) {
+    if (
+      loading ||
+      locationSource === "manual" ||
+      locationSource === "account" ||
+      locationPopupDismissCount >= 2
+    ) {
       hasPromptedRef.current = false;
       return;
     }
@@ -125,7 +131,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
       setPincodeModalOpen(true);
     }, 450);
     return () => clearTimeout(timer);
-  }, [loading, selectedDistrict, selectedPincode, isEpcUser, epcRegisteredDistrict, user]);
+  }, [loading, locationSource, locationPopupDismissCount, isEpcUser, epcRegisteredDistrict, user]);
 
   // Fetch or set states list
   useEffect(() => {
@@ -375,25 +381,46 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
           </button>
 
           {isEpcUser && (() => {
+            const isAccountVerified =
+              Boolean(user?.is_gstin_active) ||
+              ["verified_automatic", "verified_admin"].includes(user?.gst_verification_status);
             const gstList = (Array.isArray(user?.gstNumbers) && user.gstNumbers.length > 0)
               ? user.gstNumbers
-              : (user?.gstin ? [{ gstin: user.gstin, state_name: user?.state_name || epcRegisteredState?.name || "", is_verified: true }] : []);
+              : (user?.gstin && isAccountVerified
+                  ? [{ gstin: user.gstin, state_name: user?.state_name || epcRegisteredState?.name || "", is_verified: true }]
+                  : []);
             const gstCount = Number.isFinite(user?.gstCount) ? user.gstCount : gstList.length;
-            const gstSummaryTitle = gstList.length > 0
-              ? `Verified GSTINs (${gstCount}): ${gstList.map(g => `${g.gstin}${g.state_name ? ` (${g.state_name})` : ''}`).join(', ')}`
-              : 'Registered GST Contractor';
+
+            if (gstCount > 0) {
+              const gstSummaryTitle = gstList.length > 0
+                ? `Verified GSTINs (${gstCount}): ${gstList.map(g => `${g.gstin}${g.state_name ? ` (${g.state_name})` : ''}`).join(', ')}`
+                : 'Verified GST Contractor';
+              return (
+                <button
+                  type="button"
+                  onClick={() => navigate("/profile")}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                  title={`${gstSummaryTitle} — Click to view or manage GSTINs`}
+                >
+                  <span className="hidden sm:inline">GST Registered</span>
+                  <span className="sm:hidden">GST</span>
+                  <span className="px-1.5 py-0.2 rounded-full bg-emerald-600 text-white text-[9px] font-black leading-tight">
+                    {gstCount}
+                  </span>
+                </button>
+              );
+            }
+
+            const isPendingAdmin = user?.gst_verification_status === "pending_admin" || Boolean(user?.gstin);
             return (
               <button
                 type="button"
                 onClick={() => navigate("/profile")}
-                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
-                title={`${gstSummaryTitle} — Click to view or manage GSTINs`}
+                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 hover:bg-amber-500/25 text-amber-600 dark:text-amber-300 border border-amber-500/30 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                title={isPendingAdmin ? "GSTIN submitted — Pending Admin Verification" : "No verified GSTIN yet — Click to submit"}
               >
-                <span className="hidden sm:inline">GST Registered</span>
+                <span className="hidden sm:inline">{isPendingAdmin ? "GST Pending" : "GST Unverified"}</span>
                 <span className="sm:hidden">GST</span>
-                <span className="px-1.5 py-0.2 rounded-full bg-emerald-600 text-white text-[9px] font-black leading-tight">
-                  {gstCount}
-                </span>
               </button>
             );
           })()}

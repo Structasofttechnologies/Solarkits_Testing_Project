@@ -1,4 +1,6 @@
 const mongoose = require("mongoose");
+const axios = require("axios");
+const NodeCache = require("node-cache");
 const GeoLevel0 = require("../../models/geolocation_db/geo_level_0.schema");
 const GeoLevel1 = require("../../models/geolocation_db/geo_level_1.schema");
 const GeoLevel2 = require("../../models/geolocation_db/geo_level_2.schema");
@@ -658,11 +660,157 @@ const get_district_pincodes = async (req, res) => {
     }
 };
 
+const ipLocationCache = new NodeCache({ stdTTL: 86400, checkperiod: 3600 });
+
+const extractClientIp = (req = {}) => {
+    const cfIp = req.headers?.["cf-connecting-ip"];
+    if (cfIp && typeof cfIp === "string") return cfIp.split(",")[0].trim();
+    const realIp = req.headers?.["x-real-ip"];
+    if (realIp && typeof realIp === "string") return realIp.split(",")[0].trim();
+    const fwd = req.headers?.["x-forwarded-for"];
+    if (fwd && typeof fwd === "string") return fwd.split(",")[0].trim();
+    return req.ip || req.connection?.remoteAddress || null;
+};
+
+const isPrivateIp = (ip) => {
+    if (!ip) return true;
+    const s = String(ip).trim().replace(/^::ffff:/, "");
+    return (
+        s === "127.0.0.1" ||
+        s === "::1" ||
+        s === "localhost" ||
+        s.startsWith("10.") ||
+        s.startsWith("192.168.") ||
+        /^172\.(1[6-9]|2\d|3[0-1])\./.test(s)
+    );
+};
+
+/**
+ * GET /india/v1/geo/ip-location
+ * Resolves visitor's approximate State & District from their IP address
+ * and maps it to active GeoLevel1 / GeoLevel2 records.
+ */
+const get_ip_location = async (req, res) => {
+    try {
+        const rawIp = extractClientIp(req);
+        const cleanIp = String(rawIp || "").split(",")[0].trim().replace(/^::ffff:/, "");
+
+        if (!cleanIp || isPrivateIp(cleanIp)) {
+            return res.status(200).json({ success: false, reason: "private_ip" });
+        }
+
+        const cached = ipLocationCache.get(cleanIp);
+        if (cached) {
+            return res.status(200).json(cached);
+        }
+
+        const resp = await axios.get(
+            `http://ip-api.com/json/${encodeURIComponent(cleanIp)}?fields=status,country,countryCode,regionName,city,zip`,
+            { timeout: 2500 }
+        );
+        const geo = resp?.data;
+        if (!geo || geo.status !== "success") {
+            return res.status(200).json({ success: false, reason: "lookup_failed" });
+        }
+
+        const activeFilter = {
+            is_active: true,
+            $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }]
+        };
+
+        let matchedState = null;
+        let matchedDistrict = null;
+        let matchedPincode = null;
+
+        const zip = geo.zip ? String(geo.zip).trim() : "";
+        if (/^\d{6}$/.test(zip)) {
+            const distByPin = await GeoLevel2.findOne({
+                ...activeFilter,
+                "pincodes.pincode": zip
+            })
+                .populate("level_1", "name is_active")
+                .select("_id name level_1 pincodes")
+                .lean();
+
+            if (distByPin && distByPin.level_1) {
+                matchedDistrict = distByPin;
+                matchedState = distByPin.level_1;
+                const pinEntry = (distByPin.pincodes || []).find(
+                    (p) => String(p.pincode) === zip && p.is_active !== false
+                );
+                if (pinEntry) matchedPincode = zip;
+            }
+        }
+
+        if (!matchedState && geo.regionName) {
+            matchedState = await GeoLevel1.findOne({
+                ...activeFilter,
+                name: { $regex: new RegExp(`^${escapeRegex(geo.regionName.trim())}$`, "i") }
+            })
+                .select("_id name")
+                .lean();
+        }
+
+        if (matchedState && !matchedDistrict) {
+            if (geo.city) {
+                matchedDistrict = await GeoLevel2.findOne({
+                    ...activeFilter,
+                    level_1: matchedState._id,
+                    name: { $regex: new RegExp(`^${escapeRegex(geo.city.trim())}$`, "i") }
+                })
+                    .select("_id name level_1")
+                    .lean();
+            }
+
+            if (!matchedDistrict) {
+                matchedDistrict = await GeoLevel2.findOne({
+                    ...activeFilter,
+                    level_1: matchedState._id
+                })
+                    .sort({ name: 1 })
+                    .select("_id name level_1")
+                    .lean();
+            }
+        }
+
+        if (!matchedState || !matchedDistrict) {
+            return res.status(200).json({ success: false, reason: "unmapped_region" });
+        }
+
+        const stateId = matchedState._id.toString();
+        const districtId = matchedDistrict._id.toString();
+        const payload = {
+            success: true,
+            source: "ip",
+            state: {
+                id: stateId,
+                _id: stateId,
+                name: matchedState.name
+            },
+            district: {
+                id: districtId,
+                _id: districtId,
+                name: matchedDistrict.name,
+                state_id: stateId,
+                state_name: matchedState.name
+            },
+            pincode: matchedPincode
+        };
+
+        ipLocationCache.set(cleanIp, payload);
+        return res.status(200).json(payload);
+    } catch (error) {
+        console.warn("get_ip_location error:", error?.message || error);
+        return res.status(200).json({ success: false, reason: "error" });
+    }
+};
+
 module.exports = {
     get_states,
     get_districts_by_state,
     get_district_boundary,
     lookup_pincode,
     search_pincodes,
-    get_district_pincodes
+    get_district_pincodes,
+    get_ip_location
 };
