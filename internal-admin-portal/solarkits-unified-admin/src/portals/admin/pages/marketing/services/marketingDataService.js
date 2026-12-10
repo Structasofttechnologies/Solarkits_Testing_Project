@@ -2,6 +2,7 @@ import axios from 'axios';
 import { authHeaderObj } from '../../../app/authHeader';
 import { getAdminApiBaseUrl } from '../../../utils/resolveApiUrl';
 import { marketingHttp } from './marketingApi';
+import { cachedGet } from '../../../utils/cachedGet';
 
 export const API_BASE_URL = getAdminApiBaseUrl();
 
@@ -162,7 +163,7 @@ export async function fetchLiveGovtTenderConfigs() {
       `${API_BASE_URL}/govt-tender-configs?status=active&limit=100&unique_id=ADM_COMBO_KITS&req_for=view`,
       {
         headers: authHeaders,
-        timeout: 1800000
+        timeout: 60000
       }
     );
     if (res.data?.status === 'success' && Array.isArray(res.data.data)) {
@@ -543,6 +544,6 @@ export async function launchMarketingCampaign(campaignId) {
 }
 
 export async function fetchMarketingLeadSources() {
-  const res = await marketingHttp.get('/lead-sources?scope=epc_leads');
-  return Array.isArray(res.data?.data) ? res.data.data : [];
+  const data = await cachedGet('/lead-sources', { params: { scope: 'epc_leads' }, client: marketingHttp, ttlMs: 300000 });
+  return Array.isArray(data?.data) ? data.data : [];
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useRef, lazy, Suspense } from "react";
 import axios from "axios";
 import Drawer from "../Components/Drawer";
 import Header from "../Components/Header";
@@ -10,25 +10,26 @@ import { Route, Routes, Navigate, useLocation } from "react-router-dom";
 import axiosInstance from "@/utils/axiosInstance";
 import Dashboard from "./dashboard/Dashboard";
 import PreconfiguredComboKit from "./dashboard/PreconfiguredComboKit";
-import CustomComboKit from "./dashboard/CustomComboKit";
-import SolarBosKit from "./dashboard/SolarBosKit";
-import Cart from "./cart/Cart";
 import { useDispatch, useSelector } from "react-redux";
 import { getAvailableKitData, fetchLiveInventory, getBulkKitBuyData, fetchShopHierarchy } from "../features/slice";
-import BulkBuy from "./bulk-buy/BulkBuy";
-import BulkOrderCart from "./cart/BulkOrderCart";
-import CheckOut from "./CheckOut";
-import ProjectOrderStatus from "./dashboard/ProjectOrderStatus";
-import EpcCatalogue from "./dashboard/EpcCatalogue";
-import EpcPoAllocations from "./dashboard/EpcPoAllocations";
-import StoreLocatorPage from "./store-locator/StoreLocatorPage";
-import KnowMyMargin from "./know-my-margin/KnowMyMargin";
-import EpcProfile from "./profile/EpcProfile";
-import EpcTeamUsers from "./users/EpcTeamUsers";
-import EpcQuotations from "./dashboard/EpcQuotations";
-import EpcQuoteDetail from "./dashboard/EpcQuoteDetail";
-import KnowledgeCenter from "./dashboard/KnowledgeCenter";
-import CompareKitsPage from "./dashboard/CompareKitsPage";
+
+const CustomComboKit = lazy(() => import("./dashboard/CustomComboKit"));
+const SolarBosKit = lazy(() => import("./dashboard/SolarBosKit"));
+const Cart = lazy(() => import("./cart/Cart"));
+const BulkBuy = lazy(() => import("./bulk-buy/BulkBuy"));
+const BulkOrderCart = lazy(() => import("./cart/BulkOrderCart"));
+const CheckOut = lazy(() => import("./CheckOut"));
+const ProjectOrderStatus = lazy(() => import("./dashboard/ProjectOrderStatus"));
+const EpcCatalogue = lazy(() => import("./dashboard/EpcCatalogue"));
+const EpcPoAllocations = lazy(() => import("./dashboard/EpcPoAllocations"));
+const StoreLocatorPage = lazy(() => import("./store-locator/StoreLocatorPage"));
+const KnowMyMargin = lazy(() => import("./know-my-margin/KnowMyMargin"));
+const EpcProfile = lazy(() => import("./profile/EpcProfile"));
+const EpcTeamUsers = lazy(() => import("./users/EpcTeamUsers"));
+const EpcQuotations = lazy(() => import("./dashboard/EpcQuotations"));
+const EpcQuoteDetail = lazy(() => import("./dashboard/EpcQuoteDetail"));
+const KnowledgeCenter = lazy(() => import("./dashboard/KnowledgeCenter"));
+const CompareKitsPage = lazy(() => import("./dashboard/CompareKitsPage"));
 import { FaGraduationCap } from "react-icons/fa";
 import {
   MdDashboard,
@@ -114,9 +115,15 @@ export default function Board() {
     }
   });
 
+  const lastSidebarFetchRef = useRef(0);
+
   useEffect(() => {
     if (!isAuthenticated) return;
-    const fetchCounts = () => {
+    const fetchCounts = (force = false) => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      const now = Date.now();
+      if (!force && now - lastSidebarFetchRef.current < 10000) return;
+      lastSidebarFetchRef.current = now;
       axiosInstance
         .get("/india/v1/shop/epc/sidebar-counts")
         .then((res) => {
@@ -124,9 +131,25 @@ export default function Board() {
         })
         .catch(() => {});
     };
-    fetchCounts();
-    const timer = setInterval(fetchCounts, 30000);
-    return () => clearInterval(timer);
+    const idleId = setTimeout(() => fetchCounts(true), 800);
+    const timer = setInterval(() => fetchCounts(true), 30000);
+    return () => {
+      clearTimeout(idleId);
+      clearInterval(timer);
+    };
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const now = Date.now();
+    if (now - lastSidebarFetchRef.current < 10000) return;
+    lastSidebarFetchRef.current = now;
+    axiosInstance
+      .get("/india/v1/shop/epc/sidebar-counts")
+      .then((res) => {
+        if (res.data?.data) setSidebarCounts(res.data.data);
+      })
+      .catch(() => {});
   }, [isAuthenticated, location.pathname]);
 
   useEffect(() => {
@@ -226,9 +249,27 @@ export default function Board() {
     }
   }, [selectedDistrict?.id, dispatch]);
 
-  // Live inventory polling every 30 seconds
+  // Live inventory polling every 30 seconds (only on stock-showing routes & visible tab)
+  const isStockRoute = useMemo(() => {
+    const p = location.pathname;
+    return (
+      p === "/" ||
+      p.startsWith("/dashboard") ||
+      p.startsWith("/preconfigured") ||
+      p.startsWith("/custom-combo-kit") ||
+      p.startsWith("/solar-bos-kit") ||
+      p.startsWith("/bulk-buy") ||
+      p.startsWith("/cart") ||
+      p.startsWith("/request-order") ||
+      p.startsWith("/checkout") ||
+      p.startsWith("/compare")
+    );
+  }, [location.pathname]);
+
   useEffect(() => {
+    if (!isStockRoute) return;
     const poll = () => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
       if (selectedDistrict?.id) {
         dispatch(fetchLiveInventory({ districtId: selectedDistrict.id }));
       } else {
@@ -236,12 +277,18 @@ export default function Board() {
       }
     };
 
-    // Initial poll
-    poll();
-
+    const initialTimer = setTimeout(poll, 1200);
     const intervalId = setInterval(poll, INVENTORY_POLL_INTERVAL_MS);
-    return () => clearInterval(intervalId);
-  }, [selectedDistrict?.id, dispatch]);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") poll();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearTimeout(initialTimer);
+      clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [selectedDistrict?.id, dispatch, isStockRoute]);
 
   return (
     <div className="flex h-screen bg-bg text-text-primary transition-colors duration-200">
@@ -252,6 +299,7 @@ export default function Board() {
         <Header isOpen={isOpen} setIsOpen={setIsOpen} isMobile={isMobile} />
 
         <main className="flex-1 min-w-0 p-3 sm:p-4 overflow-y-auto scrollbar-hover">
+          <Suspense fallback={<div className="p-8 text-center text-sm text-text-secondary">Loading...</div>}>
           <Routes>
             {/* Default and Dashboard routes directly open Solar Combo Kit */}
             <Route path="/" element={<PreconfiguredComboKit />} />
@@ -307,6 +355,7 @@ export default function Board() {
 
             <Route path="*" element={<PreconfiguredComboKit />} />
           </Routes>
+          </Suspense>
         </main>
       </div>
 

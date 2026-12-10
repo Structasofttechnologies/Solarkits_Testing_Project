@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   FaFileAlt, FaPlus, FaSearch, FaEye, FaEdit, FaTrash,
   FaTag, FaMobileAlt, FaDesktop, FaTimes, FaPaperPlane, FaExclamationTriangle, FaCheckCircle,
@@ -12,6 +12,7 @@ import {
 } from './services/emailTemplateGenerator';
 import { fetchPurposeConfigs } from './services/marketingDataService';
 import { marketingHttp, extractApiError } from './services/marketingApi';
+import { cachedGet, invalidateCachedGet } from '../../utils/cachedGet';
 
 const DEFAULT_MODAL_DATA = {
   templateName: '',
@@ -241,15 +242,16 @@ export default function EmailTemplatesPage() {
     }
   };
 
-  const loadTemplates = async () => {
+  const loadTemplates = async (force = false) => {
     setLoading(true);
+    if (force) invalidateCachedGet('/templates');
     try {
-      const [res, meta] = await Promise.all([
-        marketingHttp.get('/templates?channel=email'),
+      const [resData, meta] = await Promise.all([
+        cachedGet('/templates', { params: { channel: 'email' }, client: marketingHttp, ttlMs: 120000, force }),
         fetchPurposeConfigs(false)
       ]);
-      if (res.data?.success) {
-        setTemplates(res.data.data || []);
+      if (resData?.success) {
+        setTemplates(resData.data || []);
       }
       if (Array.isArray(meta?.purposes)) setPurposeConfigs(meta.purposes);
       if (Array.isArray(meta?.subHeadings)) setSubHeadingCatalog(meta.subHeadings);
@@ -260,6 +262,14 @@ export default function EmailTemplatesPage() {
       setLoading(false);
     }
   };
+
+  const ctaCountsById = useMemo(() => {
+    const map = {};
+    for (const t of templates) {
+      map[t._id] = extractHtmlCtas(t.html_content).length;
+    }
+    return map;
+  }, [templates]);
 
   useEffect(() => {
     loadTemplates();
@@ -585,7 +595,7 @@ export default function EmailTemplatesPage() {
                     title="Inspect & Edit All CTA Links"
                     className="px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-xs font-bold flex items-center gap-1 cursor-pointer"
                   >
-                    <FaLink className="w-3 h-3" /> CTAs ({extractHtmlCtas(t.html_content).length})
+                    <FaLink className="w-3 h-3" /> CTAs ({ctaCountsById[t._id] ?? 0})
                   </button>
                   <button
                     type="button"

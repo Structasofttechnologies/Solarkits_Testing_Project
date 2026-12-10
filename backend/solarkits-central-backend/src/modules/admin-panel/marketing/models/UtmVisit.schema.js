@@ -74,6 +74,7 @@ schema.index({ website_key: 1, visitor_session_id: 1 }, { sparse: true });
 schema.index({ visitor_id: 1, website_key: 1 });
 schema.index({ campaign_id: 1, created_at: -1 });
 schema.index({ campaign_id: 1, cta_label: 1 });
+schema.index({ campaign_id: 1, cta_label: 1, is_test_click: 1, is_suspected_bot_prefetch: 1 });
 
 schema.virtual('id').get(function () {
   return this._id;

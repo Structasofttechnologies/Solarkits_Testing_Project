@@ -118,10 +118,18 @@ export default function SKUModal({
           const variantAttrs = attrs.filter(a => a.is_variant === 1);
           setVariantAttributes(variantAttrs);
 
-          for (const attr of variantAttrs) {
-            if (attr.data_type === "dropdown" || attr.data_type === "multiselect") await fetchAttributeValuesById(attr.id);
-            if (attr.data_type === "number" && attr.unit_group_id) await fetchUnitsForGroup(attr.unit_group_id);
-          }
+          await Promise.all(
+            variantAttrs.flatMap((attr) => {
+              const tasks = [];
+              if (attr.data_type === "dropdown" || attr.data_type === "multiselect") {
+                tasks.push(fetchAttributeValuesById(attr.id));
+              }
+              if (attr.data_type === "number" && attr.unit_group_id) {
+                tasks.push(fetchUnitsForGroup(attr.unit_group_id));
+              }
+              return tasks;
+            })
+          );
 
           if (isEditMode) {
             loadEditingSkuData();

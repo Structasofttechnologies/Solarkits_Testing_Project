@@ -5,12 +5,17 @@ const marketingAnalyticsCache = new NodeCache({ stdTTL: 120, checkperiod: 30, us
 const marketingResourcesCache = new NodeCache({ stdTTL: 600, checkperiod: 120, useClones: false, maxKeys: 30 });
 const audiencePreviewCache = new NodeCache({ stdTTL: 90, checkperiod: 30, useClones: false, maxKeys: 100 });
 const marketingTemplatesCache = new NodeCache({ stdTTL: 600, checkperiod: 120, useClones: false, maxKeys: 30 });
+const marketingGeoAnalyticsCache = new NodeCache({ stdTTL: 300, checkperiod: 60, useClones: false, maxKeys: 40 });
+const campaignCtasCache = new NodeCache({ stdTTL: 60, checkperiod: 20, useClones: false, maxKeys: 2 });
 const indiaStatesCache = new NodeCache({ stdTTL: 3600, checkperiod: 600, useClones: false, maxKeys: 2 });
 const audienceListSnapshotCache = new NodeCache({ stdTTL: 90, checkperiod: 30, useClones: false, maxKeys: 2 });
 let audienceListInFlight = null;
 const READ_SWR_TTL_MS = 60_000;
+const GEO_SWR_TTL_MS = 120_000;
 const resourcesRefreshInFlight = new Map();
 const templatesRefreshInFlight = new Map();
+const geoAnalyticsInFlight = new Map();
+let campaignCtasInFlight = null;
 const audiencePreviewInFlight = new Map();
 let indiaStatesInFlight = null;
 let unlinkedWaTemplatesDraftedOnce = false;
@@ -1198,6 +1203,40 @@ const getDashboardAnalytics = async (req, res) => {
 
 // ── 1B. Live India Territory Map Analytics (100% Dynamic from MongoDB) ───
 const getTerritoryMapAnalytics = async (req, res) => {
+  const { refresh, ...queryRest } = req.query;
+  const cacheKey = `territory:${JSON.stringify(queryRest)}`;
+  if (refresh !== 'true') {
+    const cached = marketingGeoAnalyticsCache.get(cacheKey);
+    if (cached) {
+      if (Date.now() - cached.fetchedAt > GEO_SWR_TTL_MS && !geoAnalyticsInFlight.has(cacheKey)) {
+        const fakeRes = { json: (body) => safeBoundedSet(marketingGeoAnalyticsCache, 40, cacheKey, { body, fetchedAt: Date.now() }), status: () => ({ json: () => {} }) };
+        const bg = _getTerritoryMapAnalyticsCore(req, fakeRes).finally(() => geoAnalyticsInFlight.delete(cacheKey));
+        geoAnalyticsInFlight.set(cacheKey, bg);
+      }
+      return res.json(cached.body);
+    }
+    if (geoAnalyticsInFlight.has(cacheKey)) {
+      const body = await geoAnalyticsInFlight.get(cacheKey);
+      if (body) return res.json(body);
+    }
+  }
+  let capturedBody = null;
+  const captureRes = {
+    json: (body) => {
+      capturedBody = body;
+      if (body?.success) safeBoundedSet(marketingGeoAnalyticsCache, 40, cacheKey, { body, fetchedAt: Date.now() });
+      return res.json(body);
+    },
+    status: (code) => ({ json: (body) => res.status(code).json(body) })
+  };
+  const p = _getTerritoryMapAnalyticsCore(req, captureRes)
+    .then(() => capturedBody)
+    .finally(() => geoAnalyticsInFlight.delete(cacheKey));
+  geoAnalyticsInFlight.set(cacheKey, p);
+  return p;
+};
+
+const _getTerritoryMapAnalyticsCore = async (req, res) => {
   try {
     const { type, objective, state: filterState, cluster: filterCluster, group: filterGroup, segment_id } = req.query;
     const groupTokens =
@@ -1750,17 +1789,11 @@ const getCampaigns = async (req, res) => {
     if (status) filter.status = status;
     if (manager) filter.assigned_manager = manager;
 
-    const [campaigns, ctaGroups] = await Promise.all([
-      MarketingCampaign.find(filter)
-        .select('-recipients')
-        .populate('assigned_manager', 'name email phone')
-        .populate('email_sender_id', 'name sender_email email_provider status')
-        .populate('whatsapp_sender_id', 'name wa_business_name wa_number status')
-        .populate('email_template_id', 'name subject')
-        .populate('whatsapp_template_id', 'name wa_template_name wa_status')
-        .sort({ created_at: -1 })
-        .lean(),
-      UtmVisit.aggregate([
+    const getCampaignCtaGroups = () => {
+      const cachedCtas = campaignCtasCache.get('all');
+      if (cachedCtas) return Promise.resolve(cachedCtas);
+      if (campaignCtasInFlight) return campaignCtasInFlight;
+      campaignCtasInFlight = UtmVisit.aggregate([
         {
           $match: {
             campaign_id: { $ne: null },
@@ -1776,7 +1809,27 @@ const getCampaigns = async (req, res) => {
           }
         },
         { $sort: { clicks: -1 } }
-      ]).catch(() => [])
+      ])
+        .then((rows) => {
+          campaignCtasCache.set('all', rows);
+          return rows;
+        })
+        .catch(() => [])
+        .finally(() => { campaignCtasInFlight = null; });
+      return campaignCtasInFlight;
+    };
+
+    const [campaigns, ctaGroups] = await Promise.all([
+      MarketingCampaign.find(filter)
+        .select('-recipients')
+        .populate('assigned_manager', 'name email phone')
+        .populate('email_sender_id', 'name sender_email email_provider status')
+        .populate('whatsapp_sender_id', 'name wa_business_name wa_number status')
+        .populate('email_template_id', 'name subject')
+        .populate('whatsapp_template_id', 'name wa_template_name wa_status')
+        .sort({ created_at: -1 })
+        .lean(),
+      getCampaignCtaGroups()
     ]);
 
     const ctasByCampaign = new Map();
@@ -3240,6 +3293,22 @@ const fetchMarketingTemplatesList = async ({ channel, wa_status, is_active, purp
       ? { ...t, wa_status: 'DRAFT' }
       : t
   );
+};
+
+const getTemplateById = async (req, res) => {
+  try {
+    const template = await MarketingTemplate.findById(req.params.id).lean();
+    if (!template) {
+      return res.status(404).json({ success: false, message: 'Template not found' });
+    }
+    const normalized =
+      template.channel === 'whatsapp' && template.wa_status === 'APPROVED' && !template.meta_template_id
+        ? { ...template, wa_status: 'DRAFT' }
+        : template;
+    return res.json({ success: true, data: normalized, template: normalized });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
 };
 
 const getTemplates = async (req, res) => {
@@ -4955,6 +5024,40 @@ const resubscribeContact = async (req, res) => {
 };
 
 const getKitDemandGeo = async (req, res) => {
+  const { refresh, ...queryRest } = req.query;
+  const cacheKey = `kit_demand:${JSON.stringify(queryRest)}`;
+  if (refresh !== 'true') {
+    const cached = marketingGeoAnalyticsCache.get(cacheKey);
+    if (cached) {
+      if (Date.now() - cached.fetchedAt > GEO_SWR_TTL_MS && !geoAnalyticsInFlight.has(cacheKey)) {
+        const fakeRes = { json: (body) => safeBoundedSet(marketingGeoAnalyticsCache, 40, cacheKey, { body, fetchedAt: Date.now() }), status: () => ({ json: () => {} }) };
+        const bg = _getKitDemandGeoCore(req, fakeRes).finally(() => geoAnalyticsInFlight.delete(cacheKey));
+        geoAnalyticsInFlight.set(cacheKey, bg);
+      }
+      return res.json(cached.body);
+    }
+    if (geoAnalyticsInFlight.has(cacheKey)) {
+      const body = await geoAnalyticsInFlight.get(cacheKey);
+      if (body) return res.json(body);
+    }
+  }
+  let capturedBody = null;
+  const captureRes = {
+    json: (body) => {
+      capturedBody = body;
+      if (body?.success) safeBoundedSet(marketingGeoAnalyticsCache, 40, cacheKey, { body, fetchedAt: Date.now() });
+      return res.json(body);
+    },
+    status: (code) => ({ json: (body) => res.status(code).json(body) })
+  };
+  const p = _getKitDemandGeoCore(req, captureRes)
+    .then(() => capturedBody)
+    .finally(() => geoAnalyticsInFlight.delete(cacheKey));
+  geoAnalyticsInFlight.set(cacheKey, p);
+  return p;
+};
+
+const _getKitDemandGeoCore = async (req, res) => {
   try {
     const {
       industry_id = '',
@@ -5963,6 +6066,7 @@ module.exports = {
   testNotificationPing,
   getActivityLogs,
   getTemplates,
+  getTemplateById,
   createTemplate,
   updateTemplate,
   deleteTemplate,
