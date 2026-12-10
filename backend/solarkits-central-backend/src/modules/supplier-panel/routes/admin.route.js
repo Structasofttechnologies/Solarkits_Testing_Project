@@ -1,10 +1,9 @@
 const express = require('express');
 const router = express.Router();
 const admin = require('../controller/admin.handler');
+const check_auth = require('../../admin-panel/middlewares/check.auth');
 
-// No auth check here — the admin panel backend handles its own auth.
-// These routes are meant to be called from the admin panel backend or 
-// directly from the admin panel frontend with CORS whitelisted.
+router.use(check_auth);
 
 router.get('/suppliers',              admin.list_suppliers);
 router.get('/suppliers/:id',          admin.get_supplier);

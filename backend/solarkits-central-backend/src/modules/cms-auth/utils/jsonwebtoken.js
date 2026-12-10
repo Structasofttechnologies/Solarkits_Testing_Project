@@ -12,7 +12,7 @@ const generate_token = (data, expiresIn) => {
 
 const decode_token = (token) => {
     try {
-        return verifyToken(token, { algorithms: ['RS512', 'RS256', 'HS256'] });
+        return verifyToken(token);
     } catch (err) {
         throw err;
     }

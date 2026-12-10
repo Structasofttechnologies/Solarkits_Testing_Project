@@ -46,7 +46,11 @@ app.use(cors({
       return callback(null, true);
     }
 
-    if (process.env.NODE_ENV === 'production' && process.env.STRICT_CORS === 'true' && FRONTEND_URLS.length > 0) {
+    const strictCors = process.env.STRICT_CORS !== undefined
+      ? process.env.STRICT_CORS === 'true'
+      : process.env.NODE_ENV === 'production';
+
+    if (strictCors && FRONTEND_URLS.length > 0) {
       return callback(new Error(`Origin ${origin} not allowed by CORS policy`), false);
     }
 
@@ -97,8 +101,15 @@ app.use(require('./modules/admin-panel/middlewares/mongo.sanitize'));
 app.use('/uploads', express.static(path.join(__dirname, '../public/uploads')));
 app.use('/public/uploads', express.static(path.join(__dirname, '../public/uploads')));
 
-// Phase 0: No-DB health check & optional slow-request timing logger
+// Phase 0: No-DB health check, DB readiness check, & optional slow-request timing logger
 app.get('/health', (req, res) => res.json({ ok: true }));
+app.get('/ready', async (req, res) => {
+  const ready = mongoose.connection.readyState === 1;
+  if (!ready) {
+    return res.status(503).json({ ok: false, db: 'disconnected' });
+  }
+  return res.json({ ok: true, db: 'connected' });
+});
 
 if (process.env.LOG_SLOW_REQUESTS === 'true') {
   app.use((req, res, next) => {
@@ -426,13 +437,42 @@ app.use((err, req, res, next) => {
   });
 });
 
-// Process-level safety guards
+// Process-level safety guards & graceful shutdown
 process.on('unhandledRejection', (reason, promise) => {
   console.error('Unhandled Rejection at:', promise, 'reason:', reason);
 });
+
+const gracefulShutdown = (signal, exitCode = 0) => {
+  console.log(`[Shutdown] Received ${signal}. Closing HTTP server and DB connections...`);
+  const forceTimer = setTimeout(() => {
+    console.error('[Shutdown] Forced exit after 10s timeout');
+    process.exit(exitCode || 1);
+  }, 10000);
+  if (typeof forceTimer.unref === 'function') forceTimer.unref();
+
+  try {
+    if (typeof server !== 'undefined' && server && typeof server.close === 'function') {
+      server.close(async () => {
+        try {
+          await mongoose.disconnect();
+        } catch (_) {}
+        process.exit(exitCode);
+      });
+    } else {
+      process.exit(exitCode);
+    }
+  } catch (_) {
+    process.exit(exitCode || 1);
+  }
+};
+
 process.on('uncaughtException', (err) => {
   console.error('Uncaught Exception thrown:', err);
+  gracefulShutdown('uncaughtException', 1);
 });
+
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM', 0));
+process.on('SIGINT', () => gracefulShutdown('SIGINT', 0));
 
 // Start Express unified server
 const server = app.listen(port, '0.0.0.0', () => {

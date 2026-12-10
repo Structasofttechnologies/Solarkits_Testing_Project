@@ -153,7 +153,14 @@ function loadKeys() {
  */
 function getPrivateKey() {
   const { privateKey } = loadKeys();
-  return privateKey || process.env.JWT_ACCESS_SECRET || process.env.JWT_SECRET || 'emergesun_fallback_jwt_secret_key_2026';
+  const secret = privateKey || process.env.JWT_ACCESS_SECRET || process.env.JWT_SECRET;
+  if (!secret) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('JWT private key or JWT_ACCESS_SECRET must be configured in production');
+    }
+    return 'emergesun_fallback_jwt_secret_key_2026';
+  }
+  return secret;
 }
 
 /**
@@ -161,7 +168,14 @@ function getPrivateKey() {
  */
 function getPublicKey() {
   const { publicKey, privateKey } = loadKeys();
-  return publicKey || privateKey || process.env.JWT_ACCESS_SECRET || process.env.JWT_SECRET || 'emergesun_fallback_jwt_secret_key_2026';
+  const secret = publicKey || privateKey || process.env.JWT_ACCESS_SECRET || process.env.JWT_SECRET;
+  if (!secret) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('JWT public key or JWT_ACCESS_SECRET must be configured in production');
+    }
+    return 'emergesun_fallback_jwt_secret_key_2026';
+  }
+  return secret;
 }
 
 /**
@@ -194,10 +208,14 @@ function signToken(payload, options = {}) {
 function verifyToken(token, options = {}) {
   const pubKey = getPublicKey();
   const isRsa = typeof pubKey === 'string' && pubKey.includes('BEGIN');
-  const allowedAlgorithms = isRsa ? ['RS512', 'RS256', 'HS256'] : ['HS256', 'RS512', 'RS256'];
+  // Prevent JWT algorithm-confusion attacks: never allow HS256 when verifying with an RSA public key
+  const allowedAlgorithms = isRsa ? ['RS512', 'RS256'] : ['HS256'];
+  const requestedAlgs = Array.isArray(options.algorithms)
+    ? options.algorithms.filter((alg) => allowedAlgorithms.includes(alg))
+    : allowedAlgorithms;
   return jwt.verify(token, pubKey, {
-    algorithms: options.algorithms || allowedAlgorithms,
-    ...options
+    ...options,
+    algorithms: requestedAlgs.length > 0 ? requestedAlgs : allowedAlgorithms
   });
 }
 

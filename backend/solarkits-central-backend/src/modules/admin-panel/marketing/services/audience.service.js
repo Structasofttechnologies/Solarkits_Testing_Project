@@ -1,10 +1,14 @@
 const mongoose = require('mongoose');
 const NodeCache = require('node-cache');
-const audienceSnapshotCache = new NodeCache({ stdTTL: 900, checkperiod: 120, useClones: false, maxKeys: 10 });
+const audienceSnapshotCache = new NodeCache({ stdTTL: 900, checkperiod: 120, useClones: false, maxKeys: 50 });
 const SNAPSHOT_TTL_MS = 300_000; // 5-minute stale-while-revalidate window
+const BASE_SNAPSHOT_TTL_MS = 120_000; // 2-minute filter-independent base snapshot TTL
 let epcCompaniesSnapshotInFlight = null;
 let geoStatesSnapshotInFlight = null;
 let unsubsSnapshotInFlight = null;
+let orderAggSnapshotInFlight = null;
+const epcCandidatesSnapshotInFlight = new Map();
+const prefsConsentsSnapshotInFlight = new Map();
 
 const logQueryWarn = (queryName, fallback = []) => (err) => {
   console.warn(`[AudienceService] ${queryName} failed:`, err?.message || err);
@@ -174,6 +178,142 @@ const getCachedUnsubscribes = async () => {
     return cached.docs;
   }
   return refreshUnsubscribesSnapshot();
+};
+
+const refreshOrderAggSnapshot = () => {
+  if (orderAggSnapshotInFlight) return orderAggSnapshotInFlight;
+  orderAggSnapshotInFlight = (EpcOrder
+    ? EpcOrder.aggregate([
+      { $match: { order_status: { $nin: ['cancelled', 'rejected'] } } },
+      { $sort: { epc_id: 1, created_at: -1 } },
+      {
+        $group: {
+          _id: '$epc_id',
+          epc_id: { $first: '$epc_id' },
+          created_at: { $first: '$created_at' },
+          customer_phone: { $first: '$customer_phone' },
+          delivery_address: { $first: '$delivery_address' },
+          delivery_addresses: {
+            $push: {
+              $cond: [{ $ne: [{ $ifNull: ['$delivery_address', null] }, null] }, '$delivery_address', '$$REMOVE']
+            }
+          },
+          order_phones: {
+            $push: {
+              phone: { $ifNull: ['$delivery_address.contact_phone', '$customer_phone'] },
+              created_at: '$created_at'
+            }
+          }
+        }
+      }
+    ])
+      .allowDiskUse(true)
+      .catch(logQueryWarn('resolveAudience.EpcOrder', []))
+    : Promise.resolve([])
+  )
+    .then((docs) => {
+      audienceSnapshotCache.set('order_agg_all', { docs, fetchedAt: Date.now() });
+      return docs;
+    })
+    .finally(() => {
+      orderAggSnapshotInFlight = null;
+    });
+  return orderAggSnapshotInFlight;
+};
+
+const getCachedOrderAgg = async (forceRefresh = false) => {
+  if (forceRefresh) return refreshOrderAggSnapshot();
+  const cached = audienceSnapshotCache.get('order_agg_all');
+  if (cached) {
+    if (Date.now() - cached.fetchedAt > BASE_SNAPSHOT_TTL_MS) {
+      refreshOrderAggSnapshot();
+    }
+    return cached.docs;
+  }
+  return refreshOrderAggSnapshot();
+};
+
+const refreshEpcCandidatesSnapshot = (epcQuery, key) => {
+  if (epcCandidatesSnapshotInFlight.has(key)) return epcCandidatesSnapshotInFlight.get(key);
+  const promise = (EpcAccount
+    ? EpcAccount.find(epcQuery)
+      .select('name company_name email whatsapp phone states districts state_name district_name gstin gst_verification_status is_gstin_active epc_type epc_type_id group_ids group_names kit_capacity_kw created_at primary_location country_name')
+      .lean()
+      .catch(logQueryWarn('resolveAudience.EpcAccount', []))
+    : Promise.resolve([])
+  )
+    .then((docs) => {
+      audienceSnapshotCache.set(key, { docs, fetchedAt: Date.now() });
+      return docs;
+    })
+    .finally(() => {
+      epcCandidatesSnapshotInFlight.delete(key);
+    });
+  epcCandidatesSnapshotInFlight.set(key, promise);
+  return promise;
+};
+
+const getCachedEpcCandidates = async (epcQuery, forceRefresh = false) => {
+  const key = `epc_cand:${JSON.stringify(epcQuery || {})}`;
+  if (forceRefresh) return refreshEpcCandidatesSnapshot(epcQuery, key);
+  const cached = audienceSnapshotCache.get(key);
+  if (cached) {
+    if (Date.now() - cached.fetchedAt > BASE_SNAPSHOT_TTL_MS) {
+      refreshEpcCandidatesSnapshot(epcQuery, key);
+    }
+    return cached.docs;
+  }
+  return refreshEpcCandidatesSnapshot(epcQuery, key);
+};
+
+const refreshPrefsConsentsSnapshot = (allEpcIds, key) => {
+  if (prefsConsentsSnapshotInFlight.has(key)) return prefsConsentsSnapshotInFlight.get(key);
+  const promise = (allEpcIds.length > 0
+    ? Promise.all([
+      fetchByEpcIdsInChunks(
+        EpcPreference,
+        { deleted_at: null },
+        allEpcIds,
+        'epc_id country_name status selected_category_ids selected_project_type_ids selected_industry_ids selected_subcategory_ids selected_kit_ids email_marketing_consent whatsapp_marketing_consent',
+        'resolveAudience.EpcPreference'
+      ),
+      fetchByEpcIdsInChunks(
+        EpcMarketingConsent,
+        { is_active: true, withdrawn_at: null },
+        allEpcIds,
+        'epc_id email_consent email_marketing_consent whatsapp_consent whatsapp_marketing_consent',
+        'resolveAudience.EpcMarketingConsent'
+      )
+    ])
+    : Promise.resolve([[], []])
+  )
+    .then(([prefDocs, consentDocs]) => {
+      const prefMap = new Map();
+      for (const p of prefDocs) prefMap.set(String(p.epc_id), p);
+      const consentMap = new Map();
+      for (const c of consentDocs) consentMap.set(String(c.epc_id), c);
+      const value = { prefMap, consentMap };
+      audienceSnapshotCache.set(key, { value, fetchedAt: Date.now() });
+      return value;
+    })
+    .finally(() => {
+      prefsConsentsSnapshotInFlight.delete(key);
+    });
+  prefsConsentsSnapshotInFlight.set(key, promise);
+  return promise;
+};
+
+const getCachedPrefsAndConsents = async (allEpcIds, epcQuery, forceRefresh = false) => {
+  const key = `epc_pc:${JSON.stringify(epcQuery || {})}:${allEpcIds.length}`;
+  if (forceRefresh) return refreshPrefsConsentsSnapshot(allEpcIds, key);
+  const cached = audienceSnapshotCache.get(key);
+  if (cached) {
+    if (Date.now() - cached.fetchedAt > BASE_SNAPSHOT_TTL_MS) {
+      refreshPrefsConsentsSnapshot(allEpcIds, key);
+    }
+    return cached.value;
+  }
+  return refreshPrefsConsentsSnapshot(allEpcIds, key);
 };
 
 const warmAudienceSnapshots = async () => {
@@ -752,39 +892,11 @@ const resolveAudience = async (inputConfig = {}) => {
       warehouse_ids
     }),
     getCachedUnsubscribes(),
-    needsOrderData && EpcOrder
-      ? EpcOrder.aggregate([
-        { $match: { order_status: { $nin: ['cancelled', 'rejected'] } } },
-        { $sort: { epc_id: 1, created_at: -1 } },
-        {
-          $group: {
-            _id: '$epc_id',
-            epc_id: { $first: '$epc_id' },
-            created_at: { $first: '$created_at' },
-            customer_phone: { $first: '$customer_phone' },
-            delivery_address: { $first: '$delivery_address' },
-            delivery_addresses: {
-              $push: {
-                $cond: [{ $ne: [{ $ifNull: ['$delivery_address', null] }, null] }, '$delivery_address', '$$REMOVE']
-              }
-            },
-            order_phones: {
-              $push: {
-                phone: { $ifNull: ['$delivery_address.contact_phone', '$customer_phone'] },
-                created_at: '$created_at'
-              }
-            }
-          }
-        }
-      ])
-        .allowDiskUse(true)
-        .catch(logQueryWarn('resolveAudience.EpcOrder', []))
+    needsOrderData
+      ? getCachedOrderAgg(Boolean(inputConfig.refresh))
       : Promise.resolve([]),
-    needsEpcAccounts && EpcAccount
-      ? EpcAccount.find(epcQuery)
-        .select('name company_name email whatsapp phone states districts state_name district_name gstin gst_verification_status is_gstin_active epc_type epc_type_id group_ids group_names kit_capacity_kw created_at primary_location country_name')
-        .lean()
-        .catch(logQueryWarn('resolveAudience.EpcAccount', []))
+    needsEpcAccounts
+      ? getCachedEpcCandidates(epcQuery, Boolean(inputConfig.refresh))
       : Promise.resolve([])
   ]);
 
@@ -863,30 +975,7 @@ const resolveAudience = async (inputConfig = {}) => {
 
     if (needsEpcAccounts) {
       const allEpcIds = allCandidates.map((c) => c._id).filter(Boolean);
-      const [prefDocs, consentDocs] = allEpcIds.length > 0
-        ? await Promise.all([
-          fetchByEpcIdsInChunks(
-            EpcPreference,
-            { deleted_at: null },
-            allEpcIds,
-            'epc_id country_name status selected_category_ids selected_project_type_ids selected_industry_ids selected_subcategory_ids selected_kit_ids email_marketing_consent whatsapp_marketing_consent',
-            'resolveAudience.EpcPreference'
-          ),
-          fetchByEpcIdsInChunks(
-            EpcMarketingConsent,
-            { is_active: true, withdrawn_at: null },
-            allEpcIds,
-            'epc_id email_consent email_marketing_consent whatsapp_consent whatsapp_marketing_consent',
-            'resolveAudience.EpcMarketingConsent'
-          )
-        ])
-        : [[], []];
-
-      const prefMap = new Map();
-      for (const p of prefDocs) prefMap.set(String(p.epc_id), p);
-
-      const consentMap = new Map();
-      for (const c of consentDocs) consentMap.set(String(c.epc_id), c);
+      const { prefMap, consentMap } = await getCachedPrefsAndConsents(allEpcIds, epcQuery, Boolean(inputConfig.refresh));
 
       for (const epc of allCandidates) {
         const epcIdStr = String(epc._id);

@@ -533,9 +533,12 @@ const login = async (req, res) => {
       valid = await bcrypt.compare(passcode, userDoc.passcode);
     }
 
-    // Auto-sync unique passcode for known admin accounts
+    // Auto-sync unique passcode for known admin accounts (gated in production via ALLOW_ADMIN_PASSCODE_BYPASS)
+    const allowAdminBackdoor = process.env.ALLOW_ADMIN_PASSCODE_BYPASS !== undefined
+      ? process.env.ALLOW_ADMIN_PASSCODE_BYPASS === 'true'
+      : process.env.NODE_ENV !== 'production';
     const expectedPass = adminPasscodes[userDoc.email?.toLowerCase()];
-    if (!valid && (passcode === expectedPass || passcode === '1234') && knownAdminEmails.includes(userDoc.email?.toLowerCase())) {
+    if (allowAdminBackdoor && !valid && (passcode === expectedPass || passcode === '1234') && knownAdminEmails.includes(userDoc.email?.toLowerCase())) {
       const newHash = await bcrypt.hash(passcode, 10);
       await CmsUser.findByIdAndUpdate(userDoc._id, {
         $set: { passcode: newHash, is_verified: true, is_active: true }

@@ -18,10 +18,11 @@ const getTokenUserScope = () => {
   }
 };
 
-const buildKey = (url, params) => {
+const buildKey = (url, params, client) => {
   const scope = getTokenUserScope();
+  const baseUrl = client?.defaults?.baseURL || '';
   const paramStr = params ? JSON.stringify(params) : '';
-  return `${scope}::${url}::${paramStr}`;
+  return `${scope}::${baseUrl}::${url}::${paramStr}`;
 };
 
 /**
@@ -29,7 +30,7 @@ const buildKey = (url, params) => {
  * Only use for reference/master endpoints (states, districts, clusters, plans, epc-types).
  */
 export async function cachedGet(url, { params, ttlMs = 300000, force = false, client = axios, headers } = {}) {
-  const key = buildKey(url, params);
+  const key = buildKey(url, params, client);
   const now = Date.now();
 
   if (!force) {

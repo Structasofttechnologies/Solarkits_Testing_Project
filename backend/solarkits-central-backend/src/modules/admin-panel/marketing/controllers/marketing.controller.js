@@ -3219,7 +3219,7 @@ const getActivityLogs = async (_req, res) => {
   }
 };
 
-const fetchMarketingTemplatesList = async ({ channel, wa_status, is_active, purpose, sub_heading } = {}) => {
+const fetchMarketingTemplatesList = async ({ channel, wa_status, is_active, purpose, sub_heading, summary } = {}) => {
   if (!channel || channel === 'whatsapp') {
     await ensureUnlinkedWaTemplatesDrafted();
   }
@@ -3230,7 +3230,11 @@ const fetchMarketingTemplatesList = async ({ channel, wa_status, is_active, purp
   if (purpose) filter.purpose = purpose;
   if (sub_heading) filter.sub_heading = sub_heading;
 
-  const rawTemplates = await MarketingTemplate.find(filter).sort({ created_at: -1 }).lean();
+  const query = MarketingTemplate.find(filter).sort({ created_at: -1 });
+  if (summary === 'true' || summary === true) {
+    query.select('-html_content');
+  }
+  const rawTemplates = await query.lean();
   return rawTemplates.map((t) =>
     t.channel === 'whatsapp' && t.wa_status === 'APPROVED' && !t.meta_template_id
       ? { ...t, wa_status: 'DRAFT' }
@@ -3240,11 +3244,11 @@ const fetchMarketingTemplatesList = async ({ channel, wa_status, is_active, purp
 
 const getTemplates = async (req, res) => {
   try {
-    const { channel, wa_status, is_active, purpose, sub_heading, refresh } = req.query;
-    const cacheKey = `templates:${JSON.stringify({ channel, wa_status, is_active, purpose, sub_heading })}`;
+    const { channel, wa_status, is_active, purpose, sub_heading, summary, refresh } = req.query;
+    const cacheKey = `templates:${JSON.stringify({ channel, wa_status, is_active, purpose, sub_heading, summary })}`;
     const refreshFresh = () => {
       if (templatesRefreshInFlight.has(cacheKey)) return templatesRefreshInFlight.get(cacheKey);
-      const p = fetchMarketingTemplatesList({ channel, wa_status, is_active, purpose, sub_heading })
+      const p = fetchMarketingTemplatesList({ channel, wa_status, is_active, purpose, sub_heading, summary })
         .then((templates) => {
           safeBoundedSet(marketingTemplatesCache, 30, cacheKey, { templates, fetchedAt: Date.now() });
           return templates;

@@ -70,6 +70,8 @@ const schema = new mongoose.Schema(
 );
 
 schema.index({ channel: 1, purpose: 1, sub_heading: 1 });
+schema.index({ created_at: -1 });
+schema.index({ channel: 1, is_active: 1, created_at: -1 });
 
 schema.virtual('id').get(function () {
   return this._id;
