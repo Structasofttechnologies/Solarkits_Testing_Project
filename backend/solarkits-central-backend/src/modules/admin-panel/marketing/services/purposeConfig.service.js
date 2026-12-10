@@ -1,3 +1,41 @@
+const NodeCache = require('node-cache');
+const configCache = new NodeCache({ stdTTL: 600, checkperiod: 120, useClones: false, maxKeys: 50 });
+const configInFlight = new Map();
+const CONFIG_SWR_TTL_MS = 300_000;
+
+const logConfigWarn = (queryName, fallback = 0) => (err) => {
+  console.warn(`[PurposeConfig] ${queryName} failed:`, err?.message || err);
+  return fallback;
+};
+
+const getWithSwr = async (cacheKey, fetcherFn, ttlMs = CONFIG_SWR_TTL_MS) => {
+  const cached = configCache.get(cacheKey);
+  const runRefresh = () => {
+    if (configInFlight.has(cacheKey)) return configInFlight.get(cacheKey);
+    const p = Promise.resolve()
+      .then(fetcherFn)
+      .then((data) => {
+        if (configCache.getStats().keys >= 49) {
+          const firstKey = configCache.keys()[0];
+          if (firstKey) configCache.del(firstKey);
+        }
+        configCache.set(cacheKey, { data, fetchedAt: Date.now() });
+        return data;
+      })
+      .finally(() => configInFlight.delete(cacheKey));
+    configInFlight.set(cacheKey, p);
+    return p;
+  };
+
+  if (cached) {
+    if (Date.now() - cached.fetchedAt > ttlMs) {
+      runRefresh().catch((err) => console.warn(`[PurposeConfig] SWR refresh "${cacheKey}" failed:`, err?.message || err));
+    }
+    return cached.data;
+  }
+  return runRefresh();
+};
+
 const {
   MarketingPurposeConfig,
   MarketingPlatformConfig,
@@ -1104,9 +1142,13 @@ const DEFAULT_PURPOSE_CONFIGS = [
 
 let seededDefaultsOnce = false;
 let seededPlatformOnce = false;
+let ensureDefaultsInFlight = null;
+let ensurePlatformInFlight = null;
 
 const ensureDefaultPlatformConfig = async () => {
   if (seededPlatformOnce) return;
+  if (ensurePlatformInFlight) return ensurePlatformInFlight;
+  ensurePlatformInFlight = (async () => {
   try {
     const existing = await MarketingPlatformConfig.findOne({ config_key: 'global' }).lean();
     if (!existing) {
@@ -1195,11 +1237,17 @@ const ensureDefaultPlatformConfig = async () => {
     seededPlatformOnce = true;
   } catch (err) {
     console.warn('[PlatformConfig] Default ensure warning:', err.message);
+  } finally {
+    ensurePlatformInFlight = null;
   }
+  })();
+  return ensurePlatformInFlight;
 };
 
 const ensureDefaultPurposeConfigs = async () => {
   if (seededDefaultsOnce) return;
+  if (ensureDefaultsInFlight) return ensureDefaultsInFlight;
+  ensureDefaultsInFlight = (async () => {
   try {
     const existingDocs = await MarketingPurposeConfig.find({}).lean();
     if (existingDocs.length === 0) {
@@ -1311,23 +1359,30 @@ const ensureDefaultPurposeConfigs = async () => {
     seededDefaultsOnce = true;
   } catch (err) {
     console.warn('[PurposeConfig] Default ensure warning:', err.message);
+  } finally {
+    ensureDefaultsInFlight = null;
   }
+  })();
+  return ensureDefaultsInFlight;
 };
 
 const getPurposeConfigs = async ({ activeOnly = false, panel = '', segment = '', epcGroup = '' } = {}) => {
-  await ensureDefaultPurposeConfigs();
-  const query = {};
-  if (activeOnly) query.is_active = true;
-  if (panel && ['epc_marketing', 'lead_marketing'].includes(panel)) {
-    query.applicable_panels = panel;
-  }
-  if (segment) {
-    query.applicable_lead_segments = segment;
-  }
-  if (epcGroup && ['registered', 'verified', 'buyer'].includes(epcGroup)) {
-    query.applicable_epc_groups = epcGroup;
-  }
-  return MarketingPurposeConfig.find(query).sort({ sort_order: 1, label: 1 }).lean();
+  const cacheKey = `purposes:${Boolean(activeOnly)}:${panel}:${segment}:${epcGroup}`;
+  return getWithSwr(cacheKey, async () => {
+    await ensureDefaultPurposeConfigs();
+    const query = {};
+    if (activeOnly) query.is_active = true;
+    if (panel && ['epc_marketing', 'lead_marketing'].includes(panel)) {
+      query.applicable_panels = panel;
+    }
+    if (segment) {
+      query.applicable_lead_segments = segment;
+    }
+    if (epcGroup && ['registered', 'verified', 'buyer'].includes(epcGroup)) {
+      query.applicable_epc_groups = epcGroup;
+    }
+    return MarketingPurposeConfig.find(query).sort({ sort_order: 1, label: 1 }).lean();
+  });
 };
 
 const getSubHeadingCatalog = async () => {
@@ -1476,6 +1531,7 @@ const upsertPurposeConfig = async (payload = {}) => {
   ).lean();
 
   seededDefaultsOnce = true;
+  configCache.flushAll();
   return doc;
 };
 
@@ -1490,16 +1546,20 @@ const deletePurposeConfig = async (purposeId, { panel = '' } = {}) => {
   if (panel && ['epc_marketing', 'lead_marketing'].includes(panel) && panels.includes(panel) && panels.length > 1) {
     existing.applicable_panels = panels.filter((p) => p !== panel);
     await existing.save();
+    configCache.flushAll();
     return { removedPanelOnly: true, doc: existing.toObject() };
   }
 
   const deleted = await MarketingPurposeConfig.findOneAndDelete({ purpose_id: cleanId }).lean();
+  configCache.flushAll();
   return { removedPanelOnly: false, doc: deleted };
 };
 
 const getPlatformConfig = async () => {
-  await ensureDefaultPlatformConfig();
-  return MarketingPlatformConfig.findOne({ config_key: 'global' }).lean();
+  return getWithSwr('platform_config', async () => {
+    await ensureDefaultPlatformConfig();
+    return MarketingPlatformConfig.findOne({ config_key: 'global' }).lean();
+  });
 };
 
 const upsertPlatformConfig = async (payload = {}, userId = null) => {
@@ -1567,150 +1627,156 @@ const upsertPlatformConfig = async (payload = {}, userId = null) => {
   }
   if (userId) patch.updated_by = userId;
 
-  return MarketingPlatformConfig.findOneAndUpdate(
+  const updated = await MarketingPlatformConfig.findOneAndUpdate(
     { config_key: 'global' },
     { $set: patch },
     { upsert: true, new: true }
   ).lean();
+  configCache.flushAll();
+  return updated;
 };
 
 const getStep3DataSourceCounts = async () => {
-  const [
-    warehouseComboKits,
-    govtTenderKits,
-    coreSolarKits,
-    offerMasters,
-    servingWarehouses,
-    websiteFormMappings,
-    templates
-  ] = await Promise.all([
-    WarehouseComboKit ? WarehouseComboKit.countDocuments({ deleted_at: null, is_active: true }).catch(() => 0) : 0,
-    GovtTenderKit ? GovtTenderKit.countDocuments({ deleted_at: null, is_active: true }).catch(() => 0) : 0,
-    CoreWarehouseComboKit
-      ? CoreWarehouseComboKit.countDocuments({ deleted_at: null, is_active: true }).catch(() => 0)
-      : SolarKit
-        ? SolarKit.countDocuments({ deleted_at: null }).catch(() => 0)
-        : 0,
-    OfferMaster ? OfferMaster.countDocuments({ deleted_at: null, is_active: true }).catch(() => 0) : 0,
-    CompanyWarehouse ? CompanyWarehouse.countDocuments({ deleted_at: null, status_code: { $ne: 'inactive' } }).catch(() => 0) : 0,
-    WebsiteFormMapping ? WebsiteFormMapping.countDocuments({}).catch(() => 0) : 0,
-    MarketingTemplate ? MarketingTemplate.countDocuments({ is_active: true }).catch(() => 0) : 0
-  ]);
+  return getWithSwr('step3_counts', async () => {
+    const [
+      warehouseComboKits,
+      govtTenderKits,
+      coreSolarKits,
+      offerMasters,
+      servingWarehouses,
+      websiteFormMappings,
+      templates
+    ] = await Promise.all([
+      WarehouseComboKit ? WarehouseComboKit.countDocuments({ deleted_at: null, is_active: true }).catch(logConfigWarn('step3.WarehouseComboKit', 0)) : 0,
+      GovtTenderKit ? GovtTenderKit.countDocuments({ deleted_at: null, is_active: true }).catch(logConfigWarn('step3.GovtTenderKit', 0)) : 0,
+      CoreWarehouseComboKit
+        ? CoreWarehouseComboKit.countDocuments({ deleted_at: null, is_active: true }).catch(logConfigWarn('step3.CoreWarehouseComboKit', 0))
+        : SolarKit
+          ? SolarKit.countDocuments({ deleted_at: null }).catch(logConfigWarn('step3.SolarKit', 0))
+          : 0,
+      OfferMaster ? OfferMaster.countDocuments({ deleted_at: null, is_active: true }).catch(logConfigWarn('step3.OfferMaster', 0)) : 0,
+      CompanyWarehouse ? CompanyWarehouse.countDocuments({ deleted_at: null, status_code: { $ne: 'inactive' } }).catch(logConfigWarn('step3.CompanyWarehouse', 0)) : 0,
+      WebsiteFormMapping ? WebsiteFormMapping.estimatedDocumentCount().catch(logConfigWarn('step3.WebsiteFormMapping', 0)) : 0,
+      MarketingTemplate ? MarketingTemplate.countDocuments({ is_active: true }).catch(logConfigWarn('step3.MarketingTemplate', 0)) : 0
+    ]);
 
-  return {
-    warehouse_combo_kits: warehouseComboKits,
-    govt_tender_configs: govtTenderKits,
-    core_solar_kits: coreSolarKits,
-    all_kits: Math.max(warehouseComboKits, coreSolarKits),
-    offer_masters: offerMasters,
-    serving_warehouses: servingWarehouses,
-    website_form_mappings: websiteFormMappings,
-    marketing_templates_assets: templates
-  };
+    return {
+      warehouse_combo_kits: warehouseComboKits,
+      govt_tender_configs: govtTenderKits,
+      core_solar_kits: coreSolarKits,
+      all_kits: Math.max(warehouseComboKits, coreSolarKits),
+      offer_masters: offerMasters,
+      serving_warehouses: servingWarehouses,
+      website_form_mappings: websiteFormMappings,
+      marketing_templates_assets: templates
+    };
+  });
 };
 
 /**
  * Fetches dynamic platform KPIs, contact phone, WhatsApp number, and DB-configured assets.
  */
 const getPlatformMarketingProfile = async () => {
-  await ensureDefaultPlatformConfig();
-  const [
-    platformDoc,
-    totalEpcs,
-    verifiedEpcs,
-    websiteLeads,
-    activeClusters,
-    activeWarehouses,
-    indiaKits,
-    coreKits,
-    activeStatesCount,
-    activeWaSender,
-    activeEmailSender,
-    mainSiteContent
-  ] = await Promise.all([
-    MarketingPlatformConfig.findOne({ config_key: 'global' }).lean().catch(() => null),
-    EpcAccount.countDocuments({ deleted_at: null }).catch(() => 0),
-    EpcAccount.countDocuments({ deleted_at: null, gst_verification_status: 'verified' }).catch(() => 0),
-    WebsiteEpcLead.countDocuments({ deleted_at: null }).catch(() => 0),
-    FranchiseeCluster.countDocuments({ deleted_at: null, is_active: true }).catch(() => 0),
-    CompanyWarehouse.countDocuments({ deleted_at: null, status_code: { $ne: 'inactive' } }).catch(() => 0),
-    WarehouseComboKit.countDocuments({ deleted_at: null, is_active: true }).catch(() => 0),
-    CoreWarehouseComboKit ? CoreWarehouseComboKit.countDocuments({ deleted_at: null, is_active: true }).catch(() => 0) : 0,
-    GeoLevel1.countDocuments({ deleted_at: null, is_active: true }).catch(() => 0),
-    MarketingSender.findOne({ channel: 'whatsapp', status: 'active' }).sort({ is_default: -1, created_at: -1 }).lean().catch(() => null),
-    MarketingSender.findOne({ channel: 'email', status: 'active' }).sort({ is_default: -1, created_at: -1 }).lean().catch(() => null),
-    WebsiteContent ? WebsiteContent.findOne({ website_key: { $in: ['main', 'store'] } }).lean().catch(() => null) : null
-  ]);
-
-  const rawWaNumber =
-    platformDoc?.whatsapp_number ||
-    activeWaSender?.wa_number ||
-    mainSiteContent?.floating_whatsapp?.number ||
-    mainSiteContent?.contact?.phone ||
-    DEFAULT_WA_NUMBER;
-  const cleanWaDigits = String(rawWaNumber).replace(/\D/g, '') || DEFAULT_WA_NUMBER;
-  const formattedWa =
-    cleanWaDigits.length === 12 && cleanWaDigits.startsWith('91')
-      ? `+91 ${cleanWaDigits.slice(2, 7)} ${cleanWaDigits.slice(7)}`
-      : cleanWaDigits.length === 10
-        ? `+91 ${cleanWaDigits.slice(0, 5)} ${cleanWaDigits.slice(5)}`
-        : DEFAULT_PHONE_DISPLAY;
-
-  const phoneDisplay =
-    platformDoc?.contact_phone ||
-    activeWaSender?.wa_number ||
-    mainSiteContent?.contact?.phone ||
-    formattedWa ||
-    DEFAULT_PHONE_DISPLAY;
-
-  const kitsTotal = Math.max(indiaKits || 0, coreKits || 0);
-  const combinedPartners = (totalEpcs || 0) + (websiteLeads || 0);
-
-  const bannerMap = { ...BANNER_ASSETS };
-  (platformDoc?.banner_assets || []).forEach((b) => {
-    if (b.asset_key && b.url) bannerMap[b.asset_key] = b.url;
-  });
-
-  const liveMetrics = [
-    { value: `${combinedPartners.toLocaleString('en-IN')}+`, label: 'EPCs & Leads' },
-    { value: `${kitsTotal || 0}`, label: 'Active Combo Kits' },
-    { value: `${activeWarehouses || 0} Depots`, label: `${activeStatesCount || 0} States Covered` },
-    { value: `${activeClusters || 0}`, label: 'Franchise Clusters' }
-  ];
-
-  return {
-    brandName: platformDoc?.brand_name || 'SolarKits India',
-    brandEmail: platformDoc?.brand_email || activeEmailSender?.sender_email || 'marketing@solarkits.in',
-    contactPhone: phoneDisplay,
-    whatsappNumber: cleanWaDigits,
-    whatsappUrl: `https://wa.me/${cleanWaDigits}`,
-    logoUrl:
-      platformDoc?.logo_url ||
-      'https://res.cloudinary.com/dggmbagax/image/upload/v1795252066/solarkits/branding/solarkits_official_logo.png',
-    storeUrl: platformDoc?.store_url || 'https://store.solarkits.in/preconfigured-combo-kit',
-    franchiseUrl: platformDoc?.franchise_url || 'https://franchise.solarkits.in',
-    websiteUrl: platformDoc?.website_url || 'https://solarkits.in',
-    footerAddress: platformDoc?.footer_address || 'SolarKits (India) Pvt. Ltd. • Pan-India Clean Energy Supply',
-    intelligenceHeading: platformDoc?.default_intelligence_heading || 'Smart Solar Procurement. Zero Headaches.',
-    intelligenceText:
-      platformDoc?.default_intelligence_text ||
-      'Generate professional branded client proposals in seconds, verify real-time cluster warehouse inventory, and track GST dispatch status from your phone or EPC portal.',
-    bannerAssets: bannerMap,
-    liveCounts: {
+  return getWithSwr('platform_profile', async () => {
+    await ensureDefaultPlatformConfig();
+    const [
+      platformDoc,
       totalEpcs,
       verifiedEpcs,
       websiteLeads,
-      combinedPartners,
       activeClusters,
       activeWarehouses,
-      kitsTotal,
-      activeStatesCount
-    },
-    trustMetrics:
-      Array.isArray(platformDoc?.trust_metrics) && platformDoc.trust_metrics.length > 0
-        ? platformDoc.trust_metrics
-        : liveMetrics
-  };
+      indiaKits,
+      coreKits,
+      activeStatesCount,
+      activeWaSender,
+      activeEmailSender,
+      mainSiteContent
+    ] = await Promise.all([
+      MarketingPlatformConfig.findOne({ config_key: 'global' }).lean().catch(logConfigWarn('profile.MarketingPlatformConfig', null)),
+      EpcAccount.estimatedDocumentCount().catch(logConfigWarn('profile.totalEpcs', 0)),
+      EpcAccount.countDocuments({ deleted_at: null, gst_verification_status: 'verified' }).catch(logConfigWarn('profile.verifiedEpcs', 0)),
+      WebsiteEpcLead.estimatedDocumentCount().catch(logConfigWarn('profile.websiteLeads', 0)),
+      FranchiseeCluster.countDocuments({ deleted_at: null, is_active: true }).catch(logConfigWarn('profile.activeClusters', 0)),
+      CompanyWarehouse.countDocuments({ deleted_at: null, status_code: { $ne: 'inactive' } }).catch(logConfigWarn('profile.activeWarehouses', 0)),
+      WarehouseComboKit.countDocuments({ deleted_at: null, is_active: true }).catch(logConfigWarn('profile.indiaKits', 0)),
+      CoreWarehouseComboKit ? CoreWarehouseComboKit.countDocuments({ deleted_at: null, is_active: true }).catch(logConfigWarn('profile.coreKits', 0)) : 0,
+      GeoLevel1.countDocuments({ deleted_at: null, is_active: true }).catch(logConfigWarn('profile.activeStatesCount', 0)),
+      MarketingSender.findOne({ channel: 'whatsapp', status: 'active' }).sort({ is_default: -1, created_at: -1 }).lean().catch(logConfigWarn('profile.activeWaSender', null)),
+      MarketingSender.findOne({ channel: 'email', status: 'active' }).sort({ is_default: -1, created_at: -1 }).lean().catch(logConfigWarn('profile.activeEmailSender', null)),
+      WebsiteContent ? WebsiteContent.findOne({ website_key: { $in: ['main', 'store'] } }).lean().catch(logConfigWarn('profile.WebsiteContent', null)) : null
+    ]);
+
+    const rawWaNumber =
+      platformDoc?.whatsapp_number ||
+      activeWaSender?.wa_number ||
+      mainSiteContent?.floating_whatsapp?.number ||
+      mainSiteContent?.contact?.phone ||
+      DEFAULT_WA_NUMBER;
+    const cleanWaDigits = String(rawWaNumber).replace(/\D/g, '') || DEFAULT_WA_NUMBER;
+    const formattedWa =
+      cleanWaDigits.length === 12 && cleanWaDigits.startsWith('91')
+        ? `+91 ${cleanWaDigits.slice(2, 7)} ${cleanWaDigits.slice(7)}`
+        : cleanWaDigits.length === 10
+          ? `+91 ${cleanWaDigits.slice(0, 5)} ${cleanWaDigits.slice(5)}`
+          : DEFAULT_PHONE_DISPLAY;
+
+    const phoneDisplay =
+      platformDoc?.contact_phone ||
+      activeWaSender?.wa_number ||
+      mainSiteContent?.contact?.phone ||
+      formattedWa ||
+      DEFAULT_PHONE_DISPLAY;
+
+    const kitsTotal = Math.max(indiaKits || 0, coreKits || 0);
+    const combinedPartners = (totalEpcs || 0) + (websiteLeads || 0);
+
+    const bannerMap = { ...BANNER_ASSETS };
+    (platformDoc?.banner_assets || []).forEach((b) => {
+      if (b.asset_key && b.url) bannerMap[b.asset_key] = b.url;
+    });
+
+    const liveMetrics = [
+      { value: `${combinedPartners.toLocaleString('en-IN')}+`, label: 'EPCs & Leads' },
+      { value: `${kitsTotal || 0}`, label: 'Active Combo Kits' },
+      { value: `${activeWarehouses || 0} Depots`, label: `${activeStatesCount || 0} States Covered` },
+      { value: `${activeClusters || 0}`, label: 'Franchise Clusters' }
+    ];
+
+    return {
+      brandName: platformDoc?.brand_name || 'SolarKits India',
+      brandEmail: platformDoc?.brand_email || activeEmailSender?.sender_email || 'marketing@solarkits.in',
+      contactPhone: phoneDisplay,
+      whatsappNumber: cleanWaDigits,
+      whatsappUrl: `https://wa.me/${cleanWaDigits}`,
+      logoUrl:
+        platformDoc?.logo_url ||
+        'https://res.cloudinary.com/dggmbagax/image/upload/v1795252066/solarkits/branding/solarkits_official_logo.png',
+      storeUrl: platformDoc?.store_url || 'https://store.solarkits.in/preconfigured-combo-kit',
+      franchiseUrl: platformDoc?.franchise_url || 'https://franchise.solarkits.in',
+      websiteUrl: platformDoc?.website_url || 'https://solarkits.in',
+      footerAddress: platformDoc?.footer_address || 'SolarKits (India) Pvt. Ltd. • Pan-India Clean Energy Supply',
+      intelligenceHeading: platformDoc?.default_intelligence_heading || 'Smart Solar Procurement. Zero Headaches.',
+      intelligenceText:
+        platformDoc?.default_intelligence_text ||
+        'Generate professional branded client proposals in seconds, verify real-time cluster warehouse inventory, and track GST dispatch status from your phone or EPC portal.',
+      bannerAssets: bannerMap,
+      liveCounts: {
+        totalEpcs,
+        verifiedEpcs,
+        websiteLeads,
+        combinedPartners,
+        activeClusters,
+        activeWarehouses,
+        kitsTotal,
+        activeStatesCount
+      },
+      trustMetrics:
+        Array.isArray(platformDoc?.trust_metrics) && platformDoc.trust_metrics.length > 0
+          ? platformDoc.trust_metrics
+          : liveMetrics
+    };
+  });
 };
 
 module.exports = {

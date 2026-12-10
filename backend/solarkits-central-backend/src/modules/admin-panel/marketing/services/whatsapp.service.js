@@ -709,7 +709,8 @@ const processWhatsAppWebhookPayload = async (payload = {}) => {
                 }
               },
               { upsert: true }
-            ).catch(() => {});
+            ).catch((err) => console.warn('[WhatsAppService] MarketingUnsubscribe updateOne failed:', err?.message || err));
+            require('./audience.service').invalidateUnsubscribeCache();
           }
           if (LeadMaster) {
             await LeadMaster.updateMany(

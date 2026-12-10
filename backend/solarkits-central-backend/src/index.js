@@ -311,8 +311,6 @@ adminRouter.use('/hr-settings', require('./modules/admin-panel/routes/hr_setting
 app.use('/admin-api', adminRouter);
 app.use('/api', adminRouter);
 app.use('/api/admin-api', adminRouter);
-// Legacy alias for previously dispatched unsubscribe / short-link URLs
-app.use('/api/admin/marketing', require('./modules/admin-panel/marketing/routes/marketing.route'));
 
 // 3. Developer Panel routes
 const developerRouter = express.Router();
@@ -420,6 +418,22 @@ const server = app.listen(port, '0.0.0.0', () => {
   console.log(`[Server]    Listening on ${ipv4}:${port}`);
   console.log(`[Queue]     Marketing email queue ready (${queueTarget})`);
   console.log('[Scheduler] Active: marketing campaigns, inventory reservations, warehouse auto-submit');
+
+  // Sequential non-blocking cache warm-up (avoids cold contention & heap spikes)
+  const warmTimer = setTimeout(async () => {
+    const t0 = Date.now();
+    try {
+      const { warmAudienceSnapshots } = require('./modules/admin-panel/marketing/services/audience.service');
+      const { warmMarketingCaches, warmLeadSourcesCache } = require('./modules/admin-panel/marketing/controllers/marketing.controller');
+      await warmMarketingCaches().catch((err) => console.warn('[MarketingWarmup] warmMarketingCaches failed:', err?.message || err));
+      await warmLeadSourcesCache().catch((err) => console.warn('[MarketingWarmup] warmLeadSourcesCache failed:', err?.message || err));
+      await warmAudienceSnapshots().catch((err) => console.warn('[MarketingWarmup] warmAudienceSnapshots failed:', err?.message || err));
+      console.log(`⚡ [MarketingWarmup] Caches warmed sequentially in ${Date.now() - t0}ms`);
+    } catch (err) {
+      console.warn('[MarketingWarmup] Error:', err?.message || err);
+    }
+  }, 3000);
+  if (typeof warmTimer.unref === 'function') warmTimer.unref();
 });
 
 server.on('error', (err) => {

@@ -264,10 +264,10 @@ export default function Login() {
     try {
       localStorage.setItem("epc_prefer_pin", "true");
 
-      // Send PIN alone - backend resolves EPC by unique security_pin
+      // Send PIN alone to dedicated PIN login endpoint
       const payload = { pin: pinStr };
 
-      const res = await axios.post(`${API_URL}/india/v1/auth/login`, payload, {
+      const res = await axios.post(`${API_URL}/india/v1/auth/login-pin`, payload, {
         signal: abortControllerRef.current.signal,
         timeout: 10000,
         withCredentials: true,

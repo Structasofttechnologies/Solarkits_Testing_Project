@@ -9,6 +9,7 @@ const {
   create_account,
   resend_signup_otp,
   login,
+  login_pin,
   refresh_token,
   get_me,
   logout,
@@ -32,6 +33,7 @@ router.post("/send-epc-otp",    otpRateLimiter,  send_epc_email_otp);
 router.post("/verify-epc-otp",  otpRateLimiter,  verify_epc_email_otp);
 router.post("/create-account",   authRateLimiter, create_account);
 router.post("/login",            authRateLimiter, login);
+router.post("/login-pin",        authRateLimiter, login_pin);
 router.post("/reset-pin/send-otp",   otpRateLimiter,  send_reset_pin_otp);
 router.post("/reset-pin/verify-otp", otpRateLimiter,  verify_reset_pin_otp);
 router.post("/reset-pin",            authRateLimiter, reset_pin);

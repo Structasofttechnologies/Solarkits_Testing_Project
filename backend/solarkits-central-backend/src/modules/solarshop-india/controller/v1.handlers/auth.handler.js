@@ -898,18 +898,158 @@ const recordEpcStoreLogin = async (accountId, refreshToken = null, req = null) =
     }
 };
 
+const issueEpcLoginSession = async (req, res, account, { includeAliases = false, message = "Login successful" } = {}) => {
+    const accessToken = sign_token(
+        {
+            account_id: account._id,
+            company_id: account.company_id,
+            jti: Math.random().toString(36).substring(2) + Date.now()
+        },
+        { expiresIn: "1h" }
+    );
+
+    const refreshToken = sign_token(
+        {
+            account_id: account._id,
+            company_id: account.company_id,
+            jti: Math.random().toString(36).substring(2) + (Date.now() + 1)
+        },
+        { expiresIn: "7d" }
+    );
+
+    await recordEpcStoreLogin(account._id, refreshToken, req);
+    setEpcAuthCookies(req, res, accessToken, refreshToken, includeAliases, account);
+
+    const {
+        primaryLocation,
+        registeredStates,
+        registeredDistricts,
+        gstNumbers,
+        gstCount,
+        gstin: resolvedGstin,
+        stateDoc,
+        districtDoc
+    } = await resolveEpcRegisteredGeoAndGst(account);
+
+    let resellerData = null;
+    const resId = account.onboarded_by_reseller_id || account.primary_reseller_id;
+    if (resId) {
+        try {
+            const { Reseller } = require('../../../admin-panel/models/india_solarshop_db');
+            const resDoc = await Reseller.findById(resId).select('business_name email mobile commercial_mode').lean();
+            if (resDoc) {
+                resellerData = {
+                    id: resDoc._id,
+                    business_name: resDoc.business_name,
+                    commercial_mode: resDoc.commercial_mode,
+                    email: resDoc.email,
+                    mobile: resDoc.mobile
+                };
+            }
+        } catch (rErr) {
+            console.error("Reseller populate error in login:", rErr.message);
+        }
+    }
+
+    return res.json({
+        success: true,
+        message,
+        accessToken,
+        refreshToken,
+        account: {
+            id: account._id,
+            name: account.name,
+            email: account.email,
+            epc_type: account.epc_type || "New EPC",
+            status: account.status || "approved",
+            company_id: account.company_id,
+            gstin: resolvedGstin,
+            is_gstin_active: Boolean(account.is_gstin_active),
+            gst_verification_status: account.gst_verification_status || "unverified",
+            gstNumbers,
+            gstCount,
+            state_name: stateDoc ? stateDoc.name : account.state_name,
+            district_name: districtDoc ? districtDoc.name : account.district_name,
+            onboarding_source: account.onboarding_source || 'direct',
+            reseller: resellerData,
+            primaryLocation,
+            registeredStates,
+            registeredDistricts
+        }
+    });
+};
+
+// Direct 4-digit Security PIN login (no email or password required)
+const login_pin = async (req, res) => {
+    try {
+        const rawPin = req.body?.pin ?? req.body?.security_pin ?? "";
+        const cleanPin = String(rawPin).trim();
+
+        if (!/^\d{4}$/.test(cleanPin)) {
+            return res.status(400).json({
+                success: false,
+                message: "Please enter a valid 4-digit Security PIN."
+            });
+        }
+
+        const account = await EpcAccount.findOne({
+            security_pin: cleanPin,
+            deleted_at: null
+        })
+            .sort({ status: 1, last_login_at: -1, created_at: -1 })
+            .lean();
+
+        if (!account) {
+            return res.status(401).json({
+                success: false,
+                message: "No EPC account found matching this 4-digit Security PIN. Please check your PIN or sign in with email & password."
+            });
+        }
+
+        if (account.is_archived) {
+            return res.status(403).json({
+                success: false,
+                message: "Your EPC account has been archived. Please contact administrator."
+            });
+        }
+
+        if (account.status !== "approved") {
+            return res.status(403).json({
+                success: false,
+                message: `Account verification ${account.status}`
+            });
+        }
+
+        return issueEpcLoginSession(req, res, account, {
+            includeAliases: true,
+            message: "Instant PIN login successful."
+        });
+    } catch (error) {
+        console.error("login_pin error:", error);
+        return res.status(500).json({
+            success: false,
+            message: "PIN login failed"
+        });
+    }
+};
+
 const login = async (req, res) => {
     try {
-        let { email, whatsapp, password, pin } = req.body;
-        const secretInput = password || pin;
+        let { email, whatsapp, password, pin } = req.body || {};
+
+        // Route standalone PIN requests directly to PIN-only login
+        if (pin && !email && !whatsapp && !password) {
+            return login_pin(req, res);
+        }
 
         email = email ? email.trim().toLowerCase() : null;
         whatsapp = whatsapp ? whatsapp.trim() : null;
+        const cleanPassword = password !== undefined && password !== null ? String(password).trim() : "";
 
-        if ((!email && !whatsapp) || !secretInput) {
+        if ((!email && !whatsapp) || !cleanPassword) {
             return res.status(400).json({
                 success: false,
-                message: "Email or WhatsApp number and password/PIN are required"
+                message: "Email or WhatsApp number and password are required"
             });
         }
 
@@ -947,13 +1087,9 @@ const login = async (req, res) => {
             });
         }
 
-        let isMatch = false;
-        if (account.password_hash) {
-            isMatch = await bcrypt.compare(String(secretInput), account.password_hash);
-        }
-        if (!isMatch && pin && account.security_pin && String(pin).trim() === String(account.security_pin).trim()) {
-            isMatch = true;
-        }
+        const isMatch = account.password_hash
+            ? await bcrypt.compare(cleanPassword, account.password_hash)
+            : false;
 
         if (!isMatch) {
             return res.status(401).json({
@@ -969,90 +1105,10 @@ const login = async (req, res) => {
             });
         }
 
-        // 🔑 ACCESS TOKEN
-        const accessToken = sign_token(
-            {
-                account_id: account._id,
-                company_id: account.company_id,
-                jti: Math.random().toString(36).substring(2) + Date.now()
-            },
-            { expiresIn: "1h" }
-        );
-
-        // 🔁 REFRESH TOKEN
-        const refreshToken = sign_token(
-            {
-                account_id: account._id,
-                company_id: account.company_id,
-                jti: Math.random().toString(36).substring(2) + (Date.now() + 1)
-            },
-            { expiresIn: "7d" }
-        );
-
-        // 💾 Store refresh token & record login timestamp
-        await recordEpcStoreLogin(account._id, refreshToken, req);
-
-        // 🍪 Cookies & Helper
-        setEpcAuthCookies(req, res, accessToken, refreshToken, false, account);
-
-        const {
-            primaryLocation,
-            registeredStates,
-            registeredDistricts,
-            gstNumbers,
-            gstCount,
-            gstin: resolvedGstin,
-            stateDoc,
-            districtDoc
-        } = await resolveEpcRegisteredGeoAndGst(account);
-
-        let resellerData = null;
-        const resId = account.onboarded_by_reseller_id || account.primary_reseller_id;
-        if (resId) {
-            try {
-                const { Reseller } = require('../../../admin-panel/models/india_solarshop_db');
-                const resDoc = await Reseller.findById(resId).select('business_name email mobile commercial_mode').lean();
-                if (resDoc) {
-                    resellerData = {
-                        id: resDoc._id,
-                        business_name: resDoc.business_name,
-                        commercial_mode: resDoc.commercial_mode,
-                        email: resDoc.email,
-                        mobile: resDoc.mobile
-                    };
-                }
-            } catch (rErr) {
-                console.error("Reseller populate error in login:", rErr.message);
-            }
-        }
-
-        return res.json({
-            success: true,
-            message: "Login successful",
-            accessToken,
-            refreshToken,
-            account: {
-                id: account._id,
-                name: account.name,
-                email: account.email,
-                epc_type: account.epc_type || "New EPC",
-                status: account.status || "approved",
-                company_id: account.company_id,
-                gstin: resolvedGstin,
-                is_gstin_active: Boolean(account.is_gstin_active),
-                gst_verification_status: account.gst_verification_status || "unverified",
-                gstNumbers,
-                gstCount,
-                state_name: stateDoc ? stateDoc.name : account.state_name,
-                district_name: districtDoc ? districtDoc.name : account.district_name,
-                onboarding_source: account.onboarding_source || 'direct',
-                reseller: resellerData,
-                primaryLocation,
-                registeredStates,
-                registeredDistricts
-            }
+        return issueEpcLoginSession(req, res, account, {
+            includeAliases: false,
+            message: "Login successful"
         });
-
     } catch (error) {
         console.error("login error:", error);
         return res.status(500).json({
@@ -1898,6 +1954,7 @@ module.exports = {
     resend_signup_otp,
     create_account,
     login,
+    login_pin,
     refresh_token,
     logout,
     send_forgot_password_otp,

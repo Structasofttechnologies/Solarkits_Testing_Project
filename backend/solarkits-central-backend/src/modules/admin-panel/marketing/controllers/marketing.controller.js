@@ -1,7 +1,64 @@
 const mongoose = require('mongoose');
 const axios = require('axios');
 const NodeCache = require('node-cache');
-const marketingAnalyticsCache = new NodeCache({ stdTTL: 45, checkperiod: 15 });
+const marketingAnalyticsCache = new NodeCache({ stdTTL: 120, checkperiod: 30, useClones: false, maxKeys: 10 });
+const marketingResourcesCache = new NodeCache({ stdTTL: 600, checkperiod: 120, useClones: false, maxKeys: 30 });
+const audiencePreviewCache = new NodeCache({ stdTTL: 90, checkperiod: 30, useClones: false, maxKeys: 100 });
+const marketingTemplatesCache = new NodeCache({ stdTTL: 600, checkperiod: 120, useClones: false, maxKeys: 30 });
+const indiaStatesCache = new NodeCache({ stdTTL: 3600, checkperiod: 600, useClones: false, maxKeys: 2 });
+const READ_SWR_TTL_MS = 60_000;
+const resourcesRefreshInFlight = new Map();
+const templatesRefreshInFlight = new Map();
+const audiencePreviewInFlight = new Map();
+let indiaStatesInFlight = null;
+let unlinkedWaTemplatesDraftedOnce = false;
+let draftWaTemplatesInFlight = null;
+
+const safeBoundedSet = (cache, maxEntries, key, val) => {
+  try {
+    if (cache.getStats().keys >= maxEntries - 1) {
+      const firstKey = cache.keys()[0];
+      if (firstKey) cache.del(firstKey);
+    }
+    cache.set(key, val);
+  } catch (err) {
+    console.warn('[MarketingController] Bounded cache set failed:', err?.message || err);
+  }
+};
+
+const normalizePreviewKeyValue = (val) => {
+  if (val === undefined || val === null || val === '') return undefined;
+  if (Array.isArray(val)) {
+    const cleaned = val.map(normalizePreviewKeyValue).filter((v) => v !== undefined);
+    return cleaned.length > 0 ? cleaned : undefined;
+  }
+  if (typeof val === 'object' && !(val instanceof Date)) {
+    const out = {};
+    for (const k of Object.keys(val).sort()) {
+      const normalized = normalizePreviewKeyValue(val[k]);
+      if (normalized !== undefined) out[k] = normalized;
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+  }
+  return val;
+};
+
+const invalidateAudiencePreviewCache = () => {
+  audiencePreviewCache.flushAll();
+};
+
+const ensureUnlinkedWaTemplatesDrafted = async () => {
+  if (unlinkedWaTemplatesDraftedOnce) return;
+  if (draftWaTemplatesInFlight) return draftWaTemplatesInFlight;
+  draftWaTemplatesInFlight = MarketingTemplate.updateMany(
+    { channel: 'whatsapp', wa_status: 'APPROVED', $or: [{ meta_template_id: null }, { meta_template_id: '' }, { meta_template_id: { $exists: false } }] },
+    { $set: { wa_status: 'DRAFT' } }
+  )
+    .then(() => { unlinkedWaTemplatesDraftedOnce = true; })
+    .catch((err) => { console.warn('[MarketingController] ensureUnlinkedWaTemplatesDrafted failed:', err?.message || err); })
+    .finally(() => { draftWaTemplatesInFlight = null; });
+  return draftWaTemplatesInFlight;
+};
 const { validateLeadEmail, validateLeadPhone } = require('../../../../utils/leadValidation');
 const {
   MarketingCampaign,
@@ -59,7 +116,7 @@ const {
 } = require('../utils/crypto.util');
 
 const audienceService = require('../services/audience.service');
-const { CONVERTED_EPC_LEAD_MATCH, normalizeGroupTokenSet, matchesGroupTokens } = audienceService;
+const { CONVERTED_EPC_LEAD_MATCH, isConvertedEpcLead, normalizeGroupTokenSet, matchesGroupTokens } = audienceService;
 const campaignService = require('../services/campaign.service');
 const emailService = require('../services/email.service');
 const whatsappService = require('../services/whatsapp.service');
@@ -231,12 +288,30 @@ const classifyEpcPartner = ({ gstin, lifetimeOrders, ordersCount, is_buyer, is_v
  * Fetch India GeoLevel1 filter (falls back to all active states if level_0 not found).
  */
 const getIndiaStates = async () => {
-  const indiaCountry = await GeoLevel0.findOne({ name: /india/i, deleted_at: null }).lean().catch(() => null);
-  const query = { deleted_at: null, is_active: true };
-  if (indiaCountry?._id) {
-    query.level_0 = indiaCountry._id;
-  }
-  return GeoLevel1.find(query).select('name is_active level_0').sort({ name: 1 }).lean();
+  const cached = indiaStatesCache.get('india_states');
+  if (cached) return cached;
+  if (indiaStatesInFlight) return indiaStatesInFlight;
+
+  indiaStatesInFlight = (async () => {
+    const indiaCountry = await GeoLevel0.findOne({ name: /india/i, deleted_at: null })
+      .select('_id')
+      .lean()
+      .catch((err) => {
+        console.warn('[MarketingController] GeoLevel0 India lookup failed:', err?.message || err);
+        return null;
+      });
+    const query = { deleted_at: null, is_active: true };
+    if (indiaCountry?._id) {
+      query.level_0 = indiaCountry._id;
+    }
+    const docs = await GeoLevel1.find(query).select('name is_active level_0').sort({ name: 1 }).lean();
+    safeBoundedSet(indiaStatesCache, 2, 'india_states', docs);
+    return docs;
+  })().finally(() => {
+    indiaStatesInFlight = null;
+  });
+
+  return indiaStatesInFlight;
 };
 
 /**
@@ -254,11 +329,9 @@ const STATE_CODE_MAP = {
 };
 
 // ── 0. Dynamic Marketing Master Resources ──────────────────────────────────
-const getMarketingResources = async (req, res) => {
-  try {
-    const { state_id, cluster_id, warehouse_id, skip_kits, skip_districts } = req.query;
-    const skipKitsFlag = skip_kits === '1' || skip_kits === 'true';
-    const skipDistrictsFlag = skip_districts === '1' || skip_districts === 'true';
+const fetchMarketingResourcesPayload = async ({ state_id, cluster_id, warehouse_id, skipKitsFlag, skipDistrictsFlag, reqOrigin }) => {
+    const fallbackOrigin = `${(process.env.IPV4 || 'http://localhost').replace(/\/+$/, '')}:${process.env.PORT || 5000}`;
+    const resolvedReqOrigin = reqOrigin || process.env.BACKEND_PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || fallbackOrigin;
 
     const districtQuery = { deleted_at: null, is_active: true };
     if (state_id && mongoose.Types.ObjectId.isValid(state_id)) {
@@ -283,42 +356,48 @@ const getMarketingResources = async (req, res) => {
       const val = String(rawUrl || '').trim();
       if (!val) return '';
       if (val.includes('localhost:3001')) {
-        const origin = `${req.protocol}://${req.get('host')}`;
-        return val.replace(/https?:\/\/localhost:3001/i, origin);
+        return val.replace(/https?:\/\/localhost:3001/i, resolvedReqOrigin);
       }
       if (/^https?:\/\//i.test(val)) return val;
-      const origin = process.env.BACKEND_PUBLIC_URL || `${req.protocol}://${req.get('host')}`;
+      const origin = process.env.BACKEND_PUBLIC_URL || resolvedReqOrigin;
       return `${String(origin).replace(/\/+$/, '')}/${val.replace(/^\/+/, '')}`;
+    };
+
+    const kitSelectFields = 'name description capacity kit_image datasheet solar_kit_id project_range_id brand_id selling_price_cached base_price_cached loose_order_quantities order_quantities base_components bos_kits state_id cluster_id warehouse_id is_active';
+    const warnRes = (qName, fallback = []) => (err) => {
+      console.warn(`[MarketingResources] ${qName} failed:`, err?.message || err);
+      return fallback;
     };
 
     const [states, districts, clusters, warehouses, warehouseMappings, kitsIndia, kitsCore, industries, epcTypes, owners, coupons, purposes, subHeadings, platformProfile, platformConfig, step3SourceCounts] =
       await Promise.all([
         getIndiaStates(),
-        skipDistrictsFlag ? Promise.resolve([]) : GeoLevel2.find(districtQuery).select('name level_1 cluster').sort({ name: 1 }).lean().catch(() => []),
-        FranchiseeCluster.find(clusterQuery).select('cluster_name cluster_code state_id state_name district_ids district_names status').sort({ cluster_name: 1 }).lean().catch(() => []),
+        skipDistrictsFlag ? Promise.resolve([]) : GeoLevel2.find(districtQuery).select('name level_1 cluster').sort({ name: 1 }).lean().catch(warnRes('GeoLevel2', [])),
+        FranchiseeCluster.find(clusterQuery).select('cluster_name cluster_code state_id state_name district_ids district_names status').sort({ cluster_name: 1 }).lean().catch(warnRes('FranchiseeCluster', [])),
         CompanyWarehouse.find({ deleted_at: null, status_code: { $ne: 'inactive' } })
           .select('warehouse_name warehouse_code warehouse_type level_1 level_2 address status_code')
           .sort({ warehouse_name: 1 })
           .lean()
-          .catch(() => []),
-        WarehouseClusterMapping.find({ deleted_at: null }).select('warehouse_id warehouse_code warehouse_name states state_ids franchise_clusters').lean().catch(() => []),
+          .catch(warnRes('CompanyWarehouse', [])),
+        WarehouseClusterMapping.find({ deleted_at: null }).select('warehouse_id warehouse_code warehouse_name states state_ids franchise_clusters').lean().catch(warnRes('WarehouseClusterMapping', [])),
         skipKitsFlag
           ? Promise.resolve([])
           : WarehouseComboKit.find(kitQuery)
+            .select(kitSelectFields)
             .sort({ name: 1 })
             .limit(250)
             .lean()
-            .catch(() => []),
+            .catch(warnRes('WarehouseComboKit', [])),
         !skipKitsFlag && CoreWarehouseComboKit
-          ? CoreWarehouseComboKit.find(kitQuery).sort({ name: 1 }).limit(250).lean().catch(() => [])
+          ? CoreWarehouseComboKit.find(kitQuery).select(kitSelectFields).sort({ name: 1 }).limit(250).lean().catch(warnRes('CoreWarehouseComboKit', []))
           : Promise.resolve([]),
-        IndustryType.find({ deleted_at: null, is_active: true }).select('name code slug icon for_epc').sort({ sort_order: 1, name: 1 }).lean().catch(() => []),
-        EpcType.find({ deleted_at: null, is_active: true }).select('name code badge_color').sort({ display_order: 1, name: 1 }).lean().catch(() => []),
+        IndustryType.find({ deleted_at: null, is_active: true }).select('name code slug icon for_epc').sort({ sort_order: 1, name: 1 }).lean().catch(warnRes('IndustryType', [])),
+        EpcType.find({ deleted_at: null, is_active: true }).select('name code badge_color').sort({ display_order: 1, name: 1 }).lean().catch(warnRes('EpcType', [])),
         CmsUser.find({ is_deleted: false, deleted_at: null, is_active: true })
           .select('name email phone department_name state_name cluster_name')
           .sort({ name: 1 })
           .lean()
-          .catch(() => []),
+          .catch(warnRes('CmsUser', [])),
         OfferMaster.find({
           deleted_at: null,
           $or: [{ offer_type: 'coupon' }, { coupon_code: { $ne: null } }]
@@ -326,12 +405,12 @@ const getMarketingResources = async (req, res) => {
           .select('offer_name offer_type discount_type discount_value coupon_code start_date end_date is_active products_applicable cluster_id customer_category')
           .sort({ created_at: -1 })
           .lean()
-          .catch(() => []),
-        purposeConfigService.getPurposeConfigs({ activeOnly: false }).catch(() => []),
-        purposeConfigService.getSubHeadingCatalog().catch(() => []),
-        purposeConfigService.getPlatformMarketingProfile().catch(() => null),
-        purposeConfigService.getPlatformConfig().catch(() => null),
-        purposeConfigService.getStep3DataSourceCounts().catch(() => ({}))
+          .catch(warnRes('OfferMaster', [])),
+        purposeConfigService.getPurposeConfigs({ activeOnly: false }).catch(warnRes('getPurposeConfigs', [])),
+        purposeConfigService.getSubHeadingCatalog().catch(warnRes('getSubHeadingCatalog', [])),
+        purposeConfigService.getPlatformMarketingProfile().catch(warnRes('getPlatformMarketingProfile', null)),
+        purposeConfigService.getPlatformConfig().catch(warnRes('getPlatformConfig', null)),
+        purposeConfigService.getStep3DataSourceCounts().catch(warnRes('getStep3DataSourceCounts', {}))
       ]);
 
     const kitsMap = new Map();
@@ -364,21 +443,24 @@ const getMarketingResources = async (req, res) => {
       ...rawKits.flatMap((k) => (k.bos_kits || []).map((bk) => bk.sku_id))
     ]);
 
-    const [solarKitsDocs, brandsDocs, templatesDocs, subtypesDocs, skusDocs, projectRangesDocs] = await Promise.all([
-      solarKitIds.length && SolarKit
-        ? SolarKit.find({ _id: { $in: solarKitIds } })
-          .populate('category_id', 'name')
-          .populate('subcategory_id', 'name')
-          .populate({ path: 'type_id', populate: { path: 'type', model: 'sys_filter_types' } })
-          .lean()
-          .catch(() => [])
-        : [],
-      brandIds.length && Brand ? Brand.find({ _id: { $in: brandIds } }).select('brand_name name logo').lean().catch(() => []) : [],
-      templateIds.length && ProductTemplate ? ProductTemplate.find({ _id: { $in: templateIds } }).populate('qty_unit_id', 'symbol name').lean().catch(() => []) : [],
-      subtypeIds.length && ProductSubtype ? ProductSubtype.find({ _id: { $in: subtypeIds } }).select('name').lean().catch(() => []) : [],
-      skuIds.length && ProductSku ? ProductSku.find({ _id: { $in: skuIds } }).populate('product_id', 'name image').lean().catch(() => []) : [],
-      projectRangeIds.length && ProjectRange ? ProjectRange.find({ _id: { $in: projectRangeIds } }).populate('unit_id', 'symbol').lean().catch(() => []) : []
-    ]);
+    const [solarKitsDocs, brandsDocs, templatesDocs, subtypesDocs, skusDocs, projectRangesDocs] = rawKits.length === 0
+      ? [[], [], [], [], [], []]
+      : await Promise.all([
+        solarKitIds.length && SolarKit
+          ? SolarKit.find({ _id: { $in: solarKitIds } })
+            .select('name category_id subcategory_id type_id')
+            .populate('category_id', 'name')
+            .populate('subcategory_id', 'name')
+            .populate({ path: 'type_id', populate: { path: 'type', model: 'sys_filter_types' } })
+            .lean()
+            .catch(warnRes('SolarKit', []))
+          : [],
+        brandIds.length && Brand ? Brand.find({ _id: { $in: brandIds } }).select('brand_name name logo').lean().catch(warnRes('Brand', [])) : [],
+        templateIds.length && ProductTemplate ? ProductTemplate.find({ _id: { $in: templateIds } }).select('name qty_unit_id').populate('qty_unit_id', 'symbol name').lean().catch(warnRes('ProductTemplate', [])) : [],
+        subtypeIds.length && ProductSubtype ? ProductSubtype.find({ _id: { $in: subtypeIds } }).select('name').lean().catch(warnRes('ProductSubtype', [])) : [],
+        skuIds.length && ProductSku ? ProductSku.find({ _id: { $in: skuIds } }).select('sku_code product_id').populate('product_id', 'name image').lean().catch(warnRes('ProductSku', [])) : [],
+        projectRangeIds.length && ProjectRange ? ProjectRange.find({ _id: { $in: projectRangeIds } }).select('min_value max_value unit_id').populate('unit_id', 'symbol').lean().catch(warnRes('ProjectRange', [])) : []
+      ]);
 
     const solarKitMap = new Map(solarKitsDocs.map((s) => [String(s._id), s]));
     const brandMap = new Map(brandsDocs.map((b) => [String(b._id), b]));
@@ -483,7 +565,7 @@ const getMarketingResources = async (req, res) => {
       };
     });
 
-    res.json({
+    return {
       success: true,
       data: {
         states,
@@ -502,7 +584,41 @@ const getMarketingResources = async (req, res) => {
         platformConfig,
         step3SourceCounts
       }
-    });
+    };
+};
+
+const getMarketingResources = async (req, res) => {
+  try {
+    const { state_id, cluster_id, warehouse_id, skip_kits, skip_districts, refresh } = req.query;
+    const skipKitsFlag = skip_kits === '1' || skip_kits === 'true';
+    const skipDistrictsFlag = skip_districts === '1' || skip_districts === 'true';
+    const cacheKey = `mkt_res:${state_id || ''}:${cluster_id || ''}:${warehouse_id || ''}:${skipKitsFlag}:${skipDistrictsFlag}`;
+    const reqOrigin = `${req.protocol}://${req.get('host')}`;
+
+    const refreshFresh = () => {
+      if (resourcesRefreshInFlight.has(cacheKey)) return resourcesRefreshInFlight.get(cacheKey);
+      const p = fetchMarketingResourcesPayload({ state_id, cluster_id, warehouse_id, skipKitsFlag, skipDistrictsFlag, reqOrigin })
+        .then((payload) => {
+          safeBoundedSet(marketingResourcesCache, 30, cacheKey, { payload, fetchedAt: Date.now() });
+          return payload;
+        })
+        .finally(() => resourcesRefreshInFlight.delete(cacheKey));
+      resourcesRefreshInFlight.set(cacheKey, p);
+      return p;
+    };
+
+    if (refresh !== 'true') {
+      const cached = marketingResourcesCache.get(cacheKey);
+      if (cached) {
+        if (Date.now() - cached.fetchedAt > READ_SWR_TTL_MS) {
+          refreshFresh().catch((err) => console.warn('[MarketingController] SWR resources refresh failed:', err?.message || err));
+        }
+        return res.json(cached.payload);
+      }
+    }
+
+    const payload = await refreshFresh();
+    res.json(payload);
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -547,7 +663,8 @@ const getDashboardAnalytics = async (req, res) => {
         ? LeadMaster.find(CONVERTED_EPC_LEAD_MATCH)
           .select('_id email mobile_number gst_number state_name district_name milestones')
           .lean()
-          .catch(() => [])
+          .then((rows) => rows.filter(isConvertedEpcLead))
+          .catch((err) => { console.warn('[MarketingController] dashboard LeadMaster failed:', err?.message || err); return []; })
         : [],
       EpcOrder.find({ order_status: { $nin: ['cancelled', 'rejected'] } })
         .select('_id epc_id customer_phone grand_total_paise state_name cluster_id created_at')
@@ -1116,7 +1233,8 @@ const getTerritoryMapAnalytics = async (req, res) => {
         ? LeadMaster.find(CONVERTED_EPC_LEAD_MATCH)
           .select('_id email mobile_number gst_number state_name district_name cluster_name cluster_code milestones group_ids group_names subgroup_names kit_capacity_kw')
           .lean()
-          .catch(() => [])
+          .then((rows) => rows.filter(isConvertedEpcLead))
+          .catch((err) => { console.warn('[MarketingController] reports LeadMaster failed:', err?.message || err); return []; })
         : [],
       EpcOrder.find({ order_status: { $nin: ['cancelled', 'rejected'] } })
         .select('_id epc_id customer_phone grand_total_paise state_name')
@@ -1846,15 +1964,20 @@ const createCampaign = async (req, res) => {
 
     const campaign = await MarketingCampaign.create(data);
 
-    // Ensure tracking_full_url uses campaign code + UTM parameters
+    // Ensure tracking_full_url uses campaign code + UTM parameters without re-saving all recipients
     if (!campaign.tracking_full_url) {
-      campaign.tracking_full_url = campaignService.buildUtmDestinationUrl(campaign);
-      await campaign.save();
+      const trackingFullUrl = campaignService.buildUtmDestinationUrl(campaign);
+      if (trackingFullUrl) {
+        await MarketingCampaign.updateOne(
+          { _id: campaign._id },
+          { $set: { tracking_full_url: trackingFullUrl } }
+        );
+      }
     }
 
     let launchResult = null;
     if (launch_immediately === true) {
-      launchResult = await campaignService.launchCampaign(campaign._id, { req });
+      launchResult = await campaignService.launchCampaign(campaign._id, { req, skipInitialAudienceRefresh: true });
     }
 
     const fresh = await MarketingCampaign.findById(campaign._id).select('-recipients').lean();
@@ -2675,8 +2798,34 @@ const getDeliveryLogs = async (req, res) => {
 // ── 3. Live Audience Preview ───────────────────────────────────────────────
 const previewAudience = async (req, res) => {
   try {
-    const result = await audienceService.resolveAudience(req.body);
-    res.json({ success: true, data: result });
+    const body = req.body || {};
+    const normalized = normalizePreviewKeyValue(body) || {};
+    const cacheKey = `aud_prev:${JSON.stringify(normalized)}`;
+    const forceRefresh = req.query?.refresh === 'true';
+
+    if (!forceRefresh) {
+      const cached = audiencePreviewCache.get(cacheKey);
+      if (cached) return res.json(cached);
+    }
+
+    if (audiencePreviewInFlight.has(cacheKey)) {
+      const payload = await audiencePreviewInFlight.get(cacheKey);
+      return res.json(payload);
+    }
+
+    const promise = audienceService.resolveAudience({ ...body, previewOnly: true })
+      .then((result) => {
+        const payload = { success: true, data: result };
+        safeBoundedSet(audiencePreviewCache, 100, cacheKey, payload);
+        return payload;
+      })
+      .finally(() => {
+        audiencePreviewInFlight.delete(cacheKey);
+      });
+
+    audiencePreviewInFlight.set(cacheKey, promise);
+    const payload = await promise;
+    res.json(payload);
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -2863,6 +3012,7 @@ const upsertPurposeConfig = async (req, res) => {
       purpose_id: req.params.purposeId || req.body.purpose_id
     };
     const doc = await purposeConfigService.upsertPurposeConfig(payload);
+    marketingResourcesCache.flushAll();
     res.json({ success: true, data: doc, message: 'Purpose configuration saved successfully.' });
   } catch (error) {
     res.status(400).json({ success: false, message: error.message });
@@ -2873,6 +3023,7 @@ const deletePurposeConfig = async (req, res) => {
   try {
     const panel = String(req.query.panel || '').trim();
     const result = await purposeConfigService.deletePurposeConfig(req.params.purposeId, { panel });
+    marketingResourcesCache.flushAll();
     const msg = result?.removedPanelOnly
       ? `Removed "${result.doc?.label}" from ${panel === 'epc_marketing' ? 'EPC Marketing' : 'Lead Marketing'} panel (kept in other panel).`
       : `Purpose "${result?.doc?.label || result?.label}" deleted permanently.`;
@@ -2898,6 +3049,7 @@ const getPlatformConfig = async (_req, res) => {
 const updatePlatformConfig = async (req, res) => {
   try {
     const updated = await purposeConfigService.upsertPlatformConfig(req.body || {}, req.user?.id || null);
+    marketingResourcesCache.flushAll();
     const profile = await purposeConfigService.getPlatformMarketingProfile();
     res.json({ success: true, data: updated, platformProfile: profile, message: 'Platform settings & links updated cleanly.' });
   } catch (error) {
@@ -3052,28 +3204,69 @@ const getActivityLogs = async (_req, res) => {
   }
 };
 
+const fetchMarketingTemplatesList = async ({ channel, wa_status, is_active, purpose, sub_heading } = {}) => {
+  if (!channel || channel === 'whatsapp') {
+    await ensureUnlinkedWaTemplatesDrafted();
+  }
+  const filter = {};
+  if (channel) filter.channel = channel;
+  if (wa_status) filter.wa_status = wa_status;
+  if (is_active !== undefined) filter.is_active = is_active === 'true';
+  if (purpose) filter.purpose = purpose;
+  if (sub_heading) filter.sub_heading = sub_heading;
+
+  const rawTemplates = await MarketingTemplate.find(filter).sort({ created_at: -1 }).lean();
+  return rawTemplates.map((t) =>
+    t.channel === 'whatsapp' && t.wa_status === 'APPROVED' && !t.meta_template_id
+      ? { ...t, wa_status: 'DRAFT' }
+      : t
+  );
+};
+
 const getTemplates = async (req, res) => {
   try {
-    const { channel, wa_status, is_active, purpose, sub_heading } = req.query;
-    // Never show fake/static APPROVED status for WhatsApp templates not synced from Meta
-    if (!channel || channel === 'whatsapp') {
-      await MarketingTemplate.updateMany(
-        { channel: 'whatsapp', wa_status: 'APPROVED', $or: [{ meta_template_id: null }, { meta_template_id: '' }, { meta_template_id: { $exists: false } }] },
-        { $set: { wa_status: 'DRAFT' } }
-      ).catch(() => {});
-    }
-    const filter = {};
-    if (channel) filter.channel = channel;
-    if (wa_status) filter.wa_status = wa_status;
-    if (is_active !== undefined) filter.is_active = is_active === 'true';
-    if (purpose) filter.purpose = purpose;
-    if (sub_heading) filter.sub_heading = sub_heading;
+    const { channel, wa_status, is_active, purpose, sub_heading, refresh } = req.query;
+    const cacheKey = `templates:${JSON.stringify({ channel, wa_status, is_active, purpose, sub_heading })}`;
+    const refreshFresh = () => {
+      if (templatesRefreshInFlight.has(cacheKey)) return templatesRefreshInFlight.get(cacheKey);
+      const p = fetchMarketingTemplatesList({ channel, wa_status, is_active, purpose, sub_heading })
+        .then((templates) => {
+          safeBoundedSet(marketingTemplatesCache, 30, cacheKey, { templates, fetchedAt: Date.now() });
+          return templates;
+        })
+        .finally(() => templatesRefreshInFlight.delete(cacheKey));
+      templatesRefreshInFlight.set(cacheKey, p);
+      return p;
+    };
 
-    const templates = await MarketingTemplate.find(filter).sort({ created_at: -1 }).lean();
+    if (refresh !== 'true') {
+      const cached = marketingTemplatesCache.get(cacheKey);
+      if (cached) {
+        if (Date.now() - cached.fetchedAt > READ_SWR_TTL_MS) {
+          refreshFresh().catch((err) => console.warn('[MarketingController] SWR templates refresh failed:', err?.message || err));
+        }
+        return res.json({ success: true, data: cached.templates });
+      }
+    }
+
+    const templates = await refreshFresh();
     res.json({ success: true, data: templates });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
+};
+
+const warmMarketingCaches = async () => {
+  const resKey = 'mkt_res::::false:false';
+  const tplKey = `templates:${JSON.stringify({})}`;
+  await Promise.all([
+    fetchMarketingResourcesPayload({ state_id: undefined, cluster_id: undefined, warehouse_id: undefined, skipKitsFlag: false, skipDistrictsFlag: false })
+      .then((payload) => safeBoundedSet(marketingResourcesCache, 30, resKey, { payload, fetchedAt: Date.now() }))
+      .catch((err) => console.warn('[MarketingWarmup] resources failed:', err?.message || err)),
+    fetchMarketingTemplatesList({})
+      .then((templates) => safeBoundedSet(marketingTemplatesCache, 30, tplKey, { templates, fetchedAt: Date.now() }))
+      .catch((err) => console.warn('[MarketingWarmup] templates failed:', err?.message || err))
+  ]);
 };
 
 const createTemplate = async (req, res) => {
@@ -3086,6 +3279,7 @@ const createTemplate = async (req, res) => {
       payload.created_by = req.user.id;
     }
     const template = await MarketingTemplate.create(payload);
+    marketingTemplatesCache.flushAll();
     res.status(201).json({ success: true, data: template });
   } catch (error) {
     res.status(400).json({ success: false, message: error.message });
@@ -3104,6 +3298,7 @@ const updateTemplate = async (req, res) => {
       { new: true, runValidators: true }
     );
     if (!template) return res.status(404).json({ success: false, message: 'Template not found' });
+    marketingTemplatesCache.flushAll();
     res.json({ success: true, data: template });
   } catch (error) {
     res.status(400).json({ success: false, message: error.message });
@@ -3114,6 +3309,7 @@ const deleteTemplate = async (req, res) => {
   try {
     const template = await MarketingTemplate.findByIdAndDelete(req.params.id);
     if (!template) return res.status(404).json({ success: false, message: 'Template not found' });
+    marketingTemplatesCache.flushAll();
     res.json({ success: true, message: 'Template deleted successfully' });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -3139,6 +3335,7 @@ const patchTemplateStatus = async (req, res) => {
       { $set: updateSet },
       { new: true, runValidators: true }
     );
+    marketingTemplatesCache.flushAll();
     res.json({ success: true, data: template });
   } catch (error) {
     res.status(400).json({ success: false, message: error.message });
@@ -3237,6 +3434,7 @@ const submitTemplateToMeta = async (req, res) => {
       template.last_error = result.error || 'Meta template submission failed';
       await template.save();
     }
+    marketingTemplatesCache.flushAll();
     res.status(result.success ? 200 : 400).json({ ...result, template });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -3247,6 +3445,7 @@ const syncMetaTemplates = async (req, res) => {
   try {
     const { sender_id = null } = req.body || {};
     const result = await whatsappService.syncTemplatesFromMeta({ senderId: sender_id });
+    marketingTemplatesCache.flushAll();
     res.status(result.success ? 200 : 400).json(result);
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -3624,7 +3823,8 @@ const getAudienceList = async (req, res) => {
           .select('lead_id company_name contact_person mobile_number email state_name district_name cluster_name cluster_code gst_number primary_segment_key lead_source group_ids group_names subgroup_names kit_capacity_kw milestones created_at')
           .sort({ created_at: -1 })
           .lean()
-          .catch(() => [])
+          .then((rows) => rows.filter(isConvertedEpcLead))
+          .catch((err) => { console.warn('[MarketingController] audienceList LeadMaster failed:', err?.message || err); return []; })
         : [],
       FranchiseeCluster.find({ deleted_at: null, is_active: true }).select('cluster_name state_name district_names').lean().catch(() => []),
       MarketingUnsubscribe.find({ is_active: true }).select('email phone').lean().catch(() => []),
@@ -4173,6 +4373,8 @@ const importDynamicCsvLeads = async (req, res) => {
       for (let i = 0; i < docsToInsert.length; i += 500) {
         await WebsiteEpcLead.insertMany(docsToInsert.slice(i, i + 500), { ordered: false });
       }
+      invalidateAudiencePreviewCache();
+      segmentGroupsController.invalidateLeadSourcesCache?.();
     }
 
     res.json({
@@ -4222,6 +4424,7 @@ const createAudienceSegment = async (req, res) => {
       last_computed_at: new Date(),
       created_by: req.user?.id && mongoose.Types.ObjectId.isValid(String(req.user.id)) ? req.user.id : null
     });
+    invalidateAudiencePreviewCache();
     res.status(201).json({ success: true, data: segment });
   } catch (error) {
     res.status(400).json({ success: false, message: error.message });
@@ -4242,6 +4445,7 @@ const updateAudienceSegment = async (req, res) => {
     }
     const segment = await MarketingAudienceSegment.findByIdAndUpdate(req.params.id, { $set: updateSet }, { new: true });
     if (!segment) return res.status(404).json({ success: false, message: 'Segment not found' });
+    invalidateAudiencePreviewCache();
     res.json({ success: true, data: segment });
   } catch (error) {
     res.status(400).json({ success: false, message: error.message });
@@ -4252,6 +4456,7 @@ const deleteAudienceSegment = async (req, res) => {
   try {
     const deleted = await MarketingAudienceSegment.findByIdAndDelete(req.params.id);
     if (!deleted) return res.status(404).json({ success: false, message: 'Segment not found' });
+    invalidateAudiencePreviewCache();
     res.json({ success: true, message: 'Segment deleted successfully' });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -4349,6 +4554,7 @@ const createCoupon = async (req, res) => {
       max_qty: max_qty ? Number(max_qty) : null
     });
 
+    marketingResourcesCache.flushAll();
     res.status(201).json({ success: true, data: offer });
   } catch (error) {
     res.status(400).json({ success: false, message: error.message });
@@ -4367,6 +4573,7 @@ const updateCoupon = async (req, res) => {
       { new: true }
     );
     if (!offer) return res.status(404).json({ success: false, message: 'Coupon offer not found' });
+    marketingResourcesCache.flushAll();
     res.json({ success: true, data: offer });
   } catch (error) {
     res.status(400).json({ success: false, message: error.message });
@@ -4379,6 +4586,7 @@ const toggleCoupon = async (req, res) => {
     if (!offer) return res.status(404).json({ success: false, message: 'Coupon offer not found' });
     offer.is_active = !offer.is_active;
     await offer.save();
+    marketingResourcesCache.flushAll();
     res.json({ success: true, data: offer });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -4393,6 +4601,7 @@ const deleteCoupon = async (req, res) => {
       { new: true }
     );
     if (!offer) return res.status(404).json({ success: false, message: 'Coupon offer not found' });
+    marketingResourcesCache.flushAll();
     res.json({ success: true, message: 'Coupon deleted successfully' });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -4461,6 +4670,8 @@ const handleUnsubscribe = async (req, res) => {
 
     if (action === 'resubscribe') {
       await MarketingUnsubscribe.updateMany(matchFilter, { $set: { is_active: false } });
+      audienceService.invalidateUnsubscribeCache();
+      invalidateAudiencePreviewCache();
       if (email && EpcAccount) {
         await EpcAccount.updateMany({ email }, { $set: { is_marketing_unsubscribed: false, marketing_unsubscribed_at: null } });
       }
@@ -4509,6 +4720,8 @@ const handleUnsubscribe = async (req, res) => {
     if (email && EpcAccount) {
       await EpcAccount.updateMany({ email }, { $set: { is_marketing_unsubscribed: true, marketing_unsubscribed_at: new Date() } });
     }
+    audienceService.invalidateUnsubscribeCache();
+    invalidateAudiencePreviewCache();
 
     const resubscribeUrl = `/api/marketing/unsubscribe?${email ? `email=${encodeURIComponent(email)}` : `phone=${encodeURIComponent(phone)}`}&action=resubscribe`;
 
@@ -4591,6 +4804,8 @@ const suppressContact = async (req, res) => {
     if (cleanEmail && EpcAccount) {
       await EpcAccount.updateMany({ email: cleanEmail }, { $set: { is_marketing_unsubscribed: true, marketing_unsubscribed_at: new Date() } });
     }
+    audienceService.invalidateUnsubscribeCache();
+    invalidateAudiencePreviewCache();
 
     res.status(201).json({ success: true, data: record });
   } catch (error) {
@@ -4617,6 +4832,8 @@ const resubscribeContact = async (req, res) => {
     if (doc.email && EpcAccount) {
       await EpcAccount.updateMany({ email: doc.email }, { $set: { is_marketing_unsubscribed: false, marketing_unsubscribed_at: null } });
     }
+    audienceService.invalidateUnsubscribeCache();
+    invalidateAudiencePreviewCache();
 
     res.json({ success: true, message: 'Contact removed from suppression list.', data: doc });
   } catch (error) {
@@ -5364,5 +5581,7 @@ module.exports = {
   resubscribeContact,
   verifyWhatsAppWebhook,
   handleWhatsAppWebhook,
+  warmMarketingCaches,
+  invalidateAudiencePreviewCache,
   ...segmentGroupsController
 };
