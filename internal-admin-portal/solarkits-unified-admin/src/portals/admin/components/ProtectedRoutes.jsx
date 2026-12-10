@@ -45,9 +45,12 @@ export default function ProtectedRoutes({ basePath } = {}) {
           if (!auth || !user) {
             setServerError(true);
           }
-          // start retry loop if not already started
+          // start retry loop if not already started (single-flight so slow timeouts never stack)
           if (!retryInterval.current) {
+            let retryInFlight = false;
             retryInterval.current = setInterval(async () => {
+              if (retryInFlight || (typeof document !== 'undefined' && document.hidden)) return;
+              retryInFlight = true;
               try {
                 await dispatch(getUserData()).unwrap();
                 if (!mounted) return;
@@ -57,6 +60,8 @@ export default function ProtectedRoutes({ basePath } = {}) {
                 retryInterval.current = null;
               } catch (e) {
                 // keep retrying
+              } finally {
+                retryInFlight = false;
               }
             }, 5000);
           }
