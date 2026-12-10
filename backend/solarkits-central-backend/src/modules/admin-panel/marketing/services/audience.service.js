@@ -1,4 +1,33 @@
 const mongoose = require('mongoose');
+const NodeCache = require('node-cache');
+const audienceSnapshotCache = new NodeCache({ stdTTL: 900, checkperiod: 120, useClones: false, maxKeys: 10 });
+const SNAPSHOT_TTL_MS = 300_000; // 5-minute stale-while-revalidate window
+let epcCompaniesSnapshotInFlight = null;
+let geoStatesSnapshotInFlight = null;
+let unsubsSnapshotInFlight = null;
+
+const logQueryWarn = (queryName, fallback = []) => (err) => {
+  console.warn(`[AudienceService] ${queryName} failed:`, err?.message || err);
+  return fallback;
+};
+
+const fetchByEpcIdsInChunks = async (Model, baseFilter, epcIds, selectFields, queryName, chunkSize = 2000) => {
+  if (!Model || !Array.isArray(epcIds) || epcIds.length === 0) return [];
+  const chunks = [];
+  for (let i = 0; i < epcIds.length; i += chunkSize) {
+    chunks.push(epcIds.slice(i, i + chunkSize));
+  }
+  const batches = await Promise.all(
+    chunks.map((ids) =>
+      Model.find({ ...baseFilter, epc_id: { $in: ids } })
+        .select(selectFields)
+        .lean()
+        .catch(logQueryWarn(queryName, []))
+    )
+  );
+  return batches.flat();
+};
+
 const { EpcAccount, WebsiteEpcLead, EpcOrder, FranchiseeCluster, EpcType } = require('../../models/india_solarshop_db');
 const { EpcCompany } = require('../../models/india_core_db');
 const { LeadMaster } = require('../../lead-marketing/models');
@@ -13,6 +42,156 @@ const {
   MarketingAudienceSegment
 } = require('../models');
 
+const EPC_COMPANY_SELECT = 'name contact_person mobile_number email state_name working_states district_id district_name cluster_id cluster_name cluster_code gst_number epc_type epc_type_code epc_type_id source group_ids group_names kit_capacity_kw';
+
+const refreshGeoStatesSnapshot = () => {
+  if (geoStatesSnapshotInFlight) return geoStatesSnapshotInFlight;
+  geoStatesSnapshotInFlight = (GeoLevel1
+    ? GeoLevel1.find({ deleted_at: null }).select('_id name').lean()
+    : Promise.resolve([])
+  )
+    .then((docs) => {
+      audienceSnapshotCache.set('geo_states_all', { docs, fetchedAt: Date.now() });
+      return docs;
+    })
+    .catch((err) => {
+      console.warn('[AudienceService] refreshGeoStatesSnapshot failed:', err?.message || err);
+      return audienceSnapshotCache.get('geo_states_all')?.docs || [];
+    })
+    .finally(() => {
+      geoStatesSnapshotInFlight = null;
+    });
+  return geoStatesSnapshotInFlight;
+};
+
+const getCachedGeoStates = async () => {
+  const cached = audienceSnapshotCache.get('geo_states_all');
+  if (cached) {
+    if (Date.now() - cached.fetchedAt > SNAPSHOT_TTL_MS) {
+      refreshGeoStatesSnapshot();
+    }
+    return cached.docs;
+  }
+  return refreshGeoStatesSnapshot();
+};
+
+const refreshEpcCompaniesSnapshot = () => {
+  if (epcCompaniesSnapshotInFlight) return epcCompaniesSnapshotInFlight;
+  epcCompaniesSnapshotInFlight = (EpcCompany
+    ? EpcCompany.find({ deleted_at: null }).select(EPC_COMPANY_SELECT).lean()
+    : Promise.resolve([])
+  )
+    .then((docs) => {
+      audienceSnapshotCache.set('epc_companies_all', { docs, fetchedAt: Date.now() });
+      return docs;
+    })
+    .catch((err) => {
+      console.warn('[AudienceService] refreshEpcCompaniesSnapshot failed:', err?.message || err);
+      return audienceSnapshotCache.get('epc_companies_all')?.docs || [];
+    })
+    .finally(() => {
+      epcCompaniesSnapshotInFlight = null;
+    });
+  return epcCompaniesSnapshotInFlight;
+};
+
+const filterEpcCompanySnapshot = (docs, filterMeta = {}) => {
+  const { leadSourceRegexes = [], companyEpcTypeIdStrs = [], typeNamesLower = [], typeCodesLower = [], hasGovType = false } = filterMeta;
+  const hasSourceFilter = leadSourceRegexes.length > 0;
+  const hasTypeFilter = companyEpcTypeIdStrs.length > 0 || typeNamesLower.length > 0 || typeCodesLower.length > 0 || hasGovType;
+  if (!hasSourceFilter && !hasTypeFilter) return docs;
+
+  const idSet = new Set(companyEpcTypeIdStrs);
+  const nameSet = new Set(typeNamesLower);
+  const codeSet = new Set(typeCodesLower);
+
+  return docs.filter((comp) => {
+    if (hasSourceFilter) {
+      const srcVal = String(comp.source || '');
+      if (!leadSourceRegexes.some((rx) => rx.test(srcVal))) return false;
+    }
+    if (hasTypeFilter) {
+      const matchId = comp.epc_type_id && idSet.has(String(comp.epc_type_id));
+      const matchName = comp.epc_type && nameSet.has(String(comp.epc_type).trim().toLowerCase());
+      const matchCode = comp.epc_type_code && codeSet.has(String(comp.epc_type_code).trim().toLowerCase());
+      const matchGov = hasGovType && /^government/i.test(String(comp.source || ''));
+      if (!matchId && !matchName && !matchCode && !matchGov) return false;
+    }
+    return true;
+  });
+};
+
+const getCachedEpcCompanies = async (companyQuery, filterMeta = null) => {
+  if (filterMeta?.import_batch_id || !EpcCompany) {
+    return EpcCompany
+      ? EpcCompany.find(companyQuery)
+        .select(EPC_COMPANY_SELECT)
+        .lean()
+        .catch(logQueryWarn('getCachedEpcCompanies.importBatchQuery', []))
+      : [];
+  }
+
+  let docs;
+  const cached = audienceSnapshotCache.get('epc_companies_all');
+  if (cached) {
+    if (Date.now() - cached.fetchedAt > SNAPSHOT_TTL_MS) {
+      refreshEpcCompaniesSnapshot();
+    }
+    docs = cached.docs;
+  } else {
+    docs = await refreshEpcCompaniesSnapshot();
+  }
+
+  return filterMeta ? filterEpcCompanySnapshot(docs, filterMeta) : docs;
+};
+
+const refreshUnsubscribesSnapshot = () => {
+  if (unsubsSnapshotInFlight) return unsubsSnapshotInFlight;
+  unsubsSnapshotInFlight = (MarketingUnsubscribe
+    ? MarketingUnsubscribe.find({ is_active: true }).select('email phone channel').lean()
+    : Promise.resolve([])
+  )
+    .then((docs) => {
+      audienceSnapshotCache.set('unsubs_active_all', { docs, fetchedAt: Date.now() });
+      return docs;
+    })
+    .catch((err) => {
+      console.warn('[AudienceService] refreshUnsubscribesSnapshot failed:', err?.message || err);
+      return audienceSnapshotCache.get('unsubs_active_all')?.docs || [];
+    })
+    .finally(() => {
+      unsubsSnapshotInFlight = null;
+    });
+  return unsubsSnapshotInFlight;
+};
+
+const getCachedUnsubscribes = async () => {
+  const cached = audienceSnapshotCache.get('unsubs_active_all');
+  if (cached) {
+    if (Date.now() - cached.fetchedAt > SNAPSHOT_TTL_MS) {
+      refreshUnsubscribesSnapshot();
+    }
+    return cached.docs;
+  }
+  return refreshUnsubscribesSnapshot();
+};
+
+const warmAudienceSnapshots = async () => {
+  await Promise.all([
+    getCachedGeoStates(),
+    getCachedUnsubscribes(),
+    getCachedEpcCompanies({ deleted_at: null })
+  ]);
+};
+
+const invalidateAudienceSnapshotCache = () => {
+  audienceSnapshotCache.flushAll();
+};
+
+const invalidateUnsubscribeCache = () => {
+  audienceSnapshotCache.del('unsubs_active_all');
+};
+
 const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]/i;
 
 const CONVERTED_EPC_LEAD_MATCH = {
@@ -22,9 +201,18 @@ const CONVERTED_EPC_LEAD_MATCH = {
     { 'milestones.epc_registered.is_registered': true },
     { 'milestones.epc_sales_converted.has_order': true },
     { 'milestones.epc_registered.epc_account_id': { $ne: null } },
-    { gst_number: { $regex: GSTIN_REGEX } }
+    { gst_number: { $exists: true, $nin: [null, ''] } }
   ]
 };
+
+const isConvertedEpcLead = (lm) => Boolean(
+  lm && (
+    lm.milestones?.epc_registered?.is_registered === true ||
+    lm.milestones?.epc_sales_converted?.has_order === true ||
+    lm.milestones?.epc_registered?.epc_account_id != null ||
+    (lm.gst_number && GSTIN_REGEX.test(String(lm.gst_number).trim()))
+  )
+);
 
 const normalizeGroupTokenSet = (groupIds = [], groupNames = []) => {
   const tokens = new Set();
@@ -136,7 +324,7 @@ const expandAreaFilters = async ({
 
   // Symmetrically resolve GeoLevel1 state IDs <-> state tokens
   if (stateIdList.length > 0 || stateTokenSet.size > 0) {
-    const geoStates = await GeoLevel1.find({ deleted_at: null }).select('_id name').lean().catch(() => []);
+    const geoStates = await getCachedGeoStates();
     for (const gs of geoStates) {
       const idStr = String(gs._id);
       const tok = cleanStateToken(gs.name);
@@ -151,7 +339,7 @@ const expandAreaFilters = async ({
     const geoDistricts = await GeoLevel2.find({ _id: { $in: districtIdList }, deleted_at: null })
       .select('_id name')
       .lean()
-      .catch(() => []);
+      .catch(logQueryWarn('expandAreaFilters.GeoLevel2', []));
     for (const gd of geoDistricts) {
       districtIdStrSet.add(String(gd._id));
       const tok = cleanGeoToken(gd.name);
@@ -173,7 +361,7 @@ const expandAreaFilters = async ({
       const clusters = await FranchiseeCluster.find(clusterQuery)
         .select('cluster_name cluster_code state_id state_name district_ids district_names')
         .lean()
-        .catch(() => []);
+        .catch(logQueryWarn('expandAreaFilters.FranchiseeCluster', []));
       for (const cl of clusters) {
         if (cl.state_id) stateIdStrSet.add(String(cl.state_id));
         if (cl.state_name) {
@@ -205,8 +393,14 @@ const expandAreaFilters = async ({
 
   if (warehouseIdList.length > 0 && (area_type === 'warehouse' || !hasClusterOrStateSelection)) {
     const [mappings, warehouses] = await Promise.all([
-      WarehouseClusterMapping.find({ warehouse_id: { $in: warehouseIdList }, deleted_at: null }).lean().catch(() => []),
-      CompanyWarehouse.find({ _id: { $in: warehouseIdList }, deleted_at: null }).select('level_1 level_2').lean().catch(() => [])
+      WarehouseClusterMapping.find({ warehouse_id: { $in: warehouseIdList }, deleted_at: null })
+        .select('state_ids states franchise_clusters')
+        .lean()
+        .catch(logQueryWarn('expandAreaFilters.WarehouseClusterMapping', [])),
+      CompanyWarehouse.find({ _id: { $in: warehouseIdList }, deleted_at: null })
+        .select('level_1 level_2')
+        .lean()
+        .catch(logQueryWarn('expandAreaFilters.CompanyWarehouse', []))
     ]);
 
     for (const m of mappings) {
@@ -533,23 +727,66 @@ const resolveAudience = async (inputConfig = {}) => {
 
   const cutoffDate = new Date(Date.now() - (Number(last_order_days) || 90) * 24 * 60 * 60 * 1000);
 
-  const area = await expandAreaFilters({
-    area_type,
-    state_ids,
-    state_names,
-    district_ids,
-    district_names,
-    cluster_ids,
-    cluster_names,
-    cluster_codes,
-    warehouse_ids
-  });
+  const isLegacySegmentOnlyMode = validSegmentIds.length > 0 && !hasAnyEpcGroup;
+  const needsOrderData = hasAnyEpcGroup || Boolean(import_batch_id) || (include_imported_leads && !isLegacySegmentOnlyMode);
+  const needsEpcAccounts = Boolean(hasAnyEpcGroup && !import_batch_id);
+  const epcQuery = {
+    deleted_at: null,
+    is_marketing_unsubscribed: { $ne: true }
+  };
+  const epcTypeObjIds = toObjectIds(epc_types);
+  if (epcTypeObjIds.length > 0) {
+    epcQuery.epc_type_id = { $in: epcTypeObjIds };
+  }
 
-  // Always load active unsubscribes once for EPCs, Website/CSV Leads, and Segment Groups
-  const unsubs = await MarketingUnsubscribe.find({ is_active: true })
-    .select('email phone channel')
-    .lean()
-    .catch(() => []);
+  const [area, unsubs, orders, allCandidates] = await Promise.all([
+    expandAreaFilters({
+      area_type,
+      state_ids,
+      state_names,
+      district_ids,
+      district_names,
+      cluster_ids,
+      cluster_names,
+      cluster_codes,
+      warehouse_ids
+    }),
+    getCachedUnsubscribes(),
+    needsOrderData && EpcOrder
+      ? EpcOrder.aggregate([
+        { $match: { order_status: { $nin: ['cancelled', 'rejected'] } } },
+        { $sort: { epc_id: 1, created_at: -1 } },
+        {
+          $group: {
+            _id: '$epc_id',
+            epc_id: { $first: '$epc_id' },
+            created_at: { $first: '$created_at' },
+            customer_phone: { $first: '$customer_phone' },
+            delivery_address: { $first: '$delivery_address' },
+            delivery_addresses: {
+              $push: {
+                $cond: [{ $ne: [{ $ifNull: ['$delivery_address', null] }, null] }, '$delivery_address', '$$REMOVE']
+              }
+            },
+            order_phones: {
+              $push: {
+                phone: { $ifNull: ['$delivery_address.contact_phone', '$customer_phone'] },
+                created_at: '$created_at'
+              }
+            }
+          }
+        }
+      ])
+        .allowDiskUse(true)
+        .catch(logQueryWarn('resolveAudience.EpcOrder', []))
+      : Promise.resolve([]),
+    needsEpcAccounts && EpcAccount
+      ? EpcAccount.find(epcQuery)
+        .select('name company_name email whatsapp phone states districts state_name district_name gstin gst_verification_status is_gstin_active epc_type epc_type_id group_ids group_names kit_capacity_kw created_at primary_location country_name')
+        .lean()
+        .catch(logQueryWarn('resolveAudience.EpcAccount', []))
+      : Promise.resolve([])
+  ]);
 
   const unsubscribedEmailSet = new Set();
   const unsubscribedPhoneSet = new Set();
@@ -582,15 +819,7 @@ const resolveAudience = async (inputConfig = {}) => {
     buyer_epc: 0
   };
 
-  const isLegacySegmentOnlyMode = validSegmentIds.length > 0 && !hasAnyEpcGroup;
-
-  if (hasAnyEpcGroup || import_batch_id || (include_imported_leads && !isLegacySegmentOnlyMode)) {
-    const orders = await EpcOrder.find({ order_status: { $nin: ['cancelled', 'rejected'] } })
-      .select('epc_id delivery_address customer_phone created_at')
-      .sort({ created_at: -1 })
-      .lean()
-      .catch(() => []);
-
+  if (needsOrderData) {
     const buyerEpcIdSet = new Set();
     const buyerPhoneSet = new Set();
     const buyerLastOrderMap = new Map();
@@ -601,56 +830,55 @@ const resolveAudience = async (inputConfig = {}) => {
       if (ord.epc_id) {
         const strId = String(ord.epc_id);
         buyerEpcIdSet.add(strId);
-        if (ordDate && !buyerLastOrderMap.has(strId)) {
+        if (ordDate && (!buyerLastOrderMap.has(strId) || ordDate > buyerLastOrderMap.get(strId))) {
           buyerLastOrderMap.set(strId, ordDate);
         }
-        if (
-          ord.delivery_address &&
-          (ord.delivery_address.state_id ||
-            ord.delivery_address.state_name ||
-            ord.delivery_address.district_id ||
-            ord.delivery_address.district_name)
-        ) {
-          if (!deliveryAddressesByEpcId.has(strId)) {
-            deliveryAddressesByEpcId.set(strId, []);
+        const delivSources = Array.isArray(ord.delivery_addresses)
+          ? ord.delivery_addresses
+          : (ord.delivery_address ? [ord.delivery_address] : []);
+        for (const da of delivSources) {
+          if (da && (da.state_id || da.state_name || da.district_id || da.district_name)) {
+            if (!deliveryAddressesByEpcId.has(strId)) {
+              deliveryAddressesByEpcId.set(strId, []);
+            }
+            deliveryAddressesByEpcId.get(strId).push(da);
           }
-          deliveryAddressesByEpcId.get(strId).push(ord.delivery_address);
         }
       }
-      const rawOrderPhone = ord.delivery_address?.contact_phone || ord.customer_phone;
-      if (rawOrderPhone) {
-        const p10 = normalizePhone10(rawOrderPhone);
+      const phoneRecords = Array.isArray(ord.order_phones) && ord.order_phones.length > 0
+        ? ord.order_phones
+        : [{ phone: ord.delivery_address?.contact_phone || ord.customer_phone, created_at: ord.created_at }];
+      for (const pr of phoneRecords) {
+        if (!pr?.phone) continue;
+        const p10 = normalizePhone10(pr.phone);
+        const pDate = pr.created_at ? new Date(pr.created_at) : ordDate;
         if (p10) {
           buyerPhoneSet.add(p10);
-          if (ordDate && !buyerLastOrderMap.has(p10)) {
-            buyerLastOrderMap.set(p10, ordDate);
+          if (pDate && (!buyerLastOrderMap.has(p10) || pDate > buyerLastOrderMap.get(p10))) {
+            buyerLastOrderMap.set(p10, pDate);
           }
         }
       }
     }
 
-    if (hasAnyEpcGroup && !import_batch_id) {
-      // 1. Query registered EPC accounts (excluding soft-deleted & globally unsubscribed)
-      const epcQuery = {
-        deleted_at: null,
-        is_marketing_unsubscribed: { $ne: true }
-      };
-
-      const epcTypeObjIds = toObjectIds(epc_types);
-      if (epcTypeObjIds.length > 0) {
-        epcQuery.epc_type_id = { $in: epcTypeObjIds };
-      }
-
-      const allCandidates = await EpcAccount.find(epcQuery)
-        .select('name company_name email whatsapp phone states districts state_name district_name gstin gst_verification_status is_gstin_active epc_type epc_type_id group_ids group_names kit_capacity_kw created_at')
-        .lean()
-        .catch(() => []);
-
-      const allEpcIds = allCandidates.map((c) => c._id);
+    if (needsEpcAccounts) {
+      const allEpcIds = allCandidates.map((c) => c._id).filter(Boolean);
       const [prefDocs, consentDocs] = allEpcIds.length > 0
         ? await Promise.all([
-          EpcPreference.find({ epc_id: { $in: allEpcIds }, deleted_at: null }).lean().catch(() => []),
-          EpcMarketingConsent.find({ epc_id: { $in: allEpcIds }, is_active: true, withdrawn_at: null }).lean().catch(() => [])
+          fetchByEpcIdsInChunks(
+            EpcPreference,
+            { deleted_at: null },
+            allEpcIds,
+            'epc_id country_name status selected_category_ids selected_project_type_ids selected_industry_ids selected_subcategory_ids selected_kit_ids email_marketing_consent whatsapp_marketing_consent',
+            'resolveAudience.EpcPreference'
+          ),
+          fetchByEpcIdsInChunks(
+            EpcMarketingConsent,
+            { is_active: true, withdrawn_at: null },
+            allEpcIds,
+            'epc_id email_consent email_marketing_consent whatsapp_consent whatsapp_marketing_consent',
+            'resolveAudience.EpcMarketingConsent'
+          )
         ])
         : [[], []];
 
@@ -918,16 +1146,32 @@ const resolveAudience = async (inputConfig = {}) => {
       if (leadSourceRegexes.length > 0) {
         companyQuery.source = { $in: leadSourceRegexes };
       }
+      const companyFilterMeta = {
+        import_batch_id: import_batch_id ? String(import_batch_id).trim() : null,
+        leadSourceRegexes,
+        companyEpcTypeIdStrs: [],
+        typeNamesLower: [],
+        typeCodesLower: [],
+        hasGovType: false
+      };
       const companyEpcTypeIds = toObjectIds(epc_types);
       if (companyEpcTypeIds.length > 0) {
         const matchedTypes = EpcType
-          ? await EpcType.find({ _id: { $in: companyEpcTypeIds } }).select('name code').lean().catch(() => [])
+          ? await EpcType.find({ _id: { $in: companyEpcTypeIds } })
+            .select('name code')
+            .lean()
+            .catch(logQueryWarn('resolveAudience.EpcType', []))
           : [];
         const typeNames = matchedTypes.map((t) => String(t.name || '').trim()).filter(Boolean);
         const typeCodes = matchedTypes.map((t) => String(t.code || '').trim()).filter(Boolean);
         const hasGovType = matchedTypes.some(
           (t) => /government/i.test(String(t.name || '')) || /government/i.test(String(t.code || ''))
         );
+
+        companyFilterMeta.companyEpcTypeIdStrs = companyEpcTypeIds.map(String);
+        companyFilterMeta.typeNamesLower = typeNames.map((n) => n.toLowerCase());
+        companyFilterMeta.typeCodesLower = typeCodes.map((c) => c.toLowerCase());
+        companyFilterMeta.hasGovType = hasGovType;
 
         const typeOr = [{ epc_type_id: { $in: companyEpcTypeIds } }];
         typeNames.forEach((n) => typeOr.push({ epc_type: new RegExp(`^${escapeRegex(n)}$`, 'i') }));
@@ -953,22 +1197,16 @@ const resolveAudience = async (inputConfig = {}) => {
         WebsiteEpcLead.find(leadQuery)
           .select('name company_name contact_person phone mobile_number email state_id state_name district_id district_name cluster_name cluster_code gst_number gst_verification_status lead_source import_batch_id lifetime_orders marketing_consent group_ids group_names kit_capacity_kw created_at')
           .lean()
-          .catch(() => []),
-        EpcCompany
-          ? EpcCompany.find(companyQuery)
-            .select('name contact_person mobile_number email state_name working_states district_id district_name cluster_id cluster_name cluster_code gst_number epc_type epc_type_code epc_type_id source group_ids group_names kit_capacity_kw custom_attributes created_at')
-            .lean()
-            .catch(() => [])
-          : [],
+          .catch(logQueryWarn('resolveAudience.WebsiteEpcLead', [])),
+        getCachedEpcCompanies(companyQuery, companyFilterMeta),
         LeadMaster && !import_batch_id
           ? LeadMaster.find(CONVERTED_EPC_LEAD_MATCH)
             .select('lead_id company_name contact_person mobile_number email state_id state_name district_id district_name cluster_name cluster_code gst_number primary_segment_key lead_source group_ids group_names subgroup_names kit_capacity_kw milestones created_at')
             .lean()
-            .catch(() => [])
+            .then((rows) => rows.filter(isConvertedEpcLead))
+            .catch(logQueryWarn('resolveAudience.LeadMaster', []))
           : [],
-        GeoLevel1
-          ? GeoLevel1.find({ deleted_at: null }).select('_id name').lean().catch(() => [])
-          : []
+        getCachedGeoStates()
       ]);
 
       const geoStateByIdMap = new Map(geoStatesAll.map((s) => [String(s._id), s.name]));
@@ -1300,6 +1538,7 @@ const resolveAudience = async (inputConfig = {}) => {
   const recipients = (parsedLimit && parsedLimit > 0)
     ? allRecipients.slice(0, parsedLimit)
     : allRecipients;
+  const previewOnly = Boolean(inputConfig.previewOnly);
 
   return {
     total_eligible: recipients.length,
@@ -1313,7 +1552,7 @@ const resolveAudience = async (inputConfig = {}) => {
     unsubscribed_skipped: unsubscribedSkipped,
     consent_skipped: consentSkipped,
     sample_preview: recipients.slice(0, 500),
-    recipients,
+    recipients: previewOnly ? [] : recipients,
     source_breakdown: {
       epc_accounts: baseRecipients.length - leadSourceCount,
       leads_and_imports: leadSourceCount,
@@ -1338,6 +1577,10 @@ module.exports = {
   resolveAudience,
   escapeRegex,
   CONVERTED_EPC_LEAD_MATCH,
+  isConvertedEpcLead,
   normalizeGroupTokenSet,
-  matchesGroupTokens
+  matchesGroupTokens,
+  warmAudienceSnapshots,
+  invalidateAudienceSnapshotCache,
+  invalidateUnsubscribeCache
 };

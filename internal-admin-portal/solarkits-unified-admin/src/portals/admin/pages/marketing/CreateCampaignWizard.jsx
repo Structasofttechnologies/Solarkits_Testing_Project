@@ -230,6 +230,19 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
     async function loadResources() {
       setLoadingData(true);
       try {
+        const statesPromise = fetchMarketingStates()
+          .then((list) => {
+            const safeList = Array.isArray(list) ? list : [];
+            if (mounted && safeList.length > 0) {
+              setMarketingStates(safeList);
+              setActiveStatesList((prev) =>
+                prev.length > 0 ? prev : safeList.map((s) => ({ ...s, id: String(s._id || s.id) }))
+              );
+            }
+            return safeList;
+          })
+          .catch(() => []);
+
         const [resourcesRaw, sendersRes, templatesRes, leadSrcRes, groupsRes, epcTypesRes, qStatus, mktStatesRes, lmMetaRes] = await Promise.all([
           fetchMarketingMasterResources(false).catch((err) => {
             console.warn('[CreateCampaignWizard] Master resources unavailable:', err?.message || err);
@@ -241,7 +254,7 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
           marketingHttp.get('/groups').catch(() => null),
           marketingHttp.get(`${ADMIN_API_BASE}/epc-types/active`).catch(() => null),
           fetchLiveQueueStatus().catch(() => null),
-          fetchMarketingStates().catch(() => []),
+          statesPromise,
           isLeadMarketingPanel ? leadMarketingHttp.get('/meta?scope=lead_marketing').catch(() => null) : Promise.resolve(null)
         ]);
         const tList = [];
@@ -971,27 +984,33 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
     });
   };
 
-  // Live MongoDB Audience Preview (Zero fake multipliers)
+  // Live MongoDB Audience Preview (waits for initial load & cancels superseded requests)
   useEffect(() => {
+    if (loadingData) return undefined;
     let active = true;
+    const controller = new AbortController();
     const timer = setTimeout(async () => {
       setPreviewLoading(true);
       try {
-        const res = await marketingHttp.post('/audience/preview', resolvedTargeting);
+        const res = await marketingHttp.post('/audience/preview', resolvedTargeting, {
+          signal: controller.signal
+        });
         if (active && res.data?.success && res.data?.data) {
           setAudiencePreview(res.data.data);
         }
       } catch (err) {
+        if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED') return;
         if (active) console.warn('Live audience preview notice:', err.message);
       } finally {
         if (active) setPreviewLoading(false);
       }
-    }, 250);
+    }, 350);
     return () => {
       active = false;
+      controller.abort();
       clearTimeout(timer);
     };
-  }, [resolvedTargeting]);
+  }, [loadingData, resolvedTargeting]);
 
   const audienceCalculation = useMemo(() => {
     const eligible = Number(audiencePreview?.total_eligible ?? audiencePreview?.deduplicatedTotal ?? 0);

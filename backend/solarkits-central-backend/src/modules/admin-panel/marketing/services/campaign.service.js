@@ -373,7 +373,8 @@ const launchCampaign = async (campaignId, options = {}) => {
   }
 
   // Refresh audience when empty or explicitly requested (preserving already-sent statuses on resume)
-  if (!campaign.recipients || campaign.recipients.length === 0 || (campaign.audience_refresh_on_send && alreadySentKeys.size === 0)) {
+  const hasResolvedRecipients = Array.isArray(campaign.recipients) && campaign.recipients.length > 0;
+  if (!hasResolvedRecipients || (!options.skipInitialAudienceRefresh && campaign.audience_refresh_on_send && alreadySentKeys.size === 0)) {
     const audience = await audienceService.resolveAudience({
       epc_groups: campaign.epc_groups,
       exclude_groups: campaign.exclude_groups,
