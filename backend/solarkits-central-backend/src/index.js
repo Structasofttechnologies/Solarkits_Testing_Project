@@ -5,6 +5,7 @@ require('./keys/config/databases'); // Initialize database connections
 require('./modules/solarshop-india/models/india_solarshop_db/solarkits_service_tickets.schema');
 
 const express = require('express');
+const mongoose = require('mongoose');
 const cookieParser = require('cookie-parser');
 const cors = require('cors');
 const path = require('path');

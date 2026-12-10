@@ -5,6 +5,18 @@ const warehouse_handler = require('../controller/warehouses.handler');
 const check_auth = require('../middlewares/check.auth');
 const check_permissions = require('../middlewares/check.permissions');
 
+// Invalidate cached warehouse list after any successful mutation
+router.use((req, res, next) => {
+  if (req.method !== 'GET') {
+    res.on('finish', () => {
+      if (res.statusCode < 400 && typeof warehouse_handler.invalidateWarehouseListCache === 'function') {
+        warehouse_handler.invalidateWarehouseListCache();
+      }
+    });
+  }
+  next();
+});
+
 router.post("/add-warehouse", check_auth, check_permissions([{ unique_code: 'ADM_WAREHOUSES', permissions: ['add'] }]), warehouse_handler.add_warehouse);
 router.get("/", check_auth, check_permissions([{ unique_code: 'ADM_WAREHOUSES', permissions: ['view'] }, { unique_code: 'ADM_PO_ORDERS', permissions: ['view'] }, { unique_code: 'ADM_CO_MARGIN', permissions: ['view'] }, { unique_code: 'ADM_BULK_COMBO', permissions: ['view'] }, { unique_code: 'ADM_WH_KIT_ACT', permissions: ['view'] }, { unique_code: 'ADM_DELIVERY_MGMT', permissions: ['view'] }, { unique_code: 'ADM_COMBO_KITS', permissions: ['view'] }, { unique_code: 'ADM_COMBO_CFG', permissions: ['view'] }]), warehouse_handler.get_warehouses);
 
