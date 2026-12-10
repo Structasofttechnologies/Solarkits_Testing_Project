@@ -1,5 +1,8 @@
 const express = require('express');
 const router = express.Router();
+const check_auth = require('../middlewares/check.auth');
+
+router.use(check_auth);
 
 const { upload_any_files } = require('../utils/upload.files');
 

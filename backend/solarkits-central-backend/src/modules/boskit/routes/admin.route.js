@@ -2,6 +2,9 @@
 
 const express = require('express');
 const router = express.Router();
+const check_auth = require('../../admin-panel/middlewares/check.auth');
+
+router.use(check_auth);
 
 const adminController = require('../controllers/admin/admin.controller');
 const contentController = require('../controllers/cms/content.controller');

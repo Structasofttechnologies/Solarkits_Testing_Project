@@ -18,6 +18,8 @@ const clearGeoCache = () => {
   geoEndpointCache.flushAll();
 };
 
+const escapeRegex = (str) => String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 /**
  * Sends OTP for deactivation of country, state, or district.
  * Req Payload: { type, country, state, district }
@@ -433,7 +435,7 @@ const get_states = async (req, res) => {
       countryObjId = new mongoose.Types.ObjectId(country_id);
     } else if (country_id && typeof country_id === 'string') {
       const geoByName = await GeoLevel0.findOne({
-        name: { $regex: new RegExp(`^${country_id}$`, "i") },
+        name: { $regex: new RegExp(`^${escapeRegex(country_id)}$`, "i") },
         $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }]
       }).select('_id').lean();
       if (geoByName) countryObjId = geoByName._id;
@@ -837,7 +839,7 @@ const get_districts = async (req, res) => {
       stateObjId = new mongoose.Types.ObjectId(state_id);
     } else if (typeof state_id === 'string') {
       const stateByName = await GeoLevel1.findOne({
-        name: { $regex: new RegExp(`^${state_id}$`, "i") },
+        name: { $regex: new RegExp(`^${escapeRegex(state_id)}$`, "i") },
         $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }]
       });
       if (stateByName) stateObjId = stateByName._id;
@@ -899,7 +901,7 @@ const get_districts = async (req, res) => {
     const boundaryCountry = await BoundaryLevel0.findOne({ iso2: geoState.level_0.iso2 }).select('_id').lean();
     let bMap = {};
     if (boundaryCountry) {
-      const boundaryState = await BoundaryLevel1.findOne({ level_0: boundaryCountry._id, name: { $regex: new RegExp(`^${geoState.name}$`, 'i') } }).select('_id').lean();
+      const boundaryState = await BoundaryLevel1.findOne({ level_0: boundaryCountry._id, name: { $regex: new RegExp(`^${escapeRegex(geoState.name)}$`, 'i') } }).select('_id').lean();
       if (boundaryState) {
         const boundaries = await BoundaryLevel2.find({ level_1: boundaryState._id }).select('name lat lng geometry_type').lean();
         bMap = boundaries.reduce((acc, b) => { acc[b.name.toLowerCase()] = b; return acc; }, {});

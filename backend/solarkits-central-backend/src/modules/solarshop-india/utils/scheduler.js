@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { withSchedulerLock } = require('../../../utils/schedulerLock');
 const InventoryReservation = require('../models/india_solarshop_db/inventory_reservations.schema');
 const EpcAccount = require('../models/india_solarshop_db/epc_accounts.schema');
 const Cart = require('../models/india_solarshop_db/cart.schema');
@@ -87,8 +88,9 @@ const runScheduler = async () => {
   }
 };
 
-// Run every 1 minute
-setInterval(runScheduler, 60000);
+// Run every 1 minute (with overlap guard & distributed Mongo lock)
+const schedTimer = setInterval(() => withSchedulerLock('solarshop_scheduler', 55000, runScheduler), 60000);
+if (typeof schedTimer.unref === 'function') schedTimer.unref();
 
 module.exports = { runScheduler };
 

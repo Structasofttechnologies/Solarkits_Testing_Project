@@ -78,7 +78,6 @@ export default function PoQuoteRequestModal({ isOpen, onClose, kit, initialQuant
   const kitId = kit.id || kit._id;
   const kitName = kit.kit_name || kit.name || "Solar Combo Kit";
   const kitKw = Number(kit.capacity_kw || kit.total_kw || 0);
-  const totalKw = kitKw ? (kitKw * Number(form.expected_quantity || 0)).toFixed(2) : "—";
 
   const handleTenderSelectChange = (val) => {
     setSelectedTenderOption(val);
@@ -213,26 +212,16 @@ export default function PoQuoteRequestModal({ isOpen, onClose, kit, initialQuant
 
           {step === 2 && (
             <form onSubmit={handleSubmit} className="space-y-4 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Expected Bulk Quantity (Kits) *</label>
-                  <input
-                    type="number"
-                    min={1}
-                    required
-                    value={form.expected_quantity}
-                    onChange={(e) => setForm({ ...form, expected_quantity: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                  />
-                </div>
-                <div>
-                  <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Expected Total Capacity (Auto)</label>
-                  <input
-                    readOnly
-                    value={totalKw !== "—" ? `${totalKw} kW` : "—"}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60"
-                  />
-                </div>
+              <div>
+                <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Expected Bulk Quantity (Kits) *</label>
+                <input
+                  type="number"
+                  min={1}
+                  required
+                  value={form.expected_quantity}
+                  onChange={(e) => setForm({ ...form, expected_quantity: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                />
               </div>
 
               <div className="space-y-2">

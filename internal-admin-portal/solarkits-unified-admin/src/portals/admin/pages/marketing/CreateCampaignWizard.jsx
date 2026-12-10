@@ -48,6 +48,7 @@ import WhatsAppStudio from './components/WhatsAppStudio';
 import EmailStudio from './components/EmailStudio';
 import DynamicStep3PurposeRenderer from './components/DynamicStep3PurposeRenderer';
 import { marketingHttp, extractApiError, ADMIN_API_BASE } from './services/marketingApi';
+import { cachedGet } from '../../utils/cachedGet';
 import { leadMarketingHttp } from '../../../lead-marketing/services/leadMarketingApi';
 import {
   DEFAULT_EXECUTIVE_CREATIVE,
@@ -243,10 +244,10 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
           })
           .catch(() => {});
 
-        marketingHttp.get('/senders')
-          .then((sendersRes) => {
+        cachedGet('/senders', { client: marketingHttp, ttlMs: 120000 })
+          .then((sendersData) => {
             if (!mounted) return;
-            const allSenders = sendersRes?.data?.data || sendersRes?.data?.senders || [];
+            const allSenders = sendersData?.data || sendersData?.senders || [];
             setSendersList(allSenders);
             const defaultEmailSender = allSenders.find((s) => s.type === 'email' && s.is_active && s.is_default) || allSenders.find((s) => s.type === 'email' && s.is_active) || allSenders.find((s) => s.type === 'email');
             const defaultWaSender = allSenders.find((s) => s.type === 'whatsapp' && s.is_active && s.is_default) || allSenders.find((s) => s.type === 'whatsapp' && s.is_active) || allSenders.find((s) => s.type === 'whatsapp');
@@ -258,10 +259,10 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
           })
           .catch(() => {});
 
-        marketingHttp.get('/templates')
-          .then((templatesRes) => {
+        cachedGet('/templates', { params: { summary: 'true' }, client: marketingHttp, ttlMs: 120000 })
+          .then((templatesData) => {
             if (!mounted) return;
-            const allTemplates = templatesRes?.data?.data || templatesRes?.data?.templates || [];
+            const allTemplates = templatesData?.data || templatesData?.templates || [];
             setDbTemplates(allTemplates);
           })
           .catch(() => {});
@@ -1027,7 +1028,7 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
       } finally {
         if (active) setPreviewLoading(false);
       }
-    }, 350);
+    }, 600);
     return () => {
       active = false;
       controller.abort();
