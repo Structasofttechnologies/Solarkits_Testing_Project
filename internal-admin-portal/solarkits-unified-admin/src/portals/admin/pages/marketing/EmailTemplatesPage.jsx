@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import {
   FaFileAlt, FaPlus, FaSearch, FaEye, FaEdit, FaTrash,
   FaTag, FaMobileAlt, FaDesktop, FaTimes, FaPaperPlane, FaExclamationTriangle, FaCheckCircle,
-  FaDownload, FaCopy, FaLink, FaExternalLinkAlt
+  FaDownload, FaUpload, FaCopy, FaLink, FaExternalLinkAlt
 } from 'react-icons/fa';
 import EmailStudio from './components/EmailStudio';
 import {
@@ -54,6 +54,7 @@ export default function EmailTemplatesPage() {
   const [testTargetEmail, setTestTargetEmail] = useState('');
   const [testingId, setTestingId] = useState(null);
   const [copyingId, setCopyingId] = useState(null);
+  const [importing, setImporting] = useState(false);
   const [banner, setBanner] = useState(null);
 
   // Live CTA Inspector & Quick Link Editor state
@@ -101,25 +102,76 @@ export default function EmailTemplatesPage() {
     setBanner({ type: 'success', text: `Downloaded "${tmpl?.name}.html".` });
   };
 
-  const handleDownloadAllBundle = () => {
+  const handleExportTemplatesJson = () => {
     const list = filtered.length > 0 ? filtered : templates;
     const bundle = list.map((t) => ({
-      _id: t._id,
       name: t.name,
-      purpose: t.purpose,
-      sub_heading: t.sub_heading,
-      subject: t.subject,
-      preview_text: t.preview_text,
-      ctas: extractHtmlCtas(t.html_content),
-      blocks_json: t.blocks_json,
-      html_content: t.html_content
+      channel: 'email',
+      purpose: t.purpose || 'product_promotion',
+      sub_heading: t.sub_heading || 'Marketing & Promotional',
+      type: t.type || (/transactional/i.test(t.sub_heading || '') ? 'utility' : 'marketing'),
+      tags: Array.isArray(t.tags) ? t.tags : [],
+      is_active: t.is_active !== false,
+      subject: t.subject || '',
+      preview_text: t.preview_text || '',
+      html_content: t.html_content || '',
+      plain_text: t.plain_text || '',
+      banner_url: t.banner_url || '',
+      brochure_pdf_url: t.brochure_pdf_url || '',
+      dynamic_variables: Array.isArray(t.dynamic_variables) ? t.dynamic_variables : [],
+      blocks_json: t.blocks_json || null,
+      thumbnail_url: t.thumbnail_url || null,
+      ctas: extractHtmlCtas(t.html_content)
     }));
     triggerFileDownload(
       JSON.stringify(bundle, null, 2),
       `solarkits-email-templates-${new Date().toISOString().slice(0, 10)}.json`,
       'application/json;charset=utf-8'
     );
-    setBanner({ type: 'success', text: `Exported ${bundle.length} email templates with CTA audit.` });
+    setBanner({ type: 'success', text: `Exported ${bundle.length} email templates as JSON!` });
+  };
+
+  const handleImportTemplatesJson = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImporting(true);
+    setBanner(null);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const list = Array.isArray(parsed) ? parsed : [parsed];
+      let imported = 0;
+      for (const item of list) {
+        if (!item || typeof item !== 'object') continue;
+        if (!item.name && !item.subject && !item.html_content) continue;
+        const {
+          _id, id, __v, created_at, updated_at, createdAt, updatedAt, created_by, ctas,
+          ...rest
+        } = item;
+        const subHeading = rest.sub_heading || rest.blocks_json?.sub_heading || 'Marketing & Promotional';
+        await marketingHttp.post('/templates', {
+          ...rest,
+          name: rest.name || rest.subject || 'Imported Email Template',
+          channel: 'email',
+          purpose: rest.purpose || rest.blocks_json?.purpose || 'product_promotion',
+          sub_heading: subHeading,
+          type: rest.type || (/transactional/i.test(subHeading) ? 'utility' : 'marketing'),
+          is_active: rest.is_active !== false
+        });
+        imported += 1;
+      }
+      if (imported === 0) {
+        setBanner({ type: 'error', text: 'No valid email templates found in the uploaded JSON file.' });
+      } else {
+        setBanner({ type: 'success', text: `Imported ${imported} email template${imported === 1 ? '' : 's'} into MongoDB!` });
+        await loadTemplates(true);
+      }
+    } catch (err) {
+      setBanner({ type: 'error', text: extractApiError(err, 'Invalid JSON file or import failed') });
+    } finally {
+      setImporting(false);
+    }
   };
 
   const handleSaveCopyInPlatform = async (tmpl) => {
@@ -446,15 +498,27 @@ export default function EmailTemplatesPage() {
           <p className="text-sm text-slate-500">Design, persist, preview, and test live responsive HTML templates in MongoDB.</p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={handleDownloadAllBundle}
+            onClick={handleExportTemplatesJson}
             disabled={templates.length === 0}
-            className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-2 cursor-pointer border border-slate-200 dark:border-slate-700 disabled:opacity-50"
+            className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
-            <FaDownload className="w-3.5 h-3.5 text-emerald-600" /> Download All ({filtered.length})
+            <FaDownload className="w-3.5 h-3.5 text-emerald-600" /> Export JSON ({filtered.length})
           </button>
+          <label
+            className={`px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-1.5 ${importing ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
+          >
+            <FaUpload className="w-3.5 h-3.5 text-blue-600" /> {importing ? 'Importing...' : 'Import JSON'}
+            <input
+              type="file"
+              accept=".json,application/json"
+              onChange={handleImportTemplatesJson}
+              disabled={importing}
+              className="hidden"
+            />
+          </label>
           <button
             onClick={openCreateModal}
             className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-2 cursor-pointer shadow-md shadow-blue-500/20"

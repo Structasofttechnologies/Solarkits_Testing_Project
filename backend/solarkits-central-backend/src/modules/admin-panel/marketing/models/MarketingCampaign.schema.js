@@ -7,7 +7,7 @@ const recipientSchema = new mongoose.Schema(
     lead_id: { type: mongoose.Schema.Types.ObjectId, ref: 'website_epc_leads', default: null },
     source_type: {
       type: String,
-      enum: ['epc', 'epc_account', 'epc_company', 'lead', 'website_lead', 'bde_epc_lead', 'converted_lead', 'csv_import', 'segment', 'segment_contact'],
+      enum: ['epc', 'epc_account', 'epc_company', 'lead', 'website_lead', 'bde_epc_lead', 'converted_lead', 'csv_import', 'upload', 'lead_marketing', 'segment', 'segment_contact'],
       default: 'epc_account'
     },
     segment_id: { type: mongoose.Schema.Types.ObjectId, ref: 'marketing_segments', default: null },
@@ -70,6 +70,7 @@ const campaignSchema = new mongoose.Schema(
     campaign_name: { type: String, required: true, trim: true },
     campaign_code: { type: String, unique: true, uppercase: true, trim: true },
     campaign_type: { type: String, enum: ['email', 'whatsapp', 'both'], required: true, default: 'both' },
+    panel: { type: String, enum: ['epc_marketing', 'lead_marketing'], default: 'epc_marketing', index: true },
     campaign_objective: {
       type: String,
       trim: true,

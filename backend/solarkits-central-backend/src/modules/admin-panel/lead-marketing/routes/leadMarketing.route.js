@@ -5,6 +5,7 @@ const crmCtrl = require('../controllers/leadCrm.controller');
 const analyticsCtrl = require('../controllers/leadAnalyticsAndCampaigns.controller');
 const QuotaController = require('../../email-management/controllers/quota.controller');
 const GroupCatalogController = require('../../marketing/controllers/groupCatalog.controller');
+const MarketingController = require('../../marketing/controllers/marketing.controller');
 
 // Auth guard mirroring marketing.route.js cleanly
 const lead_marketing_auth = async (req, res, next) => {
@@ -44,6 +45,7 @@ router.use(lead_marketing_auth);
 // Meta & Live Masters
 router.get('/meta', crmCtrl.getLeadMarketingMeta);
 router.get('/email-quota', QuotaController.getOverview);
+router.get('/whatsapp-quota', MarketingController.getWhatsAppQuotaOverview);
 
 // Overview, 3 Primary Segment Dashboards & Multi-Level Geo Map
 router.get('/dashboards/overview', analyticsCtrl.getOverviewDashboard);

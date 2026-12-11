@@ -29,6 +29,10 @@ export default function QuotaManagement() {
   const [waTopupAmount, setWaTopupAmount] = useState("1000");
   const [waTopupNote, setWaTopupNote] = useState("Meta WhatsApp Credits Top-Up");
   const [waLimitInput, setWaLimitInput] = useState("0");
+  const [waDailyLimitInput, setWaDailyLimitInput] = useState("0");
+  const [waSplitEnabled, setWaSplitEnabled] = useState(false);
+  const [waEpcAllocInput, setWaEpcAllocInput] = useState("0");
+  const [waLeadAllocInput, setWaLeadAllocInput] = useState("0");
   const [waTopupUrlInput, setWaTopupUrlInput] = useState("https://business.facebook.com/billing_hub/accounts");
   const [waSaving, setWaSaving] = useState(false);
   const [waPack, setWaPack] = useState("5000");
@@ -68,9 +72,15 @@ export default function QuotaManagement() {
     try {
       const wRes = await marketingHttp.get("/whatsapp-quota");
       if (wRes.data?.success && wRes.data?.data) {
-        setWaQuota(wRes.data.data);
-        setWaLimitInput(String(wRes.data.data.allocated_limit ?? 0));
-        setWaTopupUrlInput(wRes.data.data.topup_url || "https://business.facebook.com/billing_hub/accounts");
+        const wq = wRes.data.data;
+        setWaQuota(wq);
+        setWaLimitInput(String(wq.allocated_limit ?? 0));
+        setWaDailyLimitInput(String(wq.daily_limit ?? 0));
+        setWaSplitEnabled(Boolean(wq.is_panel_split_enabled));
+        setWaEpcAllocInput(String(wq.panel_allocations?.epc_marketing?.allocated_limit ?? 0));
+        setWaLeadAllocInput(String(wq.panel_allocations?.lead_marketing?.allocated_limit ?? 0));
+        const safeWaUrl = (wq.topup_url && !/example\.com/i.test(wq.topup_url)) ? wq.topup_url : "https://business.facebook.com/billing_hub/accounts";
+        setWaTopupUrlInput(safeWaUrl);
       }
     } catch (_) {
       // Optional WhatsApp quota
@@ -101,15 +111,32 @@ export default function QuotaManagement() {
 
   const handleWaConfigSave = async (e) => {
     e.preventDefault();
+    const totalWa = Math.max(0, Number(waLimitInput || 0));
+    const epcWa = Math.max(0, Number(waEpcAllocInput || 0));
+    const leadWa = Math.max(0, Number(waLeadAllocInput || 0));
+    if (waSplitEnabled && totalWa > 0 && epcWa + leadWa > totalWa) {
+      setMessage({
+        type: "error",
+        text: `WhatsApp EPC (${epcWa.toLocaleString()}) + Lead (${leadWa.toLocaleString()}) cannot exceed total limit (${totalWa.toLocaleString()}).`
+      });
+      return;
+    }
     try {
       setWaSaving(true);
       const res = await marketingHttp.put("/whatsapp-quota/config", {
-        allocated_limit: Number(waLimitInput || 0),
+        allocated_limit: totalWa,
+        monthly_limit: totalWa,
+        daily_limit: Math.max(0, Number(waDailyLimitInput || 0)),
+        is_panel_split_enabled: waSplitEnabled,
+        panel_allocations: {
+          epc_marketing: { allocated_limit: epcWa },
+          lead_marketing: { allocated_limit: leadWa }
+        },
         topup_url: waTopupUrlInput
       });
       if (res.data?.success) {
         setWaQuota(res.data.data);
-        setMessage({ type: "success", text: "WhatsApp quota config updated." });
+        setMessage({ type: "success", text: "WhatsApp quota config & panel split updated." });
       }
     } catch (err) {
       setMessage({ type: "error", text: err?.response?.data?.message || err.message });
@@ -360,6 +387,37 @@ export default function QuotaManagement() {
             </div>
 
             <form onSubmit={handleSave} className="space-y-3.5 text-xs">
+              {editingQuota.provider === "resend" && (
+                <div className="p-2.5 rounded-xl bg-blue-50/70 border border-blue-200 space-y-1.5">
+                  <div className="font-bold text-blue-900 text-[11px]">Quick Resend Plan Presets</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      { label: "Free (100/d • 3k/mo)", plan_name: "Resend Free Plan (100/day • 3,000/month)", plan_tier: "free", daily_limit: 100, monthly_limit: 3000, low_quota_threshold: 20 },
+                      { label: "Pro (50k/mo)", plan_name: "Resend Pro Plan (50,000/month)", plan_tier: "paid", daily_limit: 0, monthly_limit: 50000, low_quota_threshold: 1000 },
+                      { label: "Scale (100k/mo)", plan_name: "Resend Scale Plan (100,000/month)", plan_tier: "paid", daily_limit: 0, monthly_limit: 100000, low_quota_threshold: 2000 }
+                    ].map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() =>
+                          setForm((prev) => ({
+                            ...prev,
+                            plan_name: preset.plan_name,
+                            plan_tier: preset.plan_tier,
+                            daily_limit: preset.daily_limit,
+                            monthly_limit: preset.monthly_limit,
+                            low_quota_threshold: preset.low_quota_threshold,
+                            reset_period: "monthly"
+                          }))
+                        }
+                        className="px-2 py-1 rounded-lg bg-white hover:bg-blue-100 border border-blue-200 text-blue-800 font-semibold text-[11px] cursor-pointer"
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div>
                 <label className="font-semibold text-slate-700 block mb-1">Plan Label</label>
                 <input
@@ -529,24 +587,73 @@ export default function QuotaManagement() {
             </form>
 
             <form onSubmit={handleWaConfigSave} className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">
-              <div className="text-xs font-bold text-slate-800">WhatsApp Allocated Limit &amp; Meta Billing URL</div>
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="number"
-                  min="0"
-                  value={waLimitInput}
-                  onChange={(e) => setWaLimitInput(e.target.value)}
-                  placeholder="Total Limit (0 = Unlimited)"
-                  className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold"
-                />
-                <input
-                  type="url"
-                  value={waTopupUrlInput}
-                  onChange={(e) => setWaTopupUrlInput(e.target.value)}
-                  placeholder="Meta Billing URL"
-                  className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs"
-                />
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-bold text-slate-800">WhatsApp Limits, Panel Split &amp; Meta Billing URL</div>
+                <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={waSplitEnabled}
+                    onChange={(e) => setWaSplitEnabled(e.target.checked)}
+                    className="rounded border-slate-300 text-emerald-600"
+                  />
+                  Panel Split
+                </label>
               </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-[10px] font-semibold text-slate-500 block mb-0.5">Monthly / Total Limit (0 = Unlimited)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={waLimitInput}
+                    onChange={(e) => setWaLimitInput(e.target.value)}
+                    placeholder="Total Limit (0 = Unlimited)"
+                    className="w-full px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-semibold text-slate-500 block mb-0.5">Daily Cap (0 = Unlimited)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={waDailyLimitInput}
+                    onChange={(e) => setWaDailyLimitInput(e.target.value)}
+                    placeholder="Daily Limit"
+                    className="w-full px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-bold"
+                  />
+                </div>
+              </div>
+              {waSplitEnabled && (
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-[10px] font-semibold text-slate-500 block mb-0.5">EPC Marketing Allocation</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={waEpcAllocInput}
+                      onChange={(e) => setWaEpcAllocInput(e.target.value)}
+                      className="w-full px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-semibold text-slate-500 block mb-0.5">Lead Marketing Allocation</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={waLeadAllocInput}
+                      onChange={(e) => setWaLeadAllocInput(e.target.value)}
+                      className="w-full px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-bold"
+                    />
+                  </div>
+                </div>
+              )}
+              <input
+                type="url"
+                value={waTopupUrlInput}
+                onChange={(e) => setWaTopupUrlInput(e.target.value)}
+                placeholder="Meta Billing URL"
+                className="w-full px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs"
+              />
               <button
                 type="submit"
                 disabled={waSaving}
@@ -588,7 +695,13 @@ export default function QuotaManagement() {
                 ))}
               </div>
               <a
-                href={waQuota.topup_url || waTopupUrlInput || "https://business.facebook.com/billing_hub/accounts"}
+                href={
+                  (waQuota.topup_url && !/example\.com/i.test(waQuota.topup_url))
+                    ? waQuota.topup_url
+                    : (waTopupUrlInput && !/example\.com/i.test(waTopupUrlInput))
+                    ? waTopupUrlInput
+                    : "https://business.facebook.com/billing_hub/accounts"
+                }
                 target="_blank"
                 rel="noreferrer"
                 className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5"

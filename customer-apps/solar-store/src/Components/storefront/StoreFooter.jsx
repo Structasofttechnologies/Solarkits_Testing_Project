@@ -10,7 +10,8 @@ import {
   FiSun,
   FiZap,
   FiLock,
-  FiCheckCircle
+  FiCheckCircle,
+  FiLinkedin
 } from "react-icons/fi";
 import logo from "@/assets/images/logo.png";
 
@@ -92,6 +93,18 @@ export default function StoreFooter() {
                 <FiMail className="text-primary" />
                 <span>Email: <strong>support@solarkits.in</strong></span>
               </p>
+              <div className="pt-1">
+                <a
+                  href="https://www.linkedin.com/in/solarkits-energy"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="SolarKits LinkedIn"
+                  className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-[#0A66C2] hover:bg-[#0A66C2]/10 hover:text-[#0A66C2] transition-colors"
+                >
+                  <FiLinkedin size={15} className="text-[#0A66C2]" />
+                  <span>LinkedIn</span>
+                </a>
+              </div>
             </div>
           </div>
 

@@ -81,7 +81,9 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
       ? epcDistrictPool[0]
       : (selectedDistrict && (!selectedDistrict.state_id || String(selectedDistrict.state_id) === activeEpcStateId)
         ? selectedDistrict
-        : user?.primaryLocation?.district || null));
+        : (user?.primaryLocation?.district && (!user.primaryLocation.district.state_id || String(user.primaryLocation.district.state_id) === activeEpcStateId)
+          ? user.primaryLocation.district
+          : null)));
 
   // 🔒 Lock EPC contractor state strictly to their registered GSTIN state(s),
   // while allowing any district within that registered state for ordering
@@ -334,7 +336,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
             <DropdownWithSearchInput
               value={selectedState?.id || selectedState?._id || ""}
               onChange={(val) => {
-                if (isEpcUser) return;
+                if (isEpcUser && stateOptions.length <= 1) return;
                 const found = statesList.find(s => (s.id || s._id) === val);
                 if (found) {
                   handleLocationChange(found, null);

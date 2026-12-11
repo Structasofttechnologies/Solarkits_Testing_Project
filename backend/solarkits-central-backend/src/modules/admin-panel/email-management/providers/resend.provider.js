@@ -96,6 +96,14 @@ class ResendProvider {
 
       const res = await this._request('POST', '/emails', apiKey, payload);
       const isSuccess = res.statusCode >= 200 && res.statusCode < 300;
+      if (isSuccess && res.headers) {
+        try {
+          const { recordResendQuotaHeaders } = require('../services/liveTelemetry.service');
+          if (typeof recordResendQuotaHeaders === 'function') {
+            recordResendQuotaHeaders(res.headers);
+          }
+        } catch (_) {}
+      }
       return {
         success: isSuccess,
         messageId: res.body?.id || null,
@@ -135,9 +143,9 @@ class ResendProvider {
           });
           res.on('end', () => {
             try {
-              resolve({ statusCode: res.statusCode, body: raw ? JSON.parse(raw) : {} });
+              resolve({ statusCode: res.statusCode, headers: res.headers || {}, body: raw ? JSON.parse(raw) : {} });
             } catch (_) {
-              resolve({ statusCode: res.statusCode, body: { raw } });
+              resolve({ statusCode: res.statusCode, headers: res.headers || {}, body: { raw } });
             }
           });
         }

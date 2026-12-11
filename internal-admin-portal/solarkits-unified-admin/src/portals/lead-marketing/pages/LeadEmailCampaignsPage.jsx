@@ -23,6 +23,7 @@ import {
   SEGMENT_LABELS,
   SEGMENT_BADGE_COLORS
 } from '../services/leadMarketingApi';
+import { marketingHttp } from '../../admin/pages/marketing/services/marketingApi';
 import {
   DEFAULT_EXECUTIVE_CREATIVE,
   COLOR_PALETTES,
@@ -148,9 +149,10 @@ export default function LeadEmailCampaignsPage() {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [metaRes, cmpRes] = await Promise.all([
+      const [metaRes, cmpRes, wizardCmpRes] = await Promise.all([
         leadMarketingHttp.get('/meta'),
-        leadMarketingHttp.get('/campaigns')
+        leadMarketingHttp.get('/campaigns'),
+        marketingHttp.get('/campaigns?panel=lead_marketing').catch(() => ({ data: { success: false, data: [] } }))
       ]);
       if (metaRes.data?.success && metaRes.data?.data) {
         const md = metaRes.data.data;
@@ -257,9 +259,30 @@ export default function LeadEmailCampaignsPage() {
           }
         }
       }
-      if (cmpRes.data?.success) {
-        setCampaigns(cmpRes.data.data || []);
-      }
+      const legacyList = cmpRes.data?.success ? (cmpRes.data.data || []) : [];
+      const wizardList = wizardCmpRes?.data?.success && Array.isArray(wizardCmpRes.data.data)
+        ? wizardCmpRes.data.data.map((mc) => ({
+            ...mc,
+            _source: 'wizard',
+            channel: mc.campaign_type || 'both',
+            subject: mc.email_subject || mc.subject || '',
+            campaign_category: mc.campaign_objective || 'Lead Campaign',
+            total_target_leads: mc.total_recipients || mc.target_messages || 0,
+            sent_count: mc.metrics?.total_sent || 0,
+            delivered_count: mc.metrics?.delivered || 0,
+            failed_count: mc.metrics?.failed || 0,
+            unique_opens_count: mc.metrics?.opened || 0,
+            unique_clicks_count: mc.metrics?.clicked || 0,
+            conversions_count: mc.metrics?.converted || 0,
+            target_primary_segments: mc.target_primary_segments || [],
+            state_names: mc.state_names || [],
+            cluster_names: mc.cluster_names || [],
+          }))
+        : [];
+      const merged = [...wizardList, ...legacyList].sort(
+        (a, b) => new Date(b.created_at || b.updated_at || 0) - new Date(a.created_at || a.updated_at || 0)
+      );
+      setCampaigns(merged);
     } catch (err) {
       setBanner({ type: 'error', text: extractError(err, 'Failed loading lead campaigns') });
     } finally {

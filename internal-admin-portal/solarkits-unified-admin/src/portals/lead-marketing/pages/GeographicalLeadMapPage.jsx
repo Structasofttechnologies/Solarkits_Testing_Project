@@ -258,7 +258,7 @@ export default function GeographicalLeadMapPage() {
     };
 
     const qs = new URLSearchParams();
-    qs.set('create', '1');
+    qs.set('from_territory', '1');
     if (prefill.country_name) qs.set('country_name', prefill.country_name);
     if (prefill.state_name) qs.set('state_name', prefill.state_name);
     if (prefill.cluster_name) qs.set('cluster_name', prefill.cluster_name);
@@ -267,7 +267,7 @@ export default function GeographicalLeadMapPage() {
     if (prefill.group_name) qs.set('group', prefill.group_name);
 
     setLeadModalInfo(null);
-    navigate(`/lead-marketing-panel/campaigns?${qs.toString()}`, {
+    navigate(`/lead-marketing-panel/create-campaign?${qs.toString()}`, {
       state: { territoryPrefill: prefill }
     });
   };

@@ -11,11 +11,31 @@ const { india_solarshop_db: db } = require('../../config/databases');
  * Collection: region_payment_configs
  */
 const schema = new mongoose.Schema({
-  // ── Geography (State + District) ──────────────────────────────────────────
+  // ── Geography (Multi-State + Multi-Cluster, with legacy single State/District fallback) ──
+  state_ids: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'geolocation_level_1',
+  }],
+  state_names: [{
+    type: String,
+    trim: true,
+  }],
+  cluster_ids: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'franchisee_clusters',
+  }],
+  cluster_names: [{
+    type: String,
+    trim: true,
+  }],
+  district_ids: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'geolocation_level_2',
+  }],
   state_id: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'geolocation_level_1',
-    required: true,
+    default: null,
   },
   state_name: {
     type: String,
@@ -25,7 +45,7 @@ const schema = new mongoose.Schema({
   district_id: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'geolocation_level_2',
-    required: true,
+    default: null,
   },
   district_name: {
     type: String,
@@ -88,8 +108,10 @@ const schema = new mongoose.Schema({
   toObject: { virtuals: true },
 });
 
-// One config per state + district (unique, active or not)
-schema.index({ state_id: 1, district_id: 1 }, { unique: true });
+schema.index({ state_ids: 1 });
+schema.index({ cluster_ids: 1 });
+schema.index({ district_ids: 1 });
+schema.index({ state_id: 1, district_id: 1 });
 schema.index({ is_active: 1 });
 schema.index({ payment_mode: 1 });
 

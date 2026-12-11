@@ -21,7 +21,8 @@ import {
   FaUserTie,
   FaFileExport,
   FaCog,
-  FaCoins
+  FaCoins,
+  FaWhatsapp
 } from "react-icons/fa";
 
 const LeadOverviewPage = lazy(() => import("../pages/LeadOverviewPage"));
@@ -29,6 +30,7 @@ const CentralLeadDatabasePage = lazy(() => import("../pages/CentralLeadDatabaseP
 const SegmentDashboardPage = lazy(() => import("../pages/SegmentDashboardPage"));
 const GeographicalLeadMapPage = lazy(() => import("../pages/GeographicalLeadMapPage"));
 const LeadEmailCampaignsPage = lazy(() => import("../pages/LeadEmailCampaignsPage"));
+const CampaignsListPage = lazy(() => import("../../admin/pages/marketing/CampaignsListPage"));
 const CreateCampaignWizard = lazy(() => import("../../admin/pages/marketing/CreateCampaignWizard"));
 const CampaignAnalyticsAndGeoPage = lazy(() => import("../pages/CampaignAnalyticsAndGeoPage"));
 const OverallConversionDashboardPage = lazy(() => import("../pages/OverallConversionDashboardPage"));
@@ -36,6 +38,7 @@ const BdeFollowUpTrackingPage = lazy(() => import("../pages/BdeFollowUpTrackingP
 const LeadReportsExportPage = lazy(() => import("../pages/LeadReportsExportPage"));
 const LeadMarketingSettingsPage = lazy(() => import("../pages/LeadMarketingSettingsPage"));
 const EmailQuotaOverviewPage = lazy(() => import("../../admin/pages/email-management/EmailQuotaOverviewPage"));
+const WhatsAppQuotaPage = lazy(() => import("../../admin/pages/marketing/WhatsAppQuotaPage"));
 
 /* Complete 14-Module Admin Sidebar Menu (FRD Section 3) */
 const menus = [
@@ -121,6 +124,12 @@ const menus = [
       icon: <FaCoins />,
       path: "/lead-marketing-panel/email-quota",
       unique_id: "LM_EMAIL_QUOTA"
+    },
+    {
+      name: "15 WhatsApp Quota & Credits",
+      icon: <FaWhatsapp />,
+      path: "/lead-marketing-panel/whatsapp-quota",
+      unique_id: "LM_WA_QUOTA"
     },
     {
       name: "15 Marketing Settings",
@@ -275,7 +284,7 @@ export default function LeadMarketingDashboardPortal() {
                   />
                   <Route
                     path="/campaigns"
-                    element={<Suspense fallback={<Loader text="Loading Campaigns..." />}><LeadEmailCampaignsPage /></Suspense>}
+                    element={<Suspense fallback={<Loader text="Loading Campaigns..." />}><CampaignsListPage panelMode="lead_marketing" /></Suspense>}
                   />
                   <Route
                     path="/create-campaign"
@@ -316,6 +325,10 @@ export default function LeadMarketingDashboardPortal() {
                   <Route
                     path="/email-quota"
                     element={<Suspense fallback={<Loader text="Loading Email Quota Overview..." />}><EmailQuotaOverviewPage panelLabel="Lead Marketing" /></Suspense>}
+                  />
+                  <Route
+                    path="/whatsapp-quota"
+                    element={<Suspense fallback={<Loader text="Loading WhatsApp Quota..." />}><WhatsAppQuotaPage panelLabel="Lead Marketing" /></Suspense>}
                   />
                   <Route path="*" element={<Navigate to="/lead-marketing-panel/dashboard" replace />} />
                 </Routes>

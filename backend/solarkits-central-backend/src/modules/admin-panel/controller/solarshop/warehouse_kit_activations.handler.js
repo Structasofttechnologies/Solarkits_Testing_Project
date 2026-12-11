@@ -184,7 +184,8 @@ const getCompanyMarginGstConfig = async (comboKitId, warehouseId) => {
  */
 const get_warehouse_kit_activations = async (req, res) => {
     try {
-        const { warehouse_id, country_id, kit_type } = req.query;
+        const { warehouse_id, country_id, kit_type, lite } = req.query;
+        const isLite = lite === 'true' || lite === '1';
         const query = { deleted_at: null };
 
         if (warehouse_id) {
@@ -282,28 +283,45 @@ const get_warehouse_kit_activations = async (req, res) => {
             }
         }
 
-        // Enrich each activation with SKU price status info and margin status info
-        const data = [];
-        for (const a of filteredActivations) {
+        // Enrich each activation with margin/GST info via bulk Map lookup (avoids N+1 Atlas queries)
+        const kitIdsForMargin = [...new Set(filteredActivations.map(a => a.combo_kit_id?._id?.toString()).filter(Boolean))];
+        const whIdsForMargin = [...new Set(filteredActivations.map(a => (a.warehouse_id?._id || a.warehouse_id)?.toString()).filter(Boolean))];
+
+        const [coreMargins, indiaMargins] = (kitIdsForMargin.length > 0 && whIdsForMargin.length > 0)
+            ? await Promise.all([
+                CompanyMarginCore.find({
+                    combo_kit_id: { $in: kitIdsForMargin },
+                    warehouse_id: { $in: whIdsForMargin },
+                    deleted_at: null,
+                }).select('combo_kit_id warehouse_id gst_rate').lean().catch(() => []),
+                CompanyMarginIndia.find({
+                    combo_kit_id: { $in: kitIdsForMargin },
+                    warehouse_id: { $in: whIdsForMargin },
+                    deleted_at: null,
+                }).select('combo_kit_id warehouse_id gst_rate').lean().catch(() => []),
+            ])
+            : [[], []];
+
+        const marginMap = new Map();
+        [...coreMargins, ...indiaMargins].forEach((m) => {
+            const key = `${m.combo_kit_id?.toString()}_${m.warehouse_id?.toString()}`;
+            if (!marginMap.has(key)) marginMap.set(key, m);
+        });
+
+        const data = filteredActivations.map((a) => {
             const kit = a.combo_kit_id;
-            let skuPriceInfo = null;
-            let isMarginConfigured = false;
-            let gstConfig = { isConfigured: false, gst_rate: null };
-            if (kit && a.warehouse_id) {
-                const whId = a.warehouse_id._id || a.warehouse_id;
-                skuPriceInfo = await checkAllSkusHavePrices(kit, whId);
-                isMarginConfigured = await checkCompanyMarginIsSet(kit._id, whId);
-                gstConfig = await getCompanyMarginGstConfig(kit._id, whId);
-            }
-            data.push({
+            const whId = (a.warehouse_id?._id || a.warehouse_id)?.toString();
+            const marginDoc = (kit && whId) ? marginMap.get(`${kit._id?.toString()}_${whId}`) : null;
+            const gstRate = marginDoc?.gst_rate ?? null;
+            return {
                 ...a,
                 id: a._id,
-                sku_price_info: skuPriceInfo,
-                is_margin_configured: isMarginConfigured,
-                is_gst_configured: gstConfig.isConfigured,
-                gst_rate: gstConfig.gst_rate,
-            });
-        }
+                sku_price_info: isLite ? null : null,
+                is_margin_configured: Boolean(marginDoc),
+                is_gst_configured: gstRate !== null && gstRate !== undefined,
+                gst_rate: gstRate,
+            };
+        });
 
         res.status(200).json({ status: 'success', data });
     } catch (error) {

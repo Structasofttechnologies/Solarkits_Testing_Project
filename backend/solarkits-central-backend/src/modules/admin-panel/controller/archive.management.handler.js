@@ -315,8 +315,14 @@ exports.get_archived_entity_detail = async (req, res) => {
     if (entityType === 'epc_account') {
       const [orderAgg, bdeDoc, resellerDoc] = await Promise.all([
         EpcOrder.aggregate([
-          { $match: { account_id: new mongoose.Types.ObjectId(id), deleted_at: null } },
-          { $group: { _id: null, count: { $sum: 1 }, total_amount: { $sum: { $ifNull: ['$total_amount', 0] } } } },
+          { $match: { epc_id: new mongoose.Types.ObjectId(id), order_status: { $ne: 'cancelled' } } },
+          {
+            $group: {
+              _id: null,
+              count: { $sum: 1 },
+              total_paise: { $sum: { $ifNull: ['$grand_total_paise', 0] } },
+            },
+          },
         ]),
         doc.onboarded_by_bde_id ? BDEProfile.findById(doc.onboarded_by_bde_id).select('full_name bde_id email mobile_number').lean() : null,
         (doc.primary_reseller_id || doc.onboarded_by_reseller_id)
@@ -325,7 +331,7 @@ exports.get_archived_entity_detail = async (req, res) => {
       ]);
       orderSummary = {
         total_orders: orderAgg[0]?.count || 0,
-        total_order_value_inr: orderAgg[0]?.total_amount || 0,
+        total_order_value_inr: Math.round((orderAgg[0]?.total_paise || 0) / 100),
       };
       onboardedBy = { bde: bdeDoc, reseller: resellerDoc };
     } else if (entityType === 'reseller') {
@@ -418,6 +424,10 @@ exports.archive_entity = async (req, res) => {
     });
 
     await Model.updateOne({ _id: id }, update);
+    try {
+      const { invalidateDashboardCaches } = require('./main.dashboard.controller');
+      if (typeof invalidateDashboardCaches === 'function') invalidateDashboardCaches();
+    } catch (_) {}
 
     return res.status(200).json({
       status: 'success',
@@ -457,6 +467,10 @@ exports.restore_entity = async (req, res) => {
     });
 
     await Model.updateOne({ _id: id }, update);
+    try {
+      const { invalidateDashboardCaches } = require('./main.dashboard.controller');
+      if (typeof invalidateDashboardCaches === 'function') invalidateDashboardCaches();
+    } catch (_) {}
 
     return res.status(200).json({
       status: 'success',
@@ -501,6 +515,10 @@ exports.permanent_delete_entity = async (req, res) => {
     }
 
     await Model.deleteOne({ _id: id });
+    try {
+      const { invalidateDashboardCaches } = require('./main.dashboard.controller');
+      if (typeof invalidateDashboardCaches === 'function') invalidateDashboardCaches();
+    } catch (_) {}
 
     return res.status(200).json({
       status: 'success',
@@ -694,6 +712,10 @@ exports.approve_archive_request = async (req, res) => {
     });
 
     await Model.updateOne({ _id: reqDoc.entity_id }, update);
+    try {
+      const { invalidateDashboardCaches } = require('./main.dashboard.controller');
+      if (typeof invalidateDashboardCaches === 'function') invalidateDashboardCaches();
+    } catch (_) {}
 
     reqDoc.status = 'approved';
     reqDoc.reviewed_by_id = req.user?.id ? String(req.user.id) : null;

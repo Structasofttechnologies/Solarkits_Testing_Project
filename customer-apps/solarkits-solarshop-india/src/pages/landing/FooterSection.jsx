@@ -3,7 +3,7 @@ import logo from "../../assets/images/logo.png";
 import { FiLinkedin, FiTwitter, FiFacebook, FiInstagram, FiPhone, FiMail, FiMapPin } from "react-icons/fi";
 
 const SOCIAL_ICONS = [
-  { icon: FiLinkedin, label: "LinkedIn", color: "#0077b5" },
+  { icon: FiLinkedin, label: "LinkedIn", color: "#0077b5", url: "https://www.linkedin.com/in/solarkits-energy" },
   { icon: FiTwitter, label: "Twitter", color: "#1da1f2" },
   { icon: FiFacebook, label: "Facebook", color: "#4267b2" },
   { icon: FiInstagram, label: "Instagram", color: "#e1306c" },

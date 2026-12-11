@@ -7,9 +7,70 @@
  */
 
 const mongoose = require('mongoose');
-const { RegionPaymentConfig, EpcOrder, FpoOrder, SolarShopSettings } = require('../models/india_solarshop_db');
+const { RegionPaymentConfig, EpcOrder, FpoOrder, SolarShopSettings, FranchiseeCluster } = require('../models/india_solarshop_db');
 const { GeoLevel1, GeoLevel2 } = require('../models/geolocation_db');
 const { resolveBankNameFromIfsc } = require('../utils/ifsc.bank.resolver');
+
+// Drop legacy unique index { state_id: 1, district_id: 1 } once so multi-cluster rules never hit null-key E11000
+let legacyIndexChecked = false;
+async function ensureLegacyRegionIndexDropped() {
+  if (legacyIndexChecked) return;
+  legacyIndexChecked = true;
+  try {
+    const indexes = await RegionPaymentConfig.collection.indexes();
+    const legacyUnique = indexes.find(
+      (idx) => idx.unique && idx.key && idx.key.state_id === 1 && idx.key.district_id === 1
+    );
+    if (legacyUnique) {
+      await RegionPaymentConfig.collection.dropIndex(legacyUnique.name);
+      console.log('[RegionPaymentConfig] Dropped legacy unique index:', legacyUnique.name);
+    }
+  } catch (err) {
+    // Non-fatal
+  }
+}
+
+async function resolveClusterGeoPayload(rawStateIds = [], rawClusterIds = []) {
+  const clusterObjectIds = [...new Set(
+    (Array.isArray(rawClusterIds) ? rawClusterIds : [])
+      .filter((id) => id && mongoose.Types.ObjectId.isValid(id))
+      .map((id) => String(id))
+  )].map((id) => new mongoose.Types.ObjectId(id));
+
+  const clusters = clusterObjectIds.length > 0
+    ? await FranchiseeCluster.find({ _id: { $in: clusterObjectIds }, deleted_at: null }).lean()
+    : [];
+
+  const stateIdSet = new Set(
+    (Array.isArray(rawStateIds) ? rawStateIds : [])
+      .filter((id) => id && mongoose.Types.ObjectId.isValid(id))
+      .map((id) => String(id))
+  );
+  clusters.forEach((c) => {
+    if (c.state_id) stateIdSet.add(String(c.state_id));
+  });
+
+  const stateObjectIds = Array.from(stateIdSet).map((id) => new mongoose.Types.ObjectId(id));
+  const states = stateObjectIds.length > 0
+    ? await GeoLevel1.find({ _id: { $in: stateObjectIds } }).select('name').lean()
+    : [];
+  const stateNameMap = new Map(states.map((s) => [String(s._id), s.name]));
+
+  const districtIdSet = new Set();
+  clusters.forEach((c) => {
+    (c.district_ids || []).forEach((dId) => {
+      if (dId) districtIdSet.add(String(dId));
+    });
+  });
+
+  return {
+    state_ids: stateObjectIds,
+    state_names: stateObjectIds.map((id) => stateNameMap.get(String(id))).filter(Boolean),
+    cluster_ids: clusters.map((c) => c._id),
+    cluster_names: clusters.map((c) => c.cluster_name).filter(Boolean),
+    district_ids: Array.from(districtIdSet).map((id) => new mongoose.Types.ObjectId(id)),
+  };
+}
 
 // ── 1. LIST REGION CONFIGS (Admin) ───────────────────────────────────────────
 const list_configs = async (req, res) => {
@@ -18,6 +79,7 @@ const list_configs = async (req, res) => {
       page = 1,
       limit = 20,
       state_id,
+      cluster_id,
       district_id,
       payment_mode,
       is_active,
@@ -26,10 +88,17 @@ const list_configs = async (req, res) => {
 
     const query = {};
     if (state_id && mongoose.Types.ObjectId.isValid(state_id)) {
-      query.state_id = new mongoose.Types.ObjectId(state_id);
+      const sObj = new mongoose.Types.ObjectId(state_id);
+      query.$and = query.$and || [];
+      query.$and.push({ $or: [{ state_ids: sObj }, { state_id: sObj }] });
+    }
+    if (cluster_id && mongoose.Types.ObjectId.isValid(cluster_id)) {
+      query.cluster_ids = new mongoose.Types.ObjectId(cluster_id);
     }
     if (district_id && mongoose.Types.ObjectId.isValid(district_id)) {
-      query.district_id = new mongoose.Types.ObjectId(district_id);
+      const dObj = new mongoose.Types.ObjectId(district_id);
+      query.$and = query.$and || [];
+      query.$and.push({ $or: [{ district_ids: dObj }, { district_id: dObj }] });
     }
     if (payment_mode && ['offline', 'online', 'both'].includes(payment_mode)) {
       query.payment_mode = payment_mode;
@@ -39,10 +108,15 @@ const list_configs = async (req, res) => {
     }
     if (search && search.trim()) {
       const searchRegex = new RegExp(search.trim(), 'i');
-      query.$or = [
-        { state_name: searchRegex },
-        { district_name: searchRegex },
-      ];
+      query.$and = query.$and || [];
+      query.$and.push({
+        $or: [
+          { state_name: searchRegex },
+          { state_names: searchRegex },
+          { cluster_names: searchRegex },
+          { district_name: searchRegex },
+        ],
+      });
     }
 
     const pageNum = Math.max(1, parseInt(page, 10));
@@ -52,6 +126,8 @@ const list_configs = async (req, res) => {
     const [total, rows] = await Promise.all([
       RegionPaymentConfig.countDocuments(query),
       RegionPaymentConfig.find(query)
+        .populate({ path: 'state_ids', model: GeoLevel1, select: 'name is_active' })
+        .populate({ path: 'cluster_ids', model: FranchiseeCluster, select: 'cluster_name cluster_code state_id state_name district_ids is_active' })
         .populate({ path: 'state_id', model: GeoLevel1, select: 'name is_active' })
         .populate({ path: 'district_id', model: GeoLevel2, select: 'name is_active' })
         .sort({ updated_at: -1, created_at: -1 })
@@ -103,7 +179,10 @@ const get_config_by_id = async (req, res) => {
 // ── 3. CREATE REGION CONFIG (Admin) ──────────────────────────────────────────
 const create_config = async (req, res) => {
   try {
+    await ensureLegacyRegionIndexDropped();
     const {
+      state_ids,
+      cluster_ids,
       state_id,
       state_name,
       district_id,
@@ -117,17 +196,67 @@ const create_config = async (req, res) => {
       is_active = true,
     } = req.body;
 
-    if (!state_id || !mongoose.Types.ObjectId.isValid(state_id)) {
-      return res.status(400).json({ status: 'error', message: 'Valid state_id is required' });
-    }
-    if (!district_id || !mongoose.Types.ObjectId.isValid(district_id)) {
-      return res.status(400).json({ status: 'error', message: 'Valid district_id is required' });
-    }
     if (!['offline', 'online', 'both'].includes(payment_mode)) {
       return res.status(400).json({ status: 'error', message: 'payment_mode must be offline, online, or both' });
     }
 
-    // Check for existing configuration for this state + district
+    const isClusterMode = Array.isArray(cluster_ids) && cluster_ids.length > 0;
+    const isOnline = payment_mode === 'online' || payment_mode === 'both';
+    const isOffline = payment_mode === 'offline' || payment_mode === 'both';
+
+    if (isClusterMode) {
+      const geo = await resolveClusterGeoPayload(state_ids, cluster_ids);
+      if (geo.cluster_ids.length === 0) {
+        return res.status(400).json({ status: 'error', message: 'Please select at least one valid Cluster' });
+      }
+
+      const existingOverlap = await RegionPaymentConfig.findOne({
+        cluster_ids: { $in: geo.cluster_ids },
+      }).lean();
+      if (existingOverlap) {
+        const overlappingNames = (existingOverlap.cluster_names || []).filter((n) => geo.cluster_names.includes(n));
+        return res.status(409).json({
+          status: 'error',
+          message: `A payment configuration already exists for cluster(s): ${overlappingNames.join(', ') || 'selected cluster'}. Please edit the existing rule.`,
+          existing_id: existingOverlap._id,
+        });
+      }
+
+      const newConfig = new RegionPaymentConfig({
+        state_ids: geo.state_ids,
+        state_names: geo.state_names,
+        cluster_ids: geo.cluster_ids,
+        cluster_names: geo.cluster_names,
+        district_ids: geo.district_ids,
+        state_id: geo.state_ids[0] || null,
+        state_name: geo.state_names.join(', ') || null,
+        payment_mode,
+        online_enabled: online_enabled !== undefined ? Boolean(online_enabled) : isOnline,
+        offline_enabled: offline_enabled !== undefined ? Boolean(offline_enabled) : isOffline,
+        offline_requires_accounts_verification: Boolean(offline_requires_accounts_verification),
+        offline_requires_admin_approval: Boolean(offline_requires_admin_approval),
+        applies_to: Array.isArray(applies_to) && applies_to.length > 0 ? applies_to : ['epc_order', 'fpo_order', 'loose_order'],
+        is_active: Boolean(is_active),
+        created_by: req.user?._id || req.user?.id || null,
+        updated_by: req.user?._id || req.user?.id || null,
+      });
+
+      await newConfig.save();
+      return res.status(201).json({
+        status: 'success',
+        message: 'Region payment configuration created successfully',
+        data: newConfig,
+      });
+    }
+
+    if (!state_id || !mongoose.Types.ObjectId.isValid(state_id)) {
+      return res.status(400).json({ status: 'error', message: 'Please select at least one State and Cluster' });
+    }
+    if (!district_id || !mongoose.Types.ObjectId.isValid(district_id)) {
+      return res.status(400).json({ status: 'error', message: 'Valid district_id or cluster_ids is required' });
+    }
+
+    // Legacy fallback: State + District
     const existing = await RegionPaymentConfig.findOne({ state_id, district_id });
     if (existing) {
       return res.status(409).json({
@@ -137,7 +266,6 @@ const create_config = async (req, res) => {
       });
     }
 
-    // Resolve state/district names if not provided
     let resolvedStateName = state_name;
     let resolvedDistrictName = district_name;
     if (!resolvedStateName) {
@@ -149,10 +277,10 @@ const create_config = async (req, res) => {
       if (dt) resolvedDistrictName = dt.name;
     }
 
-    const isOnline = payment_mode === 'online' || payment_mode === 'both';
-    const isOffline = payment_mode === 'offline' || payment_mode === 'both';
-
     const newConfig = new RegionPaymentConfig({
+      state_ids: [state_id],
+      state_names: resolvedStateName ? [resolvedStateName] : [],
+      district_ids: [district_id],
       state_id,
       state_name: resolvedStateName,
       district_id,
@@ -178,7 +306,7 @@ const create_config = async (req, res) => {
   } catch (error) {
     console.error('[RegionPaymentConfig] create_config error:', error);
     if (error.code === 11000) {
-      return res.status(409).json({ status: 'error', message: 'Duplicate configuration for this state and district' });
+      return res.status(409).json({ status: 'error', message: 'Duplicate configuration for this region' });
     }
     return res.status(500).json({ status: 'error', message: 'Failed to create payment configuration' });
   }
@@ -187,6 +315,7 @@ const create_config = async (req, res) => {
 // ── 4. UPDATE REGION CONFIG (Admin) ──────────────────────────────────────────
 const update_config = async (req, res) => {
   try {
+    await ensureLegacyRegionIndexDropped();
     const { id } = req.params;
     if (!id || !mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({ status: 'error', message: 'Invalid configuration ID' });
@@ -198,6 +327,8 @@ const update_config = async (req, res) => {
     }
 
     const {
+      state_ids,
+      cluster_ids,
       payment_mode,
       online_enabled,
       offline_enabled,
@@ -206,6 +337,30 @@ const update_config = async (req, res) => {
       applies_to,
       is_active,
     } = req.body;
+
+    if (Array.isArray(cluster_ids) && cluster_ids.length > 0) {
+      const geo = await resolveClusterGeoPayload(state_ids, cluster_ids);
+      if (geo.cluster_ids.length === 0) {
+        return res.status(400).json({ status: 'error', message: 'Please select at least one valid Cluster' });
+      }
+      const existingOverlap = await RegionPaymentConfig.findOne({
+        _id: { $ne: config._id },
+        cluster_ids: { $in: geo.cluster_ids },
+      }).lean();
+      if (existingOverlap) {
+        return res.status(409).json({
+          status: 'error',
+          message: 'One or more selected clusters are already configured in another rule.',
+        });
+      }
+      config.state_ids = geo.state_ids;
+      config.state_names = geo.state_names;
+      config.cluster_ids = geo.cluster_ids;
+      config.cluster_names = geo.cluster_names;
+      config.district_ids = geo.district_ids;
+      config.state_id = geo.state_ids[0] || config.state_id;
+      config.state_name = geo.state_names.join(', ') || config.state_name;
+    }
 
     if (payment_mode !== undefined) {
       if (!['offline', 'online', 'both'].includes(payment_mode)) {
@@ -279,7 +434,7 @@ const toggle_config = async (req, res) => {
 // Used by Solar Store checkout to determine what payment options to display.
 const resolve_payment_config = async (req, res) => {
   try {
-    const { state_id, district_id, order_type = 'epc_order' } = req.query;
+    const { state_id, district_id, cluster_id, order_type = 'epc_order' } = req.query;
 
     // Fetch configured offline company bank details from SolarShopSettings
     const settings = await SolarShopSettings.findOne().lean();
@@ -304,38 +459,42 @@ const resolve_payment_config = async (req, res) => {
       offline_bank_details: offlineBankDetails,
     };
 
-    if (!district_id || !mongoose.Types.ObjectId.isValid(district_id)) {
+    const hasCluster = cluster_id && mongoose.Types.ObjectId.isValid(cluster_id);
+    const hasDistrict = district_id && mongoose.Types.ObjectId.isValid(district_id);
+
+    if (!hasCluster && !hasDistrict) {
       return res.status(200).json({
         status: 'success',
         config: fallbackConfig,
-        message: 'No district provided; defaulting to offline payment',
+        message: 'No cluster or district provided; defaulting to offline payment',
       });
     }
 
-    // 1. Try to find active config for this district
-    const query = {
-      district_id: new mongoose.Types.ObjectId(district_id),
-      is_active: true,
-    };
-    if (state_id && mongoose.Types.ObjectId.isValid(state_id)) {
-      query.state_id = new mongoose.Types.ObjectId(state_id);
+    const orConditions = [];
+    if (hasCluster) {
+      orConditions.push({ cluster_ids: new mongoose.Types.ObjectId(cluster_id) });
     }
-    if (order_type) {
-      query.applies_to = order_type;
-    }
-
-    let config = await RegionPaymentConfig.findOne(query).lean();
-
-    // 2. If no district-specific config with order_type filter, check without order_type filter
-    if (!config && order_type) {
-      const fallbackQuery = {
-        district_id: new mongoose.Types.ObjectId(district_id),
-        is_active: true,
-      };
-      if (state_id && mongoose.Types.ObjectId.isValid(state_id)) {
-        fallbackQuery.state_id = new mongoose.Types.ObjectId(state_id);
+    if (hasDistrict) {
+      const distObjId = new mongoose.Types.ObjectId(district_id);
+      orConditions.push({ district_ids: distObjId });
+      orConditions.push({ district_id: distObjId });
+      const matchingClusters = await FranchiseeCluster.find({
+        district_ids: distObjId,
+        deleted_at: null,
+        is_active: { $ne: false },
+      }).select('_id').lean();
+      if (matchingClusters.length > 0) {
+        orConditions.push({ cluster_ids: { $in: matchingClusters.map((c) => c._id) } });
       }
-      config = await RegionPaymentConfig.findOne(fallbackQuery).lean();
+    }
+
+    const baseActiveQuery = { is_active: true, $or: orConditions };
+    let config = order_type
+      ? await RegionPaymentConfig.findOne({ ...baseActiveQuery, applies_to: order_type }).sort({ updated_at: -1 }).lean()
+      : null;
+
+    if (!config) {
+      config = await RegionPaymentConfig.findOne(baseActiveQuery).sort({ updated_at: -1 }).lean();
     }
 
     if (!config) {
@@ -351,10 +510,14 @@ const resolve_payment_config = async (req, res) => {
       config: {
         is_configured: true,
         id: config._id,
-        state_id: config.state_id,
-        state_name: config.state_name,
-        district_id: config.district_id,
-        district_name: config.district_name,
+        state_id: config.state_id || config.state_ids?.[0] || null,
+        state_name: config.state_name || (config.state_names || []).join(', '),
+        state_ids: config.state_ids || [],
+        state_names: config.state_names || [],
+        cluster_ids: config.cluster_ids || [],
+        cluster_names: config.cluster_names || [],
+        district_id: config.district_id || null,
+        district_name: config.district_name || null,
         payment_mode: config.payment_mode,
         online_enabled: Boolean(config.online_enabled),
         offline_enabled: Boolean(config.offline_enabled),

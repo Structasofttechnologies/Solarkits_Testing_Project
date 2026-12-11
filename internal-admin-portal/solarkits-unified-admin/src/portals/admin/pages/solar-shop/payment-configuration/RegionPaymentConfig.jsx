@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useMemo } from "react";
 import axios from "axios";
 import { authHeaderObj } from "@/app/authHeader";
+import MultiSelectDropdownWithSearchInput from "@/components/MultiSelectDropdownWithSearchInput";
 import {
   FiCreditCard,
   FiSliders,
@@ -29,9 +30,9 @@ const API_BASE = rawApiUrl.replace(/\/admin-api$|\/api$/, "");
 const ADMIN_API = rawApiUrl.endsWith("/admin-api") ? rawApiUrl : `${API_BASE}/admin-api`;
 
 export default function RegionPaymentConfig() {
-  // ── States ────────────────────────────────────────────────────────────────
+  // ── States & Clusters ─────────────────────────────────────────────────────
   const [statesList, setStatesList] = useState([]);
-  const [districtsList, setDistrictsList] = useState([]);
+  const [clustersList, setClustersList] = useState([]);
   const [loadingGeo, setLoadingGeo] = useState(false);
 
   // Config Table State
@@ -43,8 +44,8 @@ export default function RegionPaymentConfig() {
   const [pagination, setPagination] = useState({ page: 1, limit: 15, total: 0, totalPages: 1 });
 
   // Form State
-  const [selectedStateId, setSelectedStateId] = useState("");
-  const [selectedDistrictId, setSelectedDistrictId] = useState("");
+  const [selectedStateIds, setSelectedStateIds] = useState([]);
+  const [selectedClusterIds, setSelectedClusterIds] = useState([]);
   const [paymentMode, setPaymentMode] = useState("both"); // 'offline' | 'online' | 'both'
   const [onlineEnabled, setOnlineEnabled] = useState(true);
   const [offlineEnabled, setOfflineEnabled] = useState(true);
@@ -58,58 +59,80 @@ export default function RegionPaymentConfig() {
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState({ type: "", text: "" });
 
-  // ── Load States on Mount ──────────────────────────────────────────────────
+  // ── Load States & Clusters on Mount ───────────────────────────────────────
   useEffect(() => {
-    fetchStates();
+    fetchStatesAndClusters();
     fetchConfigs(1);
   }, []);
 
-  const fetchStates = async () => {
+  const fetchStatesAndClusters = async () => {
     setLoadingGeo(true);
     try {
-      let res;
-      try {
-        res = await axios.get(`${ADMIN_API}/geolocation/get-states`, { headers: authHeaderObj() });
-      } catch (e1) {
-        res = await axios.get(`${API_BASE}/geolocation/get-states`, { headers: authHeaderObj() });
+      const [statesRes, clustersRes] = await Promise.allSettled([
+        axios.get(`${ADMIN_API}/franchise-clusters/states`, { headers: authHeaderObj() }).catch(() =>
+          axios.get(`${ADMIN_API}/geolocation/get-states`, { headers: authHeaderObj() })
+        ),
+        axios.get(`${ADMIN_API}/franchise-clusters/list?limit=500`, { headers: authHeaderObj() }),
+      ]);
+
+      if (statesRes.status === "fulfilled") {
+        const sData = statesRes.value.data?.data || statesRes.value.data || [];
+        setStatesList(Array.isArray(sData) ? sData : []);
       }
-      const data = res.data?.data || res.data || [];
-      setStatesList(Array.isArray(data) ? data : []);
+      if (clustersRes.status === "fulfilled") {
+        const cData = clustersRes.value.data?.data || clustersRes.value.data || [];
+        setClustersList(Array.isArray(cData) ? cData : []);
+      }
     } catch (err) {
-      console.error("Failed to load states:", err);
+      console.error("Failed to load states/clusters:", err);
     } finally {
       setLoadingGeo(false);
     }
   };
 
-  // ── Load Districts when State changes ─────────────────────────────────────
-  useEffect(() => {
-    if (!selectedStateId) {
-      setDistrictsList([]);
-      setSelectedDistrictId("");
-      return;
-    }
-    fetchDistricts(selectedStateId);
-  }, [selectedStateId]);
+  const stateOptions = useMemo(
+    () =>
+      statesList.map((st) => ({
+        value: String(st._id || st.id),
+        text: st.name,
+      })),
+    [statesList]
+  );
 
-  const fetchDistricts = async (stateId) => {
-    try {
-      let res;
-      try {
-        res = await axios.get(`${ADMIN_API}/geolocation/get-districts?state_id=${stateId}`, {
-          headers: authHeaderObj(),
-        });
-      } catch (e1) {
-        res = await axios.get(`${API_BASE}/geolocation/get-districts?state_id=${stateId}`, {
-          headers: authHeaderObj(),
-        });
-      }
-      const data = res.data?.data || res.data || [];
-      setDistrictsList(Array.isArray(data) ? data : []);
-    } catch (err) {
-      console.error("Failed to load districts:", err);
-      setDistrictsList([]);
-    }
+  const filteredClusters = useMemo(() => {
+    if (!selectedStateIds.length) return [];
+    const stateSet = new Set(selectedStateIds.map(String));
+    return clustersList.filter((cl) => {
+      const clStateId = String(cl.state_id?._id || cl.state_id?.id || cl.state_id || "");
+      return stateSet.has(clStateId);
+    });
+  }, [clustersList, selectedStateIds]);
+
+  const clusterOptions = useMemo(
+    () =>
+      filteredClusters.map((cl) => ({
+        value: String(cl._id || cl.id),
+        text: `${cl.cluster_name}${cl.state_name ? ` (${cl.state_name})` : ""}${
+          Array.isArray(cl.district_names) && cl.district_names.length
+            ? ` • ${cl.district_names.length} dist.`
+            : ""
+        }`,
+      })),
+    [filteredClusters]
+  );
+
+  const handleStatesChange = (nextStateIds) => {
+    const normalized = (nextStateIds || []).map(String);
+    setSelectedStateIds(normalized);
+    const validStateSet = new Set(normalized);
+    setSelectedClusterIds((prev) =>
+      prev.filter((cId) => {
+        const cl = clustersList.find((item) => String(item._id || item.id) === String(cId));
+        if (!cl) return false;
+        const clStateId = String(cl.state_id?._id || cl.state_id?.id || cl.state_id || "");
+        return validStateSet.has(clStateId);
+      })
+    );
   };
 
   // ── Sync Toggles with Mode ────────────────────────────────────────────────
@@ -172,26 +195,21 @@ export default function RegionPaymentConfig() {
   // ── Save / Update Config ──────────────────────────────────────────────────
   const handleSave = async (e) => {
     e.preventDefault();
-    if (!selectedStateId) {
-      showMsg("error", "Please select a State.");
+    if (!selectedStateIds.length) {
+      showMsg("error", "Please select at least one State.");
       return;
     }
-    if (!selectedDistrictId) {
-      showMsg("error", "Please select a District.");
+    if (!selectedClusterIds.length) {
+      showMsg("error", "Please select at least one Cluster.");
       return;
     }
 
     setSaving(true);
     setMsg({ type: "", text: "" });
 
-    const stateObj = statesList.find((s) => (s._id || s.id) === selectedStateId);
-    const districtObj = districtsList.find((d) => (d._id || d.id) === selectedDistrictId);
-
     const payload = {
-      state_id: selectedStateId,
-      state_name: stateObj?.name || "",
-      district_id: selectedDistrictId,
-      district_name: districtObj?.name || "",
+      state_ids: selectedStateIds,
+      cluster_ids: selectedClusterIds,
       payment_mode: paymentMode,
       online_enabled: onlineEnabled,
       offline_enabled: offlineEnabled,
@@ -244,10 +262,16 @@ export default function RegionPaymentConfig() {
   // ── Populate Form for Editing ─────────────────────────────────────────────
   const handleEdit = (item) => {
     setEditingId(item._id || item.id);
-    setSelectedStateId(item.state_id?._id || item.state_id?.id || item.state_id || "");
-    setTimeout(() => {
-      setSelectedDistrictId(item.district_id?._id || item.district_id?.id || item.district_id || "");
-    }, 300);
+    const sIds = Array.isArray(item.state_ids) && item.state_ids.length
+      ? item.state_ids.map((s) => String(s?._id || s?.id || s))
+      : item.state_id
+      ? [String(item.state_id?._id || item.state_id?.id || item.state_id)]
+      : [];
+    const cIds = Array.isArray(item.cluster_ids)
+      ? item.cluster_ids.map((c) => String(c?._id || c?.id || c))
+      : [];
+    setSelectedStateIds(sIds);
+    setSelectedClusterIds(cIds);
     setPaymentMode(item.payment_mode || "both");
     setOnlineEnabled(Boolean(item.online_enabled));
     setOfflineEnabled(Boolean(item.offline_enabled));
@@ -260,8 +284,8 @@ export default function RegionPaymentConfig() {
 
   const resetForm = () => {
     setEditingId(null);
-    setSelectedStateId("");
-    setSelectedDistrictId("");
+    setSelectedStateIds([]);
+    setSelectedClusterIds([]);
     setPaymentMode("both");
     setOnlineEnabled(true);
     setOfflineEnabled(true);
@@ -291,7 +315,7 @@ export default function RegionPaymentConfig() {
               Region Payment Gateway Configuration
             </h1>
             <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-              Configure Online ICICI eCollection and Offline UTR payment gateways by State & District
+              Configure Online ICICI eCollection and Offline UTR payment gateways by State &amp; Cluster (Multi-Select)
             </p>
           </div>
         </div>
@@ -343,50 +367,46 @@ export default function RegionPaymentConfig() {
           )}
         </div>
 
-        {/* Region Cascade Selector */}
+        {/* Region Cascade Selector (Multi-State + Multi-Cluster) */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
-              Select State <span className="text-rose-500">*</span>
-            </label>
-            <div className="relative">
-              <select
-                value={selectedStateId}
-                onChange={(e) => setSelectedStateId(e.target.value)}
-                disabled={Boolean(editingId)}
-                required
-                className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500 transition disabled:opacity-60"
-              >
-                <option value="">Choose State...</option>
-                {statesList.map((st) => (
-                  <option key={st._id || st.id} value={st._id || st.id}>
-                    {st.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <MultiSelectDropdownWithSearchInput
+              label={
+                <span>
+                  Select States <span className="text-rose-500">*</span>
+                </span>
+              }
+              values={selectedStateIds}
+              onChange={handleStatesChange}
+              options={stateOptions}
+              disabled={loadingGeo}
+              placeholder="Choose one or more States..."
+              searchPlaceholder="Search states..."
+              showSelectAll={true}
+            />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
-              Select District <span className="text-rose-500">*</span>
-            </label>
-            <select
-              value={selectedDistrictId}
-              onChange={(e) => setSelectedDistrictId(e.target.value)}
-              disabled={Boolean(editingId) || !selectedStateId}
-              required
-              className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500 transition disabled:opacity-60"
-            >
-              <option value="">
-                {!selectedStateId ? "Select state first" : "Choose District..."}
-              </option>
-              {districtsList.map((dt) => (
-                <option key={dt._id || dt.id} value={dt._id || dt.id}>
-                  {dt.name}
-                </option>
-              ))}
-            </select>
+            <MultiSelectDropdownWithSearchInput
+              label={
+                <span>
+                  Select Clusters <span className="text-rose-500">*</span>
+                </span>
+              }
+              values={selectedClusterIds}
+              onChange={(vals) => setSelectedClusterIds((vals || []).map(String))}
+              options={clusterOptions}
+              disabled={loadingGeo || selectedStateIds.length === 0}
+              placeholder={
+                selectedStateIds.length === 0
+                  ? "Select state(s) first..."
+                  : clusterOptions.length === 0
+                  ? "No clusters found for selected state(s)"
+                  : "Choose one or more Clusters..."
+              }
+              searchPlaceholder="Search clusters..."
+              showSelectAll={true}
+            />
           </div>
         </div>
 
@@ -720,8 +740,8 @@ export default function RegionPaymentConfig() {
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400 font-semibold border-b border-slate-200 dark:border-slate-800">
               <tr>
-                <th className="py-3 px-4">State</th>
-                <th className="py-3 px-4">District</th>
+                <th className="py-3 px-4">States</th>
+                <th className="py-3 px-4">Clusters / Territory</th>
                 <th className="py-3 px-4">Permitted Mode</th>
                 <th className="py-3 px-4">ICICI Online</th>
                 <th className="py-3 px-4">Offline UTR</th>
@@ -746,15 +766,54 @@ export default function RegionPaymentConfig() {
                 </tr>
               ) : (
                 configs.map((c) => {
-                  const stateName = c.state_name || c.state_id?.name || "-";
-                  const districtName = c.district_name || c.district_id?.name || "-";
+                  const stateLabels =
+                    Array.isArray(c.state_names) && c.state_names.length
+                      ? c.state_names
+                      : Array.isArray(c.state_ids) && c.state_ids.length
+                      ? c.state_ids.map((s) => s?.name).filter(Boolean)
+                      : [c.state_name || c.state_id?.name].filter(Boolean);
+                  const clusterLabels =
+                    Array.isArray(c.cluster_names) && c.cluster_names.length
+                      ? c.cluster_names
+                      : Array.isArray(c.cluster_ids) && c.cluster_ids.length
+                      ? c.cluster_ids.map((cl) => cl?.cluster_name).filter(Boolean)
+                      : [];
+                  const legacyDistrict = c.district_name || c.district_id?.name;
                   return (
                     <tr key={c._id || c.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition">
                       <td className="py-3 px-4 font-semibold text-slate-900 dark:text-white">
-                        {stateName}
+                        <div className="flex flex-wrap gap-1">
+                          {stateLabels.length ? (
+                            stateLabels.map((sName) => (
+                              <span
+                                key={sName}
+                                className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 text-[11px]"
+                              >
+                                {sName}
+                              </span>
+                            ))
+                          ) : (
+                            "-"
+                          )}
+                        </div>
                       </td>
                       <td className="py-3 px-4 font-medium text-slate-700 dark:text-slate-300">
-                        {districtName}
+                        {clusterLabels.length ? (
+                          <div className="flex flex-wrap gap-1">
+                            {clusterLabels.map((cName) => (
+                              <span
+                                key={cName}
+                                className="px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-[11px]"
+                              >
+                                {cName}
+                              </span>
+                            ))}
+                          </div>
+                        ) : legacyDistrict ? (
+                          <span className="text-xs text-slate-500">District: {legacyDistrict}</span>
+                        ) : (
+                          "-"
+                        )}
                       </td>
                       <td className="py-3 px-4">
                         <span

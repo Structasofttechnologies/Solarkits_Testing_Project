@@ -188,17 +188,44 @@ const checkWhatsAppCampaignGuardrails = async (cleanTo) => {
   const metaCapHit = await MarketingDeliveryLog.findOne({
     channel: 'whatsapp',
     recipient_phone: { $regex: `${last10}$` },
-    error_code: '131049',
+    error_code: { $in: ['131049', 'META_131049'] },
     dispatched_at: { $gte: twentyFourHoursAgo }
-  }).select('_id').lean().catch(() => null);
+  }).select('_id dispatched_at').lean().catch(() => null);
   if (metaCapHit) {
+    const msg = `Meta Frequency Cap (131049) active for +91${last10} (24h backoff until ${new Date(new Date(metaCapHit.dispatched_at).getTime() + 86400000).toLocaleTimeString()}).`;
+    console.warn(`⚠️ [WA_GUARDRAIL_SKIP] ${msg}`);
     return {
       success: false,
       provider: 'meta_cloud_api',
       simulated: false,
       errorCode: 'META_FREQUENCY_CAP_BACKOFF',
-      error: `Skipped due to Meta frequency cap (131049) within last 24h for +91${last10}.`
+      error: msg
     };
+  }
+
+  // Optional Daily Per-Number Promotional Cap (configured in wa_controls.daily_promotional_cap)
+  const dailyCap = Number(waControls.daily_promotional_cap || 0);
+  if (dailyCap > 0) {
+    const istNow = new Date(Date.now() + 5.5 * 3600000);
+    istNow.setUTCHours(0, 0, 0, 0);
+    const istTodayStart = new Date(istNow.getTime() - 5.5 * 3600000);
+    const sentTodayCount = await MarketingDeliveryLog.countDocuments({
+      channel: 'whatsapp',
+      recipient_phone: { $regex: `${last10}$` },
+      status: { $in: ['sent', 'delivered'] },
+      dispatched_at: { $gte: istTodayStart }
+    }).catch(() => 0);
+    if (sentTodayCount >= dailyCap) {
+      const msg = `Daily per-number limit reached (${sentTodayCount}/${dailyCap} msgs sent today to +91${last10}).`;
+      console.warn(`⚠️ [WA_GUARDRAIL_SKIP] ${msg}`);
+      return {
+        success: false,
+        provider: 'meta_cloud_api',
+        simulated: false,
+        errorCode: 'DAILY_NUMBER_CAP_REACHED',
+        error: msg
+      };
+    }
   }
 
   return null;
@@ -326,6 +353,7 @@ const sendTemplateMessage = async ({
   }
 
   const url = `${META_BASE_URL}/${META_VERSION}/${phoneNumberId}/messages`;
+  const hasComponents = Array.isArray(components) && components.length > 0;
   const payload = {
     messaging_product: 'whatsapp',
     to: cleanTo,
@@ -333,7 +361,7 @@ const sendTemplateMessage = async ({
     template: {
       name: templateName,
       language: { code: language },
-      components
+      ...(hasComponents ? { components } : {})
     }
   };
 
@@ -353,6 +381,102 @@ const sendTemplateMessage = async ({
     }, sender);
   } catch (error) {
     const metaErr = error.response?.data?.error;
+    // Auto-heal Meta #132000 (parameter count mismatch) by inspecting Meta's approved template definition and retrying once
+    if (metaErr?.code === 132000) {
+      try {
+        const wabaId = String(sender?.waba_id || sender?.wa_business_account_id || process.env.META_WABA_ID || process.env.WHATSAPP_BUSINESS_ACCOUNT_ID || '').trim();
+        let metaTplComps = null;
+        if (wabaId) {
+          const tplRes = await axios.get(
+            `${META_BASE_URL}/${META_VERSION}/${wabaId}/message_templates?name=${encodeURIComponent(templateName)}`,
+            { headers: { Authorization: `Bearer ${accessToken}` }, timeout: 5000 }
+          ).catch(() => null);
+          const matchedTpl = (tplRes?.data?.data || []).find(
+            (t) => String(t.name || '').toLowerCase() === String(templateName || '').toLowerCase()
+          );
+          if (matchedTpl?.components) metaTplComps = matchedTpl.components;
+        }
+
+        const adaptedComponents = [];
+        if (Array.isArray(metaTplComps)) {
+          const existingBodyParams = (components || []).find((c) => c.type === 'body')?.parameters || [];
+          const existingHeader = (components || []).find((c) => c.type === 'header');
+          metaTplComps.forEach((mc) => {
+            const cType = String(mc.type || '').toUpperCase();
+            if (cType === 'HEADER') {
+              const fmt = String(mc.format || '').toUpperCase();
+              if (fmt === 'TEXT') {
+                const hTokens = String(mc.text || '').match(/\{\{[^}]+\}\}/g) || [];
+                if (hTokens.length > 0) {
+                  adaptedComponents.push({
+                    type: 'header',
+                    parameters: hTokens.map((_, idx) => ({ type: 'text', text: String(recipientName || existingBodyParams[idx]?.text || 'SolarKits') }))
+                  });
+                }
+              } else if (fmt === 'IMAGE') {
+                if (existingHeader) {
+                  adaptedComponents.push(existingHeader);
+                } else {
+                  const fallbackImg = 'https://res.cloudinary.com/dggmbagax/image/upload/v1795868944/solarkits/marketing-creatives/hero-banners/solarkits_default_hero_banner_1_2_3kw.jpg';
+                  adaptedComponents.push({ type: 'header', parameters: [{ type: 'image', image: { link: fallbackImg } }] });
+                }
+              } else if (['DOCUMENT', 'VIDEO'].includes(fmt) && existingHeader) {
+                adaptedComponents.push(existingHeader);
+              }
+            } else if (cType === 'BODY') {
+              const bTokens = String(mc.text || '').match(/\{\{[^}]+\}\}/g) || [];
+              if (bTokens.length > 0) {
+                adaptedComponents.push({
+                  type: 'body',
+                  parameters: bTokens.map((_, idx) => existingBodyParams[idx] || { type: 'text', text: String(recipientName || 'Solar Partner') })
+                });
+              }
+            } else if (cType === 'BUTTONS' && Array.isArray(mc.buttons)) {
+              mc.buttons.forEach((btn, bIdx) => {
+                if (String(btn.type || '').toUpperCase() === 'URL' && /\{\{[^}]+\}\}/.test(String(btn.url || ''))) {
+                  adaptedComponents.push({
+                    type: 'button',
+                    sub_type: 'url',
+                    index: String(bIdx),
+                    parameters: [{ type: 'text', text: 'offer' }]
+                  });
+                }
+              });
+            }
+          });
+        }
+
+        // Only retry if adaptedComponents differs from what we sent (or if we sent components and Meta expects 0)
+        if (metaTplComps !== null || hasComponents) {
+          const retryPayload = {
+            messaging_product: 'whatsapp',
+            to: cleanTo,
+            type: 'template',
+            template: {
+              name: templateName,
+              language: { code: language },
+              ...(adaptedComponents.length > 0 ? { components: adaptedComponents } : {})
+            }
+          };
+          const retryRes = await axios.post(url, retryPayload, {
+            headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+            timeout: 15000
+          });
+          const retryMsgId = retryRes.data?.messages?.[0]?.id || `wa_${Date.now()}`;
+          console.log(`✅ [WA_TEMPLATE_HEALED] Sent "${templateName}" -> ${cleanTo} | MessageId: ${retryMsgId}`);
+          return finalize({
+            success: true,
+            provider: 'meta_cloud_api',
+            messageId: retryMsgId,
+            simulated: false,
+            details: retryRes.data
+          }, sender);
+        }
+      } catch (retryErr) {
+        console.warn(`⚠️ [WA_TEMPLATE_HEAL_FAILED] ${templateName} -> ${cleanTo}:`, retryErr?.response?.data?.error?.message || retryErr.message);
+      }
+    }
+
     const metaError = metaErr?.message || error.message;
     const errorCode = metaErr?.code ? `META_${metaErr.code}` : 'META_API_ERROR';
     console.error(`❌ [WA_TEMPLATE_ERROR] To: ${cleanTo} | Code: ${errorCode} | Error: ${metaError}`);
@@ -631,8 +755,13 @@ const processWhatsAppWebhookPayload = async (payload = {}) => {
         } else {
           console.log(`📩 [WA_WEBHOOK_STATUS] msgId=${msgId} | to=${st.recipient_id || ''} | status=${rawStatus.toUpperCase()}`);
         }
-        const errReason = errObj ? `${errObj.title || errObj.message || 'Meta delivery failed'}${errObj.error_data?.details ? ` (${errObj.error_data.details})` : ''}` : null;
         const errCode = errObj ? `META_${errObj.code || 'ERR'}` : null;
+        let errReason = errObj ? `${errObj.title || errObj.message || 'Meta delivery failed'}${errObj.error_data?.details ? ` (${errObj.error_data.details})` : ''}` : null;
+        if (errObj?.code === 131049) {
+          errReason = 'Meta Frequency Cap (131049): Customer ko aaj/haali mein zyada marketing msgs gaye hain — 24h auto-backoff active.';
+        } else if (errObj?.code === 131047) {
+          errReason = '24h Session Expired (131047): Customer ne 24h mein reply nahi kiya — Approved Meta Template use karein.';
+        }
         const updateDoc = {
           status: mappedStatus,
           ...(errObj ? { error_code: errCode, error_message: errReason } : {}),

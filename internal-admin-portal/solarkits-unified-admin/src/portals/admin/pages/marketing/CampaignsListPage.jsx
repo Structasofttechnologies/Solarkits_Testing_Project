@@ -11,7 +11,13 @@ import { marketingHttp, buildShortTrackingUrl, extractApiError } from './service
 import CampaignLifecycleButtons from './CampaignLifecycleButtons';
 import CampaignFullDetailModal from './components/CampaignFullDetailModal';
 
-export default function CampaignsListPage() {
+export default function CampaignsListPage({ panelMode = 'epc_marketing' }) {
+  const isLeadMode = panelMode === 'lead_marketing';
+  const panelPrefix = isLeadMode
+    ? '/lead-marketing-panel'
+    : window.location.pathname.startsWith('/admin-panel')
+      ? '/admin-panel/marketing'
+      : '/marketing-panel';
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [campaigns, setCampaigns] = useState([]);
@@ -112,9 +118,10 @@ export default function CampaignsListPage() {
   const fetchCampaigns = async ({ silent = false } = {}) => {
     if (!silent) setLoading(true);
     try {
-      const res = await marketingHttp.get('/campaigns');
+      const res = await marketingHttp.get(isLeadMode ? '/campaigns?panel=lead_marketing' : '/campaigns');
       if (res.data?.success) {
-        setCampaigns(res.data.data || []);
+        const list = res.data.data || [];
+        setCampaigns(isLeadMode ? list : list.filter((c) => c.panel !== 'lead_marketing'));
       }
     } catch (err) {
       if (!silent) setBanner({ type: 'error', text: extractApiError(err, 'Failed to fetch campaigns') });
@@ -137,9 +144,8 @@ export default function CampaignsListPage() {
   }, [hasRunning]);
 
   const handleLifecycleAction = async (id, action) => {
-    const prefix = window.location.pathname.startsWith('/admin-panel') ? '/admin-panel/marketing' : '/marketing-panel';
     if (action === 'edit') {
-      navigate(`${prefix}/create-campaign?edit=${id}`);
+      navigate(`${panelPrefix}/create-campaign?edit=${id}`);
       return;
     }
     if (action === 'rerun' && !window.confirm('Rerun this campaign to all eligible recipients now?')) return;
@@ -154,7 +160,7 @@ export default function CampaignsListPage() {
       else if (action === 'cancel') res = await marketingHttp.post(`/campaigns/${id}/cancel`);
       else if (action === 'draft') {
         res = await marketingHttp.post(`/campaigns/${id}/draft`);
-        navigate(`${prefix}/create-campaign?edit=${id}`);
+        navigate(`${panelPrefix}/create-campaign?edit=${id}`);
         return;
       } else if (action === 'rerun') res = await marketingHttp.post(`/campaigns/${id}/rerun`);
       else if (action === 'delete') res = await marketingHttp.delete(`/campaigns/${id}`);
@@ -233,7 +239,7 @@ export default function CampaignsListPage() {
         </div>
 
         <button
-          onClick={() => navigate('/marketing-panel/create-campaign')}
+          onClick={() => navigate(`${panelPrefix}/create-campaign`)}
           className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white text-sm font-bold shadow-md shadow-indigo-500/20 cursor-pointer flex items-center gap-2 w-max"
         >
           <FaPlus />
@@ -394,7 +400,7 @@ export default function CampaignsListPage() {
         ) : filtered.length === 0 ? (
           <div className="py-12 text-center space-y-3">
             <div className="text-sm font-bold text-slate-600 dark:text-slate-300">No campaigns matched</div>
-            <button onClick={() => navigate('/marketing-panel/create-campaign')} className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold cursor-pointer">
+            <button onClick={() => navigate(`${panelPrefix}/create-campaign`)} className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold cursor-pointer">
               + Create First Campaign
             </button>
           </div>

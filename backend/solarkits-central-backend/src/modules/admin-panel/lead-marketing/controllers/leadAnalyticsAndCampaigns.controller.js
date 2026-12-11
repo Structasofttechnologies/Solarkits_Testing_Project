@@ -298,7 +298,7 @@ const getSegmentDashboard = async (req, res) => {
     const filter = buildLeadFilterQuery({ ...req.query, primary_segment_key: segmentKey });
     const [rawLeads, liveClusters] = await Promise.all([
       LeadMaster.find(filter)
-        .select('lead_id company_name contact_person mobile_number email state_name district_name cluster_name cluster_code primary_segment_key secondary_segment_key subgroup_names lead_source lead_status gst_number milestones created_at')
+        .select('lead_id company_name contact_person mobile_number email state_name district_name cluster_name cluster_code primary_segment_key secondary_segment_key subgroup_names group_names group_ids lead_source lead_status gst_number milestones created_at')
         .sort({ created_at: -1 })
         .lean(),
       FranchiseeCluster
@@ -768,6 +768,21 @@ const executeLeadCampaignDispatch = async (campaignId) => {
   const sender = campaign.email_sender_id
     ? await MarketingSender.findById(campaign.email_sender_id).lean()
     : await MarketingSender.findOne({ type: 'email', is_active: true }).sort({ is_default: -1 }).lean();
+
+  if (channel === 'email' || channel === 'both') {
+    const QuotaService = require('../../email-management/services/quota.service');
+    const qCheck = await QuotaService.checkPanelQuotaAvailable(
+      sender?.email_provider || 'resend',
+      'lead_marketing',
+      1
+    );
+    if (!qCheck.allowed) {
+      const qErr = new Error(qCheck.message || 'Lead Marketing email quota exhausted.');
+      qErr.code = 'PANEL_QUOTA_EXHAUSTED';
+      qErr.statusCode = 403;
+      throw qErr;
+    }
+  }
   const waSender = (channel === 'whatsapp' || channel === 'both')
     ? (campaign.whatsapp_sender_id
       ? await MarketingSender.findById(campaign.whatsapp_sender_id).lean()
@@ -892,6 +907,11 @@ const executeLeadCampaignDispatch = async (campaignId) => {
           variables: vars
         })
         : { success: false, error: 'No active email sender configured in Email Settings' };
+
+      if (sendRes?.success) {
+        const QuotaService = require('../../email-management/services/quota.service');
+        QuotaService.incrementPanelUsage(sender?.email_provider || 'resend', 'lead_marketing', 1).catch(() => { });
+      }
     }
 
     let waRes = null;

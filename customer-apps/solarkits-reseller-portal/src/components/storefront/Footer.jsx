@@ -8,6 +8,7 @@ import {
   FiCheckCircle,
   FiArrowUp,
   FiMessageSquare,
+  FiLinkedin,
 } from "react-icons/fi";
 import logoImg from "../../assets/images/logo.png";
 
@@ -134,7 +135,7 @@ export default function Footer({ onOpenLeadModal, footerConfig }) {
               </div>
             </div>
 
-            <div className="pt-2 flex items-center gap-2">
+            <div className="pt-2 flex flex-wrap items-center gap-2">
               <button
                 onClick={handleWhatsApp}
                 className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
@@ -149,6 +150,17 @@ export default function Footer({ onOpenLeadModal, footerConfig }) {
               >
                 {callbackBtnText}
               </button>
+
+              <a
+                href="https://www.linkedin.com/in/solarkits-energy"
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="SolarKits LinkedIn"
+                className="px-3.5 py-2 rounded-xl bg-[#0A66C2] hover:bg-[#004182] text-white font-bold text-xs flex items-center gap-1.5 transition-colors shadow-xs"
+              >
+                <FiLinkedin size={14} />
+                <span>LinkedIn</span>
+              </a>
             </div>
           </div>
 

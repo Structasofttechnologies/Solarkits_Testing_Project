@@ -286,10 +286,14 @@ export default function ProviderManagement() {
                 <div className="space-y-2 text-xs text-slate-600 py-3 border-t border-slate-100">
                   <div className="flex justify-between">
                     <span className="text-slate-400">Rate Limit:</span>
-                    <span className="font-semibold text-slate-800">{p.max_send_rate} emails/sec</span>
+                    <span className="font-semibold text-slate-800">
+                      {p.max_send_rate} {p.provider_key === "meta_whatsapp" ? "msgs/sec" : "emails/sec"}
+                    </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-400">Sender Email:</span>
+                    <span className="text-slate-400">
+                      {p.provider_key === "meta_whatsapp" ? "Active Number:" : "Sender Email:"}
+                    </span>
                     <span className="font-semibold text-slate-800 truncate max-w-[140px]">
                       {p.credentials?.from_email || "Default"}
                     </span>

@@ -53,8 +53,8 @@ export async function fetchMarketingMasterResources(forceRefresh = false) {
 
 export async function fetchPurposeConfigs(forceRefresh = false, { panel = '', segment = '' } = {}) {
   try {
-    if (!panel && !segment) {
-      const data = await fetchMarketingMasterResources(forceRefresh);
+    if (!forceRefresh && !panel && !segment && resourcesCache && Date.now() - resourcesFetchedAt < 30000) {
+      const data = resourcesCache;
       if (Array.isArray(data.purposes) && data.purposes.length > 0) {
         return {
           purposes: data.purposes,
@@ -66,7 +66,7 @@ export async function fetchPurposeConfigs(forceRefresh = false, { panel = '', se
         };
       }
     }
-    const params = {};
+    const params = { light: 'true' };
     if (panel) params.panel = panel;
     if (segment) params.segment = segment;
     const res = await marketingHttp.get('/purposes', { params });

@@ -1782,12 +1782,13 @@ const _getTerritoryMapAnalyticsCore = async (req, res) => {
 // ── 2. Campaigns CRUD & Lifecycle ──────────────────────────────────────────
 const getCampaigns = async (req, res) => {
   try {
-    const { type, objective, status, manager } = req.query;
+    const { type, objective, status, manager, panel } = req.query;
     const filter = {};
     if (type) filter.campaign_type = type;
     if (objective) filter.campaign_objective = objective;
     if (status) filter.status = status;
     if (manager) filter.assigned_manager = manager;
+    if (panel) filter.panel = panel;
 
     const getCampaignCtaGroups = () => {
       const cachedCtas = campaignCtasCache.get('all');
@@ -1953,6 +1954,8 @@ const createCampaign = async (req, res) => {
 
     // Auto-resolve EPC + Leads + isolated Segment Group audience with channel consent & industry preferences
     const audience = await audienceService.resolveAudience({
+      panel: data.panel || 'epc_marketing',
+      scope: data.panel || data.scope || 'epc_marketing',
       segment_id: data.segment_id || null,
       epc_groups: data.epc_groups,
       exclude_groups: data.exclude_groups,
@@ -2017,6 +2020,13 @@ const createCampaign = async (req, res) => {
       });
       if (syncedOfferId) data.coupon_offer_id = syncedOfferId;
     }
+
+    // Sanitize ObjectId array fields so string names never trigger Mongoose CastError 400
+    const sanitizeObjIdArr = (arr) =>
+      Array.isArray(arr) ? arr.filter((id) => id && mongoose.Types.ObjectId.isValid(String(id))) : arr;
+    ['group_ids', 'state_ids', 'cluster_ids', 'district_ids', 'warehouse_ids', 'epc_types', 'industry_ids', 'subcategory_ids', 'kit_ids', 'segment_ids'].forEach((k) => {
+      if (data[k] !== undefined) data[k] = sanitizeObjIdArr(data[k]);
+    });
 
     const campaign = await MarketingCampaign.create(data);
 
@@ -2209,6 +2219,7 @@ const handleWhatsAppWebhook = async (req, res) => {
   // Acknowledge Meta immediately to prevent retries
   res.status(200).send('EVENT_RECEIVED');
   try {
+    console.log('📩 [WA_WEBHOOK_RAW]', JSON.stringify(req.body || {}));
     await whatsappService.processWhatsAppWebhookPayload(req.body || {});
   } catch (err) {
     console.error('❌ [WA_WEBHOOK_ERROR]', err.message);
@@ -3047,19 +3058,29 @@ const testSender = async (req, res) => {
 };
 
 // ── 5. Templates CRUD & Live Test ──────────────────────────────────────────
+const purposeLightCache = new Map();
+
 const getPurposeConfigs = async (req, res) => {
   try {
     const activeOnly = req.query.active_only === 'true';
     const panel = String(req.query.panel || '').trim();
     const segment = String(req.query.segment || '').trim();
+    const isLight = req.query.light === 'true';
+    const lightKey = `${activeOnly}:${panel}:${segment}`;
+    if (isLight) {
+      const cached = purposeLightCache.get(lightKey);
+      if (cached && Date.now() - cached.fetchedAt < 60000) {
+        return res.json(cached.payload);
+      }
+    }
     const [purposes, subHeadings, platformProfile, platformConfig, step3SourceCounts] = await Promise.all([
       purposeConfigService.getPurposeConfigs({ activeOnly, panel, segment }),
       purposeConfigService.getSubHeadingCatalog(),
       purposeConfigService.getPlatformMarketingProfile(),
       purposeConfigService.getPlatformConfig(),
-      purposeConfigService.getStep3DataSourceCounts()
+      isLight ? Promise.resolve({}) : purposeConfigService.getStep3DataSourceCounts()
     ]);
-    res.json({
+    const payload = {
       success: true,
       data: purposes,
       subHeadings,
@@ -3067,7 +3088,11 @@ const getPurposeConfigs = async (req, res) => {
       platformLinks: platformConfig?.platform_links || [],
       platformConfig,
       step3SourceCounts
-    });
+    };
+    if (isLight) {
+      purposeLightCache.set(lightKey, { payload, fetchedAt: Date.now() });
+    }
+    res.json(payload);
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -3081,6 +3106,7 @@ const upsertPurposeConfig = async (req, res) => {
     };
     const doc = await purposeConfigService.upsertPurposeConfig(payload);
     marketingResourcesCache.flushAll();
+    purposeLightCache.clear();
     res.json({ success: true, data: doc, message: 'Purpose configuration saved successfully.' });
   } catch (error) {
     res.status(400).json({ success: false, message: error.message });
@@ -3092,6 +3118,7 @@ const deletePurposeConfig = async (req, res) => {
     const panel = String(req.query.panel || '').trim();
     const result = await purposeConfigService.deletePurposeConfig(req.params.purposeId, { panel });
     marketingResourcesCache.flushAll();
+    purposeLightCache.clear();
     const msg = result?.removedPanelOnly
       ? `Removed "${result.doc?.label}" from ${panel === 'epc_marketing' ? 'EPC Marketing' : 'Lead Marketing'} panel (kept in other panel).`
       : `Purpose "${result?.doc?.label || result?.label}" deleted permanently.`;
@@ -5699,12 +5726,23 @@ const requestCampaignCredits = async (req, res) => {
 /**
  * Live WhatsApp Quota & Usage Overview (100% real MongoDB delivery logs + Admin Top-Up ledger).
  */
-const buildWhatsAppQuotaSnapshot = async () => {
-  const cfg = await MarketingPlatformConfig.findOneAndUpdate(
-    { config_key: 'global' },
-    { $setOnInsert: { config_key: 'global' } },
-    { new: true, upsert: true }
-  ).lean();
+let waQuotaCache = null;
+let waQuotaInFlight = null;
+const WA_QUOTA_TTL_MS = 60000;
+
+const buildWhatsAppQuotaSnapshot = async (forceRefresh = false) => {
+  if (!forceRefresh && waQuotaCache && Date.now() - waQuotaCache.fetchedAt < WA_QUOTA_TTL_MS) {
+    return waQuotaCache.data;
+  }
+  if (!forceRefresh && waQuotaInFlight) {
+    return waQuotaInFlight;
+  }
+  waQuotaInFlight = (async () => {
+    const cfg = await MarketingPlatformConfig.findOneAndUpdate(
+      { config_key: 'global' },
+      { $setOnInsert: { config_key: 'global' } },
+      { new: true, upsert: true }
+    ).lean();
 
   const wq = cfg?.wa_quota || {};
   const now = new Date();
@@ -5765,14 +5803,14 @@ const buildWhatsAppQuotaSnapshot = async () => {
   const remainingCredits = allocatedLimit > 0 ? Math.max(0, allocatedLimit - usedThisPeriod) : null;
   const usagePct = allocatedLimit > 0 ? Math.min(100, Math.round((usedThisPeriod / allocatedLimit) * 100)) : 0;
 
-  return {
+  const snapshot = {
     provider: 'meta_cloud_api',
     plan_name: wq.plan_name || 'Meta WhatsApp Cloud API',
     allocated_limit: allocatedLimit,
     daily_limit: Number(wq.daily_limit || 0),
     monthly_limit: Number(wq.monthly_limit || allocatedLimit || 0),
     low_quota_threshold: Number(wq.low_quota_threshold ?? 100),
-    topup_url: wq.topup_url || 'https://business.facebook.com/billing_hub/accounts',
+    topup_url: (wq.topup_url && !/example\.com/i.test(wq.topup_url)) ? wq.topup_url : 'https://business.facebook.com/billing_hub/accounts',
     last_reset_at: wq.last_reset_at || null,
     is_panel_split_enabled: Boolean(wq.is_panel_split_enabled),
     panel_allocations: {
@@ -5795,6 +5833,12 @@ const buildWhatsAppQuotaSnapshot = async () => {
     is_low_quota: allocatedLimit > 0 && remainingCredits <= Number(wq.low_quota_threshold ?? 100),
     topup_history: Array.isArray(wq.topup_history) ? [...wq.topup_history].reverse().slice(0, 20) : []
   };
+  waQuotaCache = { data: snapshot, fetchedAt: Date.now() };
+  return snapshot;
+  })().finally(() => {
+    waQuotaInFlight = null;
+  });
+  return waQuotaInFlight;
 };
 
 const getWhatsAppQuotaOverview = async (req, res) => {
@@ -5837,7 +5881,7 @@ const updateWhatsAppQuotaConfig = async (req, res) => {
       { $set: updateSet },
       { new: true, upsert: true }
     );
-    const data = await buildWhatsAppQuotaSnapshot();
+    const data = await buildWhatsAppQuotaSnapshot(true);
     res.json({ success: true, message: 'WhatsApp quota settings updated.', data });
   } catch (error) {
     res.status(400).json({ success: false, message: error.message });
@@ -5868,7 +5912,7 @@ const topUpWhatsAppQuota = async (req, res) => {
       },
       { new: true, upsert: true }
     );
-    const data = await buildWhatsAppQuotaSnapshot();
+    const data = await buildWhatsAppQuotaSnapshot(true);
     res.json({ success: true, message: `Added +${amount.toLocaleString()} WhatsApp credits.`, data });
   } catch (error) {
     res.status(400).json({ success: false, message: error.message });
@@ -5882,7 +5926,7 @@ const resetWhatsAppQuotaUsage = async (req, res) => {
       { $set: { 'wa_quota.last_reset_at': new Date() } },
       { new: true, upsert: true }
     );
-    const data = await buildWhatsAppQuotaSnapshot();
+    const data = await buildWhatsAppQuotaSnapshot(true);
     res.json({ success: true, message: 'WhatsApp period usage counter reset.', data });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });

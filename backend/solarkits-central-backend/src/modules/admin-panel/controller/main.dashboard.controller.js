@@ -59,9 +59,18 @@ const {
    ========================================================================= */
 
 const bootstrapCache = new NodeCache({ stdTTL: 300, checkperiod: 60, useClones: false });
-const dashboardCache = new NodeCache({ stdTTL: 30, checkperiod: 30, useClones: false });
+const dashboardCache = new NodeCache({ stdTTL: 120, checkperiod: 30, useClones: false });
 const alertDispatchCache = new NodeCache({ stdTTL: 900, checkperiod: 120, useClones: false });
 const inFlightRequests = new Map();
+
+exports.invalidateDashboardCaches = () => {
+  try {
+    dashboardCache.flushAll();
+    bootstrapCache.del(['active_epc_ids', 'archived_epc_ids', 'dashboard_epc_sources', 'main_dashboard_bootstrap']);
+  } catch (err) {
+    console.warn('[MainDashboard] Failed to flush caches:', err?.message);
+  }
+};
 
 const isForceRefresh = (query = {}) =>
   query.refresh === 'true' || query.refresh === '1' || query.refresh === true;
@@ -506,6 +515,18 @@ const getCachedArchivedEpcIds = async (forceRefresh = false) =>
     'archived_epc_ids',
     60,
     () => getArchivedIds(EpcAccount).catch(() => []),
+    forceRefresh
+  );
+
+const getCachedActiveEpcIds = async (forceRefresh = false) =>
+  cachedRun(
+    bootstrapCache,
+    'active_epc_ids',
+    60,
+    async () => {
+      const docs = await EpcAccount.find({ deleted_at: null, is_archived: { $ne: true } }, '_id').lean();
+      return docs.map((d) => d._id);
+    },
     forceRefresh
   );
 
@@ -2737,6 +2758,7 @@ exports.get_dashboard_summary = async (req, res) => {
           windowVisits,
           geoVisitGroups,
           archivedEpcIds,
+          activeEpcIds,
           allEpcLeads,
           allWebsiteLeads,
           windowBdeLeads,
@@ -2759,6 +2781,7 @@ exports.get_dashboard_summary = async (req, res) => {
             },
           ]).catch(() => []),
           getCachedArchivedEpcIds(force),
+          getCachedActiveEpcIds(force),
           EpcLead.find({}, EPC_LEAD_SELECT).lean().catch(() => []),
           WebsiteEpcLead.find({}, 'state_name district_name created_at').lean().catch(() => []),
           BDELead.find(buildDateMatch('created_at', prevStart, currentEnd), BDE_LEAD_SELECT).lean().catch(() => []),
@@ -2786,9 +2809,12 @@ exports.get_dashboard_summary = async (req, res) => {
         ]);
 
         const archivedEpcSet = new Set(archivedEpcIds.map(String));
-        const nonCancelledOrders = allRelevantOrders.filter((o) => o.order_status !== 'cancelled');
+        const activeEpcSet = new Set(activeEpcIds.map(String));
+        const nonCancelledOrders = allRelevantOrders.filter(
+          (o) => o.order_status !== 'cancelled' && o.is_archived !== true
+        );
         const nonCancelledNonArchivedOrders = nonCancelledOrders.filter(
-          (o) => !o.epc_id || !archivedEpcSet.has(String(o.epc_id))
+          (o) => o.epc_id && activeEpcSet.has(String(o.epc_id)) && !archivedEpcSet.has(String(o.epc_id))
         );
 
         const { unifiedEpcs: allEpcs, orderStats } = await loadUnifiedDashboardEpcs({
@@ -2835,11 +2861,11 @@ exports.get_dashboard_summary = async (req, res) => {
             matchesGeoFields(q.territory?.state_name, q.territory?.district_name, state, district)
         );
 
-        const currOrdersAllGeo = allRelevantOrders.filter((o) => inDateWindow(o.created_at, currentStart, currentEnd));
+        const currOrdersAllGeo = nonCancelledNonArchivedOrders.filter((o) => inDateWindow(o.created_at, currentStart, currentEnd));
         const currOrdersGeo = currOrdersAllGeo.filter((o) =>
           matchesGeoFields(o.delivery_address?.state_name, o.delivery_address?.district_name, state, district)
         );
-        const prevOrdersGeo = allRelevantOrders.filter(
+        const prevOrdersGeo = nonCancelledNonArchivedOrders.filter(
           (o) =>
             inDateWindow(o.created_at, prevStart, prevEnd) &&
             matchesGeoFields(o.delivery_address?.state_name, o.delivery_address?.district_name, state, district)
@@ -2911,7 +2937,7 @@ exports.get_dashboard_summary = async (req, res) => {
           clusters,
           rawEpcs: geoClusterEpcs,
           leads: allEpcLeads,
-          orders: nonCancelledOrders,
+          orders: nonCancelledNonArchivedOrders,
           epcStatus,
           metric,
           activeEpcDays: effectiveActiveEpcDays,
@@ -2923,7 +2949,7 @@ exports.get_dashboard_summary = async (req, res) => {
           clusters,
           allEpcs,
           clusterGoals,
-          orders: nonCancelledOrders,
+          orders: nonCancelledNonArchivedOrders,
           quotes: activeQuotesForInsights,
           leads: allEpcLeads,
           websiteLeads: allWebsiteLeads,
@@ -2978,6 +3004,12 @@ exports.get_overview_kpis = async (req, res) => {
     const force = isForceRefresh(req.query);
     const effectiveActiveEpcDays = await resolveActiveEpcDays(queryActiveEpcDays);
 
+    const activeEpcIdsForKpis = await getCachedActiveEpcIds(isForceRefresh(req.query));
+    const orderFilterExtra = {
+      order_status: { $ne: 'cancelled' },
+      is_archived: { $ne: true },
+      epc_id: { $in: activeEpcIdsForKpis },
+    };
     const [
       currVisits,
       prevVisits,
@@ -3023,13 +3055,19 @@ exports.get_overview_kpis = async (req, res) => {
         .lean()
         .catch(() => []),
       EpcOrder.find(
-        applyGeoQuery(buildDateMatch('created_at', currentStart, currentEnd), state, district, 'delivery_address.state_name', 'delivery_address.district_name'),
+        {
+          ...applyGeoQuery(buildDateMatch('created_at', currentStart, currentEnd), state, district, 'delivery_address.state_name', 'delivery_address.district_name'),
+          ...orderFilterExtra,
+        },
         EPC_ORDER_SELECT
       )
         .lean()
         .catch(() => []),
       EpcOrder.find(
-        applyGeoQuery(buildDateMatch('created_at', prevStart, prevEnd), state, district, 'delivery_address.state_name', 'delivery_address.district_name'),
+        {
+          ...applyGeoQuery(buildDateMatch('created_at', prevStart, prevEnd), state, district, 'delivery_address.state_name', 'delivery_address.district_name'),
+          ...orderFilterExtra,
+        },
         EPC_ORDER_SELECT
       )
         .lean()
@@ -3381,8 +3419,14 @@ exports.get_revenue_margin = async (req, res) => {
   try {
     const { dateRange, startDate, endDate, state, district } = req.query;
     const { currentStart, currentEnd } = getDateRanges(dateRange, startDate, endDate);
+    const activeEpcIds = await getCachedActiveEpcIds(isForceRefresh(req.query));
 
-    const match = buildDateMatch('created_at', currentStart, currentEnd);
+    const match = {
+      ...buildDateMatch('created_at', currentStart, currentEnd),
+      order_status: { $ne: 'cancelled' },
+      is_archived: { $ne: true },
+      epc_id: { $in: activeEpcIds },
+    };
     if (state && state !== 'all') match['delivery_address.state_name'] = state;
     if (district && district !== 'all') match['delivery_address.district_name'] = district;
 
@@ -3607,11 +3651,10 @@ exports.get_drill_down_records = async (req, res) => {
       );
       records = combined.slice(skip, skip + limitNum);
     } else if (section === 'revenue' || section === 'orders') {
-      const archivedEpcIds = await getCachedArchivedEpcIds(isForceRefresh(req.query));
+      const activeEpcIds = await getCachedActiveEpcIds(isForceRefresh(req.query));
       const q = buildDateMatch('created_at', currentStart, currentEnd);
-      if (archivedEpcIds.length > 0) {
-        q.epc_id = { $nin: archivedEpcIds };
-      }
+      q.epc_id = { $in: activeEpcIds };
+      q.is_archived = { $ne: true };
       if (state && state !== 'all') q['delivery_address.state_name'] = new RegExp(`^${escapeRegex(state.trim())}$`, 'i');
       if (district && district !== 'all') q['delivery_address.district_name'] = new RegExp(`^${escapeRegex(district.trim())}$`, 'i');
 

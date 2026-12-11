@@ -1,5 +1,5 @@
 const { EmailQuota, seedInitialDataIfEmpty } = require('../models');
-const { buildUnifiedProviderCards, normalizeCanonicalProvider } = require('./liveTelemetry.service');
+const { buildUnifiedProviderCards, invalidateProviderCardsCache, normalizeCanonicalProvider } = require('./liveTelemetry.service');
 
 /**
  * Quota Management Service — Live Resend / AWS SES / SMTP Quota Ledger
@@ -78,7 +78,8 @@ class QuotaService {
 
     quota.last_synced_at = new Date();
     await quota.save();
-    const cards = await buildUnifiedProviderCards();
+    invalidateProviderCardsCache();
+    const cards = await buildUnifiedProviderCards('', { forceRefresh: true });
     return cards.find((c) => c.provider === canonical) || quota;
   }
 
@@ -136,6 +137,7 @@ class QuotaService {
     quota.period_start = new Date();
     quota.last_synced_at = new Date();
     await quota.save();
+    invalidateProviderCardsCache();
     return quota;
   }
 }

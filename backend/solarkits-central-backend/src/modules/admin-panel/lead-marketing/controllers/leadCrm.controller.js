@@ -1295,6 +1295,18 @@ const executeLeadImport = async (req, res) => {
             existing.assigned_bde_id = geo.assigned_bde_id;
             existing.assigned_bde_name = geo.assigned_bde_name;
           }
+          const dupRowGroupText = String(raw.group || raw.group_name || raw.kit_group || raw.groups || '').trim();
+          const dupGroupMeta = await resolveGroupAssignments({
+            defaultGroupIds: default_group_ids,
+            defaultGroupNames: default_group_names,
+            rowGroupText: dupRowGroupText
+          });
+          if (dupGroupMeta.group_names.length > 0) {
+            const mergedIds = new Set([...(existing.group_ids || []).map(String), ...dupGroupMeta.group_ids.map(String)]);
+            const mergedNames = new Set([...(existing.group_names || []), ...dupGroupMeta.group_names]);
+            existing.group_ids = Array.from(mergedIds).map((id) => new mongoose.Types.ObjectId(id));
+            existing.group_names = Array.from(mergedNames);
+          }
           if (raw.custom_fields && typeof raw.custom_fields === 'object') {
             existing.custom_fields = { ...(existing.custom_fields || {}), ...raw.custom_fields };
           }
@@ -1308,17 +1320,33 @@ const executeLeadImport = async (req, res) => {
           }
           updatedCount += 1;
         } else {
-          await existing.save();
-          duplicatesSkipped += 1;
-          if (skippedDetails.length < 300) {
-            skippedDetails.push({
-              row_number: i + 1,
-              name: company,
-              phone: phone10 || phoneRaw,
-              email,
-              reason: `Duplicate of ${existing.lead_id} (${existing.company_name}) — skipped & source history recorded`,
-              status: 'duplicate_skipped'
-            });
+          // Even when duplicate_rule === 'skip', still attach newly uploaded Secondary Segment(s) to the existing lead
+          const skipRowGroupText = String(raw.group || raw.group_name || raw.kit_group || raw.groups || '').trim();
+          const skipGroupMeta = await resolveGroupAssignments({
+            defaultGroupIds: default_group_ids,
+            defaultGroupNames: default_group_names,
+            rowGroupText: skipRowGroupText
+          });
+          if (skipGroupMeta.group_names.length > 0) {
+            const mergedIds = new Set([...(existing.group_ids || []).map(String), ...skipGroupMeta.group_ids.map(String)]);
+            const mergedNames = new Set([...(existing.group_names || []), ...skipGroupMeta.group_names]);
+            existing.group_ids = Array.from(mergedIds).map((id) => new mongoose.Types.ObjectId(id));
+            existing.group_names = Array.from(mergedNames);
+            await existing.save();
+            updatedCount += 1;
+          } else {
+            await existing.save();
+            duplicatesSkipped += 1;
+            if (skippedDetails.length < 300) {
+              skippedDetails.push({
+                row_number: i + 1,
+                name: company,
+                phone: phone10 || phoneRaw,
+                email,
+                reason: `Duplicate of ${existing.lead_id} (${existing.company_name}) — skipped & source history recorded`,
+                status: 'duplicate_skipped'
+              });
+            }
           }
         }
         continue;

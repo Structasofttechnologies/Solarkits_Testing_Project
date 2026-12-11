@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import {
   FaCheckCircle,
   FaExclamationTriangle,
@@ -6,7 +6,8 @@ import {
   FaEnvelope,
   FaServer,
   FaSlidersH,
-  FaRedo
+  FaRedo,
+  FaWhatsapp
 } from "react-icons/fa";
 
 export default function ProviderQuotaCards({
@@ -15,12 +16,78 @@ export default function ProviderQuotaCards({
   onResetUsage = null,
   compact = false
 }) {
+  const [dismissedPopup, setDismissedPopup] = useState(false);
   if (!Array.isArray(providers) || providers.length === 0) {
     return null;
   }
 
+  const exhaustedProviders = providers.filter((p) => {
+    if (!p.is_configured) return false;
+    const daily = p.daily || { remaining: 0 };
+    const monthly = p.monthly || { limit: 0, remaining: 0 };
+    const hasDailyCap = p.has_daily_cap !== false;
+    const hasMonthlyCap = p.has_monthly_cap !== false && Number(monthly.limit || 0) > 0;
+    return Boolean(p.is_exhausted || (hasDailyCap && daily.remaining <= 0) || (hasMonthlyCap && monthly.remaining <= 0));
+  });
+
   return (
-    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+    <>
+    {exhaustedProviders.length > 0 && !dismissedPopup && (
+      <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+        <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border border-rose-200 space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-10 h-10 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                <FaExclamationTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-extrabold text-slate-900">Credits Exhausted — Recharge Required</h3>
+                <p className="text-[11px] text-slate-500">
+                  Sending is paused on {exhaustedProviders.map((x) => x.provider_name).join(", ")}.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDismissedPopup(true)}
+              className="text-slate-400 hover:text-slate-600 text-lg leading-none cursor-pointer"
+            >
+              ×
+            </button>
+          </div>
+          <div className="space-y-2">
+            {exhaustedProviders.map((ep) => (
+              <div key={ep.provider} className="p-3 rounded-xl bg-rose-50/70 border border-rose-200 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-slate-900 truncate">{ep.provider_name}</div>
+                  <div className="text-[11px] text-rose-700">{ep.plan_name}</div>
+                </div>
+                {ep.topup_url && (
+                  <a
+                    href={ep.topup_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center gap-1 shrink-0"
+                  >
+                    Recharge <FaExternalLinkAlt className="w-2.5 h-2.5" />
+                  </a>
+                )}
+              </div>
+            ))}
+          </div>
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => setDismissedPopup(true)}
+              className="px-4 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      </div>
+    )}
+    <div className={`grid grid-cols-1 md:grid-cols-2 ${providers.length >= 4 ? "xl:grid-cols-4" : "xl:grid-cols-3"} gap-4`}>
       {providers.map((p) => {
         const daily = p.daily || { limit: 0, used: 0, remaining: 0, failed: 0, usage_pct: 0 };
         const monthly = p.monthly || { limit: 0, used: 0, remaining: 0, failed: 0, usage_pct: 0 };
@@ -53,14 +120,16 @@ export default function ProviderQuotaCards({
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div
                     className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                      p.provider === "resend"
+                      p.is_whatsapp
+                        ? "bg-emerald-50 text-emerald-600"
+                        : p.provider === "resend"
                         ? "bg-indigo-50 text-indigo-600"
                         : p.provider === "aws_ses"
                         ? "bg-amber-50 text-amber-600"
                         : "bg-blue-50 text-blue-600"
                     }`}
                   >
-                    <FaServer className="w-4 h-4" />
+                    {p.is_whatsapp ? <FaWhatsapp className="w-4 h-4" /> : <FaServer className="w-4 h-4" />}
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 flex-wrap">
@@ -97,14 +166,31 @@ export default function ProviderQuotaCards({
                 </div>
               </div>
 
-              {/* Active Sender Email */}
-              <div className="mt-3 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2 text-[11px]">
-                <span className="text-slate-500 flex items-center gap-1.5 shrink-0">
-                  <FaEnvelope className="w-3 h-3 text-slate-400" /> Active Sender:
-                </span>
-                <span className="font-bold text-slate-800 truncate">
-                  {p.sender_email || "Not set in Developer Panel"}
-                </span>
+              {/* Active Sender / Number */}
+              <div className="mt-3 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1 text-[11px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 flex items-center gap-1.5 shrink-0">
+                    {p.is_whatsapp ? <FaWhatsapp className="w-3 h-3 text-emerald-500" /> : <FaEnvelope className="w-3 h-3 text-slate-400" />}
+                    {p.is_whatsapp ? "Active Number:" : "Active Sender:"}
+                  </span>
+                  <span className="font-bold text-slate-800 truncate">
+                    {p.sender_email || "Not set in Developer Panel"}
+                  </span>
+                </div>
+                {p.is_whatsapp && (p.phone_number_id || p.quality_rating) && (
+                  <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500">
+                    <span className="truncate">ID: {p.phone_number_id || "-"}</span>
+                    {p.quality_rating && (
+                      <span className={`font-bold px-1.5 py-0.5 rounded ${
+                        p.quality_rating === "GREEN" ? "bg-emerald-100 text-emerald-700" :
+                        p.quality_rating === "YELLOW" ? "bg-amber-100 text-amber-700" :
+                        "bg-rose-100 text-rose-700"
+                      }`}>
+                        Quality: {p.quality_rating}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Zero-Quota Warning */}
@@ -197,6 +283,22 @@ export default function ProviderQuotaCards({
                 </div>
               )}
 
+              {/* Where Credits Used (Panel Breakdown) */}
+              {p.panel_allocations && (
+                <div className="mt-3 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200/70 text-[10.5px]">
+                  <span className="text-slate-500 font-semibold">Where Used:</span>
+                  <div className="flex items-center gap-2 font-bold">
+                    <span className="text-indigo-700">
+                      EPC: {(p.panel_allocations.epc_marketing?.used_count || 0).toLocaleString()}
+                    </span>
+                    <span className="text-slate-300">•</span>
+                    <span className="text-teal-700">
+                      Lead: {(p.panel_allocations.lead_marketing?.used_count || 0).toLocaleString()}
+                    </span>
+                  </div>
+                </div>
+              )}
+
               {/* Live Send Summary */}
               {!compact && (
                 <div className="mt-3 pt-3 border-t border-slate-100 grid grid-cols-3 gap-2 text-center text-[11px]">
@@ -234,7 +336,7 @@ export default function ProviderQuotaCards({
                 </a>
               )}
 
-              {typeof onAdjustQuota === "function" && (
+              {typeof onAdjustQuota === "function" && !p.is_whatsapp && (
                 <button
                   type="button"
                   onClick={() => onAdjustQuota(p)}
@@ -245,7 +347,7 @@ export default function ProviderQuotaCards({
                 </button>
               )}
 
-              {typeof onResetUsage === "function" && (
+              {typeof onResetUsage === "function" && !p.is_whatsapp && (
                 <button
                   type="button"
                   onClick={() => onResetUsage(p.provider, p.provider_name)}
@@ -260,5 +362,6 @@ export default function ProviderQuotaCards({
         );
       })}
     </div>
+    </>
   );
 }

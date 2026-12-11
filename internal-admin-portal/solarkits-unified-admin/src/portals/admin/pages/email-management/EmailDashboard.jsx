@@ -21,6 +21,7 @@ export default function EmailDashboard({ onNavigateTab }) {
   const [waQuota, setWaQuota] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [logTab, setLogTab] = useState("email"); // 'email' | 'whatsapp'
 
   const fetchOverview = async () => {
     try {
@@ -81,6 +82,11 @@ export default function EmailDashboard({ onNavigateTab }) {
   const quota = kpis.quota || { allocated: 0, used: 0, remaining: 0, usage_pct: 0 };
   const financials = kpis.financials || { invoiced: 0, paid: 0, pending: 0, currency: "INR" };
   const recent = data?.recent_activity || [];
+  const recentWhatsapp = data?.recent_whatsapp || [];
+  const campaignSummary = data?.campaign_summary || [];
+  const waKpis = data?.whatsapp_kpis || { today: { sent: 0, delivered: 0, failed: 0 }, all_time: { total_sent: 0, delivered: 0, failed: 0, delivery_rate_pct: 100 } };
+  const waToday = waKpis.today || { sent: 0, delivered: 0, failed: 0 };
+  const waAllTime = waKpis.all_time || { total_sent: 0, delivered: 0, failed: 0, delivery_rate_pct: 100 };
   const providerCards = data?.provider_cards || [];
 
   return (
@@ -108,51 +114,12 @@ export default function EmailDashboard({ onNavigateTab }) {
             providers={providerCards}
             onAdjustQuota={() => onNavigateTab("quotas")}
           />
-
-          {waQuota && (
-            <div className="bg-white border border-emerald-200 rounded-2xl p-4 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <span className="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center">
-                    <FaWhatsapp className="w-4 h-4" />
-                  </span>
-                  <span className="text-sm font-extrabold text-slate-900">Meta WhatsApp Cloud API</span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">ACTIVE</span>
-                </div>
-                <div className="text-xs text-slate-600 flex flex-wrap gap-x-4 gap-y-1">
-                  <span>Used Today: <strong>{(waQuota.used_today ?? 0).toLocaleString()}</strong></span>
-                  <span>Used This Period: <strong>{(waQuota.used_this_period ?? 0).toLocaleString()}</strong> / <strong>{waQuota.allocated_limit > 0 ? waQuota.allocated_limit.toLocaleString() : "Unlimited"}</strong></span>
-                  <span>Remaining: <strong className="text-emerald-700">{waQuota.remaining_credits !== null ? waQuota.remaining_credits.toLocaleString() : "Unlimited"}</strong></span>
-                  <span>Total Sent: <strong>{(waQuota.total_all_time ?? 0).toLocaleString()}</strong></span>
-                  <span>Failed: <strong className="text-rose-600">{(waQuota.failed_all_time ?? 0).toLocaleString()}</strong></span>
-                  <span>Delivery: <strong className="text-emerald-700">{waQuota.total_all_time > 0 ? `${Math.round(((waQuota.delivered_all_time ?? 0) / waQuota.total_all_time) * 1000) / 10}%` : "100%"}</strong></span>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <a
-                  href={waQuota.topup_url || "https://business.facebook.com/billing_hub/accounts"}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1.5"
-                >
-                  Top Up / Meta Billing <FaExternalLinkAlt className="w-3 h-3" />
-                </a>
-                <button
-                  type="button"
-                  onClick={() => onNavigateTab("quotas")}
-                  className="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <FaEdit className="w-3 h-3" /> Edit
-                </button>
-              </div>
-            </div>
-          )}
         </div>
       )}
 
       {/* Top Metric Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Card 1: Today Dispatched */}
+        {/* Card 1: Today Dispatched (Email + WhatsApp) */}
         <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm hover:border-blue-300 transition">
           <div className="flex items-center justify-between mb-3">
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">Sent Today</span>
@@ -160,20 +127,25 @@ export default function EmailDashboard({ onNavigateTab }) {
               <FaPaperPlane className="w-3.5 h-3.5" />
             </div>
           </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-3xl font-extrabold text-slate-900">{today.sent.toLocaleString()}</span>
-            <span className="text-xs font-medium text-slate-400">emails</span>
-          </div>
-          <div className="mt-3 flex items-center gap-2 text-xs text-slate-500">
-            <span className="text-emerald-600 font-semibold flex items-center gap-1">
-              <FaCheck className="w-3 h-3" /> {today.delivered} delivered
-            </span>
-            <span>•</span>
-            <span className="text-rose-500 font-medium">{today.failed} failed</span>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="pr-2 border-r border-slate-100">
+              <div className="text-[10px] font-bold uppercase text-indigo-600">Email</div>
+              <div className="text-2xl font-extrabold text-slate-900">{today.sent.toLocaleString()}</div>
+              <div className="text-[10.5px] text-slate-500 mt-1">
+                <span className="text-emerald-600 font-semibold">{today.delivered} del</span> • <span className="text-rose-500">{today.failed} fail</span>
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] font-bold uppercase text-emerald-600 flex items-center gap-1"><FaWhatsapp className="w-3 h-3" /> WhatsApp</div>
+              <div className="text-2xl font-extrabold text-slate-900">{waToday.sent.toLocaleString()}</div>
+              <div className="text-[10.5px] text-slate-500 mt-1">
+                <span className="text-emerald-600 font-semibold">{waToday.delivered} del</span> • <span className="text-rose-500">{waToday.failed} fail</span>
+              </div>
+            </div>
           </div>
         </div>
 
-        {/* Card 2: Deliverability Rate */}
+        {/* Card 2: Deliverability Rate (Email + WhatsApp) */}
         <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm hover:border-emerald-300 transition">
           <div className="flex items-center justify-between mb-3">
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">Deliverability Rate</span>
@@ -181,47 +153,60 @@ export default function EmailDashboard({ onNavigateTab }) {
               <FaCheckCircle className="w-3.5 h-3.5" />
             </div>
           </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-3xl font-extrabold text-emerald-600">{allTime.delivery_rate_pct}%</span>
-            <span className="text-xs font-medium text-slate-400">all-time avg</span>
-          </div>
-          <div className="mt-3 flex items-center gap-2 text-xs text-slate-500">
-            <span>Bounce Rate: <strong className="text-slate-700">{allTime.bounce_rate_pct}%</strong></span>
-            <span>•</span>
-            <span>Total: {allTime.total_sent}</span>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="pr-2 border-r border-slate-100">
+              <div className="text-[10px] font-bold uppercase text-indigo-600">Email</div>
+              <div className="text-2xl font-extrabold text-emerald-600">{allTime.delivery_rate_pct}%</div>
+              <div className="text-[10.5px] text-slate-500 mt-1">
+                Total: <strong>{allTime.total_sent}</strong> • Bounce {allTime.bounce_rate_pct}%
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] font-bold uppercase text-emerald-600 flex items-center gap-1"><FaWhatsapp className="w-3 h-3" /> WhatsApp</div>
+              <div className="text-2xl font-extrabold text-emerald-600">{waAllTime.delivery_rate_pct}%</div>
+              <div className="text-[10.5px] text-slate-500 mt-1">
+                Total: <strong>{waAllTime.total_sent}</strong> • Del {waAllTime.delivered}
+              </div>
+            </div>
           </div>
         </div>
 
-        {/* Card 3: Active Plan Remaining Quota */}
+        {/* Card 3: Active Plans Remaining Quota (Email + WhatsApp) */}
         <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm hover:border-indigo-300 transition">
           <div className="flex items-center justify-between mb-3">
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              {data?.active_provider ? `${data.active_provider.provider_name} Quota` : "Remaining Quota"}
+              Resend &amp; WhatsApp Quota
             </span>
             <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">
               <FaCoins className="w-3.5 h-3.5" />
             </div>
           </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-3xl font-extrabold text-indigo-600">{quota.remaining.toLocaleString()}</span>
-            <span className="text-xs font-medium text-slate-400">/ {quota.allocated.toLocaleString()}</span>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="pr-2 border-r border-slate-100">
+              <div className="text-[10px] font-bold uppercase text-indigo-600">Email</div>
+              <div className="text-xl font-extrabold text-indigo-600">{quota.remaining.toLocaleString()}</div>
+              <div className="text-[10.5px] text-slate-400">/ {quota.allocated.toLocaleString()}</div>
+            </div>
+            <div>
+              <div className="text-[10px] font-bold uppercase text-emerald-600 flex items-center gap-1"><FaWhatsapp className="w-3 h-3" /> WhatsApp</div>
+              <div className="text-xl font-extrabold text-emerald-600">
+                {waQuota?.remaining_credits !== null && waQuota?.remaining_credits !== undefined
+                  ? waQuota.remaining_credits.toLocaleString()
+                  : "Unlim."}
+              </div>
+              <div className="text-[10.5px] text-slate-400">
+                / {waQuota?.allocated_limit > 0 ? waQuota.allocated_limit.toLocaleString() : "Unlimited"}
+              </div>
+            </div>
           </div>
-          <div className="mt-3">
-            <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
-              <div
-                className="bg-indigo-600 h-1.5 rounded-full"
-                style={{ width: `${Math.min(100, quota.usage_pct)}%` }}
-              ></div>
-            </div>
-            <div className="flex justify-between items-center text-[11px] text-slate-400 mt-1">
-              <span>{quota.usage_pct}% consumed ({data?.active_provider?.plan_tier === "paid" ? "Paid Plan" : "Free Plan"})</span>
-              <button
-                onClick={() => onNavigateTab("quotas")}
-                className="text-indigo-600 hover:underline font-semibold"
-              >
-                Manage
-              </button>
-            </div>
+          <div className="mt-3 flex justify-between items-center text-[11px] text-slate-400">
+            <span>{quota.usage_pct}% email used</span>
+            <button
+              onClick={() => onNavigateTab("quotas")}
+              className="text-indigo-600 hover:underline font-semibold"
+            >
+              Manage
+            </button>
           </div>
         </div>
 
@@ -345,22 +330,147 @@ export default function EmailDashboard({ onNavigateTab }) {
         </div>
       </div>
 
-      {/* Recent Dispatches Table */}
+      {/* Campaign-Wise Performance Summary */}
+      {campaignSummary.length > 0 && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h2 className="text-base font-bold text-slate-900">Campaign-Wise Dispatches (EPC &amp; Lead Marketing)</h2>
+              <p className="text-xs text-slate-500 mt-0.5">Live campaign-by-campaign Email &amp; WhatsApp performance</p>
+            </div>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 text-slate-400 font-semibold uppercase tracking-wider">
+                  <th className="pb-3 pl-2">Campaign</th>
+                  <th className="pb-3">Panel</th>
+                  <th className="pb-3">Channel</th>
+                  <th className="pb-3 text-right">Target</th>
+                  <th className="pb-3 text-right">Sent</th>
+                  <th className="pb-3 text-right">Delivered</th>
+                  <th className="pb-3 text-right">Opens / Clicks</th>
+                  <th className="pb-3 pr-2 text-right">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {campaignSummary.map((c) => (
+                  <tr key={c._id} className="hover:bg-slate-50/70 transition">
+                    <td className="py-2.5 pl-2">
+                      <div className="font-bold text-slate-900">{c.campaign_name}</div>
+                      <div className="text-[10px] font-mono text-slate-400">{c.campaign_code}</div>
+                    </td>
+                    <td className="py-2.5">
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        c.panel === "lead_marketing" ? "bg-teal-50 text-teal-700" : "bg-indigo-50 text-indigo-700"
+                      }`}>
+                        {c.panel === "lead_marketing" ? "Lead Marketing" : "EPC Marketing"}
+                      </span>
+                    </td>
+                    <td className="py-2.5 uppercase font-bold text-[10px] text-slate-600">{c.channel}</td>
+                    <td className="py-2.5 text-right font-semibold">{(c.total_recipients || 0).toLocaleString()}</td>
+                    <td className="py-2.5 text-right font-bold">{(c.sent || 0).toLocaleString()}</td>
+                    <td className="py-2.5 text-right text-emerald-600 font-bold">{(c.delivered || 0).toLocaleString()}</td>
+                    <td className="py-2.5 text-right text-slate-600">{c.opened || 0} / {c.clicked || 0}</td>
+                    <td className="py-2.5 pr-2 text-right">
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-slate-100 text-slate-700">
+                        {c.status}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Recent Dispatches Table (Separate Email & WhatsApp Logs) */}
       <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
-        <div className="flex items-center justify-between mb-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
           <div>
             <h2 className="text-base font-bold text-slate-900">Recent Dispatches</h2>
-            <p className="text-xs text-slate-500 mt-0.5">Real-time dynamic dispatches from database</p>
+            <p className="text-xs text-slate-500 mt-0.5">Real-time Email &amp; WhatsApp logs from database</p>
           </div>
-          <button
-            onClick={() => onNavigateTab("logs")}
-            className="text-xs font-bold text-blue-600 hover:underline flex items-center gap-1"
-          >
-            View All Logs <FaExternalLinkAlt className="w-2.5 h-2.5" />
-          </button>
+          <div className="flex items-center gap-2">
+            <div className="inline-flex rounded-xl bg-slate-100 p-1 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => setLogTab("email")}
+                className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${
+                  logTab === "email" ? "bg-white text-indigo-700 shadow-xs" : "text-slate-600"
+                }`}
+              >
+                Email Logs ({recent.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setLogTab("whatsapp")}
+                className={`px-3 py-1.5 rounded-lg transition cursor-pointer flex items-center gap-1 ${
+                  logTab === "whatsapp" ? "bg-white text-emerald-700 shadow-xs" : "text-slate-600"
+                }`}
+              >
+                <FaWhatsapp className="w-3 h-3" /> WhatsApp Logs ({recentWhatsapp.length})
+              </button>
+            </div>
+            <button
+              onClick={() => onNavigateTab("logs")}
+              className="text-xs font-bold text-blue-600 hover:underline flex items-center gap-1 ml-2"
+            >
+              View All Logs <FaExternalLinkAlt className="w-2.5 h-2.5" />
+            </button>
+          </div>
         </div>
 
-        {recent.length === 0 ? (
+        {logTab === "whatsapp" ? (
+          recentWhatsapp.length === 0 ? (
+            <div className="py-8 text-center text-slate-400 text-xs">
+              No WhatsApp messages recorded yet.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-slate-400 font-semibold uppercase tracking-wider">
+                    <th className="pb-3 pl-2">Recipient / Phone</th>
+                    <th className="pb-3">From Sender</th>
+                    <th className="pb-3">Template / Campaign</th>
+                    <th className="pb-3">Purpose</th>
+                    <th className="pb-3">Status</th>
+                    <th className="pb-3 pr-2 text-right">Time</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {recentWhatsapp.map((item) => (
+                    <tr key={item._id} className="hover:bg-slate-50/70 transition">
+                      <td className="py-3 pl-2 font-semibold text-slate-900">
+                        {item.recipient}
+                        {item.recipient_name ? <span className="text-[10px] text-slate-400 ml-1">({item.recipient_name})</span> : null}
+                      </td>
+                      <td className="py-3 text-slate-600 font-medium">{item.from_sender || "Meta WhatsApp"}</td>
+                      <td className="py-3 text-slate-600 max-w-xs truncate">{item.template}</td>
+                      <td className="py-3 capitalize text-slate-500">{item.purpose}</td>
+                      <td className="py-3">
+                        <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                          item.status === "delivered"
+                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            : item.status === "failed"
+                            ? "bg-rose-50 text-rose-700 border-rose-200"
+                            : "bg-slate-50 text-slate-600 border-slate-200"
+                        }`}>
+                          {item.status}
+                        </span>
+                      </td>
+                      <td className="py-3 pr-2 text-right text-slate-400">
+                        {item.created_at ? new Date(item.created_at).toLocaleString() : "-"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )
+        ) : recent.length === 0 ? (
           <div className="py-8 text-center text-slate-400 text-xs">
             No emails recorded yet. Send a test email from Provider Management to verify live tracking.
           </div>
@@ -404,7 +514,7 @@ export default function EmailDashboard({ onNavigateTab }) {
                         </span>
                       </td>
                       <td className="py-3 pr-2 text-right text-slate-400">
-                        {item.created_at ? new Date(item.created_at).toLocaleTimeString() : "-"}
+                        {item.created_at ? new Date(item.created_at).toLocaleString() : "-"}
                       </td>
                     </tr>
                   );
