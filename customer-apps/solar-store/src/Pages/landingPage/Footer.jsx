@@ -8,6 +8,7 @@ import {
   FiMapPin,
   FiPhone,
   FiLayers,
+  FiLinkedin,
 } from "react-icons/fi";
 import logo from "../../assets/images/logo.png";
 
@@ -128,6 +129,16 @@ export default function Footer({ footerConfig }) {
               <p className="flex items-start gap-3 sm:col-span-2 lg:col-span-1">
                 <FiMapPin className="mt-1 shrink-0 text-accent" /> {address}
               </p>
+              <a
+                href="https://www.linkedin.com/in/solarkits-energy"
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="SolarKits LinkedIn"
+                className="inline-flex w-fit items-center gap-2.5 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-white/80 transition-colors hover:border-[#0A66C2] hover:bg-[#0A66C2]/20 hover:text-white"
+              >
+                <FiLinkedin size={15} className="text-[#38bdf8]" />
+                <span>LinkedIn</span>
+              </a>
             </div>
           </div>
 

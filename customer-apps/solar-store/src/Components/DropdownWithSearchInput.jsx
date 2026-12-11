@@ -1,6 +1,7 @@
 import { Fragment, useState, useRef, useLayoutEffect, useMemo, useCallback, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { Listbox, Transition } from "@headlessui/react";
-import { FaChevronDown, FaCheck, FaSearch } from "react-icons/fa";
+import { FaChevronDown, FaCheck, FaSearch, FaTimes } from "react-icons/fa";
 
 // Debounce utility
 const debounce = (fn, delay) => {
@@ -17,17 +18,26 @@ export default function DropdownWithSearchInput({
   onChange,
   options = [],
   className = "w-56",
+  triggerClassName = "",
   disabled = false,
   placeholder = "Select...",
   searchPlaceholder = "Search...",
   forceDown = false,
+  mobileBottomSheet = false,
+  sheetTitle,
 }) {
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [openUp, setOpenUp] = useState(false);
+  const [portalOpen, setPortalOpen] = useState(false);
+  const [isMobileView, setIsMobileView] = useState(
+    typeof window !== "undefined" ? window.innerWidth < 640 : false
+  );
+  const [portalStyle, setPortalStyle] = useState({});
   const [visibleCount, setVisibleCount] = useState(30);
   const buttonRef = useRef(null);
   const optionsRef = useRef(null);
+  const portalMenuRef = useRef(null);
   const observerRef = useRef(null);
   const loadingRef = useRef(null);
 
@@ -128,6 +138,242 @@ export default function DropdownWithSearchInput({
       setVisibleCount(prev => Math.min(prev + 30, filteredOptions.length));
     }
   }, [hasMore, filteredOptions.length]);
+
+  useEffect(() => {
+    if (!mobileBottomSheet) return;
+    const onResize = () => setIsMobileView(window.innerWidth < 640);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [mobileBottomSheet]);
+
+  const closePortal = useCallback(() => {
+    setPortalOpen(false);
+    handleAfterLeave();
+  }, [handleAfterLeave]);
+
+  // Position desktop portal menu to match trigger width & fit within viewport
+  useLayoutEffect(() => {
+    if (!mobileBottomSheet || !portalOpen || isMobileView || !buttonRef.current) return;
+    const updatePosition = () => {
+      if (!buttonRef.current) return;
+      const rect = buttonRef.current.getBoundingClientRect();
+      const spaceBelow = window.innerHeight - rect.bottom - 12;
+      const spaceAbove = rect.top - 12;
+      const openAbove = !forceDown && spaceBelow < 240 && spaceAbove > spaceBelow;
+      const maxH = Math.max(160, Math.min(280, openAbove ? spaceAbove : spaceBelow));
+      const clampedLeft = Math.max(8, Math.min(rect.left, window.innerWidth - rect.width - 8));
+      setPortalStyle({
+        position: "fixed",
+        left: `${clampedLeft}px`,
+        width: `${Math.min(rect.width, window.innerWidth - 16)}px`,
+        maxHeight: `${maxH}px`,
+        ...(openAbove
+          ? { bottom: `${window.innerHeight - rect.top + 4}px` }
+          : { top: `${rect.bottom + 4}px` }),
+        zIndex: 1200,
+      });
+    };
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    return () => {
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+    };
+  }, [mobileBottomSheet, portalOpen, isMobileView, forceDown]);
+
+  // Close portal on outside click or Escape
+  useEffect(() => {
+    if (!mobileBottomSheet || !portalOpen) return;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") closePortal();
+    };
+    const onPointerDown = (e) => {
+      if (
+        buttonRef.current?.contains(e.target) ||
+        portalMenuRef.current?.contains(e.target)
+      ) {
+        return;
+      }
+      closePortal();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [mobileBottomSheet, portalOpen, closePortal]);
+
+  const searchHeader = (
+    <div className="sticky top-0 z-10 bg-surface border-b border-border p-2.5 flex items-center gap-2 shrink-0">
+      <FaSearch className="text-text-secondary text-xs shrink-0" />
+      <input
+        type="text"
+        value={query}
+        onChange={handleQueryChange}
+        placeholder={searchPlaceholder}
+        className="w-full text-sm bg-transparent outline-none text-text-primary placeholder-text-secondary"
+        onClick={(e) => e.stopPropagation()}
+      />
+      {filteredOptions.length > 0 && (
+        <span className="text-xs text-text-secondary bg-surface-hover px-2 py-0.5 rounded-full shrink-0 border border-border">
+          {filteredOptions.length}
+        </span>
+      )}
+    </div>
+  );
+
+  if (mobileBottomSheet) {
+    const triggerClasses = `relative w-full border border-border rounded-xl px-3.5 py-2.5 text-sm text-left flex items-center justify-between cursor-pointer focus:outline-none focus:ring-2 focus:ring-ring bg-surface hover:bg-surface-hover transition ${
+      disabled ? "opacity-60 cursor-not-allowed" : ""
+    } ${triggerClassName}`;
+
+    const portalContent = portalOpen && typeof document !== "undefined"
+      ? createPortal(
+          isMobileView ? (
+            <div
+              className="fixed inset-0 z-[1200] bg-black/50 backdrop-blur-[1px] flex items-end justify-center"
+              onPointerDown={(e) => {
+                if (e.target === e.currentTarget) closePortal();
+              }}
+            >
+              <div
+                ref={portalMenuRef}
+                className="w-full max-w-lg bg-surface border-t border-border rounded-t-2xl shadow-2xl flex flex-col max-h-[75vh] overflow-hidden"
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between px-4 py-3 border-b border-border shrink-0">
+                  <span className="text-sm font-bold text-text-primary truncate">
+                    {sheetTitle || label || placeholder}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={closePortal}
+                    className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-surface-hover text-text-secondary"
+                    aria-label="Close"
+                  >
+                    <FaTimes size={14} />
+                  </button>
+                </div>
+                {searchHeader}
+                <div
+                  ref={optionsRef}
+                  onScroll={handleScroll}
+                  className="flex-1 overflow-y-auto scrollbar-hover p-2 space-y-1"
+                >
+                  {visibleOptions.length > 0 ? (
+                    <>
+                      {visibleOptions.map((opt) => {
+                        const isSelected = value === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => {
+                              onChange?.(opt.value);
+                              closePortal();
+                            }}
+                            className={`w-full text-left cursor-pointer px-3 py-2.5 text-sm flex items-center justify-between rounded-lg transition-all ${
+                              isSelected
+                                ? "btn-primary shadow-none!"
+                                : "text-text-primary hover:bg-surface-hover"
+                            }`}
+                          >
+                            <span className="truncate flex-1">{opt.text}</span>
+                            {isSelected && <FaCheck className="text-xs ml-2 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                      {hasMore && (
+                        <div ref={loadingRef} className="px-3 py-3 text-xs text-text-secondary text-center">
+                          Loading more...
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <div className="px-3 py-8 text-sm text-text-secondary text-center">
+                      No results found
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div
+              ref={portalMenuRef}
+              style={portalStyle}
+              className="bg-surface border border-border rounded-xl shadow-2xl flex flex-col overflow-hidden"
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              {searchHeader}
+              <div
+                ref={optionsRef}
+                onScroll={handleScroll}
+                className="flex-1 overflow-y-auto scrollbar-hover p-1"
+              >
+                {visibleOptions.length > 0 ? (
+                  <>
+                    {visibleOptions.map((opt) => {
+                      const isSelected = value === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => {
+                            onChange?.(opt.value);
+                            closePortal();
+                          }}
+                          className={`w-full text-left cursor-pointer px-3 py-2 text-sm flex items-center justify-between rounded-md transition-all ${
+                            isSelected
+                              ? "btn-primary shadow-none!"
+                              : "text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+                          }`}
+                        >
+                          <span className="truncate flex-1">{opt.text}</span>
+                          {isSelected && <FaCheck className="text-xs ml-2 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                    {hasMore && (
+                      <div ref={loadingRef} className="px-3 py-2 text-xs text-text-secondary text-center">
+                        Loading more...
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="px-3 py-6 text-sm text-text-secondary text-center">
+                    No results found
+                  </div>
+                )}
+              </div>
+            </div>
+          ),
+          document.body
+        )
+      : null;
+
+    return (
+      <div className={`flex flex-col ${className}`}>
+        {label && <label className="text-text-primary mb-1 font-medium">{label}</label>}
+        <button
+          ref={buttonRef}
+          type="button"
+          disabled={disabled}
+          onClick={() => {
+            if (!disabled) setPortalOpen((prev) => !prev);
+          }}
+          className={triggerClasses}
+        >
+          <span className={`truncate ${selectedOption ? "text-text-primary" : "text-text-secondary"}`}>
+            {selectedOption ? selectedOption.text : placeholder}
+          </span>
+          <FaChevronDown className={`ml-2 text-text-secondary text-xs shrink-0 transition-transform ${portalOpen ? "rotate-180" : ""}`} />
+        </button>
+        {portalContent}
+      </div>
+    );
+  }
 
   return (
     <div className={`flex flex-col ${className}`}>
