@@ -297,7 +297,7 @@ export default function SegmentDashboardPage({ segmentKey }) {
     };
 
     const qs = new URLSearchParams();
-    qs.set('create', '1');
+    qs.set('from_territory', '1');
     qs.set('segment', segmentKey);
     if (prefill.group_name) qs.set('group', prefill.group_name);
     if (prefill.state_name) qs.set('state_name', prefill.state_name);
@@ -305,7 +305,7 @@ export default function SegmentDashboardPage({ segmentKey }) {
     if (prefill.district_name) qs.set('district_name', prefill.district_name);
 
     setDetailsModal((prev) => ({ ...prev, open: false }));
-    navigate(`/lead-marketing-panel/campaigns?${qs.toString()}`, {
+    navigate(`/lead-marketing-panel/create-campaign?${qs.toString()}`, {
       state: { territoryPrefill: prefill }
     });
   };

@@ -310,7 +310,8 @@ export default function CentralLeadDatabasePage() {
     if (isEpcMarketingPanel) {
       navigate(`/marketing-panel/create-campaign?${qs.toString()}`, { state: { territoryPrefill: prefill } });
     } else {
-      navigate(`/lead-marketing-panel/campaigns?${qs.toString()}`, { state: { territoryPrefill: prefill } });
+      qs.set('from_territory', '1');
+      navigate(`/lead-marketing-panel/create-campaign?${qs.toString()}`, { state: { territoryPrefill: prefill } });
     }
   };
 

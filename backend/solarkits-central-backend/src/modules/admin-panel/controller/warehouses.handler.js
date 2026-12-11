@@ -10,6 +10,9 @@ const { GeoLevel0, GeoLevel1, GeoLevel2 } = require("../models/geolocation_db");
 const { CompanyCustomersType, WarehouseKitActivation, WarehouseClusterMapping, RegionalCluster } = require("../models/core_db");
 const { company_warehouse_db } = require("../config/databases");
 const mongoose = require('mongoose');
+const NodeCache = require('node-cache');
+const warehouseListCache = new NodeCache({ stdTTL: 60, checkperiod: 30, useClones: false });
+const invalidateWarehouseListCache = () => warehouseListCache.flushAll();
 const {
   evaluateCompanyWarehouseChecklist,
   calculateWarehouseDashboardKPIs,
@@ -278,13 +281,31 @@ const extractWarehouseImages = (row) => {
  */
 const get_warehouses = async (req, res) => {
   try {
-    const query = { deleted_at: null };
-    if (req.query.country_id && isValidObjectId(req.query.country_id)) {
-      query.level_0 = req.query.country_id;
+    const isLite = req.query.lite === 'true' || req.query.include_images === 'false';
+    const forceRefresh = req.query.refresh === 'true';
+    const countryFilter = req.query.country_id && isValidObjectId(req.query.country_id) ? req.query.country_id : 'all';
+    const cacheKey = `warehouses:${countryFilter}:${isLite ? 'lite' : 'full'}`;
+
+    if (!forceRefresh) {
+      const cached = warehouseListCache.get(cacheKey);
+      if (cached) {
+        return res.status(200).json(cached);
+      }
     }
-    const rows = await CompanyWarehouse.find(query).sort({ created_at: -1 }).lean();
+
+    const query = { deleted_at: null };
+    if (countryFilter !== 'all') {
+      query.level_0 = countryFilter;
+    }
+    let findQuery = CompanyWarehouse.find(query).sort({ created_at: -1 });
+    if (isLite) {
+      findQuery = findQuery.select('-images -categorized_images');
+    }
+    const rows = await findQuery.lean();
     if (!rows.length) {
-      return res.status(200).json({ status: "success", message: "Warehouses fetched successfully.", warehouses: [] });
+      const emptyPayload = { status: "success", message: "Warehouses fetched successfully.", warehouses: [] };
+      warehouseListCache.set(cacheKey, emptyPayload);
+      return res.status(200).json(emptyPayload);
     }
 
     const level0_ids = [...new Set(rows.map(r => r.level_0).filter(Boolean))];
@@ -482,7 +503,9 @@ const get_warehouses = async (req, res) => {
       };
     });
 
-    return res.status(200).json({ status: "success", message: "Warehouses fetched successfully.", warehouses });
+    const responsePayload = { status: "success", message: "Warehouses fetched successfully.", warehouses };
+    warehouseListCache.set(cacheKey, responsePayload);
+    return res.status(200).json(responsePayload);
   } catch (error) {
     return res.status(500).json({ status: "error", message: "Internal server error", error: error.message });
   }
@@ -1056,7 +1079,9 @@ const get_warehouses_by_district = async (req, res) => {
       };
     });
 
-    return res.status(200).json({ status: "success", message: "Warehouses fetched successfully.", warehouses });
+    const responsePayload = { status: "success", message: "Warehouses fetched successfully.", warehouses };
+    warehouseListCache.set(cacheKey, responsePayload);
+    return res.status(200).json(responsePayload);
   } catch (error) {
     console.error("Error in get_warehouses_by_district:", error);
     return res.status(500).json({ status: "error", message: "Internal server error", error: error.message });
@@ -1955,5 +1980,6 @@ module.exports = {
   record_3pl_inspection,
   approve_3pl_warehouse,
   update_3pl_commercials,
-  toggle_warehouse_status
+  toggle_warehouse_status,
+  invalidateWarehouseListCache
 };

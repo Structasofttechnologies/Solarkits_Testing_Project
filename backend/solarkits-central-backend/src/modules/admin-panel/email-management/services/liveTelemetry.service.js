@@ -1,5 +1,130 @@
+const axios = require('axios');
+const NodeCache = require('node-cache');
 const { EmailLog, EmailQuota, EmailProvider, EmailPayment, seedInitialDataIfEmpty } = require('../models');
 const { MarketingSender, MarketingDeliveryLog, MarketingCampaign } = require('../../marketing/models');
+const { decryptSecret } = require('../../marketing/utils/crypto.util');
+
+const providerLiveCache = new NodeCache({ stdTTL: 300, checkperiod: 60, useClones: false });
+let latestResendHeaders = null;
+
+function recordResendQuotaHeaders(headers = {}) {
+  try {
+    const h = {};
+    Object.keys(headers || {}).forEach((k) => { h[k.toLowerCase()] = headers[k]; });
+    const monthlyUsed = h['x-resend-monthly-quota'] !== undefined ? Number(h['x-resend-monthly-quota']) : null;
+    const dailyUsed = h['x-resend-daily-quota'] !== undefined ? Number(h['x-resend-daily-quota']) : null;
+    if (monthlyUsed !== null || dailyUsed !== null) {
+      latestResendHeaders = {
+        monthly_used: Number.isFinite(monthlyUsed) ? monthlyUsed : null,
+        daily_used: Number.isFinite(dailyUsed) ? dailyUsed : null,
+        has_daily_cap_header: dailyUsed !== null,
+        synced_at: new Date(),
+      };
+      if ((dailyUsed === null && monthlyUsed !== null) || (monthlyUsed !== null && monthlyUsed > 3000)) {
+        EmailQuota.updateOne(
+          { provider: 'resend', plan_tier: 'free' },
+          { $set: { plan_tier: 'paid', daily_limit: 0, monthly_limit: 50000, allocated_limit: 50000, plan_name: 'Resend Paid Plan (Auto-Synced)' } }
+        ).catch(() => {});
+      }
+    }
+  } catch (_) {}
+}
+
+async function fetchLiveMetaWhatsAppInfoCached() {
+  const cached = providerLiveCache.get('meta_wa_live');
+  if (cached !== undefined) return cached;
+  try {
+    const waSender = await MarketingSender.findOne({ type: 'whatsapp' })
+      .sort({ is_default: -1, updated_at: -1 })
+      .lean();
+
+    let token = '';
+    const rawWaToken = waSender?.meta_access_token || waSender?.wa_access_token;
+    if (rawWaToken) {
+      try { token = decryptSecret(rawWaToken) || rawWaToken; } catch (_) { token = rawWaToken; }
+    }
+    if (!token) token = String(process.env.META_ACCESS_TOKEN || process.env.WHATSAPP_ACCESS_TOKEN || process.env.META_WHATSAPP_TOKEN || '').trim();
+    const phoneId = waSender?.phone_number_id || waSender?.wa_phone_number_id || process.env.META_PHONE_NUMBER_ID || process.env.WHATSAPP_PHONE_NUMBER_ID || '';
+
+    if (!waSender && !phoneId) {
+      providerLiveCache.set('meta_wa_live', null);
+      return null;
+    }
+
+    let graphInfo = {};
+    if (token && phoneId) {
+      const res = await axios.get(
+        `https://graph.facebook.com/v19.0/${phoneId}?fields=display_phone_number,verified_name,quality_rating,whatsapp_business_manager_messaging_limit`,
+        { headers: { Authorization: `Bearer ${token}` }, timeout: 3000 }
+      ).catch(() => null);
+      if (res?.data) graphInfo = res.data;
+    }
+
+    const result = {
+      is_configured: Boolean(phoneId || waSender?.wa_phone_number || waSender),
+      display_phone_number: graphInfo.display_phone_number || waSender?.wa_phone_number || '',
+      verified_name: graphInfo.verified_name || waSender?.sender_name || 'SolarKits WhatsApp',
+      quality_rating: graphInfo.quality_rating || 'GREEN',
+      messaging_limit_tier: graphInfo.whatsapp_business_manager_messaging_limit || '',
+      phone_number_id: phoneId,
+      waba_id: waSender?.waba_id || waSender?.wa_business_account_id || process.env.META_WABA_ID || process.env.WHATSAPP_BUSINESS_ACCOUNT_ID || '',
+      synced_at: new Date(),
+    };
+    providerLiveCache.set('meta_wa_live', result);
+    return result;
+  } catch (_) {
+    providerLiveCache.set('meta_wa_live', null);
+    return null;
+  }
+}
+
+async function fetchLiveAwsSesQuotaCached() {
+  const cached = providerLiveCache.get('aws_ses_live');
+  if (cached !== undefined) return cached;
+  try {
+    const sesSender = await MarketingSender.findOne({
+      type: 'email',
+      email_provider: 'aws_ses',
+      status: { $in: ['active', 'connected'] }
+    }).sort({ is_default: -1, updated_at: -1 }).lean();
+
+    const accessKeyId = sesSender?.aws_access_key_id || process.env.AWS_ACCESS_KEY_ID;
+    let secretAccessKey = process.env.AWS_SECRET_ACCESS_KEY || '';
+    if (sesSender?.aws_secret_access_key) {
+      try { secretAccessKey = decryptSecret(sesSender.aws_secret_access_key) || sesSender.aws_secret_access_key; } catch (_) {}
+    }
+    const region = sesSender?.aws_region || process.env.AWS_REGION || 'ap-south-1';
+
+    if (!accessKeyId || !secretAccessKey) {
+      providerLiveCache.set('aws_ses_live', null);
+      return null;
+    }
+
+    let sesQuota = null;
+    try {
+      const { SESClient, GetSendQuotaCommand } = require('@aws-sdk/client-ses');
+      const client = new SESClient({
+        region,
+        credentials: { accessKeyId, secretAccessKey },
+        requestHandler: { requestTimeout: 3000 }
+      });
+      const out = await client.send(new GetSendQuotaCommand({}));
+      sesQuota = {
+        max_24h_send: Number(out.Max24HourSend || 0),
+        sent_last_24h: Number(out.SentLast24Hours || 0),
+        max_send_rate: Number(out.MaxSendRate || 0),
+      };
+    } catch (_) {
+      sesQuota = null;
+    }
+
+    providerLiveCache.set('aws_ses_live', sesQuota);
+    return sesQuota;
+  } catch (_) {
+    providerLiveCache.set('aws_ses_live', null);
+    return null;
+  }
+}
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 
@@ -228,32 +353,55 @@ async function resolveDynamicProvidersState() {
  * Read ALL genuine non-simulated email dispatches from BOTH MarketingDeliveryLog and EmailLog.
  */
 async function loadRealDeliveryLogs() {
-  const [mktLogs, coreLogs, allSenders, allCampaigns] = await Promise.all([
+  let LeadCampaignRecipient = null;
+  let LeadCampaign = null;
+  try {
+    ({ LeadCampaignRecipient, LeadCampaign } = require('../../lead-marketing/models/LeadCampaignAndAnalytics.schema'));
+  } catch (_) {}
+
+  const [mktLogs, coreLogs, leadEmailRecs, allSenders, allCampaigns, allLeadCampaigns] = await Promise.all([
     MarketingDeliveryLog.find({
       channel: 'email',
       simulated: { $ne: true },
       status: { $ne: 'skipped_unsubscribed' }
     })
-      .sort({ created_at: -1 })
+      .sort({ dispatched_at: -1, created_at: -1 })
+      .limit(1000)
       .lean()
       .catch(() => []),
     EmailLog.find({
       message_id: { $not: /^sim-/i }
     })
       .sort({ created_at: -1 })
+      .limit(1000)
       .lean()
       .catch(() => []),
+    LeadCampaignRecipient
+      ? LeadCampaignRecipient.find({
+          channel: { $in: ['email', 'both'] },
+          status: { $ne: 'queued' }
+        })
+          .sort({ sent_at: -1, created_at: -1 })
+          .limit(500)
+          .select('_id campaign_id email contact_person company_name status error_message sent_at created_at')
+          .lean()
+          .catch(() => [])
+      : [],
     MarketingSender.find({ type: 'email' })
       .select('_id name sender_name sender_email email_provider')
       .lean()
       .catch(() => []),
     MarketingCampaign
-      ? MarketingCampaign.find({}).select('_id panel').lean().catch(() => [])
+      ? MarketingCampaign.find({}).select('_id panel campaign_name').lean().catch(() => [])
+      : [],
+    LeadCampaign
+      ? LeadCampaign.find({ deleted_at: null }).select('_id campaign_name subject').lean().catch(() => [])
       : []
   ]);
 
   const senderById = new Map(allSenders.map((s) => [String(s._id), s]));
   const campaignPanelMap = new Map((allCampaigns || []).map((c) => [String(c._id), c.panel || 'epc_marketing']));
+  const leadCampMap = new Map((allLeadCampaigns || []).map((c) => [String(c._id), c]));
 
   const normalizedMkt = mktLogs.map((l) => {
     const senderDoc = l.sender_id ? senderById.get(String(l.sender_id)) : null;
@@ -308,9 +456,181 @@ async function loadRealDeliveryLogs() {
     };
   });
 
-  return [...normalizedMkt, ...normalizedCore].sort(
+  const normalizedLeadEmails = (leadEmailRecs || []).map((l) => {
+    const rawStatus = String(l.status || '').toLowerCase();
+    const status = ['sent', 'delivered', 'opened', 'clicked', 'converted'].includes(rawStatus) ? 'delivered' : rawStatus || 'queued';
+    const camp = l.campaign_id ? leadCampMap.get(String(l.campaign_id)) : null;
+    return {
+      _id: `lm_${String(l._id)}`,
+      source: 'lead_campaign_recipient',
+      recipient: l.email || '-',
+      recipient_name: l.contact_person || l.company_name || '',
+      subject: camp?.subject || camp?.campaign_name || 'Lead Marketing Email',
+      provider: 'resend',
+      panel: 'lead_marketing',
+      from_email: process.env.RESEND_FROM_EMAIL || 'marketing@solarkits.in',
+      from_name: 'Lead Marketing',
+      purpose: 'lead_marketing',
+      status,
+      raw_status: rawStatus,
+      message_id: '',
+      error_message: l.error_message || null,
+      created_at: l.sent_at || l.created_at
+    };
+  });
+
+  return [...normalizedMkt, ...normalizedCore, ...normalizedLeadEmails].sort(
     (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
   );
+}
+
+async function loadWhatsAppAndCampaignTelemetry() {
+  let LeadCampaignRecipient = null;
+  let LeadCampaign = null;
+  try {
+    ({ LeadCampaignRecipient, LeadCampaign } = require('../../lead-marketing/models/LeadCampaignAndAnalytics.schema'));
+  } catch (_) {}
+
+  const [waMktLogs, waLeadLogs, waSenders, mktCampaigns, leadCampaigns] = await Promise.all([
+    MarketingDeliveryLog.find({
+      channel: 'whatsapp',
+      simulated: { $ne: true },
+      status: { $ne: 'skipped_unsubscribed' }
+    })
+      .sort({ dispatched_at: -1, created_at: -1 })
+      .limit(500)
+      .lean()
+      .catch(() => []),
+    LeadCampaignRecipient
+      ? LeadCampaignRecipient.find({
+          channel: { $in: ['whatsapp', 'both'] },
+          status: { $ne: 'queued' }
+        })
+          .sort({ sent_at: -1, created_at: -1 })
+          .limit(500)
+          .select('_id campaign_id phone contact_person company_name status error_message sent_at created_at')
+          .lean()
+          .catch(() => [])
+      : [],
+    MarketingSender.find({ type: 'whatsapp' })
+      .select('_id sender_name wa_phone_number')
+      .lean()
+      .catch(() => []),
+    MarketingCampaign
+      ? MarketingCampaign.find({})
+          .sort({ updated_at: -1, created_at: -1 })
+          .limit(15)
+          .select('campaign_name campaign_code campaign_type panel status total_recipients metrics updated_at created_at')
+          .lean()
+          .catch(() => [])
+      : [],
+    LeadCampaign
+      ? LeadCampaign.find({ deleted_at: null })
+          .sort({ updated_at: -1, created_at: -1 })
+          .limit(15)
+          .select('campaign_name campaign_code channel status total_target_leads sent_count delivered_count failed_count unique_opens_count unique_clicks_count conversions_count updated_at created_at')
+          .lean()
+          .catch(() => [])
+      : []
+  ]);
+
+  const waSenderMap = new Map(waSenders.map((s) => [String(s._id), s]));
+  const mktCampNameMap = new Map(mktCampaigns.map((c) => [String(c._id), c.campaign_name]));
+  const leadCampNameMap = new Map(leadCampaigns.map((c) => [String(c._id), c.campaign_name]));
+
+  const normMktWa = waMktLogs.map((l) => {
+    const sDoc = l.sender_id ? waSenderMap.get(String(l.sender_id)) : null;
+    const rawStatus = String(l.status || '').toLowerCase();
+    const status = ['sent', 'delivered', 'read', 'opened', 'clicked'].includes(rawStatus) ? 'delivered' : rawStatus || 'queued';
+    const campName = l.campaign_id ? mktCampNameMap.get(String(l.campaign_id)) : '';
+    return {
+      _id: String(l._id),
+      channel: 'whatsapp',
+      recipient: l.recipient_phone || l.recipient_name || '-',
+      recipient_name: l.recipient_name || '',
+      template: l.subject_or_template || campName || 'WhatsApp Message',
+      subject: l.subject_or_template || campName || 'WhatsApp Message',
+      campaign_name: campName || '',
+      from_sender: sDoc?.wa_phone_number || sDoc?.sender_name || 'Meta WhatsApp',
+      from_email: sDoc?.wa_phone_number || sDoc?.sender_name || 'Meta WhatsApp',
+      provider: 'meta_whatsapp',
+      purpose: l.source_type || 'marketing',
+      status,
+      raw_status: rawStatus,
+      attempts_count: l.attempt || 1,
+      message_id: l.message_id || l.wa_message_id || '',
+      error_message: l.error_message || null,
+      created_at: l.dispatched_at || l.created_at
+    };
+  });
+
+  const normLeadWa = (waLeadLogs || []).map((l) => {
+    const rawStatus = String(l.status || '').toLowerCase();
+    const status = ['sent', 'delivered', 'read', 'opened', 'clicked', 'converted'].includes(rawStatus) ? 'delivered' : rawStatus || 'queued';
+    const campName = l.campaign_id ? leadCampNameMap.get(String(l.campaign_id)) : '';
+    return {
+      _id: `lm_wa_${String(l._id)}`,
+      channel: 'whatsapp',
+      recipient: l.phone || l.contact_person || '-',
+      recipient_name: l.contact_person || l.company_name || '',
+      template: campName || 'Lead WhatsApp',
+      subject: campName || 'Lead WhatsApp',
+      campaign_name: campName || '',
+      from_sender: 'Meta WhatsApp (Lead)',
+      from_email: 'Meta WhatsApp (Lead)',
+      provider: 'meta_whatsapp',
+      purpose: 'lead_marketing',
+      status,
+      raw_status: rawStatus,
+      attempts_count: 1,
+      message_id: '',
+      error_message: l.error_message || null,
+      created_at: l.sent_at || l.created_at
+    };
+  });
+
+  const waLogs = [...normMktWa, ...normLeadWa].sort(
+    (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+  );
+
+  const campaignSummary = [
+    ...mktCampaigns.map((c) => ({
+      _id: String(c._id),
+      campaign_name: c.campaign_name,
+      campaign_code: c.campaign_code,
+      panel: c.panel || 'epc_marketing',
+      channel: c.campaign_type || 'both',
+      status: c.status,
+      total_recipients: c.total_recipients || 0,
+      sent: c.metrics?.total_sent || 0,
+      delivered: c.metrics?.delivered || 0,
+      failed: c.metrics?.failed || 0,
+      opened: c.metrics?.opened || 0,
+      clicked: c.metrics?.clicked || 0,
+      converted: c.metrics?.converted || 0,
+      updated_at: c.updated_at || c.created_at
+    })),
+    ...leadCampaigns.map((c) => ({
+      _id: String(c._id),
+      campaign_name: c.campaign_name,
+      campaign_code: c.campaign_code,
+      panel: 'lead_marketing',
+      channel: c.channel || 'email',
+      status: c.status,
+      total_recipients: c.total_target_leads || 0,
+      sent: c.sent_count || 0,
+      delivered: c.delivered_count || 0,
+      failed: c.failed_count || 0,
+      opened: c.unique_opens_count || 0,
+      clicked: c.unique_clicks_count || 0,
+      converted: c.conversions_count || 0,
+      updated_at: c.updated_at || c.created_at
+    }))
+  ]
+    .sort((a, b) => new Date(b.updated_at || 0).getTime() - new Date(a.updated_at || 0).getTime())
+    .slice(0, 15);
+
+  return { waLogs, campaignSummary };
 }
 
 /**
@@ -319,10 +639,12 @@ async function loadRealDeliveryLogs() {
 async function buildUnifiedProviderCards(panelFilter = '') {
   await seedInitialDataIfEmpty();
 
-  const [quotaDocs, providerStates, logs] = await Promise.all([
+  const [quotaDocs, providerStates, logs, liveWaInfo, liveSesQuota] = await Promise.all([
     EmailQuota.find({ provider: { $in: ['resend', 'aws_ses', 'smtp'] } }).lean(),
     resolveDynamicProvidersState(),
-    loadRealDeliveryLogs()
+    loadRealDeliveryLogs(),
+    !panelFilter ? fetchLiveMetaWhatsAppInfoCached() : Promise.resolve(null),
+    fetchLiveAwsSesQuotaCached(),
   ]);
 
   const quotaMap = new Map(quotaDocs.map((q) => [q.provider, q]));
@@ -387,9 +709,18 @@ async function buildUnifiedProviderCards(panelFilter = '') {
         ? panelBreakdown[panelFilter]
         : null;
 
+    const liveResendDaily = key === 'resend' && latestResendHeaders?.daily_used !== null && latestResendHeaders?.daily_used !== undefined
+      ? latestResendHeaders.daily_used
+      : null;
+    const liveResendMonthly = key === 'resend' && latestResendHeaders?.monthly_used !== null && latestResendHeaders?.monthly_used !== undefined
+      ? latestResendHeaders.monthly_used
+      : null;
+
     const explicitPaid = qDoc.plan_tier === 'paid';
     const dailyLimitRaw = Number(
-      qDoc.daily_limit !== undefined
+      key === 'aws_ses' && liveSesQuota?.max_24h_send > 0
+        ? liveSesQuota.max_24h_send
+        : qDoc.daily_limit !== undefined
         ? qDoc.daily_limit
         : smtpMeta
         ? smtpMeta.defaultDaily
@@ -405,7 +736,7 @@ async function buildUnifiedProviderCards(panelFilter = '') {
 
     const inferredPaid =
       explicitPaid ||
-      (key === 'resend' && monthlyLimitRaw > 3000) ||
+      (key === 'resend' && (monthlyLimitRaw > 3000 || (latestResendHeaders && !latestResendHeaders.has_daily_cap_header))) ||
       (key === 'aws_ses' && dailyLimitRaw > 200) ||
       (key === 'smtp' && dailyLimitRaw > 500);
     const planTier = inferredPaid ? 'paid' : 'free';
@@ -415,11 +746,20 @@ async function buildUnifiedProviderCards(panelFilter = '') {
     const hasMonthlyCap = monthlyLimitRaw > 0;
     const monthlyLimit = monthlyLimitRaw;
 
-    const dailyRemaining = hasDailyCap && dailyLimit > 0 ? Math.max(0, dailyLimit - todayStats.used) : 0;
-    const monthlyRemaining = hasMonthlyCap ? Math.max(0, monthlyLimit - monthStats.used) : 0;
+    const effectiveTodayUsed = key === 'aws_ses' && liveSesQuota?.sent_last_24h !== undefined
+      ? Math.max(todayStats.used, Math.round(liveSesQuota.sent_last_24h))
+      : liveResendDaily !== null
+      ? Math.max(todayStats.used, liveResendDaily)
+      : todayStats.used;
+    const effectiveMonthUsed = liveResendMonthly !== null
+      ? Math.max(monthStats.used, liveResendMonthly)
+      : monthStats.used;
 
-    const dailyPct = hasDailyCap && dailyLimit > 0 ? Math.min(100, Math.round((todayStats.used / dailyLimit) * 100)) : 0;
-    const monthlyPct = hasMonthlyCap && monthlyLimit > 0 ? Math.min(100, Math.round((monthStats.used / monthlyLimit) * 100)) : 0;
+    const dailyRemaining = hasDailyCap && dailyLimit > 0 ? Math.max(0, dailyLimit - effectiveTodayUsed) : 0;
+    const monthlyRemaining = hasMonthlyCap ? Math.max(0, monthlyLimit - effectiveMonthUsed) : 0;
+
+    const dailyPct = hasDailyCap && dailyLimit > 0 ? Math.min(100, Math.round((effectiveTodayUsed / dailyLimit) * 100)) : 0;
+    const monthlyPct = hasMonthlyCap && monthlyLimit > 0 ? Math.min(100, Math.round((effectiveMonthUsed / monthlyLimit) * 100)) : 0;
 
     const resetPeriod = qDoc.reset_period || (key === 'resend' ? 'monthly' : 'rolling_24h');
     const primaryLimit = resetPeriod === 'rolling_24h' || !hasMonthlyCap ? dailyLimit : monthlyLimit;
@@ -463,13 +803,22 @@ async function buildUnifiedProviderCards(panelFilter = '') {
       paid_plan_preview: smtpMeta?.paidPreview || meta.paidPreview || null,
 
       // Explicit Day-wise + Month-wise Breakdown (Resend Free Plan 100/day & 3000/mo, AWS Free Sandbox 200/24h, SMTP Backup)
-      daily: {
-        limit: dailyLimit,
-        used: activePanelStats ? activePanelStats.today_used : todayStats.used,
-        failed: activePanelStats ? activePanelStats.failed : todayStats.failed,
-        remaining: dailyRemaining,
-        usage_pct: dailyPct
-      },
+      daily: (() => {
+        const dUsed = activePanelStats ? activePanelStats.today_used : todayStats.used;
+        const dRem = !hasDailyCap
+          ? (isPanelSplitEnabled && activePanelStats ? activePanelStats.remaining_count : monthlyRemaining)
+          : dailyLimit > 0
+          ? Math.max(0, dailyLimit - dUsed)
+          : 0;
+        const dPct = hasDailyCap && dailyLimit > 0 ? Math.min(100, Math.round((dUsed / dailyLimit) * 100)) : 0;
+        return {
+          limit: dailyLimit,
+          used: dUsed,
+          failed: activePanelStats ? activePanelStats.failed : todayStats.failed,
+          remaining: dRem,
+          usage_pct: dPct
+        };
+      })(),
       monthly: {
         limit: isPanelSplitEnabled && activePanelStats ? activePanelStats.allocated_limit : monthlyLimit,
         used: activePanelStats ? activePanelStats.used_count : monthStats.used,
@@ -528,21 +877,89 @@ async function buildUnifiedProviderCards(panelFilter = '') {
     cards.find((c) => c.is_configured) ||
     cards[0];
 
-  return cards.map((c) => ({
+  const finalCards = cards.map((c) => ({
     ...c,
     is_primary_active: Boolean(activeCard && c.provider === activeCard.provider)
   }));
+
+  if (!panelFilter) {
+    try {
+      const { MarketingPlatformConfig } = require('../../marketing/models');
+      const cfg = await MarketingPlatformConfig.findOne({ config_key: 'global' }).lean().catch(() => null);
+      const wq = cfg?.wa_quota || {};
+      const epcWaUsed = await MarketingDeliveryLog.countDocuments({
+        channel: 'whatsapp',
+        status: { $in: ['sent', 'delivered', 'opened', 'clicked'] },
+        dispatched_at: { $gte: monthStart }
+      }).catch(() => 0);
+      let leadWaUsed = 0;
+      try {
+        const { LeadCampaignRecipient } = require('../../lead-marketing/models/LeadCampaignAndAnalytics.schema');
+        leadWaUsed = await LeadCampaignRecipient.countDocuments({
+          channel: 'whatsapp',
+          status: { $in: ['sent', 'delivered', 'clicked', 'converted'] },
+          sent_at: { $gte: monthStart }
+        }).catch(() => 0);
+      } catch (_) {}
+
+      const waMonthlyUsed = epcWaUsed + leadWaUsed;
+      const waMonthlyLimit = Number(wq.allocated_limit || wq.monthly_limit || 0);
+      const waDailyLimit = Number(wq.daily_limit || 0);
+      const waRemaining = waMonthlyLimit > 0 ? Math.max(0, waMonthlyLimit - waMonthlyUsed) : 0;
+      const waPct = waMonthlyLimit > 0 ? Math.min(100, Math.round((waMonthlyUsed / waMonthlyLimit) * 100)) : 0;
+      const waExhausted = waMonthlyLimit > 0 && waRemaining <= 0;
+      const waLow = waMonthlyLimit > 0 && waRemaining <= Number(wq.low_quota_threshold || 100);
+
+      finalCards.push({
+        provider: 'meta_whatsapp',
+        provider_name: 'Meta WhatsApp Cloud API',
+        is_whatsapp: true,
+        plan_tier: 'paid',
+        plan_name: liveWaInfo?.messaging_limit_tier
+          ? `Meta Tier: ${liveWaInfo.messaging_limit_tier}`
+          : (wq.plan_name || 'Meta WhatsApp Cloud API'),
+        is_configured: Boolean(liveWaInfo?.is_configured),
+        is_default: true,
+        is_primary_active: Boolean(liveWaInfo?.is_configured),
+        sender_email: liveWaInfo?.display_phone_number || liveWaInfo?.phone_number_id || '',
+        waba_id: liveWaInfo?.waba_id || '',
+        phone_number_id: liveWaInfo?.phone_number_id || '',
+        quality_rating: liveWaInfo?.quality_rating || '',
+        messaging_limit_tier: liveWaInfo?.messaging_limit_tier || '',
+        has_daily_cap: waDailyLimit > 0,
+        has_monthly_cap: waMonthlyLimit > 0,
+        daily: { limit: waDailyLimit, used: 0, failed: 0, remaining: waDailyLimit, usage_pct: 0 },
+        monthly: { limit: waMonthlyLimit, used: waMonthlyUsed, failed: 0, remaining: waRemaining, usage_pct: waPct },
+        all_time: { sent: waMonthlyUsed, failed: 0, bounced: 0, attempts: waMonthlyUsed, delivery_rate_pct: 100 },
+        panel_allocations: {
+          epc_marketing: { used_count: epcWaUsed, allocated_limit: Number(wq.panel_allocations?.epc_marketing?.allocated_limit || 0) },
+          lead_marketing: { used_count: leadWaUsed, allocated_limit: Number(wq.panel_allocations?.lead_marketing?.allocated_limit || 0) }
+        },
+        is_exhausted: waExhausted,
+        is_low: waLow,
+        topup_url: (wq.topup_url && !/example\.com/i.test(wq.topup_url)) ? wq.topup_url : 'https://business.facebook.com/billing_hub/accounts',
+        topup_label: 'Meta Billing / Recharge Credits',
+        last_synced_at: liveWaInfo?.synced_at || new Date()
+      });
+    } catch (_) {}
+  }
+
+  return finalCards;
 }
 
 /**
  * Full Email Management Dashboard Overview (zero fake/seeded metrics).
  */
 async function getUnifiedDashboardOverview() {
-  const [providerCards, logs, payments] = await Promise.all([
+  const [providerCards, logs, payments, waAndCamp] = await Promise.all([
     buildUnifiedProviderCards(),
     loadRealDeliveryLogs(),
-    EmailPayment.find().sort({ created_at: -1 }).lean()
+    EmailPayment.find().sort({ created_at: -1 }).lean(),
+    loadWhatsAppAndCampaignTelemetry()
   ]);
+
+  const waLogs = waAndCamp?.waLogs || [];
+  const campaignSummary = waAndCamp?.campaignSummary || [];
 
   const todayStart = getIstDayStartUtc(new Date());
   const todayLogs = logs.filter((l) => l.created_at && new Date(l.created_at) >= todayStart);
@@ -559,6 +976,15 @@ async function getUnifiedDashboardOverview() {
 
   const deliveryRate = totalAttempts > 0 ? Number(((totalDelivered / totalAttempts) * 100).toFixed(1)) : 100;
   const bounceRate = totalAttempts > 0 ? Number(((totalBounced / totalAttempts) * 100).toFixed(1)) : 0;
+
+  const waTodayLogs = waLogs.filter((l) => l.created_at && new Date(l.created_at) >= todayStart);
+  const waSentToday = waTodayLogs.length;
+  const waDeliveredToday = waTodayLogs.filter((l) => l.status === 'delivered').length;
+  const waFailedToday = waTodayLogs.filter((l) => l.status === 'failed').length;
+  const waTotalAttempts = waLogs.length;
+  const waTotalDelivered = waLogs.filter((l) => l.status === 'delivered').length;
+  const waTotalFailed = waLogs.filter((l) => l.status === 'failed').length;
+  const waDeliveryRate = waTotalAttempts > 0 ? Number(((waTotalDelivered / waTotalAttempts) * 100).toFixed(1)) : 100;
 
   // Show ONLY the active primary marketing dispatcher quota in top summary (never mix inactive/backup Gmail SMTP caps like 500 -> 600)
   const activePrimaryCard =
@@ -641,7 +1067,13 @@ async function getUnifiedDashboardOverview() {
     active_provider: activePrimaryCard || null,
     provider_cards: providerCards,
     trends: Object.values(trendsMap),
-    recent_activity: logs.slice(0, 15)
+    whatsapp_kpis: {
+      today: { sent: waSentToday, delivered: waDeliveredToday, failed: waFailedToday },
+      all_time: { total_sent: waTotalAttempts, delivered: waTotalDelivered, failed: waTotalFailed, delivery_rate_pct: waDeliveryRate }
+    },
+    campaign_summary: campaignSummary,
+    recent_whatsapp: waLogs.slice(0, 20),
+    recent_activity: logs.slice(0, 20)
   };
 }
 
@@ -655,23 +1087,31 @@ async function getUnifiedLogs({
   provider = 'all',
   status = 'all',
   purpose = 'all',
+  channel = 'email',
   startDate = '',
   endDate = ''
 } = {}) {
-  let logs = await loadRealDeliveryLogs();
+  let logs = [];
+  if (String(channel).toLowerCase() === 'whatsapp') {
+    const waData = await loadWhatsAppAndCampaignTelemetry();
+    logs = waData.waLogs || [];
+  } else {
+    logs = await loadRealDeliveryLogs();
+  }
 
   if (search) {
     const q = search.trim().toLowerCase();
     logs = logs.filter(
       (l) =>
         String(l.recipient || '').toLowerCase().includes(q) ||
-        String(l.subject || '').toLowerCase().includes(q) ||
-        String(l.from_email || '').toLowerCase().includes(q) ||
+        String(l.recipient_name || '').toLowerCase().includes(q) ||
+        String(l.subject || l.template || '').toLowerCase().includes(q) ||
+        String(l.from_email || l.from_sender || '').toLowerCase().includes(q) ||
         String(l.message_id || '').toLowerCase().includes(q)
     );
   }
 
-  if (provider && provider !== 'all') {
+  if (provider && provider !== 'all' && String(channel).toLowerCase() !== 'whatsapp') {
     const pNorm = normalizeCanonicalProvider(provider);
     logs = logs.filter((l) => l.provider === pNorm);
   }
@@ -770,5 +1210,6 @@ module.exports = {
   getUnifiedDeliverabilityAnalytics,
   loadRealDeliveryLogs,
   resolveDynamicProvidersState,
-  normalizeCanonicalProvider
+  normalizeCanonicalProvider,
+  recordResendQuotaHeaders
 };

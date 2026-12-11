@@ -25,6 +25,9 @@ export const SOLARKITS_MEDIA_ASSETS = {
       'https://res.cloudinary.com/dggmbagax/image/upload/v1795859046/solarkits/marketing-creatives/boss-suite/social_whatsapp.png',
     website:
       'https://res.cloudinary.com/dggmbagax/image/upload/v1795859046/solarkits/marketing-creatives/boss-suite/social_website.png'
+  },
+  socialUrls: {
+    linkedin: 'https://www.linkedin.com/in/solarkits-energy'
   }
 };
 
@@ -410,6 +413,7 @@ export function generateResponsiveEmailHtml(formData = {}) {
 
   const safeLogoUrl = normalizeActionUrl(cr.logoUrl || OFFICIAL_SOLARKITS_LOGO_URL, OFFICIAL_SOLARKITS_LOGO_URL);
   const safeWebsiteHref = normalizeActionUrl(cr.contactWebsite, 'https://solarkits.in/');
+  const safeLinkedinHref = normalizeActionUrl(cr.contactLinkedin, SOLARKITS_MEDIA_ASSETS.socialUrls.linkedin);
   const safeEmail = cr.contactEmail || '';
   const safePhone = cr.contactPhone || '';
 
@@ -974,7 +978,7 @@ export function generateResponsiveEmailHtml(formData = {}) {
                   <td width="48%" valign="middle" align="right" class="stack-col" style="padding: 10px 6px; text-align: right;">
                     <table role="presentation" cellspacing="0" cellpadding="0" border="0" align="right" style="margin-left: auto;">
                       <tr>
-                        <td style="padding: 0 3px;"><a href="${safeWebsiteHref}" data-cta-slot="social_linkedin" data-cta-label="Social: LinkedIn" target="_blank"><img src="${icons.linkedin}" width="30" height="30" alt="LinkedIn" style="display: block; border: 0; border-radius: 50%;" /></a></td>
+                        <td style="padding: 0 3px;"><a href="${safeLinkedinHref}" data-cta-slot="social_linkedin" data-cta-label="Social: LinkedIn" target="_blank"><img src="${icons.linkedin}" width="30" height="30" alt="LinkedIn" style="display: block; border: 0; border-radius: 50%;" /></a></td>
                         <td style="padding: 0 3px;"><a href="${safeWebsiteHref}" data-cta-slot="social_instagram" data-cta-label="Social: Instagram" target="_blank"><img src="${icons.instagram}" width="30" height="30" alt="Instagram" style="display: block; border: 0; border-radius: 50%;" /></a></td>
                         <td style="padding: 0 3px;"><a href="${safeWebsiteHref}" data-cta-slot="social_youtube" data-cta-label="Social: YouTube" target="_blank"><img src="${icons.youtube}" width="30" height="30" alt="YouTube" style="display: block; border: 0; border-radius: 50%;" /></a></td>
                         <td style="padding: 0 3px;"><a href="${safeWebsiteHref}" data-cta-slot="social_facebook" data-cta-label="Social: Facebook" target="_blank"><img src="${icons.facebook}" width="30" height="30" alt="Facebook" style="display: block; border: 0; border-radius: 50%;" /></a></td>

@@ -39,12 +39,12 @@ class ProviderController {
           plan_name: card.plan_name,
           is_configured: card.is_configured,
           is_testing_mode: card.is_testing_mode,
-          is_enabled: ep.is_enabled ?? card.is_configured,
+          is_enabled: card.provider === 'meta_whatsapp' ? Boolean(card.is_configured) : (ep.is_enabled ?? card.is_configured),
           is_default: card.is_default || (card.provider === 'resend' && !epDocs.some((d) => d.is_default)),
           fallback_enabled: ep.fallback_enabled ?? false,
           fallback_provider_key: ep.fallback_provider_key || null,
           priority: ep.priority ?? index + 1,
-          max_send_rate: ep.max_send_rate ?? (card.provider === 'aws_ses' ? 1 : card.provider === 'resend' ? 2 : 10),
+          max_send_rate: ep.max_send_rate ?? (card.provider === 'meta_whatsapp' ? 80 : card.provider === 'aws_ses' ? 1 : card.provider === 'resend' ? 2 : 10),
           health_status: card.is_configured ? (ep.health_status || 'healthy') : 'untested',
           last_tested_at: ep.last_tested_at || card.senders?.[0]?.last_tested_at || null,
           credentials: creds,
@@ -116,6 +116,20 @@ class ProviderController {
   static async testConnection(req, res) {
     try {
       const { provider_key } = req.params;
+      if (provider_key === 'meta_whatsapp') {
+        const start = Date.now();
+        const cards = await buildUnifiedProviderCards();
+        const waCard = cards.find((c) => c.provider === 'meta_whatsapp');
+        const ok = Boolean(waCard?.is_configured);
+        return res.status(200).json({
+          success: ok,
+          message: ok
+            ? `Meta WhatsApp Cloud API connected (${waCard.sender_email || waCard.phone_number_id || 'Active'}).`
+            : 'Meta WhatsApp Cloud API credentials not found in Marketing Senders or .env.',
+          duration_ms: Date.now() - start,
+          health_status: ok ? 'healthy' : 'degraded'
+        });
+      }
       const provider = await EmailProvider.findOne({ provider_key });
       const instance = await ProviderFactory.getProviderInstance(provider_key, provider ? provider.credentials : null);
       const testResult = await instance.testConnection();

@@ -306,7 +306,7 @@ export default function EpcPoQuoteRequests() {
     <div className="p-6 space-y-6">
       {toast && (
         <div
-          className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-lg text-sm font-bold text-white ${
+          className={`fixed bottom-5 right-5 z-[100] px-4 py-3 rounded-xl shadow-lg text-sm font-bold text-white ${
             toast.type === "error" ? "bg-red-600" : "bg-emerald-600"
           }`}
         >

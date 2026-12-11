@@ -28,7 +28,7 @@ const getReq = async (endpoint, params = {}, options = {}) => {
   const url = `${API_BASE}/${endpoint}${q ? `?${q}` : ''}`;
   const res = await axios.get(url, {
     headers: authHeaderObj(),
-    timeout: options.timeout || 25000,
+    timeout: options.timeout || 45000,
     signal: options.signal,
   });
   return res.data;
