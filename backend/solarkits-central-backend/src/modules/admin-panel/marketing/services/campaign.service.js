@@ -376,6 +376,8 @@ const launchCampaign = async (campaignId, options = {}) => {
   const hasResolvedRecipients = Array.isArray(campaign.recipients) && campaign.recipients.length > 0;
   if (!hasResolvedRecipients || (!options.skipInitialAudienceRefresh && campaign.audience_refresh_on_send && alreadySentKeys.size === 0)) {
     const audience = await audienceService.resolveAudience({
+      panel: campaign.panel || 'epc_marketing',
+      scope: campaign.panel || 'epc_marketing',
       epc_groups: campaign.epc_groups,
       exclude_groups: campaign.exclude_groups,
       epc_types: campaign.epc_types,

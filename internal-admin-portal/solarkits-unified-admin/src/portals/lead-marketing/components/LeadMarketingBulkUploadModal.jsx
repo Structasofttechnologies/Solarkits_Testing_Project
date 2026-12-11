@@ -139,6 +139,21 @@ export default function LeadMarketingBulkUploadModal({
       };
     });
 
+    const rawDefaultGroups = Array.isArray(defaults.default_group_names)
+      ? defaults.default_group_names.map((g) => String(g || '').trim()).filter(Boolean)
+      : [];
+    const hasRowGroup = rowsPayload.some((r) => String(r.group || '').trim());
+    const fileFallbackSegment = String(context?.fileName || '')
+      .replace(/\.(csv|xlsx|xls)$/i, '')
+      .replace(/[_-]+/g, ' ')
+      .trim();
+    const finalDefaultGroupNames =
+      rawDefaultGroups.length > 0
+        ? rawDefaultGroups
+        : !hasRowGroup && fileFallbackSegment
+        ? [fileFallbackSegment]
+        : [];
+
     const res = await leadMarketingHttp.post('/imports/execute', {
       rows: rowsPayload,
       file_name: context?.fileName || 'bulk_upload.xlsx',
@@ -146,7 +161,7 @@ export default function LeadMarketingBulkUploadModal({
       primary_segment_key: targetSegment,
       subgroup_ids: subgroupIds,
       default_group_ids: defaults.default_group_ids || [],
-      default_group_names: defaults.default_group_names || [],
+      default_group_names: finalDefaultGroupNames,
       lead_source: defaultSource,
       duplicate_rule: duplicateRule,
       column_mapping: columnMappingObj,

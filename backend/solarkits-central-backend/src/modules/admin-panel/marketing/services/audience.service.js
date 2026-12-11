@@ -668,6 +668,26 @@ const resolveAudience = async (inputConfig = {}) => {
 
   const groupTokens = normalizeGroupTokenSet(group_ids, group_names);
 
+  const rawSelectedList = [
+    ...(Array.isArray(selected_recipient_emails) ? selected_recipient_emails : []),
+    ...(Array.isArray(selected_recipient_phones) ? selected_recipient_phones : [])
+  ];
+  const selectedEmailSet = new Set(
+    rawSelectedList.map((e) => normalizeEmail(e)).filter(isValidEmail)
+  );
+  const selectedPhoneSet = new Set(
+    rawSelectedList
+      .filter((v) => !String(v || '').includes('@'))
+      .map((v) => normalizePhone10(v))
+      .filter((p) => p.length >= 10)
+  );
+  const matchesSelectedFilter = (emailVal, phone10Val) => {
+    if (selectedEmailSet.size === 0 && selectedPhoneSet.size === 0) return true;
+    const matchEmail = isValidEmail(emailVal) && selectedEmailSet.has(emailVal);
+    const matchPhone = String(phone10Val || '').length >= 10 && selectedPhoneSet.has(phone10Val);
+    return matchEmail || matchPhone;
+  };
+
   if (scope === 'lead_marketing' || panel === 'lead_marketing') {
     const lmQuery = {
       deleted_at: null,
@@ -736,7 +756,7 @@ const resolveAudience = async (inputConfig = {}) => {
         lmExcluded++;
         continue;
       }
-      if (chLower === 'whatsapp' && (!cleanPhone10 || lm.wa_opted_out || (require_consent && lm.whatsapp_consent !== true))) {
+      if (chLower === 'whatsapp' && (!cleanPhone10 || lm.wa_opted_out)) {
         lmExcluded++;
         continue;
       }
@@ -750,11 +770,12 @@ const resolveAudience = async (inputConfig = {}) => {
       lmSeen.add(dedupKey);
 
       if (cleanEmail) lmEmailCount++;
-      if (cleanPhone10 && lm.whatsapp_consent === true && !lm.wa_opted_out) lmWaCount++;
+      if (cleanPhone10 && !lm.wa_opted_out) lmWaCount++;
 
       lmRecipients.push({
         recipient_id: String(lm._id),
-        epc_id: lm._id,
+        epc_id: null,
+        lead_id: lm._id,
         name: lm.company_name || lm.contact_person || 'Uploaded Lead',
         email: cleanEmail,
         phone: cleanPhone10 ? `+91${cleanPhone10}` : null,
@@ -762,11 +783,12 @@ const resolveAudience = async (inputConfig = {}) => {
         district_name: lm.district_name || '',
         cluster_name: lm.cluster_name || '',
         epc_tier: lm.epc_type || 'Lead',
-        source_type: lm.lead_source || 'upload',
+        source_type: 'lead',
+        lead_source: lm.lead_source || 'upload',
         group_names: lm.group_names || [],
         subgroup_names: lm.subgroup_names || [],
         has_email_consent: Boolean(cleanEmail),
-        has_whatsapp_consent: Boolean(cleanPhone10 && lm.whatsapp_consent === true && !lm.wa_opted_out),
+        has_whatsapp_consent: Boolean(cleanPhone10 && !lm.wa_opted_out),
         status: 'queued'
       });
     }
@@ -830,26 +852,6 @@ const resolveAudience = async (inputConfig = {}) => {
   const cleanLeadSources = Array.isArray(lead_sources)
     ? lead_sources.map((s) => String(s || '').trim()).filter(Boolean)
     : [];
-
-  const rawSelectedList = [
-    ...(Array.isArray(selected_recipient_emails) ? selected_recipient_emails : []),
-    ...(Array.isArray(selected_recipient_phones) ? selected_recipient_phones : [])
-  ];
-  const selectedEmailSet = new Set(
-    rawSelectedList.map((e) => normalizeEmail(e)).filter(isValidEmail)
-  );
-  const selectedPhoneSet = new Set(
-    rawSelectedList
-      .filter((v) => !String(v || '').includes('@'))
-      .map((v) => normalizePhone10(v))
-      .filter((p) => p.length >= 10)
-  );
-  const matchesSelectedFilter = (emailVal, phone10Val) => {
-    if (selectedEmailSet.size === 0 && selectedPhoneSet.size === 0) return true;
-    const matchEmail = isValidEmail(emailVal) && selectedEmailSet.has(emailVal);
-    const matchPhone = String(phone10Val || '').length >= 10 && selectedPhoneSet.has(phone10Val);
-    return matchEmail || matchPhone;
-  };
 
   const validSegmentIds = Array.isArray(segment_ids)
     ? segment_ids.filter((id) => id && mongoose.Types.ObjectId.isValid(String(id))).map((id) => new mongoose.Types.ObjectId(String(id)))

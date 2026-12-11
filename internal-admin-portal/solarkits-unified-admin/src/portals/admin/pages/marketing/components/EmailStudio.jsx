@@ -3601,9 +3601,16 @@ export default function EmailStudio({
                           <div>{creative.footerAddress || '© 2026 SolarKits (India) Pvt. Ltd.'}</div>
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
-                          {Object.entries(SOLARKITS_MEDIA_ASSETS.socialIcons).map(([k, src]) => (
-                            <img key={k} src={src} alt={k} className="w-5 h-5 rounded-full block" />
-                          ))}
+                          {Object.entries(SOLARKITS_MEDIA_ASSETS.socialIcons).map(([k, src]) => {
+                            const socialHref = SOLARKITS_MEDIA_ASSETS.socialUrls?.[k];
+                            return socialHref ? (
+                              <a key={k} href={socialHref} target="_blank" rel="noopener noreferrer" title={k}>
+                                <img src={src} alt={k} className="w-5 h-5 rounded-full block" />
+                              </a>
+                            ) : (
+                              <img key={k} src={src} alt={k} className="w-5 h-5 rounded-full block" />
+                            );
+                          })}
                         </div>
                       </div>
                       {creative.footerDisclaimer && (

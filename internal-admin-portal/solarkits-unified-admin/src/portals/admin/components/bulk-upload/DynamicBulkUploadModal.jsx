@@ -1723,7 +1723,7 @@ export default function DynamicBulkUploadModal({
 
             <button
               type="button"
-              disabled={submitting || validRows.length === 0}
+              disabled={submitting || validRows.length === 0 || Boolean(submitResult?.success)}
               onClick={handleConfirmImport}
               className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-2 shadow-xs cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
             >
@@ -1732,6 +1732,8 @@ export default function DynamicBulkUploadModal({
                 ? uploadProgress
                   ? `Importing (${uploadProgress.done}/${uploadProgress.total})...`
                   : 'Importing...'
+                : submitResult?.success
+                ? 'Import Done ✓'
                 : `${submitLabel} (${validRows.length})`}
             </button>
           </div>

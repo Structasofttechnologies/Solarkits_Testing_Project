@@ -1782,12 +1782,13 @@ const _getTerritoryMapAnalyticsCore = async (req, res) => {
 // ── 2. Campaigns CRUD & Lifecycle ──────────────────────────────────────────
 const getCampaigns = async (req, res) => {
   try {
-    const { type, objective, status, manager } = req.query;
+    const { type, objective, status, manager, panel } = req.query;
     const filter = {};
     if (type) filter.campaign_type = type;
     if (objective) filter.campaign_objective = objective;
     if (status) filter.status = status;
     if (manager) filter.assigned_manager = manager;
+    if (panel) filter.panel = panel;
 
     const getCampaignCtaGroups = () => {
       const cachedCtas = campaignCtasCache.get('all');
@@ -1953,6 +1954,8 @@ const createCampaign = async (req, res) => {
 
     // Auto-resolve EPC + Leads + isolated Segment Group audience with channel consent & industry preferences
     const audience = await audienceService.resolveAudience({
+      panel: data.panel || 'epc_marketing',
+      scope: data.panel || data.scope || 'epc_marketing',
       segment_id: data.segment_id || null,
       epc_groups: data.epc_groups,
       exclude_groups: data.exclude_groups,
@@ -2017,6 +2020,13 @@ const createCampaign = async (req, res) => {
       });
       if (syncedOfferId) data.coupon_offer_id = syncedOfferId;
     }
+
+    // Sanitize ObjectId array fields so string names never trigger Mongoose CastError 400
+    const sanitizeObjIdArr = (arr) =>
+      Array.isArray(arr) ? arr.filter((id) => id && mongoose.Types.ObjectId.isValid(String(id))) : arr;
+    ['group_ids', 'state_ids', 'cluster_ids', 'district_ids', 'warehouse_ids', 'epc_types', 'industry_ids', 'subcategory_ids', 'kit_ids', 'segment_ids'].forEach((k) => {
+      if (data[k] !== undefined) data[k] = sanitizeObjIdArr(data[k]);
+    });
 
     const campaign = await MarketingCampaign.create(data);
 
@@ -2209,6 +2219,7 @@ const handleWhatsAppWebhook = async (req, res) => {
   // Acknowledge Meta immediately to prevent retries
   res.status(200).send('EVENT_RECEIVED');
   try {
+    console.log('📩 [WA_WEBHOOK_RAW]', JSON.stringify(req.body || {}));
     await whatsappService.processWhatsAppWebhookPayload(req.body || {});
   } catch (err) {
     console.error('❌ [WA_WEBHOOK_ERROR]', err.message);
@@ -5772,7 +5783,7 @@ const buildWhatsAppQuotaSnapshot = async () => {
     daily_limit: Number(wq.daily_limit || 0),
     monthly_limit: Number(wq.monthly_limit || allocatedLimit || 0),
     low_quota_threshold: Number(wq.low_quota_threshold ?? 100),
-    topup_url: wq.topup_url || 'https://business.facebook.com/billing_hub/accounts',
+    topup_url: (wq.topup_url && !/example\.com/i.test(wq.topup_url)) ? wq.topup_url : 'https://business.facebook.com/billing_hub/accounts',
     last_reset_at: wq.last_reset_at || null,
     is_panel_split_enabled: Boolean(wq.is_panel_split_enabled),
     panel_allocations: {

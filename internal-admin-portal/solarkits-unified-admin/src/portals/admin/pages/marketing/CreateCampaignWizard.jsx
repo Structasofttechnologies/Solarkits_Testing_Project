@@ -279,6 +279,8 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
           })
           .catch(() => {});
 
+        let loadedCatalogGroups = [];
+        let loadedCatalogEpcTypes = [];
         Promise.all([
           marketingHttp.get('/groups').catch(() => null),
           marketingHttp.get(`${ADMIN_API_BASE}/epc-types/active`).catch(() => null),
@@ -297,15 +299,18 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                 mergedMap.set(key, typeof g === 'object' ? g : { _id: name, name });
               }
             });
-            setGroupsCatalogList(Array.from(mergedMap.values()));
+            loadedCatalogGroups = Array.from(mergedMap.values());
+            setGroupsCatalogList(loadedCatalogGroups);
           } else {
+            loadedCatalogGroups = baseGroups;
             setGroupsCatalogList(baseGroups);
           }
           const lmEpcTypes = isLeadMarketingPanel ? lmMetaRes?.data?.data?.epc_types : null;
           const rawEpcTypes = (Array.isArray(lmEpcTypes) && lmEpcTypes.length > 0)
             ? lmEpcTypes
             : (epcTypesRes?.data?.data || epcTypesRes?.data?.types || []);
-          setEpcTypesCatalogList(Array.isArray(rawEpcTypes) ? rawEpcTypes : []);
+          loadedCatalogEpcTypes = Array.isArray(rawEpcTypes) ? rawEpcTypes : [];
+          setEpcTypesCatalogList(loadedCatalogEpcTypes);
         });
 
         const resourcesRaw = await fetchMarketingMasterResources(false).catch((err) => {
@@ -464,7 +469,7 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
             const clName = tPrefill?.cluster_name || searchParams.get('cluster_name') || '';
             const distName = tPrefill?.district_name || searchParams.get('district_name') || '';
             const epcTypeVal = tPrefill?.epc_type || searchParams.get('epc_type') || '';
-            const grpVal = tPrefill?.group || '';
+            const grpVal = tPrefill?.group_name || tPrefill?.group || searchParams.get('group') || '';
             const recEmails = Array.isArray(tPrefill?.recipient_emails) ? tPrefill.recipient_emails : [];
 
             const matchedStateNames = stName
@@ -487,7 +492,7 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
               .map((c) => String(c.cluster_code || c.id || c._id));
 
             const matchedEpcTypes = epcTypeVal
-              ? (Array.isArray(rawEpcTypes) ? rawEpcTypes : [])
+              ? loadedCatalogEpcTypes
                 .filter((t) =>
                   String(t._id) === String(epcTypeVal) ||
                   String(t.name || '').trim().toLowerCase() === epcTypeVal.trim().toLowerCase() ||
@@ -496,12 +501,14 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                 .map((t) => String(t._id))
               : [];
 
-            const loadedGroups = Array.isArray(groupsRes?.data?.data) ? groupsRes.data.data : [];
             const matchedGroupNames = grpVal
-              ? loadedGroups
-                .filter((g) => String(g.name || '').trim().toLowerCase() === grpVal.trim().toLowerCase())
-                .map((g) => g.name)
+              ? Array.from(new Set(
+                  loadedCatalogGroups
+                    .filter((g) => String(g.name || '').trim().toLowerCase() === grpVal.trim().toLowerCase())
+                    .map((g) => g.name)
+                ))
               : [];
+            const finalGroupNames = matchedGroupNames.length > 0 ? matchedGroupNames : (grpVal ? [grpVal] : []);
 
             const segMap = {
               registered: ['registered_epc'],
@@ -517,12 +524,12 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
 
             setFormData((prev) => ({
               ...prev,
-              campaignName: prev.campaignName || (tPrefill?.label ? `${tPrefill.label} EPC Campaign` : ''),
+              campaignName: prev.campaignName || (tPrefill?.label ? `${tPrefill.label} ${isLeadMarketingPanel ? 'Lead Campaign' : 'EPC Campaign'}` : ''),
               selectedStates: finalStates.length > 0 ? finalStates : prev.selectedStates,
               selectedClusterIds: matchedClusterIds.length > 0 ? matchedClusterIds : prev.selectedClusterIds,
               selectedDistricts: distName ? [distName] : prev.selectedDistricts,
               selectedEpcTypes: matchedEpcTypes.length > 0 ? matchedEpcTypes : prev.selectedEpcTypes,
-              selectedGroupNames: matchedGroupNames.length > 0 ? matchedGroupNames : prev.selectedGroupNames,
+              selectedGroupNames: finalGroupNames.length > 0 ? finalGroupNames : prev.selectedGroupNames,
               selectedIndustryIds: prefillIndIds.length > 0 ? prefillIndIds : prev.selectedIndustryIds,
               industryPreference: prefillIndIds.length === 1 ? prefillIndIds[0] : prev.industryPreference,
               preferenceStatus: tPrefill?.preference_status || prev.preferenceStatus,
@@ -934,7 +941,7 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
       lead_sources: formData.include_imported_leads ? (formData.selectedLeadSources || []) : [],
       group_names: Array.isArray(formData.selectedGroupNames) ? formData.selectedGroupNames : [],
       group_ids: groupsCatalogList
-        .filter((g) => (formData.selectedGroupNames || []).includes(g.name) && g._id)
+        .filter((g) => (formData.selectedGroupNames || []).includes(g.name) && /^[a-f\d]{24}$/i.test(String(g._id || '')))
         .map((g) => g._id),
       epc_types: Array.isArray(formData.selectedEpcTypes) ? formData.selectedEpcTypes : [],
       require_consent: Boolean(formData.require_consent),

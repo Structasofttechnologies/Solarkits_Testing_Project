@@ -25,6 +25,7 @@ import {
   SEGMENT_LABELS,
   downloadLeadMarketingReport
 } from '../services/leadMarketingApi';
+import { marketingHttp } from '../../admin/pages/marketing/services/marketingApi';
 
 const FUNNEL_COLORS = ['#0F766E', '#0D9488', '#2563EB', '#4F46E5', '#D97706', '#EA580C', '#16A34A'];
 
@@ -58,9 +59,15 @@ export default function CampaignAnalyticsAndGeoPage({ defaultMode = 'individual'
   const [error, setError] = useState(null);
 
   useEffect(() => {
-    Promise.all([leadMarketingHttp.get('/campaigns'), leadMarketingHttp.get('/meta')])
-      .then(([cmpRes, metaRes]) => {
-        const list = cmpRes.data?.data || [];
+    Promise.all([
+      leadMarketingHttp.get('/campaigns').catch(() => ({ data: { data: [] } })),
+      marketingHttp.get('/campaigns?panel=lead_marketing').catch(() => ({ data: { data: [] } })),
+      leadMarketingHttp.get('/meta').catch(() => ({ data: { data: null } }))
+    ])
+      .then(([cmpRes, wizRes, metaRes]) => {
+        const wizList = (wizRes.data?.data || []).map((c) => ({ ...c, _source: 'wizard' }));
+        const legList = cmpRes.data?.data || [];
+        const list = [...wizList, ...legList];
         setCampaigns(list);
         if (!selectedCampaignId && list.length > 0) {
           setSelectedCampaignId(urlCampaignId || list[0]._id);
@@ -84,6 +91,52 @@ export default function CampaignAnalyticsAndGeoPage({ defaultMode = 'individual'
       else setLoading(true);
       setError(null);
       try {
+        const selectedCamp = campaigns.find((c) => String(c._id) === String(selectedCampaignId));
+        if (selectedCamp?._source === 'wizard') {
+          const res = await marketingHttp.get(`/campaigns/${selectedCampaignId}/logs`);
+          if (res.data?.success && res.data?.data) {
+            const { campaign: c, recipients: recs = [] } = res.data.data;
+            const totalTarget = c?.total_recipients || recs.length || 0;
+            const sentCount = recs.filter((r) => ['sent', 'delivered', 'read', 'opened', 'clicked', 'converted'].includes(r.status)).length || c?.stats?.messages_sent || 0;
+            const deliveredCount = recs.filter((r) => ['delivered', 'read', 'opened', 'clicked', 'converted'].includes(r.status)).length || c?.stats?.delivered || 0;
+            const openedCount = recs.filter((r) => ['read', 'opened', 'clicked', 'converted'].includes(r.status)).length || c?.stats?.opened_or_read || 0;
+            const clickedCount = recs.filter((r) => ['clicked', 'converted'].includes(r.status) || Number(r.click_count || 0) > 0).length || c?.stats?.link_clicks || 0;
+            const convertedCount = recs.filter((r) => r.status === 'converted').length || c?.stats?.conversions || 0;
+            setAnalytics({
+              kpis: {
+                total_targeted: totalTarget,
+                sent_count: sentCount,
+                delivered_count: deliveredCount,
+                unique_opens: openedCount,
+                unique_clicks: clickedCount,
+                website_visits: c?.stats?.website_visits || 0,
+                form_submissions: c?.stats?.form_submissions || 0,
+                conversions: convertedCount,
+                open_rate: sentCount > 0 ? Math.round((openedCount / sentCount) * 1000) / 10 : 0,
+                ctr: sentCount > 0 ? Math.round((clickedCount / sentCount) * 1000) / 10 : 0,
+                conversion_rate: sentCount > 0 ? Math.round((convertedCount / sentCount) * 1000) / 10 : 0
+              },
+              funnel: [
+                { stage: 'Targeted', count: totalTarget },
+                { stage: 'Sent', count: sentCount },
+                { stage: 'Delivered', count: deliveredCount },
+                { stage: 'Opened / Read', count: openedCount },
+                { stage: 'Clicked', count: clickedCount },
+                { stage: 'Converted', count: convertedCount }
+              ],
+              recipients: recs.map((r) => ({
+                ...r,
+                contact_person: r.name,
+                company_name: r.name,
+                mobile_number: r.phone,
+                status: r.status
+              })),
+              geo: { countries: [], states: [], districts: [], clusters: [] },
+              attributed_conversions: []
+            });
+          }
+          return;
+        }
         const qs = new URLSearchParams();
         if (runSync) qs.append('sync', 'true');
         Object.entries(subFilters).forEach(([k, v]) => {
@@ -98,7 +151,7 @@ export default function CampaignAnalyticsAndGeoPage({ defaultMode = 'individual'
         setSyncing(false);
       }
     },
-    [selectedCampaignId, subFilters]
+    [selectedCampaignId, subFilters, campaigns]
   );
 
   useEffect(() => {

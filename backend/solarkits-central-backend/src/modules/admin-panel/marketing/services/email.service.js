@@ -153,6 +153,14 @@ const sendViaResend = async ({ apiKey, fromEmail, fromName, to, subject, htmlCon
       timeout: 15000
     });
 
+    // Passively capture Resend live quota headers (zero extra API calls)
+    try {
+      const { recordResendQuotaHeaders } = require('../../email-management/services/liveTelemetry.service');
+      if (typeof recordResendQuotaHeaders === 'function') {
+        recordResendQuotaHeaders(response.headers);
+      }
+    } catch (_) {}
+
     const messageId = response.data?.id || `resend_${Date.now()}`;
     logEmailEvent('RESEND', 'SUCCESS', `To: ${to} | Subject: "${subject}" | MessageId: ${messageId}`);
 

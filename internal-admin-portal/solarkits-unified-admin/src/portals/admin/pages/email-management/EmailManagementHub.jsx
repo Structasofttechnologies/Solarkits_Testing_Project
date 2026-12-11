@@ -9,7 +9,8 @@ import {
   FaChartLine,
   FaCog,
   FaEnvelopeOpenText,
-  FaShieldAlt
+  FaShieldAlt,
+  FaWhatsapp
 } from "react-icons/fa";
 import EmailDashboard from "./EmailDashboard";
 import ProviderManagement from "./ProviderManagement";
@@ -25,6 +26,7 @@ const tabs = [
   { id: "providers", label: "Provider Management", icon: <FaServer className="w-4 h-4" /> },
   { id: "quotas", label: "Quota & Limits", icon: <FaCoins className="w-4 h-4" /> },
   { id: "logs", label: "Email Logs", icon: <FaListAlt className="w-4 h-4" /> },
+  { id: "wa_logs", label: "WhatsApp Logs", icon: <FaWhatsapp className="w-4 h-4" /> },
   { id: "resend", label: "Resend Queue", icon: <FaRedoAlt className="w-4 h-4" /> },
   { id: "billing", label: "Billing & Invoices", icon: <FaFileInvoiceDollar className="w-4 h-4" /> },
   { id: "analytics", label: "Deliverability Analytics", icon: <FaChartLine className="w-4 h-4" /> },
@@ -94,7 +96,8 @@ export default function EmailManagementHub() {
         {activeTab === "dashboard" && <EmailDashboard onNavigateTab={setActiveTab} />}
         {activeTab === "providers" && <ProviderManagement />}
         {activeTab === "quotas" && <QuotaManagement />}
-        {activeTab === "logs" && <EmailLogs />}
+        {activeTab === "logs" && <EmailLogs key="email" channel="email" />}
+        {activeTab === "wa_logs" && <EmailLogs key="whatsapp" channel="whatsapp" />}
         {activeTab === "resend" && <ResendManagement />}
         {activeTab === "billing" && <BillingPayments />}
         {activeTab === "analytics" && <EmailAnalytics />}
