@@ -195,7 +195,7 @@ export default function Drawer({ isOpen, setIsOpen, isMobile, menuItems }) {
       {/* Mobile overlay */}
       {isMobile && isOpen && (
         <div
-          className="fixed inset-0 bg-black/50 z-999"
+          className="fixed inset-0 bg-black/50 z-[999]"
           onClick={() => setIsOpen(false)}
         />
       )}
@@ -211,12 +211,12 @@ export default function Drawer({ isOpen, setIsOpen, isMobile, menuItems }) {
             transition={{ duration: 0.25, ease:"easeInOut" }}
             className={`shadow-lg ${
               isMobile
-                ?"fixed top-0 left-0 h-screen z-1000 bg-surface w-72"
+                ?"fixed top-0 left-0 h-screen z-[1000] bg-surface w-72"
                 :"h-screen w-60 bg-surface border-r border-border shrink-0"
             }`}
           >
             {/* Logo */}
-            <div className="flex items-center justify-center p-4 border-b border-border min-h-25">
+            <div className="flex items-center justify-center p-4 border-b border-border min-h-[100px]">
               <img src={logo} alt="Logo" className="w-28 h-auto" />
             </div>
 
