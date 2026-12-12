@@ -256,11 +256,11 @@ export default function DropdownWithSearchInput({
                     <FaTimes size={14} />
                   </button>
                 </div>
-                {searchHeader}
+                {options.length > 6 && searchHeader}
                 <div
                   ref={optionsRef}
                   onScroll={handleScroll}
-                  className="flex-1 overflow-y-auto scrollbar-hover p-2 space-y-1"
+                  className="flex-1 overflow-y-auto scrollbar-hover p-2 pb-6 space-y-1"
                 >
                   {visibleOptions.length > 0 ? (
                     <>
@@ -306,7 +306,7 @@ export default function DropdownWithSearchInput({
               className="bg-surface border border-border rounded-xl shadow-2xl flex flex-col overflow-hidden"
               onPointerDown={(e) => e.stopPropagation()}
             >
-              {searchHeader}
+              {options.length > 6 && searchHeader}
               <div
                 ref={optionsRef}
                 onScroll={handleScroll}
