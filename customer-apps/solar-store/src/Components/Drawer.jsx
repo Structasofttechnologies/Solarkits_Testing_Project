@@ -216,8 +216,8 @@ export default function Drawer({ isOpen, setIsOpen, isMobile, menuItems }) {
             }`}
           >
             {/* Logo */}
-            <div className="flex items-center justify-center p-4 border-b border-border min-h-[100px]">
-              <img src={logo} alt="Logo" className="w-28 h-auto" />
+            <div className="flex items-center justify-center px-4 py-3 border-b border-border min-h-[92px]">
+              <img src={logo} alt="Logo" className="w-44 sm:w-40 max-w-full h-auto object-contain" />
             </div>
 
             {/* Menu Sections */}
