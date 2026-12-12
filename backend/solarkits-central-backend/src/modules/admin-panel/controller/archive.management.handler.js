@@ -7,9 +7,10 @@ const {
   Reseller,
   BDELead,
   EPCLead,
+  EpcSignupRequest,
   ArchiveRequest,
 } = require('../models/india_solarshop_db');
-const { EpcCompany } = require('../models/india_core_db');
+const { EpcCompany, EpcCompanyGst } = require('../models/india_core_db');
 const { CmsUser } = require('../models/user_db');
 const Supplier = require('../../supplier-panel/models/supplier.schema');
 const LeadMaster = require('../lead-marketing/models/LeadMaster.schema');
@@ -515,6 +516,18 @@ exports.permanent_delete_entity = async (req, res) => {
     }
 
     await Model.deleteOne({ _id: id });
+    if (entityType === 'epc_account') {
+      await exports.cascadeCleanupEpcGst({
+        accountIds: [id],
+        companyIds: doc.company_id ? [doc.company_id] : [],
+        gstins: doc.gstin ? [doc.gstin] : [],
+      });
+    } else if (entityType === 'epc_company') {
+      await exports.cascadeCleanupEpcGst({
+        companyIds: [id],
+        deletingCompanyDirectly: true,
+      });
+    }
     try {
       const { invalidateDashboardCaches } = require('./main.dashboard.controller');
       if (typeof invalidateDashboardCaches === 'function') invalidateDashboardCaches();
@@ -527,6 +540,55 @@ exports.permanent_delete_entity = async (req, res) => {
   } catch (error) {
     console.error('[permanent_delete_entity Error]:', error);
     return res.status(500).json({ status: 'error', message: error.message || 'Failed to permanently delete record' });
+  }
+};
+
+/**
+ * Cascade-cleanup GSTIN and signup records when an EPC Account or EPC Company is permanently deleted.
+ */
+exports.cascadeCleanupEpcGst = async ({
+  accountIds = [],
+  companyIds = [],
+  gstins = [],
+  deletingCompanyDirectly = false,
+} = {}) => {
+  try {
+    if (accountIds.length > 0 && EpcSignupRequest) {
+      await EpcSignupRequest.deleteMany({ account_id: { $in: accountIds } }).catch(() => {});
+    }
+
+    const validCompanyIds = [...new Set(companyIds.map((c) => c && String(c)).filter(Boolean))];
+    let orphanCompanyIds = validCompanyIds;
+
+    if (!deletingCompanyDirectly && validCompanyIds.length > 0) {
+      const stillReferenced = await EpcAccount.distinct('company_id', {
+        company_id: { $in: validCompanyIds },
+        deleted_at: null,
+      });
+      const activeSet = new Set(stillReferenced.map(String));
+      orphanCompanyIds = validCompanyIds.filter((cid) => !activeSet.has(cid));
+    }
+
+    if (orphanCompanyIds.length > 0 && EpcCompanyGst) {
+      await EpcCompanyGst.deleteMany({ company_id: { $in: orphanCompanyIds } }).catch(() => {});
+    }
+
+    const normalizedGstins = [...new Set(
+      gstins.map((g) => (g ? String(g).trim().toUpperCase() : '')).filter(Boolean)
+    )];
+    if (normalizedGstins.length > 0 && EpcCompanyGst) {
+      const stillUsedGstins = await EpcAccount.distinct('gstin', {
+        gstin: { $in: normalizedGstins },
+        deleted_at: null,
+      });
+      const usedSet = new Set(stillUsedGstins.map((g) => String(g).trim().toUpperCase()));
+      const orphanGstins = normalizedGstins.filter((g) => !usedSet.has(g));
+      if (orphanGstins.length > 0) {
+        await EpcCompanyGst.deleteMany({ gst_number: { $in: orphanGstins } }).catch(() => {});
+      }
+    }
+  } catch (err) {
+    console.warn('[cascadeCleanupEpcGst warning]:', err.message);
   }
 };
 

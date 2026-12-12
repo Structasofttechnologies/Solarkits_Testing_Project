@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useCallback } from "react";
-import { useSearchParams } from "react-router-dom";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
+import { useSearchParams, useNavigate } from "react-router-dom";
 import axios from "axios";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -10,12 +10,15 @@ import {
   FiVideo,
   FiPlay,
   FiChevronRight,
+  FiChevronDown,
   FiLayers,
   FiSun,
   FiZap,
   FiHome,
   FiBriefcase,
   FiAlertCircle,
+  FiBox,
+  FiShoppingBag,
 } from "react-icons/fi";
 import { MdOutlineFactory, MdAgriculture } from "react-icons/md";
 import Navbar from "../landingPage/Navbar";
@@ -174,13 +177,19 @@ function ContentCard({ item, palette, onOpen }) {
 // ─── Main Page ────────────────────────────────────────────────────────────────
 export default function BrowseByIndustry() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
   const [industries, setIndustries] = useState([]);
+  const [hierarchy, setHierarchy] = useState([]);
+  const [kitMappings, setKitMappings] = useState([]);
+  const [loadingCatalog, setLoadingCatalog] = useState(true);
   const [content, setContent] = useState([]);
   const [allCount, setAllCount] = useState(0);
   const [loadingIndustries, setLoadingIndustries] = useState(true);
   const [loadingContent, setLoadingContent] = useState(true);
   const [error, setError] = useState(null);
   const [selectedIndustryId, setSelectedIndustryId] = useState(searchParams.get("industry") || "all");
+  const [selectedCategoryId, setSelectedCategoryId] = useState("all");
+  const [expandedCategoryIds, setExpandedCategoryIds] = useState({});
   const [searchQuery, setSearchQuery] = useState("");
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState(0);
@@ -244,6 +253,31 @@ export default function BrowseByIndustry() {
       .catch(() => {});
   }, []);
 
+  useEffect(() => {
+    setSelectedCategoryId("all");
+    setExpandedCategoryIds({});
+  }, [selectedIndustryId]);
+
+  const toggleCategoryExpand = (catId) => {
+    const key = String(catId);
+    setExpandedCategoryIds((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  useEffect(() => {
+    setLoadingCatalog(true);
+    Promise.all([
+      axios.get(`${API_BASE}/admin-api/project-types/public-hierarchy`).catch(() => ({ data: { data: [] } })),
+      axios.get(`${API_BASE}/admin-api/industry-types/public/kit-mappings`).catch(() => ({ data: { data: { mappings: [] } } })),
+    ])
+      .then(([hierRes, kitRes]) => {
+        const hierList = hierRes?.data?.data || [];
+        const mapList = kitRes?.data?.data?.mappings || [];
+        setHierarchy(Array.isArray(hierList) ? hierList : []);
+        setKitMappings(Array.isArray(mapList) ? mapList : []);
+      })
+      .finally(() => setLoadingCatalog(false));
+  }, []);
+
   useEffect(() => { fetchContent(selectedIndustryId); }, [selectedIndustryId, fetchContent]);
 
   const displayedContent = content.filter((item) => {
@@ -256,6 +290,68 @@ export default function BrowseByIndustry() {
       item.industries?.some((ind) => ind.name?.toLowerCase().includes(q))
     );
   });
+
+  const visibleHierarchyNodes = useMemo(() => {
+    const nodes = selectedIndustryId === "all"
+      ? hierarchy
+      : hierarchy.filter((h) => String(h.id) === String(selectedIndustryId));
+    return nodes;
+  }, [hierarchy, selectedIndustryId]);
+
+  const linkedCategories = useMemo(() => {
+    const list = [];
+    visibleHierarchyNodes.forEach((ind) => {
+      (ind.categories || []).forEach((cat) => {
+        list.push({ ...cat, industry_name: ind.name, industry_id: ind.id });
+      });
+    });
+    if (!searchQuery.trim()) return list;
+    const q = searchQuery.toLowerCase();
+    return list.filter((cat) =>
+      cat.name?.toLowerCase().includes(q) ||
+      cat.industry_name?.toLowerCase().includes(q) ||
+      (cat.subcategories || []).some((sub) => sub.name?.toLowerCase().includes(q))
+    );
+  }, [visibleHierarchyNodes, searchQuery]);
+
+  const filteredCategories = useMemo(() => {
+    if (selectedCategoryId === "all") return linkedCategories;
+    return linkedCategories.filter((c) => String(c.id) === String(selectedCategoryId));
+  }, [linkedCategories, selectedCategoryId]);
+
+  const filteredKits = useMemo(() => {
+    let list = selectedIndustryId === "all"
+      ? kitMappings
+      : kitMappings.filter((m) => String(m.industry_type_id) === String(selectedIndustryId));
+
+    if (selectedIndustryId === "all") {
+      const seen = new Set();
+      list = list.filter((m) => {
+        const key = String(m.kit_id);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+    }
+
+    if (selectedCategoryId !== "all") {
+      list = list.filter((m) => String(m.project_category_id || "") === String(selectedCategoryId));
+    }
+
+    if (!searchQuery.trim()) return list;
+    const q = searchQuery.toLowerCase();
+    return list.filter((m) =>
+      m.kit_name?.toLowerCase().includes(q) ||
+      m.industry_name?.toLowerCase().includes(q)
+    );
+  }, [kitMappings, selectedIndustryId, selectedCategoryId, searchQuery]);
+
+  const totalDisplayedItems = filteredCategories.length + filteredKits.length + displayedContent.length;
+  const totalAllItems = useMemo(() => {
+    const uniqueKitIds = new Set(kitMappings.map((m) => String(m.kit_id)));
+    const totalCats = hierarchy.reduce((sum, h) => sum + (h.categories?.length || 0), 0);
+    return totalCats + uniqueKitIds.size + allCount;
+  }, [hierarchy, kitMappings, allCount]);
 
   const activeIndustry = industries.find((i) => (i.id || i._id) === selectedIndustryId);
 
@@ -323,7 +419,7 @@ export default function BrowseByIndustry() {
                   <FiGrid size={14} className={selectedIndustryId === "all" ? "text-white" : "text-primary/60"} />
                   <span>All Industries</span>
                   <span className={`ml-auto text-[10px] font-black px-1.5 py-0.5 rounded-full ${selectedIndustryId === "all" ? "bg-white/20 text-white" : "bg-surface-hover text-text-muted"}`}>
-                    {allCount}
+                    {totalAllItems}
                   </span>
                 </button>
                 {loadingIndustries ? (
@@ -359,7 +455,9 @@ export default function BrowseByIndustry() {
                   {selectedIndustryId === "all" ? "All Industry Solar Content" : `${activeIndustry?.name || "Industry"} Solar Solutions`}
                 </h2>
                 <p className="text-xs text-text-muted mt-0.5">
-                  {loadingContent ? "Loading..." : `${displayedContent.length} item${displayedContent.length !== 1 ? "s" : ""} found`}
+                  {loadingContent || loadingCatalog
+                    ? "Loading..."
+                    : `${filteredCategories.length} categor${filteredCategories.length === 1 ? "y" : "ies"} • ${filteredKits.length} kit${filteredKits.length === 1 ? "" : "s"} • ${displayedContent.length} media`}
                 </p>
               </div>
             </div>
@@ -371,7 +469,7 @@ export default function BrowseByIndustry() {
               </div>
             )}
 
-            {loadingContent ? (
+            {loadingContent && loadingCatalog ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
                 {[1, 2, 3, 4, 5, 6].map((i) => (
                   <div key={i} className="bg-surface rounded-2xl overflow-hidden border border-border animate-pulse">
@@ -383,7 +481,7 @@ export default function BrowseByIndustry() {
                   </div>
                 ))}
               </div>
-            ) : displayedContent.length === 0 ? (
+            ) : totalDisplayedItems === 0 ? (
               <div className="bg-surface rounded-2xl border border-border border-dashed p-16 text-center space-y-3">
                 <div className="w-14 h-14 rounded-2xl bg-surface-hover flex items-center justify-center mx-auto">
                   <FiImage size={26} className="text-text-muted" />
@@ -391,30 +489,223 @@ export default function BrowseByIndustry() {
                 <h3 className="font-bold text-sm text-text-primary">No Content Yet</h3>
                 <p className="text-xs text-text-muted max-w-xs mx-auto">
                   {selectedIndustryId === "all"
-                    ? "No industry solar content has been published yet."
-                    : `No content published for ${activeIndustry?.name || "this industry"} yet.`}
+                    ? "No industry solar categories, kits, or content have been published yet."
+                    : `No categories, kits, or content published for ${activeIndustry?.name || "this industry"} yet.`}
                 </p>
               </div>
             ) : (
-              <AnimatePresence mode="popLayout">
-                <motion.div layout className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-                  {displayedContent.map((item, idx) => {
-                    const firstIndustry = item.industries?.[0];
-                    const industryIdx = industries.findIndex((i) => (i.id || i._id) === (firstIndustry?.id || firstIndustry?._id));
-                    return (
-                      <ContentCard
-                        key={item.id || item._id}
-                        item={item}
-                        palette={getPalette(industryIdx >= 0 ? industryIdx : idx)}
-                        onOpen={() => {
-                          setLightboxIndex(idx);
-                          setLightboxOpen(true);
-                        }}
-                      />
-                    );
-                  })}
-                </motion.div>
-              </AnimatePresence>
+              <div className="space-y-8">
+                {/* 1. Linked Categories & Sub-Categories */}
+                {linkedCategories.length > 0 && (
+                  <section className="space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-sm font-black uppercase tracking-wider text-text-primary flex items-center gap-2">
+                        <FiLayers size={14} className="text-primary" />
+                        Categories &amp; Sub-Categories
+                      </h3>
+                      {linkedCategories.length > 1 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedCategoryId("all")}
+                            className={`px-3 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer ${selectedCategoryId === "all" ? "bg-primary text-white" : "bg-surface border border-border text-text-secondary hover:border-primary/50"}`}
+                          >
+                            All Categories ({linkedCategories.length})
+                          </button>
+                          {linkedCategories.map((cat) => (
+                            <button
+                              key={cat.id}
+                              type="button"
+                              onClick={() => setSelectedCategoryId(String(cat.id))}
+                              className={`px-3 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer ${String(selectedCategoryId) === String(cat.id) ? "bg-primary text-white" : "bg-surface border border-border text-text-secondary hover:border-primary/50"}`}
+                            >
+                              {cat.name}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+                      {filteredCategories.map((cat) => {
+                        const isExpanded = Boolean(expandedCategoryIds[String(cat.id)]);
+                        return (
+                        <div
+                          key={cat.id}
+                          className={`bg-surface rounded-2xl border transition-all shadow-xs overflow-hidden ${isExpanded ? "border-primary/50 shadow-md" : "border-border hover:border-primary/40"}`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => toggleCategoryExpand(cat.id)}
+                            className="w-full p-4 flex items-center justify-between gap-2 text-left cursor-pointer"
+                          >
+                            <div className="min-w-0">
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-primary">
+                                {cat.industry_name}
+                              </span>
+                              <h4 className="text-sm font-black text-text-primary flex items-center gap-1.5 mt-0.5">
+                                <FiBox size={14} className="text-primary shrink-0" />
+                                <span className="truncate">{cat.name}</span>
+                              </h4>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-surface-hover text-text-muted">
+                                {cat.subcategories?.length || 0} Sub-Categories
+                              </span>
+                              <span className="w-7 h-7 rounded-lg bg-surface-hover flex items-center justify-center text-text-secondary">
+                                {isExpanded ? <FiChevronDown size={14} /> : <FiChevronRight size={14} />}
+                              </span>
+                            </div>
+                          </button>
+
+                          {isExpanded && (
+                            <div className="px-4 pb-4 pt-1 border-t border-border/60">
+                              {(cat.subcategories || []).length > 0 ? (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2">
+                                  {cat.subcategories.map((sub) => (
+                                    <div
+                                      key={sub.id}
+                                      onClick={() => navigate("/preconfigured-combo-kit")}
+                                      className="p-2.5 rounded-xl bg-surface-hover/70 border border-border/70 hover:border-primary/50 transition-all cursor-pointer space-y-1.5"
+                                    >
+                                      <div className="flex items-center gap-2">
+                                        {sub.image ? (
+                                          <img
+                                            src={sub.image.startsWith("http") ? sub.image : `${API_BASE}${sub.image.startsWith("/") ? "" : "/"}${sub.image}`}
+                                            alt={sub.name}
+                                            className="w-7 h-7 rounded-lg object-cover shrink-0 border border-border"
+                                          />
+                                        ) : (
+                                          <div className="w-7 h-7 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                                            <FiSun size={13} />
+                                          </div>
+                                        )}
+                                        <span className="text-xs font-bold text-text-primary truncate">{sub.name}</span>
+                                      </div>
+                                      {(sub.mappedTypes || []).length > 0 && (
+                                        <div className="flex flex-wrap gap-1">
+                                          {sub.mappedTypes.map((mt) => (
+                                            <span
+                                              key={mt.subcategory_type_id}
+                                              className="px-1.5 py-0.5 rounded-md bg-surface border border-border text-[9px] font-bold text-text-secondary"
+                                            >
+                                              {mt.type?.name || mt.name}
+                                              {mt.ranges?.length ? ` (${mt.ranges.map((r) => `${r.min_value}-${r.max_value}${r.unit_symbol || "kW"}`).join(", ")})` : ""}
+                                            </span>
+                                          ))}
+                                        </div>
+                                      )}
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <p className="text-[11px] text-text-muted italic pt-2">No sub-categories linked yet.</p>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+
+                {/* 2. Mapped Solar Kits */}
+                {filteredKits.length > 0 && (
+                  <section className="space-y-4">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-sm font-black uppercase tracking-wider text-text-primary flex items-center gap-2">
+                        <FiShoppingBag size={14} className="text-primary" />
+                        Mapped Solar Kits ({filteredKits.length})
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => navigate("/preconfigured-combo-kit")}
+                        className="text-xs font-bold text-primary hover:underline flex items-center gap-1 cursor-pointer"
+                      >
+                        Explore All Kits <FiChevronRight size={13} />
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+                      {filteredKits.map((kit) => (
+                        <div
+                          key={kit.id || kit.kit_id}
+                          onClick={() => navigate("/preconfigured-combo-kit")}
+                          className="bg-surface rounded-2xl border border-border overflow-hidden shadow-xs hover:shadow-lg hover:-translate-y-0.5 transition-all cursor-pointer flex flex-col"
+                        >
+                          <div className="aspect-video bg-slate-100 dark:bg-slate-900 overflow-hidden relative">
+                            {kit.kit_image ? (
+                              <img
+                                src={kit.kit_image.startsWith("http") ? kit.kit_image : `${API_BASE}${kit.kit_image.startsWith("/") ? "" : "/"}${kit.kit_image}`}
+                                alt={kit.kit_name}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 text-text-muted">
+                                <FiSun size={26} className="text-primary/60" />
+                                <span className="text-[10px] font-bold uppercase tracking-wider">Solar Kit</span>
+                              </div>
+                            )}
+                            {kit.kit_capacity > 0 && (
+                              <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-full bg-black/75 text-white text-[10px] font-bold">
+                                {kit.kit_capacity} kW
+                              </span>
+                            )}
+                          </div>
+                          <div className="p-4 flex-1 flex flex-col justify-between gap-2">
+                            <div>
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-primary">
+                                {kit.industry_name}
+                              </span>
+                              <h4 className="font-bold text-sm text-text-primary line-clamp-2 mt-0.5">
+                                {kit.kit_name}
+                              </h4>
+                            </div>
+                            <div className="flex items-center justify-between pt-2 border-t border-border/60">
+                              <span className="text-xs font-extrabold text-text-primary">
+                                {kit.selling_price_cached ? `₹${Number(kit.selling_price_cached).toLocaleString("en-IN")}` : "View Pricing"}
+                              </span>
+                              <span className="text-[11px] font-bold text-primary flex items-center gap-1">
+                                View in Store <FiChevronRight size={13} />
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {/* 3. Published Industry Media Content */}
+                {displayedContent.length > 0 && (
+                  <section className="space-y-4">
+                    <h3 className="text-sm font-black uppercase tracking-wider text-text-primary flex items-center gap-2">
+                      <FiImage size={14} className="text-primary" />
+                      Industry Media &amp; Showcase ({displayedContent.length})
+                    </h3>
+                    <AnimatePresence mode="popLayout">
+                      <motion.div layout className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+                        {displayedContent.map((item, idx) => {
+                          const firstIndustry = item.industries?.[0];
+                          const industryIdx = industries.findIndex((i) => (i.id || i._id) === (firstIndustry?.id || firstIndustry?._id));
+                          return (
+                            <ContentCard
+                              key={item.id || item._id}
+                              item={item}
+                              palette={getPalette(industryIdx >= 0 ? industryIdx : idx)}
+                              onOpen={() => {
+                                setLightboxIndex(idx);
+                                setLightboxOpen(true);
+                              }}
+                            />
+                          );
+                        })}
+                      </motion.div>
+                    </AnimatePresence>
+                  </section>
+                )}
+              </div>
             )}
           </main>
         </div>

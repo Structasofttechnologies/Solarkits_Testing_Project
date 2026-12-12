@@ -90,7 +90,14 @@ const add_project_subcategory = async (req, res) => {
 
         return res.json({
             status: "success",
-            data: { id: result._id, name: result.name, category_id: result.category, image: result.image, color: result.color }
+            data: {
+                id: result._id,
+                name: result.name,
+                category_id: result.category,
+                image: result.image,
+                color: result.color,
+                is_active: result.is_active !== false,
+            }
         });
     } catch (error) {
         console.error(error);
@@ -100,7 +107,7 @@ const add_project_subcategory = async (req, res) => {
 
 const update_project_subcategory = async (req, res) => {
     try {
-        const { id, name, category_id, color } = req.body;
+        const { id, name, category_id, color, is_active } = req.body;
         if (!id) return res.status(400).json({ status: "error", message: "Missing id" });
 
         const sub = await ProjectSubcategory.findOne({ _id: id, deleted_at: null });
@@ -116,6 +123,9 @@ const update_project_subcategory = async (req, res) => {
 
         if (color !== undefined) {
             updateData.color = color ? color.trim() : null;
+        }
+        if (is_active !== undefined) {
+            updateData.is_active = is_active === true || is_active === "true";
         }
 
         const image = req.files?.length ? req.files[0].path : null;
@@ -136,7 +146,14 @@ const update_project_subcategory = async (req, res) => {
 
         return res.json({
             status: "success",
-            data: { id: result._id, name: result.name, category_id: result.category, image: result.image, color: result.color }
+            data: {
+                id: result._id,
+                name: result.name,
+                category_id: result.category,
+                image: result.image,
+                color: result.color,
+                is_active: result.is_active !== false,
+            }
         });
     } catch (error) {
         console.error(error);
@@ -146,9 +163,19 @@ const update_project_subcategory = async (req, res) => {
 
 const get_project_subcategories = async (req, res) => {
     try {
-        const { category_id } = req.query;
-        const rows = await ProjectSubcategory.find({ category: category_id, deleted_at: null }).sort({ _id: 1 }).lean();
-        const data = rows.map(r => ({ id: r._id, name: r.name, category_id: r.category, image: r.image, color: r.color }));
+        const { category_id, active_only } = req.query;
+        const filter = { deleted_at: null };
+        if (category_id) filter.category = category_id;
+        if (active_only === 'true') filter.is_active = { $ne: false };
+        const rows = await ProjectSubcategory.find(filter).sort({ _id: 1 }).lean();
+        const data = rows.map(r => ({
+            id: r._id,
+            name: r.name,
+            category_id: r.category,
+            image: r.image,
+            color: r.color,
+            is_active: r.is_active !== false,
+        }));
         return res.json({ status: "success", data });
     } catch (error) {
         return res.status(500).json({ status: "error" });
@@ -317,9 +344,11 @@ const get_project_ranges = async (req, res) => {
 // ================= FULL HIERARCHY =================
 const get_all_project_hierarchy = async (req, res) => {
     try {
+        const includeInactive = req.query?.include_inactive === 'true';
+        const activeFilter = includeInactive ? { deleted_at: null } : { deleted_at: null, is_active: { $ne: false } };
         const industryTypes = await IndustryType.find({ deleted_at: null, is_active: true }).sort({ sort_order: 1, name: 1 }).lean();
-        const categories = await ProjectCategory.find({ deleted_at: null }).lean();
-        const subcategories = await ProjectSubcategory.find({ deleted_at: null }).lean();
+        const categories = await ProjectCategory.find(activeFilter).lean();
+        const subcategories = await ProjectSubcategory.find(activeFilter).lean();
         const types = await ProjectType.find({ deleted_at: null }).lean();
         const maps = await ProjectSubcategoryType.find({ deleted_at: null }).lean();
         const ranges = await ProjectRange.find({ deleted_at: null }).populate('unit_id').lean();

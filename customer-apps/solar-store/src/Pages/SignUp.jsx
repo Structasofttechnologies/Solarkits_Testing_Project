@@ -2,7 +2,7 @@
 // pages/SignUp.jsx
 import { useState, useEffect, useMemo, useRef } from "react";
 import { useNavigate, Link } from "react-router-dom";
-import { useDispatch } from "react-redux";
+import { useDispatch, useSelector } from "react-redux";
 import axios from "axios";
 import { FiEye, FiEyeOff, FiArrowRight, FiArrowLeft, FiPhone, FiMail, FiPackage, FiTrendingUp, FiShield, FiCheckCircle, FiInfo, FiSmartphone, FiMessageSquare, FiClock } from "react-icons/fi";
 import Button from "../Components/Button";
@@ -11,6 +11,7 @@ import IconButton from "../Components/IconButton";
 import DropdownWithSearchInput from "../Components/DropdownWithSearchInput";
 import OTPInput from "../Components/OTPInput";
 import { setAlert } from "../features/alert.slice";
+import { logout } from "../features/auth.slice";
 import { getStorePolicies } from "../services/storeLandingService";
 import Seo from "../Components/Seo";
 
@@ -43,6 +44,7 @@ api.interceptors.request.use(
 export default function SignUp() {
   const navigate = useNavigate();
   const dispatch = useDispatch();
+  const { isAuthenticated, user: activeUser } = useSelector((state) => state.auth_slice);
   const [currentStep, setCurrentStep] = useState(1);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
@@ -148,7 +150,48 @@ export default function SignUp() {
 
   // Clear timers on unmount
   useEffect(() => {
-    return () => {
+    if (isAuthenticated) {
+    const activeLabel = activeUser?.company_name || activeUser?.name || activeUser?.email || "an existing EPC account";
+    return (
+      <div className="min-h-screen bg-gradient-bg-subtle flex items-center justify-center px-4 py-12">
+        <Seo
+          title="Sign Up | SolarKits"
+          description="Create a SolarKits account for your EPC company to buy solar kits online."
+          path="/auth/signup"
+          noindex
+        />
+        <div className="max-w-md w-full bg-surface rounded-2xl shadow-lg border border-border p-8 text-center">
+          <div className="w-14 h-14 mx-auto mb-4 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center">
+            <FiInfo className="w-7 h-7" />
+          </div>
+          <h1 className="text-xl font-bold text-text-primary mb-2">
+            Already Logged In
+          </h1>
+          <p className="text-sm text-text-secondary mb-6">
+            You are currently signed in as <span className="font-semibold text-text-primary">{activeLabel}</span>. Please log out first before registering a new EPC account.
+          </p>
+          <div className="flex flex-col gap-3">
+            <Button
+              type="button"
+              onClick={() => dispatch(logout())}
+              className="w-full"
+            >
+              Logout &amp; Continue Sign Up
+            </Button>
+            <button
+              type="button"
+              onClick={() => navigate("/preconfigured-combo-kit")}
+              className="w-full py-2.5 px-4 rounded-xl border border-border text-sm font-semibold text-text-primary hover:bg-gray-50 transition-colors cursor-pointer"
+            >
+              Go to Store
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return () => {
       if (emailTimerRef.current) clearInterval(emailTimerRef.current);
       if (whatsappTimerRef.current) clearInterval(whatsappTimerRef.current);
       if (emailExpiryRef.current) clearInterval(emailExpiryRef.current);
@@ -483,9 +526,12 @@ export default function SignUp() {
         valid: false,
         message: errText
       });
+      if (err.response?.status === 409 || err.response?.data?.already_registered) {
+        setErrors(prev => ({ ...prev, gstin: errText }));
+      }
       dispatch(setAlert({
-        type: "error",
-        message: `GST Verification Notice: ${errText}`
+        type: err.response?.status === 409 ? "warning" : "error",
+        message: err.response?.status === 409 ? errText : `GST Verification Notice: ${errText}`
       }));
     } finally {
       setVerifyingGst(false);
@@ -678,7 +724,8 @@ export default function SignUp() {
       const payload = {
         email: formData.epcEmail,
         user_type: userType,
-        use_same_whatsapp: useSameWhatsapp
+        use_same_whatsapp: useSameWhatsapp,
+        gstin: formData.gstin ? formData.gstin.trim().toUpperCase() : null
       };
 
       if (userType === "predefined") {
@@ -728,10 +775,21 @@ export default function SignUp() {
         errorMessage = error.message;
       }
 
+      if (error.response?.status === 409 && /gstin/i.test(errorMessage)) {
+        setErrors(prev => ({ ...prev, gstin: errorMessage }));
+        setGstVerifyStatus({ valid: false, message: errorMessage });
+      }
+
       dispatch(setAlert({
-        type: "error",
+        type: error.response?.status === 409 && /gstin/i.test(errorMessage) ? "warning" : "error",
         message: errorMessage
       }));
+
+      if (error.response?.status === 409 && /gstin/i.test(errorMessage)) {
+        setErrors(prev => ({ ...prev, gstin: errorMessage }));
+        setGstVerifyStatus({ valid: false, message: errorMessage });
+        setCurrentStep(1);
+      }
     } finally {
       setLoading(prev => ({ ...prev, sendOtp: false }));
     }
@@ -796,10 +854,21 @@ export default function SignUp() {
         errorMessage = error.message;
       }
 
+      if (error.response?.status === 409 && /gstin/i.test(errorMessage)) {
+        setErrors(prev => ({ ...prev, gstin: errorMessage }));
+        setGstVerifyStatus({ valid: false, message: errorMessage });
+      }
+
       dispatch(setAlert({
-        type: "error",
+        type: error.response?.status === 409 && /gstin/i.test(errorMessage) ? "warning" : "error",
         message: errorMessage
       }));
+
+      if (error.response?.status === 409 && /gstin/i.test(errorMessage)) {
+        setErrors(prev => ({ ...prev, gstin: errorMessage }));
+        setGstVerifyStatus({ valid: false, message: errorMessage });
+        setCurrentStep(1);
+      }
     } finally {
       setLoading(prev => ({ ...prev, verifyOtp: false }));
     }
@@ -820,7 +889,8 @@ export default function SignUp() {
         registered_number: formData.registeredNumber,
         use_same_whatsapp: useSameWhatsapp,
         use_registered_as_whatsapp: useSameWhatsapp,
-        user_type: userType
+        user_type: userType,
+        gstin: formData.gstin ? formData.gstin.trim().toUpperCase() : null
       });
 
       const expirySeconds = response.data?.expires_in_seconds || DEFAULT_OTP_EXPIRY_SECONDS;
@@ -862,10 +932,21 @@ export default function SignUp() {
         errorMessage = error.message;
       }
 
+      if (error.response?.status === 409 && /gstin/i.test(errorMessage)) {
+        setErrors(prev => ({ ...prev, gstin: errorMessage }));
+        setGstVerifyStatus({ valid: false, message: errorMessage });
+      }
+
       dispatch(setAlert({
-        type: "error",
+        type: error.response?.status === 409 && /gstin/i.test(errorMessage) ? "warning" : "error",
         message: errorMessage
       }));
+
+      if (error.response?.status === 409 && /gstin/i.test(errorMessage)) {
+        setErrors(prev => ({ ...prev, gstin: errorMessage }));
+        setGstVerifyStatus({ valid: false, message: errorMessage });
+        setCurrentStep(1);
+      }
     } finally {
       setLoading(prev => ({ ...prev, resendOtp: false }));
     }
@@ -922,10 +1003,21 @@ export default function SignUp() {
         errorMessage = error.message;
       }
 
+      if (error.response?.status === 409 && /gstin/i.test(errorMessage)) {
+        setErrors(prev => ({ ...prev, gstin: errorMessage }));
+        setGstVerifyStatus({ valid: false, message: errorMessage });
+      }
+
       dispatch(setAlert({
-        type: "error",
+        type: error.response?.status === 409 && /gstin/i.test(errorMessage) ? "warning" : "error",
         message: errorMessage
       }));
+
+      if (error.response?.status === 409 && /gstin/i.test(errorMessage)) {
+        setErrors(prev => ({ ...prev, gstin: errorMessage }));
+        setGstVerifyStatus({ valid: false, message: errorMessage });
+        setCurrentStep(1);
+      }
     } finally {
       setLoading(prev => ({ ...prev, createAccount: false }));
     }
@@ -1190,6 +1282,47 @@ export default function SignUp() {
     }
     return "";
   };
+
+  if (isAuthenticated) {
+    const activeLabel = activeUser?.company_name || activeUser?.name || activeUser?.email || "an existing EPC account";
+    return (
+      <div className="min-h-screen bg-gradient-bg-subtle flex items-center justify-center px-4 py-12">
+        <Seo
+          title="Sign Up | SolarKits"
+          description="Create a SolarKits account for your EPC company to buy solar kits online."
+          path="/auth/signup"
+          noindex
+        />
+        <div className="max-w-md w-full bg-surface rounded-2xl shadow-lg border border-border p-8 text-center">
+          <div className="w-14 h-14 mx-auto mb-4 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center">
+            <FiInfo className="w-7 h-7" />
+          </div>
+          <h1 className="text-xl font-bold text-text-primary mb-2">
+            Already Logged In
+          </h1>
+          <p className="text-sm text-text-secondary mb-6">
+            You are currently signed in as <span className="font-semibold text-text-primary">{activeLabel}</span>. Please log out first before registering a new EPC account.
+          </p>
+          <div className="flex flex-col gap-3">
+            <Button
+              type="button"
+              onClick={() => dispatch(logout())}
+              className="w-full"
+            >
+              Logout &amp; Continue Sign Up
+            </Button>
+            <button
+              type="button"
+              onClick={() => navigate("/preconfigured-combo-kit")}
+              className="w-full py-2.5 px-4 rounded-xl border border-border text-sm font-semibold text-text-primary hover:bg-gray-50 transition-colors cursor-pointer"
+            >
+              Go to Store
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-gradient-bg-subtle">

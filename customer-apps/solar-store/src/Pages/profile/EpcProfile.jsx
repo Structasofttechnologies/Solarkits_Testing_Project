@@ -32,6 +32,7 @@ import { setAlert } from "@/features/alert.slice";
 import { checkAuth } from "@/features/auth.slice";
 import Button from "@/Components/Button";
 import Dialog from "@/Components/Dialog";
+import DropdownWithSearchInput from "@/Components/DropdownWithSearchInput";
 import Loader from "@/Components/Loader";
 import EpcPreferencesProfileTab from "@/Components/EpcPreferencesProfileTab";
 import {
@@ -190,6 +191,40 @@ export default function EpcProfile() {
     );
   }, [profileData?.offices, selectedStateFilter]);
 
+  // Normalize and deduplicate district records dynamically (no static data)
+  const normalizeAndDedupeDistricts = (list = []) => {
+    const byKey = new Map();
+    const isAllCaps = (str) => str === str.toUpperCase() && str !== str.toLowerCase();
+    const toTitleCase = (str) =>
+      str
+        .trim()
+        .replace(/\s+/g, " ")
+        .toLowerCase()
+        .replace(/\b\w/g, (ch) => ch.toUpperCase());
+
+    for (const item of list) {
+      const id = (item?._id || item?.id || "").toString();
+      const rawName = (item?.name || "").trim();
+      if (!id || !rawName) continue;
+
+      const key = rawName.toLowerCase().replace(/[^a-z0-9]/g, "");
+      const formattedName = isAllCaps(rawName) ? toTitleCase(rawName) : rawName.replace(/\s+/g, " ");
+      const existing = byKey.get(key);
+
+      if (!existing || (existing.wasAllCaps && !isAllCaps(rawName))) {
+        byKey.set(key, {
+          id,
+          name: formattedName,
+          wasAllCaps: isAllCaps(rawName),
+        });
+      }
+    }
+
+    return Array.from(byKey.values())
+      .map(({ id, name }) => ({ id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  };
+
   // Districts filtered by selected Franchise Cluster (or all cluster districts / state districts)
   const filteredOfficeDistricts = useMemo(() => {
     if (newOfficeForm.cluster_id && stateClusters.length > 0) {
@@ -197,30 +232,29 @@ export default function EpcProfile() {
         (c) => (c._id || c.id)?.toString() === newOfficeForm.cluster_id.toString()
       );
       if (matchedCluster && Array.isArray(matchedCluster.district_ids)) {
-        return matchedCluster.district_ids
-          .map((d) => ({
+        return normalizeAndDedupeDistricts(
+          matchedCluster.district_ids.map((d) => ({
             id: (d._id || d.id || d).toString(),
             name: d.name || "",
           }))
-          .filter((d) => d.name)
-          .sort((a, b) => a.name.localeCompare(b.name));
+        );
       }
     }
     if (stateClusters.length > 0) {
-      const seen = new Map();
+      const clusterDistricts = [];
       for (const clu of stateClusters) {
         for (const d of clu.district_ids || []) {
-          const id = (d._id || d.id || d).toString();
-          if (d.name && !seen.has(id)) {
-            seen.set(id, { id, name: d.name });
-          }
+          clusterDistricts.push({
+            id: (d._id || d.id || d).toString(),
+            name: d.name || "",
+          });
         }
       }
-      if (seen.size > 0) {
-        return Array.from(seen.values()).sort((a, b) => a.name.localeCompare(b.name));
+      if (clusterDistricts.length > 0) {
+        return normalizeAndDedupeDistricts(clusterDistricts);
       }
     }
-    return stateDistricts;
+    return normalizeAndDedupeDistricts(stateDistricts);
   }, [stateClusters, newOfficeForm.cluster_id, stateDistricts]);
 
   // States available for new onboarding (exclude already onboarded & pending admin verification)
@@ -1317,39 +1351,33 @@ export default function EpcProfile() {
                 </span>
               )}
             </div>
-            <select
+            <DropdownWithSearchInput
               value={newStateForm.state_id}
-              onChange={(e) => {
+              onChange={(val) => {
                 setNewStateForm((prev) => ({
                   ...prev,
-                  state_id: e.target.value,
+                  state_id: val,
                 }));
                 setGstFetchSuccess(null);
                 setGstFetchError(null);
               }}
-              required
-              className="w-full px-3.5 py-2.5 bg-surface border border-border rounded-xl text-sm font-bold text-text-primary focus:outline-none focus:border-primary"
-            >
-              <option value="">-- Choose State --</option>
-              {recommendedStatesForOnboarding.length > 0 && (
-                <optgroup label="⭐ Registered in Your Company Profile (Govt. Records)">
-                  {recommendedStatesForOnboarding.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} (Registered — Verify GSTIN)
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {otherStatesForOnboarding.length > 0 && (
-                <optgroup label={recommendedStatesForOnboarding.length > 0 ? "Other Indian States" : "All Indian States"}>
-                  {otherStatesForOnboarding.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-            </select>
+              options={[
+                ...recommendedStatesForOnboarding.map((s) => ({
+                  value: s.id?.toString(),
+                  text: `⭐ ${s.name} (Registered — Verify GSTIN)`,
+                })),
+                ...otherStatesForOnboarding.map((s) => ({
+                  value: s.id?.toString(),
+                  text: s.name,
+                })),
+              ]}
+              placeholder="-- Choose State --"
+              searchPlaceholder="Search state..."
+              className="w-full"
+              triggerClassName="py-2.5 text-sm font-bold"
+              mobileBottomSheet
+              sheetTitle="Select State to Onboard"
+            />
           </div>
 
           {/* GSTIN Field with State-Code Cross-Check & Verification Action */}
@@ -1577,10 +1605,9 @@ export default function EpcProfile() {
               <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-1.5">
                 State (Onboarded Only) <span className="text-danger">*</span>
               </label>
-              <select
+              <DropdownWithSearchInput
                 value={newOfficeForm.state_id}
-                onChange={(e) => {
-                  const sId = e.target.value;
+                onChange={(sId) => {
                   setNewOfficeForm((prev) => ({
                     ...prev,
                     state_id: sId,
@@ -1589,16 +1616,17 @@ export default function EpcProfile() {
                   }));
                   fetchDistrictsForState(sId);
                 }}
-                required
-                className="w-full px-3.5 py-2.5 bg-surface border border-border rounded-xl text-sm font-bold text-text-primary focus:outline-none focus:border-primary"
-              >
-                <option value="">-- Select Onboarded State --</option>
-                {profileData?.onboarded_states?.map((st) => (
-                  <option key={st.state_id} value={st.state_id}>
-                    {st.state_name}
-                  </option>
-                ))}
-              </select>
+                options={(profileData?.onboarded_states || []).map((st) => ({
+                  value: st.state_id?.toString(),
+                  text: st.state_name,
+                }))}
+                placeholder="-- Select Onboarded State --"
+                searchPlaceholder="Search state..."
+                className="w-full"
+                triggerClassName="py-2.5 text-sm font-bold"
+                mobileBottomSheet
+                sheetTitle="Select Onboarded State"
+              />
             </div>
 
             {/* Franchise Cluster Selection (State-wise from Admin Panel) */}
@@ -1606,31 +1634,43 @@ export default function EpcProfile() {
               <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-1.5">
                 Franchise Cluster
               </label>
-              <select
+              <DropdownWithSearchInput
                 value={newOfficeForm.cluster_id}
-                onChange={(e) =>
+                onChange={(val) =>
                   setNewOfficeForm((prev) => ({
                     ...prev,
-                    cluster_id: e.target.value,
+                    cluster_id: val,
                     district_id: "",
                   }))
                 }
                 disabled={!newOfficeForm.state_id || loadingClusters}
-                className="w-full px-3.5 py-2.5 bg-surface border border-border rounded-xl text-sm font-bold text-text-primary focus:outline-none focus:border-primary disabled:opacity-50"
-              >
-                <option value="">
-                  {loadingClusters
+                options={[
+                  {
+                    value: "",
+                    text: loadingClusters
+                      ? "Loading Clusters..."
+                      : stateClusters.length > 0
+                      ? `-- All Clusters (${stateClusters.length}) --`
+                      : "-- No Clusters Configured --",
+                  },
+                  ...stateClusters.map((clu) => ({
+                    value: (clu._id || clu.id)?.toString(),
+                    text: `${clu.cluster_name}${clu.cluster_code ? ` (${clu.cluster_code})` : ""}`,
+                  })),
+                ]}
+                placeholder={
+                  loadingClusters
                     ? "Loading Clusters..."
                     : stateClusters.length > 0
                     ? `-- All Clusters (${stateClusters.length}) --`
-                    : "-- No Clusters Configured --"}
-                </option>
-                {stateClusters.map((clu) => (
-                  <option key={clu._id || clu.id} value={clu._id || clu.id}>
-                    {clu.cluster_name} {clu.cluster_code ? `(${clu.cluster_code})` : ""}
-                  </option>
-                ))}
-              </select>
+                    : "-- No Clusters Configured --"
+                }
+                searchPlaceholder="Search cluster..."
+                className="w-full"
+                triggerClassName="py-2.5 text-sm font-bold"
+                mobileBottomSheet
+                sheetTitle="Select Franchise Cluster"
+              />
             </div>
 
             {/* District Selection */}
@@ -1638,10 +1678,9 @@ export default function EpcProfile() {
               <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-1.5">
                 District <span className="text-danger">*</span>
               </label>
-              <select
+              <DropdownWithSearchInput
                 value={newOfficeForm.district_id}
-                onChange={(e) => {
-                  const distId = e.target.value;
+                onChange={(distId) => {
                   const matchingCluster = stateClusters.find((c) =>
                     (c.district_ids || []).some(
                       (d) => (d._id || d.id || d)?.toString() === distId
@@ -1654,20 +1693,21 @@ export default function EpcProfile() {
                   }));
                 }}
                 disabled={!newOfficeForm.state_id || loadingDistricts}
-                required
-                className="w-full px-3.5 py-2.5 bg-surface border border-border rounded-xl text-sm font-bold text-text-primary focus:outline-none focus:border-primary disabled:opacity-50"
-              >
-                <option value="">
-                  {loadingDistricts
+                options={filteredOfficeDistricts.map((d) => ({
+                  value: d.id?.toString(),
+                  text: d.name,
+                }))}
+                placeholder={
+                  loadingDistricts
                     ? "Loading Districts..."
-                    : "-- Choose District --"}
-                </option>
-                {filteredOfficeDistricts.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name}
-                  </option>
-                ))}
-              </select>
+                    : "-- Choose District --"
+                }
+                searchPlaceholder="Search district..."
+                className="w-full"
+                triggerClassName="py-2.5 text-sm font-bold"
+                mobileBottomSheet
+                sheetTitle="Select District"
+              />
             </div>
           </div>
 

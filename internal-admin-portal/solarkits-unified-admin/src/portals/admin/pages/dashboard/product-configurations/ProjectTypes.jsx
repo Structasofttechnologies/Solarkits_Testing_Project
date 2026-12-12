@@ -12,7 +12,7 @@ import {
   FaPlus, FaCheckCircle, FaChevronRight,
   FaLayerGroup, FaStar, FaProjectDiagram,
   FaHistory, FaSlidersH, FaBoxOpen,
-  FaImage, FaEdit, FaBuilding
+  FaImage, FaEdit, FaBuilding, FaLink, FaTrash
 } from "react-icons/fa";
 import CustomFilePicker from "@/components/CustomFilePicker";
 import IndustryPreferenceMasterTab from "./components/IndustryPreferenceMasterTab";
@@ -73,6 +73,10 @@ export default function ProjectTypes({ moduleUniqueId }) {
   const [powerUnits, setPowerUnits] = useState([]);
   const [selectedUnit, setSelectedUnit] = useState("");
   const [activeSectionTab, setActiveSectionTab] = useState("hierarchy");
+  const [kitMappings, setKitMappings] = useState([]);
+  const [availableKits, setAvailableKits] = useState([]);
+  const [selectedKitIdToMap, setSelectedKitIdToMap] = useState("");
+  const [savingKitMap, setSavingKitMap] = useState(false);
 
   // --- API FETCH LOGIC ---
   const fetchPowerUnits = async () => {
@@ -157,12 +161,58 @@ export default function ProjectTypes({ moduleUniqueId }) {
     }
   };
 
+  const fetchKitMappings = async () => {
+    if (!moduleUniqueId) return;
+    try {
+      const res = await axios.get(`${API_URL}/industry-types/kit-mappings?unique_id=${moduleUniqueId}&req_for=view`, { headers: authHeaderObj() });
+      if (res.data?.status === "success") {
+        setKitMappings(res.data.data?.mappings || []);
+        setAvailableKits(res.data.data?.kits || []);
+      }
+    } catch (error) {
+      console.error("Failed to fetch kit mappings:", error);
+    }
+  };
+
   useEffect(() => {
     fetchLevelOptions("industryType");
     fetchLevelOptions("category");
     fetchHierarchy();
     fetchPowerUnits();
+    fetchKitMappings();
   }, [moduleUniqueId]);
+
+  const handleQuickMapKit = async () => {
+    if (!selectedValues.industryType || !selectedKitIdToMap) return;
+    setSavingKitMap(true);
+    try {
+      await axios.post(
+        `${API_URL}/industry-types/kit-mappings?unique_id=${moduleUniqueId}&req_for=add`,
+        { industry_type_id: selectedValues.industryType, kit_ids: [selectedKitIdToMap] },
+        { headers: authHeaderObj() }
+      );
+      dispatch(setAlert({ type: "success", message: "Kit mapped to selected industry" }));
+      setSelectedKitIdToMap("");
+      await fetchKitMappings();
+    } catch (err) {
+      dispatch(setAlert({ type: "error", message: err.response?.data?.message || "Failed to map kit" }));
+    } finally {
+      setSavingKitMap(false);
+    }
+  };
+
+  const handleQuickUnmapKit = async (mapId) => {
+    try {
+      await axios.delete(
+        `${API_URL}/industry-types/kit-mappings/${mapId}?unique_id=${moduleUniqueId}&req_for=delete`,
+        { headers: authHeaderObj() }
+      );
+      dispatch(setAlert({ type: "success", message: "Kit mapping removed" }));
+      await fetchKitMappings();
+    } catch (err) {
+      dispatch(setAlert({ type: "error", message: err.response?.data?.message || "Failed to remove kit mapping" }));
+    }
+  };
 
   const handleSelect = (levelId, value) => {
     setSelectedValues((prev) => {
@@ -541,6 +591,71 @@ export default function ProjectTypes({ moduleUniqueId }) {
         })}
       </div>
 
+      {/* --- 6. LINKED SOLAR KITS FOR SELECTED INDUSTRY --- */}
+      <div className="bg-surface rounded-3xl border-2 border-border p-6 shadow-sm space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h4 className="text-xs font-black uppercase tracking-widest text-text-primary flex items-center gap-2">
+              <FaLink className="text-primary" /> 6. Linked Solar Kits (Industry Mapping)
+            </h4>
+            <p className="text-xs text-text-secondary mt-0.5">
+              {selectedValues.industryType
+                ? "Select & map Combo Kits directly to the selected Industry so they appear on the main website."
+                : "Select an Industry Type above to view or map Solar Kits."}
+            </p>
+          </div>
+          {selectedValues.industryType && (
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="min-w-[260px]">
+                <DropdownWithSearchInput
+                  options={availableKits.map((k) => ({
+                    value: k.id,
+                    text: `${k.name}${k.capacity ? ` (${k.capacity} kW)` : ""}`,
+                  }))}
+                  value={selectedKitIdToMap}
+                  onChange={(val) => setSelectedKitIdToMap(val)}
+                  placeholder="Select Solar Kit to map..."
+                />
+              </div>
+              <Button
+                variant="primary"
+                onClick={handleQuickMapKit}
+                disabled={!selectedKitIdToMap || savingKitMap}
+                className="rounded-xl text-xs"
+              >
+                <FaPlus className="mr-1.5" /> {savingKitMap ? "Mapping..." : "Map Kit"}
+              </Button>
+            </div>
+          )}
+        </div>
+
+        {selectedValues.industryType && (
+          <div className="flex flex-wrap gap-2 pt-1">
+            {kitMappings
+              .filter((m) => String(m.industry_type_id) === String(selectedValues.industryType))
+              .map((m) => (
+                <div
+                  key={m.id}
+                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-surface-hover border border-border text-xs font-bold text-text-primary"
+                >
+                  <span>{m.kit_name}{m.kit_capacity ? ` (${m.kit_capacity} kW)` : ""}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleQuickUnmapKit(m.id)}
+                    className="text-rose-500 hover:text-rose-600 p-0.5 cursor-pointer"
+                    title="Remove Kit Mapping"
+                  >
+                    <FaTrash size={10} />
+                  </button>
+                </div>
+              ))}
+            {kitMappings.filter((m) => String(m.industry_type_id) === String(selectedValues.industryType)).length === 0 && (
+              <span className="text-xs text-text-secondary italic">No Solar Kits mapped to this industry yet.</span>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* --- HIERARCHY GRID --- */}
       <div className="pt-8 space-y-6">
         <div className="flex items-center justify-between px-2">
@@ -564,8 +679,15 @@ export default function ProjectTypes({ moduleUniqueId }) {
                   <FaBuilding className="text-primary" size={14} />
                   {ind.name}
                 </h4>
-                <div className="p-2 bg-surface rounded-xl border border-border shadow-xs">
-                  <span className="text-[10px] font-bold text-text-secondary">{ind.categories?.length || 0} Categories</span>
+                <div className="flex items-center gap-1.5">
+                  <div className="p-2 bg-surface rounded-xl border border-border shadow-xs">
+                    <span className="text-[10px] font-bold text-text-secondary">{ind.categories?.length || 0} Categories</span>
+                  </div>
+                  <div className="p-2 bg-surface rounded-xl border border-border shadow-xs">
+                    <span className="text-[10px] font-bold text-primary">
+                      {kitMappings.filter((m) => String(m.industry_type_id) === String(ind.id)).length} Kits
+                    </span>
+                  </div>
                 </div>
               </div>
               <div className="p-6 space-y-6">
@@ -604,6 +726,22 @@ export default function ProjectTypes({ moduleUniqueId }) {
                     </div>
                   </div>
                 ))}
+                {kitMappings.filter((m) => String(m.industry_type_id) === String(ind.id)).length > 0 && (
+                  <div className="pt-3 border-t border-border/60 space-y-2">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-primary flex items-center gap-1.5">
+                      <FaLink size={9} /> Mapped Kits
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {kitMappings
+                        .filter((m) => String(m.industry_type_id) === String(ind.id))
+                        .map((m) => (
+                          <span key={m.id} className="px-2 py-1 text-[10px] font-bold rounded-lg bg-primary/10 text-primary border border-primary/20">
+                            {m.kit_name}{m.kit_capacity ? ` (${m.kit_capacity} kW)` : ""}
+                          </span>
+                        ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           ))}

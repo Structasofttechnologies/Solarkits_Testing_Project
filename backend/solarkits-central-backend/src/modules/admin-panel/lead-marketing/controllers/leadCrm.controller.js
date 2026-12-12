@@ -792,13 +792,26 @@ const bulkUpdateLeads = async (req, res) => {
         ]);
         modified += delRes.deletedCount || 0;
       }
+      const { cascadeCleanupEpcGst } = require('../../controller/archive.management.handler');
       if (byType.epc_account.length > 0 && EpcAccount) {
+        const acctsToDelete = await EpcAccount.find({ _id: { $in: byType.epc_account } })
+          .select('_id company_id gstin')
+          .lean();
         const delRes = await EpcAccount.deleteMany({ _id: { $in: byType.epc_account } });
         modified += delRes.deletedCount || 0;
+        await cascadeCleanupEpcGst({
+          accountIds: byType.epc_account,
+          companyIds: acctsToDelete.map((a) => a.company_id).filter(Boolean),
+          gstins: acctsToDelete.map((a) => a.gstin).filter(Boolean),
+        });
       }
       if (byType.epc_company.length > 0 && EpcCompany) {
         const delRes = await EpcCompany.deleteMany({ _id: { $in: byType.epc_company } });
         modified += delRes.deletedCount || 0;
+        await cascadeCleanupEpcGst({
+          companyIds: byType.epc_company,
+          deletingCompanyDirectly: true,
+        });
       }
       if (byType.epc_lead.length > 0 && WebsiteEpcLead) {
         const delRes = await WebsiteEpcLead.deleteMany({ _id: { $in: byType.epc_lead } });

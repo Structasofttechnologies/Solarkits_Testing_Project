@@ -123,6 +123,7 @@ router.get(
 
 // ─── Public list (no auth — for reseller/EPC frontend industry selectors) ─────
 router.get('/public/list', handler.list_industry_types_public);
+router.get('/public/kit-mappings', handler.list_kit_industry_mappings_public);
 
 // ─── User-Industry Assignment (admin only) ────────────────────────────────────
 const USER_ASSIGN_MODULES = [

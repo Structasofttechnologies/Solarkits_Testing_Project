@@ -183,24 +183,34 @@ const checkWhatsAppCampaignGuardrails = async (cleanTo) => {
     }
   }
 
-  // Respect Meta per-user frequency cap (error 131049) with a 24h backoff
+  // Respect Meta per-user frequency cap (error 131049) with a 24h backoff.
+  // Ignore test sends and clear backoff automatically if a newer message was delivered.
   const twentyFourHoursAgo = new Date(Date.now() - 86400000);
   const metaCapHit = await MarketingDeliveryLog.findOne({
     channel: 'whatsapp',
     recipient_phone: { $regex: `${last10}$` },
+    source_type: { $nin: ['campaign_test', 'template_test'] },
     error_code: { $in: ['131049', 'META_131049'] },
     dispatched_at: { $gte: twentyFourHoursAgo }
-  }).select('_id dispatched_at').lean().catch(() => null);
+  }).sort({ dispatched_at: -1 }).select('_id dispatched_at').lean().catch(() => null);
   if (metaCapHit) {
-    const msg = `Meta Frequency Cap (131049) active for +91${last10} (24h backoff until ${new Date(new Date(metaCapHit.dispatched_at).getTime() + 86400000).toLocaleTimeString()}).`;
-    console.warn(`⚠️ [WA_GUARDRAIL_SKIP] ${msg}`);
-    return {
-      success: false,
-      provider: 'meta_cloud_api',
-      simulated: false,
-      errorCode: 'META_FREQUENCY_CAP_BACKOFF',
-      error: msg
-    };
+    const newerDelivered = await MarketingDeliveryLog.findOne({
+      channel: 'whatsapp',
+      recipient_phone: { $regex: `${last10}$` },
+      status: 'delivered',
+      dispatched_at: { $gt: metaCapHit.dispatched_at }
+    }).select('_id').lean().catch(() => null);
+    if (!newerDelivered) {
+      const msg = `Meta Frequency Cap (131049) active for +91${last10} (24h backoff until ${new Date(new Date(metaCapHit.dispatched_at).getTime() + 86400000).toLocaleTimeString()}).`;
+      console.warn(`⚠️ [WA_GUARDRAIL_SKIP] ${msg}`);
+      return {
+        success: false,
+        provider: 'meta_cloud_api',
+        simulated: false,
+        errorCode: 'META_FREQUENCY_CAP_BACKOFF',
+        error: msg
+      };
+    }
   }
 
   // Optional Daily Per-Number Promotional Cap (configured in wa_controls.daily_promotional_cap)

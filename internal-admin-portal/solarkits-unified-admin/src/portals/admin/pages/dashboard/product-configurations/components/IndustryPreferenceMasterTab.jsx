@@ -16,6 +16,8 @@ export default function IndustryPreferenceMasterTab({ moduleUniqueId, onMasterCh
   const dispatch = useDispatch();
   const [industries, setIndustries] = useState([]);
   const [categories, setCategories] = useState([]);
+  const [subcategories, setSubcategories] = useState([]);
+  const [subIndustryFilter, setSubIndustryFilter] = useState("ALL");
   const [countries, setCountries] = useState([]);
   const [loading, setLoading] = useState(false);
 
@@ -39,13 +41,15 @@ export default function IndustryPreferenceMasterTab({ moduleUniqueId, onMasterCh
     setLoading(true);
     try {
       const q = `?unique_id=${moduleUniqueId}&req_for=view`;
-      const [indRes, catRes, geoRes] = await Promise.all([
+      const [indRes, catRes, subRes, geoRes] = await Promise.all([
         axios.get(`${API_URL}/industry-types/list${q}`, { headers: authHeaderObj() }),
         axios.get(`${API_URL}/project-types/get-categories${q}`, { headers: authHeaderObj() }),
+        axios.get(`${API_URL}/project-types/get-subcategories${q}`, { headers: authHeaderObj() }).catch(() => ({ data: { data: [] } })),
         axios.get(`${API_URL}/geolocation/get-level-0${q}`, { headers: authHeaderObj() }).catch(() => ({ data: { data: [] } })),
       ]);
       setIndustries(indRes.data?.data || []);
       setCategories(catRes.data?.data || []);
+      setSubcategories(subRes.data?.data || []);
       setCountries(geoRes.data?.data || []);
     } catch (err) {
       dispatch(setAlert({ type: "error", message: err.response?.data?.message || "Failed to load master settings" }));
@@ -171,6 +175,38 @@ export default function IndustryPreferenceMasterTab({ moduleUniqueId, onMasterCh
       onMasterChanged?.();
     } catch (err) {
       dispatch(setAlert({ type: "error", message: err.response?.data?.message || "Cannot delete category" }));
+    }
+  };
+
+  const handleToggleCategoryStatus = async (cat) => {
+    const nextActive = !(cat.is_active !== false);
+    try {
+      await axios.put(
+        `${API_URL}/project-types/update-category?unique_id=${moduleUniqueId}&req_for=edit`,
+        { id: cat.id, name: cat.name, is_active: nextActive },
+        { headers: authHeaderObj() }
+      );
+      dispatch(setAlert({ type: "success", message: `Category "${cat.name}" marked ${nextActive ? "Active" : "Inactive"}` }));
+      await fetchAll();
+      onMasterChanged?.();
+    } catch (err) {
+      dispatch(setAlert({ type: "error", message: err.response?.data?.message || "Failed to toggle category status" }));
+    }
+  };
+
+  const handleToggleSubcategoryStatus = async (sub) => {
+    const nextActive = !(sub.is_active !== false);
+    try {
+      await axios.put(
+        `${API_URL}/project-types/update-subcategory?unique_id=${moduleUniqueId}&req_for=edit`,
+        { id: sub.id, is_active: nextActive },
+        { headers: authHeaderObj() }
+      );
+      dispatch(setAlert({ type: "success", message: `Sub-Category "${sub.name}" marked ${nextActive ? "Active" : "Inactive"}` }));
+      await fetchAll();
+      onMasterChanged?.();
+    } catch (err) {
+      dispatch(setAlert({ type: "error", message: err.response?.data?.message || "Failed to toggle sub-category status" }));
     }
   };
 
@@ -341,9 +377,15 @@ export default function IndustryPreferenceMasterTab({ moduleUniqueId, onMasterCh
                     <td className="py-3 px-3 text-text-secondary">{indObj?.name || "Unassigned"}</td>
                     <td className="py-3 px-3">{cat.is_mandatory ? "Mandatory" : "Optional"}</td>
                     <td className="py-3 px-3">
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${cat.is_active !== false ? "bg-emerald-500/10 text-emerald-600" : "bg-rose-500/10 text-rose-600"}`}>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleCategoryStatus(cat)}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold cursor-pointer transition-colors ${cat.is_active !== false ? "bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/20" : "bg-rose-500/10 text-rose-600 hover:bg-rose-500/20"}`}
+                        title="Click to toggle Active / Inactive"
+                      >
+                        {cat.is_active !== false ? <FaToggleOn size={13} /> : <FaToggleOff size={13} />}
                         {cat.is_active !== false ? "Active" : "Inactive"}
-                      </span>
+                      </button>
                     </td>
                     <td className="py-3 px-3 text-right space-x-2">
                       <button
@@ -373,6 +415,80 @@ export default function IndustryPreferenceMasterTab({ moduleUniqueId, onMasterCh
                   </tr>
                 );
               })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* SUB-CATEGORY SETTINGS TABLE */}
+      <div className="bg-surface rounded-3xl border border-border p-6 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
+          <div>
+            <h3 className="text-base font-black text-text-primary">Sub-Category Settings</h3>
+            <p className="text-xs text-text-secondary">
+              Toggle Active / Inactive for sub-categories under any Industry &amp; Category. Inactive sub-categories are hidden from Preferences and Website UI.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => setSubIndustryFilter("ALL")}
+              className={`px-3 py-1 rounded-full text-[11px] font-bold cursor-pointer transition-all ${subIndustryFilter === "ALL" ? "bg-primary text-white" : "bg-surface-hover text-text-secondary hover:text-primary"}`}
+            >
+              All Industries
+            </button>
+            {industries.map((ind) => (
+              <button
+                key={ind.id}
+                type="button"
+                onClick={() => setSubIndustryFilter(String(ind.id))}
+                className={`px-3 py-1 rounded-full text-[11px] font-bold cursor-pointer transition-all ${subIndustryFilter === String(ind.id) ? "bg-primary text-white" : "bg-surface-hover text-text-secondary hover:text-primary"}`}
+              >
+                {ind.name}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-border text-[10px] uppercase tracking-wider text-text-secondary">
+              <tr>
+                <th className="py-3 px-3">Sub-Category</th>
+                <th className="py-3 px-3">Project Category</th>
+                <th className="py-3 px-3">Industry</th>
+                <th className="py-3 px-3 text-right">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border/60">
+              {subcategories
+                .filter((sub) => {
+                  if (subIndustryFilter === "ALL") return true;
+                  const catObj = categories.find((c) => String(c.id) === String(sub.category_id));
+                  return String(catObj?.industry_type_id || "") === subIndustryFilter;
+                })
+                .map((sub) => {
+                  const catObj = categories.find((c) => String(c.id) === String(sub.category_id));
+                  const indObj = industries.find((i) => String(i.id) === String(catObj?.industry_type_id));
+                  return (
+                    <tr key={sub.id} className="hover:bg-surface-hover/50">
+                      <td className="py-3 px-3 font-bold text-text-primary">{sub.name}</td>
+                      <td className="py-3 px-3 text-text-secondary">{catObj?.name || "Unassigned"}</td>
+                      <td className="py-3 px-3 text-text-secondary">{indObj?.name || "Unassigned"}</td>
+                      <td className="py-3 px-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleSubcategoryStatus(sub)}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold cursor-pointer transition-colors ${sub.is_active !== false ? "bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/20" : "bg-rose-500/10 text-rose-600 hover:bg-rose-500/20"}`}
+                          title="Click to toggle Active / Inactive"
+                        >
+                          {sub.is_active !== false ? <FaToggleOn size={13} /> : <FaToggleOff size={13} />}
+                          {sub.is_active !== false ? "Active" : "Inactive"}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
             </tbody>
           </table>
         </div>

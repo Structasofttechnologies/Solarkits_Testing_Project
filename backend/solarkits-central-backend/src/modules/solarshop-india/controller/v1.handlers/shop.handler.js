@@ -2387,7 +2387,9 @@ const get_combo_kits_by_district = async (req, res) => {
       processedKits.push(mappedKit);
     }
 
-    res.set('Cache-Control', 'private, max-age=30, stale-while-revalidate=120');
+    if (typeof res.set === 'function') {
+      res.set('Cache-Control', 'private, max-age=30, stale-while-revalidate=120');
+    }
     return res.status(200).json({
       success: true,
       source: "db",
@@ -2428,6 +2430,7 @@ const get_best_seller_kits = async (req, res) => {
     let emptyReason = null;
     const mockRes = {
       status: () => mockRes,
+      set: () => mockRes,
       json: (payload) => {
         if (payload && payload.data) resolvedKits = payload.data;
         if (payload && payload.empty_reason) emptyReason = payload.empty_reason;
