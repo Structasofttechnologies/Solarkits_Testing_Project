@@ -828,7 +828,7 @@ exports.update_lead = async (req, res) => {
               const passwordHash = await bcrypt.hash(defaultPassword, 10);
               const leadGst = lead.gst_number ? String(lead.gst_number).trim().toUpperCase() : null;
               const hasValidGst = Boolean(leadGst && leadGst.length >= 10 && leadGst !== 'PENDING');
-              lead.gst_verification_status = hasValidGst ? 'verified_admin' : 'unverified';
+              lead.gst_verification_status = hasValidGst ? 'pending_admin' : 'unverified';
               const createdAcc = await EpcAccount.create({
                 name: lead.name,
                 company_name: lead.company_name || lead.name,
@@ -836,11 +836,11 @@ exports.update_lead = async (req, res) => {
                 whatsapp: cleanPhone,
                 password_hash: passwordHash,
                 status: 'approved',
-                epc_type: hasValidGst ? 'Verified EPC' : 'Registered EPC',
+                epc_type: 'Registered EPC',
                 onboarding_source: 'website',
                 gstin: leadGst,
-                is_gstin_active: hasValidGst,
-                gst_verification_status: hasValidGst ? 'verified_admin' : 'unverified',
+                is_gstin_active: false,
+                gst_verification_status: hasValidGst ? 'pending_admin' : 'unverified',
                 state_name: lead.state_name,
                 district_name: lead.district_name,
                 pincode: lead.pincode,
@@ -852,11 +852,11 @@ exports.update_lead = async (req, res) => {
             } else {
               existingAccount.status = 'approved';
               const leadGstExisting = lead.gst_number ? String(lead.gst_number).trim().toUpperCase() : null;
-              if (leadGstExisting) {
+              if (leadGstExisting && !existingAccount.is_gstin_active) {
                 existingAccount.gstin = leadGstExisting;
-                existingAccount.is_gstin_active = true;
-                existingAccount.gst_verification_status = 'verified_admin';
-                lead.gst_verification_status = 'verified_admin';
+                existingAccount.is_gstin_active = false;
+                existingAccount.gst_verification_status = 'pending_admin';
+                lead.gst_verification_status = 'pending_admin';
               }
               await existingAccount.save();
               console.log(`Updated existing EpcAccount status to approved for lead: ${lead.name}`);

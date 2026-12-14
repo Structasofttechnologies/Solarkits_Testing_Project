@@ -45,7 +45,7 @@ export default function PoQuoteRequestModal({ isOpen, onClose, kit, initialQuant
     if (!isOpen || !kit) return;
     const kitId = kit.id || kit._id;
     if (!kitId) return;
-    const stateId = selectedState?.id || selectedState?._id || undefined;
+    const stateId = selectedState?.id || selectedState?._id || user?.state_id || undefined;
     setTermsLoading(true);
     axiosInstance
       .get("/india/v1/shop/po-quotes/preview-terms", {
@@ -218,9 +218,9 @@ export default function PoQuoteRequestModal({ isOpen, onClose, kit, initialQuant
                   type="number"
                   min={1}
                   required
+                  readOnly
                   value={form.expected_quantity}
-                  onChange={(e) => setForm({ ...form, expected_quantity: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/70 text-slate-700 dark:text-slate-200 font-bold cursor-not-allowed"
                 />
               </div>
 

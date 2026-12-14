@@ -22,7 +22,13 @@ const normalizePhone10 = (val) => {
 const STATE_ALIASES = {
   mh: 'maharashtra',
   mah: 'maharashtra',
+  maha: 'maharashtra',
   maharastra: 'maharashtra',
+  maharashtrs: 'maharashtra',
+  mharashtra: 'maharashtra',
+  maharasha: 'maharashtra',
+  maharana: 'maharashtra',
+  mahatrashtra: 'maharashtra',
   gj: 'gujarat',
   guj: 'gujarat',
   gujrat: 'gujarat',
@@ -30,6 +36,9 @@ const STATE_ALIASES = {
   raj: 'rajasthan',
   ka: 'karnataka',
   kar: 'karnataka',
+  banglore: 'karnataka',
+  bangalore: 'karnataka',
+  bengaluru: 'karnataka',
   up: 'uttarpradesh',
   mp: 'madhyapradesh',
   tn: 'tamilnadu',
@@ -51,8 +60,21 @@ const STATE_ALIASES = {
   cg: 'chhattisgarh',
   as: 'assam',
   uk: 'uttarakhand',
+  uttaranchal: 'uttarakhand',
   hp: 'himachalpradesh',
-  ga: 'goa'
+  ga: 'goa',
+  jk: 'jammuandkashmir',
+  jammukashmir: 'jammuandkashmir',
+  la: 'ladakh',
+  ch: 'chandigarh',
+  py: 'puducherry',
+  pondicherry: 'puducherry',
+  ld: 'lakshadweep',
+  thedadraandnagarhavelianddamananddiu: 'dadraandnagarhavelianddamananddiu',
+  dadranagarhaveli: 'dadraandnagarhavelianddamananddiu',
+  damandiu: 'dadraandnagarhavelianddamananddiu',
+  andamanandnicobar: 'andamanandnicobarislands',
+  andamannicobar: 'andamanandnicobarislands'
 };
 
 const cleanToken = (val) =>
@@ -171,8 +193,8 @@ const generateUniqueCode = async (Model, field, prefix) => {
 const buildMasterLookups = async () => {
   const [countries, states, districts, clusters, bdes] = await Promise.all([
     GeoLevel0 ? GeoLevel0.find({ deleted_at: null }).select('_id name iso2 phone_code').lean().catch(() => []) : [],
-    GeoLevel1 ? GeoLevel1.find({ deleted_at: null }).select('_id name country_id').lean().catch(() => []) : [],
-    GeoLevel2 ? GeoLevel2.find({ deleted_at: null }).select('_id name state_id').lean().catch(() => []) : [],
+    GeoLevel1 ? GeoLevel1.find({ deleted_at: null }).select('_id name level_0 country_id').lean().catch(() => []) : [],
+    GeoLevel2 ? GeoLevel2.find({ deleted_at: null }).select('_id name level_1 state_id').lean().catch(() => []) : [],
     FranchiseeCluster ? FranchiseeCluster.find({ deleted_at: null, is_active: true }).select('_id cluster_name cluster_code state_id state_name district_ids district_names status color_code').sort({ cluster_name: 1 }).lean().catch(() => []) : [],
     BDEProfile ? BDEProfile.find({}).select('_id bde_id full_name email mobile_number state_name district_name').lean().catch(() => []) : []
   ]);
@@ -187,15 +209,20 @@ const buildMasterLookups = async () => {
   const stateById = new Map();
   for (const s of states) {
     stateById.set(String(s._id), s);
-    stateByToken.set(cleanStateToken(s.name), s);
+    const tok = cleanStateToken(s.name);
+    // Prefer canonical name without 'the ' prefix if both exist
+    if (!stateByToken.has(tok) || !/^the\s+/i.test(String(s.name || ''))) {
+      stateByToken.set(tok, s);
+    }
   }
 
   const districtByStateAndToken = new Map();
   const districtByToken = new Map();
   for (const d of districts) {
     const dt = cleanToken(d.name);
-    if (d.state_id) {
-      districtByStateAndToken.set(`${String(d.state_id)}_${dt}`, d);
+    const parentStateId = d.level_1 || d.state_id;
+    if (parentStateId) {
+      districtByStateAndToken.set(`${String(parentStateId)}_${dt}`, d);
     }
     if (!districtByToken.has(dt)) districtByToken.set(dt, d);
   }
@@ -227,10 +254,18 @@ const buildMasterLookups = async () => {
       countryDoc = countryByToken.get('india') || countries[0] || null;
     }
 
-    const stateDoc = state ? stateByToken.get(cleanStateToken(state)) || null : null;
-    const resolvedStateName = stateDoc?.name || String(state || '').trim();
+    let stateDoc = state ? stateByToken.get(cleanStateToken(state)) || null : null;
+    let inferredDistrictFromState = null;
+    if (!stateDoc && state) {
+      const distMatch = districtByToken.get(cleanToken(state)) || null;
+      const parentStateId = distMatch?.level_1 || distMatch?.state_id;
+      if (distMatch && parentStateId) {
+        stateDoc = stateById.get(String(parentStateId)) || null;
+        if (!district) inferredDistrictFromState = distMatch;
+      }
+    }
 
-    let districtDoc = null;
+    let districtDoc = inferredDistrictFromState;
     if (district) {
       const dt = cleanToken(district);
       districtDoc =
@@ -238,6 +273,13 @@ const buildMasterLookups = async () => {
         districtByToken.get(dt) ||
         null;
     }
+    if (!stateDoc && districtDoc) {
+      const parentStateId = districtDoc.level_1 || districtDoc.state_id;
+      if (parentStateId) stateDoc = stateById.get(String(parentStateId)) || null;
+    }
+
+    // Never fall back to raw unvalidated garbage strings as state_name
+    const resolvedStateName = stateDoc?.name || '';
     const resolvedDistrictName = districtDoc?.name || String(district || '').trim();
 
     let clusterDoc = null;
@@ -268,11 +310,12 @@ const buildMasterLookups = async () => {
       }
     }
 
+    const parentStateId = districtDoc?.level_1 || districtDoc?.state_id || null;
     return {
       country_id: countryDoc?._id || null,
       country_name: countryDoc?.name || String(country || 'India').trim() || 'India',
-      state_id: stateDoc?._id || (districtDoc?.state_id || null),
-      state_name: resolvedStateName || (districtDoc?.state_id ? stateById.get(String(districtDoc.state_id))?.name || '' : ''),
+      state_id: stateDoc?._id || parentStateId,
+      state_name: resolvedStateName || (parentStateId ? stateById.get(String(parentStateId))?.name || '' : ''),
       district_id: districtDoc?._id || null,
       district_name: resolvedDistrictName,
       cluster_id: clusterDoc?._id || null,

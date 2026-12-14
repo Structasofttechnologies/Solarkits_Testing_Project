@@ -20,9 +20,12 @@ const slugify = (str) =>
 const escapeRegex = (text) => (text || '').replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&');
 
 const isAccountGstVerified = (acct = {}) => Boolean(
-  acct.is_gstin_active ||
-  (acct.gstin && String(acct.gstin).trim().length >= 10 && String(acct.gstin).trim().toLowerCase() !== 'pending') ||
-  (acct.gst_verification_status && acct.gst_verification_status !== 'unverified' && String(acct.gst_verification_status).toLowerCase().includes('verified'))
+  acct.status === 'approved' &&
+  acct.is_gstin_active === true &&
+  acct.gstin &&
+  String(acct.gstin).trim().length >= 10 &&
+  String(acct.gstin).trim().toLowerCase() !== 'pending' &&
+  String(acct.gst_verification_status || '').trim().toLowerCase() === 'verified_admin'
 );
 
 // ─── 1. LIST EPC TYPES (Admin View with Live Usage Counts) ────────────────────

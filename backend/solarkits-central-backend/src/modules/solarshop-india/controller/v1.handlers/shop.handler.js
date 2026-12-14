@@ -390,6 +390,17 @@ const resolveWarehousesForLocation = async ({ targetDistrictId, clusterId, state
         district_ids: new mongoose.Types.ObjectId(targetDistrictId),
         deleted_at: null
       }).lean();
+      if (matchedFcDocs.length === 0 && districtDoc?.name) {
+        const rawDist = districtDoc.name.trim();
+        const distVariants = [rawDist];
+        if (/ahmadabad/i.test(rawDist)) distVariants.push('Ahmedabad');
+        if (/ahmedabad/i.test(rawDist)) distVariants.push('Ahmadabad');
+        const distRegexes = distVariants.map(d => new RegExp(`^${d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'));
+        matchedFcDocs = await FranchiseeCluster.find({
+          district_names: { $in: distRegexes },
+          deleted_at: null
+        }).lean();
+      }
     }
 
     const activeFcDocs = matchedFcDocs.filter(fc => fc.is_active);
@@ -712,6 +723,7 @@ const get_combo_kits_by_district = async (req, res) => {
     // Filter out kits deauthorized/hidden under Kit Cluster Authorizations
     // Specificity: District-level rule > Cluster-level rule > State-level rule
     let deauthorizedKitIdSet = new Set();
+    const clusterPricingRulesByKit = new Map();
     try {
       const { KitClusterAuthorization, FranchiseeCluster } = require('../../../admin-panel/models/india_solarshop_db');
       if (KitClusterAuthorization && (clusterId || targetDistrictId || stateId)) {
@@ -757,13 +769,17 @@ const get_combo_kits_by_district = async (req, res) => {
             combo_kit_id: { $in: kitIds },
             deleted_at: null,
             $or: orConditions
-          }).select('combo_kit_id cluster_id district_id state_id is_authorized updated_at').sort({ updated_at: -1 }).lean();
+          }).select('combo_kit_id cluster_id district_id state_id variant_id bos_group_id warehouse_id routing_priority is_authorized is_variant_authorized is_bos_authorized standard_price cluster_selling_price special_price valid_from valid_to is_price_mandatory pricing_version updated_at').sort({ routing_priority: 1, updated_at: -1 }).lean();
 
           if (authDocs.length > 0) {
             const rulesByKit = new Map();
             for (const doc of authDocs) {
               const kId = doc.combo_kit_id?.toString();
               if (!kId) continue;
+              if (!clusterPricingRulesByKit.has(kId)) {
+                clusterPricingRulesByKit.set(kId, []);
+              }
+              clusterPricingRulesByKit.get(kId).push(doc);
               if (!rulesByKit.has(kId)) {
                 rulesByKit.set(kId, { district: [], cluster: [], state: [] });
               }
@@ -1522,7 +1538,7 @@ const get_combo_kits_by_district = async (req, res) => {
       flashSaleBulkFilter.cluster_id = null;
     }
 
-    const [whMargins, fallbackMargins, allWhStocks, candidateFlashOffers, allComboKitVariants] = await Promise.all([
+    const [whMargins, fallbackMargins, allWhStocks, candidateFlashOffers, allComboKitVariants, allBosGroups] = await Promise.all([
       allKitIds.length > 0 && allKitWarehouseIds.length > 0
         ? CompanyMargin.find({
           warehouse_id: { $in: allKitWarehouseIds },
@@ -1545,8 +1561,14 @@ const get_combo_kits_by_district = async (req, res) => {
         }).lean()
         : Promise.resolve([]),
       OfferMaster.find(flashSaleBulkFilter).lean(),
-      getCachedShopStatic('combo_kit_variants_all', () => ComboKitVariant.find({ deleted_at: null }).lean())
+      ComboKitVariant.find({ deleted_at: null, is_active: { $ne: false } }).lean(),
+      BosKit.find({ deleted_at: null, is_active: { $ne: false } }).lean()
     ]);
+
+    const bosGroupMap = new Map();
+    for (const bg of (allBosGroups || [])) {
+      bosGroupMap.set(String(bg._id), bg);
+    }
 
     const whMarginMap = new Map();
     for (const m of whMargins) {
@@ -1637,6 +1659,28 @@ const get_combo_kits_by_district = async (req, res) => {
         standardPrice = Math.round(Number(kit.selling_price_cached) * (1 + (gstRate / 100)));
       } else {
         standardPrice = calculatePriceWithMarginAndGst(totalBasePrice, standardMargin, gstRate);
+      }
+
+      // Apply Cluster-wise Pricing & Validity Rules (no fallback to default if mandatory & missing)
+      const nowDate = new Date();
+      const kitClusterRules = clusterPricingRulesByKit.get(kit._id.toString()) || [];
+      const kitLevelRule = kitClusterRules.find((r) => !r.variant_id) || kitClusterRules[0] || null;
+      let priceMissingForCluster = false;
+      let clusterPricingApplied = false;
+      let activePricingRuleId = kitLevelRule?._id || null;
+      let activePricingVersion = kitLevelRule?.pricing_version || 1;
+      if (kitLevelRule) {
+        const withinFrom = !kitLevelRule.valid_from || new Date(kitLevelRule.valid_from) <= nowDate;
+        const withinTo = !kitLevelRule.valid_to || new Date(kitLevelRule.valid_to) >= nowDate;
+        const isDateValid = withinFrom && withinTo;
+        const chosenClusterRate = kitLevelRule.special_price ?? kitLevelRule.cluster_selling_price ?? null;
+        if (isDateValid && chosenClusterRate != null && Number(chosenClusterRate) > 0) {
+          standardPrice = Math.round(Number(chosenClusterRate));
+          clusterPricingApplied = true;
+        } else if (kitLevelRule.is_price_mandatory) {
+          standardPrice = 0;
+          priceMissingForCluster = true;
+        }
       }
       const premiumPrice = calculatePriceWithMarginAndGst(totalBasePrice, showcaseMargin, gstRate);
       const basicPrice = calculatePriceWithMarginAndGst(totalBasePrice, poDiscountedMargin, gstRate);
@@ -1767,29 +1811,59 @@ const get_combo_kits_by_district = async (req, res) => {
 
       const variants = [];
 
-      if (assignedVariantIds.length > 0) {
-        const rawSolarKit = solarKits.find(sk => sk._id.toString() === (kit.solar_kit_id?._id || kit.solar_kit_id)?.toString());
-        const catId = rawSolarKit?.category_id || null;
-        const subCatId = rawSolarKit?.subcategory_id || null;
-        const typeMapId = rawSolarKit?.type_id || null;
-        const rangeId = typeof kit.project_range_id === 'object' ? kit.project_range_id?._id : kit.project_range_id;
+      const rawSolarKit = solarKits.find(sk => sk._id.toString() === (kit.solar_kit_id?._id || kit.solar_kit_id)?.toString());
+      const catId = rawSolarKit?.category_id || null;
+      const subCatId = rawSolarKit?.subcategory_id || null;
+      const typeMapId = rawSolarKit?.type_id || null;
+      const rangeId = typeof kit.project_range_id === 'object' ? kit.project_range_id?._id : kit.project_range_id;
 
-        const customConfig = allComboKitVariants.find(cfg => {
-          if (catId && String(cfg.category_id || '') !== String(catId)) return false;
-          if (subCatId && String(cfg.subcategory_id || '') !== String(subCatId)) return false;
-          if (typeMapId && String(cfg.type_id || '') !== String(typeMapId)) return false;
-          if (rangeId && String(cfg.project_range_id || '') !== String(rangeId)) return false;
-          if (kit.country_id && String(cfg.country_id || '') !== String(kit.country_id)) return false;
-          return true;
-        }) || null;
+      // Match configs that either match this kit's category/type/range OR explicitly link a variant to kit._id
+      const matchingConfigs = allComboKitVariants.filter(cfg => {
+        const hasDirectKitVariant = (cfg.variants || []).some(
+          v => v.combo_kit_id && String(v.combo_kit_id) === String(kit._id)
+        );
+        if (hasDirectKitVariant) return true;
+        if (assignedVariantIds.length === 0) return false;
+        if (catId && String(cfg.category_id || '') !== String(catId)) return false;
+        if (subCatId && String(cfg.subcategory_id || '') !== String(subCatId)) return false;
+        if (typeMapId && String(cfg.type_id || '') !== String(typeMapId)) return false;
+        if (rangeId && String(cfg.project_range_id || '') !== String(rangeId)) return false;
+        if (kit.country_id && String(cfg.country_id || '') !== String(kit.country_id)) return false;
+        return true;
+      });
 
+      const seenVariantIds = new Set();
+      matchingConfigs.forEach(customConfig => {
         if (customConfig && customConfig.variants && customConfig.variants.length > 0) {
           customConfig.variants.forEach(v => {
-            if (v._id && assignedVariantIds.includes(v._id.toString())) {
+            if (v.is_active === false) return;
+            const vidStr = v._id ? v._id.toString() : '';
+            if (vidStr && seenVariantIds.has(vidStr)) return;
+            const isDirectMatch = v.combo_kit_id && String(v.combo_kit_id) === String(kit._id);
+            const isAssignedMatch = vidStr && assignedVariantIds.includes(vidStr);
+            if (!isDirectMatch && !isAssignedMatch) return;
+            if (vidStr) seenVariantIds.add(vidStr);
+
+            const effectiveClusterIds = [
+              ...(Array.isArray(matchedFranchiseClusterIds) ? matchedFranchiseClusterIds.map(id => String(id)) : []),
+              ...(clusterId ? [String(clusterId)] : [])
+            ];
+            if (Array.isArray(v.cluster_ids) && v.cluster_ids.length > 0 && effectiveClusterIds.length > 0) {
+              const allowedInCluster = v.cluster_ids.some(cid => effectiveClusterIds.includes(String(cid)));
+              if (!allowedInCluster) return;
+            }
+            if (Array.isArray(v.warehouse_ids) && v.warehouse_ids.length > 0 && warehouseId) {
+              const allowedInWh = v.warehouse_ids.some(wid => String(wid) === String(warehouseId));
+              if (!allowedInWh) return;
+            }
+            {
+              const variantClusterRule = kitClusterRules.find((r) => r.variant_id && String(r.variant_id) === v._id.toString()) || kitLevelRule;
+              if (variantClusterRule && variantClusterRule.is_variant_authorized === false) return;
+
               const addPrice = Number(v.additional_price || 0);
               const worthPrice = Number(v.worth_price || 0);
 
-              const variantOurPrice = standardPrice + Math.round(addPrice * (1 + (gstRate / 100)));
+              const variantOurPrice = priceMissingForCluster ? 0 : (standardPrice + Math.round(addPrice * (1 + (gstRate / 100))));
               const variantMarketPrice = premiumPrice + Math.round(worthPrice * (1 + (gstRate / 100)));
               const savings = Math.max(0, variantMarketPrice - variantOurPrice);
               const discountPercent = variantMarketPrice > 0
@@ -1813,9 +1887,39 @@ const get_combo_kits_by_district = async (req, res) => {
                 return String(f);
               });
 
+              const resolvedBosGroup = v.bos_group_id ? bosGroupMap.get(String(v.bos_group_id)) : null;
+              const rawBosItems = (Array.isArray(v.bos_items) && v.bos_items.length > 0)
+                ? v.bos_items
+                : (resolvedBosGroup?.items && resolvedBosGroup.items.length > 0)
+                  ? resolvedBosGroup.items
+                  : (resolvedBosGroup?.components || []).map(c => ({ name: c, quantity: 1, charge_type: 'included', price: 0, is_available: true }));
+              const normalizedBosItems = rawBosItems.map(bi => ({
+                name: bi.item_name || bi.name || 'BOS Item',
+                quantity: Math.max(1, Number(bi.quantity || 1)),
+                description: bi.description || '',
+                chargeType: bi.charge_type || 'included',
+                price: Number(bi.price || 0),
+                isAvailable: bi.is_available !== false,
+                exclusionNote: bi.exclusion_note || ''
+              }));
+
               variants.push({
+                variantId: v._id,
+                variantCode: v.variant_code || null,
+                comboKitId: v.combo_kit_id || kit._id,
                 productTier: v.name,
                 tierColor: v.color || null,
+                capacityKw: v.capacity_kw != null ? Number(v.capacity_kw) : (kit.capacity || null),
+                warranty: v.warranty || null,
+                specifications: v.specifications || {},
+                bosGroupId: v.bos_group_id || null,
+                bosGroupName: (kitLevelRule?.is_bos_authorized === false) ? null : (resolvedBosGroup?.name || null),
+                bosExclusions: (kitLevelRule?.is_bos_authorized === false) ? [] : (resolvedBosGroup?.exclusions || []),
+                bosItems: (kitLevelRule?.is_bos_authorized === false) ? [] : normalizedBosItems,
+                pricingRuleId: activePricingRuleId,
+                pricingVersion: activePricingVersion,
+                clusterPricingApplied,
+                priceMissingForCluster,
                 tierBenefits,
                 additionalPrice: addPrice,
                 worthPrice,
@@ -1833,7 +1937,7 @@ const get_combo_kits_by_district = async (req, res) => {
             }
           });
         }
-      }
+      });
 
       if (variants.length === 0) {
         variants.push({
@@ -2387,7 +2491,9 @@ const get_combo_kits_by_district = async (req, res) => {
       processedKits.push(mappedKit);
     }
 
-    res.set('Cache-Control', 'private, max-age=30, stale-while-revalidate=120');
+    if (typeof res.set === 'function') {
+      res.set('Cache-Control', 'private, max-age=30, stale-while-revalidate=120');
+    }
     return res.status(200).json({
       success: true,
       source: "db",
@@ -2428,6 +2534,7 @@ const get_best_seller_kits = async (req, res) => {
     let emptyReason = null;
     const mockRes = {
       status: () => mockRes,
+      set: () => mockRes,
       json: (payload) => {
         if (payload && payload.data) resolvedKits = payload.data;
         if (payload && payload.empty_reason) emptyReason = payload.empty_reason;
@@ -3142,6 +3249,10 @@ const confirm_order = async (req, res) => {
           cluster_id: kit.cluster_id || new mongoose.Types.ObjectId("69f9be0a711beb75adfcfae0"),
           warehouse_id: resolvedWarehouseId,
           combo_kit_id: kit._id,
+          variant_id: (item.variantId && mongoose.Types.ObjectId.isValid(item.variantId)) ? item.variantId : null,
+          pricing_rule_id: (item.pricingRuleId && mongoose.Types.ObjectId.isValid(item.pricingRuleId)) ? item.pricingRuleId : null,
+          pricing_version: Number(item.pricingVersion || 1),
+          applied_unit_price: computedSellingPrice || item.ourPrice || kit.selling_price_cached || 180000,
           base_price_snapshot: totalBasePrice || kit.base_price_cached || 150000,
           selling_price_snapshot: computedSellingPrice || item.ourPrice || kit.selling_price_cached || 180000,
           status: 'confirmed',

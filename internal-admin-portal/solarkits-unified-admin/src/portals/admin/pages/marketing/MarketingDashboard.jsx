@@ -102,10 +102,13 @@ const EMPTY_DASHBOARD_DATA = {
   campaignAttributedLeads: []
 };
 
-export default function MarketingDashboard() {
+export default function MarketingDashboard({ panelMode = '', defaultTab = 'overview' }) {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const activeSubTab = searchParams.get('tab') || 'overview';
+  const isLeadMarketing =
+    panelMode === 'lead_marketing' ||
+    (typeof window !== 'undefined' && window.location.pathname.startsWith('/lead-marketing-panel'));
+  const activeSubTab = searchParams.get('tab') || defaultTab || 'overview';
   const [loading, setLoading] = useState(true);
   const [dashboardTab, setDashboardTab] = useState('analytics'); // 'analytics' | 'map'
   const [kitDemandSummary, setKitDemandSummary] = useState(null);
@@ -171,7 +174,7 @@ export default function MarketingDashboard() {
     setLoading(true);
     try {
       const [res, qStat] = await Promise.all([
-        marketingHttp.get('/analytics'),
+        marketingHttp.get(isLeadMarketing ? '/analytics?panel=lead_marketing&scope=lead_marketing' : '/analytics'),
         fetchLiveQueueStatus()
       ]);
       if (res.data?.success && res.data?.data) {
@@ -196,7 +199,11 @@ export default function MarketingDashboard() {
   }, []);
 
   const handleCampaignAction = async (id, action) => {
-    const prefix = window.location.pathname.startsWith('/admin-panel') ? '/admin-panel/marketing' : '/marketing-panel';
+    const prefix = isLeadMarketing
+      ? '/lead-marketing-panel'
+      : window.location.pathname.startsWith('/admin-panel')
+        ? '/admin-panel/marketing'
+        : '/marketing-panel';
     if (action === 'edit') {
       navigate(`${prefix}/create-campaign?edit=${id}`);
       return;
@@ -1100,7 +1107,7 @@ export default function MarketingDashboard() {
               </div>
 
               <button
-                onClick={() => navigate('/marketing-panel/seasonal-coupons')}
+                onClick={() => navigate(isLeadMarketing ? '/lead-marketing-panel/seasonal-coupons' : '/marketing-panel/seasonal-coupons')}
                 className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
               >
                 <FaPlus className="w-3 h-3" /> Create New Coupon Code

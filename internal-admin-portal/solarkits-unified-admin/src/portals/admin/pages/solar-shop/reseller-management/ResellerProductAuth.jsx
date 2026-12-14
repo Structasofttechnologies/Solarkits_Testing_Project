@@ -58,6 +58,106 @@ export default function ResellerProductAuth() {
   const [actionLoadingId, setActionLoadingId] = useState(null);
   const [bulkLoading, setBulkLoading] = useState(false);
 
+  // Cluster Pricing & Variant/BOS Authorization Modal State
+  const [pricingModalKit, setPricingModalKit] = useState(null);
+  const [pricingRules, setPricingRules] = useState([]);
+  const [pricingSaving, setPricingSaving] = useState(false);
+  const [pricingForm, setPricingForm] = useState({
+    warehouse_id: "",
+    routing_priority: 1,
+    variant_id: "",
+    bos_group_id: "",
+    is_authorized: true,
+    is_variant_authorized: true,
+    is_bos_authorized: true,
+    standard_price: "",
+    cluster_selling_price: "",
+    special_price: "",
+    valid_from: "",
+    valid_to: "",
+    is_price_mandatory: false,
+    notes: ""
+  });
+
+  const openClusterPricingModal = async (kit) => {
+    setPricingModalKit(kit);
+    setPricingForm({
+      warehouse_id: selectedWarehouse || kit.warehouse_id || "",
+      routing_priority: 1,
+      variant_id: "",
+      bos_group_id: "",
+      is_authorized: kit.is_authorized !== false,
+      is_variant_authorized: true,
+      is_bos_authorized: true,
+      standard_price: kit.selling_price_cached || "",
+      cluster_selling_price: kit.selling_price_cached || "",
+      special_price: "",
+      valid_from: "",
+      valid_to: "",
+      is_price_mandatory: false,
+      notes: ""
+    });
+    try {
+      const res = await axios.get(
+        `${API_BASE}/solarshop/kit-cluster-auth/cluster-pricing?combo_kit_id=${kit.id || kit._id}${selectedCluster ? `&cluster_id=${selectedCluster}` : ""}`,
+        { headers: authHeaderObj() }
+      );
+      setPricingRules(res.data?.data || []);
+    } catch {
+      setPricingRules([]);
+    }
+  };
+
+  const handleSaveClusterPricing = async (e) => {
+    e.preventDefault();
+    if (!selectedState || !selectedCluster || !pricingModalKit) {
+      dispatch(setAlert({ type: "error", message: "Please select State and Cluster filters first." }));
+      return;
+    }
+    try {
+      setPricingSaving(true);
+      const stateObj = states.find((s) => String(s._id || s.id) === String(selectedState));
+      const clusterObj = clusters.find((c) => String(c._id || c.id) === String(selectedCluster));
+      await axios.post(
+        `${API_BASE}/solarshop/kit-cluster-auth/upsert-cluster-pricing`,
+        {
+          state_id: selectedState,
+          state_name: stateObj?.name || "State",
+          cluster_id: selectedCluster,
+          cluster_code: clusterObj?.cluster_code || "CL",
+          cluster_name: clusterObj?.cluster_name || "Cluster",
+          district_id: selectedDistrict || null,
+          warehouse_id: pricingForm.warehouse_id || null,
+          routing_priority: Number(pricingForm.routing_priority || 1),
+          combo_kit_id: pricingModalKit.id || pricingModalKit._id,
+          variant_id: pricingForm.variant_id || null,
+          bos_group_id: pricingForm.bos_group_id || null,
+          is_authorized: Boolean(pricingForm.is_authorized),
+          is_variant_authorized: Boolean(pricingForm.is_variant_authorized),
+          is_bos_authorized: Boolean(pricingForm.is_bos_authorized),
+          standard_price: pricingForm.standard_price !== "" ? Number(pricingForm.standard_price) : null,
+          cluster_selling_price: pricingForm.cluster_selling_price !== "" ? Number(pricingForm.cluster_selling_price) : null,
+          special_price: pricingForm.special_price !== "" ? Number(pricingForm.special_price) : null,
+          valid_from: pricingForm.valid_from || null,
+          valid_to: pricingForm.valid_to || null,
+          is_price_mandatory: Boolean(pricingForm.is_price_mandatory),
+          notes: pricingForm.notes || ""
+        },
+        { headers: authHeaderObj() }
+      );
+      dispatch(setAlert({ type: "success", message: "Cluster pricing & authorization saved!" }));
+      const res = await axios.get(
+        `${API_BASE}/solarshop/kit-cluster-auth/cluster-pricing?combo_kit_id=${pricingModalKit.id || pricingModalKit._id}&cluster_id=${selectedCluster}`,
+        { headers: authHeaderObj() }
+      );
+      setPricingRules(res.data?.data || []);
+    } catch (err) {
+      dispatch(setAlert({ type: "error", message: err.response?.data?.message || "Failed to save cluster pricing." }));
+    } finally {
+      setPricingSaving(false);
+    }
+  };
+
   // ── 3. Fetch Initial Masters (States, Clusters, Districts, Map Summary) ─────
   const fetchFilterMasters = useCallback(async () => {
     setLoadingFilters(true);
@@ -863,6 +963,14 @@ export default function ResellerProductAuth() {
                           {/* Action Toggle */}
                           <td className="py-2.5 px-3 text-right whitespace-nowrap">
                             <div className="flex items-center justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => openClusterPricingModal(kit)}
+                                className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-primary/10 text-primary hover:bg-primary/20 transition cursor-pointer"
+                                title="Configure Cluster Price, Variant & BOS Authorization"
+                              >
+                                Price & Auth
+                              </button>
                               {isToggling && <FiLoader className="animate-spin text-primary text-xs" />}
                               <ToggleButton
                                 checked={kit.is_authorized}
@@ -1111,6 +1219,180 @@ export default function ResellerProductAuth() {
           </div>
         </div>
       </div>
+
+      {/* Cluster Pricing & Separate Variant/BOS Authorization Modal */}
+      {pricingModalKit && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs">
+          <div className="bg-surface border border-border rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-5">
+            <div className="flex items-center justify-between border-b border-border pb-3">
+              <div>
+                <h3 className="text-base font-black text-text-primary">
+                  Cluster Pricing & Authorization — {pricingModalKit.name}
+                </h3>
+                <p className="text-xs text-text-secondary">
+                  Configure cluster selling price, warehouse priority, and separate Kit / Variant / BOS authorization.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPricingModalKit(null)}
+                className="text-xs font-bold px-2.5 py-1 rounded-lg bg-surface-hover hover:bg-border cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveClusterPricing} className="space-y-4 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="font-bold text-text-secondary block mb-1">Authorized Warehouse</label>
+                  <select
+                    value={pricingForm.warehouse_id}
+                    onChange={(e) => setPricingForm({ ...pricingForm, warehouse_id: e.target.value })}
+                    className="w-full p-2 rounded-xl border border-border bg-surface text-xs"
+                  >
+                    <option value="">-- Any Cluster Warehouse --</option>
+                    {warehouseOptions.map((w) => (
+                      <option key={w._id || w.id} value={w._id || w.id}>
+                        {w.warehouse_name || w.name} ({w.warehouse_code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="font-bold text-text-secondary block mb-1">Warehouse Routing Priority</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={pricingForm.routing_priority}
+                    onChange={(e) => setPricingForm({ ...pricingForm, routing_priority: Number(e.target.value || 1) })}
+                    className="w-full p-2 rounded-xl border border-border bg-surface text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-text-secondary block mb-1">Standard Price (₹)</label>
+                  <input
+                    type="number"
+                    value={pricingForm.standard_price}
+                    onChange={(e) => setPricingForm({ ...pricingForm, standard_price: e.target.value })}
+                    className="w-full p-2 rounded-xl border border-border bg-surface text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-text-secondary block mb-1">Cluster Selling Price (₹)</label>
+                  <input
+                    type="number"
+                    value={pricingForm.cluster_selling_price}
+                    onChange={(e) => setPricingForm({ ...pricingForm, cluster_selling_price: e.target.value })}
+                    className="w-full p-2 rounded-xl border border-border bg-surface text-xs font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-text-secondary block mb-1">Special Price (₹, Optional)</label>
+                  <input
+                    type="number"
+                    value={pricingForm.special_price}
+                    onChange={(e) => setPricingForm({ ...pricingForm, special_price: e.target.value })}
+                    className="w-full p-2 rounded-xl border border-border bg-surface text-xs"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="font-bold text-text-secondary block mb-1">Valid From</label>
+                    <input
+                      type="date"
+                      value={pricingForm.valid_from}
+                      onChange={(e) => setPricingForm({ ...pricingForm, valid_from: e.target.value })}
+                      className="w-full p-2 rounded-xl border border-border bg-surface text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-text-secondary block mb-1">Valid To</label>
+                    <input
+                      type="date"
+                      value={pricingForm.valid_to}
+                      onChange={(e) => setPricingForm({ ...pricingForm, valid_to: e.target.value })}
+                      className="w-full p-2 rounded-xl border border-border bg-surface text-xs"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-3 rounded-xl bg-surface-hover/40 border border-border">
+                <label className="flex items-center gap-1.5 cursor-pointer font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={pricingForm.is_authorized}
+                    onChange={(e) => setPricingForm({ ...pricingForm, is_authorized: e.target.checked })}
+                  />
+                  Main Kit ON
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={pricingForm.is_variant_authorized}
+                    onChange={(e) => setPricingForm({ ...pricingForm, is_variant_authorized: e.target.checked })}
+                  />
+                  Variants ON
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={pricingForm.is_bos_authorized}
+                    onChange={(e) => setPricingForm({ ...pricingForm, is_bos_authorized: e.target.checked })}
+                  />
+                  BOS Group ON
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={pricingForm.is_price_mandatory}
+                    onChange={(e) => setPricingForm({ ...pricingForm, is_price_mandatory: e.target.checked })}
+                  />
+                  Mandatory Price
+                </label>
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="submit"
+                  disabled={pricingSaving}
+                  className="px-4 py-2 rounded-xl bg-primary text-white font-bold text-xs hover:opacity-90 cursor-pointer disabled:opacity-50"
+                >
+                  {pricingSaving ? "Saving..." : "Save Cluster Pricing & Auth"}
+                </button>
+              </div>
+            </form>
+
+            {pricingRules.length > 0 && (
+              <div className="border-t border-border pt-3 space-y-2">
+                <h4 className="text-xs font-black uppercase text-text-secondary">
+                  Active Rules & Change History ({pricingRules.length})
+                </h4>
+                <div className="space-y-2 max-h-44 overflow-y-auto">
+                  {pricingRules.map((rule) => (
+                    <div key={rule._id} className="p-2.5 rounded-xl bg-surface-hover/40 border border-border text-[11px] space-y-1">
+                      <div className="flex items-center justify-between font-bold">
+                        <span>
+                          {rule.cluster_name} • {rule.warehouse_id?.warehouse_name || "All Warehouses"} (P{rule.routing_priority || 1})
+                        </span>
+                        <span className="text-primary">
+                          Cluster: ₹{rule.cluster_selling_price ?? "—"} {rule.special_price ? `| Special: ₹${rule.special_price}` : ""} (v{rule.pricing_version || 1})
+                        </span>
+                      </div>
+                      {Array.isArray(rule.history) && rule.history.length > 0 && (
+                        <p className="text-[10px] text-text-muted">
+                          Last change: {rule.history[rule.history.length - 1].field} by {rule.history[rule.history.length - 1].changed_by_name}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

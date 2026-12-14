@@ -60,6 +60,9 @@ export default function ComboKitVariants({ moduleUniqueId = "ADM_COMBO_KIT_VARIA
   const [configs, setConfigs] = useState([]);
   const [comboKits, setComboKits] = useState([]);
   const [loadingComboKits, setLoadingComboKits] = useState(false);
+  const [bosGroups, setBosGroups] = useState([]);
+  const [clustersList, setClustersList] = useState([]);
+  const [warehousesList, setWarehousesList] = useState([]);
 
   // Filter lists for main table and form
   const [industryTypes, setIndustryTypes] = useState([]);
@@ -156,26 +159,31 @@ export default function ComboKitVariants({ moduleUniqueId = "ADM_COMBO_KIT_VARIA
     }
   };
 
-  // Fetch initial geolocation & dependencies
+  // Fetch all master metadata, BOS groups, combo kits, and configs in ONE single optimized request
   useEffect(() => {
-    const fetchMasterAndCountries = async () => {
+    const fetchBootstrap = async () => {
       try {
         setLoading(true);
-        // 1. Fetch active countries
-        const countriesRes = await axios.get(
-          `${API_URL}/geolocation/active-countries?unique_id=${moduleUniqueId}&req_for=view`,
+        const res = await axios.get(
+          `${baseEndpoint}/bootstrap?unique_id=${moduleUniqueId}&req_for=view${countryName ? `&country_name=${encodeURIComponent(countryName)}` : ""}`,
           { headers: authHeaderObj() }
         );
-        const list = countriesRes.data?.countries || [];
+        const payload = res.data?.data || {};
+        const list = payload.countries || [];
         setCountries(list);
+        setIndustryTypes(payload.industry_types || []);
+        setCategories(payload.categories || []);
+        setBosGroups(payload.bos_groups || []);
+        setClustersList(payload.clusters || []);
+        setWarehousesList(payload.warehouses || []);
+        setConfigs(payload.configs || []);
+        setComboKits(payload.combo_kits || []);
 
-        let currentC = null;
         if (countryName) {
-          currentC = list.find((c) => c.name.toLowerCase() === countryName.toLowerCase());
+          const currentC = list.find((c) => c.name.toLowerCase() === countryName.toLowerCase());
           if (currentC) {
-            setSelectedCountry(currentC.id);
+            setSelectedCountry(currentC.id || currentC._id);
             setCountryDetails(currentC);
-            fetchComboKits(currentC.id);
           }
         } else if (list.length > 0) {
           const activeCountryNames = list.map((c) => c.name.toLowerCase());
@@ -188,42 +196,16 @@ export default function ComboKitVariants({ moduleUniqueId = "ADM_COMBO_KIT_VARIA
           navigate(`/admin-panel/solar-shop/${defaultCName}/combokit-configurations/combo-kit-variants`, { replace: true });
           return;
         }
-
-        // 2. Fetch industry types and categories
-        const [indRes, catRes] = await Promise.all([
-          axios.get(
-            `${API_URL}/industry-types/list?unique_id=${moduleUniqueId}&req_for=view&active_only=true`,
-            { headers: authHeaderObj() }
-          ),
-          axios.get(
-            `${API_URL}/project-types/get-categories?unique_id=${moduleUniqueId}&req_for=view`,
-            { headers: authHeaderObj() }
-          )
-        ]);
-        if (indRes.data?.status === "success") {
-          setIndustryTypes(indRes.data.data || []);
-        }
-        if (catRes.data?.status === "success") {
-          setCategories(catRes.data.data || []);
-        }
       } catch (err) {
-        console.error("Error loading master data:", err);
+        console.error("Error loading bootstrap data:", err);
         dispatch(setAlert({ type: "error", message: "Failed to load master metadata." }));
       } finally {
         setLoading(false);
       }
     };
 
-    fetchMasterAndCountries();
-  }, [countryName, moduleUniqueId]);
-
-  // Load configured variants when country is selected
-  useEffect(() => {
-    if (selectedCountry) {
-      fetchConfigs();
-      fetchComboKits(selectedCountry);
-    }
-  }, [selectedCountry, baseEndpoint]);
+    fetchBootstrap();
+  }, [countryName, moduleUniqueId, baseEndpoint]);
 
   const fetchConfigs = async () => {
     try {
@@ -349,7 +331,21 @@ export default function ComboKitVariants({ moduleUniqueId = "ADM_COMBO_KIT_VARIA
       type_id: tableType,
       project_range_id: tableRange,
       variants: [
-        { name: "", color: "", additional_price: 0, worth_price: 0, additional_features: [], combo_kit_id: "" }
+        {
+          name: "",
+          variant_code: "",
+          color: "",
+          capacity_kw: "",
+          warranty: "",
+          bos_group_id: "",
+          cluster_ids: [],
+          warehouse_ids: [],
+          is_active: true,
+          additional_price: 0,
+          worth_price: 0,
+          additional_features: [],
+          combo_kit_id: ""
+        }
       ]
     });
     setNewFeatureText({});
@@ -369,7 +365,14 @@ export default function ComboKitVariants({ moduleUniqueId = "ADM_COMBO_KIT_VARIA
         {
           id: variant.id || variant._id,
           name: variant.name,
+          variant_code: variant.variant_code || "",
           color: variant.color || "",
+          capacity_kw: variant.capacity_kw ?? "",
+          warranty: variant.warranty || "",
+          bos_group_id: variant.bos_group_id?._id || variant.bos_group_id || "",
+          cluster_ids: Array.isArray(variant.cluster_ids) ? variant.cluster_ids.map(c => String(c._id || c)) : [],
+          warehouse_ids: Array.isArray(variant.warehouse_ids) ? variant.warehouse_ids.map(w => String(w._id || w)) : [],
+          is_active: variant.is_active !== false,
           additional_price: variant.additional_price,
           worth_price: variant.worth_price,
           combo_kit_id: variant.combo_kit_id?._id || variant.combo_kit_id || "",
@@ -782,12 +785,16 @@ export default function ComboKitVariants({ moduleUniqueId = "ADM_COMBO_KIT_VARIA
                 Configured Upgrade Variants
               </h2>
               <span className="text-[10px] font-black text-text-muted uppercase tracking-widest bg-surface-hover px-3 py-1.5 rounded-lg border border-border/40">
-                {allFiltersSelected ? tableData.length : 0} Variants Found
+                {filteredConfigs.length} Kit Group{filteredConfigs.length === 1 ? "" : "s"} • {tableData.length} Variants
               </span>
             </div>
 
             <div className="flex-1 p-6">
-              {allFiltersSelected && tableData.length === 0 ? (
+              {loading ? (
+                <div className="py-16 flex justify-center">
+                  <Loader text="Loading variants..." />
+                </div>
+              ) : filteredConfigs.length === 0 ? (
                 <div className="flex flex-col items-center justify-center p-8 bg-surface-hover/10 border-2 border-dashed border-border rounded-2xl min-h-[300px] text-center space-y-4">
                   <div className="p-4 bg-primary/5 text-primary rounded-full border border-primary/10">
                     <FaBoxes size={32} />
@@ -797,92 +804,181 @@ export default function ComboKitVariants({ moduleUniqueId = "ADM_COMBO_KIT_VARIA
                       No Variants Configured
                     </h3>
                     <p className="text-xs text-text-muted max-w-sm">
-                      There are no upgrade variants configured for this selected category, subcategory, project type, and capacity range combination.
+                      {allFiltersSelected
+                        ? "There are no upgrade variants configured for this selected category, subcategory, project type, and capacity range combination."
+                        : "Select Category, Subcategory, Project Type, and Range above to add variants."}
                     </p>
                   </div>
-                  <Button onClick={handleAddClick} leftIcon={<FaPlus />}>
-                    Configure Variants for this Selection
-                  </Button>
+                  {allFiltersSelected && (
+                    <Button onClick={handleAddClick} leftIcon={<FaPlus />}>
+                      Configure Variants for this Selection
+                    </Button>
+                  )}
                 </div>
               ) : (
-                <CustomTable
-                  headers={tableHeaders}
-                  data={allFiltersSelected ? tableData : []}
-                  loading={loading}
-                  emptyMessage={
-                    allFiltersSelected
-                      ? "No variant configurations defined for this combination."
-                      : "Please select Category, Subcategory, Project Type, and Range above to view configured upgrade variants."
-                  }
-                  renderRow={(item) => {
+                <div className="space-y-5">
+                  {filteredConfigs.map((cfg) => {
+                    const cfgId = cfg.id || cfg._id;
+                    const rangeLabel = cfg.project_range_id
+                      ? `${cfg.project_range_id.min_value} - ${cfg.project_range_id.max_value} ${cfg.project_range_id.unit_id?.symbol || "kW"}`
+                      : null;
+                    const projectTypeName = cfg.type_id?.type?.name || null;
+                    const linkedKitNames = Array.from(
+                      new Set(
+                        (cfg.variants || [])
+                          .map((v) => v.combo_kit_id?.name)
+                          .filter(Boolean)
+                      )
+                    );
+                    const cardTitle =
+                      linkedKitNames.length > 0
+                        ? linkedKitNames.join(" / ")
+                        : `${cfg.category_id?.name || "Solar Kit"} (${rangeLabel || "All Ranges"})`;
+
                     return (
-                      <>
-                        <td className="px-6 py-4">
-                          <span className="font-black text-text-primary text-sm px-2.5 py-1 rounded-lg bg-surface-hover border border-border">
-                            {item.name}
-                          </span>
-                        </td>
-                        <td className="px-6 py-4">
-                          <span className="font-black text-text-primary text-sm">
-                            {countryDetails?.currency_symbol || "₹"}
-                            {item.additional_price}
-                          </span>
-                        </td>
-                        <td className="px-6 py-4">
-                          <span className="font-bold text-text-secondary text-sm">
-                            {countryDetails?.currency_symbol || "₹"}
-                            {item.worth_price}
-                          </span>
-                        </td>
-                        <td className="px-6 py-4">
-                          <div className="flex flex-col gap-1.5">
-                            {item.additional_features?.map((feature, fIdx) => {
-                              const isObj = typeof feature === "object" && feature !== null;
-                              const name = isObj ? feature.name : String(feature);
-                              const price = isObj ? feature.price : 0;
-                              const isFree = isObj ? feature.is_free : true;
-                              const description = isObj ? feature.description : "";
-                              return (
-                                <div key={fIdx} className="text-[11px] text-text-secondary flex flex-col gap-0.5 border-b border-border/20 last:border-0 pb-1 last:pb-0">
-                                  <div className="flex items-center gap-1.5">
-                                    <span className={`w-1.5 h-1.5 rounded-full ${isFree ? 'bg-success' : 'bg-primary'}`} />
-                                    <span className="font-semibold">{name}</span>
-                                    <span className={`font-bold text-[9px] px-1.5 py-0.5 rounded ${isFree ? 'bg-success/10 text-success' : 'bg-primary/10 text-primary'}`}>
-                                      {isFree ? `Free (${countryDetails?.currency_symbol || "₹"}${price})` : `${countryDetails?.currency_symbol || "₹"}${price}`}
+                      <div
+                        key={cfgId}
+                        className="rounded-2xl border-2 border-border bg-surface overflow-hidden shadow-xs"
+                      >
+                        {/* Outer Kit Group Header */}
+                        <div className="px-5 py-3.5 bg-surface-hover/50 border-b border-border flex flex-wrap items-center justify-between gap-3">
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-2.5 flex-wrap">
+                              <span className="font-black text-sm text-text-primary">
+                                {cardTitle}
+                              </span>
+                              <span className="text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
+                                {(cfg.variants || []).length} Variant{(cfg.variants || []).length === 1 ? "" : "s"}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 text-[11px] text-text-secondary font-semibold">
+                              {cfg.category_id?.name && <span>{cfg.category_id.name}</span>}
+                              {cfg.subcategory_id?.name && <span>• {cfg.subcategory_id.name}</span>}
+                              {projectTypeName && <span>• {projectTypeName}</span>}
+                              {rangeLabel && (
+                                <span className="px-2 py-0.5 rounded bg-amber-500/10 text-amber-700 dark:text-amber-400 font-bold">
+                                  Range: {rangeLabel}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Inner Variants List */}
+                        <div className="divide-y divide-border">
+                          {(cfg.variants || []).map((item) => {
+                            const vid = item.id || item._id;
+                            const mappedBos = item.bos_group_id
+                              ? bosGroups.find((b) => String(b._id || b.id) === String(item.bos_group_id))
+                              : null;
+
+                            return (
+                              <div
+                                key={vid}
+                                className="p-4 sm:px-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-surface-hover/20 transition-colors"
+                              >
+                                <div className="space-y-1.5 min-w-[220px]">
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <span
+                                      className="w-3 h-3 rounded-full border border-border shrink-0"
+                                      style={{ backgroundColor: item.color || "#2f4cbd" }}
+                                    />
+                                    <span className="font-black text-text-primary text-sm">
+                                      {item.name}
+                                    </span>
+                                    {item.capacity_kw != null && (
+                                      <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-md bg-primary/10 text-primary">
+                                        {item.capacity_kw} kW
+                                      </span>
+                                    )}
+                                    {item.variant_code && (
+                                      <span className="text-[10px] font-mono text-text-muted bg-surface-hover px-1.5 py-0.5 rounded">
+                                        {item.variant_code}
+                                      </span>
+                                    )}
+                                    <span
+                                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                        item.is_active === false
+                                          ? "bg-red-100 text-red-700"
+                                          : "bg-emerald-100 text-emerald-700"
+                                      }`}
+                                    >
+                                      {item.is_active === false ? "Inactive" : "Active"}
                                     </span>
                                   </div>
-                                  {description && (
-                                    <span className="text-[10px] text-text-muted pl-3">{description}</span>
-                                  )}
+                                  <div className="flex flex-wrap items-center gap-3 text-[11px] text-text-secondary">
+                                    <span>
+                                      <strong>BOS:</strong> {mappedBos ? mappedBos.name : "Default Kit BOS"}
+                                    </span>
+                                    {item.warranty && (
+                                      <span>• <strong>Warranty:</strong> {item.warranty}</span>
+                                    )}
+                                  </div>
                                 </div>
-                              );
-                            })}
-                            {(!item.additional_features || item.additional_features.length === 0) && (
-                              <span className="text-[11px] text-text-muted italic">No benefits</span>
-                            )}
-                          </div>
-                        </td>
-                        <td className="px-6 py-4 text-right">
-                          <div className="flex items-center justify-end gap-1">
-                            <IconButton
-                              tooltip="Edit Variant"
-                              onClick={() => handleEditVariantClick(item.parentConfig, item)}
-                            >
-                              <FaEdit size={14} />
-                            </IconButton>
-                            <IconButton
-                              tooltip="Delete Variant"
-                              onClick={() => handleDeleteVariantClick(item.parentConfig, item)}
-                              variant="danger"
-                            >
-                              <FaTrash size={14} />
-                            </IconButton>
-                          </div>
-                        </td>
-                      </>
+
+                                <div className="flex flex-wrap items-center gap-6">
+                                  <div>
+                                    <p className="text-[10px] uppercase font-bold text-text-muted">Upgrade Price</p>
+                                    <p className="font-black text-sm text-text-primary">
+                                      {countryDetails?.currency_symbol || "₹"}{item.additional_price}
+                                    </p>
+                                  </div>
+                                  <div>
+                                    <p className="text-[10px] uppercase font-bold text-text-muted">Retail Worth</p>
+                                    <p className="font-bold text-sm text-text-secondary">
+                                      {countryDetails?.currency_symbol || "₹"}{item.worth_price}
+                                    </p>
+                                  </div>
+                                  <div className="min-w-[160px] max-w-[260px]">
+                                    <p className="text-[10px] uppercase font-bold text-text-muted mb-1">Included Benefits</p>
+                                    {item.additional_features?.length > 0 ? (
+                                      <div className="flex flex-wrap gap-1">
+                                        {item.additional_features.map((feature, fIdx) => {
+                                          const isObj = typeof feature === "object" && feature !== null;
+                                          const name = isObj ? feature.name : String(feature);
+                                          const price = isObj ? feature.price : 0;
+                                          const isFree = isObj ? feature.is_free : true;
+                                          return (
+                                            <span
+                                              key={fIdx}
+                                              className={`text-[10px] font-bold px-2 py-0.5 rounded ${
+                                                isFree ? "bg-success/10 text-success" : "bg-primary/10 text-primary"
+                                              }`}
+                                            >
+                                              {name} ({isFree ? "Free" : `${countryDetails?.currency_symbol || "₹"}${price}`})
+                                            </span>
+                                          );
+                                        })}
+                                      </div>
+                                    ) : (
+                                      <span className="text-[11px] text-text-muted italic">No benefits</span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center justify-end gap-1.5 shrink-0">
+                                  <IconButton
+                                    tooltip="Edit Variant"
+                                    onClick={() => handleEditVariantClick(cfg, item)}
+                                  >
+                                    <FaEdit size={14} />
+                                  </IconButton>
+                                  <IconButton
+                                    tooltip="Delete Variant"
+                                    onClick={() => handleDeleteVariantClick(cfg, item)}
+                                    variant="danger"
+                                  >
+                                    <FaTrash size={14} />
+                                  </IconButton>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
                     );
-                  }}
-                />
+                  })}
+                </div>
               )}
             </div>
           </div>
@@ -972,7 +1068,29 @@ export default function ComboKitVariants({ moduleUniqueId = "ADM_COMBO_KIT_VARIA
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {/* Main Combo Kit Selector */}
+                    <div className="bg-surface-hover/40 p-3 rounded-xl border border-border">
+                      <label className="text-xs font-bold text-text-secondary block mb-1.5">
+                        Main Combo Kit (Kis Kit Ka Variant Hai?)
+                      </label>
+                      <select
+                        value={v.combo_kit_id || ""}
+                        onChange={(e) => handleVariantFieldChange(varIdx, "combo_kit_id", e.target.value)}
+                        className="w-full p-2.5 rounded-xl border border-border bg-surface text-xs font-semibold text-text-primary outline-none"
+                      >
+                        <option value="">-- Apply to all kits in this Category / Range --</option>
+                        {(filteredComboKits.length > 0 ? filteredComboKits : comboKits).map((ck) => (
+                          <option key={ck._id || ck.id} value={ck._id || ck.id}>
+                            {ck.name} {ck.selling_price_cached ? `(₹${Number(ck.selling_price_cached).toLocaleString("en-IN")})` : ""}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="text-[10px] text-text-muted mt-1">
+                        Specific kit select karein ya blank chhodein agar is Category + Range ke sabhi kits par apply karna hai.
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {/* Additional Price */}
                     <div>
                       <CustomInput
@@ -995,6 +1113,191 @@ export default function ComboKitVariants({ moduleUniqueId = "ADM_COMBO_KIT_VARIA
                         placeholder="Calculated automatically"
                         inputClassName="font-bold"
                       />
+                    </div>
+                  </div>
+
+                  {/* Variant Specs, BOS Kit Group & Activation */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-border/60">
+                    <CustomInput
+                      label="Variant Code (Optional)"
+                      type="text"
+                      value={v.variant_code || ""}
+                      onChange={(e) => handleVariantFieldChange(varIdx, "variant_code", e.target.value)}
+                      placeholder="e.g., 3KW-PRO-BOS"
+                    />
+                    <CustomInput
+                      label="Capacity (kW)"
+                      type="number"
+                      value={v.capacity_kw ?? ""}
+                      onChange={(e) => handleVariantFieldChange(varIdx, "capacity_kw", e.target.value)}
+                      placeholder="e.g., 3"
+                    />
+                    <CustomInput
+                      label="Warranty Details"
+                      type="text"
+                      value={v.warranty || ""}
+                      onChange={(e) => handleVariantFieldChange(varIdx, "warranty", e.target.value)}
+                      placeholder="e.g., 25 Yrs Panel / 5 Yrs Inverter"
+                    />
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="text-xs font-bold text-text-secondary">
+                          Mapped BOS Kit Group
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/admin-panel/solar-shop/${countryName || "india"}/combokit-configurations/bos-kits`)}
+                          className="text-[11px] font-bold text-primary hover:underline cursor-pointer"
+                        >
+                          + Create / Manage BOS Groups
+                        </button>
+                      </div>
+                      <select
+                        value={v.bos_group_id || ""}
+                        onChange={(e) => handleVariantFieldChange(varIdx, "bos_group_id", e.target.value)}
+                        className="w-full p-2.5 rounded-xl border border-border bg-surface text-xs font-semibold text-text-primary outline-none"
+                      >
+                        <option value="">-- Use Default Kit BOS --</option>
+                        {bosGroups.map((bg) => (
+                          <option key={bg._id || bg.id} value={bg._id || bg.id}>
+                            {bg.name} ({(bg.items?.length || bg.components?.length || 0)} items)
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-border/50">
+                      <div>
+                        <label className="text-xs font-bold text-text-secondary block mb-1.5">
+                          1. Allowed Warehouses (Select warehouse to auto-pick its clusters)
+                        </label>
+                        <div className="max-h-36 overflow-y-auto p-2.5 rounded-xl border border-border bg-surface space-y-1.5">
+                          {warehousesList.length === 0 ? (
+                            <span className="text-[11px] text-text-muted">No active warehouses found</span>
+                          ) : (
+                            warehousesList.map((wh) => {
+                              const wid = String(wh._id || wh.id);
+                              const checked = (v.warehouse_ids || []).includes(wid);
+                              const mappedClusters = wh.mapped_cluster_ids || [];
+                              return (
+                                <label key={wid} className="flex items-center justify-between gap-2 text-xs cursor-pointer hover:bg-surface-hover/50 p-1 rounded-lg">
+                                  <span className="flex items-center gap-2 min-w-0">
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={(e) => {
+                                        const isChecked = e.target.checked;
+                                        const prevWhIds = v.warehouse_ids || [];
+                                        const nextWhIds = isChecked
+                                          ? [...prevWhIds, wid]
+                                          : prevWhIds.filter((id) => id !== wid);
+
+                                        // Auto-select mapped clusters when checking a warehouse; clean up exclusive clusters on uncheck
+                                        const prevClusterIds = v.cluster_ids || [];
+                                        let nextClusterIds;
+                                        if (isChecked) {
+                                          nextClusterIds = Array.from(new Set([...prevClusterIds, ...mappedClusters]));
+                                        } else {
+                                          const stillMapped = new Set();
+                                          warehousesList
+                                            .filter((w) => nextWhIds.includes(String(w._id || w.id)))
+                                            .forEach((w) => (w.mapped_cluster_ids || []).forEach((cid) => stillMapped.add(cid)));
+                                          const removedSet = new Set(mappedClusters.filter((cid) => !stillMapped.has(cid)));
+                                          nextClusterIds = prevClusterIds.filter((cid) => !removedSet.has(cid));
+                                        }
+
+                                        setFormData((prev) => {
+                                          const nextVariants = [...prev.variants];
+                                          nextVariants[varIdx] = {
+                                            ...nextVariants[varIdx],
+                                            warehouse_ids: nextWhIds,
+                                            cluster_ids: nextClusterIds,
+                                          };
+                                          return { ...prev, variants: nextVariants };
+                                        });
+                                      }}
+                                      className="accent-primary shrink-0"
+                                    />
+                                    <span className="truncate font-medium">{wh.warehouse_name || wh.name} ({wh.warehouse_code})</span>
+                                  </span>
+                                  {mappedClusters.length > 0 && (
+                                    <span className="text-[10px] font-bold text-primary bg-primary/10 px-1.5 py-0.5 rounded shrink-0">
+                                      {mappedClusters.length} clusters
+                                    </span>
+                                  )}
+                                </label>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between mb-1.5">
+                          <label className="text-xs font-bold text-text-secondary">
+                            2. Allowed Clusters ({(v.cluster_ids || []).length} selected)
+                          </label>
+                          {(v.cluster_ids || []).length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleVariantFieldChange(varIdx, "cluster_ids", [])}
+                              className="text-[10px] font-bold text-danger hover:underline cursor-pointer"
+                            >
+                              Clear All
+                            </button>
+                          )}
+                        </div>
+                        <div className="max-h-36 overflow-y-auto p-2.5 rounded-xl border border-border bg-surface space-y-1">
+                          {clustersList.length === 0 ? (
+                            <span className="text-[11px] text-text-muted">No active clusters found</span>
+                          ) : (
+                            [...clustersList]
+                              .sort((a, b) => {
+                                const aSel = (v.cluster_ids || []).includes(String(a._id || a.id)) ? 0 : 1;
+                                const bSel = (v.cluster_ids || []).includes(String(b._id || b.id)) ? 0 : 1;
+                                return aSel - bSel;
+                              })
+                              .map((cl) => {
+                                const cid = String(cl._id || cl.id);
+                                const checked = (v.cluster_ids || []).includes(cid);
+                                return (
+                                  <label key={cid} className={`flex items-center gap-2 text-xs cursor-pointer p-1 rounded-lg ${checked ? "bg-primary/5 font-semibold text-primary" : "hover:bg-surface-hover/40"}`}>
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={(e) => {
+                                        const prevIds = v.cluster_ids || [];
+                                        const nextIds = e.target.checked
+                                          ? [...prevIds, cid]
+                                          : prevIds.filter((id) => id !== cid);
+                                        handleVariantFieldChange(varIdx, "cluster_ids", nextIds);
+                                      }}
+                                      className="accent-primary shrink-0"
+                                    />
+                                    <span className="truncate">{cl.cluster_name} ({cl.cluster_code}){cl.state_name ? ` — ${cl.state_name}` : ""}</span>
+                                  </label>
+                                );
+                              })
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="md:col-span-2 flex items-center justify-between p-3 rounded-xl bg-surface-hover/40 border border-border">
+                      <div>
+                        <p className="text-xs font-bold text-text-primary">Variant Status</p>
+                        <p className="text-[11px] text-text-secondary">Only active variants appear in Storefront & Comparison</p>
+                      </div>
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={v.is_active !== false}
+                          onChange={(e) => handleVariantFieldChange(varIdx, "is_active", e.target.checked)}
+                          className="w-4 h-4 accent-primary"
+                        />
+                        <span className="text-xs font-bold text-text-primary">
+                          {v.is_active !== false ? "Active" : "Inactive"}
+                        </span>
+                      </label>
                     </div>
                   </div>
 

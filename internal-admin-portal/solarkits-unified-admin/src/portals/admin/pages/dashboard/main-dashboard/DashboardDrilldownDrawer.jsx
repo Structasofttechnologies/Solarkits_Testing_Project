@@ -163,7 +163,7 @@ export default function DashboardDrilldownDrawer({
         cluster: section === 'website' ? visitorCluster : filters.cluster,
         district: section === 'website' ? visitorDistrict : filters.district,
         website: filters.website,
-        search: section === 'website' && debouncedSearch.trim() ? debouncedSearch.trim() : undefined,
+        search: (section === 'website' || section === 'quotes' || section === 'demand') && debouncedSearch.trim() ? debouncedSearch.trim() : undefined,
         epcStatus: filters.epcStatus,
         activeEpcDays: filters.activeEpcDays || activeEpcDays,
         refresh: refreshKey > 0 ? 'true' : undefined,

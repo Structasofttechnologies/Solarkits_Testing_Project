@@ -65,9 +65,13 @@ const authSlice = createSlice({
         sessionStorage.removeItem('user');
         sessionStorage.removeItem('access_token');
         sessionStorage.removeItem('refresh_token');
+        sessionStorage.removeItem('token');
+        sessionStorage.removeItem('epc_token');
         localStorage.removeItem('user');
         localStorage.removeItem('access_token');
         localStorage.removeItem('refresh_token');
+        localStorage.removeItem('token');
+        localStorage.removeItem('epc_token');
       }
     },
 
@@ -98,9 +102,13 @@ const authSlice = createSlice({
           sessionStorage.removeItem('user');
           sessionStorage.removeItem('access_token');
           sessionStorage.removeItem('refresh_token');
+          sessionStorage.removeItem('token');
+          sessionStorage.removeItem('epc_token');
           localStorage.removeItem('user');
           localStorage.removeItem('access_token');
           localStorage.removeItem('refresh_token');
+          localStorage.removeItem('token');
+          localStorage.removeItem('epc_token');
         }
       })
       .addCase(logout.pending, (state) => {
@@ -114,9 +122,13 @@ const authSlice = createSlice({
           sessionStorage.removeItem('user');
           sessionStorage.removeItem('access_token');
           sessionStorage.removeItem('refresh_token');
+          sessionStorage.removeItem('token');
+          sessionStorage.removeItem('epc_token');
           localStorage.removeItem('user');
           localStorage.removeItem('access_token');
           localStorage.removeItem('refresh_token');
+          localStorage.removeItem('token');
+          localStorage.removeItem('epc_token');
         }
       })
       .addCase(logout.rejected, (state) => {
@@ -124,9 +136,13 @@ const authSlice = createSlice({
           sessionStorage.removeItem('user');
           sessionStorage.removeItem('access_token');
           sessionStorage.removeItem('refresh_token');
+          sessionStorage.removeItem('token');
+          sessionStorage.removeItem('epc_token');
           localStorage.removeItem('user');
           localStorage.removeItem('access_token');
           localStorage.removeItem('refresh_token');
+          localStorage.removeItem('token');
+          localStorage.removeItem('epc_token');
         }
         state.user = null;
         state.isAuthenticated = false;
