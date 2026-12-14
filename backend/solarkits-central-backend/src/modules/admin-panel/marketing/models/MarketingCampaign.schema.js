@@ -105,6 +105,7 @@ const campaignSchema = new mongoose.Schema(
     end_date: { type: Date, default: null },
     send_mode: { type: String, enum: ['one_time', 'recurring', 'event_triggered'], default: 'one_time' },
     repeat_frequency: { type: String, enum: ['daily', 'weekly', 'monthly', 'custom'], default: 'daily' },
+    repeat_day: { type: String, default: 'Monday' },
     send_time: { type: String, default: '10:00' },
     timezone: { type: String, default: 'Asia/Kolkata' },
     wa_language_mode: { type: String, enum: ['fixed', 'region_mapped'], default: 'fixed' },

@@ -2997,7 +2997,25 @@ export default function EmailStudio({
                                     }`}
                                   title={`Use ${photo.label}`}
                                 >
-                                  <img src={photo.url} alt="" className="w-4 h-4 rounded object-cover" />
+                                  <img
+                                    src={photo.url}
+                                    alt={photo.label || ''}
+                                    onError={(e) => {
+                                      e.currentTarget.style.display = 'none';
+                                      const fallback = e.currentTarget.nextElementSibling;
+                                      if (fallback && fallback.dataset?.imgFallback === 'true') {
+                                        fallback.style.display = 'inline-flex';
+                                      }
+                                    }}
+                                    className="w-4 h-4 rounded object-cover"
+                                  />
+                                  <span
+                                    data-img-fallback="true"
+                                    style={{ display: 'none' }}
+                                    className="w-4 h-4 rounded bg-slate-100 text-slate-400 items-center justify-center shrink-0"
+                                  >
+                                    <ImageIcon className="w-2.5 h-2.5" />
+                                  </span>
                                   <span className="truncate max-w-[90px]">{photo.label}</span>
                                 </button>
                               ))}

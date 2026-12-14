@@ -750,3 +750,174 @@ exports.get_map_coverage_summary = async (req, res) => {
     return res.status(500).json({ status: 'error', message: err.message });
   }
 };
+
+/**
+ * 6. GET /cluster-pricing
+ * Lists cluster-wise kit/variant/BOS pricing rules & audit history.
+ */
+exports.get_cluster_pricing = async (req, res) => {
+  try {
+    const { cluster_id, combo_kit_id, state_id } = req.query;
+    const filter = { deleted_at: null };
+    if (cluster_id && mongoose.Types.ObjectId.isValid(cluster_id)) filter.cluster_id = cluster_id;
+    if (combo_kit_id && mongoose.Types.ObjectId.isValid(combo_kit_id)) filter.combo_kit_id = combo_kit_id;
+    if (state_id && mongoose.Types.ObjectId.isValid(state_id)) filter.state_id = state_id;
+
+    const rules = await KitClusterAuthorization.find(filter)
+      .populate({ path: 'combo_kit_id', select: 'name selling_price_cached base_price_cached' })
+      .populate({ path: 'warehouse_id', select: 'warehouse_name warehouse_code name' })
+      .sort({ updated_at: -1 })
+      .lean();
+
+    return res.status(200).json({ status: 'success', data: rules });
+  } catch (err) {
+    console.error('[kit_cluster_auth] Error in get_cluster_pricing:', err);
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+};
+
+/**
+ * 7. POST /upsert-cluster-pricing
+ * Upserts cluster-wise pricing + separate kit/variant/BOS authorization and logs history.
+ */
+exports.upsert_cluster_pricing = async (req, res) => {
+  try {
+    const {
+      state_id,
+      state_name,
+      cluster_id,
+      cluster_code,
+      cluster_name,
+      district_id = null,
+      district_name = null,
+      warehouse_id = null,
+      routing_priority = 1,
+      combo_kit_id,
+      variant_id = null,
+      bos_group_id = null,
+      is_authorized = true,
+      is_variant_authorized = true,
+      is_bos_authorized = true,
+      standard_price = null,
+      cluster_selling_price = null,
+      special_price = null,
+      valid_from = null,
+      valid_to = null,
+      is_price_mandatory = false,
+      notes = ''
+    } = req.body;
+
+    if (!state_id || !cluster_id || !combo_kit_id) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'state_id, cluster_id, and combo_kit_id are required.'
+      });
+    }
+
+    const lookup = {
+      cluster_id,
+      combo_kit_id,
+      district_id: district_id || null,
+      variant_id: variant_id || null,
+      warehouse_id: warehouse_id || null,
+      deleted_at: null
+    };
+
+    const existing = await KitClusterAuthorization.findOne(lookup);
+    const adminId = req.user?.id || req.user?._id || null;
+    const adminName = req.user?.name || req.user?.email || 'Admin';
+
+    if (existing) {
+      const trackedFields = [
+        'cluster_selling_price',
+        'special_price',
+        'standard_price',
+        'is_authorized',
+        'is_variant_authorized',
+        'is_bos_authorized',
+        'routing_priority'
+      ];
+      const nextValues = {
+        cluster_selling_price: cluster_selling_price != null ? Number(cluster_selling_price) : null,
+        special_price: special_price != null ? Number(special_price) : null,
+        standard_price: standard_price != null ? Number(standard_price) : null,
+        is_authorized: Boolean(is_authorized),
+        is_variant_authorized: Boolean(is_variant_authorized),
+        is_bos_authorized: Boolean(is_bos_authorized),
+        routing_priority: Number(routing_priority || 1)
+      };
+
+      const historyEntries = [];
+      for (const f of trackedFields) {
+        if (existing[f] !== nextValues[f]) {
+          historyEntries.push({
+            changed_at: new Date(),
+            changed_by: adminId,
+            changed_by_name: adminName,
+            field: f,
+            old_value: existing[f],
+            new_value: nextValues[f],
+            note: notes || ''
+          });
+          existing[f] = nextValues[f];
+        }
+      }
+
+      existing.bos_group_id = bos_group_id || null;
+      existing.valid_from = valid_from ? new Date(valid_from) : null;
+      existing.valid_to = valid_to ? new Date(valid_to) : null;
+      existing.is_price_mandatory = Boolean(is_price_mandatory);
+      existing.notes = notes || existing.notes;
+      existing.updated_by = adminId;
+
+      if (historyEntries.length > 0) {
+        existing.pricing_version = Number(existing.pricing_version || 1) + 1;
+        existing.history = [...(existing.history || []), ...historyEntries];
+      }
+
+      await existing.save();
+      return res.status(200).json({ status: 'success', data: existing });
+    }
+
+    const created = await KitClusterAuthorization.create({
+      state_id,
+      state_name: state_name || 'State',
+      cluster_id,
+      cluster_code: cluster_code || 'CL',
+      cluster_name: cluster_name || 'Cluster',
+      district_id: district_id || null,
+      district_name: district_name || null,
+      warehouse_id: warehouse_id || null,
+      routing_priority: Number(routing_priority || 1),
+      combo_kit_id,
+      variant_id: variant_id || null,
+      bos_group_id: bos_group_id || null,
+      is_authorized: Boolean(is_authorized),
+      is_variant_authorized: Boolean(is_variant_authorized),
+      is_bos_authorized: Boolean(is_bos_authorized),
+      standard_price: standard_price != null ? Number(standard_price) : null,
+      cluster_selling_price: cluster_selling_price != null ? Number(cluster_selling_price) : null,
+      special_price: special_price != null ? Number(special_price) : null,
+      valid_from: valid_from ? new Date(valid_from) : null,
+      valid_to: valid_to ? new Date(valid_to) : null,
+      is_price_mandatory: Boolean(is_price_mandatory),
+      pricing_version: 1,
+      notes: notes || null,
+      updated_by: adminId,
+      history: [{
+        changed_at: new Date(),
+        changed_by: adminId,
+        changed_by_name: adminName,
+        field: 'created',
+        old_value: null,
+        new_value: { cluster_selling_price, special_price, is_authorized, is_variant_authorized, is_bos_authorized },
+        note: notes || 'Initial cluster pricing & authorization rule'
+      }]
+    });
+
+    return res.status(201).json({ status: 'success', data: created });
+  } catch (err) {
+    console.error('[kit_cluster_auth] Error in upsert_cluster_pricing:', err);
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+};

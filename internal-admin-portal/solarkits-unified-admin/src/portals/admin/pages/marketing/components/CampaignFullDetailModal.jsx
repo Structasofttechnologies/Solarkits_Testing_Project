@@ -42,6 +42,28 @@ export default function CampaignFullDetailModal({ modalState, onClose, initialTa
   const deliveryLogs = Array.isArray(modalState?.deliveryLogs) ? modalState.deliveryLogs : [];
   const runHistory = Array.isArray(campaign?.run_history) ? campaign.run_history : [];
 
+  const objective = String(campaign.campaign_objective || '').toLowerCase();
+  const isOnboarding = objective === 'epc_onboarding';
+  const isCoupon = objective === 'seasonal_coupon';
+  const isLeadOrVisit = objective === 'lead_generation' || objective === 'store_visits';
+
+  const card7 = isOnboarding
+    ? { label: 'EPC Sign-Ups', value: (journeySummary.epc_signups_count ?? journeySummary.buyers_count ?? 0).toLocaleString('en-IN') }
+    : isCoupon
+      ? { label: 'Coupon Redeemed', value: (journeySummary.coupon_redemptions_count ?? journeySummary.buyers_count ?? 0).toLocaleString('en-IN') }
+      : isLeadOrVisit
+        ? { label: 'Site Visits', value: (journeySummary.visited_users ?? 0).toLocaleString('en-IN') }
+        : { label: 'Buyers / Orders', value: (journeySummary.buyers_count ?? 0).toLocaleString('en-IN') };
+
+  const card8 = isOnboarding
+    ? { label: 'Verified EPCs', value: (journeySummary.verified_epcs_count ?? 0).toLocaleString('en-IN') }
+    : isLeadOrVisit
+      ? { label: 'Form / Lead Submits', value: (journeySummary.leads_submitted_count ?? 0).toLocaleString('en-IN') }
+      : { label: isCoupon ? 'Coupon Revenue' : 'Revenue', value: `₹${Number(journeySummary.total_revenue_inr || 0).toLocaleString('en-IN')}` };
+
+  const convertedLabel = isOnboarding ? 'Signed Up' : isCoupon ? 'Redeemed' : isLeadOrVisit ? 'Submitted Form' : 'Bought';
+  const notConvertedLabel = isOnboarding ? 'Clicked CTA - Not Signed Up' : isLeadOrVisit ? 'Clicked CTA - No Form' : 'Clicked CTA - Not Bought';
+
   const filteredJourneys = useMemo(() => {
     let list = userJourneys;
     if (journeyFilter === 'bought') list = list.filter((u) => u.purchased);
@@ -164,15 +186,15 @@ export default function CampaignFullDetailModal({ modalState, onClose, initialTa
                   </div>
                 </div>
                 <div className="p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/50">
-                  <div className="text-[10px] font-bold uppercase text-emerald-600">Sign-Ups / Buyers</div>
+                  <div className="text-[10px] font-bold uppercase text-emerald-600">{card7.label}</div>
                   <div className="text-xl font-black text-emerald-700 dark:text-emerald-300 mt-0.5">
-                    {(journeySummary.buyers_count ?? 0).toLocaleString('en-IN')}
+                    {card7.value}
                   </div>
                 </div>
                 <div className="p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50">
-                  <div className="text-[10px] font-bold uppercase text-amber-600">Revenue</div>
+                  <div className="text-[10px] font-bold uppercase text-amber-600">{card8.label}</div>
                   <div className="text-xl font-black text-amber-900 dark:text-amber-300 mt-0.5">
-                    ₹{Number(journeySummary.total_revenue_inr || 0).toLocaleString('en-IN')}
+                    {card8.value}
                   </div>
                 </div>
               </div>
@@ -180,7 +202,7 @@ export default function CampaignFullDetailModal({ modalState, onClose, initialTa
               {/* Navigation Tabs */}
               <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 dark:border-slate-700 pb-3">
                 {[
-                  { id: 'journey', label: `User Journey & Purchases (${userJourneys.length})`, icon: FaUsers },
+                  { id: 'journey', label: `${isOnboarding ? 'User Journey & Sign-Ups' : isLeadOrVisit ? 'User Journey & Leads' : 'User Journey & Purchases'} (${userJourneys.length})`, icon: FaUsers },
                   { id: 'cta', label: `CTA Button Breakdown (${modalState?.ctaAnalytics?.total_clicks || 0})`, icon: FaMousePointer },
                   { id: 'runs', label: `Run History (${campaign.run_count || runHistory.length || 0}×)`, icon: FaHistory },
                   { id: 'delivery', label: `Delivery Logs (${deliveryLogs.length})`, icon: FaListAlt }
@@ -208,8 +230,8 @@ export default function CampaignFullDetailModal({ modalState, onClose, initialTa
                     <div className="flex flex-wrap items-center gap-1.5">
                       {[
                         { id: 'all', label: `All (${userJourneys.length})` },
-                        { id: 'bought', label: `Bought (${userJourneys.filter((u) => u.purchased).length})` },
-                        { id: 'clicked_not_bought', label: `Clicked CTA - Not Bought (${userJourneys.filter((u) => u.cta_click_count > 0 && !u.purchased).length})` },
+                        { id: 'bought', label: `${convertedLabel} (${userJourneys.filter((u) => u.purchased).length})` },
+                        { id: 'clicked_not_bought', label: `${notConvertedLabel} (${userJourneys.filter((u) => u.cta_click_count > 0 && !u.purchased).length})` },
                         { id: 'visited', label: `Visited Site (${userJourneys.filter((u) => u.visit_count > 0).length})` },
                         { id: 'failed', label: `Failed (${userJourneys.filter((u) => u.delivery_status === 'failed').length})` }
                       ].map((f) => (
@@ -248,7 +270,9 @@ export default function CampaignFullDetailModal({ modalState, onClose, initialTa
                           <th className="py-2.5 px-3">Delivery</th>
                           <th className="py-2.5 px-3">CTA Clicks &amp; Buttons</th>
                           <th className="py-2.5 px-3">What They Did (Actions &amp; Pages)</th>
-                          <th className="py-2.5 px-3">Purchase Status</th>
+                          <th className="py-2.5 px-3">
+                            {isOnboarding ? 'Onboarding Status' : isLeadOrVisit ? 'Lead Status' : 'Purchase Status'}
+                          </th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -330,8 +354,8 @@ export default function CampaignFullDetailModal({ modalState, onClose, initialTa
                               <td className="py-2.5 px-3 whitespace-nowrap">
                                 {u.purchased ? (
                                   <div className="space-y-1">
-                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black">
-                                      <FaCheckCircle className="w-2.5 h-2.5" /> BOUGHT
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black uppercase">
+                                      <FaCheckCircle className="w-2.5 h-2.5" /> {isOnboarding ? 'SIGNED UP' : isCoupon ? 'REDEEMED' : isLeadOrVisit ? 'SUBMITTED' : 'BOUGHT'}
                                     </span>
                                     {(u.orders || []).map((o) => (
                                       <div key={o.order_id} className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
@@ -341,7 +365,7 @@ export default function CampaignFullDetailModal({ modalState, onClose, initialTa
                                   </div>
                                 ) : (
                                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-[10px] font-bold">
-                                    <FaClock className="w-2.5 h-2.5" /> Not Purchased
+                                    <FaClock className="w-2.5 h-2.5" /> {isOnboarding ? 'Not Signed Up' : isLeadOrVisit ? 'Not Submitted' : 'Not Purchased'}
                                   </span>
                                 )}
                               </td>

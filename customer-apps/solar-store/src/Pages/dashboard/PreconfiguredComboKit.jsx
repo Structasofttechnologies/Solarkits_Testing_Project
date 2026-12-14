@@ -51,6 +51,15 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo=
   const [selectedCapacity, setSelectedCapacity] = useState(null);
   const [comparedKits, setComparedKits] = useState([]);
   const [isCompareDrawerOpen, setIsCompareDrawerOpen] = useState(false);
+
+  // Keep comparedKits in sync whenever availableKits refreshes (e.g. location/cluster change)
+  useEffect(() => {
+    setComparedKits((prev) =>
+      prev
+        .map((ck) => availableKits.find((ak) => ak.id === ck.id))
+        .filter(Boolean)
+    );
+  }, [availableKits]);
   const [viewMode, setViewMode] = useState("grid");
   const [expandedSections, setExpandedSections] = useState({
     capacity: true,
@@ -763,6 +772,10 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo=
       if (prev.length >= 4) {
         alert("You can compare up to 4 solar kits at a time.");
         return prev;
+      }
+      // When comparing a single kit that has multiple variants, open the Variant Comparison Drawer immediately
+      if (prev.length === 0 && Array.isArray(kit.variants) && kit.variants.length > 1) {
+        setIsCompareDrawerOpen(true);
       }
       return [...prev, kit];
     });

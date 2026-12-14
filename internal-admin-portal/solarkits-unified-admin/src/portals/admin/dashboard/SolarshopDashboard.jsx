@@ -235,6 +235,13 @@ const menus = [
                     badgeKey: "combo-kit-variants"
                 },
                 {
+                    name: "BOS Kit Groups",
+                    icon: <FaBoxes />,
+                    path: "/admin-panel/solar-shop/combokit-configurations/bos-kits",
+                    unique_id: "ADM_COMBO_KIT_VARIANTS",
+                    badgeKey: "bos-kits"
+                },
+                {
                     name: "Pincode Delivery Costs",
                     icon: <FaTruck />,
                     path: "/admin-panel/solar-shop/combokit-configurations/pincode-delivery-costs",

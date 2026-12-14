@@ -128,7 +128,8 @@ const getLeadMarketingMeta = async (req, res) => {
       tenderKits,
       coupons,
       warehouses,
-      websiteForms
+      websiteForms,
+      groupAreaAgg
     ] = await Promise.all([
       LeadPrimarySegment.find({ is_active: true }).sort({ sort_order: 1 }).lean(),
       LeadSubgroup.find({ deleted_at: null, is_active: true }).sort({ sort_order: 1, name: 1 }).lean(),
@@ -159,8 +160,53 @@ const getLeadMarketingMeta = async (req, res) => {
       GovtTenderKit ? GovtTenderKit.find({ deleted_at: null, is_active: true }).select('name tender_name scheme_name capacity state_name state_id price description').sort({ name: 1 }).limit(150).lean().catch(() => []) : [],
       OfferMaster ? OfferMaster.find({ deleted_at: null, is_active: true, $or: [{ offer_type: 'coupon' }, { coupon_code: { $ne: null } }] }).select('offer_name coupon_code discount_type discount_value end_date is_active').sort({ created_at: -1 }).lean().catch(() => []) : [],
       CompanyWarehouse ? CompanyWarehouse.find({ deleted_at: null, status_code: { $ne: 'inactive' } }).select('warehouse_name warehouse_code level_1 address').sort({ warehouse_name: 1 }).lean().catch(() => []) : [],
-      WebsiteFormMapping ? WebsiteFormMapping.find({}).select('form_name form_code target_url').lean().catch(() => []) : []
+      WebsiteFormMapping ? WebsiteFormMapping.find({}).select('form_name form_code target_url').lean().catch(() => []) : [],
+      LeadMaster.aggregate([
+        { $match: { deleted_at: null, is_archived: { $ne: true } } },
+        {
+          $project: {
+            state_name: 1,
+            cluster_name: 1,
+            district_name: 1,
+            groups: {
+              $setUnion: [
+                { $ifNull: ['$group_names', []] },
+                { $ifNull: ['$subgroup_names', []] }
+              ]
+            }
+          }
+        },
+        { $unwind: '$groups' },
+        { $match: { groups: { $nin: [null, ''] } } },
+        {
+          $group: {
+            _id: { $toLower: { $trim: { input: '$groups' } } },
+            states: { $addToSet: '$state_name' },
+            clusters: { $addToSet: '$cluster_name' },
+            districts: { $addToSet: '$district_name' }
+          }
+        }
+      ]).catch(() => [])
     ]);
+
+    const cleanAreaList = (arr, ignoreVals = []) =>
+      Array.from(
+        new Set(
+          (Array.isArray(arr) ? arr : [])
+            .map((v) => String(v || '').trim())
+            .filter((v) => v && !ignoreVals.includes(v.toLowerCase()))
+        )
+      );
+
+    const areaByGroupKey = new Map();
+    (Array.isArray(groupAreaAgg) ? groupAreaAgg : []).forEach((row) => {
+      if (!row?._id) return;
+      areaByGroupKey.set(String(row._id).trim().toLowerCase(), {
+        state_names: cleanAreaList(row.states, ['unspecified state', 'all']),
+        cluster_names: cleanAreaList(row.clusters, ['unassigned cluster', 'all']),
+        district_names: cleanAreaList(row.districts, ['unspecified district', 'all'])
+      });
+    });
 
     const kitsMap = new Map();
     [...(coreKits || []), ...(indiaKits || [])].forEach((k) => {
@@ -182,6 +228,16 @@ const getLeadMarketingMeta = async (req, res) => {
         mergedGroupsMap.set(name.toLowerCase(), { _id: name, name, source: 'uploaded' });
       }
     });
+
+    for (const [key, grpObj] of mergedGroupsMap.entries()) {
+      const areaMeta = areaByGroupKey.get(key) || { state_names: [], cluster_names: [], district_names: [] };
+      mergedGroupsMap.set(key, {
+        ...grpObj,
+        state_names: Array.from(new Set([...(grpObj.state_names || []), ...areaMeta.state_names])),
+        cluster_names: Array.from(new Set([...(grpObj.cluster_names || []), ...areaMeta.cluster_names])),
+        district_names: Array.from(new Set([...(grpObj.district_names || []), ...areaMeta.district_names]))
+      });
+    }
 
     const epcTypesList = (Array.isArray(lmUploadedEpcTypes) ? lmUploadedEpcTypes : [])
       .map((t) => String(t || '').trim())

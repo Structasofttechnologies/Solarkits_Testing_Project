@@ -788,7 +788,12 @@ const refresh_access_token = async (req, res) => {
 // ─── POST /logout ─────────────────────────────────────────────────────────────
 const logout = async (req, res) => {
   try {
-    res.clearCookie('refresh_token', buildClearCookieOptions(req));
+    const clearOpts = buildClearCookieOptions(req);
+    res.clearCookie('refresh_token', clearOpts);
+    res.clearCookie('access_token', clearOpts);
+    res.clearCookie('token', clearOpts);
+    res.clearCookie('epc_access_token', clearOpts);
+    res.clearCookie('epc_refresh_token', clearOpts);
     return res.status(200).json({ status: 'success', message: 'Logged out successfully.' });
   } catch (error) {
     console.error('Error in logout:', error);
