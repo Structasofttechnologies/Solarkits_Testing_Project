@@ -58,8 +58,8 @@ export default function Header({ isOpen, setIsOpen, isMobile, title = "Dashboard
         { icon: <HiUser />, name: "Profile", action: () => { navigate('/account-panel/profile') } },
         { icon: <MdSettings />, name: "Account Settings", action: () => { navigate('/account-panel/account-settings') } },
         {
-            icon: <MdLogout />, name: "Logout", action: () => {
-                dispatch(logout())
+            icon: <MdLogout />, name: "Logout", action: async () => {
+                await dispatch(logout());
                 window.location.href = '/login';
             }
         },

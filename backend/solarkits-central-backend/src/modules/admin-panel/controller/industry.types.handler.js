@@ -569,6 +569,9 @@ const list_kit_industry_mappings = async (req, res) => {
         kit_id: m.kit_id,
         kit_name: k.name || 'Combo Kit',
         kit_capacity: k.capacity || 0,
+        kit_image: k.kit_image || null,
+        selling_price_cached: k.selling_price_cached ?? null,
+        project_category_id: k.project_category_id || null,
         industry_type_id: m.industry_type_id?._id || m.industry_type_id,
         industry_name: m.industry_type_id?.name || 'Unknown Industry',
         industry_code: m.industry_type_id?.code || null,
@@ -586,6 +589,59 @@ const list_kit_industry_mappings = async (req, res) => {
     });
   } catch (error) {
     console.error('[industry.types] list_kit_industry_mappings error:', error);
+    return res.status(500).json({ status: 'error', message: 'Internal server error' });
+  }
+};
+
+const list_kit_industry_mappings_public = async (req, res) => {
+  try {
+    const { industry_type_id } = req.query;
+    const filter = { deleted_at: null, is_active: true };
+    if (industry_type_id && mongoose.Types.ObjectId.isValid(industry_type_id)) {
+      filter.industry_type_id = industry_type_id;
+    }
+
+    const [mappings, kits] = await Promise.all([
+      KitIndustryMap.find(filter)
+        .populate('industry_type_id', 'name code is_active')
+        .sort({ created_at: -1 })
+        .lean(),
+      ComboKit.find({ deleted_at: null, is_active: true })
+        .select('name capacity kit_image selling_price_cached project_category_id subcategory_id project_type_id solar_kit_id')
+        .sort({ name: 1 })
+        .lean()
+        .catch(() => []),
+    ]);
+
+    const kitMap = new Map(kits.map((k) => [String(k._id), k]));
+    const enrichedMappings = mappings
+      .filter((m) => kitMap.has(String(m.kit_id)) && m.industry_type_id?.is_active !== false)
+      .map((m) => {
+        const k = kitMap.get(String(m.kit_id));
+        return {
+          id: m._id,
+          kit_id: m.kit_id,
+          kit_name: k.name || 'Combo Kit',
+          kit_capacity: k.capacity || 0,
+          kit_image: k.kit_image || null,
+          selling_price_cached: k.selling_price_cached ?? null,
+          project_category_id: k.project_category_id || null,
+          subcategory_id: k.subcategory_id || null,
+          project_type_id: k.project_type_id || null,
+          industry_type_id: m.industry_type_id?._id || m.industry_type_id,
+          industry_name: m.industry_type_id?.name || 'Unknown Industry',
+          industry_code: m.industry_type_id?.code || null,
+        };
+      });
+
+    return res.json({
+      status: 'success',
+      data: {
+        mappings: enrichedMappings,
+      },
+    });
+  } catch (error) {
+    console.error('[industry.types] list_kit_industry_mappings_public error:', error);
     return res.status(500).json({ status: 'error', message: 'Internal server error' });
   }
 };
@@ -664,6 +720,7 @@ module.exports = {
   revoke_user_from_industry,
   list_user_industry_assignments,
   list_kit_industry_mappings,
+  list_kit_industry_mappings_public,
   map_kits_to_industry,
   unmap_kit_from_industry,
 };

@@ -598,11 +598,12 @@ const add_epc_office = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Invalid state or district ID.' });
     }
 
-    // If file was uploaded via multer
-    if (req.file) {
-      photo_url = `/uploads/epc_offices/${req.file.filename}`;
-    } else if (req.files && req.files.length > 0) {
-      photo_url = `/uploads/epc_offices/${req.files[0].filename}`;
+    // If file was uploaded via multer (Cloudinary sets file.path to secure_url; local fallback uses filename)
+    const uploadedPhoto = req.file || (Array.isArray(req.files) && req.files.length > 0 ? req.files[0] : null);
+    if (uploadedPhoto) {
+      photo_url = uploadedPhoto.path && String(uploadedPhoto.path).startsWith('http')
+        ? uploadedPhoto.path
+        : `/uploads/epc_offices/${uploadedPhoto.filename}`;
     }
 
     // Parse boolean
@@ -715,9 +716,12 @@ const update_epc_office = async (req, res) => {
     if (contact_phone !== undefined) office.contact_phone = contact_phone;
     if (is_active !== undefined) office.is_active = is_active;
 
-    // If file uploaded
-    if (req.file) {
-      office.photo_url = `/uploads/epc_offices/${req.file.filename}`;
+    // If file uploaded via multer (upload.any populates req.files)
+    const uploadedPhoto = req.file || (Array.isArray(req.files) && req.files.length > 0 ? req.files[0] : null);
+    if (uploadedPhoto) {
+      office.photo_url = uploadedPhoto.path && String(uploadedPhoto.path).startsWith('http')
+        ? uploadedPhoto.path
+        : `/uploads/epc_offices/${uploadedPhoto.filename}`;
     }
 
     if (is_home_office !== undefined) {

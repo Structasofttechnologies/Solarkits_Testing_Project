@@ -1,9 +1,10 @@
 const mongoose = require('mongoose');
 const { MarketingGroup } = require('../models');
-const { WarehouseComboKit: IndiaComboKit, EpcAccount, EPCLead } = require('../../models/india_solarshop_db');
+const { WarehouseComboKit: IndiaComboKit, EpcAccount, EPCLead, WebsiteEpcLead } = require('../../models/india_solarshop_db');
 const { WarehouseComboKit: CoreComboKit } = require('../../models/core_db');
 const { EpcCompany } = require('../../models/india_core_db');
 const { USER_DB } = require('../../config/databases');
+const { buildGeoAndClusterResolver } = require('./segmentGeo.service');
 
 const slugifyGroup = (name = '') =>
   String(name || '')
@@ -105,7 +106,105 @@ async function listAllGroups({ scope = 'all' } = {}) {
 
   const groups = await MarketingGroup.find(query).lean();
 
-  groups.sort((a, b) => {
+  // Aggregate distinct state/cluster/district coverage per group across LeadMaster, WebsiteEpcLead, and EpcCompany
+  const areaByGroupId = new Map();
+  const areaByGroupName = new Map();
+  const ensureBucket = (map, key) => {
+    if (!map.has(key)) {
+      map.set(key, { states: new Set(), clusters: new Set(), districts: new Set() });
+    }
+    return map.get(key);
+  };
+
+  try {
+    let LeadMaster = null;
+    try {
+      ({ LeadMaster } = require('../../lead-marketing/models'));
+    } catch (_) {
+      LeadMaster = null;
+    }
+
+    const [geoResolver, lmRows, webRows, compRows] = await Promise.all([
+      buildGeoAndClusterResolver().catch(() => null),
+      LeadMaster
+        ? LeadMaster.find({
+            deleted_at: null,
+            is_archived: { $ne: true },
+            $or: [{ 'group_names.0': { $exists: true } }, { 'subgroup_names.0': { $exists: true } }, { 'group_ids.0': { $exists: true } }]
+          })
+            .select('group_ids group_names subgroup_names state_name cluster_name district_name')
+            .lean()
+            .catch(() => [])
+        : [],
+      WebsiteEpcLead
+        ? WebsiteEpcLead.find({
+            deleted_at: null,
+            $or: [{ 'group_names.0': { $exists: true } }, { 'group_ids.0': { $exists: true } }]
+          })
+            .select('group_ids group_names state_name cluster_name district_name')
+            .lean()
+            .catch(() => [])
+        : [],
+      EpcCompany
+        ? EpcCompany.find({
+            deleted_at: null,
+            $or: [{ 'group_names.0': { $exists: true } }, { 'group_ids.0': { $exists: true } }]
+          })
+            .select('group_ids group_names state_name cluster_name district_name')
+            .lean()
+            .catch(() => [])
+        : []
+    ]);
+
+    const ignoreArea = new Set(['unspecified state', 'unassigned cluster', 'unspecified district', 'all', '']);
+    const recordRow = (row) => {
+      const rawSt = String(row.state_name || '').trim();
+      const rawDist = String(row.district_name || '').trim();
+      const rawClu = String(row.cluster_name || '').trim();
+
+      const resolved = geoResolver
+        ? geoResolver.resolve({ stateName: rawSt, districtName: rawDist })
+        : { state: rawSt, district: rawDist, cluster_name: rawClu };
+
+      const st = String(resolved?.state || rawSt || '').trim();
+      const dist = String(resolved?.district || rawDist || '').trim();
+      const clu = String(rawClu || resolved?.cluster_name || '').trim();
+
+      const addAreas = (bucket) => {
+        if (st && !ignoreArea.has(st.toLowerCase())) bucket.states.add(st);
+        if (clu && !ignoreArea.has(clu.toLowerCase())) bucket.clusters.add(clu);
+        if (dist && !ignoreArea.has(dist.toLowerCase())) bucket.districts.add(dist);
+      };
+
+      (row.group_ids || []).forEach((gid) => {
+        if (gid) addAreas(ensureBucket(areaByGroupId, String(gid)));
+      });
+      [...(row.group_names || []), ...(row.subgroup_names || [])].forEach((gn) => {
+        const key = String(gn || '').trim().toLowerCase();
+        if (key) addAreas(ensureBucket(areaByGroupName, key));
+      });
+    };
+
+    [...lmRows, ...webRows, ...compRows].forEach(recordRow);
+  } catch (areaErr) {
+    console.warn('[GroupCatalog] area aggregation skipped:', areaErr?.message || areaErr);
+  }
+
+  const enrichedGroups = groups.map((g) => {
+    const byIdBucket = g._id ? areaByGroupId.get(String(g._id)) : null;
+    const byNameBucket = g.name ? areaByGroupName.get(String(g.name).trim().toLowerCase()) : null;
+    const states = new Set([...(byIdBucket?.states || []), ...(byNameBucket?.states || [])]);
+    const clusters = new Set([...(byIdBucket?.clusters || []), ...(byNameBucket?.clusters || [])]);
+    const districts = new Set([...(byIdBucket?.districts || []), ...(byNameBucket?.districts || [])]);
+    return {
+      ...g,
+      state_names: Array.from(states),
+      cluster_names: Array.from(clusters),
+      district_names: Array.from(districts)
+    };
+  });
+
+  enrichedGroups.sort((a, b) => {
     if (a.group_type === 'kit' && b.group_type === 'kit') {
       return Number(a.kit_capacity_kw || 0) - Number(b.kit_capacity_kw || 0);
     }
@@ -114,7 +213,7 @@ async function listAllGroups({ scope = 'all' } = {}) {
     return String(a.name || '').localeCompare(String(b.name || ''));
   });
 
-  return groups;
+  return enrichedGroups;
 }
 
 /**

@@ -213,10 +213,12 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
     launchMode: 'immediate', // 'immediate' | 'scheduled'
     scheduledDate: '',
     scheduledTime: '',
-    repeatFrequency: 'weekly', // 'once' | 'daily' | 'weekly' | 'monthly'
+    enableRecurringSchedule: false,
+    repeatFrequency: 'once', // 'once' | 'daily' | 'weekly' | 'monthly'
     repeatDay: 'Monday',
     repeatTime: '10:30',
     stopOnGoalAchievement: true, // Smart suppression
+    enableAutoFollowUp: false,
     followUpTrigger: 'clicked_no_cart',
     followUpDelayValue: 2,
     followUpDelayUnit: 'days', // 'hours' | 'days'
@@ -400,7 +402,9 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
         const firstOwner = (resources.owners || [])[0];
 
         const firstEpcPurpose =
-          loadedPurposes.find((p) => !Array.isArray(p.applicable_panels) || p.applicable_panels.length === 0 || p.applicable_panels.includes('epc_marketing')) ||
+          (isLeadMarketingPanel
+            ? loadedPurposes.find((p) => ['store_visits', 'epc_onboarding', 'sales'].includes(p.purpose_id))
+            : loadedPurposes.find((p) => !Array.isArray(p.applicable_panels) || p.applicable_panels.length === 0 || p.applicable_panels.includes('epc_marketing'))) ||
           loadedPurposes[0] ||
           null;
 
@@ -465,27 +469,64 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
           const fromTerritory = searchParams.get('from_territory') === '1' || Boolean(tPrefill);
           if (fromTerritory) {
             appliedTerritoryPrefillRef.current = true;
+            const splitCsvParam = (val) =>
+              String(val || '')
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean);
+
             const stName = tPrefill?.state_name || searchParams.get('state_name') || '';
+            const stNamesRaw = stName ? [stName] : splitCsvParam(searchParams.get('state_names'));
             const clName = tPrefill?.cluster_name || searchParams.get('cluster_name') || '';
+            const clNamesRaw = clName ? [clName] : splitCsvParam(searchParams.get('cluster_names'));
             const distName = tPrefill?.district_name || searchParams.get('district_name') || '';
+            const distNamesRaw = distName ? [distName] : splitCsvParam(searchParams.get('district_names'));
             const epcTypeVal = tPrefill?.epc_type || searchParams.get('epc_type') || '';
             const grpVal = tPrefill?.group_name || tPrefill?.group || searchParams.get('group') || '';
             const recEmails = Array.isArray(tPrefill?.recipient_emails) ? tPrefill.recipient_emails : [];
 
-            const matchedStateNames = stName
-              ? (Array.isArray(resources.states) ? resources.states : [])
-                .filter((s) => String(s.name || '').trim().toLowerCase() === stName.trim().toLowerCase())
-                .map((s) => s.name)
+            const matchedGroupNames = grpVal
+              ? Array.from(new Set(
+                  loadedCatalogGroups
+                    .filter((g) => String(g.name || '').trim().toLowerCase() === grpVal.trim().toLowerCase())
+                    .map((g) => g.name)
+                ))
               : [];
-            const finalStates = matchedStateNames.length > 0 ? matchedStateNames : (stName ? [stName] : []);
+            const finalGroupNames = matchedGroupNames.length > 0 ? matchedGroupNames : (grpVal ? [grpVal] : []);
+
+            // If no explicit geo was passed but group(s) are prefilled in Lead Marketing, derive area from group metadata
+            let effectiveStatesRaw = stNamesRaw;
+            let effectiveClustersRaw = clNamesRaw;
+            let effectiveDistsRaw = distNamesRaw;
+            if (
+              isLeadMarketingPanel &&
+              effectiveStatesRaw.length === 0 &&
+              effectiveClustersRaw.length === 0 &&
+              effectiveDistsRaw.length === 0 &&
+              finalGroupNames.length > 0
+            ) {
+              const gLowerSet = new Set(finalGroupNames.map((g) => String(g).trim().toLowerCase()));
+              const matchedObjs = loadedCatalogGroups.filter((g) => gLowerSet.has(String(g.name || '').trim().toLowerCase()));
+              effectiveStatesRaw = Array.from(new Set(matchedObjs.flatMap((g) => g.state_names || [])));
+              effectiveClustersRaw = Array.from(new Set(matchedObjs.flatMap((g) => g.cluster_names || [])));
+              effectiveDistsRaw = Array.from(new Set(matchedObjs.flatMap((g) => g.district_names || [])));
+            }
+
+            const allStatesPool = Array.isArray(resources.states) ? resources.states : [];
+            const finalStates = effectiveStatesRaw.map((rawSt) => {
+              const hit = allStatesPool.find((s) => String(s.name || '').trim().toLowerCase() === rawSt.trim().toLowerCase());
+              return hit ? hit.name : rawSt;
+            });
 
             const matchedClusterIds = normClusters
               .filter((c) => {
-                if (clName && String(c.name || c.cluster_name || '').trim().toLowerCase() === clName.trim().toLowerCase()) {
+                if (effectiveClustersRaw.some((cl) => String(c.name || c.cluster_name || '').trim().toLowerCase() === cl.trim().toLowerCase())) {
                   return true;
                 }
-                if (!clName && distName && Array.isArray(c.districts)) {
-                  return c.districts.some((d) => String(d || '').trim().toLowerCase() === distName.trim().toLowerCase());
+                if (effectiveClustersRaw.length === 0 && effectiveDistsRaw.length > 0 && Array.isArray(c.districts)) {
+                  return c.districts.some((d) =>
+                    effectiveDistsRaw.some((dn) => String(d || '').trim().toLowerCase() === dn.trim().toLowerCase())
+                  );
                 }
                 return false;
               })
@@ -500,15 +541,6 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                 )
                 .map((t) => String(t._id))
               : [];
-
-            const matchedGroupNames = grpVal
-              ? Array.from(new Set(
-                  loadedCatalogGroups
-                    .filter((g) => String(g.name || '').trim().toLowerCase() === grpVal.trim().toLowerCase())
-                    .map((g) => g.name)
-                ))
-              : [];
-            const finalGroupNames = matchedGroupNames.length > 0 ? matchedGroupNames : (grpVal ? [grpVal] : []);
 
             const segMap = {
               registered: ['registered_epc'],
@@ -527,7 +559,7 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
               campaignName: prev.campaignName || (tPrefill?.label ? `${tPrefill.label} ${isLeadMarketingPanel ? 'Lead Campaign' : 'EPC Campaign'}` : ''),
               selectedStates: finalStates.length > 0 ? finalStates : prev.selectedStates,
               selectedClusterIds: matchedClusterIds.length > 0 ? matchedClusterIds : prev.selectedClusterIds,
-              selectedDistricts: distName ? [distName] : prev.selectedDistricts,
+              selectedDistricts: effectiveDistsRaw.length > 0 ? effectiveDistsRaw : prev.selectedDistricts,
               selectedEpcTypes: matchedEpcTypes.length > 0 ? matchedEpcTypes : prev.selectedEpcTypes,
               selectedGroupNames: finalGroupNames.length > 0 ? finalGroupNames : prev.selectedGroupNames,
               selectedIndustryIds: prefillIndIds.length > 0 ? prefillIndIds : prev.selectedIndustryIds,
@@ -609,9 +641,16 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                   : prev.customCreative,
                 targetKitCount: Number(cmp.target_conversions ?? prev.targetKitCount),
                 targetLeads: Number(cmp.target_leads ?? prev.targetLeads),
-                repeatFrequency: cmp.send_mode === 'one_time' ? 'once' : cmp.repeat_frequency || prev.repeatFrequency,
+                launchMode: cmp.status === 'scheduled' ? 'scheduled' : prev.launchMode,
+                scheduledDate: cmp.start_date ? new Date(cmp.start_date).toISOString().slice(0, 10) : prev.scheduledDate,
+                scheduledTime: cmp.start_date ? new Date(cmp.start_date).toTimeString().slice(0, 5) : prev.scheduledTime,
+                enableRecurringSchedule: cmp.send_mode === 'recurring',
+                repeatFrequency: cmp.send_mode === 'one_time' ? 'once' : cmp.repeat_frequency || 'weekly',
+                repeatDay: cmp.repeat_day || prev.repeatDay,
                 repeatTime: cmp.send_time || prev.repeatTime,
-                stopOnGoalAchievement: cmp.stop_on_purchase ?? prev.stopOnGoalAchievement
+                stopOnGoalAchievement: cmp.stop_on_purchase ?? prev.stopOnGoalAchievement,
+                enableAutoFollowUp: Array.isArray(cmp.followup_rules) && cmp.followup_rules.some((r) => r.is_active !== false),
+                followUpDelayValue: cmp.followup_rules?.[0]?.delay_days ?? prev.followUpDelayValue
               }));
             }
           } catch (editErr) {
@@ -992,16 +1031,77 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
     });
   };
 
+  const resolveAreasForGroups = (groupNamesList) => {
+    const gSet = new Set((groupNamesList || []).map((g) => String(g || '').trim().toLowerCase()));
+    const matchedGroups = groupsCatalogList.filter((g) => gSet.has(String(g.name || '').trim().toLowerCase()));
+    const rawStates = Array.from(new Set(matchedGroups.flatMap((g) => g.state_names || [])));
+    const rawClusters = Array.from(new Set(matchedGroups.flatMap((g) => g.cluster_names || [])));
+    const rawDistricts = Array.from(new Set(matchedGroups.flatMap((g) => g.district_names || [])));
+
+    const matchedClusters = clustersList.filter((c) => {
+      const cName = String(c.name || c.cluster_name || '').trim().toLowerCase();
+      const cCode = String(c.cluster_code || '').trim().toLowerCase();
+      if (rawClusters.some((rc) => {
+        const t = rc.trim().toLowerCase();
+        return (cName && t === cName) || (cCode && t === cCode);
+      })) return true;
+      if (rawDistricts.length > 0 && Array.isArray(c.districts)) {
+        return c.districts.some((d) =>
+          rawDistricts.some((rd) => String(d || '').trim().toLowerCase() === rd.trim().toLowerCase())
+        );
+      }
+      return false;
+    });
+
+    const nextClusterIds = matchedClusters.map((c) => String(c.cluster_code || c.id || c._id));
+    const derivedStatesFromClusters = matchedClusters
+      .map((c) => String(c.state || c.state_name || '').trim())
+      .filter(Boolean);
+
+    const combinedRawStates = Array.from(new Set([...rawStates, ...derivedStatesFromClusters]));
+    const statesPool = activeStatesList.length > 0 ? activeStatesList : marketingStates;
+    const nextStates = combinedRawStates.map((st) => {
+      const hit = statesPool.find((s) => String(s?.name || s || '').trim().toLowerCase() === st.trim().toLowerCase());
+      return hit ? (hit.name || hit) : st;
+    });
+
+    return { nextStates, nextClusterIds, nextDistricts: rawDistricts };
+  };
+
   const handleToggleGroupName = (groupName) => {
     if (!groupName) return;
     setFormData((prev) => {
       const current = prev.selectedGroupNames || [];
       const exists = current.includes(groupName);
+      const nextGroups = exists ? current.filter((g) => g !== groupName) : [...current, groupName];
+      if (nextGroups.length === 0) {
+        return {
+          ...prev,
+          selectedGroupNames: [],
+          selectedStates: [],
+          selectedClusterIds: [],
+          selectedDistricts: []
+        };
+      }
+      const { nextStates, nextClusterIds, nextDistricts } = resolveAreasForGroups(nextGroups);
       return {
         ...prev,
-        selectedGroupNames: exists ? current.filter((g) => g !== groupName) : [...current, groupName]
+        selectedGroupNames: nextGroups,
+        selectedStates: nextStates,
+        selectedClusterIds: nextClusterIds,
+        selectedDistricts: nextDistricts
       };
     });
+  };
+
+  const handleClearGroupNames = () => {
+    setFormData((prev) => ({
+      ...prev,
+      selectedGroupNames: [],
+      selectedStates: [],
+      selectedClusterIds: [],
+      selectedDistricts: []
+    }));
   };
 
   // Toggle uploaded/website Lead Source selection
@@ -1402,9 +1502,22 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
         status: mode === 'scheduled' ? 'scheduled' : 'draft',
         launch_immediately: mode === 'launch',
         start_date: startDateIso,
-        send_mode: formData.repeatFrequency === 'once' ? 'one_time' : 'recurring',
+        send_mode: formData.enableRecurringSchedule && formData.repeatFrequency !== 'once' ? 'recurring' : 'one_time',
         repeat_frequency: ['daily', 'weekly', 'monthly'].includes(formData.repeatFrequency) ? formData.repeatFrequency : 'weekly',
+        repeat_day: formData.repeatDay || 'Monday',
         send_time: formData.repeatTime || '10:30',
+        followup_rules: formData.enableAutoFollowUp
+          ? [{
+              condition: ['epc_onboarding', 'lead_generation', 'store_visits'].includes(formData.objective)
+                ? 'form_not_submitted'
+                : 'clicked_no_cart',
+              delay_days: formData.followUpDelayUnit === 'hours'
+                ? Math.max(0.1, Number(formData.followUpDelayValue || 24) / 24)
+                : Number(formData.followUpDelayValue || 2),
+              channel: ch === 'whatsapp' ? 'whatsapp' : 'email',
+              is_active: true
+            }]
+          : [],
         stop_on_purchase: Boolean(formData.stopOnGoalAchievement),
         stop_on_target_reached: Boolean(formData.stopOnGoalAchievement),
         destination_url: formData.destinationUrl || 'https://solarkits.in',
@@ -2275,7 +2388,7 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                     {(formData.selectedGroupNames || []).length > 0 && (
                       <button
                         type="button"
-                        onClick={() => setFormData((prev) => ({ ...prev, selectedGroupNames: [] }))}
+                        onClick={handleClearGroupNames}
                         className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200 cursor-pointer shrink-0"
                       >
                         Clear Groups ({formData.selectedGroupNames.length})
@@ -3591,60 +3704,107 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5 uppercase tracking-wider">
-                Launch Execution Mode
-              </label>
-              <select
-                value={formData.launchMode}
-                onChange={(e) => setFormData({ ...formData, launchMode: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold"
-              >
-                <option value="immediate">Immediate Dispatch on Launch</option>
-                <option value="scheduled">Scheduled Date & Time</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5 uppercase tracking-wider">
-                Repeat Frequency
-              </label>
-              <select
-                value={formData.repeatFrequency}
-                onChange={(e) => setFormData({ ...formData, repeatFrequency: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold"
-              >
-                <option value="once">One-Time Broadcast Only</option>
-                <option value="weekly">Weekly Repeat Blast</option>
-                <option value="monthly">Monthly Repeat Blast</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5 uppercase tracking-wider">
-                Preferred Blast Day & Time
-              </label>
-              <div className="flex gap-2">
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5 uppercase tracking-wider">
+                  Launch Execution Mode
+                </label>
                 <select
-                  value={formData.repeatDay}
-                  disabled={formData.repeatFrequency === 'once'}
-                  onChange={(e) => setFormData({ ...formData, repeatDay: e.target.value })}
-                  className="w-1/2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold disabled:opacity-45 disabled:cursor-not-allowed"
+                  value={formData.launchMode}
+                  onChange={(e) => {
+                    const nextMode = e.target.value;
+                    setFormData({
+                      ...formData,
+                      launchMode: nextMode,
+                      ...(nextMode === 'immediate' ? { enableRecurringSchedule: false, repeatFrequency: 'once' } : {})
+                    });
+                  }}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold"
                 >
-                  {['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map(d => (
-                    <option key={d} value={d}>{d}</option>
-                  ))}
+                  <option value="immediate">Immediate Dispatch on Launch</option>
+                  <option value="scheduled">Scheduled Date & Time</option>
                 </select>
-                <input
-                  type="time"
-                  value={formData.repeatTime}
-                  disabled={formData.repeatFrequency === 'once'}
-                  onChange={(e) => setFormData({ ...formData, repeatTime: e.target.value })}
-                  className="w-1/2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold disabled:opacity-45 disabled:cursor-not-allowed"
-                />
+              </div>
+
+              {/* Recurring Schedule Toggle */}
+              <div className="flex items-center justify-between p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/40">
+                <div>
+                  <span className="text-xs font-bold text-slate-800 dark:text-slate-100 block">
+                    Recurring Blast Schedule
+                  </span>
+                  <span className="text-[11px] text-slate-500">
+                    {formData.enableRecurringSchedule
+                      ? 'Repeat frequency & blast day/time enabled'
+                      : 'Off (One-time dispatch; no repeat schedule needed)'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={formData.enableRecurringSchedule}
+                  onClick={() =>
+                    setFormData((prev) => ({
+                      ...prev,
+                      enableRecurringSchedule: !prev.enableRecurringSchedule,
+                      repeatFrequency: !prev.enableRecurringSchedule && prev.repeatFrequency === 'once' ? 'weekly' : prev.repeatFrequency
+                    }))
+                  }
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ${
+                    formData.enableRecurringSchedule ? 'bg-indigo-600' : 'bg-slate-300 dark:bg-slate-600'
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition duration-200 ${
+                      formData.enableRecurringSchedule ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
               </div>
             </div>
+
+            {formData.enableRecurringSchedule && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-xl bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-200 dark:border-indigo-800">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5 uppercase tracking-wider">
+                    Repeat Frequency
+                  </label>
+                  <select
+                    value={formData.repeatFrequency}
+                    onChange={(e) => setFormData({ ...formData, repeatFrequency: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
+                  >
+                    <option value="daily">Daily Repeat Blast</option>
+                    <option value="weekly">Weekly Repeat Blast</option>
+                    <option value="monthly">Monthly Repeat Blast</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5 uppercase tracking-wider">
+                    Preferred Blast Day & Time
+                  </label>
+                  <div className="flex gap-2">
+                    <select
+                      value={formData.repeatDay}
+                      disabled={formData.repeatFrequency === 'daily'}
+                      onChange={(e) => setFormData({ ...formData, repeatDay: e.target.value })}
+                      className="w-1/2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      {['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map(d => (
+                        <option key={d} value={d}>{d}</option>
+                      ))}
+                    </select>
+                    <input
+                      type="time"
+                      value={formData.repeatTime}
+                      onChange={(e) => setFormData({ ...formData, repeatTime: e.target.value })}
+                      className="w-1/2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           {formData.launchMode === 'scheduled' && (
@@ -3704,28 +3864,60 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
             </label>
           </div>
 
-          {/* Follow-up triggers */}
-          <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/30 border border-slate-200 dark:border-slate-700 space-y-2">
-            <span className="text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider block">
-              Automated Dynamic Follow-up Timing
-            </span>
-            <div className="flex items-center gap-3">
-              <span className="text-xs text-slate-500">If clicked but cart abandoned, re-trigger after:</span>
-              <input
-                type="number"
-                value={formData.followUpDelayValue}
-                onChange={(e) => setFormData({ ...formData, followUpDelayValue: e.target.value })}
-                className="w-20 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold"
-              />
-              <select
-                value={formData.followUpDelayUnit}
-                onChange={(e) => setFormData({ ...formData, followUpDelayUnit: e.target.value })}
-                className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold"
+          {/* Follow-up triggers (Objective-relevant + Toggle) */}
+          <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/30 border border-slate-200 dark:border-slate-700 space-y-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <span className="text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider block">
+                  Automated Dynamic Follow-up Timing
+                </span>
+                <span className="text-[11px] text-slate-500">
+                  {formData.enableAutoFollowUp
+                    ? 'Follow-up re-trigger is active for non-converted clickers'
+                    : 'Off (No automated follow-up re-trigger on this broadcast)'}
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={formData.enableAutoFollowUp}
+                onClick={() => setFormData((prev) => ({ ...prev, enableAutoFollowUp: !prev.enableAutoFollowUp }))}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ${
+                  formData.enableAutoFollowUp ? 'bg-indigo-600' : 'bg-slate-300 dark:bg-slate-600'
+                }`}
               >
-                <option value="hours">Hours</option>
-                <option value="days">Days</option>
-              </select>
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition duration-200 ${
+                    formData.enableAutoFollowUp ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
             </div>
+
+            {formData.enableAutoFollowUp && (
+              <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
+                <span className="text-xs text-slate-600 dark:text-slate-300">
+                  {['epc_onboarding', 'lead_generation', 'store_visits'].includes(formData.objective)
+                    ? 'If clicked CTA but did not complete signup / form, re-trigger after:'
+                    : 'If clicked but cart abandoned, re-trigger after:'}
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  value={formData.followUpDelayValue}
+                  onChange={(e) => setFormData({ ...formData, followUpDelayValue: e.target.value })}
+                  className="w-20 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
+                />
+                <select
+                  value={formData.followUpDelayUnit}
+                  onChange={(e) => setFormData({ ...formData, followUpDelayUnit: e.target.value })}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
+                >
+                  <option value="hours">Hours</option>
+                  <option value="days">Days</option>
+                </select>
+              </div>
+            )}
           </div>
         </div>
       )}

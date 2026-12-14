@@ -94,8 +94,8 @@ export default function Header({ isOpen, setIsOpen, isMobile, title = "Dashboard
         { icon: <HiUserAdd />, name: "Create Users", action: () => { navigate('/admin-panel/create-users') } },
         { icon: <MdSettings />, name: "Account Settings", action: () => { navigate('/admin-panel/account-settings') } },
         {
-            icon: <MdLogout />, name: "Logout", action: () => {
-                dispatch(logout())
+            icon: <MdLogout />, name: "Logout", action: async () => {
+                await dispatch(logout());
                 window.location.href = getAuthPortalUrl();
             }
         },

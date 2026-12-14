@@ -268,9 +268,9 @@ export default function PoQuoteRequestModal({ isOpen, onClose, kit, defaultQuant
                     type="number"
                     min="1"
                     required
+                    readOnly
                     value={form.expected_quantity}
-                    onChange={(e) => setForm({ ...form, expected_quantity: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg bg-bg border border-border font-bold text-primary"
+                    className="w-full px-3 py-2 rounded-lg bg-surface-hover border border-border font-bold text-primary cursor-not-allowed"
                   />
                 </div>
                 <div>

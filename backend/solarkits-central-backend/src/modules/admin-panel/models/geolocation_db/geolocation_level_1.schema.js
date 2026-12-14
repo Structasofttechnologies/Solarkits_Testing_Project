@@ -10,5 +10,8 @@ const schema = new mongoose.Schema({
   created_at:     { type: Date, default: Date.now },
 }, { collection: 'geolocation_level_1', timestamps: false, toJSON: { virtuals: true }, toObject: { virtuals: true } });
 
+const { attachGeoNameHooks } = require('../../../../utils/geoNormalize.util');
+attachGeoNameHooks(schema, ['name']);
+
 schema.virtual('id').get(function () { return this._id; });
 module.exports = geolocation_db.model('geolocation_level_1', schema);

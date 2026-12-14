@@ -47,8 +47,11 @@ async function mapGeoToMasters({ countryName, regionName, cityName }) {
   let clusterName = null;
   const cleanCity = cityName ? String(cityName).trim() : null;
 
-  try {
-    const { GeoLevel1, GeoLevel2, Cluster } = require('../../models/geolocation_db');
+  const isIndiaOrUnknown = !countryName || /^india$/i.test(String(countryName).trim());
+
+  if (isIndiaOrUnknown) {
+    try {
+      const { GeoLevel1, GeoLevel2, Cluster } = require('../../models/geolocation_db');
     let stDoc = null;
     if (stateName && GeoLevel1) {
       const escapedState = String(stateName).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -104,8 +107,9 @@ async function mapGeoToMasters({ countryName, regionName, cityName }) {
       const clDoc = await Cluster.findById(dtDoc.cluster).select('name cluster_name').lean();
       if (clDoc) clusterName = clDoc.cluster_name || clDoc.name || null;
     }
-  } catch (_) {
-    // Non-fatal: keep raw resolved names
+    } catch (_) {
+      // Non-fatal: keep raw resolved names
+    }
   }
 
   return {
