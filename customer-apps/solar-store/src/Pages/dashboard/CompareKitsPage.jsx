@@ -85,11 +85,10 @@ export default function CompareKitsPage() {
                 key={kid}
                 type="button"
                 onClick={() => toggleKit(kid)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                  active
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${active
                     ? "bg-primary text-white border-primary"
                     : "bg-surface-hover text-text-primary border-border hover:border-primary/50"
-                }`}
+                  }`}
               >
                 {active ? <FiCheck /> : <FiPlus />}
                 <span>{k.name}</span>
@@ -186,13 +185,12 @@ export default function CompareKitsPage() {
                 <td className="p-4 font-bold text-text-secondary">Action</td>
                 {effectiveSelected.map((k) => (
                   <td key={String(k._id || k.id)} className="p-4">
-                    <button
-                      type="button"
-                      onClick={() => navigate("/shop")}
+                    <Link
+                      to="/shop"
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-primary text-white font-bold text-xs hover:opacity-90 cursor-pointer"
                     >
                       <FiShoppingBag /> View in Store
-                    </button>
+                    </Link>
                   </td>
                 ))}
               </tr>
