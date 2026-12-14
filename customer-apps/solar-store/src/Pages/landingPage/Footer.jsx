@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import axios from "axios";
 import EpcBulkLeadForm from "../../Components/EpcBulkLeadForm";
 import {
@@ -19,7 +19,6 @@ const SHOP_LINKS = [
 ];
 
 export default function Footer({ footerConfig }) {
-  const navigate = useNavigate();
   const [newsletterEmail, setNewsletterEmail] = useState("");
   const [newsletterMsg, setNewsletterMsg] = useState(null);
   const [subscribing, setSubscribing] = useState(false);
@@ -137,15 +136,14 @@ export default function Footer({ footerConfig }) {
               {shopLinks.map((link, idx) => {
                 const label = typeof link === "string" ? link : link.label;
                 return (
-                  <button
+                  <Link
                     key={label || idx}
-                    type="button"
-                    onClick={() => navigate("/shop")}
+                    to="/shop"
                     className="group inline-flex items-center gap-2 text-sm text-white/60 transition-colors hover:text-white cursor-pointer"
                   >
                     <span className="h-px w-0 bg-accent transition-all duration-300 group-hover:w-3" />
                     {label}
-                  </button>
+                  </Link>
                 );
               })}
             </nav>
@@ -160,15 +158,14 @@ export default function Footer({ footerConfig }) {
                 { label: "Refund Policy", path: "/refund-policy" },
                 { label: "Shipping Policy", path: "/shipping-policy" },
               ].map((item) => (
-                <button
+                <Link
                   key={item.path}
-                  type="button"
-                  onClick={() => navigate(item.path)}
+                  to={item.path}
                   className="group inline-flex items-center gap-2 text-sm text-white/60 transition-colors hover:text-white cursor-pointer"
                 >
                   <span className="h-px w-0 bg-accent transition-all duration-300 group-hover:w-3" />
                   {item.label}
-                </button>
+                </Link>
               ))}
             </nav>
           </div>
@@ -208,37 +205,33 @@ export default function Footer({ footerConfig }) {
             <span>{copyright}</span>
             <span className="hidden sm:inline text-white/20">•</span>
             <div className="flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                onClick={() => navigate("/privacy-policy")}
+              <Link
+                to="/privacy-policy"
                 className="hover:text-white transition-colors cursor-pointer"
               >
                 Privacy Policy
-              </button>
+              </Link>
               <span className="text-white/20">|</span>
-              <button
-                type="button"
-                onClick={() => navigate("/terms-of-service")}
+              <Link
+                to="/terms-of-service"
                 className="hover:text-white transition-colors cursor-pointer"
               >
                 Terms of Service
-              </button>
+              </Link>
               <span className="text-white/20">|</span>
-              <button
-                type="button"
-                onClick={() => navigate("/refund-policy")}
+              <Link
+                to="/refund-policy"
                 className="hover:text-white transition-colors cursor-pointer"
               >
                 Refund Policy
-              </button>
+              </Link>
               <span className="text-white/20">|</span>
-              <button
-                type="button"
-                onClick={() => navigate("/shipping-policy")}
+              <Link
+                to="/shipping-policy"
                 className="hover:text-white transition-colors cursor-pointer"
               >
                 Shipping Policy
-              </button>
+              </Link>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2" aria-label="Payment methods">

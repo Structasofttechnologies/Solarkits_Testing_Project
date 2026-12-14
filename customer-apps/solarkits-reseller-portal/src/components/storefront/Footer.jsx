@@ -32,9 +32,7 @@ export default function Footer({ onOpenLeadModal, footerConfig }) {
   const disclaimer = footerConfig?.disclaimer || "Regulatory & Statutory Disclaimer: Solarkits is a registered B2B e-commerce platform and equipment fulfillment provider for authorized dealers, EPC contractors, and franchisees. Revenue figures, margins, and generation estimates shown on this website are illustrative and depend on territory, sales volume, product mix, margins, operating costs, and business performance. Solarkits does not guarantee revenue or profit. PM Surya Ghar Muft Bijli Yojana subsidies are disbursed directly by the Government of India / State DISCOMs subject to applicant eligibility and DISCOM technical feasibility.";
   const copyright = footerConfig?.copyright_text || "© 2026 Solarkits Platform India. All Rights Reserved. Position: One-Stop Solar Business Platform.";
 
-  const handleWhatsApp = () => {
-    window.open(`https://wa.me/${whatsappNum}?text=Hello%20SolarKits,%20I%20want%20to%20inquire%20about%20Solarkits.`, "_blank");
-  };
+  const whatsappHref = `https://wa.me/${whatsappNum}?text=Hello%20SolarKits,%20I%20want%20to%20inquire%20about%20Solarkits.`;
 
   return (
     <footer className="bg-slate-50 text-slate-900 relative overflow-hidden border-t border-slate-200 pb-20 md:pb-0">
@@ -87,22 +85,22 @@ export default function Footer({ onOpenLeadModal, footerConfig }) {
             </h4>
             <ul className="space-y-2 text-xs text-slate-600">
               <li>
-                <a href="#store-availability" className="hover:text-[#253880] transition-colors">
+                <a href="/#store-availability" className="hover:text-[#253880] transition-colors">
                   Territory Checker
                 </a>
               </li>
               <li>
-                <a href="#eligibility-checker" className="hover:text-[#253880] transition-colors">
+                <Link to="/eligibility" className="hover:text-[#253880] transition-colors">
                   Eligibility Checker
-                </a>
+                </Link>
               </li>
               <li>
-                <a href="#franchise-plans" className="hover:text-[#253880] transition-colors">
+                <a href="/#franchise-plans" className="hover:text-[#253880] transition-colors">
                   Franchise Plans
                 </a>
               </li>
               <li>
-                <a href="#dealer-support" className="hover:text-[#253880] transition-colors">
+                <a href="/#dealer-support" className="hover:text-[#253880] transition-colors">
                   Dealer & EPC Support
                 </a>
               </li>
@@ -135,13 +133,15 @@ export default function Footer({ onOpenLeadModal, footerConfig }) {
             </div>
 
             <div className="pt-2 flex items-center gap-2">
-              <button
-                onClick={handleWhatsApp}
+              <a
+                href={whatsappHref}
+                target="_blank"
+                rel="noopener noreferrer"
                 className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
               >
                 <FiMessageSquare />
                 <span>{whatsappBtnText}</span>
-              </button>
+              </a>
 
               <button
                 onClick={() => onOpenLeadModal && onOpenLeadModal({ requiredConfig: "Footer Consultation" }, "bulk_price")}

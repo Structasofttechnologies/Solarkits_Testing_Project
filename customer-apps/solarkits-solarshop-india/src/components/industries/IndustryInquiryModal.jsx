@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   FiX,
@@ -64,7 +64,7 @@ export default function IndustryInquiryModal({
           }
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   const [submitted, setSubmitted] = useState(false);

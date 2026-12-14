@@ -28,4 +28,12 @@
     <loc>https://store.solarkits.in/store-locator</loc>
     <priority>0.6</priority>
   </url>
+  <url>
+    <loc>https://store.solarkits.in/compare</loc>
+    <priority>0.6</priority>
+  </url>
+  <url>
+    <loc>https://store.solarkits.in/epc-lead-form</loc>
+    <priority>0.6</priority>
+  </url>
 </urlset>

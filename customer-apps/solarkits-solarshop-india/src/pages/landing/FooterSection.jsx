@@ -1,4 +1,4 @@
-import { useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import logo from "../../assets/images/logo.png";
 import { FiLinkedin, FiTwitter, FiFacebook, FiInstagram, FiPhone, FiMail, FiMapPin } from "react-icons/fi";
 
@@ -13,10 +13,10 @@ const POLICY_LINKS = [
   { label: "Privacy Policy", path: "/privacy-policy" },
   { label: "User Policy & Terms", path: "/terms-of-service" },
   { label: "Refund & Cancellation", path: "/refund-policy" },
+  { label: "Shipping Policy", path: "/shipping-policy" },
 ];
 
 export default function FooterSection({ footerConfig }) {
-  const navigate = useNavigate();
   const currentYear = new Date().getFullYear();
 
   const description =
@@ -202,9 +202,9 @@ export default function FooterSection({ footerConfig }) {
           }}
         >
           {POLICY_LINKS.map((link) => (
-            <button
+            <Link
               key={link.path}
-              onClick={() => navigate(link.path)}
+              to={link.path}
               style={{
                 background: "none",
                 border: "none",
@@ -226,82 +226,82 @@ export default function FooterSection({ footerConfig }) {
               }}
             >
               {link.label}
-            </button>
+            </Link>
           ))}
         </div>
 
         {/* Social Icons Bar (URLs to be wired when social pages are live) */}
-          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: "14px", marginBottom: "32px" }}>
-            {SOCIAL_ICONS.map(({ icon: Icon, label, color, url }) => (
-              <a
-                key={label}
-                href={url || undefined}
-                target={url ? "_blank" : undefined}
-                rel={url ? "noopener noreferrer" : undefined}
-                aria-label={label}
-                title={url ? label : `${label} (Coming Soon)`}
-                onClick={(e) => { if (!url) e.preventDefault(); }}
-                style={{
-                  width: "44px",
-                  height: "44px",
-                  borderRadius: "12px",
-                  background: "rgba(255, 255, 255, 0.06)",
-                  border: "1px solid rgba(255, 255, 255, 0.12)",
-                  color: "rgba(255, 255, 255, 0.7)",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  cursor: url ? "pointer" : "default",
-                  transition: "all 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
-                  fontSize: "1.1rem",
-                  boxShadow: "0 4px 12px rgba(0, 0, 0, 0.2)",
-                  textDecoration: "none",
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.background = `${color}30`;
-                  e.currentTarget.style.borderColor = color;
-                  e.currentTarget.style.color = "#ffffff";
-                  e.currentTarget.style.transform = "translateY(-3px)";
-                  e.currentTarget.style.boxShadow = `0 8px 20px ${color}50`;
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background = "rgba(255, 255, 255, 0.06)";
-                  e.currentTarget.style.borderColor = "rgba(255, 255, 255, 0.12)";
-                  e.currentTarget.style.color = "rgba(255, 255, 255, 0.7)";
-                  e.currentTarget.style.transform = "translateY(0)";
-                  e.currentTarget.style.boxShadow = "0 4px 12px rgba(0, 0, 0, 0.2)";
-                }}
-              >
-                <Icon />
-              </a>
-            ))}
-          </div>
-
-          {/* Bottom Minimal Copyright Bar */}
-          <div
-            style={{
-              width: "100%",
-              borderTop: "1px solid rgba(255, 255, 255, 0.08)",
-              paddingTop: "20px",
-              display: "flex",
-              justifyContent: "center",
-              alignItems: "center",
-            }}
-          >
-            <p
+        <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: "14px", marginBottom: "32px" }}>
+          {SOCIAL_ICONS.map(({ icon: Icon, label, color, url }) => (
+            <a
+              key={label}
+              href={url || undefined}
+              target={url ? "_blank" : undefined}
+              rel={url ? "noopener noreferrer" : undefined}
+              aria-label={label}
+              title={url ? label : `${label} (Coming Soon)`}
+              onClick={(e) => { if (!url) e.preventDefault(); }}
               style={{
-                color: "rgba(255, 255, 255, 0.45)",
-                fontSize: "0.85rem",
-                fontWeight: 500,
-                letterSpacing: "0.02em",
-                margin: 0,
-                textAlign: "center",
+                width: "44px",
+                height: "44px",
+                borderRadius: "12px",
+                background: "rgba(255, 255, 255, 0.06)",
+                border: "1px solid rgba(255, 255, 255, 0.12)",
+                color: "rgba(255, 255, 255, 0.7)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                cursor: url ? "pointer" : "default",
+                transition: "all 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
+                fontSize: "1.1rem",
+                boxShadow: "0 4px 12px rgba(0, 0, 0, 0.2)",
+                textDecoration: "none",
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.background = `${color}30`;
+                e.currentTarget.style.borderColor = color;
+                e.currentTarget.style.color = "#ffffff";
+                e.currentTarget.style.transform = "translateY(-3px)";
+                e.currentTarget.style.boxShadow = `0 8px 20px ${color}50`;
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.background = "rgba(255, 255, 255, 0.06)";
+                e.currentTarget.style.borderColor = "rgba(255, 255, 255, 0.12)";
+                e.currentTarget.style.color = "rgba(255, 255, 255, 0.7)";
+                e.currentTarget.style.transform = "translateY(0)";
+                e.currentTarget.style.boxShadow = "0 4px 12px rgba(0, 0, 0, 0.2)";
               }}
             >
-              {copyrightText}
-            </p>
-          </div>
+              <Icon />
+            </a>
+          ))}
         </div>
+
+        {/* Bottom Minimal Copyright Bar */}
+        <div
+          style={{
+            width: "100%",
+            borderTop: "1px solid rgba(255, 255, 255, 0.08)",
+            paddingTop: "20px",
+            display: "flex",
+            justifyContent: "center",
+            alignItems: "center",
+          }}
+        >
+          <p
+            style={{
+              color: "rgba(255, 255, 255, 0.45)",
+              fontSize: "0.85rem",
+              fontWeight: 500,
+              letterSpacing: "0.02em",
+              margin: 0,
+              textAlign: "center",
+            }}
+          >
+            {copyrightText}
+          </p>
+        </div>
+      </div>
     </footer>
   );
 }
