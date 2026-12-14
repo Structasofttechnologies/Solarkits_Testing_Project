@@ -139,22 +139,31 @@ async function previewPoTerms({ kit_id, quantity, franchisee_id, state_id }) {
  * Fetch active Government Tender / Scheme names from govt_tender_kits for PO Quote dropdown.
  */
 async function listGovtTenderSchemes({ state_id, combo_kit_id } = {}) {
-  const query = { is_active: true, deleted_at: null };
-  if (state_id && mongoose.Types.ObjectId.isValid(state_id)) {
-    query.state_id = state_id;
+  // Strictly scope govt tenders to the EPC/storefront's selected state (never fall back to All India or other states)
+  if (!state_id || !mongoose.Types.ObjectId.isValid(state_id)) {
+    return [];
   }
+
+  const baseQuery = {
+    state_id: new mongoose.Types.ObjectId(state_id),
+    is_active: true,
+    deleted_at: null,
+  };
+
+  let docs = [];
   if (combo_kit_id && mongoose.Types.ObjectId.isValid(combo_kit_id)) {
-    query.combo_kit_id = combo_kit_id;
+    docs = await GovtTenderKit.find({
+      ...baseQuery,
+      combo_kit_id: new mongoose.Types.ObjectId(combo_kit_id),
+    })
+      .sort({ priority: 1, created_at: -1 })
+      .select('display_name display_tag secondary_tag state_id state_name combo_kit_id tagline')
+      .lean();
   }
 
-  let docs = await GovtTenderKit.find(query)
-    .sort({ priority: 1, created_at: -1 })
-    .select('display_name display_tag secondary_tag state_id state_name combo_kit_id tagline')
-    .lean();
-
-  // If state/kit-specific filter returned empty, fall back to all active govt tender schemes
-  if (docs.length === 0 && (state_id || combo_kit_id)) {
-    docs = await GovtTenderKit.find({ is_active: true, deleted_at: null })
+  // If no tender matches the specific kit in this state, show all active govt tenders in this SAME state only
+  if (docs.length === 0) {
+    docs = await GovtTenderKit.find(baseQuery)
       .sort({ priority: 1, created_at: -1 })
       .select('display_name display_tag secondary_tag state_id state_name combo_kit_id tagline')
       .lean();

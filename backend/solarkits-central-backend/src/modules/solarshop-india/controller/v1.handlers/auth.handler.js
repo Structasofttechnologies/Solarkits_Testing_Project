@@ -170,6 +170,7 @@ const findDuplicateEpcAccount = async ({ email, phones = [], gstin = null }) => 
         $or: dupOr,
         status: { $in: ['approved', 'pending'] },
         deleted_at: null,
+        is_archived: { $ne: true },
     }).lean();
 
     if (!existing) {
@@ -182,6 +183,7 @@ const findDuplicateEpcAccount = async ({ email, phones = [], gstin = null }) => 
                 const ownerCompany = await EpcCompany.findOne({
                     _id: existingGst.company_id,
                     deleted_at: null,
+                    is_archived: { $ne: true },
                 }).lean();
                 if (ownerCompany) {
                     return "This GSTIN is already registered. Please use a different GSTIN.";
@@ -827,30 +829,8 @@ const create_account = async (req, res) => {
                 }
             }
 
-            try {
-                const candidateGst = finalGstin || cleanGstin;
-                let verifiedLog = null;
-                let shouldPromote = Boolean(is_gstin_active && candidateGst);
-                if (!shouldPromote && candidateGst) {
-                    verifiedLog = await GstVerificationLog.findOne({ gstin: candidateGst, is_valid: true }).lean();
-                    if (verifiedLog) shouldPromote = true;
-                }
-                if (shouldPromote) {
-                    await promoteMatchingSegmentLeads({
-                        email,
-                        phone: finalWhatsapp,
-                        gstin: candidateGst,
-                        epcAccount: account,
-                        legalName: verifiedLog?.legal_name || company_name || name,
-                        tradeName: verifiedLog?.trade_name || company_name || name,
-                        stateId: state,
-                        districtId: district,
-                        verificationStatus: 'verified_automatic'
-                    });
-                }
-            } catch (promoErr) {
-                console.warn('[create_account] Segment promotion notice:', promoErr.message);
-            }
+            // Note: Do NOT auto-promote to verified_automatic at signup;
+            // EPCs remain pending until Admin explicitly approves & verifies GSTIN.
         });
 
         return res.json({
@@ -1220,6 +1200,7 @@ const logout = async (req, res) => {
         const clearOpts = buildClearCookieOptions(req);
         res.clearCookie("epc_access_token", clearOpts);
         res.clearCookie("epc_refresh_token", clearOpts);
+        res.clearCookie("refresh_token", clearOpts);
         res.clearCookie("access_token", clearOpts);
         res.clearCookie("token", clearOpts);
         res.clearCookie("refreshToken", clearOpts);
@@ -1938,6 +1919,17 @@ const verify_gstin = async (req, res) => {
         if (!gstin) {
             return res.status(400).json({ success: false, message: "GSTIN is required" });
         }
+
+        const dupMessage = await findDuplicateEpcAccount({ gstin });
+        if (dupMessage) {
+            return res.status(409).json({
+                success: false,
+                is_valid: false,
+                already_registered: true,
+                message: dupMessage
+            });
+        }
+
         const result = await performGstVerification({
             gstin,
             entity_type: 'epc_buyer',

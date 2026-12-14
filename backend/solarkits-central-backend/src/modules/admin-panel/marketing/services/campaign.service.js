@@ -199,6 +199,75 @@ const buildTrackedCtaUrl = ({
 };
 
 /**
+ * Build per-recipient signed WhatsApp body & dynamic URL button tracking params.
+ */
+const buildWaTrackingVars = ({
+  campaignId = null,
+  recipientId = null,
+  waTemplate = null,
+  backendBase = resolveBackendBaseUrl(),
+  fullDestinationUrl = 'https://store.solarkits.in',
+  isTest = false
+} = {}) => {
+  const safeBase = /^https:\/\//i.test(backendBase)
+    ? backendBase
+    : String(process.env.BACKEND_PUBLIC_URL || 'https://api.solarkits.in').replace(/\/+$/, '');
+
+  const trackingUrl = buildTrackedCtaUrl({
+    backendBase: safeBase,
+    destUrl: fullDestinationUrl,
+    ctaLabel: 'View Offer',
+    ctaSlot: 'wa_body_link',
+    campaignId,
+    recipientId,
+    isTest
+  });
+
+  const checkoutLink = buildTrackedCtaUrl({
+    backendBase: safeBase,
+    destUrl: fullDestinationUrl,
+    ctaLabel: 'Checkout',
+    ctaSlot: 'wa_checkout_link',
+    campaignId,
+    recipientId,
+    isTest
+  });
+
+  const waButtonQueries = {};
+  if (Array.isArray(waTemplate?.buttons)) {
+    waTemplate.buttons.slice(0, 3).forEach((btn, idx) => {
+      if (btn?.type !== 'URL') return;
+      const isDynamic =
+        btn.is_tracked === true ||
+        String(btn.url || '').includes('{{1}}') ||
+        String(btn.meta_url || '').includes('{{1}}');
+      if (!isDynamic) return;
+      const btnDest =
+        !String(btn.url || '').includes('{{') && btn.url
+          ? btn.url
+          : fullDestinationUrl;
+      const fullSigned = buildTrackedCtaUrl({
+        backendBase: safeBase,
+        destUrl: btnDest,
+        ctaLabel: btn.text || `WhatsApp CTA ${idx + 1}`,
+        ctaSlot: `wa_btn_${idx}`,
+        campaignId,
+        recipientId,
+        isTest
+      });
+      const qIdx = fullSigned.indexOf('?');
+      waButtonQueries[idx] = qIdx >= 0 ? fullSigned.slice(qIdx + 1) : '';
+    });
+  }
+
+  return {
+    tracking_url: trackingUrl,
+    checkout_link: checkoutLink,
+    waButtonQueries
+  };
+};
+
+/**
  * Interpolate email HTML variables and rewrite trackable links into signed per-CTA analytics URLs.
  */
 const prepareEmailHtmlWithTracking = (
@@ -549,8 +618,30 @@ const enqueueCampaignDispatch = async (campaign, pendingIndices, options = {}) =
 
     // Only transition to completed if admin did not pause or cancel mid-run
     if (latest.status === 'running') {
-      updateSet.status = 'completed';
-      updateSet.end_date = new Date();
+      if (latest.send_mode === 'recurring') {
+        const nextDate = new Date();
+        const freq = latest.repeat_frequency || 'weekly';
+        if (freq === 'daily') {
+          nextDate.setDate(nextDate.getDate() + 1);
+        } else if (freq === 'monthly') {
+          nextDate.setMonth(nextDate.getMonth() + 1);
+        } else {
+          // weekly (align to repeat_day if provided)
+          const dayMap = { Sunday: 0, Monday: 1, Tuesday: 2, Wednesday: 3, Thursday: 4, Friday: 5, Saturday: 6 };
+          const targetDay = dayMap[latest.repeat_day] ?? nextDate.getDay();
+          const diff = (targetDay - nextDate.getDay() + 7) % 7 || 7;
+          nextDate.setDate(nextDate.getDate() + diff);
+        }
+        const [hh, mm] = String(latest.send_time || '10:00').split(':').map((n) => parseInt(n, 10));
+        if (!Number.isNaN(hh) && !Number.isNaN(mm)) {
+          nextDate.setHours(hh, mm, 0, 0);
+        }
+        updateSet.status = 'scheduled';
+        updateSet.start_date = nextDate;
+      } else {
+        updateSet.status = 'completed';
+        updateSet.end_date = new Date();
+      }
     }
 
     await MarketingCampaign.findByIdAndUpdate(campaign._id, { $set: updateSet });
@@ -695,12 +786,20 @@ const enqueueCampaignDispatch = async (campaign, pendingIndices, options = {}) =
               waLanguageMode: campaign.wa_language_mode || 'fixed',
               stateLanguageMap: campaign.wa_state_language_map || {}
             });
+            const activeWaTpl = resolvedTpl.template || waTemplate;
+            const waTrackVars = buildWaTrackingVars({
+              campaignId: campaign._id,
+              recipientId: recipient._id,
+              waTemplate: activeWaTpl,
+              backendBase,
+              fullDestinationUrl
+            });
             waRes = await whatsappService.sendTemplateMessage({
               senderId: campaign.whatsapp_sender_id?._id || campaign.whatsapp_sender_id,
               to: recipient.phone,
               templateName: resolvedTpl.templateName,
               language: resolvedTpl.language,
-              components: whatsappService.buildWhatsAppComponents(resolvedTpl.template || waTemplate, vars),
+              components: whatsappService.buildWhatsAppComponents(activeWaTpl, { ...vars, ...waTrackVars }),
               campaignId: campaign._id,
               templateId: resolvedTpl.template?._id || waTemplate._id,
               epcId: recipient.epc_id || null,
@@ -1099,6 +1198,8 @@ const attributeConversionToCampaign = async ({
 module.exports = {
   resolveBackendBaseUrl,
   buildUtmDestinationUrl,
+  buildTrackedCtaUrl,
+  buildWaTrackingVars,
   prepareEmailHtmlWithTracking,
   launchCampaign,
   handleShortUrlClick,

@@ -212,19 +212,29 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
 
   const handleLogout = async () => {
     try {
-      await dispatch(logout()).unwrap();
+      await dispatch(logout());
+    } catch {
+      // Proceed with local cleanup even if backend logout request fails
+    } finally {
       localStorage.removeItem("user");
       localStorage.removeItem("access_token");
       localStorage.removeItem("refresh_token");
+      localStorage.removeItem("token");
+      localStorage.removeItem("epc_token");
       localStorage.removeItem("userLocationConfigured");
+      localStorage.removeItem("selectedState");
+      localStorage.removeItem("selectedDistrict");
+      localStorage.removeItem("selectedPincode");
+      localStorage.removeItem("locationSource");
+      localStorage.removeItem("locationPopupDismissCount");
       sessionStorage.removeItem("user");
       sessionStorage.removeItem("access_token");
       sessionStorage.removeItem("refresh_token");
+      sessionStorage.removeItem("token");
+      sessionStorage.removeItem("epc_token");
       dispatch(setSelectedLocation({ selectedState: null, selectedDistrict: null, selectedPincode: null }));
       dispatch(setAlert({ type: "success", message: "Logged out successfully" }));
       navigate("/auth/login");
-    } catch (err) {
-      dispatch(setAlert({ type: "error", message: "Logout failed. Please try again." }));
     }
   };
 

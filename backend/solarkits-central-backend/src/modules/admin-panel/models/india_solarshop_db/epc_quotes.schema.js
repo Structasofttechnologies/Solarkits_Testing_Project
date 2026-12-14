@@ -232,6 +232,8 @@ schema.index({ original_quote_id: 1 });
 schema.index({ idempotency_key: 1 }, { sparse: true });
 schema.index({ converted_order_id: 1 }, { sparse: true });
 schema.index({ 'territory.district_id': 1, status: 1 });
+schema.index({ deleted_at: 1, created_at: -1 });
+schema.index({ 'territory.state_name': 1, 'territory.district_name': 1, created_at: -1 });
 
 schema.virtual('id').get(function () { return this._id; });
 

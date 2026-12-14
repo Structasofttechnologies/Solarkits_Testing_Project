@@ -110,6 +110,23 @@ export default function ApproveNewEPCIndia({ moduleUniqueId, countryId }) {
   const [uploadingImage, setUploadingImage] = useState(false);
   const [fileError, setFileError] = useState("");
 
+  // 2-Step Verification & Credential Setup state
+  const [approvalStep, setApprovalStep] = useState(1);
+  const [adminSetPassword, setAdminSetPassword] = useState("");
+  const [showAdminPassword, setShowAdminPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState("");
+  const [gstVerifiedChecked, setGstVerifiedChecked] = useState(true);
+
+  const generateTempPassword = () => {
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789@#";
+    let pwd = "";
+    for (let i = 0; i < 8; i++) {
+      pwd += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    setAdminSetPassword(pwd);
+    setPasswordError("");
+  };
+
   // Stats
   const [stats, setStats] = useState({
     total: 0,
@@ -391,14 +408,19 @@ export default function ApproveNewEPCIndia({ moduleUniqueId, countryId }) {
 
     try {
       if (action === "approve") {
-        // Validate image is selected only if NOT BDE-onboarded
         const isBdeRequest = confirmDialog.request?.onboarding_source === 'bde';
         if (!selectedFile && !isBdeRequest && !confirmDialog.request?.reference_image) {
           setFileError("Reference image is required for approval");
+          setApprovalStep(1);
           dispatch(setAlert({
             type: "error",
             message: "Reference image is required for approval"
           }));
+          setProcessingId(null);
+          return;
+        }
+        if (!adminSetPassword || adminSetPassword.trim().length < 4) {
+          setPasswordError("Please set a login password (minimum 4 characters)");
           setProcessingId(null);
           return;
         }
@@ -411,6 +433,8 @@ export default function ApproveNewEPCIndia({ moduleUniqueId, countryId }) {
           formData.append("request_id", requestId);
           formData.append("action", "approve");
           formData.append("reference_image", selectedFile);
+          formData.append("admin_set_password", adminSetPassword.trim());
+          formData.append("gst_verified", String(Boolean(gstVerifiedChecked)));
 
           response = await axios.post(
             `${API_URL}/solarshop/india/epcs/update-status?unique_id=${moduleUniqueId}&req_for=edit`,
@@ -427,7 +451,9 @@ export default function ApproveNewEPCIndia({ moduleUniqueId, countryId }) {
             `${API_URL}/solarshop/india/epcs/update-status?unique_id=${moduleUniqueId}&req_for=edit`,
             {
               request_id: requestId,
-              action: "approve"
+              action: "approve",
+              admin_set_password: adminSetPassword.trim(),
+              gst_verified: Boolean(gstVerifiedChecked)
             },
             { headers: { ...authHeaderObj() } }
           );
@@ -485,6 +511,10 @@ export default function ApproveNewEPCIndia({ moduleUniqueId, countryId }) {
       setConfirmDialog({ isOpen: false, requestId: null, action: null, companyName: "", email: "", request: null });
       setSelectedFile(null);
       setFileError("");
+      setApprovalStep(1);
+      setAdminSetPassword("");
+      setPasswordError("");
+      setGstVerifiedChecked(true);
     }
   };
 
@@ -1140,8 +1170,16 @@ export default function ApproveNewEPCIndia({ moduleUniqueId, countryId }) {
           setConfirmDialog({ isOpen: false, requestId: null, action: null, companyName: "", email: "", request: null });
           setSelectedFile(null);
           setFileError("");
+          setApprovalStep(1);
+          setAdminSetPassword("");
+          setPasswordError("");
+          setGstVerifiedChecked(true);
         }}
-        title={confirmDialog.action === "approve" ? "Finalize Credential Approval" : "Terminate Registration Request"}
+        title={
+          confirmDialog.action === "approve"
+            ? `Verify EPC & Send Credentials (Step ${approvalStep} of 2)`
+            : "Terminate Registration Request"
+        }
         size="md"
       >
         <div className="space-y-6 pt-2">
@@ -1216,55 +1254,132 @@ export default function ApproveNewEPCIndia({ moduleUniqueId, countryId }) {
                     <span className="font-bold text-text-primary">{confirmDialog.request.epc_type}</span>
                   </div>
                 )}
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-text-muted block">Signup Security PIN</span>
+                  <span className="font-mono font-black text-indigo-600 dark:text-indigo-400">
+                    {confirmDialog.request?.security_pin ? confirmDialog.request.security_pin : "Not Set"}
+                  </span>
+                </div>
               </div>
             </div>
 
-            {confirmDialog.request?.onboarding_source === 'bde' && (
-              <div className="p-4 rounded-2xl border bg-blue-50/70 border-blue-200 text-left space-y-2 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="px-2.5 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-black uppercase tracking-wider">
-                    BDE Onboarded
-                  </span>
-                  <span className="text-[11px] font-bold text-blue-900">
-                    BDE: {confirmDialog.request?.bde_name || 'BDE Representative'}
-                  </span>
-                </div>
-                <div className="text-slate-800 text-xs pt-1 border-t border-blue-200/60 leading-relaxed">
-                  {confirmDialog.request?.assigned_reseller_name ? (
-                    <p>
-                      Contractor is registered in <strong>{confirmDialog.request?.district_name || 'District'}</strong> and will be auto-assigned to Franchise Partner{' '}
-                      <strong className="text-emerald-700 font-bold">{confirmDialog.request?.assigned_reseller_name}</strong>.
-                    </p>
-                  ) : (
-                    <p className="text-indigo-900">
-                      No operational franchisee exists in <strong>{confirmDialog.request?.district_name || 'District'}</strong>. Contractor will be granted <strong>Direct Solar Store login credentials</strong>.
-                    </p>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {confirmDialog.action === "approve" && (
-              <div className="space-y-4 text-left">
-                <div className="space-y-2">
-                  <label className="text-[10px] font-black text-text-secondary uppercase tracking-[0.2em] ml-1">
-                    Asset Verification {confirmDialog.request?.onboarding_source === 'bde' ? '(Optional for BDE GST-Verified)' : '*'}
-                  </label>
-                  <CustomFilePicker
-                    name="reference_image"
-                    onChange={handleFileChange}
-                    accept="image/*"
-                    files={selectedFile ? [selectedFile] : []}
-                    className="w-full"
-                  />
-                </div>
-                {confirmDialog.request?.onboarding_source !== 'bde' && (
-                  <div className="bg-primary/5 p-4 rounded-xl border border-primary/20 flex gap-3">
-                    <FaInfoCircle className="text-primary mt-0.5" size={14} />
-                    <p className="text-[10px] font-bold text-primary uppercase leading-relaxed tracking-tight">Approval requires a verified reference document (JPEG/PNG). Max payload capacity: 5MB.</p>
+            {confirmDialog.action === "approve" && approvalStep === 1 && (
+              <>
+                {confirmDialog.request?.onboarding_source === 'bde' && (
+                  <div className="p-4 rounded-2xl border bg-blue-50/70 border-blue-200 text-left space-y-2 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="px-2.5 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-black uppercase tracking-wider">
+                        BDE Onboarded
+                      </span>
+                      <span className="text-[11px] font-bold text-blue-900">
+                        BDE: {confirmDialog.request?.bde_name || 'BDE Representative'}
+                      </span>
+                    </div>
+                    <div className="text-slate-800 text-xs pt-1 border-t border-blue-200/60 leading-relaxed">
+                      {confirmDialog.request?.assigned_reseller_name ? (
+                        <p>
+                          Contractor is registered in <strong>{confirmDialog.request?.district_name || 'District'}</strong> and will be auto-assigned to Franchise Partner{' '}
+                          <strong className="text-emerald-700 font-bold">{confirmDialog.request?.assigned_reseller_name}</strong>.
+                        </p>
+                      ) : (
+                        <p className="text-indigo-900">
+                          No operational franchisee exists in <strong>{confirmDialog.request?.district_name || 'District'}</strong>. Contractor will be granted <strong>Direct Solar Store login credentials</strong>.
+                        </p>
+                      )}
+                    </div>
                   </div>
                 )}
-                {fileError && <p className="text-xs font-black text-danger uppercase tracking-widest text-center animate-pulse">{fileError}</p>}
+
+                <div className="space-y-4 text-left">
+                  {(confirmDialog.request?.gst_number || confirmDialog.request?.gstin) && (
+                    <label className="flex items-start gap-2.5 p-3 rounded-xl border border-emerald-200 bg-emerald-50/60 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={gstVerifiedChecked}
+                        onChange={(e) => setGstVerifiedChecked(e.target.checked)}
+                        className="mt-0.5 rounded text-emerald-600"
+                      />
+                      <span className="text-xs font-semibold text-emerald-900">
+                        I have verified GSTIN ({confirmDialog.request?.gst_number || confirmDialog.request?.gstin}) and supporting proof. (Uncheck to approve login only &amp; keep GST pending)
+                      </span>
+                    </label>
+                  )}
+
+                  <div className="space-y-2">
+                    <label className="text-[10px] font-black text-text-secondary uppercase tracking-[0.2em] ml-1">
+                      Asset Verification {confirmDialog.request?.onboarding_source === 'bde' ? '(Optional for BDE GST-Verified)' : '*'}
+                    </label>
+                    <CustomFilePicker
+                      name="reference_image"
+                      onChange={handleFileChange}
+                      accept="image/*"
+                      files={selectedFile ? [selectedFile] : []}
+                      className="w-full"
+                    />
+                  </div>
+                  {confirmDialog.request?.onboarding_source !== 'bde' && (
+                    <div className="bg-primary/5 p-4 rounded-xl border border-primary/20 flex gap-3">
+                      <FaInfoCircle className="text-primary mt-0.5" size={14} />
+                      <p className="text-[10px] font-bold text-primary uppercase leading-relaxed tracking-tight">Approval requires a verified reference document (JPEG/PNG). Max payload capacity: 5MB.</p>
+                    </div>
+                  )}
+                  {fileError && <p className="text-xs font-black text-danger uppercase tracking-widest text-center animate-pulse">{fileError}</p>}
+                </div>
+              </>
+            )}
+
+            {confirmDialog.action === "approve" && approvalStep === 2 && (
+              <div className="space-y-4 text-left p-4 rounded-2xl border border-indigo-200 bg-indigo-50/50 dark:bg-indigo-950/20">
+                <div className="space-y-1">
+                  <h4 className="text-xs font-black uppercase tracking-wider text-indigo-900 dark:text-indigo-200">
+                    Step 2: Set EPC Login Password &amp; Send Credentials
+                  </h4>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                    Credentials will be sent to <strong>{confirmDialog.email}</strong> (Email) and <strong>{confirmDialog.request?.whatsapp}</strong> (WhatsApp).
+                  </p>
+                </div>
+
+                {confirmDialog.request?.security_pin && (
+                  <div className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-indigo-100 flex items-center justify-between text-xs">
+                    <span className="text-slate-600 font-semibold">EPC Signup PIN (Unchanged):</span>
+                    <span className="font-mono font-black text-indigo-700 text-sm">{confirmDialog.request.security_pin}</span>
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                      Set Login Password *
+                    </label>
+                    <button
+                      type="button"
+                      onClick={generateTempPassword}
+                      className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 underline cursor-pointer"
+                    >
+                      Auto-Generate Password
+                    </button>
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      type={showAdminPassword ? "text" : "password"}
+                      value={adminSetPassword}
+                      onChange={(e) => {
+                        setAdminSetPassword(e.target.value);
+                        setPasswordError("");
+                      }}
+                      placeholder="Enter password (min 4 chars)"
+                      className="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowAdminPassword((v) => !v)}
+                      className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-bold text-slate-600"
+                    >
+                      {showAdminPassword ? "Hide" : "Show"}
+                    </button>
+                  </div>
+                  {passwordError && <p className="text-xs font-bold text-rose-600">{passwordError}</p>}
+                </div>
               </div>
             )}
 
@@ -1272,16 +1387,63 @@ export default function ApproveNewEPCIndia({ moduleUniqueId, countryId }) {
           </div>
 
           <div className="flex gap-3 pt-6 border-t border-border">
-            <Button variant="secondary" onClick={() => setConfirmDialog({ isOpen: false, requestId: null, action: null, companyName: "", email: "", request: null })} className="flex-1 rounded-xl">Cancel</Button>
-            <Button
-              variant={confirmDialog.action === "approve" ? "success" : "danger"}
-              onClick={confirmAction}
-              loading={uploadingImage || (processingId === confirmDialog.requestId)}
-              className="flex-1 rounded-xl shadow-lg font-black uppercase tracking-widest text-xs"
-              disabled={confirmDialog.action === "approve" && !selectedFile && confirmDialog.request?.onboarding_source !== 'bde' && !confirmDialog.request?.reference_image}
-            >
-              Confirm {confirmDialog.action}
-            </Button>
+            {confirmDialog.action === "approve" && approvalStep === 2 ? (
+              <>
+                <Button variant="secondary" onClick={() => setApprovalStep(1)} className="flex-1 rounded-xl">
+                  ← Back to Info
+                </Button>
+                <Button
+                  variant="success"
+                  onClick={confirmAction}
+                  loading={uploadingImage || (processingId === confirmDialog.requestId)}
+                  className="flex-1 rounded-xl shadow-lg font-black uppercase tracking-widest text-xs"
+                >
+                  Verify &amp; Send Credentials
+                </Button>
+              </>
+            ) : confirmDialog.action === "approve" ? (
+              <>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setConfirmDialog({ isOpen: false, requestId: null, action: null, companyName: "", email: "", request: null });
+                    setApprovalStep(1);
+                    setAdminSetPassword("");
+                    setPasswordError("");
+                  }}
+                  className="flex-1 rounded-xl"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    const isBdeRequest = confirmDialog.request?.onboarding_source === 'bde';
+                    if (!selectedFile && !isBdeRequest && !confirmDialog.request?.reference_image) {
+                      setFileError("Reference image is required for approval");
+                      return;
+                    }
+                    setFileError("");
+                    setApprovalStep(2);
+                  }}
+                  className="flex-1 rounded-xl shadow-lg font-black uppercase tracking-widest text-xs"
+                >
+                  Next: Set Password →
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button variant="secondary" onClick={() => setConfirmDialog({ isOpen: false, requestId: null, action: null, companyName: "", email: "", request: null })} className="flex-1 rounded-xl">Cancel</Button>
+                <Button
+                  variant="danger"
+                  onClick={confirmAction}
+                  loading={uploadingImage || (processingId === confirmDialog.requestId)}
+                  className="flex-1 rounded-xl shadow-lg font-black uppercase tracking-widest text-xs"
+                >
+                  Confirm {confirmDialog.action}
+                </Button>
+              </>
+            )}
           </div>
         </div>
       </Dialog>

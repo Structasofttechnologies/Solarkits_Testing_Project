@@ -182,6 +182,9 @@ const authSlice = createSlice({
         localStorage.removeItem('allowed_panels');
         localStorage.removeItem('url_prefix');
         localStorage.removeItem('login');
+        localStorage.removeItem('refresh_token');
+        localStorage.removeItem('selected_country_admin');
+        sessionStorage.clear();
       })
       .addCase(logoutUser.rejected, (state) => {
         state.user = null;
@@ -193,6 +196,9 @@ const authSlice = createSlice({
         localStorage.removeItem('allowed_panels');
         localStorage.removeItem('url_prefix');
         localStorage.removeItem('login');
+        localStorage.removeItem('refresh_token');
+        localStorage.removeItem('selected_country_admin');
+        sessionStorage.clear();
       });
   },
 });

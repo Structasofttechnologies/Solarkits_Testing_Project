@@ -476,18 +476,33 @@ const INDIA_STANDARD_STATES = [
 const CANONICAL_STATES = {
   gujrat: 'Gujarat',
   maharastra: 'Maharashtra',
+  maharashtrs: 'Maharashtra',
+  mharashtra: 'Maharashtra',
+  maharasha: 'Maharashtra',
+  maharana: 'Maharashtra',
+  maha: 'Maharashtra',
   orissa: 'Odisha',
   uttaranchal: 'Uttarakhand',
   pondicherry: 'Puducherry',
+  'nct of delhi': 'Delhi',
+  'new delhi': 'Delhi',
+  'jammu & kashmir': 'Jammu and Kashmir',
+  'andaman & nicobar islands': 'Andaman and Nicobar Islands',
+  'andaman and nicobar': 'Andaman and Nicobar Islands',
+  'the dadra and nagar haveli and daman and diu': 'Dadra and Nagar Haveli and Daman and Diu',
+  'dadra & nagar haveli and daman & diu': 'Dadra and Nagar Haveli and Daman and Diu',
+  'dadra and nagar haveli': 'Dadra and Nagar Haveli and Daman and Diu',
+  'daman and diu': 'Dadra and Nagar Haveli and Daman and Diu',
 };
 
 const normalizeStateName = (name) => {
-  if (!name) return '';
-  const clean = name.trim();
+  if (!name || typeof name !== 'string') return '';
+  const clean = name.trim().replace(/\s+/g, ' ');
+  if (!clean) return '';
   const lower = clean.toLowerCase();
   if (CANONICAL_STATES[lower]) return CANONICAL_STATES[lower];
   const std = INDIA_STANDARD_STATES.find((s) => s.toLowerCase() === lower);
-  return std || clean;
+  return std || '';
 };
 
 const getConfiguredComboKits = async (forceRefresh = false) =>
@@ -1446,6 +1461,7 @@ const computeGeographyAnalytics = ({
     visitGroups.forEach((g) => {
       const id = g._id || {};
       if (!id.state_name && !id.district_name && !id.city_name) return;
+      if (id.country_name && !/^india$/i.test(String(id.country_name).trim())) return;
       const s = normalizeStateName(id.state_name) || 'Other';
       const d = (id.district_name || id.city_name || 'Other').trim();
       const cnt = Number(g.count) || 0;
@@ -1456,6 +1472,7 @@ const computeGeographyAnalytics = ({
   } else {
     visits.forEach((v) => {
       if (!v.state_name && !v.district_name && !v.city_name) return;
+      if (v.country_name && !/^india$/i.test(String(v.country_name).trim())) return;
       const s = normalizeStateName(v.state_name) || 'Other';
       const d = (v.district_name || v.city_name || 'Other').trim();
       const dist = ensureDistrict(s, d);
@@ -2775,7 +2792,12 @@ exports.get_dashboard_summary = async (req, res) => {
             { $match: visitGeoMatch },
             {
               $group: {
-                _id: { state_name: '$state_name', district_name: '$district_name', city_name: '$city_name' },
+                _id: {
+                  country_name: '$country_name',
+                  state_name: '$state_name',
+                  district_name: '$district_name',
+                  city_name: '$city_name',
+                },
                 count: { $sum: 1 },
               },
             },
@@ -3685,26 +3707,47 @@ exports.get_drill_down_records = async (req, res) => {
       });
     } else if (section === 'quotes' || section === 'demand' || kpiId === 'total_quotations' || kpiId === 'estimated_kit_demand') {
       const archivedEpcIds = await getCachedArchivedEpcIds(isForceRefresh(req.query));
-      const q = buildDateMatch('created_at', currentStart, currentEnd);
+      const q = { ...buildDateMatch('created_at', currentStart, currentEnd), deleted_at: null };
       if (archivedEpcIds.length > 0) {
         q.epc_id = { $nin: archivedEpcIds };
       }
       if (state && state !== 'all') q['territory.state_name'] = new RegExp(`^${escapeRegex(state.trim())}$`, 'i');
       if (district && district !== 'all') q['territory.district_name'] = new RegExp(`^${escapeRegex(district.trim())}$`, 'i');
+      const searchStr = String(req.query.search || '').trim();
+      if (searchStr) {
+        const rx = new RegExp(escapeRegex(searchStr), 'i');
+        q.$or = [
+          { quote_number: rx },
+          { 'epc_snapshot.company_name': rx },
+          { 'epc_snapshot.contact_person': rx },
+          { 'territory.state_name': rx },
+          { 'territory.district_name': rx },
+        ];
+      }
 
       const [count, rawQuotes] = await Promise.all([
         EpcQuote.countDocuments(q),
-        EpcQuote.find(q).sort({ created_at: -1 }).skip(skip).limit(limitNum).lean(),
+        EpcQuote.find(q)
+          .select('quote_number status created_at epc_id epc_snapshot.company_name epc_snapshot.contact_person epc_snapshot.state_name territory.state_name territory.district_name kit_capacity_kw total_kw quantity total_amount_paise')
+          .sort({ created_at: -1 })
+          .skip(skip)
+          .limit(limitNum)
+          .lean(),
       ]);
       totalCount = count;
 
-      records = rawQuotes.map((item) => ({
-        ...item,
-        customer_name: item.epc_snapshot?.company_name || item.epc_snapshot?.contact_person || 'EPC Contractor',
-        location: `${item.territory?.state_name || item.epc_snapshot?.state_name || 'N/A'}${item.territory?.district_name ? `, ${item.territory.district_name}` : ''}`,
-        capacity_display: `${item.kit_capacity_kw || item.total_kw || 1} kW`,
-        total_amount: Math.round((item.total_amount_paise || 0) / 100),
-      }));
+      records = rawQuotes.map((item) => {
+        const stName = item.territory?.state_name || item.epc_snapshot?.state_name || '';
+        const distName = item.territory?.district_name || '';
+        const locationParts = [stName, distName].filter(Boolean);
+        return {
+          ...item,
+          customer_name: item.epc_snapshot?.company_name || item.epc_snapshot?.contact_person || 'EPC Contractor',
+          location: locationParts.length > 0 ? locationParts.join(', ') : 'N/A',
+          capacity_display: `${item.kit_capacity_kw || item.total_kw || 1} kW`,
+          total_amount: Math.round((item.total_amount_paise || 0) / 100),
+        };
+      });
     }
 
     return res.status(200).json({

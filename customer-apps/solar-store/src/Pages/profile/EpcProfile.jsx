@@ -1203,22 +1203,25 @@ export default function EpcProfile() {
                             src={
                               office.photo_url.startsWith("http")
                                 ? office.photo_url
-                                : `${API_URL.replace("/api", "")}${office.photo_url}`
+                                : `${API_URL.replace("/api", "")}${office.photo_url.startsWith("/") ? "" : "/"}${office.photo_url}`
                             }
                             alt={office.office_name}
                             className="w-full h-full object-cover"
                             onError={(e) => {
-                              e.target.style.display = "none";
+                              e.currentTarget.style.display = "none";
+                              if (e.currentTarget.nextElementSibling) {
+                                e.currentTarget.nextElementSibling.classList.remove("hidden");
+                                e.currentTarget.nextElementSibling.classList.add("flex");
+                              }
                             }}
                           />
-                        ) : (
-                          <div className="flex flex-col items-center justify-center gap-1">
-                            <FiCamera size={26} className="text-slate-600" />
-                            <span className="text-[11px] text-slate-400 font-medium">
-                              Office Photo Proof
-                            </span>
-                          </div>
-                        )}
+                        ) : null}
+                        <div className={`${office.photo_url ? "hidden" : "flex"} flex-col items-center justify-center gap-1`}>
+                          <FiCamera size={26} className="text-slate-600" />
+                          <span className="text-[11px] text-slate-400 font-medium">
+                            Office Photo Proof
+                          </span>
+                        </div>
 
                         {/* Top Badge: Home Office vs Branch Office */}
                         <div className="absolute top-3 left-3 flex items-center gap-2">

@@ -29,4 +29,8 @@ router.post('/bulk-toggle-auth', check_auth, check_edit_perms, handler.bulk_togg
 // 5. Regional Coverage Summary for Map View
 router.get('/map-coverage-summary', check_auth, check_view_perms, handler.get_map_coverage_summary);
 
+// 6. Cluster-wise Kit/Variant/BOS Pricing & Authorization Rules
+router.get('/cluster-pricing', check_auth, check_view_perms, handler.get_cluster_pricing);
+router.post('/upsert-cluster-pricing', check_auth, check_edit_perms, handler.upsert_cluster_pricing);
+
 module.exports = router;

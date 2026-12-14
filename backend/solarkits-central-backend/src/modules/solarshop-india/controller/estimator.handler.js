@@ -616,6 +616,8 @@ exports.save_estimate = async (req, res) => {
       contact_person: epcUser.contact_person || epcUser.name,
       email: epcUser.email,
       mobile: epcUser.whatsapp || epcUser.mobile,
+      state_name: epcUser.state_name || null,
+      district_name: epcUser.district_name || null,
     } : null;
 
     // Lookup Franchisee if linked
@@ -1061,8 +1063,10 @@ exports.generate_quote_from_estimate = async (req, res) => {
       total_kw: estimate.total_kw || (estimate.kit_capacity_kw || 0) * (estimate.quantity || 1),
       delivery_type: 'district',
       territory: {
+        state_id: mongoose.Types.ObjectId.isValid(estimate.delivery_snapshot?.state_id) ? estimate.delivery_snapshot?.state_id : null,
+        state_name: estimate.delivery_snapshot?.state_name || estimate.epc_snapshot?.state_name || null,
         district_id: mongoose.Types.ObjectId.isValid(estimate.delivery_snapshot?.district_id) ? estimate.delivery_snapshot?.district_id : null,
-        district_name: estimate.delivery_snapshot?.district_name || null,
+        district_name: estimate.delivery_snapshot?.district_name || estimate.epc_snapshot?.district_name || null,
       },
 
       industry_type_snapshot: estimate.industry_type_snapshot || null,

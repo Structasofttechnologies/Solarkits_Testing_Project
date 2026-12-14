@@ -20,6 +20,9 @@ const schema = new mongoose.Schema({
   created_at:     { type: Date, default: Date.now },
 }, { collection: 'geolocation_level_2', timestamps: false, toJSON: { virtuals: true }, toObject: { virtuals: true } });
 
+const { attachGeoNameHooks } = require('../../../../utils/geoNormalize.util');
+attachGeoNameHooks(schema, ['name']);
+
 schema.virtual('id').get(function () { return this._id; });
 schema.index({ level_1: 1, name: 1 });
 schema.index({ level_1: 1, is_active: 1, deleted_at: 1, name: 1 });
