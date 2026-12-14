@@ -4,7 +4,8 @@ import {
     FiGrid, FiList, FiSearch, FiX, FiShoppingCart,
     FiDollarSign, FiTag, FiPackage, FiPercent, FiTruck,
     FiShield, FiAward, FiStar, FiHome, FiZap,
-    FiTrendingUp, FiPieChart, FiLock, FiLayers, FiChevronRight
+    FiTrendingUp, FiPieChart, FiLock, FiLayers, FiChevronRight,
+    FiChevronUp, FiChevronDown
 } from 'react-icons/fi';
 import { FaGem, FaSolarPanel } from "react-icons/fa";
 import { useSelector, useDispatch } from "react-redux";
@@ -53,6 +54,7 @@ export default function PreConfiguredKitOrderCart() {
     // GST State Verification
     const [showGstDialog, setShowGstDialog] = useState(false);
     const [gstStateId, setGstStateId] = useState("");
+    const [mobileFooterExpanded, setMobileFooterExpanded] = useState(false);
 
     const handleProceedToCheckout = async (targetGroupKey = null) => {
         if (!canCheckout) {
@@ -1010,8 +1012,92 @@ export default function PreConfiguredKitOrderCart() {
 
             {/* Enhanced Sticky Footer with Detailed Summary */}
             {cart.length > 0 && (
-                <div className="sticky -bottom-4 mt-8 z-30 bg-surface shadow-lg border-t border-border rounded-t-2xl">
-                    <div className="mx-auto px-4 py-5">
+                <div className="sticky -bottom-3 sm:-bottom-4 mt-6 md:mt-8 z-30 bg-surface shadow-lg border-t border-border rounded-t-2xl">
+                    {/* Mobile Compact Sticky Checkout Bar (< md) */}
+                    <div className="md:hidden">
+                        {/* Collapsible Summary Details */}
+                        {mobileFooterExpanded && (
+                            <div className="px-3.5 pt-3 pb-2.5 border-b border-border space-y-2.5 max-h-[45vh] overflow-y-auto">
+                                {bundleOffer && (
+                                    <div className="pb-2 border-b border-border">
+                                        <div className="flex justify-between items-center text-[11px] font-semibold mb-1">
+                                            <span className="text-text-primary dark:text-info">Bundle: {totalKitsQuantity}/{bundleOffer.max_qty || 5} Kits</span>
+                                            <span className={totalKitsQuantity >= (bundleOffer.max_qty || 5) ? "text-success" : "text-primary dark:text-info"}>
+                                                {totalKitsQuantity >= (bundleOffer.max_qty || 5)
+                                                    ? `₹${bundleOffer.discount_value || 500}/KW Active`
+                                                    : `+${(bundleOffer.max_qty || 5) - totalKitsQuantity} for bulk`}
+                                            </span>
+                                        </div>
+                                        <div className="w-full bg-border rounded-full h-1.5 overflow-hidden">
+                                            <div
+                                                className={`h-full transition-all duration-500 ${totalKitsQuantity >= (bundleOffer.max_qty || 5) ? "bg-success" : "bg-primary"}`}
+                                                style={{ width: `${Math.min(100, (totalKitsQuantity / (bundleOffer.max_qty || 5)) * 100)}%` }}
+                                            />
+                                        </div>
+                                    </div>
+                                )}
+
+                                <div className="flex items-center justify-between text-xs bg-surface-hover px-3 py-2 rounded-xl">
+                                    <span className="text-text-muted">Cart Summary</span>
+                                    <span className="font-semibold text-text-primary dark:text-info">
+                                        {cartTotals.totalKits} kits • {cartTotals.totalItems} items
+                                    </span>
+                                </div>
+
+                                {cartTotals.totalSavings > 0 && (
+                                    <div className="flex items-center justify-between text-xs bg-success-soft px-3 py-2 rounded-xl border border-success/20">
+                                        <span className="text-success font-medium">Total Savings ({cartTotals.avgDiscount}%)</span>
+                                        <span className="font-bold text-success">
+                                            ₹{cartTotals.totalSavings.toLocaleString("en-IN")}
+                                        </span>
+                                    </div>
+                                )}
+
+                                {!canCheckout && (
+                                    <p className="text-[11px] text-amber-500 font-bold text-center">
+                                        Admin authorization required to place orders
+                                    </p>
+                                )}
+                            </div>
+                        )}
+
+                        {/* Compact Single-Row Bar (~64-72px) */}
+                        <div className="px-3 py-2.5 flex items-center gap-3">
+                            <button
+                                type="button"
+                                onClick={() => setMobileFooterExpanded((prev) => !prev)}
+                                className="flex flex-col items-start text-left min-w-0 shrink-0"
+                                aria-expanded={mobileFooterExpanded}
+                            >
+                                <span className="text-[11px] text-text-muted flex items-center gap-1 leading-tight">
+                                    <span>{cartTotals.totalKits} kits • {cartTotals.totalItems} items</span>
+                                    {mobileFooterExpanded ? <FiChevronDown size={13} /> : <FiChevronUp size={13} />}
+                                </span>
+                                <span className="text-lg font-extrabold gradient-text-primary dark:text-info leading-tight truncate">
+                                    ₹{cartTotals.total.toLocaleString("en-IN")}
+                                </span>
+                            </button>
+
+                            <Button
+                                onClick={() => handleProceedToCheckout(hasMultipleMilestones ? milestoneGroups[0]?.groupKey : null)}
+                                variant="primary"
+                                size="md"
+                                disabled={!canCheckout}
+                                leftIcon={canCheckout ? <FiShoppingCart size={16} /> : <FiLock size={16} />}
+                                className={`flex-1 h-11 text-sm font-bold shadow-md justify-center ${canCheckout
+                                    ? "btn-primary"
+                                    : "opacity-60 cursor-not-allowed bg-slate-700 text-slate-300 border-slate-600"
+                                    }`}
+                            >
+                                {canCheckout
+                                    ? (hasMultipleMilestones ? `Checkout (${milestoneGroups[0]?.advance_percentage}% Adv)` : "Proceed to Checkout")
+                                    : "Restricted"}
+                            </Button>
+                        </div>
+                    </div>
+
+                    {/* Desktop Sticky Footer (>= md) */}
+                    <div className="hidden md:block mx-auto px-4 py-5">
                         {/* Bundle Progress & Panels Limit Block */}
                         {bundleOffer && (
                             <div className="mb-4 border-b border-border pb-4 flex flex-col md:flex-row md:items-center justify-between gap-4">

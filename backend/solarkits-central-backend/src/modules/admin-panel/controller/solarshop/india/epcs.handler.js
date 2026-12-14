@@ -199,6 +199,25 @@ const update_epc_request_status = async (req, res) => {
                         },
                         { upsert: true, new: true }
                     );
+                    await EpcCompanyGst.updateMany(
+                        {
+                            company_id: epcCompany._id,
+                            deleted_at: null,
+                            verification_status: 'pending_admin',
+                            $or: [
+                                { state_id: request.state_id },
+                                { gst_number: cleanGstin }
+                            ]
+                        },
+                        {
+                            $set: {
+                                verification_status: 'verified_admin',
+                                verified_at: new Date(),
+                                gst_number: cleanGstin,
+                                state_id: request.state_id
+                            }
+                        }
+                    );
                 }
                 const verifiedTypeDoc = await EpcType.findOne({ code: 'verified_epc', deleted_at: null }).lean();
                 if (verifiedTypeDoc) {
@@ -582,6 +601,28 @@ const verify_or_reject_gst = async (req, res) => {
                 gstDoc.verified_at = new Date();
                 gstDoc.verified_by = reviewerId;
                 await gstDoc.save();
+
+                if (gstDoc.company_id) {
+                    await EpcCompanyGst.updateMany(
+                        {
+                            _id: { $ne: gstDoc._id },
+                            company_id: gstDoc.company_id,
+                            deleted_at: null,
+                            verification_status: 'pending_admin',
+                            $or: [
+                                ...(gstDoc.state_id ? [{ state_id: gstDoc.state_id }] : []),
+                                ...(gstDoc.gst_number ? [{ gst_number: gstDoc.gst_number }] : [])
+                            ]
+                        },
+                        {
+                            $set: {
+                                verification_status: 'verified_admin',
+                                verified_at: new Date(),
+                                verified_by: reviewerId
+                            }
+                        }
+                    );
+                }
 
                 let account = null;
                 if (gstDoc.requested_by_account_id) {

@@ -4,6 +4,7 @@ import axios from "axios";
 import { setSelectedLocation, setAlert, getAvailableKitData, fetchLiveInventory, incrementLocationPopupDismiss, detectLocationByIp } from "../features/slice";
 import Dialog from "./Dialog";
 import Button from "./Button";
+import DropdownWithSearchInput from "./DropdownWithSearchInput";
 import {
   FiMapPin,
   FiSearch,
@@ -375,21 +376,23 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
               <label className="text-xs font-bold text-text-primary block">
                 Select State
               </label>
-              <select
+              <DropdownWithSearchInput
                 value={manualState}
-                onChange={(e) => {
-                  setManualState(e.target.value);
+                onChange={(val) => {
+                  setManualState(val);
                   setManualDistrict("");
                 }}
-                className="w-full h-11 px-3 bg-surface border border-border rounded-xl text-xs font-semibold text-text-primary outline-none focus:border-primary-500"
-              >
-                <option value="">-- Choose State --</option>
-                {statesList.map((s) => (
-                  <option key={s.id || s._id} value={s.id || s._id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
+                options={statesList.map((s) => ({
+                  value: (s.id || s._id).toString(),
+                  text: s.name,
+                }))}
+                placeholder="-- Choose State --"
+                searchPlaceholder="Search state..."
+                className="w-full"
+                triggerClassName="h-11 text-xs font-semibold"
+                mobileBottomSheet
+                sheetTitle="Select State"
+              />
             </div>
 
             {/* District Select */}
@@ -397,19 +400,21 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
               <label className="text-xs font-bold text-text-primary block">
                 Select District
               </label>
-              <select
+              <DropdownWithSearchInput
                 value={manualDistrict}
-                onChange={(e) => setManualDistrict(e.target.value)}
+                onChange={(val) => setManualDistrict(val)}
                 disabled={!manualState}
-                className="w-full h-11 px-3 bg-surface border border-border rounded-xl text-xs font-semibold text-text-primary outline-none focus:border-primary-500 disabled:opacity-50"
-              >
-                <option value="">-- Choose District --</option>
-                {districtsList.map((d) => (
-                  <option key={d.id || d._id} value={d.id || d._id}>
-                    {d.name}
-                  </option>
-                ))}
-              </select>
+                options={districtsList.map((d) => ({
+                  value: (d.id || d._id).toString(),
+                  text: d.name,
+                }))}
+                placeholder="-- Choose District --"
+                searchPlaceholder="Search district..."
+                className="w-full"
+                triggerClassName="h-11 text-xs font-semibold"
+                mobileBottomSheet
+                sheetTitle="Select District"
+              />
             </div>
 
             <Button

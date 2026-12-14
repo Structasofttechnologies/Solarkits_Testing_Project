@@ -23,4 +23,4 @@ const schema = new mongoose.Schema({
 
 schema.virtual('id').get(function () { return this._id; });
 
-module.exports = db.model('epc_company_gst', schema);
+module.exports = db.models.epc_company_gst || db.model('epc_company_gst', schema);

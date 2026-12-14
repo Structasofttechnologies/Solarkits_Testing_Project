@@ -55,6 +55,7 @@ const get_epc_profile = async (req, res) => {
     const onboardedStates = [];
     const pendingVerificationStates = [];
     const stateIdsFound = new Set();
+    const verifiedGstNumbers = new Set();
     const pendingStateIdsFound = new Set();
 
     const allGeoIdsToFetch = new Set([
@@ -70,9 +71,11 @@ const get_epc_profile = async (req, res) => {
     for (const gst of gstRecords) {
       const sIdStr = gst.state_id?.toString();
       const stateDoc = sIdStr ? geoMap.get(sIdStr) : null;
+      const cleanGstNum = String(gst.gst_number || '').trim().toUpperCase();
       const isGstVerified = ['verified_automatic', 'verified_admin'].includes(gst.verification_status);
       if (isGstVerified) {
         if (sIdStr) stateIdsFound.add(sIdStr);
+        if (cleanGstNum) verifiedGstNumbers.add(cleanGstNum);
         onboardedStates.push({
           id: gst._id,
           state_id: sIdStr,
@@ -105,8 +108,10 @@ const get_epc_profile = async (req, res) => {
     if (account.gstin && account.states?.length > 0) {
       const primarySid = account.states[0].toString();
       const stateDoc = geoMap.get(primarySid);
+      const cleanAccGst = String(account.gstin || '').trim().toUpperCase();
       if (isAccountGstVerified && !stateIdsFound.has(primarySid) && stateDoc) {
         stateIdsFound.add(primarySid);
+        if (cleanAccGst) verifiedGstNumbers.add(cleanAccGst);
         onboardedStates.push({
           id: `acct_${primarySid}`,
           state_id: primarySid,
@@ -130,6 +135,15 @@ const get_epc_profile = async (req, res) => {
         });
       }
     }
+
+    // Never show a state or GSTIN as Pending Admin if it is already Active/Verified
+    const filteredPendingVerificationStates = pendingVerificationStates.filter((p) => {
+      const pStateId = p.state_id ? String(p.state_id) : '';
+      const pGst = String(p.gst_number || '').trim().toUpperCase();
+      if (pStateId && stateIdsFound.has(pStateId)) return false;
+      if (pGst && verifiedGstNumbers.has(pGst)) return false;
+      return true;
+    });
 
     // Compute Govt/Directory-registered states from company.working_states that are not yet GST-verified
     const workingStateIds = (company?.working_states || []).map(s => s.toString());
@@ -247,7 +261,7 @@ const get_epc_profile = async (req, res) => {
         email: company.email,
       } : null,
       onboarded_states: onboardedStates,
-      pending_verification_states: pendingVerificationStates,
+      pending_verification_states: filteredPendingVerificationStates,
       pending_registered_states: pendingRegisteredStates,
       registered_state_names: registeredStateNames,
       is_multi_state_registered: isMultiStateRegistered,

@@ -636,7 +636,24 @@ async function loadWhatsAppAndCampaignTelemetry() {
 /**
  * Build live quota + usage cards for Resend, AWS SES, and SMTP.
  */
-async function buildUnifiedProviderCards(panelFilter = '') {
+const providerCardsInFlight = new Map();
+
+function invalidateProviderCardsCache() {
+  try {
+    const keys = providerLiveCache.keys().filter((k) => k.startsWith('cards:'));
+    if (keys.length > 0) providerLiveCache.del(keys);
+  } catch (_) {}
+}
+
+async function buildUnifiedProviderCards(panelFilter = '', { forceRefresh = false } = {}) {
+  const cacheKey = `cards:${panelFilter || 'all'}`;
+  if (!forceRefresh) {
+    const cached = providerLiveCache.get(cacheKey);
+    if (cached !== undefined) return cached;
+    if (providerCardsInFlight.has(cacheKey)) return providerCardsInFlight.get(cacheKey);
+  }
+
+  const work = (async () => {
   await seedInitialDataIfEmpty();
 
   const [quotaDocs, providerStates, logs, liveWaInfo, liveSesQuota] = await Promise.all([
@@ -944,7 +961,13 @@ async function buildUnifiedProviderCards(panelFilter = '') {
     } catch (_) {}
   }
 
+  providerLiveCache.set(cacheKey, finalCards, 30);
   return finalCards;
+  })().finally(() => {
+    providerCardsInFlight.delete(cacheKey);
+  });
+  providerCardsInFlight.set(cacheKey, work);
+  return work;
 }
 
 /**
@@ -1205,6 +1228,7 @@ async function getUnifiedDeliverabilityAnalytics() {
 
 module.exports = {
   buildUnifiedProviderCards,
+  invalidateProviderCardsCache,
   getUnifiedDashboardOverview,
   getUnifiedLogs,
   getUnifiedDeliverabilityAnalytics,

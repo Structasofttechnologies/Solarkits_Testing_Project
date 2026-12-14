@@ -25,14 +25,19 @@ const {
  * Derive clean public backend origin for tracking & unsubscribe URLs.
  */
 const isLocalOrigin = (urlStr = '') => /:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/|$)/i.test(String(urlStr || ''));
+const isPlaceholderUrl = (urlStr = '') => /<[^>]+>|aapka-live-backend-domain/i.test(String(urlStr || ''));
 
 const resolveBackendBaseUrl = (req = null) => {
-  const explicitPub = String(process.env.BACKEND_PUBLIC_URL || '').trim().replace(/\/+$/, '');
-  const renderUrl = String(process.env.RENDER_EXTERNAL_URL || '').trim().replace(/\/+$/, '');
-  const rawUnsub = String(process.env.UNSUBSCRIBE_BASE_URL || '')
+  const rawExplicitPub = String(process.env.BACKEND_PUBLIC_URL || '').trim().replace(/\/+$/, '');
+  const explicitPub = isPlaceholderUrl(rawExplicitPub) ? '' : rawExplicitPub;
+  const rawRenderUrl = String(process.env.RENDER_EXTERNAL_URL || '').trim().replace(/\/+$/, '');
+  const renderUrl = isPlaceholderUrl(rawRenderUrl) ? '' : rawRenderUrl;
+  const rawUnsubRaw = String(process.env.UNSUBSCRIBE_BASE_URL || '')
     .replace(/\/api\/(admin\/)?marketing\/unsubscribe.*$/i, '')
+    .replace(/\/api\/(admin\/)?marketing.*$/i, '')
     .trim()
     .replace(/\/+$/, '');
+  const rawUnsub = isPlaceholderUrl(rawUnsubRaw) ? '' : rawUnsubRaw;
   const reqHost = req && typeof req.get === 'function' ? req.get('host') : '';
   const reqProto = req?.headers?.['x-forwarded-proto']?.split(',')[0]?.trim() || req?.protocol || 'https';
   const reqOrigin = reqHost ? `${reqProto}://${reqHost}`.replace(/\/+$/, '') : '';
@@ -268,6 +273,9 @@ const prepareEmailHtmlWithTracking = (
     }
 
     const ctaSlot = explicitSlot || `link_${linkCounter}`;
+    if (ctaSlot === 'social_linkedin' && !/linkedin\.com/i.test(resolvedDest)) {
+      resolvedDest = 'https://www.linkedin.com/in/solarkits-energy';
+    }
     const isPdf = explicitDl === '1' || /\.pdf(\?|$)/i.test(resolvedDest);
     const enrichedDest = isPdf ? resolvedDest : appendUtmIfPlatformUrl(resolvedDest, campaign, extractedLabel);
 
