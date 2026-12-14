@@ -10,7 +10,7 @@
  */
 
 import React, { useState, useEffect, useMemo } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import {
   FiMapPin,
   FiNavigation,
@@ -35,8 +35,6 @@ const STATES_LIST = [
 ];
 
 export default function StoreLocatorSection({ onOpenExpertHelp = null }) {
-  const navigate = useNavigate();
-
   const [stores, setStores] = useState(FALLBACK_STORES);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedState, setSelectedState] = useState("All States");
@@ -351,12 +349,12 @@ export default function StoreLocatorSection({ onOpenExpertHelp = null }) {
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
-            <button
-              onClick={() => navigate("/shop")}
-              className="px-5 py-3 rounded-2xl bg-white text-blue-950 font-black text-xs shadow-md hover:bg-blue-50 transition-all cursor-pointer"
+            <Link
+              to="/shop"
+              className="inline-flex items-center px-5 py-3 rounded-2xl bg-white text-blue-950 font-black text-xs shadow-md hover:bg-blue-50 transition-all cursor-pointer"
             >
               Order Complete Kit Online →
-            </button>
+            </Link>
           </div>
         </div>
 

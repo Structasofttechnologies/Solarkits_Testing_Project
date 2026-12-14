@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import api from "../services/api";
+import Seo from "../components/Seo";
 import {
   FiZap, FiCheckCircle, FiLoader, FiAlertCircle,
   FiShield, FiUser, FiMail, FiPhone, FiLock,
@@ -178,6 +179,12 @@ export default function Register() {
   if (success) {
     return (
       <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
+        <Seo
+          title="Partner Registration | SolarKits Franchise"
+          description="Register to become an authorized SolarKits Franchisee Partner in India."
+          path="/register"
+          noindex
+        />
         <motion.div
           initial={{ scale: 0.9, opacity: 0 }}
           animate={{ scale: 1, opacity: 1 }}
@@ -200,6 +207,12 @@ export default function Register() {
 
   return (
     <div className="min-h-screen bg-slate-100 flex flex-col justify-center items-center p-4 sm:p-6">
+      <Seo
+        title="Partner Registration | SolarKits Franchise"
+        description="Register to become an authorized SolarKits Franchisee Partner in India."
+        path="/register"
+        noindex
+      />
       <div className="w-full max-w-xl">
         {/* Header */}
         <motion.div

@@ -1,10 +1,10 @@
 import { useMemo, useState } from "react";
 import { useSelector } from "react-redux";
-import { useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { FiLayers, FiPlus, FiX, FiShoppingBag, FiArrowLeft, FiCheck } from "react-icons/fi";
+import Seo from "../../Components/Seo";
 
 export default function CompareKitsPage() {
-  const navigate = useNavigate();
   const { availableKits = [], loading } = useSelector((state) => state.solar_slice || {});
   const [selectedIds, setSelectedIds] = useState([]);
   const [search, setSearch] = useState("");
@@ -40,6 +40,11 @@ export default function CompareKitsPage() {
 
   return (
     <div className="space-y-6 pb-16">
+      <Seo
+        title="Compare Solar Kits Side-by-Side | SolarKits"
+        description="Compare pre-engineered On-Grid, Off-Grid, and Hybrid solar kits side-by-side by kW capacity, pricing, MOQ, and specifications."
+        path="/compare"
+      />
       <div className="flex flex-wrap items-center justify-between gap-4 bg-surface border border-border rounded-2xl p-5 shadow-sm">
         <div>
           <h1 className="text-xl font-black text-text-primary flex items-center gap-2.5">
@@ -49,13 +54,12 @@ export default function CompareKitsPage() {
             Select up to 4 active solar kits from your location catalog to compare capacity, pricing, MOQ, and specifications side-by-side.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => navigate("/shop")}
+        <Link
+          to="/shop"
           className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:opacity-90 cursor-pointer"
         >
           <FiArrowLeft /> Back to Store
-        </button>
+        </Link>
       </div>
 
       {/* Kit Picker */}

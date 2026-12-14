@@ -1,0 +1,27 @@
+User-agent: *
+Allow: /
+
+# Private / partner dashboard routes
+Disallow: /onboarding
+Disallow: /dashboard
+Disallow: /kyc
+Disallow: /territories
+Disallow: /catalog
+Disallow: /procurement-inventory
+Disallow: /storefront-listings
+Disallow: /epc-buyers
+Disallow: /orders
+Disallow: /my-commission
+Disallow: /commission-rates
+Disallow: /wallet
+Disallow: /po-order
+Disallow: /loose-order
+Disallow: /service-tickets
+Disallow: /epc-quotes
+Disallow: /epc-quote-followups
+Disallow: /trial-kit-quotes
+Disallow: /trial-kit-quote-followups
+Disallow: /knowledge-center
+Disallow: /how-to-use
+
+Sitemap: https://franchise.solarkits.in/sitemap.xml

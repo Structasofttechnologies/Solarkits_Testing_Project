@@ -10,21 +10,12 @@ export default function CtaBanner({ ctaConfig }) {
   const phone = ctaConfig?.phone || "+91 77779 39842";
   const whatsappDigits = (ctaConfig?.whatsapp_number || phone).replace(/\D/g, "") || "917777939842";
 
-  const handleConsultation = () => {
-    if (ctaConfig?.consultation_url) {
-      window.open(ctaConfig.consultation_url, "_blank", "noopener,noreferrer");
-      return;
-    }
-    const message = encodeURIComponent(
+  const consultationHref =
+    ctaConfig?.consultation_url ||
+    `https://wa.me/${whatsappDigits}?text=${encodeURIComponent(
       "Hello SolarKits, I would like to request a free solar consultation."
-    );
-    window.open(`https://wa.me/${whatsappDigits}?text=${message}`, "_blank", "noopener,noreferrer");
-  };
-
-  const handleCall = () => {
-    const telHref = `tel:+${whatsappDigits}`;
-    window.location.href = telHref;
-  };
+    )}`;
+  const telHref = `tel:+${whatsappDigits}`;
 
   return (
     <section
@@ -102,8 +93,10 @@ export default function CtaBanner({ ctaConfig }) {
 
         {/* Actions */}
         <div style={{ display: "flex", gap: "16px", justifyContent: "center", flexWrap: "wrap" }}>
-          <motion.button
-            onClick={handleConsultation}
+          <motion.a
+            href={consultationHref}
+            target="_blank"
+            rel="noopener noreferrer"
             whileHover={{ scale: 1.04, boxShadow: "0 16px 40px rgba(244,146,34,0.5)" }}
             whileTap={{ scale: 0.97 }}
             style={{
@@ -114,13 +107,14 @@ export default function CtaBanner({ ctaConfig }) {
               boxShadow: "0 8px 28px rgba(244,146,34,0.35)",
               display: "inline-flex", alignItems: "center", gap: "10px",
               fontFamily: "inherit",
+              textDecoration: "none",
             }}
           >
             {buttonText} <FiArrowRight />
-          </motion.button>
+          </motion.a>
 
-          <motion.button
-            onClick={handleCall}
+          <motion.a
+            href={telHref}
             whileHover={{ scale: 1.04, background: "rgba(255,255,255,0.2)" }}
             whileTap={{ scale: 0.97 }}
             style={{
@@ -132,10 +126,11 @@ export default function CtaBanner({ ctaConfig }) {
               display: "inline-flex", alignItems: "center", gap: "8px",
               fontFamily: "inherit",
               backdropFilter: "blur(8px)",
+              textDecoration: "none",
             }}
           >
             <FiPhone /> {phone}
-          </motion.button>
+          </motion.a>
         </div>
       </div>
     </section>

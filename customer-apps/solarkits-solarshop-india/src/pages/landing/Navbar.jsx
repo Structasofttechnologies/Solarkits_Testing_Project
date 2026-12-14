@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { useNavigate, useLocation } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import {
   FiMenu,
   FiX,
@@ -44,12 +44,20 @@ const EXTERNAL_LINKS = [
   },
 ];
 
+const MotionLink = motion.create(Link);
+const toPath = (href) => (href.startsWith("#") ? `/${href}` : href);
+const resolveExternal = (href) => {
+  if (!["localhost", "127.0.0.1"].includes(window.location.hostname)) return href;
+  if (href.includes("store.solarkits.in")) return import.meta.env.VITE_STORE_URL || "http://localhost:5179";
+  if (href.includes("franchise.solarkits.in")) return import.meta.env.VITE_FRANCHISE_URL || "http://localhost:5178";
+  return href;
+};
+
 export default function Navbar() {
   const [scrolled, setScrolled] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [activeSection, setActiveSection] = useState("hero");
   const location = useLocation();
-  const navigate = useNavigate();
 
   // Scroll detection for backdrop styling & active section highlight
   useEffect(() => {
@@ -100,52 +108,27 @@ export default function Navbar() {
     };
   }, [menuOpen]);
 
-  const handleNavClick = (href) => {
+  const handleNavClick = (e, href) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
     setMenuOpen(false);
 
-    if (href === "/") {
-      if (location.pathname === "/") {
-        window.scrollTo({ top: 0, behavior: "smooth" });
-        setActiveSection("hero");
-      } else {
-        navigate("/");
-        window.scrollTo({ top: 0, behavior: "smooth" });
-      }
-      return;
-    }
-
     if (href.startsWith("#")) {
-      const sectionId = href.substring(1);
       if (location.pathname === "/") {
-        const section = document.getElementById(sectionId);
+        e.preventDefault();
+        const id = href.substring(1);
+        const section = document.getElementById(id);
         if (section) {
-          section.scrollIntoView({
-            behavior: "smooth",
-            block: "start",
-          });
-          setActiveSection(sectionId);
+          section.scrollIntoView({ behavior: "smooth", block: "start" });
+          setActiveSection(id);
         }
-      } else {
-        navigate(`/${href}`);
       }
       return;
     }
 
-    if (href.startsWith("http://") || href.startsWith("https://")) {
-      let targetHref = href;
-      const isLocal = typeof window !== "undefined" && (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
-      if (isLocal) {
-        if (href.includes("store.solarkits.in")) {
-          targetHref = import.meta.env.VITE_STORE_URL || "http://localhost:5179";
-        } else if (href.includes("franchise.solarkits.in")) {
-          targetHref = import.meta.env.VITE_FRANCHISE_URL || "http://localhost:5178";
-        }
-      }
-      window.open(targetHref, "_blank", "noopener,noreferrer");
-      return;
+    if (href === "/" && location.pathname === "/") {
+      e.preventDefault();
+      setActiveSection("hero");
     }
-
-    navigate(href);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -188,8 +171,9 @@ export default function Navbar() {
           }}
         >
           {/* Brand Logo */}
-          <div
-            onClick={() => handleNavClick("/")}
+          <Link
+            to="/"
+            onClick={(e) => handleNavClick(e, "/")}
             style={{
               display: "flex",
               alignItems: "center",
@@ -209,7 +193,7 @@ export default function Navbar() {
               onMouseEnter={(e) => (e.currentTarget.style.transform = "scale(1.03)")}
               onMouseLeave={(e) => (e.currentTarget.style.transform = "scale(1)")}
             />
-          </div>
+          </Link>
 
           {/* Desktop Center Navigation Menu */}
           <nav
@@ -230,9 +214,8 @@ export default function Navbar() {
                 (link.href.startsWith("#") && location.pathname === "/" && activeSection === link.href.substring(1));
 
               return (
-                <button
+                <Link to={toPath(link.href)} onClick={(e) => handleNavClick(e, link.href)}
                   key={link.label}
-                  onClick={() => handleNavClick(link.href)}
                   style={{
                     background: isCurrent ? "#ffffff" : "transparent",
                     color: isCurrent ? "#1e40af" : "#475569",
@@ -251,6 +234,8 @@ export default function Navbar() {
                     alignItems: "center",
                     gap: "6px",
                     transition: "all 0.2s ease",
+                    textDecoration: "none",
+                    boxSizing: "border-box",
                   }}
                   onMouseEnter={(e) => {
                     if (!isCurrent) {
@@ -281,7 +266,7 @@ export default function Navbar() {
                       {link.badge}
                     </span>
                   )}
-                </button>
+                </Link>
               );
             })}
 
@@ -298,9 +283,9 @@ export default function Navbar() {
 
             {/* External Links inside Navigation Pill */}
             {EXTERNAL_LINKS.map((link) => (
-              <button
+              <a
+                href={resolveExternal(link.href)} target="_blank" rel="noopener noreferrer" onClick={() => setMenuOpen(false)}
                 key={link.label}
-                onClick={() => handleNavClick(link.href)}
                 style={{
                   background: "transparent",
                   color: "#334155",
@@ -316,6 +301,8 @@ export default function Navbar() {
                   alignItems: "center",
                   gap: "6px",
                   transition: "all 0.2s ease",
+                  textDecoration: "none",
+                  boxSizing: "border-box",
                 }}
                 onMouseEnter={(e) => {
                   e.currentTarget.style.color = "#1e40af";
@@ -341,7 +328,7 @@ export default function Navbar() {
                   {link.badge}
                 </span>
                 <FiExternalLink style={{ fontSize: "0.75rem", opacity: 0.6 }} />
-              </button>
+              </a>
             ))}
           </nav>
 
@@ -352,8 +339,7 @@ export default function Navbar() {
 
 
             {/* Primary Action Button */}
-            <motion.button
-              onClick={() => handleNavClick("#products")}
+            <MotionLink to="/#products" onClick={(e) => handleNavClick(e, "#products")}
               whileHover={{
                 scale: 1.03,
                 boxShadow: "0 8px 24px rgba(30, 64, 175, 0.28)",
@@ -375,10 +361,12 @@ export default function Navbar() {
                 display: "inline-flex",
                 alignItems: "center",
                 gap: "6px",
+                textDecoration: "none",
+                boxSizing: "border-box",
               }}
             >
               Explore Kits <FiArrowRight style={{ fontSize: "0.9rem" }} />
-            </motion.button>
+            </MotionLink>
           </div>
 
           {/* Mobile Menu Button - STRICTLY hidden on desktop */}
@@ -467,9 +455,10 @@ export default function Navbar() {
                   {NAV_SECTIONS.map((link) => {
                     const Icon = link.icon;
                     return (
-                      <button
+                      <Link
+                        to={toPath(link.href)}
                         key={link.label}
-                        onClick={() => handleNavClick(link.href)}
+                        onClick={(e) => handleNavClick(e, link.href)}
                         style={{
                           display: "flex",
                           alignItems: "center",
@@ -485,6 +474,8 @@ export default function Navbar() {
                           cursor: "pointer",
                           fontFamily: "inherit",
                           transition: "all 0.2s ease",
+                          textDecoration: "none",
+                          boxSizing: "border-box",
                         }}
                       >
                         <span style={{ display: "flex", alignItems: "center", gap: "10px" }}>
@@ -506,7 +497,7 @@ export default function Navbar() {
                           )}
                         </span>
                         <FiChevronRight style={{ color: "#94a3b8" }} />
-                      </button>
+                      </Link>
                     );
                   })}
 
@@ -532,9 +523,9 @@ export default function Navbar() {
                   {EXTERNAL_LINKS.map((link) => {
                     const Icon = link.icon;
                     return (
-                      <button
+                      <a
+                        href={resolveExternal(link.href)} target="_blank" rel="noopener noreferrer" onClick={() => setMenuOpen(false)}
                         key={link.label}
-                        onClick={() => handleNavClick(link.href)}
                         style={{
                           display: "flex",
                           alignItems: "center",
@@ -549,6 +540,8 @@ export default function Navbar() {
                           fontWeight: 600,
                           cursor: "pointer",
                           fontFamily: "inherit",
+                          textDecoration: "none",
+                          boxSizing: "border-box",
                         }}
                       >
                         <span style={{ display: "flex", alignItems: "center", gap: "10px" }}>
@@ -567,7 +560,7 @@ export default function Navbar() {
                         >
                           {link.badge}
                         </span>
-                      </button>
+                      </a>
                     );
                   })}
                 </div>
@@ -575,11 +568,7 @@ export default function Navbar() {
 
               {/* Action Buttons */}
               <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-                <button
-                  onClick={() => {
-                    setMenuOpen(false);
-                    handleNavClick("#products");
-                  }}
+                <Link to="/#products" onClick={(e) => handleNavClick(e, "#products")}
                   style={{
                     width: "100%",
                     height: "46px",
@@ -597,10 +586,12 @@ export default function Navbar() {
                     alignItems: "center",
                     justifyContent: "center",
                     gap: "8px",
+                    textDecoration: "none",
+                    boxSizing: "border-box",
                   }}
                 >
                   Explore Kits <FiArrowRight style={{ fontSize: "0.95rem" }} />
-                </button>
+                </Link>
               </div>
             </motion.div>
           </>

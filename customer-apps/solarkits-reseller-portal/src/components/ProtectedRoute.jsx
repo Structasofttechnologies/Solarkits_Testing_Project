@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 import api from "../services/api";
+import Seo from "./Seo";
 
 export default function ProtectedRoute() {
   const location = useLocation();
@@ -60,5 +61,14 @@ export default function ProtectedRoute() {
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
-  return <Outlet />;
+  return (
+    <>
+      <Seo
+        title="Partner Dashboard | SolarKits Franchise"
+        description="SolarKits Franchisee & Partner Portal dashboard."
+        noindex
+      />
+      <Outlet />
+    </>
+  );
 }

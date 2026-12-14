@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import axios from "axios";
 import { motion, AnimatePresence } from "framer-motion";
-import { useNavigate, useLocation } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { useSelector } from "react-redux";
 import {
   FiMenu,
@@ -79,6 +79,9 @@ const DEFAULT_ANNOUNCEMENTS = [
   "🤝 Become a Franchise Partner — High ROI & Territory Exclusivity",
 ];
 
+const MotionLink = motion.create(Link);
+const toPath = (href) => (href === "#hero" ? "/" : href.startsWith("#") ? `/${href}` : href);
+
 export default function Navbar({ headerConfig }) {
   const [scrolled, setScrolled] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -90,7 +93,6 @@ export default function Navbar({ headerConfig }) {
   const brochureTimeoutRef = useRef(null);
   const dropdownContainerRef = useRef(null);
   const brochureDropdownRef = useRef(null);
-  const navigate = useNavigate();
   const location = useLocation();
   const { user, isAuthenticated } = useSelector((state) => state.auth_slice);
   const totalCartItems = useSelector(selectCartTotalItems);
@@ -182,35 +184,24 @@ export default function Navbar({ headerConfig }) {
   const handleMouseLeaveBrochure = () => {
     brochureTimeoutRef.current = setTimeout(() => setBrochureDropdownOpen(false), 180);
   };
-  const handleNavClick = (href) => {
+  const handleNavClick = (e, href) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
     setMenuOpen(false);
     setEshopDropdownOpen(false);
     setBrochureDropdownOpen(false);
     if (href.startsWith("#")) {
-      if (location.pathname !== "/") {
-        navigate(`/${href}`);
-        return;
+      if (location.pathname === "/") {
+        e.preventDefault();
+        if (href === "#hero") {
+          window.scrollTo({ top: 0, behavior: "smooth" });
+          return;
+        }
+        const el = document.querySelector(href);
+        if (el) {
+          el.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
       }
-      if (href === "#hero") {
-        window.scrollTo({ top: 0, behavior: "smooth" });
-        return;
-      }
-      const el = document.querySelector(href);
-      if (el) {
-        el.scrollIntoView({ behavior: "smooth", block: "start" });
-      }
-      return;
     }
-    if (href.startsWith("http://") || href.startsWith("https://")) {
-      window.open(href, "_blank", "noopener,noreferrer");
-      return;
-    }
-    navigate(href);
-  };
-  const handleFranchiseRedirect = () => {
-    setMenuOpen(false);
-    const franchiseUrl = getFranchisePortalUrl();
-    window.open(franchiseUrl, "_blank", "noopener,noreferrer");
   };
   const showAnnouncementStrip = headerConfig?.announcement_enabled !== false;
   const announcementItems =
@@ -247,24 +238,26 @@ export default function Navbar({ headerConfig }) {
       >
         <div className="w-full px-2.5 sm:px-4 lg:px-5">
           <div className="flex flex-wrap items-center min-h-14 sm:min-h-16 gap-x-2 sm:gap-x-3 gap-y-2 py-2.5 sm:py-3 sm:flex-nowrap lg:grid lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] lg:min-h-[72px] lg:gap-x-5">
-            <div
+            <Link
+              to="/"
               className="shrink-0 cursor-pointer flex items-center lg:justify-self-start min-w-0"
-              onClick={() => handleNavClick("#hero")}
+              onClick={(e) => handleNavClick(e, "#hero")}
             >
               <img
                 src={logo}
                 alt="SolarKits — A Solar Marketplace"
                 className="h-6 sm:h-9 lg:h-10 w-auto max-w-[92px] sm:max-w-[160px] object-contain object-left transition-transform hover:scale-[1.03] duration-200"
               />
-            </div>
+            </Link>
             <nav aria-label="Main navigation" className="hidden lg:flex items-center justify-center gap-1 xl:gap-2 lg:justify-self-center">
-              <button
-                onClick={() => handleNavClick("#hero")}
+              <Link
+                to="/"
+                onClick={(e) => handleNavClick(e, "#hero")}
                 className="whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 px-2.5 xl:px-3.5 py-2 text-gray-700 text-xs xl:text-sm font-semibold rounded-xl hover:text-primary-600 hover:bg-primary-50/80 transition-all duration-150 cursor-pointer"
               >
                 <FiHome className="text-sm xl:text-base text-gray-500 shrink-0" />
                 <span className="whitespace-nowrap">Home</span>
-              </button>
+              </Link>
 
               {/* ── E-Shop Dropdown (Restored with all kit options + sector options) ── */}
               <div
@@ -273,8 +266,9 @@ export default function Navbar({ headerConfig }) {
                 onMouseEnter={handleMouseEnterDropdown}
                 onMouseLeave={handleMouseLeaveDropdown}
               >
-                <button
-                  onClick={() => handleNavClick("/shop")}
+                <Link
+                  to="/shop"
+                  onClick={(e) => handleNavClick(e, "/shop")}
                   className={`whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 px-2.5 xl:px-3.5 py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-150 cursor-pointer ${eshopDropdownOpen
                     ? "text-primary-600 bg-primary-50 ring-1 ring-primary-200"
                     : "text-gray-800 hover:text-primary-600 hover:bg-primary-50/80"
@@ -288,13 +282,14 @@ export default function Navbar({ headerConfig }) {
                   </span>
                   <FiChevronDown
                     onClick={(e) => {
+                      e.preventDefault();
                       e.stopPropagation();
                       setEshopDropdownOpen((prev) => !prev);
                     }}
                     className={`text-xs xl:text-sm shrink-0 transition-transform duration-200 ${eshopDropdownOpen ? "rotate-180 text-primary-600" : "text-gray-400"
                       }`}
                   />
-                </button>
+                </Link>
                 <AnimatePresence>
                   {eshopDropdownOpen && (
                     <motion.div
@@ -315,12 +310,13 @@ export default function Navbar({ headerConfig }) {
                           </p>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
-                          <button
-                            onClick={() => handleNavClick("/shop")}
+                          <Link
+                            to="/shop"
+                            onClick={(e) => handleNavClick(e, "/shop")}
                             className="whitespace-nowrap text-xs font-bold text-primary-600 hover:text-primary-800 hover:underline flex items-center gap-1 cursor-pointer"
                           >
                             View Full Catalog <FiArrowRight className="shrink-0" />
-                          </button>
+                          </Link>
                         </div>
                       </div>
 
@@ -332,10 +328,12 @@ export default function Navbar({ headerConfig }) {
                         {BROWSE_SECTORS.map((sector) => {
                           const Icon = sector.icon;
                           const isBlue = sector.color === "blue";
+                          const targetPath = sector.href || sector.appRoute || "/shop";
                           return (
-                            <div
+                            <Link
                               key={sector.title}
-                              onClick={() => handleNavClick(sector.href || sector.appRoute || "/shop")}
+                              to={targetPath}
+                              onClick={(e) => handleNavClick(e, targetPath)}
                               className={`flex items-center gap-3 p-3 rounded-2xl border transition-all cursor-pointer group shadow-2xs ${isBlue
                                 ? "bg-blue-50/60 hover:bg-blue-100/70 border-blue-200/80 hover:border-blue-300"
                                 : "bg-amber-50/60 hover:bg-amber-100/70 border-amber-200/80 hover:border-amber-300"
@@ -371,7 +369,7 @@ export default function Navbar({ headerConfig }) {
                                 </div>
                                 <p className="text-[10px] text-gray-500 mt-0.5">{sector.desc}</p>
                               </div>
-                            </div>
+                            </Link>
                           );
                         })}
                       </div>
@@ -387,8 +385,9 @@ export default function Navbar({ headerConfig }) {
                 onMouseEnter={handleMouseEnterBrochure}
                 onMouseLeave={handleMouseLeaveBrochure}
               >
-                <button
-                  onClick={() => handleNavClick("/browse/industry")}
+                <Link
+                  to="/browse/industry"
+                  onClick={(e) => handleNavClick(e, "/browse/industry")}
                   className={`whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 px-2.5 xl:px-3.5 py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-150 cursor-pointer ${brochureDropdownOpen
                     ? "text-primary-600 bg-primary-50 ring-1 ring-primary-200"
                     : "text-gray-800 hover:text-primary-600 hover:bg-primary-50/80"
@@ -397,10 +396,15 @@ export default function Navbar({ headerConfig }) {
                   <FiFileText className="text-sm xl:text-base text-primary-500 shrink-0" />
                   <span className="whitespace-nowrap">Industry Brochure</span>
                   <FiChevronDown
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setBrochureDropdownOpen((prev) => !prev);
+                    }}
                     className={`text-xs xl:text-sm shrink-0 transition-transform duration-200 ${brochureDropdownOpen ? "rotate-180 text-primary-600" : "text-gray-400"
                       }`}
                   />
-                </button>
+                </Link>
                 <AnimatePresence>
                   {brochureDropdownOpen && (
                     <motion.div
@@ -459,27 +463,30 @@ export default function Navbar({ headerConfig }) {
                                     : nameLower.includes("comm") || nameLower.includes("ind")
                                     ? FiBriefcase
                                     : FiGrid;
+                                  const indPath = `/browse/industry?slug=${encodeURIComponent(ind.slug || ind.id || ind._id)}`;
                                   return (
-                                    <div
+                                    <Link
                                       key={ind.id || ind._id || ind.slug}
-                                      onClick={() => handleNavClick(`/browse/industry?slug=${encodeURIComponent(ind.slug || ind.id || ind._id)}`)}
+                                      to={indPath}
+                                      onClick={(e) => handleNavClick(e, indPath)}
                                       className="flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-blue-100/60 transition-colors cursor-pointer text-[11px] font-semibold text-gray-700 hover:text-blue-700"
                                     >
                                       <SecIcon size={12} className="text-blue-500 shrink-0" />
                                       <span className="truncate">{ind.name}</span>
-                                    </div>
+                                    </Link>
                                   );
                                 })
                               )}
                             </div>
                           </div>
-                          <button
-                            onClick={() => handleNavClick("/browse/industry")}
+                          <Link
+                            to="/browse/industry"
+                            onClick={(e) => handleNavClick(e, "/browse/industry")}
                             className="w-full py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer"
                           >
                             <span>Open Industry Catalog</span>
                             <FiArrowRight size={12} />
-                          </button>
+                          </Link>
                         </div>
 
                         {/* Section 2: Browse by Govt Tender */}
@@ -510,13 +517,14 @@ export default function Navbar({ headerConfig }) {
                               ))}
                             </div>
                           </div>
-                          <button
-                            onClick={() => handleNavClick("/preconfigured-combo-kit?filter=govt-tender")}
+                          <Link
+                            to="/preconfigured-combo-kit?filter=govt-tender"
+                            onClick={(e) => handleNavClick(e, "/preconfigured-combo-kit?filter=govt-tender")}
                             className="w-full py-2 bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer"
                           >
                             <span>Explore Tender Kits</span>
                             <FiArrowRight size={12} />
-                          </button>
+                          </Link>
                         </div>
                       </div>
                     </motion.div>
@@ -525,12 +533,13 @@ export default function Navbar({ headerConfig }) {
               </div>
 
               {/* Why SolarKits */}
-              <button
-                onClick={() => handleNavClick("#why-choose")}
+              <Link
+                to="/#why-choose"
+                onClick={(e) => handleNavClick(e, "#why-choose")}
                 className="whitespace-nowrap shrink-0 inline-flex items-center px-2.5 xl:px-3.5 py-2 text-gray-700 text-xs xl:text-sm font-semibold rounded-xl hover:text-primary-600 hover:bg-primary-50/80 transition-all duration-150 cursor-pointer"
               >
                 <span className="whitespace-nowrap">Why SolarKits</span>
-              </button>
+              </Link>
 
 
             </nav>
@@ -552,12 +561,13 @@ export default function Navbar({ headerConfig }) {
 
               {isAuthenticated && (
                 <>
-                  <motion.button
-                    onClick={() => navigate("/cart")}
+                  <MotionLink
+                    to="/cart"
                     whileHover={{ scale: 1.05 }}
                     whileTap={{ scale: 0.95 }}
-                    className="relative p-2 rounded-xl bg-primary-50 hover:bg-primary-100 text-primary-700 transition-all border border-primary-200/80 cursor-pointer shrink-0"
+                    className="relative p-2 rounded-xl bg-primary-50 hover:bg-primary-100 text-primary-700 transition-all border border-primary-200/80 cursor-pointer shrink-0 inline-flex items-center justify-center"
                     title="View Shopping Cart"
+                    aria-label="View Shopping Cart"
                   >
                     <FiShoppingCart className="text-base" />
                     {totalCartItems > 0 && (
@@ -565,38 +575,38 @@ export default function Navbar({ headerConfig }) {
                         {totalCartItems}
                       </span>
                     )}
-                  </motion.button>
-                  <motion.button
-                    onClick={() => navigate("/preconfigured-combo-kit")}
+                  </MotionLink>
+                  <MotionLink
+                    to="/preconfigured-combo-kit"
                     whileHover={{ scale: 1.02 }}
                     whileTap={{ scale: 0.98 }}
                     className="whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 px-3.5 xl:px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white text-xs xl:text-sm font-bold rounded-xl transition-all shadow-sm cursor-pointer"
                   >
                     <FiShoppingBag className="text-sm shrink-0" />
                     <span className="whitespace-nowrap">Go to Store</span>
-                  </motion.button>
+                  </MotionLink>
                 </>
               )}
               {!isAuthenticated && (
                 <div className="flex items-center gap-1 sm:gap-2">
-                  <motion.button
-                    onClick={() => navigate("/auth/signup")}
+                  <MotionLink
+                    to="/auth/signup"
                     whileHover={{ scale: 1.02 }}
                     whileTap={{ scale: 0.98 }}
                     className="whitespace-nowrap shrink-0 inline-flex items-center gap-1 px-2 sm:px-4 py-1.5 sm:py-2 bg-white hover:bg-blue-50/80 text-[#132a68] border border-blue-300 text-[11px] sm:text-sm font-bold rounded-full transition-all shadow-2xs cursor-pointer"
                   >
                     <FiUserPlus className="hidden sm:block text-sm shrink-0 text-[#132a68]" />
                     <span className="whitespace-nowrap">Sign Up</span>
-                  </motion.button>
-                  <motion.button
-                    onClick={() => navigate("/auth/login")}
+                  </MotionLink>
+                  <MotionLink
+                    to="/auth/login"
                     whileHover={{ scale: 1.02 }}
                     whileTap={{ scale: 0.98 }}
                     className="whitespace-nowrap shrink-0 inline-flex items-center gap-1 px-2 sm:px-4 py-1.5 sm:py-2 bg-[#132a68] hover:bg-[#0c1d4a] text-white text-[11px] sm:text-sm font-bold rounded-full transition-all shadow-sm cursor-pointer"
                   >
                     <FiUser className="hidden sm:block text-sm shrink-0" />
                     <span className="whitespace-nowrap">Login</span>
-                  </motion.button>
+                  </MotionLink>
                 </div>
               )}
               <motion.button
@@ -646,8 +656,9 @@ export default function Navbar({ headerConfig }) {
                 </button>
               </div>
               <div className="p-4 space-y-4 flex-1">
-                <button
-                  onClick={() => handleNavClick("#hero")}
+                <Link
+                  to="/"
+                  onClick={(e) => handleNavClick(e, "#hero")}
                   className="w-full flex items-center justify-between p-3 text-gray-800 font-bold text-sm hover:bg-primary-50 hover:text-primary-600 rounded-xl transition-all bg-gray-50/70 cursor-pointer"
                 >
                   <span className="flex items-center gap-2.5 whitespace-nowrap">
@@ -655,7 +666,7 @@ export default function Navbar({ headerConfig }) {
                     Home
                   </span>
                   <FiChevronRight className="text-gray-400 text-sm shrink-0" />
-                </button>
+                </Link>
                 {/* ── E-Shop & Solar Kits — mobile ── */}
                 <div className="border border-gray-200/80 rounded-2xl overflow-hidden bg-gray-50/40">
                   <button
@@ -676,8 +687,9 @@ export default function Navbar({ headerConfig }) {
                   </button>
                   {mobileEshopExpanded && (
                     <div className="p-2 space-y-1 bg-white border-t border-gray-100">
-                      <button
-                        onClick={() => handleNavClick("/shop")}
+                      <Link
+                        to="/shop"
+                        onClick={(e) => handleNavClick(e, "/shop")}
                         className="w-full flex items-center justify-between p-2.5 rounded-xl hover:bg-primary-50 text-left transition-colors cursor-pointer bg-primary-50/50"
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
@@ -688,10 +700,11 @@ export default function Navbar({ headerConfig }) {
                           </div>
                         </div>
                         <FiChevronRight className="text-primary-400 shrink-0" size={14} />
-                      </button>
+                      </Link>
 
-                      <button
-                        onClick={() => handleNavClick("/browse/industry")}
+                      <Link
+                        to="/browse/industry"
+                        onClick={(e) => handleNavClick(e, "/browse/industry")}
                         className="w-full flex items-center justify-between p-2.5 rounded-xl hover:bg-blue-50 text-left transition-colors cursor-pointer bg-blue-50/40"
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
@@ -702,10 +715,11 @@ export default function Navbar({ headerConfig }) {
                           </div>
                         </div>
                         <FiChevronRight className="text-blue-400 shrink-0" size={14} />
-                      </button>
+                      </Link>
 
-                      <button
-                        onClick={() => handleNavClick("/preconfigured-combo-kit?filter=govt-tender")}
+                      <Link
+                        to="/preconfigured-combo-kit?filter=govt-tender"
+                        onClick={(e) => handleNavClick(e, "/preconfigured-combo-kit?filter=govt-tender")}
                         className="w-full flex items-center justify-between p-2.5 rounded-xl hover:bg-amber-50 text-left transition-colors cursor-pointer bg-amber-50/40"
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
@@ -718,7 +732,7 @@ export default function Navbar({ headerConfig }) {
                         <span className="bg-amber-500 text-white text-[9px] font-bold px-1.5 py-0.5 rounded">
                           New
                         </span>
-                      </button>
+                      </Link>
                     </div>
                   )}
                 </div>
@@ -740,8 +754,9 @@ export default function Navbar({ headerConfig }) {
                   </button>
                   {mobileBrochureExpanded && (
                     <div className="p-2 space-y-1 bg-white border-t border-blue-100">
-                      <button
-                        onClick={() => handleNavClick("/browse/industry")}
+                      <Link
+                        to="/browse/industry"
+                        onClick={(e) => handleNavClick(e, "/browse/industry")}
                         className="w-full flex items-center justify-between p-2.5 rounded-xl hover:bg-blue-50 text-left transition-colors cursor-pointer"
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
@@ -752,9 +767,10 @@ export default function Navbar({ headerConfig }) {
                           </div>
                         </div>
                         <FiChevronRight className="text-gray-400 shrink-0" size={13} />
-                      </button>
-                      <button
-                        onClick={() => handleNavClick("/preconfigured-combo-kit?filter=govt-tender")}
+                      </Link>
+                      <Link
+                        to="/preconfigured-combo-kit?filter=govt-tender"
+                        onClick={(e) => handleNavClick(e, "/preconfigured-combo-kit?filter=govt-tender")}
                         className="w-full flex items-center justify-between p-2.5 rounded-xl hover:bg-amber-50 text-left transition-colors cursor-pointer"
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
@@ -767,7 +783,7 @@ export default function Navbar({ headerConfig }) {
                         <span className="bg-amber-500 text-white text-[9px] font-bold px-1.5 py-0.5 rounded">
                           New
                         </span>
-                      </button>
+                      </Link>
                     </div>
                   )}
                 </div>
@@ -775,9 +791,10 @@ export default function Navbar({ headerConfig }) {
                   {NAV_LINKS.slice(1).map((item) => {
                     const Icon = item.icon;
                     return (
-                      <button
+                      <Link
                         key={item.label}
-                        onClick={() => handleNavClick(item.href)}
+                        to={toPath(item.href)}
+                        onClick={(e) => handleNavClick(e, item.href)}
                         className="w-full flex items-center justify-between p-3 text-gray-700 font-semibold text-sm hover:bg-primary-50 hover:text-primary-600 rounded-xl transition-all cursor-pointer"
                       >
                         <span className="flex items-center gap-2.5 whitespace-nowrap">
@@ -785,7 +802,7 @@ export default function Navbar({ headerConfig }) {
                           {item.label}
                         </span>
                         <FiChevronRight className="text-gray-400 text-sm shrink-0" />
-                      </button>
+                      </Link>
                     );
                   })}
                 </div>
@@ -797,49 +814,46 @@ export default function Navbar({ headerConfig }) {
                   <p className="text-[11px] text-amber-800/80 mb-3 leading-relaxed">
                     Earn high profit margins with exclusive territory rights and Tier-1 brand supply.
                   </p>
-                  <button
-                    onClick={handleFranchiseRedirect}
+                  <a
+                    href={getFranchisePortalUrl()}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setMenuOpen(false)}
                     className="w-full py-2.5 px-3 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-bold text-xs rounded-xl shadow-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                   >
                     <span>Become Franchise Partner</span>
                     <FiExternalLink className="text-xs shrink-0" />
-                  </button>
+                  </a>
                 </div>
               </div>
               <div className="p-4 border-t border-gray-100 bg-gray-50/60 space-y-2">
                 {isAuthenticated ? (
-                  <button
-                    onClick={() => {
-                      setMenuOpen(false);
-                      navigate("/preconfigured-combo-kit");
-                    }}
+                  <Link
+                    to="/preconfigured-combo-kit"
+                    onClick={() => setMenuOpen(false)}
                     className="w-full py-3 bg-primary-600 hover:bg-primary-700 text-white font-bold rounded-xl text-sm transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
                   >
                     <FiShoppingBag className="shrink-0" />
                     <span>Open Store Dashboard</span>
-                  </button>
+                  </Link>
                 ) : (
                   <div className="grid grid-cols-2 gap-2">
-                    <button
-                      onClick={() => {
-                        setMenuOpen(false);
-                        navigate("/auth/signup");
-                      }}
+                    <Link
+                      to="/auth/signup"
+                      onClick={() => setMenuOpen(false)}
                       className="w-full py-2.5 bg-white hover:bg-blue-50/80 text-[#132a68] border border-blue-300 font-bold rounded-full text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                     >
                       <FiUserPlus className="shrink-0 text-[#132a68]" />
                       <span>Sign Up</span>
-                    </button>
-                    <button
-                      onClick={() => {
-                        setMenuOpen(false);
-                        navigate("/auth/login");
-                      }}
+                    </Link>
+                    <Link
+                      to="/auth/login"
+                      onClick={() => setMenuOpen(false)}
                       className="w-full py-2.5 bg-[#132a68] hover:bg-[#0c1d4a] text-white font-bold rounded-full text-xs transition-all shadow-sm flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                     >
                       <FiUser className="shrink-0" />
                       <span>Login</span>
-                    </button>
+                    </Link>
                   </div>
                 )}
                 <div className="pt-2 text-center">

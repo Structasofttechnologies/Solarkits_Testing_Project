@@ -33,16 +33,15 @@ export default function Navbar({ onOpenLeadModal }) {
 
   // Primary navigation matching exact requirements
   const navLinks = [
-    { name: "Home", href: "#" },
+    { name: "Home", to: "/" },
     // { name: "Franchise Plan", href: "#franchise-plans", icon: FiZap },
     // { name: "Store Availability", href: "#store-availability", icon: FiMapPin },
-    { name: "Eligibility Checker", href: "/eligibility", icon: FiAward },
-    { name: "FAQ", href: "#faq-section", icon: FiHelpCircle },
+    { name: "Eligibility Checker", to: "/eligibility", icon: FiAward },
+    { name: "FAQ", href: "/#faq-section", icon: FiHelpCircle },
   ];
 
-  const handleWhatsApp = () => {
-    window.open("https://wa.me/917777939842?text=Hello%20SolarKits,%20I%20am%20interested%20in%20Solarkits%20and%20Franchise.", "_blank");
-  };
+  const whatsappHref =
+    "https://wa.me/917777939842?text=Hello%20SolarKits,%20I%20am%20interested%20in%20Solarkits%20and%20Franchise.";
 
   return (
     <header
@@ -75,15 +74,25 @@ export default function Navbar({ onOpenLeadModal }) {
 
           {/* Desktop Navigation Links */}
           <nav className="hidden 2xl:flex items-center gap-1 2xl:gap-1.5 shrink-0">
-            {navLinks.map((item) => (
-              <a
-                key={item.name}
-                href={item.href}
-                className="px-2.5 py-1.5 rounded-xl text-xs 2xl:text-xs font-bold text-slate-700 hover:text-[#253880] hover:bg-sky-50 transition-all whitespace-nowrap shrink-0"
-              >
-                {item.name}
-              </a>
-            ))}
+            {navLinks.map((item) =>
+              item.to ? (
+                <Link
+                  key={item.name}
+                  to={item.to}
+                  className="px-2.5 py-1.5 rounded-xl text-xs 2xl:text-xs font-bold text-slate-700 hover:text-[#253880] hover:bg-sky-50 transition-all whitespace-nowrap shrink-0"
+                >
+                  {item.name}
+                </Link>
+              ) : (
+                <a
+                  key={item.name}
+                  href={item.href}
+                  className="px-2.5 py-1.5 rounded-xl text-xs 2xl:text-xs font-bold text-slate-700 hover:text-[#253880] hover:bg-sky-50 transition-all whitespace-nowrap shrink-0"
+                >
+                  {item.name}
+                </a>
+              )
+            )}
           </nav>
 
           {/* Right Action CTAs */}
@@ -196,16 +205,16 @@ export default function Navbar({ onOpenLeadModal }) {
             </div>
 
             <div className="pt-3 border-t border-slate-100 flex flex-col gap-2">
-              <button
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  handleWhatsApp();
-                }}
+              <a
+                href={whatsappHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setMobileMenuOpen(false)}
                 className="w-full py-2.5 text-center text-xs font-bold text-emerald-800 bg-emerald-50 rounded-xl border border-emerald-200 flex items-center justify-center gap-2 cursor-pointer"
               >
                 <FiMessageSquare className="text-emerald-600" />
                 Chat on WhatsApp
-              </button>
+              </a>
 
               <Link
                 to="/login"

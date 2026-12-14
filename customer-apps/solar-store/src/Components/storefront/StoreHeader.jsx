@@ -28,7 +28,6 @@ import {
 } from "@/features/slice";
 import { useTheme } from "@/hooks/useTheme";
 import logo from "@/assets/images/logo.png";
-import Button from "../Button";
 import IconButton from "../IconButton";
 
 export default function StoreHeader({
@@ -313,17 +312,13 @@ export default function StoreHeader({
                       <FiShoppingCart className="text-text-muted mx-auto mb-2 opacity-40" size={36} />
                       <p className="text-sm font-semibold text-text-primary">Your cart is empty</p>
                       <p className="text-xs text-text-muted mt-1">Explore our complete solar power kits to get started</p>
-                      <Button
-                        onClick={() => {
-                          setShowCartDropdown(false);
-                          navigate("/shop");
-                        }}
-                        variant="primary"
-                        size="sm"
-                        className="mt-4"
+                      <Link
+                        to="/shop"
+                        onClick={() => setShowCartDropdown(false)}
+                        className="inline-flex items-center justify-center font-medium rounded-lg transition-all duration-300 px-3 py-1.5 text-xs btn-primary mt-4"
                       >
                         Explore Solar Kits
-                      </Button>
+                      </Link>
                     </div>
                   ) : (
                     <>
@@ -368,29 +363,21 @@ export default function StoreHeader({
                           </span>
                         </div>
                         <div className="grid grid-cols-2 gap-2">
-                          <Button
-                            onClick={() => {
-                              setShowCartDropdown(false);
-                              navigate("/cart");
-                            }}
-                            variant="secondary"
-                            size="md"
-                            fullWidth
+                          <Link
+                            to="/cart"
+                            onClick={() => setShowCartDropdown(false)}
+                            className="inline-flex items-center justify-center font-medium rounded-lg transition-all duration-300 px-4 py-2 text-sm bg-surface-hover hover:bg-surface text-text-primary border-1 border-border w-full"
                           >
                             View Cart
-                          </Button>
-                          <Button
-                            onClick={() => {
-                              setShowCartDropdown(false);
-                              navigate("/checkout");
-                            }}
-                            variant="primary"
-                            size="md"
-                            fullWidth
-                            rightIcon={<FiChevronRight size={14} />}
+                          </Link>
+                          <Link
+                            to="/checkout"
+                            onClick={() => setShowCartDropdown(false)}
+                            className="inline-flex items-center justify-center font-medium rounded-lg transition-all duration-300 px-4 py-2 text-sm btn-primary w-full"
                           >
-                            Checkout
-                          </Button>
+                            <span className="relative z-10">Checkout</span>
+                            <span className="ml-2"><FiChevronRight size={14} /></span>
+                          </Link>
                         </div>
                       </div>
                     </>
@@ -468,15 +455,13 @@ export default function StoreHeader({
                 )}
               </div>
             ) : (
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => navigate("/auth/login")}
-                leftIcon={<MdLogin size={15} />}
-                className="font-bold rounded-xl text-xs py-1.5 px-3"
+              <Link
+                to="/auth/login"
+                className="inline-flex items-center justify-center transition-all duration-300 btn-primary font-bold rounded-xl text-xs py-1.5 px-3"
               >
-                <span>Sign In</span>
-              </Button>
+                <span className="mr-2"><MdLogin size={15} /></span>
+                <span className="relative z-10">Sign In</span>
+              </Link>
             )}
 
           </div>

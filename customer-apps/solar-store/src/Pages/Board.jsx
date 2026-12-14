@@ -30,6 +30,7 @@ const EpcQuotations = lazy(() => import("./dashboard/EpcQuotations"));
 const EpcQuoteDetail = lazy(() => import("./dashboard/EpcQuoteDetail"));
 const KnowledgeCenter = lazy(() => import("./dashboard/KnowledgeCenter"));
 const CompareKitsPage = lazy(() => import("./dashboard/CompareKitsPage"));
+const NotFoundPage = lazy(() => import("./NotFoundPage"));
 import { FaGraduationCap } from "react-icons/fa";
 import {
   MdDashboard,
@@ -353,7 +354,7 @@ export default function Board() {
             <Route path="/users" element={<ProtectedRoute><EpcTeamUsers /></ProtectedRoute>} />
             <Route path="/create-users" element={<ProtectedRoute><EpcTeamUsers /></ProtectedRoute>} />
 
-            <Route path="*" element={<PreconfiguredComboKit />} />
+            <Route path="*" element={<NotFoundPage />} />
           </Routes>
           </Suspense>
         </main>
