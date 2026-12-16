@@ -255,6 +255,8 @@ exports.get_epc_behavior_analytics = async (req, res) => {
     const quoteDateFilter = buildDateFilter(dateRange, 'created_at');
     const quoteQuery = {
       epc_id: { $in: activeEpcIds },
+      deleted_at: null,
+      quote_source: { $ne: 'epc_self_service' },
       ...(Object.keys(quoteDateFilter).length > 0 ? quoteDateFilter : {}),
     };
 
@@ -979,7 +981,7 @@ exports.get_epc_profile_detail = async (req, res) => {
         .populate('primary_reseller_id', 'company_name store_name state_name district_name')
         .lean(),
       EpcOrder.find({ epc_id: id }).sort({ created_at: -1, createdAt: -1 }).lean(),
-      EpcQuote.find({ epc_id: id }).sort({ created_at: -1, createdAt: -1 }).lean(),
+      EpcQuote.find({ epc_id: id, deleted_at: null }).sort({ created_at: -1, createdAt: -1 }).lean(),
       cartCol.findOne({ account_id: new mongoose.Types.ObjectId(id) }),
       UserRefreshToken ? UserRefreshToken.find({
         user_id: { $in: [id, new mongoose.Types.ObjectId(id)] },
@@ -1017,6 +1019,19 @@ exports.get_epc_profile_detail = async (req, res) => {
       reason: 'Incomplete checkout at delivery / payment step',
       recoveryOfferApplied: epc.recovery_discount_pct ? `${epc.recovery_discount_pct}% OFF` : 'None',
     }));
+
+    const mapProfileQuote = (q, isKnowMyMargin) => ({
+      id: q._id.toString(),
+      quoteNumber: q.quote_number || `QUO-${q._id.toString().slice(-6)}`,
+      status: q.status || (isKnowMyMargin ? 'generated' : 'draft'),
+      quoteSource: q.quote_source || (isKnowMyMargin ? 'epc_self_service' : 'admin_generated'),
+      isKnowMyMargin,
+      kitName: q.combo_kit_snapshot?.name || 'Solar Kit',
+      capacityKw: q.kit_capacity_kw || 0,
+      quantity: q.quantity || 1,
+      totalAmount: formatInr(q.total_amount_paise || 0),
+      date: (q.created_at || q.createdAt) ? new Date(q.created_at || q.createdAt).toISOString().split('T')[0] : 'Recent',
+    });
 
     // Real cadence between orders
     let avgRepurchaseDays = 'N/A';
@@ -1079,13 +1094,12 @@ exports.get_epc_profile_detail = async (req, res) => {
           status: o.order_status || 'Confirmed',
           date: (o.created_at || o.createdAt) ? new Date(o.created_at || o.createdAt).toISOString().split('T')[0] : 'Recent',
         })),
-        recentQuotes: epcQuotes.map((q) => ({
-          id: q._id.toString(),
-          quoteNumber: q.quote_number || `QUO-${q._id.toString().slice(-6)}`,
-          status: q.status || 'draft',
-          totalAmount: formatInr(q.total_amount_paise || 0),
-          date: (q.created_at || q.createdAt) ? new Date(q.created_at || q.createdAt).toISOString().split('T')[0] : 'Recent',
-        })),
+        recentQuotes: epcQuotes
+          .filter((q) => q.quote_source !== 'epc_self_service')
+          .map((q) => mapProfileQuote(q, false)),
+        knowMyMarginQuotes: epcQuotes
+          .filter((q) => q.quote_source === 'epc_self_service')
+          .map((q) => mapProfileQuote(q, true)),
         abandonmentHistory,
       },
     });

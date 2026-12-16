@@ -15,6 +15,7 @@ import CustomInput from "@/Components/CustomInput";
 import DistrictPincodeSelect from "@/Components/DistrictPincodeSelect";
 import GstVerificationDialog from "@/Components/GstVerificationDialog";
 import { hasPermission } from "@/utils/permissions";
+import useSmartAutoRefresh from "../hooks/useSmartAutoRefresh";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
@@ -239,7 +240,7 @@ export default function CheckOut() {
   const [couponCodeInput, setCouponCodeInput] = useState("");
   const [appliedCoupon, setAppliedCoupon] = useState(null);
   const [couponError, setCouponError] = useState("");
-  const [showCouponInput, setShowCouponInput] = useState(false); // collapsed by default
+  const [showCouponInput, setShowCouponInput] = useState(true); // visible by default so EPC can easily apply coupons
 
   // Fetch dynamic Checkout Settings (GST rate, timer, etc.)
   useEffect(() => {
@@ -257,34 +258,37 @@ export default function CheckOut() {
   }, []);
 
   // Fetch dynamic Active Offers
-  useEffect(() => {
-    const fetchActiveOffers = async () => {
-      try {
-        const distId = selectedDistrict?._id || selectedDistrict?.id || "";
-        const epcId = user?._id || user?.account_id || "";
-        const res = await axios.get(`${API_URL}/india/v1/shop/active-offers?district_id=${distId}${epcId ? `&epc_id=${epcId}` : ""}`);
-        if (res.data?.success) {
-          const offers = res.data.data || [];
-          setActiveOffers(offers);
-          const urlCoupon = new URLSearchParams(window.location.search).get("coupon");
-          if (urlCoupon && !appliedCoupon) {
-            const matched = offers.find(
-              (o) => o.offer_type === "coupon" && o.coupon_code?.toUpperCase() === urlCoupon.trim().toUpperCase()
-            );
-            if (matched && !(matched.single_use_per_epc && matched.already_used_by_me)) {
-              setAppliedCoupon(matched);
-            } else if (urlCoupon) {
-              setShowCouponInput(true);
-              setCouponCodeInput(urlCoupon.trim().toUpperCase());
-            }
+  const refreshActiveOffers = async () => {
+    try {
+      const distId = selectedDistrict?._id || selectedDistrict?.id || "";
+      const epcId = user?._id || user?.id || user?.account_id || "";
+      const res = await axios.get(`${API_URL}/india/v1/shop/active-offers?district_id=${distId}${epcId ? `&epc_id=${epcId}` : ""}`, { withCredentials: true });
+      if (res.data?.success) {
+        const offers = res.data.data || [];
+        setActiveOffers(offers);
+        const urlCoupon = new URLSearchParams(window.location.search).get("coupon");
+        if (urlCoupon && !appliedCoupon) {
+          const matched = offers.find(
+            (o) => o.offer_type === "coupon" && o.coupon_code?.toUpperCase() === urlCoupon.trim().toUpperCase()
+          );
+          if (matched && !(matched.single_use_per_epc && matched.already_used_by_me)) {
+            setAppliedCoupon(matched);
+          } else if (urlCoupon) {
+            setShowCouponInput(true);
+            setCouponCodeInput(urlCoupon.trim().toUpperCase());
           }
         }
-      } catch (error) {
-        console.error("Error loading offers in checkout:", error);
       }
-    };
-    fetchActiveOffers();
-  }, [selectedDistrict]);
+    } catch (error) {
+      console.error("Error loading offers in checkout:", error);
+    }
+  };
+
+  useEffect(() => {
+    refreshActiveOffers();
+  }, [selectedDistrict, user?._id, user?.id, user?.account_id]);
+
+  useSmartAutoRefresh(["coupons"], refreshActiveOffers, 10000);
 
   // Submission State
   const [submitting, setSubmitting] = useState(false);
@@ -786,8 +790,8 @@ export default function CheckOut() {
   const fetchActiveOffers = async () => {
     try {
       const distId = selectedDistrict?._id || selectedDistrict?.id || "";
-      const epcId = user?._id || user?.account_id || "";
-      const res = await axios.get(`${API_URL}/india/v1/shop/active-offers?district_id=${distId}${epcId ? `&epc_id=${epcId}` : ""}`);
+      const epcId = user?._id || user?.id || user?.account_id || "";
+      const res = await axios.get(`${API_URL}/india/v1/shop/active-offers?district_id=${distId}${epcId ? `&epc_id=${epcId}` : ""}`, { withCredentials: true });
       if (res.data?.success) {
         setActiveOffers(res.data.data || []);
       }
@@ -954,10 +958,13 @@ export default function CheckOut() {
     // NOTE: No fallback hardcoded discount — only apply when admin has configured a Bundle Offer
 
     if (appliedCoupon) {
-      const applicableItems =
-        appliedCoupon.products_applicable && appliedCoupon.products_applicable.length > 0
-          ? checkoutItems.filter((item) =>
-            appliedCoupon.products_applicable.some((pId) => pId.toString() === item.id.toString())
+      if (appliedCoupon.validated_discount_amount !== undefined) {
+        couponDiscount = Number(appliedCoupon.validated_discount_amount || 0);
+      } else {
+        const applicableItems =
+          appliedCoupon.products_applicable && appliedCoupon.products_applicable.length > 0
+            ? checkoutItems.filter((item) =>
+              appliedCoupon.products_applicable.some((pId) => pId.toString() === item.id.toString())
           )
           : checkoutItems;
       const applicableSubtotal = applicableItems.reduce((sum, item) => sum + item.qty * item.ourPrice, 0);
@@ -968,8 +975,9 @@ export default function CheckOut() {
           couponDiscount = Math.round(applicableSubtotal * (appliedCoupon.discount_value / 100));
         } else if (appliedCoupon.discount_type === "per_kit") {
           couponDiscount = applicableQty * appliedCoupon.discount_value;
-        } else {
-          couponDiscount = appliedCoupon.discount_value;
+          } else {
+            couponDiscount = appliedCoupon.discount_value;
+          }
         }
       }
     }
@@ -1134,28 +1142,46 @@ export default function CheckOut() {
     }
   };
 
-  const handleApplyCoupon = () => {
+  const handleApplyCoupon = async (overrideCode = null) => {
     setCouponError("");
-    if (!couponCodeInput) return;
+    const code = String(overrideCode ?? couponCodeInput ?? "").trim().toUpperCase();
+    if (!code) return;
 
-    const matched = activeOffers.find(
-      (o) => o.offer_type === "coupon" && o.coupon_code.toUpperCase() === couponCodeInput.toUpperCase()
+    const orderSubtotal = checkoutItems.reduce(
+      (sum, it) => sum + Number(it.ourPrice || it.price || 0) * Number(it.qty || 1),
+      0
     );
-
-    if (!matched) {
-      setCouponError("Invalid or expired coupon code.");
-      return;
+    try {
+      const res = await axios.post(
+        `${API_URL}/india/v1/shop/coupons/validate`,
+        {
+          coupon_code: code,
+          cluster_id: selectedDistrict?.cluster_id || selectedDistrict?.cluster || null,
+          district_id: selectedDistrict?._id || selectedDistrict?.id || null,
+          order_subtotal: orderSubtotal,
+          total_qty: totalKitsQuantity,
+          kit_ids: checkoutItems.map((it) => it.kit_id || it.id).filter(Boolean),
+          variant_ids: checkoutItems.map((it) => it.variant_id).filter(Boolean)
+        },
+        { withCredentials: true }
+      );
+      if (res.data?.valid) {
+        setAppliedCoupon({
+          _id: res.data.offer_id,
+          coupon_code: res.data.coupon_code,
+          offer_name: res.data.offer_name,
+          discount_type: res.data.discount_type,
+          discount_value: res.data.discount_value,
+          campaign_id: res.data.campaign_id,
+          validated_discount_amount: res.data.discount_amount
+        });
+        setCouponCodeInput("");
+      } else {
+        setCouponError(res.data?.message || "Invalid or ineligible coupon code.");
+      }
+    } catch (err) {
+      setCouponError(err.response?.data?.message || "Invalid or expired coupon code.");
     }
-    if (matched.single_use_per_epc && matched.already_used_by_me) {
-      setCouponError("This coupon is single-use per EPC and has already been redeemed.");
-      return;
-    }
-    if (matched.min_order_qty && totalKitsQuantity < matched.min_order_qty) {
-      setCouponError(`Minimum ${matched.min_order_qty} kit(s) required in cart to apply this coupon.`);
-      return;
-    }
-    setAppliedCoupon(matched);
-    setCouponCodeInput("");
   };
 
   const handleRemoveCoupon = () => {
@@ -1293,8 +1319,16 @@ export default function CheckOut() {
         formData.append("quote_number", quoteData.quote_number || "");
       }
       if (appliedCoupon) {
+        const sub = checkoutItems.reduce(
+          (sum, it) => sum + Number(it.ourPrice || it.price || 0) * Number(it.qty || 1),
+          0
+        );
         formData.append("coupon_code", appliedCoupon.coupon_code || "");
         formData.append("coupon_offer_id", appliedCoupon._id || "");
+        formData.append("order_subtotal", String(sub));
+        if (selectedDistrict?.cluster_id || selectedDistrict?.cluster) {
+          formData.append("cluster_id", selectedDistrict.cluster_id || selectedDistrict.cluster);
+        }
       }
 
       const res = await axios.post(`${API_URL}/india/v1/shop/offline-checkout/create`, formData, {
@@ -2462,19 +2496,19 @@ export default function CheckOut() {
             </div>
           </div>
 
-          {/* Coupon Code Entry — collapsed by default */}
-          <div className="bg-surface px-5 py-4 rounded-2xl border border-border shadow-sm">
+          {/* Prominent Coupon Code & Live Available Coupons Card */}
+          <div className="bg-surface px-5 py-4 rounded-2xl border-2 border-dashed border-primary/40 bg-primary/[0.03] shadow-sm">
             {appliedCoupon ? (
               /* Applied state — always visible when active */
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 text-sm">
-                  <FiTag className="text-primary" />
-                  <span className="font-bold text-primary font-mono">{appliedCoupon.coupon_code}</span>
-                  <span className="text-text-muted text-xs">applied</span>
+                  <FiTag className="text-emerald-600" />
+                  <span className="font-bold text-emerald-700 dark:text-emerald-400 font-mono">{appliedCoupon.coupon_code}</span>
+                  <span className="text-emerald-600 text-xs font-semibold">applied!</span>
                 </div>
                 <button
-                  onClick={() => { handleRemoveCoupon(); setShowCouponInput(false); }}
-                  className="text-text-secondary hover:text-red-500 font-bold text-lg leading-none"
+                  onClick={() => { handleRemoveCoupon(); }}
+                  className="text-text-secondary hover:text-red-500 font-bold text-lg leading-none cursor-pointer"
                   title="Remove coupon"
                 >
                   &times;
@@ -2482,38 +2516,121 @@ export default function CheckOut() {
               </div>
             ) : (
               <>
-                {/* Toggle link */}
-                <button
-                  type="button"
-                  onClick={() => setShowCouponInput((v) => !v)}
-                  className="flex items-center gap-1.5 text-sm text-text-secondary hover:text-primary transition-colors w-full text-left"
-                >
-                  <FiTag size={14} className="text-primary" />
-                  <span className="font-medium">Have a coupon code?</span>
-                  <span className="ml-auto text-xs text-text-muted">{showCouponInput ? "▲ Hide" : "▼ Enter code"}</span>
-                </button>
+                {(() => {
+                  const cartKitIds = new Set(checkoutItems.map((it) => String(it.kit_id || it.id || "")).filter(Boolean));
+                  const availCoupons = activeOffers.filter((o) => {
+                    if (!["coupon", "welcome_coupon"].includes(o.offer_type) || !o.coupon_code || o.already_used_by_me) return false;
+                    if (Array.isArray(o.products_applicable) && o.products_applicable.length > 0) {
+                      const allowedSet = new Set(o.products_applicable.map((id) => String(id._id || id)));
+                      const hasKitMatch = Array.from(cartKitIds).some((kid) => allowedSet.has(kid));
+                      if (!hasKitMatch) return false;
+                    }
+                    if (o.min_order_qty && Number(totalKitsQuantity || 0) < Number(o.min_order_qty)) {
+                      return false;
+                    }
+                    return true;
+                  });
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setShowCouponInput((v) => !v)}
+                        className="flex items-center gap-2 text-sm text-text-primary hover:text-primary transition-colors w-full text-left cursor-pointer"
+                      >
+                        <FiTag size={15} className="text-primary animate-bounce" />
+                        <span className="font-bold">Apply Promo / Coupon Code</span>
+                        {availCoupons.length > 0 && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/40 animate-pulse">
+                            {availCoupons.length} Available
+                          </span>
+                        )}
+                        <span className="ml-auto text-xs text-text-muted">{showCouponInput ? "▲ Hide" : "▼ Show"}</span>
+                      </button>
 
-                {/* Expandable input */}
-                {showCouponInput && (
-                  <div className="mt-3 space-y-2">
-                    <div className="flex gap-2">
-                      <CustomInput
-                        placeholder="Enter coupon code"
-                        value={couponCodeInput}
-                        onChange={(e) => setCouponCodeInput(e.target.value)}
-                        className="flex-1 uppercase font-mono"
-                      />
-                      <Button onClick={handleApplyCoupon} variant="primary" className="py-2.5 px-4 shadow-sm">
-                        Apply
-                      </Button>
-                    </div>
-                    {couponError && (
-                      <div className="text-xs text-red-500 font-semibold bg-red-500/10 p-2.5 rounded-lg border border-red-500/20 flex items-center gap-1">
-                        <FiAlertTriangle /> {couponError}
-                      </div>
-                    )}
-                  </div>
-                )}
+                      {showCouponInput && (
+                        <div className="mt-3 space-y-3">
+                          <div className="flex gap-2">
+                            <CustomInput
+                              placeholder="Enter coupon code (e.g. SOLAR500)"
+                              value={couponCodeInput}
+                              onChange={(e) => setCouponCodeInput(e.target.value)}
+                              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleApplyCoupon(); } }}
+                              className="flex-1 uppercase font-mono"
+                            />
+                            <Button onClick={() => handleApplyCoupon()} variant="primary" className="py-2.5 px-4 shadow-sm">
+                              Apply
+                            </Button>
+                          </div>
+                          {couponError && (
+                            <div className="text-xs text-red-500 font-semibold bg-red-500/10 p-2.5 rounded-lg border border-red-500/20 flex items-center gap-1">
+                              <FiAlertTriangle /> {couponError}
+                            </div>
+                          )}
+                          {availCoupons.length > 0 && (
+                            <div className="pt-2 border-t border-border/60 space-y-1.5">
+                              <div className="text-[11px] font-bold text-text-secondary uppercase tracking-wider">
+                                Available Coupons for You (Click to Apply):
+                              </div>
+                              <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
+                                {[...availCoupons]
+                                  .sort((a, b) => Number(Boolean(b.is_personal_epc_offer || b.offer_type === "welcome_coupon")) - Number(Boolean(a.is_personal_epc_offer || a.offer_type === "welcome_coupon")))
+                                  .map((cpn) => {
+                                    const isHighlighted = cpn.is_personal_epc_offer || cpn.offer_type === "welcome_coupon";
+                                    return (
+                                  <div
+                                    key={cpn._id || cpn.coupon_code}
+                                    className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl transition ${
+                                      isHighlighted
+                                        ? "bg-amber-500/10 border-2 border-amber-500 shadow-sm ring-1 ring-amber-400/40"
+                                        : "bg-surface border border-border hover:border-primary/60"
+                                    }`}
+                                  >
+                                    <div className="min-w-0">
+                                      {cpn.is_personal_epc_offer && (
+                                        <span className="inline-block mb-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider bg-amber-500 text-white animate-pulse">
+                                          Special Coupon For You
+                                        </span>
+                                      )}
+                                      {cpn.offer_type === "welcome_coupon" && !cpn.is_personal_epc_offer && (
+                                        <span className="inline-block mb-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider bg-emerald-600 text-white animate-pulse">
+                                          Congrats! Profile Welcome Offer
+                                        </span>
+                                      )}
+                                      <div className="flex items-center gap-2">
+                                        <span className="font-mono font-bold text-xs text-primary">{cpn.coupon_code}</span>
+                                        <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                                          {cpn.discount_type === "percent"
+                                            ? `${cpn.discount_value}% OFF`
+                                            : cpn.discount_type === "per_kit"
+                                            ? `₹${cpn.discount_value}/Kit OFF`
+                                            : `₹${Number(cpn.discount_value || 0).toLocaleString("en-IN")} OFF`}
+                                        </span>
+                                      </div>
+                                      <div className="text-[11px] text-text-muted truncate">{cpn.offer_name}</div>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCouponCodeInput(cpn.coupon_code);
+                                        handleApplyCoupon(cpn.coupon_code);
+                                      }}
+                                      className={`px-2.5 py-1.5 rounded-lg text-white text-[11px] font-bold hover:opacity-90 shrink-0 cursor-pointer ${
+                                        isHighlighted ? "bg-amber-600" : "bg-primary"
+                                      }`}
+                                    >
+                                      Apply
+                                    </button>
+                                  </div>
+                                    );
+                                  })}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
               </>
             )}
           </div>

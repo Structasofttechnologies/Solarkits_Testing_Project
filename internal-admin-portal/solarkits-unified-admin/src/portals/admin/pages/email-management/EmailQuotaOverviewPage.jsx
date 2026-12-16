@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import axios from "axios";
-import { FaCoins, FaExclamationTriangle, FaExternalLinkAlt, FaSyncAlt } from "react-icons/fa";
+import { FaCoins, FaExclamationTriangle, FaExternalLinkAlt, FaPaperPlane, FaSyncAlt, FaClock, FaCheckCircle, FaTimesCircle } from "react-icons/fa";
 import { authHeaderObj } from "../../app/authHeader";
 import ProviderQuotaCards from "../../components/email/ProviderQuotaCards";
 
@@ -13,6 +13,7 @@ const ADMIN_API_BASE = (
 export default function EmailQuotaOverviewPage({ panelLabel = "Marketing" }) {
   const isLeadOnly = panelLabel === "Lead Marketing";
   const isEpcOnly = panelLabel === "EPC Marketing";
+  const isPanelOnly = isLeadOnly || isEpcOnly;
   const [cards, setCards] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -22,6 +23,29 @@ export default function EmailQuotaOverviewPage({ panelLabel = "Marketing" }) {
   const [splitEnabled, setSplitEnabled] = useState(false);
   const [savingAlloc, setSavingAlloc] = useState(false);
   const [allocBanner, setAllocBanner] = useState(null);
+
+  // Panel-only credit request state
+  const [creditRequests, setCreditRequests] = useState([]);
+  const [requestCreditsInput, setRequestCreditsInput] = useState("5000");
+  const [requestReasonInput, setRequestReasonInput] = useState("");
+  const [submittingRequest, setSubmittingRequest] = useState(false);
+  const [requestBanner, setRequestBanner] = useState(null);
+
+  const requestsEndpoint = isLeadOnly
+    ? `${ADMIN_API_BASE}/lead-marketing/email-quota/requests`
+    : `${ADMIN_API_BASE}/marketing/email-quota/requests`;
+
+  const loadCreditRequests = async () => {
+    if (!isPanelOnly) return;
+    try {
+      const res = await axios.get(requestsEndpoint, { headers: authHeaderObj() });
+      if (res.data?.success) {
+        setCreditRequests(res.data.data || []);
+      }
+    } catch (_) {
+      // Non-fatal if requests fail to load
+    }
+  };
 
   const loadQuotas = async () => {
     try {
@@ -57,7 +81,46 @@ export default function EmailQuotaOverviewPage({ panelLabel = "Marketing" }) {
 
   useEffect(() => {
     loadQuotas();
+    if (isPanelOnly) {
+      loadCreditRequests();
+    }
   }, [panelLabel]);
+
+  const handleRequestCredits = async (e) => {
+    e.preventDefault();
+    const credits = Math.floor(Number(requestCreditsInput || 0));
+    if (!Number.isFinite(credits) || credits <= 0) {
+      setRequestBanner({ type: "error", text: "Please enter a valid positive number of credits." });
+      return;
+    }
+    try {
+      setSubmittingRequest(true);
+      setRequestBanner(null);
+      const res = await axios.post(
+        requestsEndpoint,
+        {
+          provider: activePrimary?.provider || "resend",
+          requested_credits: credits,
+          reason: requestReasonInput.trim()
+        },
+        { headers: authHeaderObj() }
+      );
+      if (res.data?.success) {
+        setRequestBanner({
+          type: "success",
+          text: res.data.message || "Credit request sent to Admin. Admin will review and allocate credits."
+        });
+        setRequestReasonInput("");
+        await loadCreditRequests();
+      } else {
+        setRequestBanner({ type: "error", text: res.data?.message || "Failed to send credit request." });
+      }
+    } catch (err) {
+      setRequestBanner({ type: "error", text: err.response?.data?.message || err.message || "Failed to send credit request." });
+    } finally {
+      setSubmittingRequest(false);
+    }
+  };
 
   // Show ONLY the active primary dispatcher's real current plan in the Top 4 Summary Cards
   const activePrimary =
@@ -152,7 +215,10 @@ export default function EmailQuotaOverviewPage({ panelLabel = "Marketing" }) {
 
         <button
           type="button"
-          onClick={loadQuotas}
+          onClick={() => {
+            loadQuotas();
+            if (isPanelOnly) loadCreditRequests();
+          }}
           className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center gap-2 transition cursor-pointer self-start sm:self-auto"
         >
           <FaSyncAlt className={`w-3 h-3 ${loading ? "animate-spin" : ""}`} /> Refresh Live Quota
@@ -257,21 +323,27 @@ export default function EmailQuotaOverviewPage({ panelLabel = "Marketing" }) {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-black text-slate-900">
-                Panel-Wise Email Quota Allocation &amp; Analytics ({activePrimary.provider_name})
+                {isPanelOnly
+                  ? `${panelLabel} Panel Quota & Credit Request (${activePrimary.provider_name})`
+                  : `Panel-Wise Email Quota Allocation & Analytics (${activePrimary.provider_name})`}
               </h2>
               <p className="text-xs text-slate-500">
-                Define separate send limits for Lead Marketing and EPC Marketing from your purchased {activePrimary.provider_name} credits. When a panel&apos;s quota reaches 0, sending is blocked with a pop-up alert.
+                {isPanelOnly
+                  ? `View your ${panelLabel} allocated email credits below. Only Admin can allocate credits — submit a request below if you need more credits.`
+                  : `Define separate send limits for Lead Marketing and EPC Marketing from your purchased ${activePrimary.provider_name} credits. When a panel's quota reaches 0, sending is blocked with a pop-up alert.`}
               </p>
             </div>
-            <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer shrink-0">
-              <input
-                type="checkbox"
-                checked={splitEnabled}
-                onChange={(e) => setSplitEnabled(e.target.checked)}
-                className="rounded text-indigo-600"
-              />
-              <span>Enforce Panel Quota Split</span>
-            </label>
+            {!isPanelOnly && (
+              <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer shrink-0">
+                <input
+                  type="checkbox"
+                  checked={splitEnabled}
+                  onChange={(e) => setSplitEnabled(e.target.checked)}
+                  className="rounded text-indigo-600"
+                />
+                <span>Enforce Panel Quota Split</span>
+              </label>
+            )}
           </div>
 
           <div className={`grid grid-cols-1 ${(isLeadOnly || isEpcOnly) ? "" : "md:grid-cols-2"} gap-4`}>
@@ -323,55 +395,184 @@ export default function EmailQuotaOverviewPage({ panelLabel = "Marketing" }) {
             })}
           </div>
 
-          {allocBanner && (
-            <div className={`p-3 rounded-xl text-xs font-semibold border ${allocBanner.type === "error" ? "bg-rose-50 border-rose-200 text-rose-700" : "bg-emerald-50 border-emerald-200 text-emerald-700"}`}>
-              {allocBanner.text}
-            </div>
-          )}
+          {isPanelOnly ? (
+            <div className="pt-3 border-t border-slate-100 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-black uppercase tracking-wide text-slate-800">
+                    Request Additional Email Credits from Admin
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Credits are allocated exclusively by Admin. Submit a request and Admin will review &amp; top-up your {panelLabel} quota.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {[1000, 5000, 10000, 25000].map((amt) => (
+                    <button
+                      key={amt}
+                      type="button"
+                      onClick={() => setRequestCreditsInput(String(amt))}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition ${
+                        Number(requestCreditsInput) === amt
+                          ? "bg-indigo-600 text-white border-indigo-600"
+                          : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                      }`}
+                    >
+                      +{amt.toLocaleString()}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-          <form onSubmit={handleSavePanelAllocation} className={`grid grid-cols-1 ${(isLeadOnly || isEpcOnly) ? "sm:grid-cols-3" : "sm:grid-cols-4"} gap-3 items-end pt-2 border-t border-slate-100`}>
-            <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1">Total Purchased Credits (Fixed)</label>
-              <input
-                type="number"
-                value={totalPurchasedInput}
-                readOnly
-                disabled
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-100 text-slate-500 text-xs font-bold cursor-not-allowed"
-              />
+              {requestBanner && (
+                <div className={`p-3 rounded-xl text-xs font-semibold border ${requestBanner.type === "error" ? "bg-rose-50 border-rose-200 text-rose-700" : "bg-emerald-50 border-emerald-200 text-emerald-700"}`}>
+                  {requestBanner.text}
+                </div>
+              )}
+
+              <form onSubmit={handleRequestCredits} className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Credits to Request</label>
+                  <input
+                    type="number"
+                    min="1"
+                    required
+                    value={requestCreditsInput}
+                    onChange={(e) => setRequestCreditsInput(e.target.value)}
+                    placeholder="e.g. 5000"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Reason / Campaign Note (Optional)</label>
+                  <input
+                    type="text"
+                    value={requestReasonInput}
+                    onChange={(e) => setRequestReasonInput(e.target.value)}
+                    placeholder="e.g. Upcoming EPC B2B outreach campaign"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={submittingRequest}
+                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer inline-flex items-center justify-center gap-2"
+                >
+                  <FaPaperPlane className="w-3 h-3" />
+                  {submittingRequest ? "Sending..." : "Request Admin"}
+                </button>
+              </form>
+
+              {creditRequests.length > 0 && (
+                <div className="pt-2">
+                  <h4 className="text-[11px] font-black uppercase text-slate-500 mb-2">
+                    Recent Credit Requests ({panelLabel})
+                  </h4>
+                  <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50 text-[10px] uppercase text-slate-500 font-bold">
+                        <tr>
+                          <th className="px-3 py-2">Date</th>
+                          <th className="px-3 py-2">Requested</th>
+                          <th className="px-3 py-2">Approved</th>
+                          <th className="px-3 py-2">Reason / Admin Note</th>
+                          <th className="px-3 py-2">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {creditRequests.slice(0, 10).map((req) => (
+                          <tr key={req._id || req.id} className="hover:bg-slate-50/70">
+                            <td className="px-3 py-2 text-slate-500 whitespace-nowrap">
+                              {req.created_at ? new Date(req.created_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "—"}
+                            </td>
+                            <td className="px-3 py-2 font-bold text-slate-900">
+                              +{Number(req.requested_credits || 0).toLocaleString()}
+                            </td>
+                            <td className="px-3 py-2 font-bold text-emerald-700">
+                              {req.status === "approved" ? `+${Number(req.approved_credits || 0).toLocaleString()}` : "—"}
+                            </td>
+                            <td className="px-3 py-2 text-slate-600">
+                              <div>{req.reason || "—"}</div>
+                              {req.admin_note && (
+                                <div className="text-[11px] text-indigo-600 font-semibold mt-0.5">
+                                  Admin: {req.admin_note}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-3 py-2">
+                              {req.status === "pending" && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-bold">
+                                  <FaClock className="w-2.5 h-2.5" /> Pending Admin
+                                </span>
+                              )}
+                              {req.status === "approved" && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                                  <FaCheckCircle className="w-2.5 h-2.5" /> Approved
+                                </span>
+                              )}
+                              {req.status === "rejected" && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold">
+                                  <FaTimesCircle className="w-2.5 h-2.5" /> Rejected
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
             </div>
-            {!isEpcOnly && (
-              <div>
-                <label className="block text-[11px] font-bold text-teal-700 mb-1">Lead Marketing Quota</label>
-                <input
-                  type="number"
-                  min="0"
-                  value={leadAllocInput}
-                  onChange={(e) => setLeadAllocInput(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold"
-                />
-              </div>
-            )}
-            {!isLeadOnly && (
-              <div>
-                <label className="block text-[11px] font-bold text-indigo-700 mb-1">EPC Marketing Quota</label>
-                <input
-                  type="number"
-                  min="0"
-                  value={epcAllocInput}
-                  onChange={(e) => setEpcAllocInput(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold"
-                />
-              </div>
-            )}
-            <button
-              type="submit"
-              disabled={savingAlloc}
-              className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
-            >
-              {savingAlloc ? "Saving..." : (isLeadOnly || isEpcOnly) ? "Save Panel Quota" : "Save Quota Split"}
-            </button>
-          </form>
+          ) : (
+            <>
+              {allocBanner && (
+                <div className={`p-3 rounded-xl text-xs font-semibold border ${allocBanner.type === "error" ? "bg-rose-50 border-rose-200 text-rose-700" : "bg-emerald-50 border-emerald-200 text-emerald-700"}`}>
+                  {allocBanner.text}
+                </div>
+              )}
+
+              <form onSubmit={handleSavePanelAllocation} className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end pt-2 border-t border-slate-100">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Total Purchased Credits (Fixed)</label>
+                  <input
+                    type="number"
+                    value={totalPurchasedInput}
+                    readOnly
+                    disabled
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-100 text-slate-500 text-xs font-bold cursor-not-allowed"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-teal-700 mb-1">Lead Marketing Quota</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={leadAllocInput}
+                    onChange={(e) => setLeadAllocInput(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-indigo-700 mb-1">EPC Marketing Quota</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={epcAllocInput}
+                    onChange={(e) => setEpcAllocInput(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={savingAlloc}
+                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                >
+                  {savingAlloc ? "Saving..." : "Save Quota Split"}
+                </button>
+              </form>
+            </>
+          )}
         </div>
       )}
 

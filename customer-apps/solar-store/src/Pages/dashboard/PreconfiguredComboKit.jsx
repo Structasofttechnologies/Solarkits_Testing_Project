@@ -29,6 +29,8 @@ import PincodeLocationModal from "@/Components/PincodeLocationModal";
 import { FiMapPin, FiNavigation } from "react-icons/fi";
 import { fetchShopHierarchy } from "../../features/slice";
 import Seo from "../../Components/Seo";
+import axios from "axios";
+import useSmartAutoRefresh from "../../hooks/useSmartAutoRefresh";
 
 const SYSTEM_CAPACITIES = [
   { kw: 1, label: "1 kW", units: "~4-5 Units/Day", note: "Small Home / 1 BHK" },
@@ -51,6 +53,28 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo=
   const [selectedCapacity, setSelectedCapacity] = useState(null);
   const [comparedKits, setComparedKits] = useState([]);
   const [isCompareDrawerOpen, setIsCompareDrawerOpen] = useState(false);
+  const [enableVariantsAndCompare, setEnableVariantsAndCompare] = useState(true);
+
+  const loadFeatureFlags = () => {
+    const baseApi = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
+    axios.get(`${baseApi}/india/v1/shop/feature-flags`)
+      .then((res) => {
+        if (res.data?.data && typeof res.data.data.enable_kit_variants_and_compare === "boolean") {
+          setEnableVariantsAndCompare(res.data.data.enable_kit_variants_and_compare);
+          if (!res.data.data.enable_kit_variants_and_compare) {
+            setIsCompareDrawerOpen(false);
+            setComparedKits([]);
+          }
+        }
+      })
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    loadFeatureFlags();
+  }, []);
+
+  useSmartAutoRefresh(["feature_flags"], loadFeatureFlags);
 
   // Keep comparedKits in sync whenever availableKits refreshes (e.g. location/cluster change)
   useEffect(() => {
@@ -1546,15 +1570,17 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo=
             {/* Desktop Controls */}
             <div className="hidden lg:flex items-center gap-3">
               {/* Compare Button */}
-              <Button
-                onClick={() => setIsCompareDrawerOpen(true)}
-                variant={comparedKits.length > 0 ? "primary" : "secondary"}
-                size="md"
-                leftIcon={<FiLayers size={16} />}
-                className={comparedKits.length > 0 ? "bg-amber-500 hover:bg-amber-600 text-white font-bold" : "font-bold"}
-              >
-                <span>Compare {comparedKits.length > 0 ? `(${comparedKits.length}/4)` : "Kits"}</span>
-              </Button>
+              {enableVariantsAndCompare && (
+                <Button
+                  onClick={() => setIsCompareDrawerOpen(true)}
+                  variant={comparedKits.length > 0 ? "primary" : "secondary"}
+                  size="md"
+                  leftIcon={<FiLayers size={16} />}
+                  className={comparedKits.length > 0 ? "bg-amber-500 hover:bg-amber-600 text-white font-bold" : "font-bold"}
+                >
+                  <span>Compare {comparedKits.length > 0 ? `(${comparedKits.length}/4)` : "Kits"}</span>
+                </Button>
+              )}
 
               {/* View Toggle */}
               <div className="flex bg-surface-hover rounded-xl p-1 border border-border">
@@ -1620,15 +1646,17 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo=
                 </IconButton>
               </div>
 
-              <Button
-                onClick={() => setIsCompareDrawerOpen(true)}
-                variant={comparedKits.length > 0 ? "primary" : "secondary"}
-                size="md"
-                leftIcon={<FiLayers size={15} />}
-                className={`shrink-0 ${comparedKits.length > 0 ? "bg-amber-500 hover:bg-amber-600 text-white font-bold" : ""}`}
-              >
-                Compare {comparedKits.length > 0 ? `(${comparedKits.length})` : ""}
-              </Button>
+              {enableVariantsAndCompare && (
+                <Button
+                  onClick={() => setIsCompareDrawerOpen(true)}
+                  variant={comparedKits.length > 0 ? "primary" : "secondary"}
+                  size="md"
+                  leftIcon={<FiLayers size={15} />}
+                  className={`shrink-0 ${comparedKits.length > 0 ? "bg-amber-500 hover:bg-amber-600 text-white font-bold" : ""}`}
+                >
+                  Compare {comparedKits.length > 0 ? `(${comparedKits.length})` : ""}
+                </Button>
+              )}
 
               <Button
                 onClick={() => setShowMobileFilters(true)}
@@ -1886,8 +1914,8 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo=
                     setSelected={setSelected}
                     viewMode={viewMode}
                     activeOffers={activeOffers}
-                    isCompared={comparedKits.some((k) => k.id === kit.id)}
-                    onToggleCompare={handleToggleCompare}
+                    isCompared={enableVariantsAndCompare && comparedKits.some((k) => k.id === kit.id)}
+                    onToggleCompare={enableVariantsAndCompare ? handleToggleCompare : null}
                   />
                 ))}
               </div>
@@ -1901,8 +1929,8 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo=
                     setSelected={setSelected}
                     viewMode={viewMode}
                     activeOffers={activeOffers}
-                    isCompared={comparedKits.some((k) => k.id === kit.id)}
-                    onToggleCompare={handleToggleCompare}
+                    isCompared={enableVariantsAndCompare && comparedKits.some((k) => k.id === kit.id)}
+                    onToggleCompare={enableVariantsAndCompare ? handleToggleCompare : null}
                   />
                 ))}
               </div>
@@ -1924,7 +1952,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo=
       <PincodeLocationModal isOpen={locationModalOpen} onClose={() => setLocationModalOpen(false)} />
 
       {/* Floating Bottom Comparison Action Bar */}
-      {comparedKits.length > 0 && (
+      {enableVariantsAndCompare && comparedKits.length > 0 && (
         <div className="fixed bottom-4 sm:bottom-5 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-1.5rem)] sm:w-auto max-w-xl bg-slate-900/95 dark:bg-slate-900/95 backdrop-blur-md text-white px-3.5 sm:px-5 py-2.5 sm:py-3 rounded-2xl shadow-2xl border border-slate-700 flex flex-wrap items-center justify-between sm:justify-start gap-2.5 sm:gap-4 animate-in slide-in-from-bottom-5 duration-200">
           <div className="flex items-center gap-2 min-w-0 flex-wrap">
             <span className="text-xs font-black uppercase text-amber-400">Comparing:</span>
@@ -1960,13 +1988,15 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo=
       )}
 
       {/* Comparison Drawer Modal */}
-      <KitComparisonDrawer
-        isOpen={isCompareDrawerOpen}
-        comparedKits={comparedKits}
-        onClose={() => setIsCompareDrawerOpen(false)}
-        onRemoveKit={(id) => setComparedKits((prev) => prev.filter((k) => k.id !== id))}
-        onClearAll={() => setComparedKits([])}
-      />
+      {enableVariantsAndCompare && (
+        <KitComparisonDrawer
+          isOpen={isCompareDrawerOpen}
+          comparedKits={comparedKits}
+          onClose={() => setIsCompareDrawerOpen(false)}
+          onRemoveKit={(id) => setComparedKits((prev) => prev.filter((k) => k.id !== id))}
+          onClearAll={() => setComparedKits([])}
+        />
+      )}
 
       {/* Selected Kit Dialog */}
       {selectedKit && (

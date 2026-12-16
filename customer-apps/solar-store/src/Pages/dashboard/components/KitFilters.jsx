@@ -264,7 +264,7 @@ export default function KitFilters({
       ],
     },
     {
-      title: "Panel",
+      title: "Solar Panel",
       key: "panel",
       filters: [
         { label: "Technology", key: "panelTechnology", options: dynamicOptions.panelTechnologies },

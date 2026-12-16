@@ -3,6 +3,7 @@ import { useParams, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import axios from "axios";
 import ReactCountryFlag from "react-country-flag";
+import useSmartAutoRefresh from "../../../../../hooks/useSmartAutoRefresh";
 import {
   FaFileInvoiceDollar,
   FaGlobe,
@@ -206,6 +207,13 @@ export default function PoOrders({ moduleUniqueId }) {
       fetchRefundRequests();
     }
   }, [token, countryName, fetchFpoOrders, fetchActiveCountries, fetchRefundRequests]);
+
+  useSmartAutoRefresh(["orders"], () => {
+    if (token) {
+      fetchFpoOrders();
+      fetchRefundRequests();
+    }
+  }, 10000);
 
   // Current Country
   const currentCountry = activeCountries.find(

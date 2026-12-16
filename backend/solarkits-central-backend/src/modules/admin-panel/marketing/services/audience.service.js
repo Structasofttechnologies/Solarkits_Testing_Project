@@ -625,6 +625,7 @@ const resolveAudience = async (inputConfig = {}) => {
   const {
     epc_groups: rawEpcGroups,
     audience_matching = 'any',
+    verified_experience = 'all',
     exclude_groups = [],
     epc_types = [],
     area_type = 'all_india',
@@ -1194,6 +1195,18 @@ const resolveAudience = async (inputConfig = {}) => {
         else if (isVerified) tierBreakdown.verified_epc++;
         else tierBreakdown.registered_epc++;
 
+        const gstRegDate = epc.gstin_registered_at || epc.gst_registration_date || epc.gstin_verified_at || epc.created_at;
+        const verifiedExperience = epc.verified_epc_subtype || (isVerified
+          ? (gstRegDate && (Date.now() - new Date(gstRegDate).getTime()) >= 365 * 86400 * 1000 ? 'experienced' : 'new')
+          : null);
+
+        if (verified_experience === 'experienced' || verified_experience === 'new') {
+          if (!isVerified || verifiedExperience !== verified_experience) {
+            excludedCount++;
+            continue;
+          }
+        }
+
         eligibleMap.set(`epc_${epcIdStr}`, {
           epc_id: epc._id,
           lead_id: null,
@@ -1202,6 +1215,7 @@ const resolveAudience = async (inputConfig = {}) => {
           custom_fields: {},
           source_type: 'epc_account',
           epc_tier: epcTier,
+          verified_experience: verifiedExperience,
           name: epc.company_name || epc.name || 'Solar EPC Partner',
           phone: rawPhone,
           email: cleanEmail,
@@ -1396,6 +1410,18 @@ const resolveAudience = async (inputConfig = {}) => {
         else if (isVerified) tierBreakdown.verified_epc++;
         else tierBreakdown.registered_epc++;
 
+        const candRegDate = candidate.gstin_registered_at || candidate.gst_registration_date || candidate.gstin_verified_at || candidate.created_at;
+        const verifiedExperience = candidate.verified_epc_subtype || (isVerified
+          ? (candRegDate && (Date.now() - new Date(candRegDate).getTime()) >= 365 * 86400 * 1000 ? 'experienced' : 'new')
+          : null);
+
+        if (verified_experience === 'experienced' || verified_experience === 'new') {
+          if (!isVerified || verifiedExperience !== verified_experience) {
+            excludedCount++;
+            return;
+          }
+        }
+
         eligibleMap.set(candidate.key, {
           epc_id: candidate.epc_id || null,
           lead_id: candidate.lead_id || null,
@@ -1404,6 +1430,7 @@ const resolveAudience = async (inputConfig = {}) => {
           custom_fields: candidate.custom_fields || {},
           source_type: candidate.source_type,
           epc_tier: epcTier,
+          verified_experience: verifiedExperience,
           name: candidate.name || 'Solar EPC Partner',
           phone: rawPhone,
           email: cleanEmail,

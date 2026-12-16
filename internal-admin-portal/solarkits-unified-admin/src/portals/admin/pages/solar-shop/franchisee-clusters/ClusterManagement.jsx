@@ -5,6 +5,7 @@ import { useDispatch } from 'react-redux';
 import { setAlert } from '@/features/alert.slice';
 import { authHeaderObj } from '@/app/authHeader';
 import { getAdminApiBaseUrl } from '@/utils/resolveApiUrl';
+import useSmartAutoRefresh from '../../../../../hooks/useSmartAutoRefresh';
 import {
   FiLayers,
   FiPlus,
@@ -142,6 +143,11 @@ export default function ClusterManagement({ onOpenMapWithDistrict, onOpenGoalTra
     fetchClusters();
     fetchWarehouses();
   }, []);
+
+  useSmartAutoRefresh(['clusters', 'warehouses'], () => {
+    fetchClusters();
+    fetchWarehouses();
+  }, 10000);
 
   const fetchWarehouses = async () => {
     try {

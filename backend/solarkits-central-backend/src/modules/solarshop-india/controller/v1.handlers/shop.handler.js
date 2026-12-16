@@ -1,6 +1,7 @@
 const mongoose = require("mongoose");
 const NodeCache = require("node-cache");
 const { processEpcCheckout, confirmEpcOrderPayment } = require("../../../admin-panel/services/epc.order.service");
+const syncVersion = require("../../../../utils/syncVersion.util");
 
 const shopStaticCache = new NodeCache({ stdTTL: 600, checkperiod: 120, useClones: false });
 const shopStaticInFlight = new Map();
@@ -1592,7 +1593,18 @@ const get_combo_kits_by_district = async (req, res) => {
     const processedKits = [];
     for (const kit of kits) {
       const activation = activations.find(a => a.combo_kit_id?.toString() === kit._id.toString());
-      const warehouseId = activation?.warehouse_id || warehouseIds[0];
+      const kitClusterRulesForWh = clusterPricingRulesByKit.get(kit._id.toString()) || [];
+      const priorityWhIds = kitClusterRulesForWh
+        .filter(r => r.warehouse_id)
+        .sort((a, b) => Number(a.routing_priority || 1) - Number(b.routing_priority || 1))
+        .map(r => r.warehouse_id);
+      const candidateWhIds = [];
+      for (const wid of [...priorityWhIds, activation?.warehouse_id, ...warehouseIds]) {
+        if (wid && !candidateWhIds.some(c => String(c) === String(wid))) {
+          candidateWhIds.push(wid);
+        }
+      }
+      let warehouseId = candidateWhIds[0];
 
       // Gather unique SKU IDs for this kit
       const uniqueSkuIds = [];
@@ -1685,29 +1697,46 @@ const get_combo_kits_by_district = async (req, res) => {
       const premiumPrice = calculatePriceWithMarginAndGst(totalBasePrice, showcaseMargin, gstRate);
       const basicPrice = calculatePriceWithMarginAndGst(totalBasePrice, poDiscountedMargin, gstRate);
 
-      // Fetch warehouse stock for these SKUs (from pre-batched Map)
-      const stockMap = {};
-      if (uniqueSkuIds.length > 0) {
+      // Fetch warehouse stock for these SKUs, falling back to next-priority eligible warehouse if primary has 0 stock
+      const buildStockMapForWarehouse = (targetWhId) => {
+        const map = {};
+        if (!targetWhId || uniqueSkuIds.length === 0) return map;
         const skuIdStrSet = new Set(uniqueSkuIds.map(id => id.toString()));
-        const stocks = (whStockGroupMap.get(warehouseId?.toString()) || []).filter(
+        const stocks = (whStockGroupMap.get(targetWhId.toString()) || []).filter(
           s => s.sku_id && skuIdStrSet.has(s.sku_id.toString())
         );
-
         stocks.forEach(stock => {
           if (stock.sku_id) {
             const skuIdStr = stock.sku_id.toString();
             const depletedQty = skuDepletion[skuIdStr] || 0;
-
-            const keyLookup = `${warehouseId.toString()}_${skuIdStr}`;
+            const keyLookup = `${targetWhId.toString()}_${skuIdStr}`;
             const reservedQty = reservedSKUsMap[keyLookup] || 0;
             const bookedQty = bookedSKUsMap[keyLookup] || 0;
-
             const isPanel = panelSkuIdsMap[skuIdStr];
             const deductQty = (isPanel ? reservedQty : depletedQty) + bookedQty;
-
-            stockMap[skuIdStr] = Math.max(0, (stock.qty || 0) - deductQty);
+            map[skuIdStr] = Math.max(0, (stock.qty || 0) - deductQty);
           }
         });
+        return map;
+      };
+
+      let stockMap = buildStockMapForWarehouse(warehouseId);
+      const hasMissingStockInPrimary = (kit.base_components || []).some(
+        bc => bc.sku_id && (stockMap[bc.sku_id.toString()] || 0) < (bc.quantity || 1)
+      );
+      if (hasMissingStockInPrimary && candidateWhIds.length > 1) {
+        for (let wIdx = 1; wIdx < candidateWhIds.length; wIdx++) {
+          const altWhId = candidateWhIds[wIdx];
+          const altMap = buildStockMapForWarehouse(altWhId);
+          const altHasStock = (kit.base_components || []).every(
+            bc => !bc.sku_id || (altMap[bc.sku_id.toString()] || 0) >= (bc.quantity || 1)
+          );
+          if (altHasStock) {
+            warehouseId = altWhId;
+            stockMap = altMap;
+            break;
+          }
+        }
       }
 
       // Check stock status for each SKU and determine max kits we can construct
@@ -1863,7 +1892,29 @@ const get_combo_kits_by_district = async (req, res) => {
               const addPrice = Number(v.additional_price || 0);
               const worthPrice = Number(v.worth_price || 0);
 
-              const variantOurPrice = priceMissingForCluster ? 0 : (standardPrice + Math.round(addPrice * (1 + (gstRate / 100))));
+              let effectiveVariantBase = standardPrice;
+              let vPriceMissing = priceMissingForCluster;
+              let vClusterApplied = clusterPricingApplied;
+              let vRuleId = activePricingRuleId;
+              let vRuleVersion = activePricingVersion;
+
+              if (variantClusterRule && variantClusterRule.variant_id) {
+                const vWithinFrom = !variantClusterRule.valid_from || new Date(variantClusterRule.valid_from) <= nowDate;
+                const vWithinTo = !variantClusterRule.valid_to || new Date(variantClusterRule.valid_to) >= nowDate;
+                const vRate = variantClusterRule.special_price ?? variantClusterRule.cluster_selling_price ?? null;
+                vRuleId = variantClusterRule._id;
+                vRuleVersion = variantClusterRule.pricing_version || 1;
+                if (vWithinFrom && vWithinTo && vRate != null && Number(vRate) > 0) {
+                  effectiveVariantBase = Math.round(Number(vRate));
+                  vPriceMissing = false;
+                  vClusterApplied = true;
+                } else if (variantClusterRule.is_price_mandatory) {
+                  effectiveVariantBase = 0;
+                  vPriceMissing = true;
+                }
+              }
+
+              const variantOurPrice = vPriceMissing ? 0 : (variantClusterRule?.variant_id && vClusterApplied ? effectiveVariantBase : (effectiveVariantBase + Math.round(addPrice * (1 + (gstRate / 100)))));
               const variantMarketPrice = premiumPrice + Math.round(worthPrice * (1 + (gstRate / 100)));
               const savings = Math.max(0, variantMarketPrice - variantOurPrice);
               const discountPercent = variantMarketPrice > 0
@@ -1916,10 +1967,10 @@ const get_combo_kits_by_district = async (req, res) => {
                 bosGroupName: (kitLevelRule?.is_bos_authorized === false) ? null : (resolvedBosGroup?.name || null),
                 bosExclusions: (kitLevelRule?.is_bos_authorized === false) ? [] : (resolvedBosGroup?.exclusions || []),
                 bosItems: (kitLevelRule?.is_bos_authorized === false) ? [] : normalizedBosItems,
-                pricingRuleId: activePricingRuleId,
-                pricingVersion: activePricingVersion,
-                clusterPricingApplied,
-                priceMissingForCluster,
+                pricingRuleId: vRuleId,
+                pricingVersion: vRuleVersion,
+                clusterPricingApplied: vClusterApplied,
+                priceMissingForCluster: vPriceMissing,
                 tierBenefits,
                 additionalPrice: addPrice,
                 worthPrice,
@@ -2865,7 +2916,8 @@ const get_checkout_settings = async (req, res) => {
           enable_checkout_timer: true,
           checkout_timer_duration: 10,
           combokit_bulk_panels_limit: 30,
-          gst_rate: 12
+          gst_rate: 12,
+          enable_kit_variants_and_compare: true
         }
       });
     }
@@ -2875,11 +2927,57 @@ const get_checkout_settings = async (req, res) => {
         enable_checkout_timer: settings.enable_checkout_timer ?? true,
         checkout_timer_duration: settings.checkout_timer_duration ?? 10,
         combokit_bulk_panels_limit: settings.combokit_bulk_panels_limit ?? 30,
-        gst_rate: settings.gst_rate ?? 12
+        gst_rate: settings.gst_rate ?? 12,
+        enable_kit_variants_and_compare: settings.enable_kit_variants_and_compare !== false
       }
     });
   } catch (error) {
     console.error("get_checkout_settings error:", error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+const get_feature_flags = async (req, res) => {
+  try {
+    const settings = await SolarShopSettings.findOne({}).select('enable_kit_variants_and_compare enable_know_my_margin').lean();
+    return res.status(200).json({
+      success: true,
+      data: {
+        enable_kit_variants_and_compare: settings ? settings.enable_kit_variants_and_compare !== false : true,
+        enable_know_my_margin: settings ? settings.enable_know_my_margin !== false : true
+      }
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+const update_feature_flags = async (req, res) => {
+  try {
+    const { enable_kit_variants_and_compare, enable_know_my_margin } = req.body;
+    const setFields = { updated_at: new Date() };
+    if (enable_kit_variants_and_compare !== undefined) {
+      setFields.enable_kit_variants_and_compare = Boolean(enable_kit_variants_and_compare);
+    }
+    if (enable_know_my_margin !== undefined) {
+      setFields.enable_know_my_margin = Boolean(enable_know_my_margin);
+    }
+    const updated = await SolarShopSettings.findOneAndUpdate(
+      {},
+      { $set: setFields },
+      { new: true, upsert: true }
+    ).lean();
+    try {
+      require('../../../../utils/syncVersion.util').bump(['feature_flags', 'kits', 'variants']);
+    } catch {}
+    return res.status(200).json({
+      success: true,
+      data: {
+        enable_kit_variants_and_compare: updated.enable_kit_variants_and_compare !== false,
+        enable_know_my_margin: updated.enable_know_my_margin !== false
+      }
+    });
+  } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
 };
@@ -2897,10 +2995,27 @@ const get_active_offers = async (req, res) => {
     };
 
     if (district_id) {
-      const districtDoc = await GeoLevel2.findById(district_id).lean();
-      if (districtDoc && districtDoc.cluster) {
+      const districtDoc = await GeoLevel2.findById(district_id).select('_id name cluster').lean().catch(() => null);
+      const fcOr = [];
+      if (mongoose.Types.ObjectId.isValid(String(district_id))) {
+        fcOr.push({ district_ids: district_id });
+      }
+      if (districtDoc?.name) {
+        const escaped = String(districtDoc.name).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        fcOr.push({ district_names: new RegExp(`^${escaped}$`, 'i') });
+      }
+      const matchedFcs = fcOr.length > 0
+        ? await FranchiseeCluster.find({ deleted_at: null, is_active: true, $or: fcOr }).select('_id').lean().catch(() => [])
+        : [];
+      const matchedClusterIds = [
+        ...matchedFcs.map((fc) => fc._id),
+        ...(districtDoc?.cluster ? [districtDoc.cluster] : [])
+      ];
+
+      if (matchedClusterIds.length > 0) {
         filter.$or = [
-          { cluster_id: districtDoc.cluster },
+          { cluster_id: { $in: matchedClusterIds } },
+          { applicable_clusters: { $in: matchedClusterIds } },
           { cluster_id: null }
         ];
       } else {
@@ -2911,12 +3026,46 @@ const get_active_offers = async (req, res) => {
     const activeOffers = await OfferMaster.find(filter).lean();
     const viewerEpcId = req.user?.account_id || req.user?.id || req.query?.epc_id || null;
 
+    // Personal EPC isolation: only show target_epc_ids offers to the targeted EPC(s)
+    let visibleOffers = activeOffers.filter((o) => {
+      if (Array.isArray(o.target_epc_ids) && o.target_epc_ids.length > 0) {
+        if (!viewerEpcId) return false;
+        return o.target_epc_ids.map(String).includes(String(viewerEpcId));
+      }
+      return true;
+    });
+
+    // Profile Completion Coupon gating: only show to first-time EPCs who completed profile steps + questions
+    const PROFILE_COMPLETION_OFFER_TYPES = ['profile_completion_coupon', 'welcome_coupon'];
+    const hasWelcome = visibleOffers.some((o) => PROFILE_COMPLETION_OFFER_TYPES.includes(o.offer_type) || o.requires_profile_completion);
+    if (hasWelcome) {
+      let isProfileComplete = false;
+      let priorOrders = 1;
+      if (viewerEpcId && mongoose.Types.ObjectId.isValid(String(viewerEpcId))) {
+        const { evaluateEpcProfileCompletion } = require('../../../admin-panel/services/epc.profile.completion.service');
+        const { EpcOrder } = require('../../../admin-panel/models/india_solarshop_db');
+        const [comp, ordCount] = await Promise.all([
+          evaluateEpcProfileCompletion(viewerEpcId).catch(() => ({ is_profile_complete: false })),
+          EpcOrder ? EpcOrder.countDocuments({ epc_id: viewerEpcId, deleted_at: null, order_status: { $ne: 'cancelled' } }).catch(() => 0) : Promise.resolve(0)
+        ]);
+        isProfileComplete = Boolean(comp?.is_profile_complete);
+        priorOrders = ordCount;
+      }
+      visibleOffers = visibleOffers.filter((o) => {
+        if (PROFILE_COMPLETION_OFFER_TYPES.includes(o.offer_type) || o.requires_profile_completion) {
+          return isProfileComplete && priorOrders === 0;
+        }
+        return true;
+      });
+    }
+
     return res.status(200).json({
       success: true,
-      data: activeOffers.map(o => ({
+      data: visibleOffers.map(o => ({
         _id: o._id,
         offer_name: o.offer_name,
         offer_type: o.offer_type,
+        is_personal_epc_offer: Boolean(o.is_personal_epc_offer),
         discount_type: o.discount_type,
         discount_value: o.discount_value,
         min_cart_value: o.min_cart_value,
@@ -3479,6 +3628,7 @@ const update_cart = async (req, res) => {
         stockMap[skuIdStr] = (stockMap[skuIdStr] || 0) + (ws.qty || 0);
       });
 
+      let stockWarning = null;
       for (const skuIdStr of Object.keys(incomingSolarPanelRequirements)) {
         const physicalStock = stockMap[skuIdStr] || 0;
         const otherReserved = otherSkuReservations[skuIdStr] || 0;
@@ -3487,10 +3637,7 @@ const update_cart = async (req, res) => {
         const required = incomingSolarPanelRequirements[skuIdStr];
 
         if (required > netAvailable && physicalStock > 0) {
-          return res.status(400).json({
-            success: false,
-            message: `Insufficient inventory. Selected solar panel(s) exceed available stock.`
-          });
+          stockWarning = `Selected solar panel(s) exceed immediate warehouse stock (${netAvailable} available, ${required} requested); will be fulfilled via PO/made-to-order.`;
         }
       }
     }
@@ -3501,12 +3648,49 @@ const update_cart = async (req, res) => {
       { $set: { status: 'released' } }
     );
 
+    const prevCartDoc = await Cart.findOne({ account_id }).select('cart').lean().catch(() => null);
+    const prevKitIds = new Set((prevCartDoc?.cart || []).map((it) => String(it.kit_id || it.id || it.product_id || '')));
+
     // 6. Save updated cart
     await Cart.findOneAndUpdate(
       { account_id },
       { $set: { cart: cart || [], updated_at: new Date() } },
       { upsert: true, new: true }
     );
+    syncVersion.bump('coupons');
+
+    // Real-time SSE notification when EPC adds new item(s) to cart
+    const newlyAddedItems = (cart || []).filter((it) => {
+      const kid = String(it.kit_id || it.id || it.product_id || '');
+      return kid && !prevKitIds.has(kid);
+    });
+    if (newlyAddedItems.length > 0 || ((prevCartDoc?.cart?.length || 0) === 0 && (cart || []).length > 0)) {
+      try {
+        const epcInfo = await EpcAccount.findById(account_id).select('name email whatsapp').lean().catch(() => null);
+        const { sendAdminNotification } = require("../../../admin-panel/services/admin.notification.service");
+        const kitNames = (newlyAddedItems.length > 0 ? newlyAddedItems : cart)
+          .map((it) => it.name || it.kit_name || it.title || 'Solar Kit')
+          .slice(0, 3)
+          .join(', ');
+        sendAdminNotification({
+          title: `EPC Added Kit to Cart: ${epcInfo?.name || 'EPC'}`,
+          message: `${epcInfo?.name || 'An EPC'} (${epcInfo?.whatsapp || epcInfo?.email || 'No phone'}) added ${kitNames} to cart. Send a personal offer now!`,
+          category: 'epc',
+          priority: 'high',
+          action_url: '/admin-panel/solar-shop/india/order-management-settings/offers?tab=particular_epc',
+          metadata: {
+            alert_type: 'EPC_CART_ADDED',
+            epc_id: String(account_id),
+            epc_name: epcInfo?.name || '',
+            phone: epcInfo?.whatsapp || '',
+            email: epcInfo?.email || '',
+            kit_names: kitNames
+          }
+        }).catch((err) => console.warn('[Cart SSE Alert Warning]:', err.message));
+      } catch (notifErr) {
+        console.warn('[Cart Notification Error]:', notifErr.message);
+      }
+    }
 
     return res.status(200).json({
       success: true,
@@ -3706,12 +3890,20 @@ const gst_generate_otp = async (req, res) => {
       }).lean();
 
       if (existingGsts.length > 0) {
+        const targetStatePrefix = formattedGst.substring(0, 2);
         for (const record of existingGsts) {
           const recordPan = record.gst_number.substring(2, 12);
           if (recordPan !== targetPan) {
             return res.status(400).json({
               success: false,
               message: "This GSTIN belongs to a different PAN. All verified GSTINs must belong to the same PAN."
+            });
+          }
+          const recordStatePrefix = record.gst_number.substring(0, 2);
+          if (recordStatePrefix === targetStatePrefix && record.gst_number !== formattedGst) {
+            return res.status(400).json({
+              success: false,
+              message: `A GSTIN (${record.gst_number}) is already registered for this state. Only one GSTIN per state is allowed.`
             });
           }
         }
@@ -4233,8 +4425,13 @@ const get_orders = async (req, res) => {
         items: enrichedItems,
         total_kits: enrichedItems.reduce((sum, i) => sum + (i.quantity || 1), 0),
         total_amount: totalAmount,
+        grand_total_paise: o.grand_total_paise || 0,
         subtotal: subtotal,
         tax_total: taxTotal,
+        discount_paise: o.discount_paise || 0,
+        discount_inr: Math.round(o.discount_paise || 0) / 100,
+        coupon_code: o.coupon_code || null,
+        coupon_offer_id: o.coupon_offer_id || null,
         selling_price_snapshot: totalAmount,
         base_price_snapshot: subtotal,
         combo_kit_id: {
@@ -4830,25 +5027,41 @@ const create_epc_offline_checkout = async (req, res) => {
       offline_payment_data.sender_bank_name = body.sender_bank_name;
     }
 
-    // Validate single-use coupon per EPC before placing order
+    // Validate coupon eligibility (expiry, min order, limits, customer type, cluster, kit/variant) before placing order
     const appliedCouponCode = String(body.coupon_code || '').trim().toUpperCase();
     const appliedCouponOfferId = body.coupon_offer_id || null;
     let redeemedOfferDoc = null;
+    let couponEval = null;
     if (appliedCouponCode || appliedCouponOfferId) {
-      const couponQuery = appliedCouponOfferId && mongoose.Types.ObjectId.isValid(String(appliedCouponOfferId))
-        ? { _id: appliedCouponOfferId, deleted_at: null }
-        : { coupon_code: appliedCouponCode, offer_type: 'coupon', deleted_at: null };
-      redeemedOfferDoc = await OfferMaster.findOne(couponQuery);
-      if (redeemedOfferDoc && redeemedOfferDoc.single_use_per_epc) {
-        const alreadyRedeemed = (redeemedOfferDoc.redeemed_epc_ids || []).some(
-          (id) => String(id) === String(epc_id)
-        );
-        if (alreadyRedeemed) {
-          return res.status(400).json({
+      const { evaluateCouponEligibility } = require("../../../admin-panel/controller/solarshop/offers.handler");
+      let lookupCode = appliedCouponCode;
+      if (!lookupCode && appliedCouponOfferId && mongoose.Types.ObjectId.isValid(String(appliedCouponOfferId))) {
+        const tmpOffer = await OfferMaster.findOne({ _id: appliedCouponOfferId, deleted_at: null }).select('coupon_code').lean();
+        if (tmpOffer?.coupon_code) lookupCode = tmpOffer.coupon_code;
+      }
+      if (lookupCode) {
+        const orderSubtotal = Number(body.order_subtotal || body.subtotal || (items || []).reduce((s, it) => s + Number(it.line_total || it.total || (Number(it.unit_price || it.price || 0) * Number(it.quantity || it.qty || 1))), 0));
+        const totalQty = (items || []).reduce((s, it) => s + Number(it.quantity || it.qty || 1), 0);
+        couponEval = await evaluateCouponEligibility({
+          coupon_code: lookupCode,
+          epc_id,
+          cluster_id: body.cluster_id || null,
+          order_subtotal: orderSubtotal,
+          total_qty: totalQty,
+          kit_ids: (items || []).map((it) => it.kit_id || it.product_id || it.id).filter(Boolean),
+          variant_ids: (items || []).map((it) => it.variant_id).filter(Boolean)
+        });
+        if (!couponEval.valid) {
+          return res.status(couponEval.statusCode || 400).json({
             success: false,
-            message: `Coupon "${redeemedOfferDoc.coupon_code}" is single-use per EPC and has already been redeemed.`
+            message: couponEval.message
           });
         }
+        redeemedOfferDoc = { _id: couponEval.offer_id, coupon_code: couponEval.coupon_code, campaign_id: couponEval.campaign_id };
+        offline_payment_data.coupon_code = couponEval.coupon_code;
+        offline_payment_data.coupon_offer_id = couponEval.offer_id;
+        offline_payment_data.campaign_id = couponEval.campaign_id;
+        offline_payment_data.coupon_discount_amount = couponEval.discount_amount;
       }
     }
 
@@ -4900,12 +5113,60 @@ const create_epc_offline_checkout = async (req, res) => {
       console.warn('[Admin Notification Error]:', notifErr.message);
     }
 
-    if (redeemedOfferDoc) {
+    if (redeemedOfferDoc && couponEval) {
+      const revAmount = Number(result?.total_amount || result?.grand_total || couponEval.final_payable || 0);
       await OfferMaster.updateOne(
         { _id: redeemedOfferDoc._id },
-        { $addToSet: { redeemed_epc_ids: epc_id } }
+        {
+          $addToSet: { redeemed_epc_ids: epc_id },
+          $push: {
+            claim_history: {
+              epc_id,
+              order_id: result?._id || null,
+              order_number: result?.order_code || result?.order_number || null,
+              discount_given: Number(couponEval.discount_amount || 0),
+              claimed_at: new Date()
+            }
+          },
+          $inc: {
+            total_used_count: 1,
+            orders_count: 1,
+            total_discount_given: Number(couponEval.discount_amount || 0),
+            total_revenue_generated: revAmount
+          }
+        }
       ).catch((e) => console.warn('[Coupon Redemption Track Warning]:', e.message));
+      const existingUserEntry = await OfferMaster.updateOne(
+        { _id: redeemedOfferDoc._id, 'user_redemptions.user_id': epc_id },
+        { $inc: { 'user_redemptions.$.count': 1 }, $set: { 'user_redemptions.$.last_used_at': new Date() } }
+      ).catch(() => ({ matchedCount: 0 }));
+      if (!existingUserEntry?.matchedCount) {
+        await OfferMaster.updateOne(
+          { _id: redeemedOfferDoc._id },
+          { $push: { user_redemptions: { user_id: epc_id, count: 1, last_used_at: new Date() } } }
+        ).catch(() => {});
+      }
+      syncVersion.bump('coupons');
+      try {
+        const epcInfo = await EpcAccount.findById(epc_id).select('name email whatsapp').lean().catch(() => null);
+        const { sendAdminNotification } = require("../../../admin-panel/services/admin.notification.service");
+        sendAdminNotification({
+          title: `Coupon Claimed in Order: ${redeemedOfferDoc.coupon_code}`,
+          message: `${epcInfo?.name || 'EPC'} placed Order #${result?.order_code || result?.order_number || ''} using coupon ${redeemedOfferDoc.coupon_code} (Discount: ₹${Number(couponEval.discount_amount || 0).toLocaleString('en-IN')}).`,
+          category: 'epc',
+          priority: 'high',
+          action_url: '/admin-panel/solar-shop/india/order-management-settings/offers?tab=particular_epc',
+          metadata: {
+            alert_type: 'EPC_COUPON_CLAIMED',
+            epc_id: String(epc_id),
+            epc_name: epcInfo?.name || '',
+            coupon_code: redeemedOfferDoc.coupon_code,
+            order_number: result?.order_code || result?.order_number || ''
+          }
+        }).catch(() => {});
+      } catch {}
     }
+    syncVersion.bump('orders');
 
     return res.status(201).json({
       success: true,
@@ -7084,12 +7345,225 @@ const upload_epc_po_receipt = async (req, res) => {
   }
 };
 
+const accept_epc_coupon = async (req, res) => {
+  try {
+    const epc_id = req.user?.account_id || req.user?.id || req.user?._id;
+    const { coupon_code, cluster_id, district_id, order_subtotal, total_qty, kit_ids, variant_ids } = req.body || {};
+    if (!epc_id) {
+      return res.status(401).json({ success: false, message: 'Authentication required.' });
+    }
+
+    const { evaluateCouponEligibility } = require('../../../admin-panel/controller/solarshop/offers.handler');
+    const evalResult = await evaluateCouponEligibility({
+      coupon_code,
+      epc_id,
+      customer_email: req.user?.email || null,
+      cluster_id,
+      order_subtotal,
+      total_qty,
+      kit_ids,
+      variant_ids
+    });
+
+    if (!evalResult.valid) {
+      return res.status(evalResult.statusCode || 400).json({ success: false, ...evalResult });
+    }
+
+    const AdminOfferMaster = require('../../../admin-panel/models/india_solarshop_db/offer_masters.schema');
+    const alreadyAccepted = await AdminOfferMaster.updateOne(
+      { _id: evalResult.offer_id, 'accepted_history.epc_id': epc_id },
+      { $set: { 'accepted_history.$.accepted_at': new Date() } }
+    );
+    if (!alreadyAccepted?.matchedCount) {
+      await AdminOfferMaster.updateOne(
+        { _id: evalResult.offer_id },
+        { $push: { accepted_history: { epc_id, accepted_at: new Date() } } }
+      );
+    }
+
+    syncVersion.bump('coupons');
+
+    try {
+      const epcInfo = await EpcAccount.findById(epc_id).select('name email whatsapp').lean().catch(() => null);
+      const { sendAdminNotification } = require('../../../admin-panel/services/admin.notification.service');
+      sendAdminNotification({
+        title: `EPC Accepted Coupon: ${evalResult.coupon_code}`,
+        message: `${epcInfo?.name || 'An EPC'} accepted coupon ${evalResult.coupon_code} in their cart!`,
+        category: 'epc',
+        priority: 'high',
+        action_url: '/admin-panel/solar-shop/india/order-management-settings/offers?tab=particular_epc',
+        metadata: {
+          alert_type: 'EPC_COUPON_ACCEPTED',
+          epc_id: String(epc_id),
+          epc_name: epcInfo?.name || '',
+          coupon_code: evalResult.coupon_code
+        }
+      }).catch(() => {});
+    } catch {}
+
+    return res.status(200).json({
+      success: true,
+      ...evalResult
+    });
+  } catch (error) {
+    console.error('accept_epc_coupon error:', error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+const get_my_profile_completion = async (req, res) => {
+  try {
+    const epc_id = req.user?.account_id || req.user?.id || req.user?._id;
+    if (!epc_id) {
+      return res.status(401).json({ success: false, message: 'Authentication required.' });
+    }
+    const { evaluateEpcProfileCompletion } = require('../../../admin-panel/services/epc.profile.completion.service');
+    const { EpcOrder } = require('../../../admin-panel/models/india_solarshop_db');
+    const now = new Date();
+
+    const [completion, priorOrders, welcomeOffers] = await Promise.all([
+      evaluateEpcProfileCompletion(epc_id),
+      EpcOrder ? EpcOrder.countDocuments({ epc_id, deleted_at: null, order_status: { $ne: 'cancelled' } }).catch(() => 0) : Promise.resolve(0),
+      OfferMaster.find({
+        deleted_at: null,
+        is_active: true,
+        offer_type: { $in: ['profile_completion_coupon', 'welcome_coupon'] },
+        start_date: { $lte: now },
+        end_date: { $gte: now }
+      }).lean()
+    ]);
+
+    const unlockedWelcomeCoupons = (completion.is_profile_complete && priorOrders === 0)
+      ? welcomeOffers
+          .filter((o) => !(o.redeemed_epc_ids || []).map(String).includes(String(epc_id)))
+          .map((o) => ({
+            _id: o._id,
+            offer_name: o.offer_name,
+            coupon_code: o.coupon_code,
+            discount_type: o.discount_type,
+            discount_value: o.discount_value,
+            end_date: o.end_date,
+            products_applicable: o.products_applicable || []
+          }))
+      : [];
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        ...completion,
+        prior_orders_count: priorOrders,
+        welcome_coupons: unlockedWelcomeCoupons,
+        profile_completion_coupons: unlockedWelcomeCoupons
+      }
+    });
+  } catch (error) {
+    console.error('get_my_profile_completion error:', error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+const save_my_profile_question_answers = async (req, res) => {
+  try {
+    const epc_id = req.user?.account_id || req.user?.id || req.user?._id;
+    if (!epc_id) {
+      return res.status(401).json({ success: false, message: 'Authentication required.' });
+    }
+    const { answers } = req.body || {};
+    if (!Array.isArray(answers)) {
+      return res.status(400).json({ success: false, message: 'answers array is required.' });
+    }
+
+    const { getProfileCompletionSteps, evaluateEpcProfileCompletion } = require('../../../admin-panel/services/epc.profile.completion.service');
+    const EpcAccountModel = require('../../models/india_solarshop_db/epc_accounts.schema');
+    const steps = await getProfileCompletionSteps();
+    const customStepMap = new Map(steps.filter((s) => s.is_custom_question).map((s) => [s.step_key, s]));
+
+    const epcDoc = await EpcAccountModel.findById(epc_id);
+    if (!epcDoc) {
+      return res.status(404).json({ success: false, message: 'EPC account not found.' });
+    }
+
+    const existingMap = new Map((epcDoc.profile_question_answers || []).map((a) => [a.step_key, a]));
+    answers.forEach((item) => {
+      if (!item || !item.step_key || !customStepMap.has(item.step_key)) return;
+      const stepMeta = customStepMap.get(item.step_key);
+      existingMap.set(item.step_key, {
+        step_key: item.step_key,
+        question_title: stepMeta.title,
+        answer: item.answer,
+        answered_at: new Date(),
+      });
+    });
+
+    epcDoc.profile_question_answers = Array.from(existingMap.values());
+    await epcDoc.save();
+
+    const updatedCompletion = await evaluateEpcProfileCompletion(epc_id);
+    return res.status(200).json({
+      success: true,
+      message: 'Profile question responses saved.',
+      data: updatedCompletion,
+    });
+  } catch (error) {
+    console.error('save_my_profile_question_answers error:', error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+const get_my_offer_notifications = async (req, res) => {
+  try {
+    const epc_id = req.user?.account_id || req.user?.id || req.user?._id;
+    if (!epc_id) {
+      return res.status(401).json({ success: false, message: 'Authentication required.' });
+    }
+    const EpcOfferNotification = require('../../../admin-panel/models/india_solarshop_db/epc_offer_notifications.schema');
+    const notifications = await EpcOfferNotification.find({
+      epc_id,
+      channel: 'platform_profile',
+    })
+      .sort({ sent_at: -1 })
+      .limit(30)
+      .lean();
+
+    const unreadCount = notifications.filter((n) => !n.is_read).length;
+    return res.status(200).json({
+      success: true,
+      data: { notifications, unread_count: unreadCount },
+    });
+  } catch (error) {
+    console.error('get_my_offer_notifications error:', error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+const mark_offer_notifications_read = async (req, res) => {
+  try {
+    const epc_id = req.user?.account_id || req.user?.id || req.user?._id;
+    if (!epc_id) {
+      return res.status(401).json({ success: false, message: 'Authentication required.' });
+    }
+    const EpcOfferNotification = require('../../../admin-panel/models/india_solarshop_db/epc_offer_notifications.schema');
+    const { notification_id } = req.body || {};
+    const filter = { epc_id, channel: 'platform_profile', is_read: false };
+    if (notification_id && mongoose.Types.ObjectId.isValid(String(notification_id))) {
+      filter._id = notification_id;
+    }
+    await EpcOfferNotification.updateMany(filter, { $set: { is_read: true, read_at: new Date() } });
+    return res.status(200).json({ success: true, message: 'Notifications marked as read.' });
+  } catch (error) {
+    console.error('mark_offer_notifications_read error:', error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
 module.exports = {
   upload_epc_po_receipt,
   get_combo_kits_by_district,
   get_best_seller_kits,
   get_inventory_status,
   get_checkout_settings,
+  get_feature_flags,
+  update_feature_flags,
   get_active_offers,
   reserve_stock,
   confirm_order,
@@ -7137,6 +7611,11 @@ module.exports = {
   reorder_against_epc_po,
   submit_epc_milestone_payment,
   resolve_payment_milestones,
+  accept_epc_coupon,
+  get_my_profile_completion,
+  save_my_profile_question_answers,
+  get_my_offer_notifications,
+  mark_offer_notifications_read,
 };
 
 

@@ -51,6 +51,7 @@ export default function EpcProfile() {
 
   const [loading, setLoading] = useState(true);
   const [profileData, setProfileData] = useState(null);
+  const [profileCompletion, setProfileCompletion] = useState(null);
   const [allStates, setAllStates] = useState([]);
   const [stateClusters, setStateClusters] = useState([]);
   const [loadingClusters, setLoadingClusters] = useState(false);
@@ -96,16 +97,49 @@ export default function EpcProfile() {
     photo_preview: null,
   });
   const [isAddingOffice, setIsAddingOffice] = useState(false);
+  const [questionAnswers, setQuestionAnswers] = useState({});
+  const [savingQuestions, setSavingQuestions] = useState(false);
+  const [offerNotifications, setOfferNotifications] = useState([]);
 
   // Fetch full EPC Profile
   const fetchProfile = async () => {
     try {
       setLoading(true);
-      const res = await axiosInstance.get(`${API_URL}/india/v1/shop/epc/profile`, {
-        withCredentials: true,
-      });
+      const [res, compRes, notifRes] = await Promise.all([
+        axiosInstance.get(`${API_URL}/india/v1/shop/epc/profile`, { withCredentials: true }),
+        axiosInstance.get(`${API_URL}/india/v1/shop/epc/profile-completion`, { withCredentials: true }).catch(() => null),
+        axiosInstance.get(`${API_URL}/india/v1/shop/epc/offer-notifications`, { withCredentials: true }).catch(() => null)
+      ]);
       if (res.data?.success) {
         setProfileData(res.data);
+      }
+      if (notifRes?.data?.success && notifRes.data.data) {
+        setOfferNotifications(notifRes.data.data.notifications || []);
+      }
+      if (compRes?.data?.success && compRes.data.data) {
+        const comp = compRes.data.data;
+        setProfileCompletion(comp);
+        const initAns = {};
+        (comp.steps_status || []).forEach((st) => {
+          if (st.is_custom_question) {
+            initAns[st.step_key] = st.answer ?? (st.question_type === "multi_select" ? [] : "");
+          }
+        });
+        setQuestionAnswers(initAns);
+        if (comp.is_profile_complete && (comp.welcome_coupons || []).length > 0) {
+          const firstWelcome = comp.welcome_coupons[0];
+          const seenKey = `welcome_congrats_shown_${firstWelcome._id}`;
+          if (!sessionStorage.getItem(seenKey)) {
+            sessionStorage.setItem(seenKey, "1");
+            const discLabel = firstWelcome.discount_type === "percent"
+              ? `${firstWelcome.discount_value}% OFF`
+              : `₹${Number(firstWelcome.discount_value || 0).toLocaleString("en-IN")} OFF`;
+            dispatch(setAlert({
+              type: "success",
+              message: `Congratulations! You have completed your EPC profile and unlocked a Profile Completion Coupon (${firstWelcome.coupon_code} — ${discLabel}). Apply it at Checkout on your first order!`
+            }));
+          }
+        }
       }
     } catch (err) {
       console.error("Failed to fetch EPC profile:", err);
@@ -793,6 +827,216 @@ export default function EpcProfile() {
           </div>
         </div>
       </div>
+
+      {/* ── PROFILE COMPLETION & WELCOME OFFER BANNER ───────────────────── */}
+      {profileCompletion && (
+        <div className={`rounded-2xl border p-4 sm:p-5 transition-all ${
+          profileCompletion.is_profile_complete && (profileCompletion.welcome_coupons || []).length > 0
+            ? "bg-gradient-to-r from-emerald-500/10 via-amber-500/10 to-primary/10 border-2 border-amber-500 shadow-md"
+            : "bg-surface border-border shadow-xs"
+        }`}>
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                {profileCompletion.is_profile_complete ? (
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold uppercase tracking-wider bg-emerald-600 text-white animate-pulse">
+                    Congratulations! Profile 100% Complete
+                  </span>
+                ) : (
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase bg-amber-500/15 text-amber-700 border border-amber-500/30">
+                    Profile Completion: {profileCompletion.completion_percent}%
+                  </span>
+                )}
+                <span className="text-xs font-bold text-text-secondary">
+                  ({profileCompletion.completed_required_steps} / {profileCompletion.total_required_steps} Required Steps)
+                </span>
+              </div>
+              {profileCompletion.is_profile_complete && (profileCompletion.welcome_coupons || []).length > 0 ? (
+                <p className="text-xs sm:text-sm text-text-primary font-semibold">
+                  You have completed your profile and unlocked a Profile Completion Coupon! Apply{" "}
+                  {profileCompletion.welcome_coupons.map((wc) => (
+                    <span key={wc._id} className="inline-flex items-center gap-1 mx-1 px-2.5 py-0.5 rounded bg-amber-500 text-white font-mono font-bold text-xs animate-pulse">
+                      {wc.coupon_code} ({wc.discount_type === "percent" ? `${wc.discount_value}% OFF` : `₹${wc.discount_value} OFF`})
+                    </span>
+                  ))}{" "}
+                  at Checkout on your first order.
+                </p>
+              ) : profileCompletion.missing_steps?.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  <span className="text-[11px] text-text-secondary font-medium mr-1">Complete these steps to unlock Profile Completion Coupon:</span>
+                  {profileCompletion.missing_steps.map((ms) => (
+                    <span key={ms.step_key} className="px-2 py-0.5 rounded bg-surface-hover border border-border text-[11px] text-text-primary">
+                      #{ms.step_number} {ms.title}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-text-secondary">All required EPC profile steps are complete.</p>
+              )}
+            </div>
+            {profileCompletion.is_profile_complete && (profileCompletion.welcome_coupons || []).length > 0 && (
+              <Button variant="primary" size="sm" onClick={() => navigate("/dashboard")}>
+                Shop &amp; Apply at Checkout →
+              </Button>
+            )}
+          </div>
+
+          {/* Admin-Configured Custom Profile Questions */}
+          {(profileCompletion.steps_status || []).some((s) => s.is_custom_question) && (
+            <div className="mt-4 pt-4 border-t border-border space-y-3">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-text-primary">
+                  Additional Profile Questions
+                </h4>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  loading={savingQuestions}
+                  onClick={async () => {
+                    setSavingQuestions(true);
+                    try {
+                      const payload = Object.entries(questionAnswers).map(([step_key, answer]) => ({ step_key, answer }));
+                      const ansRes = await axiosInstance.post(
+                        `${API_URL}/india/v1/shop/epc/profile-completion/answers`,
+                        { answers: payload },
+                        { withCredentials: true }
+                      );
+                      if (ansRes.data?.success) {
+                        setProfileCompletion((prev) => ({ ...(prev || {}), ...(ansRes.data.data || {}) }));
+                        dispatch(setAlert({ type: "success", message: "Profile question answers saved." }));
+                      }
+                    } catch (err) {
+                      dispatch(setAlert({ type: "error", message: err.response?.data?.message || "Failed to save answers." }));
+                    } finally {
+                      setSavingQuestions(false);
+                    }
+                  }}
+                >
+                  Save Answers
+                </Button>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {(profileCompletion.steps_status || [])
+                  .filter((s) => s.is_custom_question)
+                  .map((q) => {
+                    const val = questionAnswers[q.step_key];
+                    return (
+                      <div key={q.step_key} className="p-3 rounded-xl bg-surface-hover/60 border border-border space-y-1.5">
+                        <label className="block text-xs font-semibold text-text-primary">
+                          {q.title} {q.is_required && <span className="text-rose-500">*</span>}
+                        </label>
+                        {q.description && <p className="text-[11px] text-text-secondary">{q.description}</p>}
+                        {q.question_type === "textarea" ? (
+                          <textarea
+                            rows={2}
+                            className="w-full px-3 py-1.5 text-xs rounded-lg border border-border bg-surface text-text-primary"
+                            value={val || ""}
+                            onChange={(e) => setQuestionAnswers((p) => ({ ...p, [q.step_key]: e.target.value }))}
+                          />
+                        ) : q.question_type === "yes_no" ? (
+                          <div className="flex gap-3 pt-1">
+                            {["Yes", "No"].map((opt) => (
+                              <label key={opt} className="inline-flex items-center gap-1.5 text-xs cursor-pointer">
+                                <input
+                                  type="radio"
+                                  name={`q_${q.step_key}`}
+                                  checked={val === opt}
+                                  onChange={() => setQuestionAnswers((p) => ({ ...p, [q.step_key]: opt }))}
+                                />
+                                <span>{opt}</span>
+                              </label>
+                            ))}
+                          </div>
+                        ) : q.question_type === "single_select" ? (
+                          <select
+                            className="w-full px-3 py-1.5 text-xs rounded-lg border border-border bg-surface text-text-primary"
+                            value={val || ""}
+                            onChange={(e) => setQuestionAnswers((p) => ({ ...p, [q.step_key]: e.target.value }))}
+                          >
+                            <option value="">Select an option...</option>
+                            {(q.options || []).map((opt) => (
+                              <option key={opt} value={opt}>{opt}</option>
+                            ))}
+                          </select>
+                        ) : q.question_type === "multi_select" ? (
+                          <div className="flex flex-wrap gap-2 pt-1">
+                            {(q.options || []).map((opt) => {
+                              const arr = Array.isArray(val) ? val : [];
+                              const checked = arr.includes(opt);
+                              return (
+                                <label key={opt} className="inline-flex items-center gap-1.5 text-xs cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => {
+                                      const next = checked ? arr.filter((x) => x !== opt) : [...arr, opt];
+                                      setQuestionAnswers((p) => ({ ...p, [q.step_key]: next }));
+                                    }}
+                                  />
+                                  <span>{opt}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <input
+                            type={q.question_type === "number" ? "number" : "text"}
+                            className="w-full px-3 py-1.5 text-xs rounded-lg border border-border bg-surface text-text-primary"
+                            value={val || ""}
+                            onChange={(e) => setQuestionAnswers((p) => ({ ...p, [q.step_key]: e.target.value }))}
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
+
+          {/* Platform Profile Coupon & Expiry Notifications */}
+          {offerNotifications.length > 0 && (
+            <div className="mt-4 pt-4 border-t border-border space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-text-primary">
+                  Coupon &amp; Expiry Alerts ({offerNotifications.filter((n) => !n.is_read).length} Unread)
+                </span>
+                {offerNotifications.some((n) => !n.is_read) && (
+                  <button
+                    type="button"
+                    className="text-[11px] font-semibold text-primary hover:underline cursor-pointer"
+                    onClick={async () => {
+                      await axiosInstance.put(`${API_URL}/india/v1/shop/epc/offer-notifications/read`, {}, { withCredentials: true }).catch(() => {});
+                      setOfferNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+                    }}
+                  >
+                    Mark all as read
+                  </button>
+                )}
+              </div>
+              <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                {offerNotifications.slice(0, 5).map((n) => (
+                  <div
+                    key={n._id}
+                    className={`p-2.5 rounded-lg border text-xs flex items-start justify-between gap-2 ${
+                      n.is_read ? "bg-surface border-border text-text-secondary" : "bg-amber-500/10 border-amber-500/30 text-text-primary font-medium"
+                    }`}
+                  >
+                    <div>
+                      <div className="font-bold">{n.title}</div>
+                      <div className="text-[11px] mt-0.5">{n.message}</div>
+                    </div>
+                    {n.coupon_code && (
+                      <span className="px-2 py-0.5 rounded bg-primary/10 text-primary font-mono font-bold text-[11px] shrink-0">
+                        {n.coupon_code}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* ── TAB SELECTOR (Solar Store Pill Container) ────────────────────── */}
       <div className="flex items-center gap-2 p-1.5 bg-surface border border-border rounded-2xl shadow-xs w-fit flex-wrap">

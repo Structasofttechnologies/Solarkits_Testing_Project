@@ -14,17 +14,25 @@ import {
   fetchLiveClusters
 } from './services/marketingDataService';
 import { extractApiError } from './services/marketingApi';
+import useSmartAutoRefresh from '../../../../hooks/useSmartAutoRefresh';
 
 const EMPTY_COUPON_FORM = {
   offer_name: '',
   coupon_code: '',
   discount_type: 'flat',
   discount_value: 5000,
+  min_order_value: '',
+  max_discount_cap: '',
   start_date: new Date().toISOString().slice(0, 10),
   end_date: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
   products_applicable: [],
   cluster_id: '',
   customer_category: 'all',
+  customer_type: 'all',
+  order_tier: 'all',
+  min_order_qty: 1,
+  total_usage_limit: '',
+  per_user_limit: 1,
   max_qty: '',
   stackable: false,
   is_active: true
@@ -67,6 +75,10 @@ export default function SeasonalCouponsPage() {
     loadAll();
   }, []);
 
+  useSmartAutoRefresh(['coupons'], () => {
+    loadAll();
+  }, 10000);
+
   const handleOpenCreate = () => {
     setEditingCoupon(null);
     setFormData(EMPTY_COUPON_FORM);
@@ -85,6 +97,13 @@ export default function SeasonalCouponsPage() {
       products_applicable: (coupon.products_applicable || []).map((k) => String(k._id || k.id || k)),
       cluster_id: coupon.cluster_id ? String(coupon.cluster_id) : '',
       customer_category: coupon.customer_category || 'all',
+      customer_type: coupon.customer_type || 'all',
+      order_tier: coupon.order_tier || 'all',
+      min_order_qty: coupon.min_order_qty ?? 1,
+      min_order_value: coupon.min_order_value ?? '',
+      max_discount_cap: coupon.max_discount_cap ?? '',
+      total_usage_limit: coupon.total_usage_limit ?? '',
+      per_user_limit: coupon.per_user_limit ?? 1,
       max_qty: coupon.max_qty || '',
       stackable: Boolean(coupon.stackable),
       is_active: coupon.is_active !== false
@@ -111,8 +130,15 @@ export default function SeasonalCouponsPage() {
     try {
       const payload = {
         ...formData,
+        offer_type: 'coupon',
         coupon_code: formData.coupon_code.toUpperCase().trim(),
         discount_value: Number(formData.discount_value || 0),
+        min_order_qty: formData.min_order_qty ? Number(formData.min_order_qty) : 1,
+        min_order_value: formData.min_order_value ? Number(formData.min_order_value) : 0,
+        max_discount_cap: formData.max_discount_cap ? Number(formData.max_discount_cap) : null,
+        total_usage_limit: formData.total_usage_limit ? Number(formData.total_usage_limit) : null,
+        per_user_limit: formData.per_user_limit ? Number(formData.per_user_limit) : 1,
+        applicable_scope: (formData.products_applicable && formData.products_applicable.length > 0) ? 'selected_kits' : 'all_kits',
         max_qty: formData.max_qty ? Number(formData.max_qty) : null,
         cluster_id: formData.cluster_id || null
       };
@@ -373,7 +399,7 @@ export default function SeasonalCouponsPage() {
       {/* Create / Edit Modal */}
       {showModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs overflow-y-auto">
-          <div className="bg-white dark:bg-slate-800 w-full max-w-2xl rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl p-6 space-y-5 my-8">
+          <div className="bg-white dark:bg-slate-800 w-full max-w-2xl rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl p-6 space-y-5 my-8 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-700">
               <h3 className="text-base font-black text-slate-900 dark:text-white">
                 {editingCoupon ? 'Edit OfferMaster Coupon' : 'Create OfferMaster Seasonal Coupon'}
@@ -399,6 +425,7 @@ export default function SeasonalCouponsPage() {
                   <select value={formData.discount_type} onChange={(e) => setFormData({ ...formData, discount_type: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold">
                     <option value="flat">Flat Discount (₹)</option>
                     <option value="percent">Percentage (%)</option>
+                    <option value="per_kit">Per Kit (₹ / Kit)</option>
                   </select>
                 </div>
                 <div>
@@ -447,6 +474,97 @@ export default function SeasonalCouponsPage() {
                       );
                     })
                   )}
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-700 space-y-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase mb-1">Order Type / Tier</label>
+                    <select value={formData.order_tier || 'all'} onChange={(e) => setFormData({ ...formData, order_tier: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold">
+                      <option value="all">All Orders (Loose & Bulk PO)</option>
+                      <option value="bulk_po">Bulk PO Orders Only</option>
+                      <option value="loose">Loose Orders Only</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase mb-1">Min Order Qty (Kits)</label>
+                    <input type="number" min="1" value={formData.min_order_qty} onChange={(e) => setFormData({ ...formData, min_order_qty: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold" placeholder="1" />
+                  </div>
+                </div>
+                {(() => {
+                  const selIds = (formData.products_applicable || []).map(String);
+                  const targetKits = selIds.length > 0 ? liveKits.filter((k) => selIds.includes(String(k.id || k._id))) : liveKits;
+                  const chips = [];
+                  const seen = new Set();
+                  targetKits.forEach((k) => {
+                    const kw = k.capacity_kw || k.capacity || 1;
+                    const oq = Array.isArray(k.order_quantities) ? k.order_quantities : [];
+                    const looseQty = k.loose_moq ?? oq[0];
+                    const bulkQtys = Array.isArray(k.bulk_po_quantities) && k.bulk_po_quantities.length > 0 ? k.bulk_po_quantities : oq.slice(1);
+                    if (looseQty && !seen.has(`${kw}-l-${looseQty}`)) {
+                      seen.add(`${kw}-l-${looseQty}`);
+                      chips.push({ label: `${kw} kW Loose MOQ: ${looseQty}`, qty: looseQty, tier: 'loose' });
+                    }
+                    bulkQtys.forEach((q) => {
+                      if (q && !seen.has(`${kw}-b-${q}`)) {
+                        seen.add(`${kw}-b-${q}`);
+                        chips.push({ label: `${kw} kW Bulk PO: ${q}`, qty: q, tier: 'bulk_po' });
+                      }
+                    });
+                  });
+                  if (chips.length === 0) return null;
+                  return (
+                    <div className="flex flex-wrap gap-1.5">
+                      {chips.map((c, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => setFormData((prev) => ({ ...prev, min_order_qty: c.qty, order_tier: c.tier }))}
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer ${
+                            String(formData.min_order_qty) === String(c.qty)
+                              ? 'bg-amber-600 text-white border-amber-600'
+                              : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700'
+                          }`}
+                        >
+                          {c.label}
+                        </button>
+                      ))}
+                    </div>
+                  );
+                })()}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase mb-1">Min Order Value (₹)</label>
+                  <input type="number" min="0" value={formData.min_order_value} onChange={(e) => setFormData({ ...formData, min_order_value: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold" placeholder="0 (No minimum)" />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase mb-1">Max Discount Cap (₹)</label>
+                  <input type="number" min="0" value={formData.max_discount_cap} onChange={(e) => setFormData({ ...formData, max_discount_cap: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold" placeholder="Optional cap" />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase mb-1">Customer Eligibility</label>
+                  <select value={formData.customer_type || 'all'} onChange={(e) => setFormData({ ...formData, customer_type: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold">
+                    <option value="all">All Customers</option>
+                    <option value="epc">EPC (All EPCs)</option>
+                    <option value="verified_epc">Verified EPC</option>
+                    <option value="new_epc">New EPC</option>
+                    <option value="epc_buyer">EPC Buyer</option>
+                    <option value="lead">Lead</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase mb-1">Total Usage Limit</label>
+                  <input type="number" min="1" value={formData.total_usage_limit} onChange={(e) => setFormData({ ...formData, total_usage_limit: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold" placeholder="Unlimited" />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold uppercase mb-1">Per-User Limit</label>
+                  <input type="number" min="1" value={formData.per_user_limit} onChange={(e) => setFormData({ ...formData, per_user_limit: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold" placeholder="1" />
                 </div>
               </div>
 

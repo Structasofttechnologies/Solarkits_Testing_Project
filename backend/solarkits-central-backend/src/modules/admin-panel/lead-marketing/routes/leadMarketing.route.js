@@ -45,7 +45,11 @@ router.use(lead_marketing_auth);
 // Meta & Live Masters
 router.get('/meta', crmCtrl.getLeadMarketingMeta);
 router.get('/email-quota', QuotaController.getOverview);
+router.get('/email-quota/requests', QuotaController.listCreditRequests);
+router.post('/email-quota/requests', QuotaController.createCreditRequest);
 router.get('/whatsapp-quota', MarketingController.getWhatsAppQuotaOverview);
+router.get('/whatsapp-quota/requests', QuotaController.listCreditRequests);
+router.post('/whatsapp-quota/requests', QuotaController.createCreditRequest);
 
 // Overview, 3 Primary Segment Dashboards & Multi-Level Geo Map
 router.get('/dashboards/overview', analyticsCtrl.getOverviewDashboard);

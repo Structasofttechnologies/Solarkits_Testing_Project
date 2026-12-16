@@ -125,7 +125,7 @@ exports.get_store_analytics = async (req, res) => {
         .populate('reseller_id', 'company_name store_name state_id district_id')
         .populate('epc_id', 'company_name name mobile_number')
         .lean(),
-      EpcQuote.find({ deleted_at: null, ...buildDateFilter(dateRange, 'created_at') }).lean().catch(() => []),
+      EpcQuote.find({ deleted_at: null, quote_source: { $ne: 'epc_self_service' }, ...buildDateFilter(dateRange, 'created_at') }).lean().catch(() => []),
       Reseller.find({ deleted_at: null, is_archived: { $ne: true } }).lean().catch(() => []),
       EpcAccount.find({ deleted_at: null, is_archived: { $ne: true } }).lean().catch(() => []),
       Reseller.find({ is_archived: true }).select('_id').lean().catch(() => []),

@@ -1,4 +1,5 @@
-import { useEffect, useState, useMemo, useRef, lazy, Suspense } from "react";
+import { useEffect, useState, useMemo, useRef, useCallback, lazy, Suspense } from "react";
+import useSmartAutoRefresh from "../hooks/useSmartAutoRefresh";
 import axios from "axios";
 import Drawer from "../Components/Drawer";
 import Header from "../Components/Header";
@@ -181,11 +182,28 @@ export default function Board() {
     };
   };
 
+  const [enableKnowMyMargin, setEnableKnowMyMargin] = useState(true);
+
+  const refreshFeatureFlags = useCallback(() => {
+    axiosInstance
+      .get("/india/v1/shop/feature-flags")
+      .then((res) => {
+        if (res.data?.data && typeof res.data.data.enable_know_my_margin === "boolean") {
+          setEnableKnowMyMargin(res.data.data.enable_know_my_margin);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    refreshFeatureFlags();
+  }, [refreshFeatureFlags]);
+
   const menuItems = useMemo(() => {
     const defaultGroup = [
       { name: "Combo Kit", icon: <FaSolarPanel />, path: "/preconfigured-combo-kit" },
       // { name: "Custom Combo Kit", icon: <MdSettings />, path: "/custom-combo-kit", requiresAuth: true },
-      { name: "Know My Margin", icon: <FiTrendingUp />, path: "/know-my-margin" },
+      ...(enableKnowMyMargin ? [{ name: "Know My Margin", icon: <FiTrendingUp />, path: "/know-my-margin" }] : []),
       // { name: "Bulk Buy", icon: <FaBoxes />, path: "/bulk-buy", requiresAuth: true },
       // { name: "Request Order", icon: <MdListAlt />, path: "/request-order", requiresAuth: true },
       { name: "Cart", icon: <MdShoppingCart />, path: "/cart", requiresAuth: true, ...getBadgeMeta("/cart", cartCount) },
@@ -223,7 +241,7 @@ export default function Board() {
       ],
       // [{ name: "Settings", icon: <MdSettings />, path: "/settings", requiresAuth: true }]
     ];
-  }, [isAuthenticated, cartCount, sidebarCounts, seenCounts]);
+  }, [isAuthenticated, cartCount, sidebarCounts, seenCounts, enableKnowMyMargin]);
 
   useEffect(() => {
     const handleResize = () => {
@@ -237,17 +255,31 @@ export default function Board() {
     return () => window.removeEventListener("resize", handleResize);
   }, [dispatch]);
 
-  // Load hierarchy and kits when district changes
-  useEffect(() => {
+  const refreshAllStoreData = useCallback(() => {
+    refreshFeatureFlags();
     dispatch(fetchShopHierarchy());
     if (selectedDistrict?.id) {
       dispatch(getAvailableKitData({ districtId: selectedDistrict.id }));
       dispatch(getBulkKitBuyData({ districtId: selectedDistrict.id }));
+      dispatch(fetchLiveInventory({ districtId: selectedDistrict.id }));
     } else {
       dispatch(getAvailableKitData());
       dispatch(getBulkKitBuyData());
+      dispatch(fetchLiveInventory({}));
     }
   }, [selectedDistrict?.id, dispatch]);
+
+  // Load hierarchy and kits when district changes
+  useEffect(() => {
+    refreshAllStoreData();
+  }, [refreshAllStoreData]);
+
+  // Event-driven auto-refresh whenever Admin updates rates, quantities/inventory, MOQ, Bulk PO, Loose, BOS, variants, or coupons
+  useSmartAutoRefresh(
+    ["kits", "variants", "bos", "cluster_pricing", "coupons", "feature_flags", "warehouses"],
+    refreshAllStoreData,
+    10000
+  );
 
   // Live inventory polling every 30 seconds (only on stock-showing routes & visible tab)
   const isStockRoute = useMemo(() => {
@@ -314,8 +346,14 @@ export default function Board() {
             {/* <Route path="/solar-bos-kit" element={<ProtectedRoute><SolarBosKit /></ProtectedRoute>} /> */}
 
             {/* Know My Margin Calculator Module */}
-            <Route path="/know-my-margin/*" element={<KnowMyMargin />} />
-            <Route path="/know-my-margin" element={<KnowMyMargin />} />
+            <Route
+              path="/know-my-margin/*"
+              element={enableKnowMyMargin ? <KnowMyMargin /> : <Navigate to="/preconfigured-combo-kit" replace />}
+            />
+            <Route
+              path="/know-my-margin"
+              element={enableKnowMyMargin ? <KnowMyMargin /> : <Navigate to="/preconfigured-combo-kit" replace />}
+            />
 
             {/* Trial Kit Module Redirect: Connected directly via Combokit Display */}
             <Route path="/trial-kits" element={<Navigate to="/preconfigured-combo-kit" replace />} />

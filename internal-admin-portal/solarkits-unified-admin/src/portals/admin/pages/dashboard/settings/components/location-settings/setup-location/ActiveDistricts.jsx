@@ -22,6 +22,13 @@ import {
   FaWarehouse,
   FaChevronDown,
   FaChevronUp,
+  FaUpload,
+  FaDownload,
+  FaEdit,
+  FaTrash,
+  FaCheck,
+  FaExclamationTriangle,
+  FaTable,
 } from "react-icons/fa";
 import DropdownWithSearchInput from "@/components/DropdownWithSearchInput";
 import SearchInputWithDropdown from "@/components/SearchInputWithDropdown";
@@ -36,6 +43,14 @@ import { FiChevronRight, FiClock } from "react-icons/fi";
 import RenderIfPermission from "@/components/PermissionCheck";
 import PageHeader from "@/components/PageHeader";
 import Pagination from "@/components/Pagination";
+import {
+  parseLocationFile,
+  autoDetectColumnMapping,
+  normalizeAndValidateRows,
+  validateGeoName,
+  validateCoordinates,
+  validatePincode,
+} from "./geoBulkUtils";
 
 export default function ActiveDistricts({ moduleUniqueId }) {
   const [districts, setDistricts] = useState([]);
@@ -73,6 +88,57 @@ export default function ActiveDistricts({ moduleUniqueId }) {
     onConfirm: null,
   });
   const [deactivateOTP, setDeactivateOTP] = useState(null);
+  const [statusModal, setStatusModal] = useState(null); // 'activate' | 'deactivate' | null
+
+  // Add / Edit District Modal state
+  const [districtModal, setDistrictModal] = useState({
+    isOpen: false,
+    mode: "add",
+    id: null,
+    name: "",
+    lat: "",
+    lng: "",
+    expected_pincodes_count: "",
+    pincodesText: "",
+  });
+  const [savingDistrict, setSavingDistrict] = useState(false);
+
+  // Districts Table Modal & Inline Pincode Edit state
+  const [districtsTableOpen, setDistrictsTableOpen] = useState(false);
+  const [tableSearch, setTableSearch] = useState("");
+  const [editingPin, setEditingPin] = useState(null); // { originalPincode, pincode, locality, lat, lng }
+  const [savingPinEdit, setSavingPinEdit] = useState(false);
+
+  // State-level Bulk Upload Modal state
+  const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
+  const [uploadFile, setUploadFile] = useState(null);
+  const [detectedFileHeaders, setDetectedFileHeaders] = useState([]);
+  const [rawFileRows, setRawFileRows] = useState([]);
+  const [columnMapping, setColumnMapping] = useState({
+    state: "",
+    district: "",
+    pincode: "",
+    locality: "",
+    lat: "",
+    lng: "",
+  });
+  const [parsedData, setParsedData] = useState([]);
+  const [rejectedRows, setRejectedRows] = useState([]);
+  const [uploadStats, setUploadStats] = useState({ total: 0, states: 0, districts: 0, pincodes: 0, rejected: 0 });
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadError, setUploadError] = useState(null);
+
+  // Cluster-blocked delete alert modal state
+  const [clusterBlockPopup, setClusterBlockPopup] = useState({
+    isOpen: false,
+    districtName: "",
+    message: "",
+    clusters: [],
+  });
+
+  // Add Pincode inside Pincodes Modal
+  const [newPinForm, setNewPinForm] = useState({ pincode: "", locality: "", lat: "", lng: "" });
+  const [addingPin, setAddingPin] = useState(false);
 
   const API_URL = import.meta.env.VITE_API_URL;
   const dispatch = useDispatch();
@@ -159,7 +225,7 @@ export default function ActiveDistricts({ moduleUniqueId }) {
       try {
         setLoading(true);
         const res = await axios.post(
-          `${API_URL}/geolocation/districts?unique_id=${moduleUniqueId}&req_for=view`,
+          `${API_URL}/geolocation/districts?unique_id=${moduleUniqueId}&req_for=view&refresh=true`,
           { state_id: stateData.id },
           { headers: { ...authHeaderObj() } }
         );
@@ -196,7 +262,7 @@ export default function ActiveDistricts({ moduleUniqueId }) {
       setLoading(true);
       setError(null);
       const res = await axios.post(
-        `${API_URL}/geolocation/districts?unique_id=${moduleUniqueId}&req_for=view`,
+        `${API_URL}/geolocation/districts?unique_id=${moduleUniqueId}&req_for=view&refresh=true`,
         { state_id: stateData.id },
         { headers: { ...authHeaderObj() } }
       );
@@ -276,6 +342,287 @@ export default function ActiveDistricts({ moduleUniqueId }) {
       dispatch(setAlert({ message: msg, type: "error" }));
     } finally {
       setActivating(false);
+    }
+  };
+
+  // District Add / Edit / Delete Handlers
+  const handleSaveDistrict = async () => {
+    const nameCheck = validateGeoName(districtModal.name, "District");
+    if (!nameCheck.valid) {
+      dispatch(setAlert({ message: nameCheck.message, type: "error" }));
+      return;
+    }
+    const coordCheck = validateCoordinates(districtModal.lat, districtModal.lng);
+    if (!coordCheck.valid) {
+      dispatch(setAlert({ message: coordCheck.message, type: "error" }));
+      return;
+    }
+
+    let pincodes = [];
+    if (districtModal.pincodesText.trim()) {
+      const tokens = districtModal.pincodesText.split(/[\s,;]+/).filter(Boolean);
+      for (const tok of tokens) {
+        const pinCheck = validatePincode(tok, country?.iso2 || "IN");
+        if (!pinCheck.valid) {
+          dispatch(setAlert({ message: pinCheck.message, type: "error" }));
+          return;
+        }
+        if (pinCheck.pincode) pincodes.push(pinCheck.pincode);
+      }
+    }
+
+    try {
+      setSavingDistrict(true);
+      const res = districtModal.mode === "add"
+        ? await axios.post(
+            `${API_URL}/geolocation/add-district?unique_id=${moduleUniqueId}&req_for=add`,
+            {
+              state_id: stateData.id,
+              name: nameCheck.value,
+              lat: coordCheck.lat,
+              lng: coordCheck.lng,
+              expected_pincodes_count: Number(districtModal.expected_pincodes_count) || 0,
+              pincodes,
+            },
+            { headers: { ...authHeaderObj() } }
+          )
+        : await axios.put(
+            `${API_URL}/geolocation/update-district/${districtModal.id}?unique_id=${moduleUniqueId}&req_for=edit`,
+            {
+              name: nameCheck.value,
+              lat: coordCheck.lat,
+              lng: coordCheck.lng,
+              expected_pincodes_count: Number(districtModal.expected_pincodes_count) || 0,
+              ...(pincodes.length > 0 ? { pincodes } : {}),
+            },
+            { headers: { ...authHeaderObj() } }
+          );
+
+      dispatch(setAlert({ message: res.data?.message || "District saved.", type: "success" }));
+      setDistrictModal({ isOpen: false, mode: "add", id: null, name: "", lat: "", lng: "", expected_pincodes_count: "", pincodesText: "" });
+      await refreshDistricts();
+    } catch (err) {
+      dispatch(setAlert({ message: err.response?.data?.message || "Failed to save district.", type: "error" }));
+    } finally {
+      setSavingDistrict(false);
+    }
+  };
+
+  const handleDeleteDistrict = (d) => {
+    const distId = d.id || d._id;
+    setConfirmationPopup({
+      isOpen: true,
+      title: "Delete District",
+      message: `Are you sure you want to delete "${d.name}"?`,
+      mode: "text",
+      variant: "danger",
+      confirmText: "Delete District",
+      onConfirm: async () => {
+        try {
+          const res = await axios.delete(
+            `${API_URL}/geolocation/delete-district/${distId}?unique_id=${moduleUniqueId}&req_for=delete`,
+            { headers: { ...authHeaderObj() } }
+          );
+          dispatch(setAlert({ message: res.data?.message || "District deleted.", type: "success" }));
+          setConfirmationPopup((prev) => ({ ...prev, isOpen: false }));
+          await refreshDistricts();
+        } catch (err) {
+          setConfirmationPopup((prev) => ({ ...prev, isOpen: false }));
+          const errData = err.response?.data;
+          if (err.response?.status === 409 && errData?.code === "DISTRICT_ASSIGNED_TO_CLUSTER") {
+            setClusterBlockPopup({
+              isOpen: true,
+              districtName: d.name,
+              message: errData.message,
+              clusters: errData.assigned_clusters || [],
+            });
+          } else {
+            dispatch(setAlert({ message: errData?.message || "Cannot delete district.", type: "error" }));
+          }
+        }
+      },
+    });
+  };
+
+  // State-Level Bulk Upload Handlers
+  const downloadStateSampleTemplate = () => {
+    const csvContent =
+      "data:text/csv;charset=utf-8," +
+      "District,Pincode,Latitude,Longitude,Locality\n" +
+      "Jaipur,302022,26.8500,75.8200,Sitapura\n" +
+      "Jodhpur,342001,26.2900,73.0200,Ratanada\n";
+    const link = document.createElement("a");
+    link.setAttribute("href", encodeURI(csvContent));
+    link.setAttribute("download", `${(stateData?.name || "state").toLowerCase().replace(/\s+/g, "_")}_districts_template.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const handleStateFileChange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      setUploadError(null);
+      setUploadFile(file);
+      const { headers, rawRows } = await parseLocationFile(file);
+      setDetectedFileHeaders(headers);
+      setRawFileRows(rawRows);
+      const initialMapping = autoDetectColumnMapping(headers);
+      setColumnMapping(initialMapping);
+
+      const { validRows, rejectedRows: rejected, stats } = normalizeAndValidateRows(rawRows, initialMapping, {
+        fixedStateName: stateData?.name || "",
+        iso2: country?.iso2 || "IN",
+      });
+      setParsedData(validRows);
+      setRejectedRows(rejected);
+      setUploadStats(stats);
+    } catch (err) {
+      setUploadError(err.message || "Failed to parse file.");
+      setParsedData([]);
+      setRejectedRows([]);
+      setDetectedFileHeaders([]);
+      setRawFileRows([]);
+      setUploadStats({ total: 0, states: 0, districts: 0, pincodes: 0, rejected: 0 });
+    }
+  };
+
+  const handleStateMappingChange = (field, selectedHeader) => {
+    const updated = { ...columnMapping, [field]: selectedHeader };
+    setColumnMapping(updated);
+    if (rawFileRows.length > 0) {
+      const { validRows, rejectedRows: rejected, stats } = normalizeAndValidateRows(rawFileRows, updated, {
+        fixedStateName: stateData?.name || "",
+        iso2: country?.iso2 || "IN",
+      });
+      setParsedData(validRows);
+      setRejectedRows(rejected);
+      setUploadStats(stats);
+    }
+  };
+
+  const handleConfirmStateUpload = async () => {
+    if (!parsedData || parsedData.length === 0) {
+      dispatch(setAlert({ message: "No valid parsed data to import.", type: "error" }));
+      return;
+    }
+    try {
+      setIsUploading(true);
+      const res = await axios.post(
+        `${API_URL}/geolocation/bulk-upload-locations?unique_id=${moduleUniqueId}&req_for=edit`,
+        {
+          country_id: country?.id,
+          country_name: country?.name || "India",
+          state_id: stateData?.id,
+          locations: parsedData,
+        },
+        { headers: { ...authHeaderObj() } }
+      );
+      dispatch(setAlert({ message: res.data?.message || "Districts imported successfully!", type: "success" }));
+      setIsUploadModalOpen(false);
+      setUploadFile(null);
+      setParsedData([]);
+      setRejectedRows([]);
+      await refreshDistricts();
+    } catch (err) {
+      const errMsg = err.response?.data?.message || err.message || "Failed to upload districts.";
+      dispatch(setAlert({ message: errMsg, type: "error" }));
+      setUploadError(errMsg);
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  // Pincode Add / Delete inside Modal
+  const handleAddPincode = async () => {
+    if (!selectedDistrictForPincodes) return;
+    const pinCheck = validatePincode(newPinForm.pincode, country?.iso2 || "IN");
+    if (!pinCheck.valid || !pinCheck.pincode) {
+      dispatch(setAlert({ message: pinCheck.message || "Valid pincode is required.", type: "error" }));
+      return;
+    }
+    const coordCheck = validateCoordinates(
+      newPinForm.lat !== "" ? newPinForm.lat : selectedDistrictForPincodes.lat,
+      newPinForm.lng !== "" ? newPinForm.lng : selectedDistrictForPincodes.lng
+    );
+    if (!coordCheck.valid) {
+      dispatch(setAlert({ message: coordCheck.message, type: "error" }));
+      return;
+    }
+    try {
+      setAddingPin(true);
+      const distId = selectedDistrictForPincodes.id || selectedDistrictForPincodes._id;
+      const res = await axios.post(
+        `${API_URL}/geolocation/district-pincode/${distId}?unique_id=${moduleUniqueId}&req_for=edit`,
+        {
+          pincode: pinCheck.pincode,
+          locality: newPinForm.locality.trim(),
+          lat: coordCheck.lat,
+          lng: coordCheck.lng,
+        },
+        { headers: { ...authHeaderObj() } }
+      );
+      setActiveDistrictPincodes(res.data?.pincodes || []);
+      setNewPinForm({ pincode: "", locality: "", lat: "", lng: "" });
+      dispatch(setAlert({ message: res.data?.message || "Pincode added.", type: "success" }));
+      await refreshDistricts();
+    } catch (err) {
+      dispatch(setAlert({ message: err.response?.data?.message || "Failed to add pincode.", type: "error" }));
+    } finally {
+      setAddingPin(false);
+    }
+  };
+
+  const handleSavePinEdit = async () => {
+    if (!selectedDistrictForPincodes || !editingPin) return;
+    const pinCheck = validatePincode(editingPin.pincode, country?.iso2 || "IN");
+    if (!pinCheck.valid || !pinCheck.pincode) {
+      dispatch(setAlert({ message: pinCheck.message || "Valid pincode is required.", type: "error" }));
+      return;
+    }
+    const coordCheck = validateCoordinates(editingPin.lat, editingPin.lng);
+    if (!coordCheck.valid) {
+      dispatch(setAlert({ message: coordCheck.message, type: "error" }));
+      return;
+    }
+    try {
+      setSavingPinEdit(true);
+      const distId = selectedDistrictForPincodes.id || selectedDistrictForPincodes._id;
+      const res = await axios.put(
+        `${API_URL}/geolocation/district-pincode/${distId}/${encodeURIComponent(editingPin.originalPincode)}?unique_id=${moduleUniqueId}&req_for=edit`,
+        {
+          new_pincode: pinCheck.pincode,
+          locality: editingPin.locality,
+          lat: coordCheck.lat,
+          lng: coordCheck.lng,
+        },
+        { headers: { ...authHeaderObj() } }
+      );
+      setActiveDistrictPincodes(res.data?.pincodes || []);
+      setEditingPin(null);
+      dispatch(setAlert({ message: res.data?.message || "Pincode updated.", type: "success" }));
+      await refreshDistricts();
+    } catch (err) {
+      dispatch(setAlert({ message: err.response?.data?.message || "Failed to update pincode.", type: "error" }));
+    } finally {
+      setSavingPinEdit(false);
+    }
+  };
+
+  const handleDeletePincode = async (pinCodeStr) => {
+    if (!selectedDistrictForPincodes) return;
+    try {
+      const distId = selectedDistrictForPincodes.id || selectedDistrictForPincodes._id;
+      const res = await axios.delete(
+        `${API_URL}/geolocation/district-pincode/${distId}/${encodeURIComponent(pinCodeStr)}?unique_id=${moduleUniqueId}&req_for=delete`,
+        { headers: { ...authHeaderObj() } }
+      );
+      setActiveDistrictPincodes(res.data?.pincodes || []);
+      dispatch(setAlert({ message: res.data?.message || "Pincode deleted.", type: "success" }));
+      await refreshDistricts();
+    } catch (err) {
+      dispatch(setAlert({ message: err.response?.data?.message || "Failed to delete pincode.", type: "error" }));
     }
   };
 
@@ -456,6 +803,54 @@ export default function ActiveDistricts({ moduleUniqueId }) {
   });
 
   // Reusable district card renderer
+  const [areaTypeFilter, setAreaTypeFilter] = useState("all"); // 'all' | 'urban' | 'rural' | 'unassigned'
+  const [selectedAreaDistrictIds, setSelectedAreaDistrictIds] = useState([]);
+  const [updatingAreaType, setUpdatingAreaType] = useState(false);
+
+  const handleSetSingleDistrictAreaType = async (district, nextType) => {
+    const id = (district.id || district._id || "").toString();
+    if (!id) return;
+    try {
+      setUpdatingAreaType(true);
+      await axios.put(
+        `${API_URL}/geolocation/update-district/${id}?unique_id=${moduleUniqueId}&req_for=edit`,
+        { area_type: nextType },
+        { headers: { ...authHeaderObj() } }
+      );
+      setDistricts((prev) => prev.map((item) => ((item.id || item._id || "").toString() === id ? { ...item, area_type: nextType } : item)));
+      dispatch(setAlert({ type: "success", message: `${district.name} marked as ${nextType.toUpperCase()}` }));
+    } catch (err) {
+      dispatch(setAlert({ type: "error", message: err?.response?.data?.message || "Failed to update district area type." }));
+    } finally {
+      setUpdatingAreaType(false);
+    }
+  };
+
+  const handleBulkSetAreaType = async (nextType) => {
+    if (selectedAreaDistrictIds.length === 0) return;
+    try {
+      setUpdatingAreaType(true);
+      await axios.patch(
+        `${API_URL}/geolocation/bulk-district-area-type?unique_id=${moduleUniqueId}&req_for=edit`,
+        { district_ids: selectedAreaDistrictIds, area_type: nextType },
+        { headers: { ...authHeaderObj() } }
+      );
+      const idSet = new Set(selectedAreaDistrictIds.map(String));
+      setDistricts((prev) => prev.map((item) => (idSet.has((item.id || item._id || "").toString()) ? { ...item, area_type: nextType } : item)));
+      setSelectedAreaDistrictIds([]);
+      dispatch(setAlert({ type: "success", message: `Marked ${idSet.size} district(s) as ${nextType.toUpperCase()}` }));
+    } catch (err) {
+      dispatch(setAlert({ type: "error", message: err?.response?.data?.message || "Failed to bulk update district area types." }));
+    } finally {
+      setUpdatingAreaType(false);
+    }
+  };
+
+  const toggleAreaSelectDistrict = (id) => {
+    const strId = String(id);
+    setSelectedAreaDistrictIds((prev) => (prev.includes(strId) ? prev.filter((x) => x !== strId) : [...prev, strId]));
+  };
+
   const renderDistrictCard = (d, isClustered = false, clusterName = "") => {
     const pincodesCount = d.pincodes_count || (d.pincodes ? d.pincodes.length : 0);
     const hasCoords = (d.lat && Number(d.lat) !== 0) || (d.lng && Number(d.lng) !== 0);
@@ -483,7 +878,7 @@ export default function ActiveDistricts({ moduleUniqueId }) {
                   <h4 className="font-bold text-sm text-text-primary group-hover:text-primary transition-colors line-clamp-1">
                     {d.name}
                   </h4>
-                  <div className="flex items-center gap-1.5 mt-0.5">
+                  <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
                     <span className="text-[11px] text-text-secondary flex items-center">
                       <FaCheckCircle className="text-success mr-1 w-2.5 h-2.5" />
                       Active
@@ -497,8 +892,66 @@ export default function ActiveDistricts({ moduleUniqueId }) {
                         Standalone
                       </span>
                     )}
+                    <select
+                      value={d.area_type || "unassigned"}
+                      disabled={updatingAreaType}
+                      onChange={(e) => handleSetSingleDistrictAreaType(d, e.target.value)}
+                      onClick={(e) => e.stopPropagation()}
+                      className={`text-[10px] font-bold px-1.5 py-0.5 rounded-sm border cursor-pointer ${
+                        d.area_type === "urban"
+                          ? "bg-indigo-100 text-indigo-800 border-indigo-200"
+                          : d.area_type === "rural"
+                          ? "bg-emerald-100 text-emerald-800 border-emerald-200"
+                          : "bg-slate-100 text-slate-600 border-slate-200"
+                      }`}
+                      title="Mark District as Urban or Rural"
+                    >
+                      <option value="unassigned">Unmarked</option>
+                      <option value="urban">Urban</option>
+                      <option value="rural">Rural</option>
+                    </select>
                   </div>
                 </div>
+              </div>
+              <div className="flex items-center gap-1">
+                <input
+                  type="checkbox"
+                  checked={selectedAreaDistrictIds.includes((d.id || d._id || "").toString())}
+                  onChange={() => toggleAreaSelectDistrict(d.id || d._id)}
+                  className="w-3.5 h-3.5 accent-indigo-600 cursor-pointer mr-1"
+                  title="Select for bulk Urban/Rural marking"
+                />
+                <RenderIfPermission requiredUniqueId={moduleUniqueId} permission="edit">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDistrictModal({
+                        isOpen: true,
+                        mode: "edit",
+                        id: d.id || d._id,
+                        name: d.name || "",
+                        lat: d.lat ?? "",
+                        lng: d.lng ?? "",
+                        expected_pincodes_count: d.expected_pincodes_count || "",
+                        pincodesText: "",
+                      })
+                    }
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-primary hover:bg-primary/10 transition-colors"
+                    title="Edit / Fix District"
+                  >
+                    <FaEdit className="text-xs" />
+                  </button>
+                </RenderIfPermission>
+                <RenderIfPermission requiredUniqueId={moduleUniqueId} permission="delete">
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteDistrict(d)}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+                    title="Delete District"
+                  >
+                    <FaTrash className="text-xs" />
+                  </button>
+                </RenderIfPermission>
               </div>
             </div>
 
@@ -519,7 +972,10 @@ export default function ActiveDistricts({ moduleUniqueId }) {
                   <FaMapPin className="text-emerald-600 text-[10px]" />
                   <span className="text-[9px] font-bold text-emerald-700 uppercase tracking-wider">Pincodes</span>
                 </div>
-                <p className="text-sm font-black text-emerald-950">{pincodesCount}</p>
+                <p className="text-sm font-black text-emerald-950">
+                  {pincodesCount}
+                  {d.expected_pincodes_count ? <span className="text-[10px] font-semibold text-emerald-600"> / {d.expected_pincodes_count}</span> : null}
+                </p>
               </div>
               <div className="bg-blue-50/80 border border-blue-100 rounded-lg p-2 text-center">
                 <div className="flex items-center justify-center gap-1 mb-0.5">
@@ -615,123 +1071,89 @@ export default function ActiveDistricts({ moduleUniqueId }) {
                 </p>
               </div>
             </div>
-            <div className="text-right">
-              <p className="text-xs text-text-secondary">Districts Active</p>
-              <p className="text-sm font-bold text-primary">{activeDistricts.length} Districts</p>
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => { setTableSearch(""); setDistrictsTableOpen(true); }}
+                className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg flex items-center gap-1.5 border border-slate-300"
+              >
+                <FaTable className="text-xs" />
+                <span>Districts Table</span>
+              </button>
+              <RenderIfPermission requiredUniqueId={moduleUniqueId} permission="add">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDistrictModal({
+                      isOpen: true,
+                      mode: "add",
+                      id: null,
+                      name: "",
+                      lat: "",
+                      lng: "",
+                      expected_pincodes_count: "",
+                      pincodesText: "",
+                    })
+                  }
+                  className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-sm"
+                >
+                  <FaPlus className="text-xs" />
+                  <span>Add District</span>
+                </button>
+              </RenderIfPermission>
+              <button
+                type="button"
+                onClick={downloadStateSampleTemplate}
+                className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg flex items-center gap-1.5 border border-slate-300"
+              >
+                <FaDownload className="text-xs" />
+                <span>Sample CSV</span>
+              </button>
+              <RenderIfPermission requiredUniqueId={moduleUniqueId} permission="edit">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUploadError(null);
+                    setUploadFile(null);
+                    setParsedData([]);
+                    setRejectedRows([]);
+                    setUploadStats({ total: 0, states: 0, districts: 0, pincodes: 0, rejected: 0 });
+                    setIsUploadModalOpen(true);
+                  }}
+                  className="px-3.5 py-2 bg-primary hover:bg-primary-hover text-white text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-sm"
+                >
+                  <FaUpload className="text-xs" />
+                  <span>Bulk Upload Districts</span>
+                </button>
+              </RenderIfPermission>
+              <RenderIfPermission requiredUniqueId={moduleUniqueId} permission="edit">
+                <button
+                  type="button"
+                  onClick={() => setStatusModal("activate")}
+                  className="px-3 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold rounded-lg flex items-center gap-1.5 border border-blue-200"
+                  title="Activate an inactive district"
+                >
+                  <FaCheckCircle className="text-xs" />
+                  <span>Activate ({inactiveDistricts.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatusModal("deactivate")}
+                  className="px-3 py-2 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold rounded-lg flex items-center gap-1.5 border border-red-200"
+                  title="Deactivate an active district"
+                >
+                  <FaBan className="text-xs" />
+                  <span>Deactivate</span>
+                </button>
+              </RenderIfPermission>
+              <div className="text-right ml-2">
+                <p className="text-xs text-text-secondary">Districts Active</p>
+                <p className="text-sm font-bold text-primary">{activeDistricts.length} Districts</p>
+              </div>
             </div>
           </div>
         </div>
       </div>
-
-      {/* ✅ Add/Activate District */}
-      <RenderIfPermission 
-        requiredUniqueId={moduleUniqueId}
-        permission="edit"
-      >
-        <div className="card hover:shadow-xl transition-all duration-300">
-          <div className="p-5">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-linear-to-br from-primary to-primary-end text-text-inverse">
-                  <FaMapMarkerAlt className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-text-primary">Activate District</h3>
-                  <p className="text-text-secondary text-sm">Choose an inactive district to enable it</p>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-              <div className="flex-1">
-                <DropdownWithSearchInput
-                  options={inactiveDistricts}
-                  value={districtItem}
-                  onChange={(val) => setDistrictItem(val)}
-                  placeholder="Select district to activate..."
-                  className="w-full"
-                />
-              </div>
-              <Button
-                variant="primary"
-                onClick={handleActivate}
-                disabled={!districtItem || activating}
-                icon={FaPlus}
-                iconPosition="left"
-                isLoading={activating}
-                loadingText="Activating..."
-                className="whitespace-nowrap"
-              >
-                Activate District
-              </Button>
-            </div>
-
-            {inactiveDistricts.length === 0 && (
-              <p className="text-xs text-text-secondary mt-2">
-                All available districts for this state are currently active.
-              </p>
-            )}
-          </div>
-        </div>
-      </RenderIfPermission>
-
-      {/* ✅ Deactivate District */}
-      <RenderIfPermission 
-        requiredUniqueId={moduleUniqueId}
-        permission="edit"
-      >
-        <div className="card hover:shadow-xl transition-all duration-300">
-          <div className="p-5">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-linear-to-br from-danger to-danger/80 text-text-inverse">
-                  <FaBan className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-text-primary">Deactivate District</h3>
-                  <p className="text-text-secondary text-sm">Disable an active district and its components</p>
-                </div>
-              </div>
-            </div>
-
-            {activeDistricts.length > 0 ? (
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-                <div className="flex-1">
-                  <Dropdown
-                    options={activeDistricts.map((d) => ({ text: d.name, value: d.id, ...d }))}
-                    value={deactivateOTP}
-                    onChange={(val) => setDeactivateOTP(val)}
-                    placeholder="Select active district to deactivate..."
-                    className="w-full"
-                  />
-                </div>
-                <Button
-                  variant="danger"
-                  onClick={() => {
-                    const dist = activeDistricts.find((d) => d.id === deactivateOTP);
-                    if (dist) handleDeactivate(dist);
-                  }}
-                  disabled={!deactivateOTP}
-                  icon={FaBan}
-                  iconPosition="left"
-                  className="whitespace-nowrap"
-                >
-                  Deactivate District
-                </Button>
-              </div>
-            ) : (
-              <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-3">
-                <div className="flex items-center gap-2">
-                  <div className="w-2 h-2 rounded-full bg-yellow-500"></div>
-                  <p className="text-xs text-yellow-800">
-                    No active districts found. Activate a district first to enable deactivation.
-                  </p>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      </RenderIfPermission>
 
       {/* ✅ Clustered vs Unclustered Section */}
       <RenderIfPermission 
@@ -1037,13 +1459,58 @@ export default function ActiveDistricts({ moduleUniqueId }) {
                             </div>
                           ) : (
                             <div>
-                              <div className="flex items-center justify-between mb-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                                 <p className="text-xs font-bold text-slate-600 uppercase tracking-wider">
-                                  Districts in {clu.cluster_name} ({distList.length})
+                                  Districts in {clu.cluster_name} ({distList.filter((d) => areaTypeFilter === "all" || (d.area_type || "unassigned") === areaTypeFilter).length} / {distList.length})
                                 </p>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg p-0.5 text-[11px] font-bold">
+                                    {[
+                                      { k: "all", label: "All" },
+                                      { k: "urban", label: "Urban" },
+                                      { k: "rural", label: "Rural" },
+                                      { k: "unassigned", label: "Unmarked" }
+                                    ].map((tab) => (
+                                      <button
+                                        key={tab.k}
+                                        type="button"
+                                        onClick={() => setAreaTypeFilter(tab.k)}
+                                        className={`px-2.5 py-1 rounded-md cursor-pointer ${
+                                          areaTypeFilter === tab.k
+                                            ? "bg-indigo-600 text-white"
+                                            : "text-slate-600 hover:bg-slate-100"
+                                        }`}
+                                      >
+                                        {tab.label}
+                                      </button>
+                                    ))}
+                                  </div>
+                                  {selectedAreaDistrictIds.length > 0 && (
+                                    <div className="flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        disabled={updatingAreaType}
+                                        onClick={() => handleBulkSetAreaType("urban")}
+                                        className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-bold cursor-pointer"
+                                      >
+                                        Mark Urban ({selectedAreaDistrictIds.length})
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={updatingAreaType}
+                                        onClick={() => handleBulkSetAreaType("rural")}
+                                        className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold cursor-pointer"
+                                      >
+                                        Mark Rural ({selectedAreaDistrictIds.length})
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
                               </div>
                               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-                                {distList.map((d) => renderDistrictCard(d, true, clu.cluster_name))}
+                                {distList
+                                  .filter((d) => areaTypeFilter === "all" || (d.area_type || "unassigned") === areaTypeFilter)
+                                  .map((d) => renderDistrictCard(d, true, clu.cluster_name))}
                               </div>
                             </div>
                           )}
@@ -1211,16 +1678,60 @@ export default function ActiveDistricts({ moduleUniqueId }) {
                   </div>
                 </div>
 
-                {/* Search Bar */}
-                <div className="relative">
-                  <FaSearch className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs" />
-                  <input
-                    type="text"
-                    value={pincodeSearchQuery}
-                    onChange={(e) => setPincodeSearchQuery(e.target.value)}
-                    placeholder="Search by 6-digit pincode, locality, or area name..."
-                    className="w-full pl-9 pr-4 py-2 border border-slate-300 rounded-xl text-xs focus:outline-hidden focus:border-primary focus:ring-1 focus:ring-primary"
-                  />
+                {/* Search Bar & Add Pincode */}
+                <div className="space-y-2.5">
+                  <div className="relative">
+                    <FaSearch className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs" />
+                    <input
+                      type="text"
+                      value={pincodeSearchQuery}
+                      onChange={(e) => setPincodeSearchQuery(e.target.value)}
+                      placeholder="Search by 6-digit pincode, locality, or area name..."
+                      className="w-full pl-9 pr-4 py-2 border border-slate-300 rounded-xl text-xs focus:outline-hidden focus:border-primary focus:ring-1 focus:ring-primary"
+                    />
+                  </div>
+                  <RenderIfPermission requiredUniqueId={moduleUniqueId} permission="edit">
+                    <div className="flex flex-wrap items-center gap-2 bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+                      <input
+                        type="text"
+                        value={newPinForm.pincode}
+                        onChange={(e) => setNewPinForm((p) => ({ ...p, pincode: e.target.value }))}
+                        placeholder="Pincode*"
+                        className="w-24 px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs font-mono bg-white"
+                      />
+                      <input
+                        type="text"
+                        value={newPinForm.locality}
+                        onChange={(e) => setNewPinForm((p) => ({ ...p, locality: e.target.value }))}
+                        placeholder="Locality / Area"
+                        className="flex-1 min-w-28 px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs bg-white"
+                      />
+                      <input
+                        type="number"
+                        step="any"
+                        value={newPinForm.lat}
+                        onChange={(e) => setNewPinForm((p) => ({ ...p, lat: e.target.value }))}
+                        placeholder="Lat"
+                        className="w-24 px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs font-mono bg-white"
+                      />
+                      <input
+                        type="number"
+                        step="any"
+                        value={newPinForm.lng}
+                        onChange={(e) => setNewPinForm((p) => ({ ...p, lng: e.target.value }))}
+                        placeholder="Lng"
+                        className="w-24 px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs font-mono bg-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddPincode}
+                        disabled={addingPin}
+                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg whitespace-nowrap disabled:opacity-50"
+                      >
+                        {addingPin ? "..." : "+ Add Pin"}
+                      </button>
+                    </div>
+                  </RenderIfPermission>
                 </div>
 
                 {/* Table */}
@@ -1251,31 +1762,123 @@ export default function ActiveDistricts({ moduleUniqueId }) {
                             <th className="px-4 py-2.5">Latitude</th>
                             <th className="px-4 py-2.5">Longitude</th>
                             <th className="px-4 py-2.5 text-center">Status</th>
+                            <th className="px-4 py-2.5 text-center">Action</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 text-slate-700">
-                          {filteredModalPincodes.map((pin, idx) => (
+                          {filteredModalPincodes.map((pin, idx) => {
+                            const isEditingThis = editingPin && editingPin.originalPincode === pin.pincode;
+                            return (
                             <tr key={idx} className="hover:bg-slate-50/80">
                               <td className="px-4 py-2 text-slate-400 font-mono text-[11px]">{idx + 1}</td>
                               <td className="px-4 py-2 font-mono font-bold text-primary text-xs">
-                                {pin.pincode}
+                                {isEditingThis ? (
+                                  <input
+                                    type="text"
+                                    value={editingPin.pincode}
+                                    onChange={(e) => setEditingPin((p) => ({ ...p, pincode: e.target.value }))}
+                                    className="w-24 px-2 py-1 border border-slate-300 rounded text-xs font-mono"
+                                  />
+                                ) : (
+                                  pin.pincode
+                                )}
                               </td>
                               <td className="px-4 py-2 font-medium">
-                                {pin.locality || selectedDistrictForPincodes.name}
+                                {isEditingThis ? (
+                                  <input
+                                    type="text"
+                                    value={editingPin.locality}
+                                    onChange={(e) => setEditingPin((p) => ({ ...p, locality: e.target.value }))}
+                                    className="w-full px-2 py-1 border border-slate-300 rounded text-xs"
+                                  />
+                                ) : (
+                                  pin.locality || selectedDistrictForPincodes.name
+                                )}
                               </td>
                               <td className="px-4 py-2 font-mono text-slate-600 text-[11px]">
-                                {pin.lat ? Number(pin.lat).toFixed(4) : "-"}
+                                {isEditingThis ? (
+                                  <input
+                                    type="number"
+                                    step="any"
+                                    value={editingPin.lat}
+                                    onChange={(e) => setEditingPin((p) => ({ ...p, lat: e.target.value }))}
+                                    className="w-20 px-1.5 py-1 border border-slate-300 rounded text-xs font-mono"
+                                  />
+                                ) : (
+                                  pin.lat ? Number(pin.lat).toFixed(4) : "-"
+                                )}
                               </td>
                               <td className="px-4 py-2 font-mono text-slate-600 text-[11px]">
-                                {pin.lng ? Number(pin.lng).toFixed(4) : "-"}
+                                {isEditingThis ? (
+                                  <input
+                                    type="number"
+                                    step="any"
+                                    value={editingPin.lng}
+                                    onChange={(e) => setEditingPin((p) => ({ ...p, lng: e.target.value }))}
+                                    className="w-20 px-1.5 py-1 border border-slate-300 rounded text-xs font-mono"
+                                  />
+                                ) : (
+                                  pin.lng ? Number(pin.lng).toFixed(4) : "-"
+                                )}
                               </td>
                               <td className="px-4 py-2 text-center">
                                 <span className="px-2 py-0.5 bg-green-100 text-green-700 font-bold text-[10px] rounded-full">
                                   Active
                                 </span>
                               </td>
+                              <td className="px-4 py-2 text-center">
+                                <div className="flex items-center justify-center gap-1">
+                                  {isEditingThis ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={handleSavePinEdit}
+                                        disabled={savingPinEdit}
+                                        className="px-2 py-1 bg-primary text-white rounded text-[10px] font-bold"
+                                      >
+                                        {savingPinEdit ? "..." : "Save"}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setEditingPin(null)}
+                                        className="px-2 py-1 bg-slate-200 text-slate-700 rounded text-[10px] font-bold"
+                                      >
+                                        Cancel
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setEditingPin({
+                                            originalPincode: pin.pincode,
+                                            pincode: pin.pincode || "",
+                                            locality: pin.locality || "",
+                                            lat: pin.lat ?? "",
+                                            lng: pin.lng ?? "",
+                                          })
+                                        }
+                                        className="p-1 text-slate-400 hover:text-primary"
+                                        title="Edit Pincode"
+                                      >
+                                        <FaEdit className="text-[11px]" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeletePincode(pin.pincode)}
+                                        className="p-1 text-slate-400 hover:text-red-600"
+                                        title="Delete Pincode"
+                                      >
+                                        <FaTrash className="text-[11px]" />
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              </td>
                             </tr>
-                          ))}
+                            );
+                          })}
                         </tbody>
                       </table>
                     )}
@@ -1300,6 +1903,95 @@ export default function ActiveDistricts({ moduleUniqueId }) {
           </div>
         )}
 
+        {/* Activate / Deactivate District Modal */}
+        {statusModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+            <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-slate-200 overflow-hidden">
+              <div className={`px-6 py-4 text-white flex items-center justify-between ${statusModal === "activate" ? "bg-slate-900" : "bg-red-700"}`}>
+                <h3 className="font-bold text-base">
+                  {statusModal === "activate" ? "Activate District" : "Deactivate District"}
+                </h3>
+                <button type="button" onClick={() => setStatusModal(null)} className="text-white/80 hover:text-white">
+                  <FaTimes />
+                </button>
+              </div>
+              <div className="p-6 space-y-4">
+                {statusModal === "activate" ? (
+                  inactiveDistricts.length > 0 ? (
+                    <>
+                      <p className="text-xs text-slate-600">Select an inactive district to enable it:</p>
+                      <DropdownWithSearchInput
+                        options={inactiveDistricts}
+                        value={districtItem}
+                        onChange={(val) => setDistrictItem(val)}
+                        placeholder="Select district to activate..."
+                        className="w-full"
+                      />
+                    </>
+                  ) : (
+                    <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-800">
+                      All available districts for {stateData?.name} are currently active.
+                    </div>
+                  )
+                ) : activeDistricts.length > 0 ? (
+                  <>
+                    <p className="text-xs text-slate-600">Select an active district to disable it (requires Email OTP):</p>
+                    <Dropdown
+                      options={activeDistricts.map((d) => ({ text: d.name, value: d.id, ...d }))}
+                      value={deactivateOTP}
+                      onChange={(val) => setDeactivateOTP(val)}
+                      placeholder="Select active district to deactivate..."
+                      className="w-full"
+                    />
+                  </>
+                ) : (
+                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-800">
+                    No active districts found.
+                  </div>
+                )}
+              </div>
+              <div className="bg-slate-50 px-6 py-3 border-t border-slate-200 flex justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setStatusModal(null)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-100"
+                >
+                  Close
+                </button>
+                {statusModal === "activate" && inactiveDistricts.length > 0 && (
+                  <Button
+                    variant="primary"
+                    onClick={async () => {
+                      await handleActivate();
+                      setStatusModal(null);
+                    }}
+                    disabled={!districtItem || activating}
+                    isLoading={activating}
+                    loadingText="Activating..."
+                  >
+                    Activate District
+                  </Button>
+                )}
+                {statusModal === "deactivate" && activeDistricts.length > 0 && (
+                  <Button
+                    variant="danger"
+                    onClick={() => {
+                      const dist = activeDistricts.find((d) => d.id === deactivateOTP);
+                      if (dist) {
+                        setStatusModal(null);
+                        handleDeactivate(dist);
+                      }
+                    }}
+                    disabled={!deactivateOTP}
+                  >
+                    Deactivate District
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Confirmation Popup */}
         <ConfirmationPopup
           isOpen={confirmationPopup.isOpen}
@@ -1312,6 +2004,356 @@ export default function ActiveDistricts({ moduleUniqueId }) {
           onCancel={() => setConfirmationPopup((prev) => ({ ...prev, isOpen: false }))}
           isLoading={loading}
         />
+
+        {/* Add / Edit District Modal */}
+        {districtModal.isOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+            <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-slate-200 overflow-hidden">
+              <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between">
+                <h3 className="font-bold text-base">
+                  {districtModal.mode === "add" ? `Add District to ${stateData?.name}` : "Edit / Fix District"}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setDistrictModal((prev) => ({ ...prev, isOpen: false }))}
+                  className="text-slate-400 hover:text-white"
+                >
+                  <FaTimes />
+                </button>
+              </div>
+              <div className="p-6 space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">District Name *</label>
+                  <input
+                    type="text"
+                    value={districtModal.name}
+                    onChange={(e) => setDistrictModal((p) => ({ ...p, name: e.target.value }))}
+                    placeholder="e.g. Jaipur"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Latitude</label>
+                    <input
+                      type="number"
+                      step="any"
+                      value={districtModal.lat}
+                      onChange={(e) => setDistrictModal((p) => ({ ...p, lat: e.target.value }))}
+                      placeholder="26.9124"
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Longitude</label>
+                    <input
+                      type="number"
+                      step="any"
+                      value={districtModal.lng}
+                      onChange={(e) => setDistrictModal((p) => ({ ...p, lng: e.target.value }))}
+                      placeholder="75.7873"
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Expected Pincodes Count</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={districtModal.expected_pincodes_count}
+                    onChange={(e) => setDistrictModal((p) => ({ ...p, expected_pincodes_count: e.target.value }))}
+                    placeholder="e.g. 120"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    {districtModal.mode === "add" ? "Pincodes (comma-separated, optional)" : "Add More Pincodes (comma-separated, optional)"}
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={districtModal.pincodesText}
+                    onChange={(e) => setDistrictModal((p) => ({ ...p, pincodesText: e.target.value }))}
+                    placeholder="302001, 302022"
+                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+              </div>
+              <div className="bg-slate-50 px-6 py-3 border-t border-slate-200 flex justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setDistrictModal((prev) => ({ ...prev, isOpen: false }))}
+                  className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-100"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveDistrict}
+                  disabled={savingDistrict}
+                  className="px-5 py-2 text-xs font-bold text-white bg-primary hover:bg-primary-hover rounded-lg disabled:opacity-50"
+                >
+                  {savingDistrict ? "Saving..." : districtModal.mode === "add" ? "Add District" : "Save Changes"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* State-Level Bulk Upload Modal */}
+        {isUploadModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto">
+            <div className="bg-white rounded-2xl shadow-2xl max-w-3xl w-full border border-slate-200 overflow-hidden max-h-[90vh] flex flex-col">
+              <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between shrink-0">
+                <div>
+                  <h3 className="font-bold text-base">Bulk Upload Districts & Pincodes ({stateData?.name})</h3>
+                  <p className="text-slate-400 text-xs">CSV / Excel (.xlsx, .xls) • Deduplicated & Validated</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsUploadModalOpen(false)}
+                  className="text-slate-400 hover:text-white"
+                >
+                  <FaTimes />
+                </button>
+              </div>
+              <div className="p-6 space-y-4 overflow-y-auto flex-1">
+                <input
+                  type="file"
+                  accept=".csv,.xlsx,.xls,.txt"
+                  onChange={handleStateFileChange}
+                  className="block w-full text-xs text-slate-600 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-primary/10 file:text-primary hover:file:bg-primary/20"
+                />
+                {uploadError && (
+                  <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-lg text-xs">
+                    {uploadError}
+                  </div>
+                )}
+                {detectedFileHeaders.length > 0 && (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200">
+                    {["district", "pincode", "lat", "lng", "locality"].map((field) => (
+                      <div key={field}>
+                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                          {field}{field === "district" ? " *" : ""}
+                        </label>
+                        <select
+                          value={columnMapping[field]}
+                          onChange={(e) => handleStateMappingChange(field, e.target.value)}
+                          className="w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                        >
+                          <option value="">-- Skip --</option>
+                          {detectedFileHeaders.map((h) => (
+                            <option key={h} value={h}>{h}</option>
+                          ))}
+                        </select>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {rejectedRows.length > 0 && (
+                  <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-xs text-amber-800 space-y-1">
+                    <div className="font-bold flex items-center gap-1.5">
+                      <FaExclamationTriangle className="text-amber-600" />
+                      <span>{rejectedRows.length} invalid row(s) skipped:</span>
+                    </div>
+                    <ul className="list-disc pl-5 max-h-20 overflow-y-auto">
+                      {rejectedRows.slice(0, 5).map((r, i) => (
+                        <li key={i}>Row {r.row}: {r.reason}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {parsedData.length > 0 && (
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="bg-slate-100 rounded-lg p-2 text-center">
+                      <p className="text-[10px] font-bold text-slate-500 uppercase">Valid Rows</p>
+                      <p className="text-base font-black text-slate-800">{uploadStats.total}</p>
+                    </div>
+                    <div className="bg-purple-50 rounded-lg p-2 text-center border border-purple-100">
+                      <p className="text-[10px] font-bold text-purple-600 uppercase">Districts</p>
+                      <p className="text-base font-black text-purple-900">{uploadStats.districts}</p>
+                    </div>
+                    <div className="bg-emerald-50 rounded-lg p-2 text-center border border-emerald-100">
+                      <p className="text-[10px] font-bold text-emerald-600 uppercase">Pincodes</p>
+                      <p className="text-base font-black text-emerald-900">{uploadStats.pincodes}</p>
+                    </div>
+                  </div>
+                )}
+              </div>
+              <div className="bg-slate-50 px-6 py-4 border-t border-slate-200 flex justify-end gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsUploadModalOpen(false)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-100"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmStateUpload}
+                  disabled={!columnMapping.district || parsedData.length === 0 || isUploading}
+                  className="px-5 py-2 text-xs font-bold text-white bg-primary hover:bg-primary-hover rounded-lg flex items-center gap-2 disabled:opacity-50"
+                >
+                  <FaCheck className="text-xs" />
+                  <span>{isUploading ? "Importing..." : `Confirm & Import (${parsedData.length})`}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* All Districts Interactive Table Modal */}
+        {districtsTableOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+            <div className="bg-white rounded-2xl shadow-2xl max-w-5xl w-full border border-slate-200 overflow-hidden max-h-[90vh] flex flex-col">
+              <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between shrink-0">
+                <div>
+                  <h3 className="font-bold text-base">{stateData?.name} — All Districts Details Table</h3>
+                  <p className="text-slate-400 text-xs">View pincodes, cities, coordinates, and add/edit/delete districts</p>
+                </div>
+                <button type="button" onClick={() => setDistrictsTableOpen(false)} className="text-slate-400 hover:text-white">
+                  <FaTimes />
+                </button>
+              </div>
+              <div className="p-5 space-y-3 overflow-y-auto flex-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <input
+                    type="text"
+                    value={tableSearch}
+                    onChange={(e) => setTableSearch(e.target.value)}
+                    placeholder="Search districts..."
+                    className="flex-1 min-w-52 px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                  />
+                  <RenderIfPermission requiredUniqueId={moduleUniqueId} permission="add">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDistrictsTableOpen(false);
+                        setDistrictModal({ isOpen: true, mode: "add", id: null, name: "", lat: "", lng: "", expected_pincodes_count: "", pincodesText: "" });
+                      }}
+                      className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg flex items-center gap-1.5"
+                    >
+                      <FaPlus className="text-xs" /> Add District
+                    </button>
+                  </RenderIfPermission>
+                </div>
+                <div className="border border-slate-200 rounded-xl overflow-hidden">
+                  <div className="max-h-96 overflow-y-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-100 text-[10px] font-bold text-slate-600 uppercase border-b border-slate-200 sticky top-0">
+                        <tr>
+                          <th className="px-3 py-2.5">#</th>
+                          <th className="px-3 py-2.5">District</th>
+                          <th className="px-3 py-2.5 text-center">Pincodes (Act / Exp)</th>
+                          <th className="px-3 py-2.5 text-center">Cities (U / R)</th>
+                          <th className="px-3 py-2.5">Lat / Lng</th>
+                          <th className="px-3 py-2.5 text-center">Status</th>
+                          <th className="px-3 py-2.5 text-center">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-slate-700">
+                        {districts
+                          .filter((d) => (d.name || "").toLowerCase().includes(tableSearch.toLowerCase()))
+                          .map((d, idx) => (
+                            <tr key={d.id || idx} className="hover:bg-slate-50">
+                              <td className="px-3 py-2 font-mono text-slate-400">{idx + 1}</td>
+                              <td className="px-3 py-2 font-bold text-slate-800">{d.name}</td>
+                              <td className="px-3 py-2 text-center font-semibold text-emerald-700">
+                                {d.pincodes_count ?? (d.pincodes?.length || 0)}
+                                {d.expected_pincodes_count ? ` / ${d.expected_pincodes_count}` : ""}
+                              </td>
+                              <td className="px-3 py-2 text-center text-blue-700 font-semibold">
+                                {d.urban_cities_count || 0}U • {d.rural_cities_count || 0}R
+                              </td>
+                              <td className="px-3 py-2 font-mono text-[11px]">
+                                {d.lat || d.lng ? `${Number(d.lat).toFixed(4)}, ${Number(d.lng).toFixed(4)}` : "-"}
+                              </td>
+                              <td className="px-3 py-2 text-center">
+                                <span className={`px-2 py-0.5 text-[10px] font-bold rounded-full ${d.is_active ? "bg-green-100 text-green-700" : "bg-slate-100 text-slate-600"}`}>
+                                  {d.is_active ? "Active" : "Inactive"}
+                                </span>
+                              </td>
+                              <td className="px-3 py-2 text-center">
+                                <div className="flex items-center justify-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => { setDistrictsTableOpen(false); handleOpenPincodesModal(d); }}
+                                    className="px-2 py-1 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 rounded text-[10px] font-bold"
+                                  >
+                                    Pincodes
+                                  </button>
+                                  <RenderIfPermission requiredUniqueId={moduleUniqueId} permission="edit">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setDistrictsTableOpen(false);
+                                        setDistrictModal({ isOpen: true, mode: "edit", id: d.id || d._id, name: d.name || "", lat: d.lat ?? "", lng: d.lng ?? "", expected_pincodes_count: d.expected_pincodes_count || "", pincodesText: "" });
+                                      }}
+                                      className="p-1 text-primary hover:bg-primary/10 rounded"
+                                      title="Edit"
+                                    >
+                                      <FaEdit className="text-xs" />
+                                    </button>
+                                  </RenderIfPermission>
+                                  <RenderIfPermission requiredUniqueId={moduleUniqueId} permission="delete">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteDistrict(d)}
+                                      className="p-1 text-red-600 hover:bg-red-50 rounded"
+                                      title="Delete"
+                                    >
+                                      <FaTrash className="text-xs" />
+                                    </button>
+                                  </RenderIfPermission>
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Cluster Guard Popup when deleting a cluster-assigned district */}
+        {clusterBlockPopup.isOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+            <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-red-200 overflow-hidden">
+              <div className="bg-red-600 text-white px-6 py-4 flex items-center gap-3">
+                <FaExclamationTriangle className="text-xl shrink-0" />
+                <h3 className="font-bold text-base">District Assigned to Cluster</h3>
+              </div>
+              <div className="p-6 space-y-3">
+                <p className="text-sm text-slate-700">
+                  <strong>{clusterBlockPopup.districtName}</strong> cannot be deleted because it is currently assigned to the following cluster(s):
+                </p>
+                {clusterBlockPopup.clusters.length > 0 && (
+                  <ul className="bg-red-50 border border-red-100 rounded-lg p-3 space-y-1 text-xs font-semibold text-red-800">
+                    {clusterBlockPopup.clusters.map((c, idx) => (
+                      <li key={idx}>• {c.name}{c.code ? ` (${c.code})` : ""}</li>
+                    ))}
+                  </ul>
+                )}
+                <p className="text-xs text-slate-500">
+                  Please delete or unassign the cluster first. Once unassigned, you will be able to delete this district.
+                </p>
+              </div>
+              <div className="bg-slate-50 px-6 py-3 border-t border-slate-200 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setClusterBlockPopup({ isOpen: false, districtName: "", message: "", clusters: [] })}
+                  className="px-5 py-2 text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 rounded-lg"
+                >
+                  Understood
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </RenderIfPermission>
     </div>
   );

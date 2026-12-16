@@ -25,6 +25,7 @@ import {
 import { FaWhatsapp } from 'react-icons/fa';
 import toast from 'react-hot-toast';
 import axiosInstance from '@/utils/axiosInstance';
+import useSmartAutoRefresh from '@/hooks/useSmartAutoRefresh';
 import EpcPoQuotesSection from './components/EpcPoQuotesSection';
 
 const STATUS_CONFIG = {
@@ -97,6 +98,8 @@ export default function EpcQuotations() {
       .then((res) => setPoQuotesCount(res.data?.data?.pagination?.total || 0))
       .catch(() => {});
   }, [fetchQuotes]);
+
+  useSmartAutoRefresh(['orders', 'kits', 'cluster_pricing'], () => fetchQuotes(0), 10000);
 
   useEffect(() => {
     if (requestedTab === 'po_requests' || requestedTab === 'po_quotes') {

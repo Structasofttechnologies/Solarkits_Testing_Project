@@ -19,6 +19,7 @@ const schema = new mongoose.Schema({
   // --- EPC Classification Type ---
   epc_type:                 { type: String, default: null, trim: true },
   epc_type_id:              { type: mongoose.Schema.Types.ObjectId, ref: 'epc_types', default: null },
+  verified_epc_subtype:     { type: String, enum: ['new', 'experienced', null], default: null },
 
   // --- Phase 5: Reseller Onboarding Pipeline (backward-compatible) ---
   onboarded_by_reseller_id: { type: mongoose.Schema.Types.ObjectId, ref: 'resellers', default: null },
@@ -62,6 +63,13 @@ const schema = new mongoose.Schema({
   archived_by_type:          { type: String, enum: ['cms_user', 'bde', 'reseller', null], default: null },
   archived_by_name:          { type: String, default: null, trim: true },
   archive_reason:            { type: String, default: null, trim: true },
+
+  profile_question_answers: [{
+    step_key:       { type: String, required: true, trim: true },
+    question_title: { type: String, default: '' },
+    answer:         { type: mongoose.Schema.Types.Mixed, default: null },
+    answered_at:    { type: Date, default: Date.now }
+  }],
 
   deleted_at: { type: Date, default: null },
   signup_ip:  { type: String, default: null, trim: true, index: true }

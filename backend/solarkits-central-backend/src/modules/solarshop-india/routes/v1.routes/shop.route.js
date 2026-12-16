@@ -6,6 +6,11 @@ const {
   get_inventory_status,
   get_checkout_settings,
   get_active_offers,
+  accept_epc_coupon,
+  get_my_profile_completion,
+  save_my_profile_question_answers,
+  get_my_offer_notifications,
+  mark_offer_notifications_read,
   reserve_stock,
   confirm_order,
   get_cart,
@@ -82,7 +87,11 @@ router.get("/bos-custom-catalog", get_bos_custom_catalog);
 router.post("/bos-custom-catalog", save_bos_custom_catalog);
 router.get("/inventory-status", get_inventory_status);
 router.get("/checkout-settings", get_checkout_settings);
+router.get("/feature-flags", require("../../controller/v1.handlers/shop.handler").get_feature_flags);
+router.post("/feature-flags", require("../../controller/v1.handlers/shop.handler").update_feature_flags);
 router.get("/active-offers", get_active_offers);
+router.post("/coupons/validate", verify_auth, require("../../../admin-panel/controller/solarshop/offers.handler").validate_coupon);
+router.post("/coupons/accept", verify_auth, accept_epc_coupon);
 router.post("/reserve-stock", verify_auth, reserve_stock);
 router.post("/confirm-order", verify_auth, confirm_order);
 router.post("/request-order", verify_auth, create_request_order);
@@ -96,6 +105,10 @@ const epcAnalyticsHandler = require("../../controller/v1.handlers/epc.analytics.
 const epcOfficePhotoUpload = upload_any_files('public/uploads/epc_offices', 10);
 
 router.get("/epc/profile", verify_auth, epcProfileHandler.get_epc_profile);
+router.get("/epc/profile-completion", verify_auth, get_my_profile_completion);
+router.post("/epc/profile-completion/answers", verify_auth, save_my_profile_question_answers);
+router.get("/epc/offer-notifications", verify_auth, get_my_offer_notifications);
+router.put("/epc/offer-notifications/read", verify_auth, mark_offer_notifications_read);
 router.get("/epc/analytics", verify_auth, epcAnalyticsHandler.get_epc_analytics);
 router.post("/cart/track-activity", verify_auth, epcAnalyticsHandler.track_cart_activity);
 router.post("/epc/gst/lookup", verify_auth, epcProfileHandler.lookup_gst_details);

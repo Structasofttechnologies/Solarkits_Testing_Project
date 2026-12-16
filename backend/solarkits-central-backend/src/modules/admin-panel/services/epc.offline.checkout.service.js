@@ -28,7 +28,7 @@ const {
 } = require('../models/india_solarshop_db');
 const { CompanyWarehouse } = require('../models/company_warehouse_db');
 const { GeoLevel1, GeoLevel2 } = require('../models/geolocation_db');
-const { calculateCheckoutPrice } = require('./reseller.pricing.service');
+const { calculateCheckoutPrice, findBestCompanyMargin } = require('./reseller.pricing.service');
 const { calculateCurrentItemStock } = require('./reseller.procurement.service');
 const { routeEpcOrderToReseller } = require('./epc.order.service');
 const { logAudit } = require('../utils/audit.service');
@@ -442,10 +442,28 @@ async function createEpcOfflineOrder({
   const route = await routeEpcOrderToReseller(epc_id, delivery_address);
   const targetResellerId = route.reseller_id;
 
+  // 1.5 Resolve fulfillment warehouse & cluster BEFORE pricing so tier pricing matches storefront warehouse/cluster
+  const { resolveFulfillmentWarehouse, normalizeOrderType } = require('./warehouse.bifurcation.service');
+  const preDetectedOrderType = normalizeOrderType(
+    (items || []).some(it => it.is_trial_kit) ? 'trial_order' : null,
+    items
+  );
+  const preBifurcation = await resolveFulfillmentWarehouse({
+    district_id: delivery_address?.district_id,
+    state_id: delivery_address?.state_id,
+    order_type: preDetectedOrderType,
+    items
+  }).catch(() => ({ assigned_warehouse_id: null }));
+  const preWarehouseId = preBifurcation?.assigned_warehouse_id || null;
+  const preClusterId = offline_payment_data?.cluster_id || null;
+
   // 2. Server-side price calculation
   let totals = null;
   if (targetResellerId) {
-    totals = await calculateCheckoutPrice(targetResellerId, items);
+    totals = await calculateCheckoutPrice(targetResellerId, items, {
+      warehouse_id: preWarehouseId,
+      cluster_id: preClusterId
+    });
   } else {
     const settings = await SolarShopSettings.findOne().lean();
     const platformDefaultGstRate = Number(settings?.gst_rate != null ? settings.gst_rate : 12);
@@ -460,24 +478,14 @@ async function createEpcOfflineOrder({
       let ourPriceRupees = parseFloat(item.ourPrice || item.unit_price_inr || 0);
       let resolvedItemGstRate = null;
 
-      // Check tier pricing and GST rate for kit if available
+      // Check tier pricing and GST rate for kit if available (scoped by warehouse/cluster first)
       if (rawKitId) {
         try {
-          const { CompanyMargin: IndiaMargin } = require('../models/india_solarshop_db');
-          const { CompanyMargin: CoreMargin } = require('../models/core_db');
-          let marginDoc = await IndiaMargin.findOne({
-            combo_kit_id: rawKitId,
-            is_active: true,
-            deleted_at: null,
-          }).sort({ updated_at: -1 }).lean();
-
-          if (!marginDoc && CoreMargin) {
-            marginDoc = await CoreMargin.findOne({
-              combo_kit_id: rawKitId,
-              is_active: true,
-              deleted_at: null,
-            }).sort({ updated_at: -1 }).lean();
-          }
+          const marginDoc = await findBestCompanyMargin({
+            comboKitId: rawKitId,
+            warehouseId: preWarehouseId || item.warehouse_id || null,
+            clusterId: preClusterId || item.cluster_id || null
+          });
 
           if (marginDoc) {
             if (marginDoc.gst_rate != null && !isNaN(marginDoc.gst_rate)) {
@@ -667,7 +675,6 @@ async function createEpcOfflineOrder({
   }
 
   // 3. Resolve warehouse matching Order Type and delivery address via Bifurcation Engine
-  const { resolveFulfillmentWarehouse, normalizeOrderType } = require('./warehouse.bifurcation.service');
   const detectedOrderType = normalizeOrderType(
     processedItems.some(it => it.is_trial_kit) ? 'trial_order' : null,
     processedItems
@@ -699,6 +706,12 @@ async function createEpcOfflineOrder({
   }
   if (!isTrialOrder && !milestoneRule) {
     milestoneRule = await ProductPaymentMilestone.findOne({ is_default: true, is_active: true }).lean().catch(() => null);
+  }
+
+  const couponDiscountRupees = Math.max(0, Number(offline_payment_data?.coupon_discount_amount || 0));
+  const couponDiscountPaise = Math.round(couponDiscountRupees * 100);
+  if (couponDiscountPaise > 0) {
+    totals.grand_total_paise = Math.max(0, Number(totals.grand_total_paise || 0) - couponDiscountPaise);
   }
 
   const grandTotalRupees = Math.round(totals.grand_total_paise / 100);
@@ -833,6 +846,10 @@ async function createEpcOfflineOrder({
       subtotal_paise: totals.subtotal_paise,
       tax_total_paise: totals.tax_total_paise,
       shipping_fee_paise: totals.shipping_fee_paise || 0,
+      discount_paise: couponDiscountPaise,
+      coupon_code: offline_payment_data?.coupon_code || null,
+      coupon_offer_id: offline_payment_data?.coupon_offer_id || null,
+      campaign_id: offline_payment_data?.campaign_id || null,
       grand_total_paise: totals.grand_total_paise,
       reseller_total_margin_paise: totalResellerMarginPaise,
       platform_total_commission_paise: totalPlatformCommissionPaise,

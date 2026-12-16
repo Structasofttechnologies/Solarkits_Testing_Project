@@ -7,6 +7,8 @@ import PreconfiguredComboKit from "./dashboard/PreconfiguredComboKit";
 import { fetchShopHierarchy, getAvailableKitData, fetchLiveInventory } from "../features/slice";
 import { getStoreLandingContent } from "../services/storeLandingService";
 import Seo from "../Components/Seo";
+import useSmartAutoRefresh from "../hooks/useSmartAutoRefresh";
+import { useCallback } from "react";
 
 export default function ShopPage() {
   const dispatch = useDispatch();
@@ -23,9 +25,7 @@ export default function ShopPage() {
       .catch(() => {});
   }, []);
 
-  // Fetch shop hierarchy, admin combo kits, and live inventory
-  useEffect(() => {
-    dispatch(fetchShopHierarchy());
+  const refreshShopData = useCallback(() => {
     const districtId = selectedDistrict?.id || selectedDistrict?._id;
     const stateId = selectedState?.id || selectedState?._id;
     dispatch(getAvailableKitData({ districtId, stateId }));
@@ -35,6 +35,15 @@ export default function ShopPage() {
       dispatch(fetchLiveInventory({}));
     }
   }, [selectedDistrict?.id, selectedDistrict?._id, selectedState?.id, selectedState?._id, dispatch]);
+
+  // Fetch shop hierarchy, admin combo kits, and live inventory
+  useEffect(() => {
+    dispatch(fetchShopHierarchy());
+    refreshShopData();
+  }, [refreshShopData, dispatch]);
+
+  // Smart auto-refresh: only refetches when Admin updates kits/variants/BOS/cluster pricing/toggles
+  useSmartAutoRefresh(["kits", "variants", "bos", "cluster_pricing", "feature_flags"], refreshShopData);
 
   const whatsappNumber = dynamicContent?.footer?.floating_whatsapp?.number || "917777939842";
 

@@ -19,6 +19,7 @@ const schema = new mongoose.Schema({
   // --- EPC Classification Type ---
   epc_type:                 { type: String, default: null, trim: true },
   epc_type_id:              { type: mongoose.Schema.Types.ObjectId, ref: 'epc_types', default: null },
+  verified_epc_subtype:     { type: String, enum: ['new', 'experienced', null], default: null },
   group_ids:                [{ type: mongoose.Schema.Types.ObjectId }],
   group_names:              [{ type: String, trim: true }],
   kit_capacity_kw:          { type: Number, default: null },

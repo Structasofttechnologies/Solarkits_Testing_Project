@@ -156,7 +156,48 @@ async function createOrUpdateResellerListing({
 /**
  * Server-side price calculation for EPC cart checkout (never trust client-supplied totals).
  */
-async function calculateCheckoutPrice(resellerId, items = []) {
+async function findBestCompanyMargin({ comboKitId, warehouseId = null, clusterId = null }) {
+  const { CompanyMargin: IndiaMargin } = require('../models/india_solarshop_db');
+  const { CompanyMargin: CoreMargin } = require('../models/core_db');
+  const baseQuery = { combo_kit_id: comboKitId, is_active: true, deleted_at: null };
+
+  let marginDoc = null;
+  if (warehouseId) {
+    marginDoc = await IndiaMargin.findOne({ ...baseQuery, warehouse_id: warehouseId })
+      .sort({ updated_at: -1, _id: -1 })
+      .lean();
+  }
+  if (!marginDoc && clusterId) {
+    marginDoc = await IndiaMargin.findOne({ ...baseQuery, cluster_id: clusterId })
+      .sort({ updated_at: -1, _id: -1 })
+      .lean();
+  }
+  if (!marginDoc) {
+    marginDoc = await IndiaMargin.findOne(baseQuery)
+      .sort({ updated_at: -1, _id: -1 })
+      .lean();
+  }
+  if (!marginDoc && CoreMargin) {
+    if (warehouseId) {
+      marginDoc = await CoreMargin.findOne({ ...baseQuery, warehouse_id: warehouseId })
+        .sort({ updated_at: -1, _id: -1 })
+        .lean();
+    }
+    if (!marginDoc && clusterId) {
+      marginDoc = await CoreMargin.findOne({ ...baseQuery, cluster_id: clusterId })
+        .sort({ updated_at: -1, _id: -1 })
+        .lean();
+    }
+    if (!marginDoc) {
+      marginDoc = await CoreMargin.findOne(baseQuery)
+        .sort({ updated_at: -1, _id: -1 })
+        .lean();
+    }
+  }
+  return marginDoc;
+}
+
+async function calculateCheckoutPrice(resellerId, items = [], pricingContext = {}) {
   let settings = await SolarShopSettings.findOne().lean();
   const platformDefaultGstRate = Number(settings?.gst_rate != null ? settings.gst_rate : 12);
 
@@ -204,25 +245,14 @@ async function calculateCheckoutPrice(resellerId, items = []) {
     let unitPricePaise = 0;
     const platformCommPct = listing?.platform_commission_pct != null ? listing.platform_commission_pct : 5.0;
 
-    // Check if quantity tier pricing applies for combo kit
+    // Check if quantity tier pricing applies for combo kit (scoped by warehouse/cluster first)
     if (isKit && resolvedKitId) {
       try {
-        const { CompanyMargin: IndiaMargin } = require('../models/india_solarshop_db');
-        const { CompanyMargin: CoreMargin } = require('../models/core_db');
-
-        let marginDoc = await IndiaMargin.findOne({
-          combo_kit_id: resolvedKitId,
-          is_active: true,
-          deleted_at: null,
-        }).sort({ updated_at: -1 }).lean();
-
-        if (!marginDoc) {
-          marginDoc = await CoreMargin.findOne({
-            combo_kit_id: resolvedKitId,
-            is_active: true,
-            deleted_at: null,
-          }).sort({ updated_at: -1 }).lean();
-        }
+        const marginDoc = await findBestCompanyMargin({
+          comboKitId: resolvedKitId,
+          warehouseId: pricingContext?.warehouse_id || item.warehouse_id || null,
+          clusterId: pricingContext?.cluster_id || item.cluster_id || null
+        });
 
         if (marginDoc) {
           if (marginDoc.gst_rate != null && !isNaN(marginDoc.gst_rate)) {
@@ -318,4 +348,5 @@ module.exports = {
   calculateResellerItemPricing,
   createOrUpdateResellerListing,
   calculateCheckoutPrice,
+  findBestCompanyMargin,
 };

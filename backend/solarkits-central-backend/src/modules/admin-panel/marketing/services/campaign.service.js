@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const axios = require('axios');
 const {
   MarketingCampaign,
+  MarketingDeliveryLog,
   MarketingUnsubscribe,
   MarketingTrackingLink,
   UtmVisit
@@ -14,6 +15,7 @@ const { resolveWebsiteInfo } = require('../constants/websiteRegistry');
 const { normalizePagePath } = require('./webTelemetry.service');
 const { sendAdminNotification } = require('../../services/admin.notification.service');
 const QuotaService = require('../../email-management/services/quota.service');
+const syncVersion = require('../../../../utils/syncVersion.util');
 const { signTrackingPayload, verifyTrackingSignature } = require('../utils/crypto.util');
 const {
   parseOnboardingChecklistConfig,
@@ -41,6 +43,10 @@ const resolveBackendBaseUrl = (req = null) => {
   const reqHost = req && typeof req.get === 'function' ? req.get('host') : '';
   const reqProto = req?.headers?.['x-forwarded-proto']?.split(',')[0]?.trim() || req?.protocol || 'https';
   const reqOrigin = reqHost ? `${reqProto}://${reqHost}`.replace(/\/+$/, '') : '';
+
+  // When running from a local dev/staging request (e.g. localhost:5000), keep tracking links pointed
+  // to the active local server so clicks/opens update the local staging DB instead of hitting prod.
+  if (reqOrigin && isLocalOrigin(reqOrigin)) return reqOrigin;
 
   if (explicitPub && !isLocalOrigin(explicitPub)) return explicitPub;
   if (rawUnsub && !isLocalOrigin(rawUnsub)) return rawUnsub;
@@ -390,7 +396,20 @@ const launchCampaign = async (campaignId, options = {}) => {
       const qErr = new Error(qCheck.message || 'Panel email quota exhausted.');
       qErr.code = 'PANEL_QUOTA_EXHAUSTED';
       qErr.statusCode = 403;
-      qErr.quota = qCheck;
+      qErr.quota = { ...qCheck, channel: 'email' };
+      throw qErr;
+    }
+  }
+  if (existingMeta && ['whatsapp', 'both'].includes(String(existingMeta.campaign_type || '').toLowerCase())) {
+    const waCheck = await QuotaService.checkWhatsAppPanelQuotaAvailable(
+      existingMeta.panel || 'epc_marketing',
+      1
+    );
+    if (!waCheck.allowed) {
+      const qErr = new Error(waCheck.message || 'Panel WhatsApp quota exhausted.');
+      qErr.code = 'PANEL_QUOTA_EXHAUSTED';
+      qErr.statusCode = 403;
+      qErr.quota = { ...waCheck, channel: 'whatsapp' };
       throw qErr;
     }
   }
@@ -505,12 +524,18 @@ const launchCampaign = async (campaignId, options = {}) => {
     await campaign.save();
   }
 
-  // Filter indices needing dispatch (queued or retrying failed when relaunched)
+  // Filter indices needing dispatch (queued, and not suppressed by completed goal)
   const pendingIndices = [];
+  const goalEvt = campaign.goal_event && campaign.goal_event !== 'none' ? campaign.goal_event : null;
   campaign.recipients.forEach((r, idx) => {
-    if (r.status === 'queued') {
-      pendingIndices.push(idx);
+    if (r.status !== 'queued') return;
+    const completedEvts = Array.isArray(r.completed_events) ? r.completed_events : [];
+    const goalAlreadyMet = Boolean(r.goal_completed_at) || (goalEvt && completedEvts.includes(goalEvt));
+    if (campaign.suppress_if_goal_completed !== false && goalAlreadyMet) {
+      r.suppressed_reason = r.suppressed_reason || `goal_completed:${goalEvt || 'goal'}`;
+      return;
     }
+    pendingIndices.push(idx);
   });
 
   if (pendingIndices.length === 0) {
@@ -525,6 +550,7 @@ const launchCampaign = async (campaignId, options = {}) => {
         last_error: campaign.total_recipients === 0 ? message : null
       }
     });
+    syncVersion.bump('campaigns');
     return {
       success: true,
       message,
@@ -586,6 +612,17 @@ const enqueueCampaignDispatch = async (campaign, pendingIndices, options = {}) =
   const onboardingFlags = parseOnboardingChecklistConfig(campaign.step3_payload);
   const bdeLookup = onboardingFlags.isBdeEnabled ? await buildBdeLookup() : null;
 
+  const stepTemplatesCache = new Map();
+  const loadStepTemplate = async (tplId) => {
+    if (!tplId) return null;
+    const key = String(tplId);
+    if (stepTemplatesCache.has(key)) return stepTemplatesCache.get(key);
+    const { MarketingTemplate } = require('../models');
+    const doc = await MarketingTemplate.findById(tplId).lean().catch(() => null);
+    stepTemplatesCache.set(key, doc);
+    return doc;
+  };
+
   let remainingJobs = pendingIndices.length;
 
   const finalizeBatchIfDone = async () => {
@@ -645,6 +682,7 @@ const enqueueCampaignDispatch = async (campaign, pendingIndices, options = {}) =
     }
 
     await MarketingCampaign.findByIdAndUpdate(campaign._id, { $set: updateSet });
+    syncVersion.bump('campaigns');
     if (latest.status === 'running') {
       sendAdminNotification({
         title: `EPC Campaign Completed: ${campaign.campaign_name}`,
@@ -734,11 +772,26 @@ const enqueueCampaignDispatch = async (campaign, pendingIndices, options = {}) =
         let emailRes = null;
         let waRes = null;
 
-        if ((channel === 'email' || channel === 'both') && cleanEmail) {
-          const subject = campaign.email_subject_override || emailTemplate?.subject || campaign.campaign_name;
+        const rStep = Number(recipient.current_step || 1);
+        const stepCfg = rStep > 1 && Array.isArray(campaign.automation_steps)
+          ? campaign.automation_steps.find((s) => Number(s.step_order) === rStep && s.is_active !== false)
+          : null;
+        const activeChannel = stepCfg?.channel || recipient.channel || channel;
+        const stepEmailTpl = stepCfg
+          ? (await loadStepTemplate(stepCfg.email_template_id || stepCfg.template_id)) ||
+            ((stepCfg.email_subject || stepCfg.email_html_content)
+              ? { subject: stepCfg.email_subject || campaign.campaign_name, html_content: stepCfg.email_html_content || '' }
+              : emailTemplate)
+          : emailTemplate;
+        const stepWaTpl = stepCfg?.whatsapp_template_id
+          ? (await loadStepTemplate(stepCfg.whatsapp_template_id)) || waTemplate
+          : waTemplate;
+
+        if ((activeChannel === 'email' || activeChannel === 'both') && cleanEmail) {
+          const subject = (stepCfg?.email_subject || (rStep === 1 ? campaign.email_subject_override : '')) || stepEmailTpl?.subject || campaign.campaign_name;
           const baseHtml =
-            campaign.email_html_override ||
-            emailTemplate?.html_content ||
+            (stepCfg?.email_html_content || (rStep === 1 ? campaign.email_html_override : '')) ||
+            stepEmailTpl?.html_content ||
             `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;"><h2>${campaign.campaign_name}</h2><p>Hello {{name}},</p><p>Explore our latest B2B offer on <strong>{{kit_name}}</strong>.</p><p><a href="{{tracking_url}}" data-cta-label="View Offer Details" data-cta-slot="primary_cta" style="display:inline-block;padding:12px 20px;background:#263880;color:#fff;text-decoration:none;border-radius:6px;font-weight:bold;">View Offer Details</a></p><hr style="border:none;border-top:1px solid #e2e8f0;margin:24px 0;"/><p style="font-size:12px;color:#64748b;"><a href="{{unsubscribe_url}}">Unsubscribe from marketing emails</a></p></div>`;
           const rawHtml = injectOnboardingStep3Blocks(baseHtml, {
             ...onboardingFlags,
@@ -776,17 +829,17 @@ const enqueueCampaignDispatch = async (campaign, pendingIndices, options = {}) =
           });
         }
 
-        if ((channel === 'whatsapp' || channel === 'both') && cleanPhone10.length >= 10) {
-          if (waTemplate?.wa_template_name) {
+        if ((activeChannel === 'whatsapp' || activeChannel === 'both') && cleanPhone10.length >= 10) {
+          if (stepWaTpl?.wa_template_name) {
             const resolvedTpl = await whatsappService.resolveRegionalTemplateVersion({
-              baseTemplate: waTemplate,
-              templateName: waTemplate.wa_template_name,
-              defaultLanguage: waTemplate.language || 'en_US',
+              baseTemplate: stepWaTpl,
+              templateName: stepWaTpl.wa_template_name,
+              defaultLanguage: stepWaTpl.language || 'en_US',
               stateName: recipient.state_name || '',
               waLanguageMode: campaign.wa_language_mode || 'fixed',
               stateLanguageMap: campaign.wa_state_language_map || {}
             });
-            const activeWaTpl = resolvedTpl.template || waTemplate;
+            const activeWaTpl = resolvedTpl.template || stepWaTpl;
             const waTrackVars = buildWaTrackingVars({
               campaignId: campaign._id,
               recipientId: recipient._id,
@@ -842,17 +895,38 @@ const enqueueCampaignDispatch = async (campaign, pendingIndices, options = {}) =
         if (!emailRes && !waRes) errors.push(`No valid contact channel (${channel}) for recipient.`);
 
         if (emailOk || waOk) {
+          const nowSent = new Date();
+          const hasPipeline = Array.isArray(campaign.automation_steps) && campaign.automation_steps.length > 0;
+          const hasGoal = Boolean((campaign.goal_event && campaign.goal_event !== 'none') || campaign.stop_on_purchase);
+          const extraSet = {};
+
+          if (hasPipeline && !recipient.goal_completed_at && !recipient.suppressed_reason) {
+            if (rStep === 1) {
+              const step2 = campaign.automation_steps.find((s) => Number(s.step_order) === 2 && s.is_active !== false);
+              if (step2 && (!step2.required_previous_step_event || step2.required_previous_step_event === 'none')) {
+                extraSet['recipients.$.current_step'] = 2;
+                extraSet['recipients.$.next_step_due_at'] = computeStepDueAt(nowSent, step2);
+              } else if (hasGoal) {
+                extraSet['recipients.$.current_step'] = 1;
+                extraSet['recipients.$.next_step_due_at'] = computeRepeatDueAt(nowSent, step2 || stepCfg, campaign);
+              }
+            } else if (hasGoal) {
+              extraSet['recipients.$.next_step_due_at'] = computeRepeatDueAt(nowSent, stepCfg, campaign);
+            }
+          }
+
           await MarketingCampaign.updateOne(
             { _id: campaign._id, 'recipients._id': recipient._id },
             {
               $set: {
                 'recipients.$.status': 'sent',
-                'recipients.$.sent_at': new Date(),
+                'recipients.$.sent_at': nowSent,
                 'recipients.$.email_provider': emailOk ? emailRes.provider : null,
                 'recipients.$.wa_provider': waOk ? waRes.provider : null,
                 'recipients.$.email_message_id': emailOk ? emailRes.messageId : null,
                 'recipients.$.wa_message_id': waOk ? waRes.messageId : null,
-                'recipients.$.error_message': errors.length > 0 ? errors.join(' | ') : null
+                'recipients.$.error_message': errors.length > 0 ? errors.join(' | ') : null,
+                ...extraSet
               }
             }
           );
@@ -1098,6 +1172,12 @@ const recordCtaClick = async (query = {}, req = {}) => {
               }
             }
           ).catch((e) => console.warn('Recipient CTA click update warning:', e.message));
+          MarketingDeliveryLog.updateMany(
+            { campaign_id: campaign._id, recipient_id: recipient._id },
+            { $set: { status: 'clicked', clicked_at: now } }
+          ).catch(() => {});
+          syncVersion.bump('campaigns');
+          evaluateAutomationTriggers(campaign._id, recipient._id, 'cta_clicked').catch(() => {});
         }
       }
     }
@@ -1180,18 +1260,183 @@ const attributeConversionToCampaign = async ({
     }
 
     await MarketingCampaign.updateOne({ _id: targetCampaignId }, { $inc: inc }).catch(() => { });
+    syncVersion.bump('campaigns');
 
-    if (targetRecipientId && eventType === 'conversion') {
-      await MarketingCampaign.updateOne(
-        { _id: targetCampaignId, 'recipients._id': targetRecipientId },
-        { $set: { 'recipients.$.status': 'converted', 'recipients.$.converted_at': new Date() } }
-      ).catch(() => { });
+    if (targetRecipientId) {
+      const mappedEvt =
+        eventType === 'lead'
+          ? 'form_submitted'
+          : ['epc_signup', 'store_visit', 'add_to_cart', 'order_completed', 'cta_clicked'].includes(eventType)
+            ? eventType
+            : 'order_completed';
+      if (eventType === 'conversion' || mappedEvt === 'order_completed') {
+        await MarketingCampaign.updateOne(
+          { _id: targetCampaignId, 'recipients._id': targetRecipientId },
+          { $set: { 'recipients.$.status': 'converted', 'recipients.$.converted_at': new Date() } }
+        ).catch(() => { });
+      }
+      await evaluateAutomationTriggers(targetCampaignId, targetRecipientId, mappedEvt).catch(() => {});
     }
 
     return { attributed_campaign_id: targetCampaignId };
   } catch (err) {
     console.warn('[MarketingAttribution] Warning:', err.message);
     return null;
+  }
+};
+
+const computeStepDueAt = (baseDate, stepCfg) => {
+  const unit = stepCfg?.delay_unit || 'minutes';
+  const rawVal = stepCfg?.delay_value != null ? Number(stepCfg.delay_value) : null;
+  let delayMinutes = Math.max(0, Number(stepCfg?.delay_minutes || 0));
+  if (rawVal != null && !Number.isNaN(rawVal)) {
+    if (unit === 'days') delayMinutes = Math.max(0, rawVal) * 1440;
+    else if (unit === 'hours') delayMinutes = Math.max(0, rawVal) * 60;
+    else delayMinutes = Math.max(0, rawVal);
+  }
+  const due = new Date(baseDate.getTime() + delayMinutes * 60 * 1000);
+
+  const timeMode = stepCfg?.trigger_time_mode || 'any';
+  if (timeMode === 'any') return due;
+
+  // Apply IST (+05:30) day/night/specific clock time window
+  const defaultClock = timeMode === 'night' ? '20:30' : '10:00';
+  const clockStr = (stepCfg?.trigger_time_hhmm && /^\d{1,2}:\d{2}$/.test(stepCfg.trigger_time_hhmm))
+    ? stepCfg.trigger_time_hhmm
+    : defaultClock;
+  const [hh, mm] = clockStr.split(':').map(Number);
+
+  const istOffsetMs = 330 * 60 * 1000;
+  const dueIst = new Date(due.getTime() + istOffsetMs);
+  dueIst.setUTCHours(hh, mm, 0, 0);
+  let targetUtc = new Date(dueIst.getTime() - istOffsetMs);
+  if (targetUtc.getTime() <= baseDate.getTime() + 60 * 1000) {
+    targetUtc = new Date(targetUtc.getTime() + 24 * 60 * 60 * 1000);
+  }
+  return targetUtc;
+};
+
+const computeRepeatDueAt = (baseDate, stepCfg, campaign) => {
+  const candidate = computeStepDueAt(baseDate, stepCfg);
+  if (candidate.getTime() > baseDate.getTime() + 60 * 1000) {
+    return candidate;
+  }
+  const fallbackDays = Number(campaign?.followup_rules?.[0]?.delay_days || 0);
+  const fallbackMs = (fallbackDays > 0 ? fallbackDays : 1) * 24 * 60 * 60 * 1000;
+  return new Date(baseDate.getTime() + fallbackMs);
+};
+
+/**
+ * Real-time automation trigger evaluator:
+ * 1. Records completed_events[] on the recipient
+ * 2. Suppresses future reminders if campaign goal_event is completed
+ * 3. Advances linked multi-step pipeline (Step k -> Step k+1) when required_previous_step_event matches
+ */
+const evaluateAutomationTriggers = async (campaignId, recipientId, eventName) => {
+  try {
+    if (!campaignId || !recipientId || !eventName) return null;
+    const campaign = await MarketingCampaign.findById(campaignId)
+      .select('goal_event suppress_if_goal_completed stop_on_purchase automation_steps recipients._id recipients.current_step recipients.completed_events recipients.goal_completed_at')
+      .lean();
+    if (!campaign) return null;
+
+    const recipient = (campaign.recipients || []).find((r) => String(r._id) === String(recipientId));
+    if (!recipient) return null;
+
+    const now = new Date();
+    const updateSet = {};
+    const isGoalMet =
+      (campaign.goal_event && campaign.goal_event !== 'none' && campaign.goal_event === eventName) ||
+      (campaign.stop_on_purchase && eventName === 'order_completed');
+
+    if (isGoalMet && campaign.suppress_if_goal_completed !== false) {
+      updateSet['recipients.$.goal_completed_at'] = now;
+      updateSet['recipients.$.suppressed_reason'] = `goal_completed:${eventName}`;
+      updateSet['recipients.$.next_step_due_at'] = null;
+    } else if (Array.isArray(campaign.automation_steps) && campaign.automation_steps.length > 0) {
+      const currentStep = Number(recipient.current_step || 1);
+      const nextStep = campaign.automation_steps
+        .filter((s) => s.is_active !== false && Number(s.step_order) > currentStep)
+        .sort((a, b) => Number(a.step_order) - Number(b.step_order))
+        .find((s) => !s.required_previous_step_event || s.required_previous_step_event === 'none' || s.required_previous_step_event === eventName);
+
+      if (nextStep) {
+        updateSet['recipients.$.current_step'] = Number(nextStep.step_order);
+        updateSet['recipients.$.next_step_due_at'] = computeStepDueAt(now, nextStep);
+      }
+    }
+
+    await MarketingCampaign.updateOne(
+      { _id: campaignId, 'recipients._id': recipientId },
+      {
+        $addToSet: { 'recipients.$.completed_events': eventName },
+        ...(Object.keys(updateSet).length > 0 ? { $set: updateSet } : {})
+      }
+    );
+
+    return { evaluated: true, eventName, goal_met: Boolean(isGoalMet) };
+  } catch (err) {
+    console.warn('[AutomationTrigger] Warning:', err.message);
+    return null;
+  }
+};
+
+/**
+ * Called by scheduler.service.js every minute to dispatch due multi-step automation recipients
+ * whose next_step_due_at <= now and who have NOT completed the campaign goal.
+ */
+const processDueAutomationSteps = async () => {
+  try {
+    const now = new Date();
+    const campaigns = await MarketingCampaign.find({
+      'automation_steps.0': { $exists: true },
+      status: { $in: ['running', 'completed'] },
+      recipients: {
+        $elemMatch: {
+          next_step_due_at: { $lte: now },
+          goal_completed_at: null,
+          suppressed_reason: null
+        }
+      }
+    })
+      .select('_id campaign_type automation_steps recipients._id recipients.next_step_due_at recipients.goal_completed_at recipients.suppressed_reason recipients.current_step')
+      .limit(5)
+      .lean();
+
+    for (const camp of campaigns) {
+      const dueIds = [];
+      for (const r of camp.recipients || []) {
+        if (!r.next_step_due_at || new Date(r.next_step_due_at) > now || r.goal_completed_at || r.suppressed_reason) continue;
+        const stepNum = Number(r.current_step || 1);
+        if (stepNum === 1) {
+          dueIds.push({ id: r._id, channel: camp.campaign_type || 'email' });
+        } else {
+          const stepCfg = (camp.automation_steps || []).find(
+            (s) => Number(s.step_order) === stepNum && s.is_active !== false
+          );
+          if (stepCfg) {
+            dueIds.push({ id: r._id, channel: stepCfg.channel || camp.campaign_type });
+          } else {
+            await MarketingCampaign.updateOne(
+              { _id: camp._id, 'recipients._id': r._id },
+              { $set: { 'recipients.$.next_step_due_at': null } }
+            ).catch(() => {});
+          }
+        }
+      }
+      if (dueIds.length > 0) {
+        for (const item of dueIds) {
+          await MarketingCampaign.updateOne(
+            { _id: camp._id, 'recipients._id': item.id },
+            { $set: { 'recipients.$.next_step_due_at': null, 'recipients.$.status': 'queued', 'recipients.$.channel': item.channel } }
+          ).catch(() => {});
+        }
+        await MarketingCampaign.updateOne({ _id: camp._id }, { $set: { status: 'paused' } }).catch(() => {});
+        await launchCampaign(camp._id, { skipInitialAudienceRefresh: true }).catch(() => {});
+      }
+    }
+  } catch (err) {
+    console.warn('[AutomationStepsScheduler] Warning:', err.message);
   }
 };
 
@@ -1204,5 +1449,7 @@ module.exports = {
   launchCampaign,
   handleShortUrlClick,
   recordCtaClick,
-  attributeConversionToCampaign
+  attributeConversionToCampaign,
+  evaluateAutomationTriggers,
+  processDueAutomationSteps
 };

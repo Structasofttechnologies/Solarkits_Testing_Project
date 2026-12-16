@@ -1,11 +1,10 @@
 import { useState, useEffect } from "react";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import axios from "axios";
 import {
   FaTag, FaPlus, FaTrash, FaEdit, FaCalendarAlt,
-  FaCoins, FaInfoCircle, FaCheckCircle, FaPercent, FaRegTimesCircle,
-  FaMapMarkerAlt
+  FaCheckCircle, FaRegTimesCircle, FaMapMarkerAlt, FaBell, FaTimes
 } from "react-icons/fa";
 import { setAlert } from "@/features/alert.slice";
 import Button from "@/components/Button";
@@ -15,11 +14,15 @@ import Dropdown from "@/components/Dropdown";
 import ToggleButton from "@/components/ToggleButton";
 import MultiSelectDropdownWithSearchInput from "@/components/MultiSelectDropdownWithSearchInput";
 import { authHeaderObj } from "@/app/authHeader";
+import useSmartAutoRefresh from "../../../../../hooks/useSmartAutoRefresh";
+import ParticularEpcCouponsTab from "./components/ParticularEpcCouponsTab";
+import WelcomeProfileCouponsTab from "./components/WelcomeProfileCouponsTab";
 
 const API_URL = import.meta.env.VITE_API_URL;
 
 export default function OffersManagement() {
   const { countryName } = useParams();
+  const [searchParams] = useSearchParams();
   const dispatch = useDispatch();
   const token = useSelector((state) => state.auth.token);
   const todayStr = new Date().toISOString().split('T')[0];
@@ -28,14 +31,34 @@ export default function OffersManagement() {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  // Geolocation & Filter State
+  // Geolocation & Filter State (Warehouse First -> Multi-Select States -> Franchisee Cluster)
   const [activeCountries, setActiveCountries] = useState([]);
   const [states, setStates] = useState([]);
+  const [allWarehouses, setAllWarehouses] = useState([]);
+  const [allClusters, setAllClusters] = useState([]);
+  const [availableStates, setAvailableStates] = useState([]);
   const [clusters, setClusters] = useState([]);
   const [comboKits, setComboKits] = useState([]);
-  const [stateFilter, setStateFilter] = useState("");
+  const [warehouseFilter, setWarehouseFilter] = useState("");
+  const [stateFilters, setStateFilters] = useState([]);
   const [clusterFilter, setClusterFilter] = useState("");
+  const [districtFilter, setDistrictFilter] = useState("");
   const moduleUniqueId = "ADM_ORDER_SETTINGS";
+
+  // Tab, SSE Alert & Dashboard State
+  const initialTab = searchParams.get("tab") || "master";
+  const [activeTab, setActiveTab] = useState(initialTab);
+  const [dashboardStats, setDashboardStats] = useState(null);
+  const [dashboardLoading, setDashboardLoading] = useState(false);
+  const [subtabRefreshTrigger, setSubtabRefreshTrigger] = useState(0);
+  const [cartAlertPopup, setCartAlertPopup] = useState(null);
+  const [personalOfferContext, setPersonalOfferContext] = useState(null);
+  const [tabCounts, setTabCounts] = useState({
+    master_count: 0,
+    particular_epc_carts_count: 0,
+    particular_epc_awaiting_count: 0,
+    welcome_coupons_count: 0
+  });
 
   // Form modal visibility
   const [showModal, setShowModal] = useState(false);
@@ -47,76 +70,148 @@ export default function OffersManagement() {
     offer_type: "discount",
     discount_type: "flat",
     discount_value: "",
+    min_order_value: "",
+    max_discount_cap: "",
     start_date: "",
     end_date: "",
     customer_category: "all",
+    customer_type: "all",
     coupon_code: "",
     priority: 4,
     stackable: false,
     is_active: true,
+    status: "active",
     max_qty: "",
-    products_applicable: []
+    min_order_qty: "1",
+    order_tier: "all",
+    total_usage_limit: "",
+    per_user_limit: "1",
+    applicable_scope: "all_kits",
+    products_applicable: [],
+    region_scope: "selected_filter",
+    notification_settings: {
+      enabled: false,
+      channels: ["platform_profile"],
+      repeat_interval_days: 3,
+      expiry_alert_days_before: [7, 3, 1],
+      custom_message: ""
+    }
   });
 
-  // 1. Fetch countries and states on mount/country change
+  // 1. Fetch countries and live State -> Warehouse -> FranchiseeCluster masters
   useEffect(() => {
     const fetchGeoData = async () => {
       try {
-        const countriesRes = await axios.get(
-          `${API_URL}/geolocation/active-countries?unique_id=${moduleUniqueId}&req_for=view`,
-          { headers: authHeaderObj() }
-        );
+        const [countriesRes, filterRes] = await Promise.all([
+          axios.get(
+            `${API_URL}/geolocation/active-countries?unique_id=${moduleUniqueId}&req_for=view`,
+            { headers: authHeaderObj() }
+          ),
+          axios.get(
+            `${API_URL}/solarshop/kit-cluster-auth/filter-options?unique_id=${moduleUniqueId}&req_for=view`,
+            { headers: authHeaderObj() }
+          )
+        ]);
         const countriesList = countriesRes.data?.countries || [];
         setActiveCountries(countriesList);
 
-        const currentCountryObj = countriesList.find(
-          c => c.name.toLowerCase() === (countryName || "india").toLowerCase()
-        );
-
-        if (currentCountryObj) {
-          const statesRes = await axios.post(
-            `${API_URL}/geolocation/active-states?unique_id=${moduleUniqueId}&req_for=view`,
-            { country_id: currentCountryObj.id },
-            { headers: authHeaderObj() }
-          );
-          setStates(statesRes.data?.states || []);
-        }
+        const filterData = filterRes.data?.data || {};
+        const liveStates = filterData.states || [];
+        const liveWarehouses = filterData.warehouses || [];
+        const liveClusters = filterData.clusters || liveStates.flatMap((s) => s.clusters || []);
+        setStates(liveStates);
+        setAllWarehouses(liveWarehouses);
+        setAllClusters(liveClusters);
       } catch (err) {
-        console.error("Error fetching geo data in offers:", err);
+        console.error("Error fetching live geo/warehouse/cluster data in offers:", err);
       }
     };
     if (token) {
       fetchGeoData();
-      setStateFilter("");
+      setWarehouseFilter("");
+      setStateFilters([]);
       setClusterFilter("");
+      setDistrictFilter("");
     }
   }, [token, countryName]);
 
-  // 2. Fetch clusters when stateFilter changes
+  // 2. Cascade Warehouse -> Available States (Multi-Select)
   useEffect(() => {
-    const fetchClustersForFilter = async () => {
-      if (!stateFilter) {
-        setClusters([]);
-        setClusterFilter("");
-        return;
-      }
-      try {
-        const res = await axios.get(
-          `${API_URL}/geolocation/clusters/${stateFilter}?unique_id=${moduleUniqueId}&req_for=view`,
-          { headers: authHeaderObj() }
-        );
-        setClusters(res.data?.clusters || []);
-        setClusterFilter("");
-      } catch (err) {
-        console.error("Error fetching clusters:", err);
-      }
-    };
-    if (token) {
-      fetchClustersForFilter();
+    if (!warehouseFilter) {
+      setAvailableStates([]);
+      setClusters([]);
+      setStateFilters([]);
+      setClusterFilter("");
+      return;
     }
-  }, [stateFilter, token]);
+    if (warehouseFilter === "ALL") {
+      setAvailableStates(states);
+      setStateFilters([]);
+      setClusterFilter("ALL");
+      return;
+    }
 
-  // 3. Fetch combo kits for the selected country
+    const whObj = allWarehouses.find((w) => String(w.id || w.warehouse_id) === String(warehouseFilter));
+    const whStateNames = new Set((whObj?.states || []).map((st) => String(st).trim().toLowerCase()));
+    const whClusterIds = new Set((whObj?.franchise_cluster_ids || []).map(String));
+
+    const clusterStateIds = new Set(
+      allClusters
+        .filter((c) => whClusterIds.has(String(c.id || c.cluster_id)) || (c.warehouse_ids || []).map(String).includes(String(warehouseFilter)))
+        .map((c) => String(c.state_id))
+        .filter(Boolean)
+    );
+
+    const matchedStates = states.filter((s) => {
+      const sid = String(s.id || s._id);
+      const sname = String(s.name || s.state_name || "").trim().toLowerCase();
+      return whStateNames.has(sname) || clusterStateIds.has(sid);
+    });
+
+    setAvailableStates(matchedStates.length > 0 ? matchedStates : states);
+    setStateFilters([]);
+    setClusterFilter("");
+    setDistrictFilter("");
+  }, [warehouseFilter, allWarehouses, states, allClusters]);
+
+  // 3. Cascade Warehouse + Multi-Selected States -> Franchisee Clusters
+  useEffect(() => {
+    if (!warehouseFilter || warehouseFilter === "ALL") {
+      setClusters(warehouseFilter === "ALL" ? allClusters : []);
+      if (warehouseFilter !== "ALL") setClusterFilter("");
+      return;
+    }
+
+    const whObj = allWarehouses.find((w) => String(w.id || w.warehouse_id) === String(warehouseFilter));
+    const whClusterSet = new Set((whObj?.franchise_cluster_ids || []).map(String));
+
+    let filtered = allClusters.filter(
+      (c) => whClusterSet.has(String(c.id || c.cluster_id)) || (c.warehouse_ids || []).map(String).includes(String(warehouseFilter))
+    );
+    if (filtered.length === 0) {
+      // Fallback by warehouse state names
+      const whStateNames = new Set((whObj?.states || []).map((st) => String(st).trim().toLowerCase()));
+      filtered = allClusters.filter((c) => whStateNames.has(String(c.state_name || "").trim().toLowerCase()));
+    }
+
+    if (stateFilters.length > 0) {
+      const selectedStateSet = new Set(stateFilters.map(String));
+      const selectedStateNames = new Set(
+        states
+          .filter((s) => selectedStateSet.has(String(s.id || s._id)))
+          .map((s) => String(s.name || s.state_name || "").trim().toLowerCase())
+      );
+      filtered = filtered.filter(
+        (c) => selectedStateSet.has(String(c.state_id)) || selectedStateNames.has(String(c.state_name || "").trim().toLowerCase())
+      );
+    }
+
+    setClusters(filtered);
+    setClusterFilter("");
+    setDistrictFilter("");
+  }, [warehouseFilter, stateFilters, allWarehouses, states, allClusters]);
+
+  // 3. Fetch combo kits for the selected cluster (authorized kits) or country fallback
   useEffect(() => {
     const fetchKits = async () => {
       const currentCountryObj = activeCountries.find(
@@ -124,15 +219,48 @@ export default function OffersManagement() {
       );
       if (!currentCountryObj) return;
       try {
-        const isIndia = currentCountryObj.iso2?.toLowerCase() === "in";
-        const kitEndpoint = isIndia ? "combo-kits/india/get-kits" : "combo-kits/get-kits";
-        const res = await axios.get(
-          `${API_URL}/${kitEndpoint}?unique_id=${moduleUniqueId}&req_for=view&is_custom=false&country_id=${currentCountryObj.id}${clusterFilter ? `&cluster_id=${clusterFilter}` : ""}`,
-          { headers: authHeaderObj() }
-        );
-        if (res.data?.status === "success") {
-          setComboKits(res.data.data || []);
+        let kitsList = [];
+        if (clusterFilter && clusterFilter !== "ALL") {
+          const whParam = warehouseFilter && warehouseFilter !== "ALL" ? `&warehouse_id=${warehouseFilter}` : "";
+          const authRes = await axios.get(
+            `${API_URL}/solarshop/kit-cluster-auth/cluster-kits?unique_id=${moduleUniqueId}&req_for=view&cluster_id=${clusterFilter}${whParam}`,
+            { headers: authHeaderObj() }
+          ).catch(() => null);
+          const rawAuthKits = authRes?.data?.data?.kits || authRes?.data?.data || [];
+          if (Array.isArray(rawAuthKits)) {
+            kitsList = rawAuthKits
+              .filter((k) => k.is_authorized !== false)
+              .filter((k) => !warehouseFilter || warehouseFilter === "ALL" || (k.warehouses || []).some((w) => String(w.id || w._id) === String(warehouseFilter)))
+              .map((k) => ({
+                _id: k.kit_id || k._id || k.id,
+                id: k.kit_id || k.id || k._id,
+                name: k.kit_name || k.name,
+                capacity: k.capacity_kw || k.capacity || 1,
+                order_quantities: k.order_quantities || [],
+                loose_moq: k.loose_moq ?? (Array.isArray(k.order_quantities) ? k.order_quantities[0] : null),
+                bulk_po_quantities: k.bulk_po_quantities || (Array.isArray(k.order_quantities) ? k.order_quantities.slice(1) : [])
+              }))
+              .filter((k) => k.id && k.name);
+          }
+        } else {
+          const isIndia = currentCountryObj.iso2?.toLowerCase() === "in";
+          const kitEndpoint = isIndia ? "combo-kits/india/get-kits" : "combo-kits/get-kits";
+          const res = await axios.get(
+            `${API_URL}/${kitEndpoint}?unique_id=${moduleUniqueId}&req_for=view&is_custom=false&country_id=${currentCountryObj.id}`,
+            { headers: authHeaderObj() }
+          );
+          if (res.data?.status === "success") {
+            kitsList = (res.data.data || []).map((k) => ({
+              ...k,
+              id: k.id || k._id,
+              capacity: k.capacity_kw || k.capacity || 1,
+              order_quantities: k.order_quantities || [],
+              loose_moq: k.loose_moq ?? (Array.isArray(k.order_quantities) ? k.order_quantities[0] : null),
+              bulk_po_quantities: k.bulk_po_quantities || (Array.isArray(k.order_quantities) ? k.order_quantities.slice(1) : [])
+            }));
+          }
         }
+        setComboKits(kitsList);
       } catch (err) {
         console.error("Error loading combo kits in offers:", err);
       }
@@ -141,19 +269,25 @@ export default function OffersManagement() {
     if (activeCountries.length > 0) {
       fetchKits();
     }
-  }, [activeCountries, countryName, clusterFilter]);
+  }, [activeCountries, countryName, clusterFilter, warehouseFilter]);
 
   const fetchOffers = async () => {
-    if (!clusterFilter) {
+    if (!warehouseFilter) {
       setOffers([]);
       return;
     }
     setLoading(true);
     try {
-      const res = await axios.get(
-        `${API_URL}/solarshop/offers?req_for=view&unique_id=${moduleUniqueId}&cluster_id=${clusterFilter}`,
-        { headers: authHeaderObj() }
-      );
+      const params = new URLSearchParams({
+        req_for: "view",
+        unique_id: moduleUniqueId,
+        is_personal_epc_offer: "false"
+      });
+      if (warehouseFilter && warehouseFilter !== "ALL") params.set("warehouse_id", warehouseFilter);
+      if (stateFilters.length > 0) params.set("state_ids", stateFilters.join(","));
+      if (clusterFilter && clusterFilter !== "ALL") params.set("cluster_id", clusterFilter);
+
+      const res = await axios.get(`${API_URL}/solarshop/offers?${params.toString()}`, { headers: authHeaderObj() });
       if (res.data?.status === "success") {
         setOffers(res.data.data || []);
       }
@@ -166,29 +300,215 @@ export default function OffersManagement() {
   };
 
   useEffect(() => {
-    if (token && clusterFilter) {
+    if (token && warehouseFilter) {
       fetchOffers();
     } else {
       setOffers([]);
     }
-  }, [token, clusterFilter]);
+  }, [token, warehouseFilter, stateFilters.join(","), clusterFilter]);
+
+  const fetchDashboardStats = async () => {
+    setDashboardLoading(true);
+    try {
+      const res = await axios.get(`${API_URL}/solarshop/offers/dashboard-stats?unique_id=${moduleUniqueId}&req_for=view`, {
+        headers: authHeaderObj()
+      });
+      if (res.data?.success) {
+        setDashboardStats(res.data.data);
+      }
+    } catch (err) {
+      console.error("Error fetching coupon dashboard stats:", err);
+    } finally {
+      setDashboardLoading(false);
+    }
+  };
+
+  const fetchTabCounts = async () => {
+    try {
+      const res = await axios.get(`${API_URL}/solarshop/offers/tab-counts?unique_id=${moduleUniqueId}&req_for=view`, {
+        headers: authHeaderObj()
+      });
+      if (res.data?.data) {
+        setTabCounts(res.data.data);
+      }
+    } catch {
+      // silent
+    }
+  };
+
+  useEffect(() => {
+    if (token) {
+      fetchTabCounts();
+    }
+  }, [token]);
+
+  useEffect(() => {
+    if (activeTab === "dashboard" && token) {
+      fetchDashboardStats();
+    }
+  }, [activeTab, token]);
+
+  useSmartAutoRefresh(["coupons"], () => {
+    fetchTabCounts();
+    if (warehouseFilter) fetchOffers();
+    if (activeTab === "dashboard") fetchDashboardStats();
+    setSubtabRefreshTrigger((n) => n + 1);
+  }, 4000);
+
+  // Silent fallback auto-refresh across all tabs so data stays live without manual Refresh
+  useEffect(() => {
+    if (!token) return;
+    const id = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      fetchTabCounts();
+      if (activeTab === "dashboard") fetchDashboardStats();
+      if (activeTab === "particular_epc" || activeTab === "welcome") {
+        setSubtabRefreshTrigger((n) => n + 1);
+      }
+    }, 8000);
+    return () => clearInterval(id);
+  }, [token, activeTab]);
+
+  // Real-time SSE listener for new EPC add-to-cart alerts
+  useEffect(() => {
+    if (!token) return;
+    const streamUrl = `${API_URL}/notifications/stream`;
+    let es;
+    try {
+      es = new EventSource(streamUrl);
+      es.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          const alertType = data.notification?.metadata?.alert_type;
+          if (
+            data?.type === "NEW_NOTIFICATION" &&
+            ["EPC_CART_ADDED", "EPC_COUPON_ACCEPTED", "EPC_COUPON_CLAIMED"].includes(alertType)
+          ) {
+            setCartAlertPopup(data.notification);
+            fetchTabCounts();
+            setSubtabRefreshTrigger((n) => n + 1);
+          }
+        } catch {
+          // ignore keepalive/non-JSON
+        }
+      };
+    } catch {
+      // ignore SSE setup errors
+    }
+    return () => {
+      if (es) es.close();
+    };
+  }, [token]);
 
   const handleOpenAdd = () => {
     setEditingId(null);
+    setPersonalOfferContext(null);
     setFormData({
       offer_name: "",
       offer_type: "discount",
       discount_type: "flat",
       discount_value: "",
+      min_order_value: "",
+      max_discount_cap: "",
       start_date: "",
       end_date: "",
       customer_category: "all",
+      customer_type: "all",
       coupon_code: "",
       priority: 4,
       stackable: false,
       is_active: true,
+      status: "active",
       max_qty: "",
-      products_applicable: []
+      min_order_qty: "1",
+      order_tier: "all",
+      total_usage_limit: "",
+      per_user_limit: "1",
+      applicable_scope: "all_kits",
+      products_applicable: [],
+      region_scope: warehouseFilter && warehouseFilter !== "ALL" ? "selected_filter" : "pan_platform"
+    });
+    setShowModal(true);
+  };
+
+  const handleOpenPersonalOffer = (epcCartRow) => {
+    setEditingId(null);
+    setPersonalOfferContext(epcCartRow);
+    const cartItems = epcCartRow.cart_items || [];
+    const cartKitIds = Array.from(
+      new Set(cartItems.map((i) => i.kit_id).filter(Boolean).map(String))
+    );
+    const totalCartQty = epcCartRow.total_qty || cartItems.reduce((s, i) => s + Number(i.qty || 0), 0) || 1;
+    const rawTiers = Array.from(new Set(cartItems.map((i) => {
+      const t = String(i.order_tier || "").toLowerCase();
+      if (t.includes("bulk") || t.includes("po")) return "bulk_po";
+      if (t.includes("loose")) return "loose";
+      return "all";
+    })));
+    const detectedTier = rawTiers.length === 1 ? rawTiers[0] : "all";
+    const randomCode = `EPC${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
+    const tomorrow = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().split("T")[0];
+    setFormData({
+      offer_name: `Personal Offer - ${epcCartRow.epc_name || "EPC"}`,
+      offer_type: "coupon",
+      discount_type: "flat",
+      discount_value: "",
+      min_order_value: epcCartRow.cart_subtotal > 0 ? String(Math.round(epcCartRow.cart_subtotal)) : "",
+      max_discount_cap: "",
+      start_date: todayStr,
+      end_date: tomorrow,
+      customer_category: "all",
+      customer_type: "epc",
+      coupon_code: randomCode,
+      priority: 3,
+      stackable: false,
+      is_active: true,
+      status: "active",
+      max_qty: "",
+      min_order_qty: String(totalCartQty),
+      order_tier: detectedTier,
+      total_usage_limit: "1",
+      per_user_limit: "1",
+      applicable_scope: cartKitIds.length > 0 ? "selected_kits" : "all_kits",
+      products_applicable: cartKitIds
+    });
+    setShowModal(true);
+  };
+
+  const handleOpenWelcomeOffer = () => {
+    setEditingId(null);
+    setPersonalOfferContext(null);
+    setFormData({
+      offer_name: "Profile Completion Coupon",
+      offer_type: "profile_completion_coupon",
+      discount_type: "flat",
+      discount_value: "",
+      min_order_value: "",
+      max_discount_cap: "",
+      start_date: todayStr,
+      end_date: "",
+      customer_category: "all",
+      customer_type: "new_epc",
+      coupon_code: "PROFILE500",
+      priority: 3,
+      stackable: false,
+      is_active: true,
+      status: "active",
+      max_qty: "",
+      min_order_qty: "1",
+      order_tier: "all",
+      total_usage_limit: "",
+      per_user_limit: "1",
+      applicable_scope: "all_kits",
+      products_applicable: [],
+      region_scope: "pan_platform",
+      notification_settings: {
+        enabled: false,
+        channels: ["platform_profile"],
+        repeat_interval_days: 3,
+        expiry_alert_days_before: [7, 3, 1],
+        custom_message: ""
+      }
     });
     setShowModal(true);
   };
@@ -200,15 +520,34 @@ export default function OffersManagement() {
       offer_type: offer.offer_type,
       discount_type: offer.discount_type || "flat",
       discount_value: offer.discount_value,
+      min_order_value: offer.min_order_value ?? "",
+      max_discount_cap: offer.max_discount_cap ?? "",
       start_date: offer.start_date ? new Date(offer.start_date).toISOString().split('T')[0] : "",
       end_date: offer.end_date ? new Date(offer.end_date).toISOString().split('T')[0] : "",
       customer_category: offer.customer_category || "all",
+      customer_type: offer.customer_type || "all",
       coupon_code: offer.coupon_code || "",
       priority: offer.priority,
       stackable: offer.stackable || false,
       is_active: offer.is_active !== undefined ? offer.is_active : true,
+      status: offer.status || "active",
       max_qty: offer.max_qty || "",
-      products_applicable: offer.products_applicable || []
+      min_order_qty: offer.min_order_qty ?? "1",
+      order_tier: offer.order_tier || "all",
+      total_usage_limit: offer.total_usage_limit ?? "",
+      per_user_limit: offer.per_user_limit ?? "1",
+      applicable_scope: offer.applicable_scope || (offer.products_applicable?.length ? "selected_kits" : "all_kits"),
+      products_applicable: offer.products_applicable || [],
+      region_scope: (!offer.cluster_id && !(offer.applicable_warehouses?.length) && !(offer.applicable_states?.length))
+        ? "pan_platform"
+        : "selected_filter",
+      notification_settings: {
+        enabled: Boolean(offer.notification_settings?.enabled),
+        channels: Array.isArray(offer.notification_settings?.channels) ? offer.notification_settings.channels : ["platform_profile"],
+        repeat_interval_days: offer.notification_settings?.repeat_interval_days ?? 3,
+        expiry_alert_days_before: Array.isArray(offer.notification_settings?.expiry_alert_days_before) ? offer.notification_settings.expiry_alert_days_before : [7, 3, 1],
+        custom_message: offer.notification_settings?.custom_message || ""
+      }
     });
     setShowModal(true);
   };
@@ -219,8 +558,8 @@ export default function OffersManagement() {
       dispatch(setAlert({ type: "warning", message: "Please fill in all required fields." }));
       return;
     }
-    if (formData.offer_type === 'coupon' && !formData.coupon_code) {
-      dispatch(setAlert({ type: "warning", message: "Coupon code is required for Coupon Code offer type." }));
+    if (['coupon', 'welcome_offer', 'profile_completion_coupon', 'welcome_coupon'].includes(formData.offer_type) && !formData.coupon_code) {
+      dispatch(setAlert({ type: "warning", message: "Coupon code is required for Coupon offers." }));
       return;
     }
 
@@ -236,12 +575,38 @@ export default function OffersManagement() {
 
     setSaving(true);
     try {
+      const isPanPlatform = formData.region_scope === "pan_platform" && !personalOfferContext;
+      const cleanedProducts = (formData.products_applicable || []).filter((v) => String(v) !== "ALL_KITS");
+      const isWelcomeAllKits = ['profile_completion_coupon', 'welcome_coupon'].includes(formData.offer_type) && cleanedProducts.length === 0;
       const payload = {
         ...formData,
-        cluster_id: clusterFilter,
+        cluster_id: (!isPanPlatform && clusterFilter && clusterFilter !== "ALL") ? clusterFilter : null,
+        applicable_warehouses: (!isPanPlatform && warehouseFilter && warehouseFilter !== "ALL") ? [warehouseFilter] : [],
+        applicable_states: (!isPanPlatform && stateFilters.length > 0) ? stateFilters : [],
+        is_personal_epc_offer: Boolean(personalOfferContext),
+        target_epc_ids: personalOfferContext ? [personalOfferContext.epc_id] : [],
+        requires_profile_completion: ['profile_completion_coupon', 'welcome_coupon'].includes(formData.offer_type),
+        source_cart_snapshot: personalOfferContext
+          ? {
+              kit_ids: (personalOfferContext.cart_items || []).map((i) => i.kit_id).filter(Boolean),
+              variant_ids: (personalOfferContext.cart_items || []).map((i) => i.variant_id).filter(Boolean),
+              captured_at: new Date(),
+              cart_subtotal: Number(personalOfferContext.cart_subtotal || 0)
+            }
+          : undefined,
         discount_value: Number(formData.discount_value),
+        min_order_value: isWelcomeAllKits ? 0 : (formData.min_order_value ? Number(formData.min_order_value) : 0),
+        max_discount_cap: formData.max_discount_cap ? Number(formData.max_discount_cap) : null,
+        total_usage_limit: formData.total_usage_limit ? Number(formData.total_usage_limit) : null,
+        per_user_limit: formData.per_user_limit ? Number(formData.per_user_limit) : 1,
+        products_applicable: cleanedProducts,
+        applicable_scope: cleanedProducts.length > 0 ? "selected_kits" : "all_kits",
         priority: Number(formData.priority),
-        max_qty: formData.max_qty ? Number(formData.max_qty) : null
+        max_qty: formData.offer_type === 'bundle'
+          ? Number(formData.min_order_qty || formData.max_qty || 1)
+          : (formData.max_qty ? Number(formData.max_qty) : null),
+        min_order_qty: isWelcomeAllKits ? 1 : (formData.min_order_qty ? Number(formData.min_order_qty) : 1),
+        order_tier: isWelcomeAllKits ? "all" : (formData.order_tier || "all")
       };
 
       if (editingId) {
@@ -252,7 +617,9 @@ export default function OffersManagement() {
         dispatch(setAlert({ type: "success", message: "Offer created successfully!" }));
       }
       setShowModal(false);
+      setPersonalOfferContext(null);
       fetchOffers();
+      setSubtabRefreshTrigger((n) => n + 1);
     } catch (error) {
       console.error("Error saving offer:", error);
       dispatch(setAlert({ type: "error", message: error.response?.data?.message || "Failed to save offer." }));
@@ -300,6 +667,41 @@ export default function OffersManagement() {
 
   return (
     <div className="space-y-6">
+      {/* Real-time EPC Add-to-Cart SSE Popup Alert */}
+      {cartAlertPopup && (
+        <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 shadow-md flex flex-wrap items-center justify-between gap-4 animate-in fade-in">
+          <div className="flex items-start gap-3">
+            <div className="p-2 rounded-lg bg-amber-500 text-white shrink-0 mt-0.5">
+              <FaBell />
+            </div>
+            <div>
+              <div className="font-bold text-amber-950 text-sm">{cartAlertPopup.title}</div>
+              <div className="text-xs text-amber-900 mt-0.5">{cartAlertPopup.message}</div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="primary"
+              onClick={() => {
+                setActiveTab("particular_epc");
+                setSubtabRefreshTrigger((n) => n + 1);
+                setCartAlertPopup(null);
+              }}
+            >
+              View EPC & Send Offer
+            </Button>
+            <button
+              type="button"
+              onClick={() => setCartAlertPopup(null)}
+              className="p-2 text-amber-800 hover:text-amber-950"
+              aria-label="Dismiss alert"
+            >
+              <FaTimes />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Header */}
       <div className="flex justify-between items-center bg-surface p-6 rounded-xl border border-border shadow-sm">
         <div>
@@ -307,45 +709,311 @@ export default function OffersManagement() {
             <FaTag className="text-primary" /> Offers & Promotions Master
           </h2>
           <p className="text-text-secondary text-sm">
-            Manage flash sales, coupon codes, bulk discounts, and kit offers for the Solar Shop.
+            Manage flash sales, coupon codes, personal EPC cart offers, and welcome profile-completion coupons.
           </p>
         </div>
         <Button
           onClick={handleOpenAdd}
           variant="primary"
           leftIcon={<FaPlus />}
-          disabled={!clusterFilter}
-          title={!clusterFilter ? "Please select a state and cluster first" : ""}
+          disabled={activeTab === "master" && !warehouseFilter}
+          title={activeTab === "master" && !warehouseFilter ? "Please select All Warehouses or a specific Warehouse first" : ""}
         >
           Create Offer
         </Button>
       </div>
 
-      {/* Location Filter */}
-      <div className="flex flex-wrap items-center gap-4 bg-surface p-4 rounded-xl border border-border shadow-xs">
-        <div className="flex items-center gap-2 text-text-secondary text-sm font-semibold">
-          <FaMapMarkerAlt /> Filter By Location:
-        </div>
-
-        <div className="w-48">
-          <Dropdown
-            placeholder="Select State"
-            options={states.map(s => ({ text: s.name, value: s.id }))}
-            value={stateFilter}
-            onChange={(val) => setStateFilter(val)}
-          />
-        </div>
-
-        <div className="w-48">
-          <Dropdown
-            placeholder="Select Cluster"
-            options={clusters.map(c => ({ text: c.name, value: c.id }))}
-            value={clusterFilter}
-            onChange={(val) => setClusterFilter(val)}
-            disabled={!stateFilter}
-          />
-        </div>
+      {/* Tabs: Master | Performance Dashboard | Particular EPC Coupons | Welcome & Profile Coupons */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-border pb-2">
+        {[
+          {
+            id: "master",
+            label: "Coupon & Offer Master",
+            count: tabCounts.master_count
+          },
+          {
+            id: "dashboard",
+            label: "Coupon Performance Dashboard",
+            count: null
+          },
+          {
+            id: "particular_epc",
+            label: "Particular EPC Coupons",
+            count: tabCounts.particular_epc_carts_count,
+            newCount: tabCounts.particular_epc_awaiting_count
+          },
+          {
+            id: "welcome",
+            label: "Profile Completion Coupon",
+            count: tabCounts.welcome_coupons_count
+          }
+        ].map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setActiveTab(tab.id)}
+            className={`px-4 py-2 rounded-lg text-sm font-semibold transition cursor-pointer inline-flex items-center gap-2 ${
+              activeTab === tab.id
+                ? "bg-primary text-white shadow-xs"
+                : "bg-surface text-text-secondary hover:bg-surface-hover"
+            }`}
+          >
+            <span>{tab.label}</span>
+            {tab.count !== null && tab.count !== undefined && (
+              <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${
+                activeTab === tab.id
+                  ? "bg-white/20 text-white"
+                  : "bg-surface-hover text-text-primary border border-border"
+              }`}>
+                {tab.count}
+              </span>
+            )}
+            {tab.newCount > 0 && (
+              <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-500 text-white animate-pulse">
+                {tab.newCount} New
+              </span>
+            )}
+          </button>
+        ))}
       </div>
+
+      {activeTab !== "dashboard" && (
+        <div className="flex flex-wrap items-center gap-3 bg-surface p-4 rounded-xl border border-border shadow-xs">
+          <div className="flex items-center gap-2 text-text-secondary text-sm font-semibold">
+            <FaMapMarkerAlt /> Filter By Location:
+          </div>
+
+          <div className="w-52">
+            <Dropdown
+              placeholder="Select Warehouse"
+              options={[
+                { text: "All Warehouses (Pan-Country)", value: "ALL" },
+                ...allWarehouses.map(w => ({
+                  text: w.warehouse_code ? `${w.warehouse_code} - ${w.warehouse_name}` : w.warehouse_name,
+                  value: w.id || w.warehouse_id
+                }))
+              ]}
+              value={warehouseFilter}
+              onChange={(val) => setWarehouseFilter(val)}
+            />
+          </div>
+
+          <div className="w-64">
+            <MultiSelectDropdownWithSearchInput
+              placeholder={!warehouseFilter ? "Select Warehouse first..." : "Select State(s) (Multi-Select)..."}
+              options={availableStates.map(s => ({
+                text: s.name || s.state_name,
+                value: s.id || s._id
+              }))}
+              values={stateFilters}
+              onChange={(vals) => setStateFilters(vals)}
+              disabled={!warehouseFilter}
+            />
+          </div>
+
+          <div className="w-56">
+            <Dropdown
+              placeholder="Select Franchisee Cluster"
+              options={[
+                { text: "All Clusters", value: "ALL" },
+                ...clusters.map(c => ({
+                  text: `${c.cluster_name || c.name}${c.district_names?.length ? ` (${c.district_names.slice(0, 2).join(', ')}${c.district_names.length > 2 ? ` +${c.district_names.length - 2}` : ''})` : ''}`,
+                  value: c.id || c.cluster_id
+                }))
+              ]}
+              value={clusterFilter}
+              onChange={(val) => {
+                setClusterFilter(val);
+                setDistrictFilter("");
+              }}
+              disabled={!warehouseFilter || warehouseFilter === "ALL"}
+            />
+          </div>
+
+          <div className="w-52">
+            <Dropdown
+              placeholder="Select District"
+              options={(() => {
+                const sourceClusters = clusterFilter && clusterFilter !== "ALL"
+                  ? clusters.filter((c) => String(c.id || c.cluster_id) === String(clusterFilter))
+                  : (clusters.length > 0 ? clusters : allClusters);
+                const distMap = new Map();
+                sourceClusters.forEach((c) => {
+                  const ids = c.district_ids || [];
+                  const names = c.district_names || [];
+                  ids.forEach((did, idx) => {
+                    if (did && !distMap.has(String(did))) {
+                      distMap.set(String(did), {
+                        text: names[idx] || String(did),
+                        value: String(did)
+                      });
+                    }
+                  });
+                });
+                return [
+                  { text: "All Districts", value: "ALL" },
+                  ...Array.from(distMap.values())
+                ];
+              })()}
+              value={districtFilter}
+              onChange={(val) => setDistrictFilter(val)}
+            />
+          </div>
+
+          {(warehouseFilter || stateFilters.length > 0 || clusterFilter || districtFilter) && (
+            <button
+              type="button"
+              onClick={() => {
+                setWarehouseFilter("");
+                setStateFilters([]);
+                setClusterFilter("");
+                setDistrictFilter("");
+              }}
+              className="px-3 py-2 rounded-lg border border-border bg-surface-hover hover:bg-border/60 text-xs font-semibold text-text-secondary transition cursor-pointer"
+            >
+              Clear Filter
+            </button>
+          )}
+        </div>
+      )}
+
+      {activeTab === "particular_epc" ? (
+        <ParticularEpcCouponsTab
+          stateFilterIds={stateFilters}
+          clusterFilter={clusterFilter}
+          districtFilter={districtFilter}
+          onCreatePersonalOffer={handleOpenPersonalOffer}
+          refreshTrigger={subtabRefreshTrigger}
+        />
+      ) : activeTab === "welcome" ? (
+        <WelcomeProfileCouponsTab
+          stateFilterIds={stateFilters}
+          clusterFilter={clusterFilter}
+          districtFilter={districtFilter}
+          onCreateWelcomeOffer={handleOpenWelcomeOffer}
+          onEditOffer={handleOpenEdit}
+          onDeleteOffer={handleDelete}
+          refreshTrigger={subtabRefreshTrigger}
+        />
+      ) : activeTab === "dashboard" ? (
+        dashboardLoading ? (
+          <Loader text="Loading coupon performance..." />
+        ) : dashboardStats ? (
+          <div className="space-y-6">
+            <div className="grid grid-cols-2 md:grid-cols-6 gap-4">
+              {[
+                { label: "Total Coupons", val: dashboardStats.summary?.total_coupons ?? 0 },
+                { label: "Active / Scheduled", val: `${dashboardStats.summary?.active_coupons ?? 0} / ${dashboardStats.summary?.scheduled_coupons ?? 0}` },
+                { label: "Expired / Disabled", val: `${dashboardStats.summary?.expired_coupons ?? 0} / ${dashboardStats.summary?.disabled_coupons ?? 0}` },
+                { label: "Redemptions / Orders", val: `${dashboardStats.summary?.total_redemptions ?? 0} / ${dashboardStats.summary?.orders_generated ?? 0}` },
+                { label: "Total Discount Given", val: `₹${Number(dashboardStats.summary?.total_discount_given || 0).toLocaleString("en-IN")}` },
+                { label: "Revenue (Conv. Rate)", val: `₹${Number(dashboardStats.summary?.revenue_generated || 0).toLocaleString("en-IN")} (${dashboardStats.summary?.conversion_rate ?? 0}%)` }
+              ].map((kpi) => (
+                <div key={kpi.label} className="bg-surface p-4 rounded-xl border border-border shadow-xs">
+                  <div className="text-xs font-semibold text-text-secondary uppercase">{kpi.label}</div>
+                  <div className="text-lg font-bold text-text-primary mt-1">{kpi.val}</div>
+                </div>
+              ))}
+            </div>
+
+            <div className="bg-surface rounded-xl border border-border shadow-sm overflow-hidden">
+              <div className="px-6 py-4 border-b border-border font-bold text-text-primary">
+                All Coupons & Offers Performance ({(dashboardStats.coupons || []).length})
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="bg-surface-hover border-b border-border text-xs font-bold text-text-secondary uppercase">
+                      <th className="px-6 py-3">Offer / Coupon</th>
+                      <th className="px-6 py-3">Code</th>
+                      <th className="px-6 py-3">Discount</th>
+                      <th className="px-6 py-3">Usage</th>
+                      <th className="px-6 py-3">Discount Given</th>
+                      <th className="px-6 py-3">Revenue</th>
+                      <th className="px-6 py-3">Validity</th>
+                      <th className="px-6 py-3">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {(dashboardStats.coupons || []).length === 0 ? (
+                      <tr><td colSpan="8" className="text-center py-6 text-text-secondary">No coupons or offers created yet.</td></tr>
+                    ) : (
+                      dashboardStats.coupons.map((c) => (
+                        <tr key={c._id}>
+                          <td className="px-6 py-3 font-medium">
+                            {c.offer_name}
+                            <span className="ml-2 text-[11px] uppercase px-2 py-0.5 rounded-full bg-surface-hover text-text-secondary">{c.offer_type}</span>
+                          </td>
+                          <td className="px-6 py-3 font-mono font-bold text-primary">{c.coupon_code || "—"}</td>
+                          <td className="px-6 py-3">
+                            {c.discount_type === "percent" ? `${c.discount_value}%` : `₹${c.discount_value}`}
+                          </td>
+                          <td className="px-6 py-3">{c.used_count} / {c.total_usage_limit || "∞"}</td>
+                          <td className="px-6 py-3">₹{Number(c.total_discount_given || 0).toLocaleString("en-IN")}</td>
+                          <td className="px-6 py-3">₹{Number(c.total_revenue_generated || 0).toLocaleString("en-IN")}</td>
+                          <td className="px-6 py-3 text-xs text-text-secondary">
+                            {c.start_date ? new Date(c.start_date).toLocaleDateString() : "—"} → {c.end_date ? new Date(c.end_date).toLocaleDateString() : "—"}
+                          </td>
+                          <td className="px-6 py-3">
+                            <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold capitalize ${
+                              c.effective_status === "active"
+                                ? "bg-emerald-100 text-emerald-700"
+                                : c.effective_status === "scheduled"
+                                ? "bg-blue-100 text-blue-700"
+                                : c.effective_status === "expired"
+                                ? "bg-amber-100 text-amber-700"
+                                : "bg-slate-100 text-slate-600"
+                            }`}>
+                              {c.effective_status}
+                            </span>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div className="bg-surface rounded-xl border border-border shadow-sm overflow-hidden">
+              <div className="px-6 py-4 border-b border-border font-bold text-text-primary">
+                Campaign-wise Coupon Distribution
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="bg-surface-hover border-b border-border text-xs font-bold text-text-secondary uppercase">
+                      <th className="px-6 py-3">Campaign</th>
+                      <th className="px-6 py-3">Coupon Code</th>
+                      <th className="px-6 py-3">Sent / Delivered</th>
+                      <th className="px-6 py-3">Redemptions</th>
+                      <th className="px-6 py-3">Revenue</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {(dashboardStats.campaign_distribution || []).length === 0 ? (
+                      <tr><td colSpan="5" className="text-center py-6 text-text-secondary">No coupon campaigns found yet.</td></tr>
+                    ) : (
+                      dashboardStats.campaign_distribution.map((row) => (
+                        <tr key={row.campaign_id}>
+                          <td className="px-6 py-3 font-medium">{row.campaign_name} <span className="text-xs text-text-secondary">({row.campaign_code})</span></td>
+                          <td className="px-6 py-3 font-mono font-bold text-primary">{row.coupon_code}</td>
+                          <td className="px-6 py-3">{row.sent} / {row.delivered}</td>
+                          <td className="px-6 py-3">{row.redemptions}</td>
+                          <td className="px-6 py-3">₹{Number(row.revenue_generated || 0).toLocaleString("en-IN")}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        ) : null
+      ) : (
+        <>
+
+      {/* Master Table */}
 
       {loading ? (
         <Loader text="Loading offers..." />
@@ -365,10 +1033,10 @@ export default function OffersManagement() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border text-sm">
-                {!clusterFilter ? (
+                {!warehouseFilter ? (
                   <tr>
                     <td colSpan="7" className="text-center py-8 text-text-secondary">
-                      Please select a State and Cluster first to view and manage promotional offers.
+                      Please select a Warehouse first to view and manage promotional offers.
                     </td>
                   </tr>
                 ) : offers.length === 0 ? (
@@ -452,6 +1120,8 @@ export default function OffersManagement() {
           </div>
         </div>
       )}
+        </>
+      )}
 
       {/* Modal Form */}
       {showModal && (
@@ -469,6 +1139,20 @@ export default function OffersManagement() {
               </button>
             </div>
             <form onSubmit={handleSubmit} className="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
+              {personalOfferContext && (
+                <div className="p-3 rounded-xl bg-primary-soft border border-primary/30 text-xs space-y-1">
+                  <div className="font-bold text-primary">
+                    Personal Offer for: {personalOfferContext.epc_name}
+                  </div>
+                  <div className="text-text-secondary">
+                    Phone: {personalOfferContext.whatsapp || "—"} • Email: {personalOfferContext.email || "—"}
+                  </div>
+                  <div className="text-text-secondary">
+                    Cart: {(personalOfferContext.cart_items || []).map((i) => `${i.kit_name} (Qty: ${i.qty})`).join(", ")} • Total: ₹{Number(personalOfferContext.cart_subtotal || 0).toLocaleString("en-IN")}
+                  </div>
+                </div>
+              )}
+
               <CustomInput
                 label={getOfferNameLabel()}
                 type="text"
@@ -481,14 +1165,16 @@ export default function OffersManagement() {
               <div className="grid grid-cols-2 gap-4">
                 <Dropdown
                   label="Offer Type *"
-                  disabled={!!editingId}
+                  disabled={!!editingId || !!personalOfferContext}
                   options={[
                     { text: "Discount Kit", value: "discount" },
                     { text: "Sales Day Offer", value: "sales_day" },
                     { text: "Buy Pack Offer", value: "bundle" },
-                    { text: "Coupon Code", value: "coupon" }
+                    { text: "Coupon Code", value: "coupon" },
+                    { text: "Welcome Offer (Cluster / State)", value: "welcome_offer" },
+                    { text: "Profile Completion Coupon", value: "profile_completion_coupon" }
                   ]}
-                  value={formData.offer_type}
+                  value={formData.offer_type === 'welcome_coupon' ? 'profile_completion_coupon' : formData.offer_type}
                   onChange={(val) => {
                     let priority = 4;
                     let discount_type = formData.discount_type;
@@ -497,7 +1183,7 @@ export default function OffersManagement() {
                       priority = 2;
                       discount_type = 'flat';
                     }
-                    else if (val === 'coupon') priority = 3;
+                    else if (['coupon', 'welcome_offer', 'profile_completion_coupon'].includes(val)) priority = 3;
 
                     setFormData(prev => ({
                       ...prev,
@@ -531,7 +1217,7 @@ export default function OffersManagement() {
                   required
                 />
 
-                {formData.offer_type === 'coupon' && (
+                {['coupon', 'welcome_offer', 'profile_completion_coupon', 'welcome_coupon'].includes(formData.offer_type) && (
                   <CustomInput
                     label="Coupon Code *"
                     type="text"
@@ -564,49 +1250,335 @@ export default function OffersManagement() {
                   required
                 />
               </div>
+              {!personalOfferContext && (
+                <Dropdown
+                  label="Region / Platform Applicability"
+                  value={formData.region_scope || "pan_platform"}
+                  onChange={(val) => setFormData((prev) => ({ ...prev, region_scope: val }))}
+                  options={[
+                    { text: "All Over Platform (All Regions / Pan-Country)", value: "pan_platform" },
+                    { text: "Selected Filter Location Only (Warehouse / States / Cluster)", value: "selected_filter" }
+                  ]}
+                />
+              )}
+
               <div>
                 <MultiSelectDropdownWithSearchInput
-                  label="Products Applicable (Leave empty for all kits)"
-                  placeholder="Select applicable combo kits..."
-                  options={comboKits.map(kit => ({
-                    text: kit.name,
-                    value: kit.id || kit._id
-                  }))}
-                  values={formData.products_applicable || []}
+                  label={
+                    personalOfferContext
+                      ? "Products Applicable (Locked to EPC's Cart Kit)"
+                      : "Products Applicable (Select All Kits or specific kits)"
+                  }
+                  placeholder="All Kits (Pan-Platform) or select specific kits..."
+                  options={(() => {
+                    const map = new Map();
+                    if (!personalOfferContext) {
+                      map.set("ALL_KITS", { text: "All Kits (All Over Platform)", value: "ALL_KITS" });
+                    }
+                    comboKits.forEach((kit) => {
+                      const val = String(kit.id || kit._id);
+                      map.set(val, { text: `${kit.name} (${kit.capacity || 1} kW)`, value: val });
+                    });
+                    (personalOfferContext?.cart_items || []).forEach((ci) => {
+                      if (ci.kit_id && !map.has(String(ci.kit_id))) {
+                        map.set(String(ci.kit_id), {
+                          text: `${ci.kit_name}${ci.capacity_kw ? ` (${ci.capacity_kw} kW)` : ""}`,
+                          value: String(ci.kit_id)
+                        });
+                      }
+                    });
+                    return Array.from(map.values());
+                  })()}
+                  values={
+                    !personalOfferContext && (formData.products_applicable || []).length === 0
+                      ? ["ALL_KITS"]
+                      : (formData.products_applicable || []).map(String)
+                  }
+                  disabled={Boolean(personalOfferContext)}
                   onChange={(selectedValues) => {
+                    if (personalOfferContext) return;
+                    const hadAll = (formData.products_applicable || []).length === 0;
+                    const hasAllNow = selectedValues.includes("ALL_KITS");
+                    if (hasAllNow && !hadAll) {
+                      setFormData(prev => ({ ...prev, products_applicable: [] }));
+                      return;
+                    }
+                    const specific = selectedValues.filter((v) => v !== "ALL_KITS");
                     setFormData(prev => ({
                       ...prev,
-                      products_applicable: selectedValues
+                      products_applicable: specific
                     }));
                   }}
                 />
               </div>
 
-              {(formData.offer_type === 'sales_day' || formData.offer_type === 'bundle') && (
-                <div className="grid grid-cols-2 gap-4">
-                  {formData.offer_type === 'sales_day' && (
-                    <CustomInput
-                      label={getMaxQtyLabel()}
-                      type="number"
-                      name="max_qty"
-                      value={formData.max_qty}
-                      onChange={(e) => setFormData(prev => ({ ...prev, max_qty: e.target.value }))}
-                      placeholder="No Limit"
-                    />
-                  )}
+              {/* Order Tier (Loose / Bulk PO) + Live kW-wise MOQ Quick-Pick — hidden for Welcome Coupon with All Kits */}
+              {!(['profile_completion_coupon', 'welcome_coupon'].includes(formData.offer_type) && (formData.products_applicable || []).length === 0) && (
+              <div className="p-3 rounded-xl bg-surface-hover/60 border border-border space-y-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <Dropdown
+                    label="Order Type / Tier"
+                    disabled={Boolean(personalOfferContext)}
+                    value={formData.order_tier || "all"}
+                    onChange={(val) => setFormData(prev => ({ ...prev, order_tier: val }))}
+                    options={[
+                      { text: "All Orders (Loose & Bulk PO)", value: "all" },
+                      { text: "Bulk PO Orders Only", value: "bulk_po" },
+                      { text: "Loose Orders Only", value: "loose" }
+                    ]}
+                  />
+                  <CustomInput
+                    label="Min Order Qty (Kits) — Optional or pick MOQ"
+                    type="number"
+                    name="min_order_qty"
+                    value={formData.min_order_qty}
+                    onChange={(e) => setFormData(prev => ({ ...prev, min_order_qty: e.target.value }))}
+                    placeholder="1 (or pick MOQ below)"
+                  />
+                </div>
+                {(() => {
+                  const selectedIds = (formData.products_applicable || []).map(String);
+                  const targetKits = selectedIds.length > 0
+                    ? comboKits.filter((k) => selectedIds.includes(String(k.id || k._id)))
+                    : comboKits;
+                  const chips = [];
+                  const seen = new Set();
+                  targetKits.forEach((k) => {
+                    const kw = k.capacity || 1;
+                    if (k.loose_moq && !seen.has(`${kw}-loose-${k.loose_moq}`)) {
+                      seen.add(`${kw}-loose-${k.loose_moq}`);
+                      chips.push({ label: `${kw} kW Loose MOQ: ${k.loose_moq}`, qty: k.loose_moq, tier: 'loose' });
+                    }
+                    (k.bulk_po_quantities || []).forEach((q) => {
+                      if (q && !seen.has(`${kw}-bulk-${q}`)) {
+                        seen.add(`${kw}-bulk-${q}`);
+                        chips.push({ label: `${kw} kW Bulk PO: ${q}`, qty: q, tier: 'bulk_po' });
+                      }
+                    });
+                  });
+                  if (chips.length === 0) return null;
+                  return (
+                    <div>
+                      <div className="text-[11px] font-semibold text-text-secondary mb-1.5">
+                        Live Kit MOQ & Bulk PO Quantities (click to apply):
+                      </div>
+                      <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">
+                        {chips.map((c, i) => (
+                          <button
+                            key={i}
+                            type="button"
+                            onClick={() => setFormData(prev => ({
+                              ...prev,
+                              min_order_qty: String(c.qty),
+                              order_tier: c.tier
+                            }))}
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition cursor-pointer ${
+                              String(formData.min_order_qty) === String(c.qty)
+                                ? "bg-primary text-white border-primary"
+                                : "bg-surface text-text-primary border-border hover:border-primary"
+                            }`}
+                          >
+                            {c.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+              )}
 
-                  {formData.offer_type === 'bundle' && (
-                    <CustomInput
-                      label="Minimum Quantity to Buy *"
-                      type="number"
-                      name="max_qty"
-                      value={formData.max_qty || 5}
-                      onChange={(e) => setFormData(prev => ({ ...prev, max_qty: e.target.value }))}
-                      required
-                    />
-                  )}
+              {formData.offer_type === 'sales_day' && (
+                <div className="grid grid-cols-1 gap-4">
+                  <CustomInput
+                    label={getMaxQtyLabel()}
+                    type="number"
+                    name="max_qty"
+                    value={formData.max_qty}
+                    onChange={(e) => setFormData(prev => ({ ...prev, max_qty: e.target.value }))}
+                    placeholder="No Limit"
+                  />
                 </div>
               )}
+
+              {!(['profile_completion_coupon', 'welcome_coupon'].includes(formData.offer_type) && (formData.products_applicable || []).length === 0) && (
+              <div className="grid grid-cols-2 gap-4">
+                <CustomInput
+                  label="Min Order Value (₹)"
+                  type="number"
+                  name="min_order_value"
+                  value={formData.min_order_value}
+                  onChange={(e) => setFormData(prev => ({ ...prev, min_order_value: e.target.value }))}
+                  placeholder="0 (No minimum)"
+                />
+                <CustomInput
+                  label="Max Discount Cap (₹)"
+                  type="number"
+                  name="max_discount_cap"
+                  value={formData.max_discount_cap}
+                  onChange={(e) => setFormData(prev => ({ ...prev, max_discount_cap: e.target.value }))}
+                  placeholder="Optional cap"
+                />
+              </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <Dropdown
+                  label="Customer Eligibility"
+                  value={formData.customer_type}
+                  onChange={(val) => setFormData(prev => ({ ...prev, customer_type: val }))}
+                  options={[
+                    { text: "All Customers", value: "all" },
+                    { text: "EPC (All EPCs)", value: "epc" },
+                    { text: "Verified EPC", value: "verified_epc" },
+                    { text: "New EPC", value: "new_epc" },
+                    { text: "EPC Buyer", value: "epc_buyer" },
+                    { text: "Registered EPC (No GSTIN)", value: "registered_no_gstin" }
+                  ]}
+                />
+                <CustomInput
+                  label="Total Usage Limit"
+                  type="number"
+                  name="total_usage_limit"
+                  value={formData.total_usage_limit}
+                  onChange={(e) => setFormData(prev => ({ ...prev, total_usage_limit: e.target.value }))}
+                  placeholder="Unlimited"
+                />
+                <CustomInput
+                  label="Per-User Limit"
+                  type="number"
+                  name="per_user_limit"
+                  value={formData.per_user_limit}
+                  onChange={(e) => setFormData(prev => ({ ...prev, per_user_limit: e.target.value }))}
+                  placeholder="1"
+                />
+              </div>
+
+              {/* Recurring Multi-Channel Offer & Expiry Notifications */}
+              <div className="p-4 rounded-xl border border-border bg-surface-hover/40 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-sm font-semibold text-text-primary">Recurring EPC Notifications & Expiry Alerts</p>
+                    <p className="text-xs text-text-secondary">
+                      Notify eligible EPCs repeatedly about this coupon and upcoming expiry across selected channels.
+                    </p>
+                  </div>
+                  <ToggleButton
+                    checked={Boolean(formData.notification_settings?.enabled)}
+                    onChange={(val) =>
+                      setFormData((prev) => ({
+                        ...prev,
+                        notification_settings: {
+                          ...(prev.notification_settings || {}),
+                          enabled: val
+                        }
+                      }))
+                    }
+                  />
+                </div>
+
+                {formData.notification_settings?.enabled && (
+                  <div className="space-y-3 pt-2 border-t border-border">
+                    <div>
+                      <label className="block text-xs font-medium text-text-secondary mb-1.5">
+                        Notification Channels (Multi-Select)
+                      </label>
+                      <div className="flex flex-wrap gap-3">
+                        {[
+                          { key: "whatsapp", label: "WhatsApp" },
+                          { key: "email", label: "Email" },
+                          { key: "platform_profile", label: "Platform / EPC Profile" }
+                        ].map((ch) => {
+                          const selected = (formData.notification_settings?.channels || []).includes(ch.key);
+                          return (
+                            <label
+                              key={ch.key}
+                              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition ${
+                                selected
+                                  ? "border-primary bg-primary/10 text-primary"
+                                  : "border-border bg-surface text-text-secondary"
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={selected}
+                                onChange={() => {
+                                  setFormData((prev) => {
+                                    const current = prev.notification_settings?.channels || [];
+                                    const next = current.includes(ch.key)
+                                      ? current.filter((c) => c !== ch.key)
+                                      : [...current, ch.key];
+                                    return {
+                                      ...prev,
+                                      notification_settings: {
+                                        ...(prev.notification_settings || {}),
+                                        channels: next
+                                      }
+                                    };
+                                  });
+                                }}
+                              />
+                              <span>{ch.label}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <CustomInput
+                        label="Repeat Reminder Every (Days)"
+                        type="number"
+                        value={formData.notification_settings?.repeat_interval_days ?? 3}
+                        onChange={(e) =>
+                          setFormData((prev) => ({
+                            ...prev,
+                            notification_settings: {
+                              ...(prev.notification_settings || {}),
+                              repeat_interval_days: Math.max(1, Number(e.target.value) || 1)
+                            }
+                          }))
+                        }
+                      />
+                      <CustomInput
+                        label="Expiry Alert Days Before (comma-separated)"
+                        type="text"
+                        value={(formData.notification_settings?.expiry_alert_days_before || [7, 3, 1]).join(", ")}
+                        onChange={(e) => {
+                          const parsed = e.target.value
+                            .split(",")
+                            .map((s) => Number(s.trim()))
+                            .filter((n) => Number.isFinite(n) && n >= 0);
+                          setFormData((prev) => ({
+                            ...prev,
+                            notification_settings: {
+                              ...(prev.notification_settings || {}),
+                              expiry_alert_days_before: parsed
+                            }
+                          }));
+                        }}
+                        placeholder="7, 3, 1"
+                      />
+                    </div>
+
+                    <CustomInput
+                      label="Custom Reminder Message (Optional)"
+                      type="text"
+                      value={formData.notification_settings?.custom_message || ""}
+                      onChange={(e) =>
+                        setFormData((prev) => ({
+                          ...prev,
+                          notification_settings: {
+                            ...(prev.notification_settings || {}),
+                            custom_message: e.target.value
+                          }
+                        }))
+                      }
+                      placeholder="Leave blank to auto-include Offer Name, Code & Days Left"
+                    />
+                  </div>
+                )}
+              </div>
 
               <div className="flex items-center gap-8 pt-2">
                  <div className="flex items-center gap-2">

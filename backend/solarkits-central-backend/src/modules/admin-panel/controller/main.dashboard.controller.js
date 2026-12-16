@@ -119,6 +119,12 @@ const BDE_LEAD_SELECT =
 const EPC_QUOTE_SELECT =
   'territory.state_name territory.district_name total_kw kit_capacity_kw quantity total_amount_paise combo_kit_id combo_kit_snapshot.name status lost_reason created_at';
 
+// Know My Margin (epc_self_service) quotes are self-service estimations, not commercial sales/demand.
+const COMMERCIAL_QUOTE_FILTER = {
+  deleted_at: null,
+  quote_source: { $ne: 'epc_self_service' },
+};
+
 const EPC_ORDER_SELECT =
   'epc_id customer_phone order_status grand_total_paise offline_payment.verification_status offline_payment.amount_paid order_load_metrics.total_kw is_trial_order order_type delivery_address.state_name delivery_address.district_name delivery_address.contact_phone items.combo_kit_id items.kit_id items.item_name items.name items.quantity items.kit_capacity_kw items.capacity_kw items.capacity items.cost_price_paise items.total_price_paise items.unit_price_paise payment_milestones created_at';
 
@@ -669,14 +675,21 @@ const computeOverviewKpis = ({
     return total;
   };
 
-  const currQuoteKw = currQuotes.reduce(
+  const activeCurrQuotes = currQuotes.filter(
+    (q) => !['cancelled', 'rejected', 'expired'].includes(String(q.status || '').toLowerCase())
+  );
+  const currQuoteKw = activeCurrQuotes.reduce(
     (sum, q) => sum + (q.total_kw || (q.kit_capacity_kw || 0) * (q.quantity || 1) || 0),
     0
   );
+  const currLeadKw = sumLeadKw(currLeads);
   const currOrderKw = currEffectiveOrders.reduce((sum, o) => sum + (o.order_load_metrics?.total_kw || 0), 0);
-  const currEstimatedKw = Math.round(currQuoteKw + currOrderKw + sumLeadKw(currLeads));
+  const currEstimatedKw = Math.round(currQuoteKw + currOrderKw + currLeadKw);
 
-  const prevQuoteKw = prevQuotes.reduce(
+  const activePrevQuotes = prevQuotes.filter(
+    (q) => !['cancelled', 'rejected', 'expired'].includes(String(q.status || '').toLowerCase())
+  );
+  const prevQuoteKw = activePrevQuotes.reduce(
     (sum, q) => sum + (q.total_kw || (q.kit_capacity_kw || 0) * (q.quantity || 1) || 0),
     0
   );
@@ -830,6 +843,7 @@ const computeOverviewKpis = ({
       current: currEstimatedKw,
       previous: prevEstimatedKw,
       format: 'kw',
+      meta: `Quotes: ${Math.round(currQuoteKw)} kW • Leads: ${Math.round(currLeadKw)} kW • Orders: ${Math.round(currOrderKw)} kW`,
       ...calcPctChange(currEstimatedKw, prevEstimatedKw),
       sectionKey: 'quotes',
     },
@@ -1371,6 +1385,7 @@ const computeKitDemand = (quotes, orders, configuredKits) => {
 
 const computeGeographyAnalytics = ({
   states,
+  districtsMaster = [],
   rawEpcs,
   leads,
   orders,
@@ -1384,6 +1399,43 @@ const computeGeographyAnalytics = ({
 }) => {
   const orderStats = precomputedOrderStats || buildEpcOrderStats(orders, activeEpcDays);
   const epcs = filterEpcsByStatus(rawEpcs, epcStatus, orderStats);
+
+  // Build canonical district lookup from GeoLevel2 + GeoLevel1 so dirty/duplicate strings never pollute the map
+  const stateIdToName = new Map();
+  (states || []).forEach((s) => {
+    const nm = normalizeStateName(s.name || s.state_name);
+    if (s._id && nm) stateIdToName.set(String(s._id), nm);
+  });
+  const distByStateMap = new Map();
+  const globalDistMap = new Map();
+  (districtsMaster || []).forEach((dm) => {
+    const canonical = String(dm.name || dm.district_name || '').trim();
+    if (!canonical) return;
+    const key = canonical.toLowerCase();
+    const stName = normalizeStateName(dm.state_name) || stateIdToName.get(String(dm.level_1 || dm.state_id || '')) || '';
+    if (stName) {
+      if (!distByStateMap.has(stName)) distByStateMap.set(stName, new Map());
+      distByStateMap.get(stName).set(key, canonical);
+    }
+    if (!globalDistMap.has(key)) globalDistMap.set(key, canonical);
+  });
+
+  const normalizeDistrictForState = (stName, rawDist) => {
+    const raw = String(rawDist || '').trim();
+    if (!raw || /^\d+$/.test(raw) || raw.length < 2) return 'Other / Unmapped';
+    const stateLookup = distByStateMap.get(stName);
+    const lower = raw.toLowerCase().replace(/\s+/g, ' ').trim();
+    if (stateLookup?.has(lower)) return stateLookup.get(lower);
+    // Strip trailing state name (e.g. "alwar rajasthan" -> "alwar")
+    if (stName && stName !== 'Other') {
+      const stripped = lower.replace(new RegExp(`\\s*,?\\s*${stName.toLowerCase()}$`, 'i'), '').trim();
+      if (stripped && stateLookup?.has(stripped)) return stateLookup.get(stripped);
+    }
+    if (globalDistMap.has(lower)) return globalDistMap.get(lower);
+    // If master districts exist for this state, group unrecognized garbage into Other / Unmapped
+    if (stateLookup && stateLookup.size > 0) return 'Other / Unmapped';
+    return raw.replace(/\b\w/g, (c) => c.toUpperCase());
+  };
 
   const stateMap = {};
   const createStateBucket = (name, code) => ({
@@ -1434,7 +1486,7 @@ const computeGeographyAnalytics = ({
 
   epcs.forEach((e) => {
     const s = normalizeStateName(e.state_name) || 'Other';
-    const d = (e.district_name || 'Other').trim();
+    const d = normalizeDistrictForState(s, e.district_name);
     const dist = ensureDistrict(s, d);
     stateMap[s].registeredEpcs += 1;
     dist.registeredEpcs += 1;
@@ -1463,7 +1515,7 @@ const computeGeographyAnalytics = ({
       if (!id.state_name && !id.district_name && !id.city_name) return;
       if (id.country_name && !/^india$/i.test(String(id.country_name).trim())) return;
       const s = normalizeStateName(id.state_name) || 'Other';
-      const d = (id.district_name || id.city_name || 'Other').trim();
+      const d = normalizeDistrictForState(s, id.district_name || id.city_name);
       const cnt = Number(g.count) || 0;
       const dist = ensureDistrict(s, d);
       stateMap[s].visitors += cnt;
@@ -1474,7 +1526,7 @@ const computeGeographyAnalytics = ({
       if (!v.state_name && !v.district_name && !v.city_name) return;
       if (v.country_name && !/^india$/i.test(String(v.country_name).trim())) return;
       const s = normalizeStateName(v.state_name) || 'Other';
-      const d = (v.district_name || v.city_name || 'Other').trim();
+      const d = normalizeDistrictForState(s, v.district_name || v.city_name);
       const dist = ensureDistrict(s, d);
       stateMap[s].visitors += 1;
       dist.visitors += 1;
@@ -1483,7 +1535,7 @@ const computeGeographyAnalytics = ({
 
   leads.forEach((l) => {
     const s = normalizeStateName(l.state_name) || 'Other';
-    const d = (l.district_name || 'Other').trim();
+    const d = normalizeDistrictForState(s, l.district_name);
     const dist = ensureDistrict(s, d);
     stateMap[s].enquiries += 1;
     dist.enquiries += 1;
@@ -1491,7 +1543,7 @@ const computeGeographyAnalytics = ({
 
   orders.forEach((o) => {
     const s = normalizeStateName(o.delivery_address?.state_name) || 'Other';
-    const d = (o.delivery_address?.district_name || 'Other').trim();
+    const d = normalizeDistrictForState(s, o.delivery_address?.district_name);
     const rev = Math.round((o.grand_total_paise || 0) / 100);
     const kw =
       o.order_load_metrics?.total_kw ||
@@ -2807,7 +2859,7 @@ exports.get_dashboard_summary = async (req, res) => {
           EpcLead.find({}, EPC_LEAD_SELECT).lean().catch(() => []),
           WebsiteEpcLead.find({}, 'state_name district_name created_at').lean().catch(() => []),
           BDELead.find(buildDateMatch('created_at', prevStart, currentEnd), BDE_LEAD_SELECT).lean().catch(() => []),
-          EpcQuote.find({}, EPC_QUOTE_SELECT).lean().catch(() => []),
+          EpcQuote.find(COMMERCIAL_QUOTE_FILTER, EPC_QUOTE_SELECT).lean().catch(() => []),
           EpcOrder.find(
             {
               $or: [
@@ -2943,8 +2995,10 @@ exports.get_dashboard_summary = async (req, res) => {
           currOrdersAllGeo.filter((o) => o.order_status !== 'cancelled'),
           configuredKits
         );
+        const geoDistricts = await GeoLevel2.find({ is_active: { $ne: false } }, 'name district_name level_1 state_id state_name').lean().catch(() => []);
         const geography = computeGeographyAnalytics({
           states: geoStates,
+          districtsMaster: geoDistricts,
           rawEpcs: geoEpcs,
           leads: geoLeadsAllTime,
           orders: geoOrdersNonArchived,
@@ -3065,13 +3119,19 @@ exports.get_overview_kpis = async (req, res) => {
         .lean()
         .catch(() => []),
       EpcQuote.find(
-        applyGeoQuery(buildDateMatch('created_at', currentStart, currentEnd), state, district, 'territory.state_name', 'territory.district_name'),
+        {
+          ...COMMERCIAL_QUOTE_FILTER,
+          ...applyGeoQuery(buildDateMatch('created_at', currentStart, currentEnd), state, district, 'territory.state_name', 'territory.district_name'),
+        },
         EPC_QUOTE_SELECT
       )
         .lean()
         .catch(() => []),
       EpcQuote.find(
-        applyGeoQuery(buildDateMatch('created_at', prevStart, prevEnd), state, district, 'territory.state_name', 'territory.district_name'),
+        {
+          ...COMMERCIAL_QUOTE_FILTER,
+          ...applyGeoQuery(buildDateMatch('created_at', prevStart, prevEnd), state, district, 'territory.state_name', 'territory.district_name'),
+        },
         EPC_QUOTE_SELECT
       )
         .lean()
@@ -3220,7 +3280,7 @@ exports.get_sales_pipeline = async (req, res) => {
     const [bdeLeads, epcLeads, epcQuotes, epcOrders] = await Promise.all([
       BDELead.find(match, BDE_LEAD_SELECT).lean().catch(() => []),
       EpcLead.find(match, EPC_LEAD_SELECT).lean().catch(() => []),
-      EpcQuote.find(buildDateMatch('created_at', currentStart, currentEnd), 'lost_reason').lean().catch(() => []),
+      EpcQuote.find({ ...COMMERCIAL_QUOTE_FILTER, ...buildDateMatch('created_at', currentStart, currentEnd) }, 'lost_reason').lean().catch(() => []),
       EpcOrder.find(buildDateMatch('created_at', currentStart, currentEnd), 'is_trial_order order_type order_status')
         .lean()
         .catch(() => []),
@@ -3252,7 +3312,7 @@ exports.get_conversion_analytics = async (req, res) => {
       EpcLead.find(buildDateMatch('created_at', currentStart, currentEnd), 'lead_status gst_verified')
         .lean()
         .catch(() => []),
-      EpcQuote.find(buildDateMatch('created_at', currentStart, currentEnd), '_id').lean().catch(() => []),
+      EpcQuote.find({ ...COMMERCIAL_QUOTE_FILTER, ...buildDateMatch('created_at', currentStart, currentEnd) }, '_id').lean().catch(() => []),
       EpcOrder.find(
         { ...buildDateMatch('created_at', currentStart, currentEnd), order_status: { $ne: 'cancelled' } },
         'order_status'
@@ -3289,7 +3349,7 @@ exports.get_kit_demand = async (req, res) => {
     const { currentStart, currentEnd } = getDateRanges(dateRange, startDate, endDate);
 
     const [quotes, orders, configuredKits] = await Promise.all([
-      EpcQuote.find(buildDateMatch('created_at', currentStart, currentEnd), EPC_QUOTE_SELECT).lean().catch(() => []),
+      EpcQuote.find({ ...COMMERCIAL_QUOTE_FILTER, ...buildDateMatch('created_at', currentStart, currentEnd) }, EPC_QUOTE_SELECT).lean().catch(() => []),
       EpcOrder.find(
         { ...buildDateMatch('created_at', currentStart, currentEnd), order_status: { $ne: 'cancelled' } },
         'items.combo_kit_id items.item_name items.name items.quantity'
@@ -3318,8 +3378,9 @@ exports.get_geography_analytics = async (req, res) => {
     const archivedEpcSet = new Set(archivedEpcIds.map(String));
     const effectiveActiveEpcDays = await resolveActiveEpcDays(queryActiveEpcDays);
 
-    const [states, leads, allNonCancelledOrders, visits] = await Promise.all([
+    const [states, districtsMaster, leads, allNonCancelledOrders, visits] = await Promise.all([
       getCachedGeoStates(force),
+      GeoLevel2.find({ is_active: { $ne: false } }, 'name district_name level_1 state_id state_name').lean().catch(() => []),
       EpcLead.find(applyGeoQuery({}, state, district), 'state_name district_name lead_status').lean().catch(() => []),
       EpcOrder.find(
         { order_status: { $ne: 'cancelled' }, epc_id: { $nin: archivedEpcIds } },
@@ -3347,6 +3408,7 @@ exports.get_geography_analytics = async (req, res) => {
     return res.status(200).json(
       computeGeographyAnalytics({
         states,
+        districtsMaster,
         rawEpcs,
         leads,
         orders,
@@ -3707,7 +3769,7 @@ exports.get_drill_down_records = async (req, res) => {
       });
     } else if (section === 'quotes' || section === 'demand' || kpiId === 'total_quotations' || kpiId === 'estimated_kit_demand') {
       const archivedEpcIds = await getCachedArchivedEpcIds(isForceRefresh(req.query));
-      const q = { ...buildDateMatch('created_at', currentStart, currentEnd), deleted_at: null };
+      const q = { ...COMMERCIAL_QUOTE_FILTER, ...buildDateMatch('created_at', currentStart, currentEnd) };
       if (archivedEpcIds.length > 0) {
         q.epc_id = { $nin: archivedEpcIds };
       }
@@ -3804,7 +3866,7 @@ exports.get_insights_ai = async (req, res) => {
         .lean()
         .catch(() => []),
       EpcQuote.find(
-        { status: { $nin: ['cancelled', 'lost', 'expired', 'converted'] } },
+        { ...COMMERCIAL_QUOTE_FILTER, status: { $nin: ['cancelled', 'lost', 'expired', 'converted'] } },
         'territory kit_capacity_kw total_kw quantity total_amount_paise combo_kit_id created_at status combo_kit_snapshot items'
       )
         .lean()

@@ -17,7 +17,12 @@ import {
   FaFileExcel,
   FaFileCsv,
   FaTimes,
-  FaCheck
+  FaCheck,
+  FaEdit,
+  FaTrash,
+  FaExclamationTriangle,
+  FaTable,
+  FaThLarge
 } from "react-icons/fa";
 import DropdownWithSearchInput from "@/components/DropdownWithSearchInput";
 import SearchInputWithDropdown from "@/components/SearchInputWithDropdown";
@@ -34,7 +39,14 @@ import { FiChevronLeft, FiChevronRight, FiChevronsLeft, FiChevronsRight } from "
 import RenderIfPermission, { useHasPermission } from "@/components/PermissionCheck";
 import PageHeader from "@/components/PageHeader";
 import Pagination from "@/components/Pagination";
-import readXlsxFile from "read-excel-file";
+import {
+  parseLocationFile,
+  autoDetectColumnMapping,
+  normalizeAndValidateRows,
+  validateGeoName,
+  validateCoordinates,
+  validatePincode,
+} from "./geoBulkUtils";
 
 export default function ActiveStates({ moduleUniqueId }) {
   const hasEditPermission = useHasPermission({ requiredUniqueId: moduleUniqueId, permission: "edit" });
@@ -61,6 +73,7 @@ export default function ActiveStates({ moduleUniqueId }) {
     onConfirm: null,
   });
   const [deactivateOTP, setDeactivateOTP] = useState(null);
+  const [statusModal, setStatusModal] = useState(null); // 'activate' | 'deactivate' | null
 
   // Bulk Upload Modal state
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
@@ -76,9 +89,34 @@ export default function ActiveStates({ moduleUniqueId }) {
     lng: ''
   });
   const [parsedData, setParsedData] = useState([]);
-  const [uploadStats, setUploadStats] = useState({ total: 0, states: 0, districts: 0, pincodes: 0 });
+  const [rejectedRows, setRejectedRows] = useState([]);
+  const [uploadStats, setUploadStats] = useState({ total: 0, states: 0, districts: 0, pincodes: 0, rejected: 0 });
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState(null);
+
+  // Add / Edit State Modal
+  const [stateModal, setStateModal] = useState({
+    isOpen: false,
+    mode: "add",
+    id: null,
+    name: "",
+    lat: "",
+    lng: "",
+    expected_districts_count: "",
+    expected_pincodes_count: "",
+    pincodesText: "",
+  });
+  const [savingState, setSavingState] = useState(false);
+
+  // View mode ('cards' | 'table') & State Districts Table Modal
+  const [viewMode, setViewMode] = useState("cards");
+  const [districtsTableModal, setDistrictsTableModal] = useState({
+    isOpen: false,
+    stateObj: null,
+    districts: [],
+    loading: false,
+    search: "",
+  });
 
   const API_URL = import.meta.env.VITE_API_URL;
   const dispatch = useDispatch();
@@ -108,7 +146,7 @@ export default function ActiveStates({ moduleUniqueId }) {
       try {
         setLoading(true);
         const res = await axios.post(
-          `${API_URL}/geolocation/states?unique_id=${moduleUniqueId}&req_for=view`,
+          `${API_URL}/geolocation/states?unique_id=${moduleUniqueId}&req_for=view&refresh=true`,
           { country_id: country.id },
           { headers: { ...authHeaderObj() } }
         );
@@ -143,7 +181,7 @@ export default function ActiveStates({ moduleUniqueId }) {
       setLoading(true);
       setError(null);
       const res = await axios.post(
-        `${API_URL}/geolocation/states?unique_id=${moduleUniqueId}&req_for=view`,
+        `${API_URL}/geolocation/states?unique_id=${moduleUniqueId}&req_for=view&refresh=true`,
         { country_id: country.id },
         { headers: { ...authHeaderObj() } }
       );
@@ -280,72 +318,21 @@ export default function ActiveStates({ moduleUniqueId }) {
     document.body.removeChild(link);
   };
 
-  // Intelligent fuzzy auto-detector for column headers
-  const autoDetectColumnMapping = (headers) => {
-    const findHeader = (patterns) => {
-      for (const pat of patterns) {
-        const found = headers.find(h => {
-          const cleanH = (h || '').toString().trim().toLowerCase().replace(/[^a-z0-9]/g, '');
-          const cleanPat = pat.toLowerCase().replace(/[^a-z0-9]/g, '');
-          return cleanH === cleanPat || cleanH.includes(cleanPat);
-        });
-        if (found) return found;
-      }
-      return '';
-    };
-
-    return {
-      state: findHeader(['state', 'statename', 'state_name', 'st_name', 'state_ut', 'state / ut', 'province', 'region']) || '',
-      district: findHeader(['district', 'districtname', 'district_name', 'dist_name', 'dist', 'district name', 'county']) || '',
-      pincode: findHeader(['pincode', 'pin_code', 'pin code', 'pin', 'postal_code', 'postalcode', 'zip', 'zipcode', 'postcode']) || '',
-      locality: findHeader(['office_name', 'officename', 'locality', 'area', 'city', 'taluk', 'tehsil', 'subdistrict', 'village', 'place', 'location']) || '',
-      lat: findHeader(['latitude', 'lat', 'latitude_deg', 'lat_deg', 'y', 'gps_lat']) || '',
-      lng: findHeader(['longitude', 'long', 'lng', 'lon', 'longitude_deg', 'lng_deg', 'x', 'gps_lng']) || ''
-    };
-  };
-
-  // Normalizes rows using active mapping
-  const normalizeRowsWithMapping = (rows, mapping) => {
-    if (!rows || rows.length === 0) return [];
-    return rows.map(r => {
-      const state = (mapping.state && r[mapping.state] !== undefined ? r[mapping.state] : '').toString().trim();
-      const district = (mapping.district && r[mapping.district] !== undefined ? r[mapping.district] : '').toString().trim();
-      const pincode = (mapping.pincode && r[mapping.pincode] !== undefined ? r[mapping.pincode] : '').toString().trim();
-      const locality = (mapping.locality && r[mapping.locality] !== undefined ? r[mapping.locality] : '').toString().trim();
-      const rawLat = mapping.lat && r[mapping.lat] !== undefined ? r[mapping.lat] : '';
-      const rawLng = mapping.lng && r[mapping.lng] !== undefined ? r[mapping.lng] : '';
-
-      return {
-        state,
-        district,
-        pincode,
-        locality,
-        lat: rawLat !== '' && !isNaN(Number(rawLat)) ? Number(rawLat) : 0,
-        lng: rawLng !== '' && !isNaN(Number(rawLng)) ? Number(rawLng) : 0
-      };
-    }).filter(r => r.state && r.district);
-  };
-
   // Handles manual change of column mapping dropdown
   const handleMappingChange = (field, selectedHeader) => {
     const updated = { ...columnMapping, [field]: selectedHeader };
     setColumnMapping(updated);
     if (rawFileRows.length > 0) {
-      const normalized = normalizeRowsWithMapping(rawFileRows, updated);
-      setParsedData(normalized);
-      const uniqueStates = new Set(normalized.map(r => r.state.toLowerCase())).size;
-      const uniqueDistricts = new Set(normalized.map(r => `${r.state.toLowerCase()}-${r.district.toLowerCase()}`)).size;
-      const uniquePincodes = new Set(normalized.filter(r => r.pincode).map(r => r.pincode)).size;
-      setUploadStats({
-        total: normalized.length,
-        states: uniqueStates,
-        districts: uniqueDistricts,
-        pincodes: uniquePincodes
+      const { validRows, rejectedRows: rejected, stats } = normalizeAndValidateRows(rawFileRows, updated, {
+        iso2: country?.iso2 || "IN",
       });
+      setParsedData(validRows);
+      setRejectedRows(rejected);
+      setUploadStats(stats);
     }
   };
 
-  // ✅ Parse uploaded Excel / CSV
+  // ✅ Parse uploaded Excel / CSV using shared RFC-4180 + validation utility
   const handleFileChange = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -354,99 +341,42 @@ export default function ActiveStates({ moduleUniqueId }) {
       setUploadError(null);
       setUploadFile(file);
 
-      const fileName = file.name.toLowerCase();
-      let rawRows = [];
-      let headers = [];
-
-      if (fileName.endsWith('.xlsx') || fileName.endsWith('.xls')) {
-        const rows = await readXlsxFile(file);
-        if (!rows || rows.length < 2) {
-          throw new Error("Excel file is empty or does not contain data rows.");
-        }
-        headers = rows[0].map(h => (h || '').toString().trim());
-        rawRows = rows.slice(1).map(r => {
-          const obj = {};
-          headers.forEach((h, idx) => {
-            obj[h] = r[idx] !== null && r[idx] !== undefined ? r[idx] : '';
-          });
-          return obj;
-        });
-      } else if (fileName.endsWith('.csv') || fileName.endsWith('.txt')) {
-        const text = await file.text();
-        const lines = text.split(/\r\n|\n/).filter(line => line.trim().length > 0);
-        if (lines.length < 2) {
-          throw new Error("CSV file is empty or does not contain data rows.");
-        }
-        const parseCSVLine = (line) => {
-          const values = [];
-          let inQuotes = false;
-          let current = '';
-          for (let i = 0; i < line.length; i++) {
-            const c = line[i];
-            if (c === '"' || c === "'") inQuotes = !inQuotes;
-            else if (c === ',' && !inQuotes) {
-              values.push(current.trim());
-              current = '';
-            } else current += c;
-          }
-          values.push(current.trim());
-          return values;
-        };
-
-        headers = parseCSVLine(lines[0]);
-        rawRows = lines.slice(1).map(line => {
-          const vals = parseCSVLine(line);
-          const obj = {};
-          headers.forEach((h, idx) => {
-            obj[h] = vals[idx] || '';
-          });
-          return obj;
-        });
-      } else {
-        throw new Error("Unsupported file type. Please upload a .csv, .xlsx, or .xls file.");
-      }
-
+      const { headers, rawRows } = await parseLocationFile(file);
       setDetectedFileHeaders(headers);
       setRawFileRows(rawRows);
 
-      // Auto-detect mappings from headers
       const initialMapping = autoDetectColumnMapping(headers);
       setColumnMapping(initialMapping);
 
-      const normalized = normalizeRowsWithMapping(rawRows, initialMapping);
-
-      const uniqueStates = new Set(normalized.map(r => r.state.toLowerCase())).size;
-      const uniqueDistricts = new Set(normalized.map(r => `${r.state.toLowerCase()}-${r.district.toLowerCase()}`)).size;
-      const uniquePincodes = new Set(normalized.filter(r => r.pincode).map(r => r.pincode)).size;
-
-      setParsedData(normalized);
-      setUploadStats({
-        total: normalized.length,
-        states: uniqueStates,
-        districts: uniqueDistricts,
-        pincodes: uniquePincodes
+      const { validRows, rejectedRows: rejected, stats } = normalizeAndValidateRows(rawRows, initialMapping, {
+        iso2: country?.iso2 || "IN",
       });
+
+      setParsedData(validRows);
+      setRejectedRows(rejected);
+      setUploadStats(stats);
     } catch (err) {
       console.error("File parse error:", err);
       setUploadError(err.message || "Failed to parse file.");
       setParsedData([]);
+      setRejectedRows([]);
       setDetectedFileHeaders([]);
       setRawFileRows([]);
-      setUploadStats({ total: 0, states: 0, districts: 0, pincodes: 0 });
+      setUploadStats({ total: 0, states: 0, districts: 0, pincodes: 0, rejected: 0 });
     }
   };
 
   // ✅ Submit Bulk Upload to Backend
   const handleConfirmUpload = async () => {
     if (!parsedData || parsedData.length === 0) {
-      dispatch(setAlert({ message: "No parsed data to import.", type: "error" }));
+      dispatch(setAlert({ message: "No valid parsed data to import.", type: "error" }));
       return;
     }
 
     try {
       setIsUploading(true);
       const res = await axios.post(
-        `${API_URL}/geolocation/bulk-upload-locations`,
+        `${API_URL}/geolocation/bulk-upload-locations?unique_id=${moduleUniqueId}&req_for=edit`,
         {
           country_id: country?.id,
           country_name: country?.name || "India",
@@ -463,6 +393,7 @@ export default function ActiveStates({ moduleUniqueId }) {
       setIsUploadModalOpen(false);
       setUploadFile(null);
       setParsedData([]);
+      setRejectedRows([]);
       await refreshStates();
     } catch (err) {
       console.error("Bulk upload submit error:", err);
@@ -472,6 +403,134 @@ export default function ActiveStates({ moduleUniqueId }) {
     } finally {
       setIsUploading(false);
     }
+  };
+
+  // ✅ Add / Edit State Handlers
+  const openAddStateModal = () => {
+    setStateModal({
+      isOpen: true,
+      mode: "add",
+      id: null,
+      name: "",
+      lat: "",
+      lng: "",
+      expected_districts_count: "",
+      expected_pincodes_count: "",
+      pincodesText: "",
+    });
+  };
+
+  const openEditStateModal = (e, state) => {
+    e.stopPropagation();
+    setStateModal({
+      isOpen: true,
+      mode: "edit",
+      id: state.id,
+      name: state.name || "",
+      lat: state.lat ?? "",
+      lng: state.lng ?? "",
+      expected_districts_count: state.expected_districts_count || "",
+      expected_pincodes_count: state.expected_pincodes_count || "",
+      pincodesText: "",
+    });
+  };
+
+  const openStateDistrictsTable = async (e, state) => {
+    e.stopPropagation();
+    setDistrictsTableModal({ isOpen: true, stateObj: state, districts: [], loading: true, search: "" });
+    try {
+      const res = await axios.post(
+        `${API_URL}/geolocation/districts?unique_id=${moduleUniqueId}&req_for=view&refresh=true`,
+        { state_id: state.id },
+        { headers: { ...authHeaderObj() } }
+      );
+      setDistrictsTableModal((prev) => ({ ...prev, districts: res.data?.districts || [], loading: false }));
+    } catch (err) {
+      setDistrictsTableModal((prev) => ({ ...prev, loading: false }));
+      dispatch(setAlert({ message: "Failed to load districts table.", type: "error" }));
+    }
+  };
+
+  const handleSaveState = async () => {
+    const check = validateGeoName(stateModal.name, "State");
+    if (!check.valid) {
+      dispatch(setAlert({ message: check.message, type: "error" }));
+      return;
+    }
+    const coordCheck = validateCoordinates(stateModal.lat, stateModal.lng);
+    if (!coordCheck.valid) {
+      dispatch(setAlert({ message: coordCheck.message, type: "error" }));
+      return;
+    }
+    const pincodes = [];
+    if (stateModal.pincodesText.trim()) {
+      const tokens = stateModal.pincodesText.split(/[\s,;]+/).filter(Boolean);
+      for (const tok of tokens) {
+        const pinCheck = validatePincode(tok, country?.iso2 || "IN");
+        if (!pinCheck.valid) {
+          dispatch(setAlert({ message: pinCheck.message, type: "error" }));
+          return;
+        }
+        if (pinCheck.pincode) pincodes.push(pinCheck.pincode);
+      }
+    }
+
+    try {
+      setSavingState(true);
+      const payload = {
+        name: check.value,
+        lat: coordCheck.lat,
+        lng: coordCheck.lng,
+        expected_districts_count: Number(stateModal.expected_districts_count) || 0,
+        expected_pincodes_count: Number(stateModal.expected_pincodes_count) || 0,
+        ...(pincodes.length > 0 ? { pincodes } : {}),
+      };
+      const res = stateModal.mode === "add"
+        ? await axios.post(
+            `${API_URL}/geolocation/add-state?unique_id=${moduleUniqueId}&req_for=add`,
+            { country_id: country.id, ...payload },
+            { headers: { ...authHeaderObj() } }
+          )
+        : await axios.put(
+            `${API_URL}/geolocation/update-state/${stateModal.id}?unique_id=${moduleUniqueId}&req_for=edit`,
+            payload,
+            { headers: { ...authHeaderObj() } }
+          );
+
+      dispatch(setAlert({ message: res.data?.message || "State saved.", type: "success" }));
+      setStateModal((prev) => ({ ...prev, isOpen: false }));
+      await refreshStates();
+    } catch (err) {
+      dispatch(setAlert({ message: err.response?.data?.message || "Failed to save state.", type: "error" }));
+    } finally {
+      setSavingState(false);
+    }
+  };
+
+  const handleDeleteState = (e, state) => {
+    e.stopPropagation();
+    setConfirmationPopup({
+      isOpen: true,
+      title: "Delete State",
+      message: `Are you sure you want to delete "${state.name}"?`,
+      mode: "text",
+      variant: "danger",
+      confirmText: "Delete State",
+      onConfirm: async () => {
+        try {
+          const res = await axios.delete(
+            `${API_URL}/geolocation/delete-state/${state.id}?unique_id=${moduleUniqueId}&req_for=delete`,
+            { headers: { ...authHeaderObj() } }
+          );
+          dispatch(setAlert({ message: res.data?.message || "State deleted.", type: "success" }));
+          setConfirmationPopup((prev) => ({ ...prev, isOpen: false }));
+          await refreshStates();
+        } catch (err) {
+          setConfirmationPopup((prev) => ({ ...prev, isOpen: false }));
+          dispatch(setAlert({ message: err.response?.data?.message || "Cannot delete state.", type: "error" }));
+        }
+      },
+    });
   };
 
   const activeStates = states.filter((s) => s.is_active);
@@ -555,58 +614,6 @@ export default function ActiveStates({ moduleUniqueId }) {
         </div>
       </div>
 
-      {/* ✅ Add/Activate State */}
-      <RenderIfPermission 
-        requiredUniqueId={moduleUniqueId}
-        permission="edit"
-      >
-        <div className="card hover:shadow-xl transition-all duration-300">
-          <div className="p-5">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-linear-to-br from-primary to-primary-end text-text-inverse">
-                  <FaMapMarkerAlt className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-text-primary">Activate State</h3>
-                  <p className="text-text-secondary text-sm">Choose an inactive state to enable it</p>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-              <div className="flex-1">
-                <DropdownWithSearchInput
-                  options={inactiveStates}
-                  value={stateItem}
-                  onChange={(val) => setStateItem(val)}
-                  placeholder="Select state to activate..."
-                  className="w-full"
-                />
-              </div>
-              <Button
-                variant="primary"
-                onClick={handleActivate}
-                disabled={!stateItem || activating}
-                icon={FaPlus}
-                iconPosition="left"
-                isLoading={activating}
-                loadingText="Activating..."
-                className="whitespace-nowrap"
-              >
-                Activate State
-              </Button>
-            </div>
-
-            {inactiveStates.length === 0 && (
-              <p className="text-xs text-text-secondary mt-2">
-                All available states for this country are currently active.
-              </p>
-            )}
-          </div>
-        </div>
-      </RenderIfPermission>
-
       {/* ✅ Active States Grid */}
       <RenderIfPermission 
         requiredUniqueId={moduleUniqueId}
@@ -634,6 +641,54 @@ export default function ActiveStates({ moduleUniqueId }) {
               </div>
               
               <div className="flex items-center gap-2 flex-wrap">
+                <div className="inline-flex rounded-lg border border-slate-300 bg-slate-100 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setViewMode("cards")}
+                    className={`px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1 ${viewMode === "cards" ? "bg-white text-primary shadow-xs" : "text-slate-600"}`}
+                  >
+                    <FaThLarge className="text-[11px]" /> Cards
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode("table")}
+                    className={`px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1 ${viewMode === "table" ? "bg-white text-primary shadow-xs" : "text-slate-600"}`}
+                  >
+                    <FaTable className="text-[11px]" /> Table
+                  </button>
+                </div>
+                {/* Add Single State Button */}
+                <RenderIfPermission requiredUniqueId={moduleUniqueId} permission="edit">
+                  <button
+                    type="button"
+                    onClick={() => setStatusModal("activate")}
+                    className="px-3 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold rounded-lg flex items-center gap-1.5 border border-blue-200"
+                    title="Activate an inactive state"
+                  >
+                    <FaCheckCircle className="text-xs" />
+                    <span>Activate ({inactiveStates.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStatusModal("deactivate")}
+                    className="px-3 py-2 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold rounded-lg flex items-center gap-1.5 border border-red-200"
+                    title="Deactivate an active state"
+                  >
+                    <FaBan className="text-xs" />
+                    <span>Deactivate</span>
+                  </button>
+                </RenderIfPermission>
+                <RenderIfPermission requiredUniqueId={moduleUniqueId} permission="add">
+                  <button
+                    type="button"
+                    onClick={openAddStateModal}
+                    className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 transition-all shadow-sm"
+                  >
+                    <FaPlus className="text-xs" />
+                    <span>Add State</span>
+                  </button>
+                </RenderIfPermission>
+
                 {/* Download Sample CSV */}
                 <button
                   type="button"
@@ -707,8 +762,71 @@ export default function ActiveStates({ moduleUniqueId }) {
           </div>
         ) : (
           <>
-            {/* Active States Grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+            {/* Active States Grid or Table */}
+            {viewMode === "table" ? (
+              <div className="card overflow-hidden border border-slate-200">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-100 text-[10px] font-bold text-slate-600 uppercase border-b border-slate-200">
+                      <tr>
+                        <th className="px-4 py-3">#</th>
+                        <th className="px-4 py-3">State</th>
+                        <th className="px-4 py-3 text-center">Districts (Act / Exp)</th>
+                        <th className="px-4 py-3 text-center">Pincodes (Act / Exp)</th>
+                        <th className="px-4 py-3">Lat / Lng</th>
+                        <th className="px-4 py-3 text-center">Status</th>
+                        <th className="px-4 py-3 text-center">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-slate-700">
+                      {currentActiveStates.map((state, idx) => (
+                        <tr key={state.id || idx} className="hover:bg-slate-50/80">
+                          <td className="px-4 py-2.5 font-mono text-slate-400">{startIndex + idx + 1}</td>
+                          <td
+                            className="px-4 py-2.5 font-bold text-primary cursor-pointer hover:underline"
+                            onClick={() => navigate(location.pathname.replace("/active-states", "/active-districts"), { state: { state: { id: state.id, name: state.name }, country } })}
+                          >
+                            {state.name}
+                          </td>
+                          <td className="px-4 py-2.5 text-center font-bold text-blue-700">
+                            {state.active_districts_count || 0}
+                            {state.expected_districts_count ? ` / ${state.expected_districts_count}` : ""}
+                          </td>
+                          <td className="px-4 py-2.5 text-center font-bold text-emerald-700">
+                            {state.total_pincodes_count || 0}
+                            {state.expected_pincodes_count ? ` / ${state.expected_pincodes_count}` : ""}
+                          </td>
+                          <td className="px-4 py-2.5 font-mono text-[11px]">
+                            {state.lat || state.lng ? `${Number(state.lat).toFixed(4)}, ${Number(state.lng).toFixed(4)}` : "-"}
+                          </td>
+                          <td className="px-4 py-2.5 text-center">
+                            <span className="px-2 py-0.5 bg-green-100 text-green-700 font-bold text-[10px] rounded-full">Active</span>
+                          </td>
+                          <td className="px-4 py-2.5 text-center">
+                            <div className="flex items-center justify-center gap-1.5">
+                              <button type="button" onClick={(e) => openStateDistrictsTable(e, state)} className="p-1 text-emerald-600 hover:bg-emerald-50 rounded" title="View Districts Table">
+                                <FaTable className="text-xs" />
+                              </button>
+                              <RenderIfPermission requiredUniqueId={moduleUniqueId} permission="edit">
+                                <button type="button" onClick={(e) => openEditStateModal(e, state)} className="p-1 text-primary hover:bg-primary/10 rounded" title="Edit State">
+                                  <FaEdit className="text-xs" />
+                                </button>
+                              </RenderIfPermission>
+                              <RenderIfPermission requiredUniqueId={moduleUniqueId} permission="delete">
+                                <button type="button" onClick={(e) => handleDeleteState(e, state)} className="p-1 text-red-600 hover:bg-red-50 rounded" title="Delete State">
+                                  <FaTrash className="text-xs" />
+                                </button>
+                              </RenderIfPermission>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
               {currentActiveStates.map((state, index) => (
                 <div
                   key={state.id || index}
@@ -738,13 +856,51 @@ export default function ActiveStates({ moduleUniqueId }) {
                           <h3 className="font-bold text-text-primary group-hover:text-primary transition-colors">
                             {state.name}
                           </h3>
-                          <p className="text-xs text-text-secondary flex items-center mt-1">
-                            <FaCheckCircle className="text-success mr-1 w-3 h-3" />
-                            Active
-                          </p>
+                          <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                            <span className="text-xs text-text-secondary flex items-center">
+                              <FaCheckCircle className="text-success mr-1 w-3 h-3" />
+                              Active
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[10px] font-bold">
+                              {state.urban_districts_count || 0} Urban
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                              {state.rural_districts_count || 0} Rural
+                            </span>
+                          </div>
                         </div>
                       </div>
-                      <FiChevronRight className="text-text-secondary group-hover:text-primary transform group-hover:translate-x-1 transition-all" />
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={(e) => openStateDistrictsTable(e, state)}
+                          className="p-1.5 rounded-lg text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 transition-colors"
+                          title="View Districts Table"
+                        >
+                          <FaTable className="text-xs" />
+                        </button>
+                        <RenderIfPermission requiredUniqueId={moduleUniqueId} permission="edit">
+                          <button
+                            type="button"
+                            onClick={(e) => openEditStateModal(e, state)}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-primary hover:bg-primary/10 transition-colors"
+                            title="Edit / Fix State Details"
+                          >
+                            <FaEdit className="text-xs" />
+                          </button>
+                        </RenderIfPermission>
+                        <RenderIfPermission requiredUniqueId={moduleUniqueId} permission="delete">
+                          <button
+                            type="button"
+                            onClick={(e) => handleDeleteState(e, state)}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-red-600 hover:bg-red-50 transition-colors"
+                            title="Delete State"
+                          >
+                            <FaTrash className="text-xs" />
+                          </button>
+                        </RenderIfPermission>
+                        <FiChevronRight className="text-text-secondary group-hover:text-primary transform group-hover:translate-x-1 transition-all" />
+                      </div>
                     </div>
 
                     {/* ✅ Boss Update: Removed Clusters & Zones. Show Active Districts and Total Pincodes */}
@@ -754,20 +910,27 @@ export default function ActiveStates({ moduleUniqueId }) {
                           <FaMap className="text-blue-600 text-xs" />
                           <span className="text-[10px] font-bold text-blue-700 uppercase tracking-wider">Districts</span>
                         </div>
-                        <p className="text-lg font-black text-blue-950">{state.active_districts_count || 0}</p>
+                        <p className="text-lg font-black text-blue-950">
+                          {state.active_districts_count || 0}
+                          {state.expected_districts_count ? <span className="text-xs font-semibold text-blue-600"> / {state.expected_districts_count}</span> : null}
+                        </p>
                       </div>
                       <div className="bg-emerald-50/80 border border-emerald-100 rounded-xl p-2.5 text-center">
                         <div className="flex items-center justify-center gap-1 mb-1">
                           <FaMapPin className="text-emerald-600 text-xs" />
                           <span className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider">Pincodes</span>
                         </div>
-                        <p className="text-lg font-black text-emerald-950">{state.total_pincodes_count || 0}</p>
+                        <p className="text-lg font-black text-emerald-950">
+                          {state.total_pincodes_count || 0}
+                          {state.expected_pincodes_count ? <span className="text-xs font-semibold text-emerald-600"> / {state.expected_pincodes_count}</span> : null}
+                        </p>
                       </div>
                     </div>
                   </div>
                 </div>
               ))}
             </div>
+            )}
 
             {/* Pagination Controls */}
             <div className="mt-6">
@@ -1028,6 +1191,19 @@ export default function ActiveStates({ moduleUniqueId }) {
               )}
 
               {/* Parsed Stats & Preview */}
+              {rejectedRows.length > 0 && (
+                <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-xs text-amber-800 space-y-1">
+                  <div className="font-bold flex items-center gap-1.5">
+                    <FaExclamationTriangle className="text-amber-600" />
+                    <span>{rejectedRows.length} invalid row(s) skipped (will not be imported):</span>
+                  </div>
+                  <ul className="list-disc pl-5 space-y-0.5 max-h-24 overflow-y-auto">
+                    {rejectedRows.slice(0, 5).map((r, i) => (
+                      <li key={i}>Row {r.row}: {r.reason}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               {parsedData.length > 0 && (
                 <div className="space-y-3">
                   <div className="grid grid-cols-4 gap-2">
@@ -1114,6 +1290,287 @@ export default function ActiveStates({ moduleUniqueId }) {
                   </>
                 )}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add / Edit State Modal */}
+      {stateModal.isOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full border border-slate-200 overflow-hidden">
+            <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between">
+              <h3 className="font-bold text-base">
+                {stateModal.mode === "add" ? `Add State to ${country?.name || "Country"}` : "Edit / Fix State Details"}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setStateModal((prev) => ({ ...prev, isOpen: false }))}
+                className="text-slate-400 hover:text-white"
+              >
+                <FaTimes />
+              </button>
+            </div>
+            <div className="p-6 space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">State Name *</label>
+                <input
+                  type="text"
+                  value={stateModal.name}
+                  onChange={(e) => setStateModal((prev) => ({ ...prev, name: e.target.value }))}
+                  placeholder="e.g. Madhya Pradesh"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/30"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Latitude</label>
+                  <input
+                    type="number"
+                    step="any"
+                    value={stateModal.lat}
+                    onChange={(e) => setStateModal((prev) => ({ ...prev, lat: e.target.value }))}
+                    placeholder="e.g. 22.9734"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Longitude</label>
+                  <input
+                    type="number"
+                    step="any"
+                    value={stateModal.lng}
+                    onChange={(e) => setStateModal((prev) => ({ ...prev, lng: e.target.value }))}
+                    placeholder="e.g. 78.6569"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Expected Districts Count</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={stateModal.expected_districts_count}
+                    onChange={(e) => setStateModal((prev) => ({ ...prev, expected_districts_count: e.target.value }))}
+                    placeholder="e.g. 55"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Expected Pincodes Count</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={stateModal.expected_pincodes_count}
+                    onChange={(e) => setStateModal((prev) => ({ ...prev, expected_pincodes_count: e.target.value }))}
+                    placeholder="e.g. 1500"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">State Pincodes (comma-separated, optional)</label>
+                <textarea
+                  rows={2}
+                  value={stateModal.pincodesText}
+                  onChange={(e) => setStateModal((prev) => ({ ...prev, pincodesText: e.target.value }))}
+                  placeholder="e.g. 462001, 452001"
+                  className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+                />
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Extra spaces and casing are automatically normalized to Title Case; duplicates are blocked.
+              </p>
+            </div>
+            <div className="bg-slate-50 px-6 py-3 border-t border-slate-200 flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setStateModal((prev) => ({ ...prev, isOpen: false }))}
+                className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-100"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveState}
+                disabled={savingState}
+                className="px-5 py-2 text-xs font-bold text-white bg-primary hover:bg-primary-hover rounded-lg disabled:opacity-50"
+              >
+                {savingState ? "Saving..." : stateModal.mode === "add" ? "Add State" : "Save Changes"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* State Districts Table Modal */}
+      {districtsTableModal.isOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full border border-slate-200 overflow-hidden max-h-[88vh] flex flex-col">
+            <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between shrink-0">
+              <div>
+                <h3 className="font-bold text-base">{districtsTableModal.stateObj?.name} — Districts & Details Table</h3>
+                <p className="text-slate-400 text-xs">Click any district to open its pincodes & cities</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDistrictsTableModal((p) => ({ ...p, isOpen: false }))}
+                className="text-slate-400 hover:text-white"
+              >
+                <FaTimes />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 overflow-y-auto flex-1">
+              <input
+                type="text"
+                value={districtsTableModal.search}
+                onChange={(e) => setDistrictsTableModal((p) => ({ ...p, search: e.target.value }))}
+                placeholder="Search districts..."
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+              />
+              <div className="border border-slate-200 rounded-xl overflow-hidden">
+                <div className="max-h-96 overflow-y-auto">
+                  {districtsTableModal.loading ? (
+                    <div className="p-8 text-center text-xs text-slate-500">Loading districts...</div>
+                  ) : (
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-100 text-[10px] font-bold text-slate-600 uppercase border-b border-slate-200 sticky top-0">
+                        <tr>
+                          <th className="px-3 py-2.5">#</th>
+                          <th className="px-3 py-2.5">District</th>
+                          <th className="px-3 py-2.5 text-center">Pincodes (Act / Exp)</th>
+                          <th className="px-3 py-2.5 text-center">Cities (U / R)</th>
+                          <th className="px-3 py-2.5">Lat / Lng</th>
+                          <th className="px-3 py-2.5 text-center">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-slate-700">
+                        {districtsTableModal.districts
+                          .filter((d) => (d.name || "").toLowerCase().includes(districtsTableModal.search.toLowerCase()))
+                          .map((d, idx) => (
+                            <tr key={d.id || idx} className="hover:bg-slate-50">
+                              <td className="px-3 py-2 font-mono text-slate-400">{idx + 1}</td>
+                              <td
+                                className="px-3 py-2 font-bold text-primary cursor-pointer hover:underline"
+                                onClick={() => {
+                                  const st = districtsTableModal.stateObj;
+                                  setDistrictsTableModal((p) => ({ ...p, isOpen: false }));
+                                  navigate(location.pathname.replace("/active-states", "/active-districts"), { state: { state: { id: st.id, name: st.name }, country } });
+                                }}
+                              >
+                                {d.name}
+                              </td>
+                              <td className="px-3 py-2 text-center font-semibold text-emerald-700">
+                                {d.pincodes_count ?? (d.pincodes?.length || 0)}
+                                {d.expected_pincodes_count ? ` / ${d.expected_pincodes_count}` : ""}
+                              </td>
+                              <td className="px-3 py-2 text-center text-blue-700 font-semibold">
+                                {d.urban_cities_count || 0}U • {d.rural_cities_count || 0}R
+                              </td>
+                              <td className="px-3 py-2 font-mono text-[11px]">
+                                {d.lat || d.lng ? `${Number(d.lat).toFixed(4)}, ${Number(d.lng).toFixed(4)}` : "-"}
+                              </td>
+                              <td className="px-3 py-2 text-center">
+                                <span className={`px-2 py-0.5 text-[10px] font-bold rounded-full ${d.is_active ? "bg-green-100 text-green-700" : "bg-slate-100 text-slate-600"}`}>
+                                  {d.is_active ? "Active" : "Inactive"}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Activate / Deactivate State Modal */}
+      {statusModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-slate-200 overflow-hidden">
+            <div className={`px-6 py-4 text-white flex items-center justify-between ${statusModal === "activate" ? "bg-slate-900" : "bg-red-700"}`}>
+              <h3 className="font-bold text-base">
+                {statusModal === "activate" ? "Activate State" : "Deactivate State"}
+              </h3>
+              <button type="button" onClick={() => setStatusModal(null)} className="text-white/80 hover:text-white">
+                <FaTimes />
+              </button>
+            </div>
+            <div className="p-6 space-y-4">
+              {statusModal === "activate" ? (
+                inactiveStates.length > 0 ? (
+                  <>
+                    <p className="text-xs text-slate-600">Select an inactive state to enable it:</p>
+                    <DropdownWithSearchInput
+                      options={inactiveStates}
+                      value={stateItem}
+                      onChange={(val) => setStateItem(val)}
+                      placeholder="Select state to activate..."
+                      className="w-full"
+                    />
+                  </>
+                ) : (
+                  <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-800">
+                    All available states for {country?.name} are currently active.
+                  </div>
+                )
+              ) : activeStates.length > 0 ? (
+                <>
+                  <p className="text-xs text-slate-600">Select an active state to disable it (requires Email OTP):</p>
+                  <Dropdown
+                    options={activeStates.map((s) => ({ text: s.name, value: s.id, ...s }))}
+                    value={deactivateOTP}
+                    onChange={(val) => setDeactivateOTP(val)}
+                    placeholder="Select active state to deactivate..."
+                    className="w-full"
+                  />
+                </>
+              ) : (
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-800">
+                  No active states found.
+                </div>
+              )}
+            </div>
+            <div className="bg-slate-50 px-6 py-3 border-t border-slate-200 flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setStatusModal(null)}
+                className="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-100"
+              >
+                Close
+              </button>
+              {statusModal === "activate" && inactiveStates.length > 0 && (
+                <Button
+                  variant="primary"
+                  onClick={async () => {
+                    await handleActivate();
+                    setStatusModal(null);
+                  }}
+                  disabled={!stateItem || activating}
+                  isLoading={activating}
+                  loadingText="Activating..."
+                >
+                  Activate State
+                </Button>
+              )}
+              {statusModal === "deactivate" && activeStates.length > 0 && (
+                <Button
+                  variant="danger"
+                  onClick={() => {
+                    const st = activeStates.find((s) => s.id === deactivateOTP);
+                    if (st) {
+                      setStatusModal(null);
+                      handleDeactivate(st);
+                    }
+                  }}
+                  disabled={!deactivateOTP}
+                >
+                  Deactivate State
+                </Button>
+              )}
             </div>
           </div>
         </div>

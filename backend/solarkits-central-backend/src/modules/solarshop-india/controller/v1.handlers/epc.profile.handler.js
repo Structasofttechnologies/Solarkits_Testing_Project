@@ -1390,6 +1390,7 @@ const get_epc_sidebar_counts = async (req, res) => {
       EpcQuote.countDocuments({
         epc_id: account._id,
         deleted_at: null,
+        quote_source: { $ne: 'epc_self_service' },
         status: { $nin: ['converted', 'expired', 'lost'] },
       }).catch(() => 0),
       EpcPoQuoteRequest.countDocuments({

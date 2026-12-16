@@ -1,5 +1,10 @@
 const express = require("express");
 const router = express.Router();
+const { getSnapshot } = require("../../../utils/syncVersion.util");
+
+router.get("/sync-version", (req, res) => {
+  return res.status(200).json({ success: true, versions: getSnapshot() });
+});
 
 router.use("/auth", require("./v1.routes/auth.route"));
 router.use("/geo", require("./v1.routes/geo.route"));

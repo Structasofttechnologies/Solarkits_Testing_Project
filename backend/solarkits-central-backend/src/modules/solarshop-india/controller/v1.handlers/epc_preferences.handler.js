@@ -1,4 +1,7 @@
 const mongoose = require('mongoose');
+const NodeCache = require('node-cache');
+const syncVersion = require('../../../../utils/syncVersion.util');
+const prefConfigCache = new NodeCache({ stdTTL: 60, checkperiod: 20, useClones: false, maxKeys: 20 });
 const {
   IndustryType,
   ProjectCategory,
@@ -21,15 +24,21 @@ exports.get_config_options = async (req, res) => {
   try {
     const { country_id } = req.query;
     const validCountryId = country_id && mongoose.Types.ObjectId.isValid(country_id) ? String(country_id) : null;
+    const kitsVer = syncVersion.getSnapshot().kits || 0;
+    const cacheKey = `${kitsVer}:${validCountryId || 'all'}`;
+    const cachedConfig = prefConfigCache.get(cacheKey);
+    if (cachedConfig) {
+      return res.status(200).json({ status: 'success', success: true, data: cachedConfig });
+    }
 
     const [industriesRaw, categoriesRaw, subcategories, projectTypes, kitIndustryMaps, comboKits, blueprints] = await Promise.all([
-      IndustryType.find({ deleted_at: null, is_active: true }).sort({ sort_order: 1, name: 1 }).lean().catch(() => []),
-      ProjectCategory.find({ deleted_at: null, is_active: true }).sort({ sort_order: 1, name: 1 }).lean().catch(() => []),
-      ProjectSubcategory.find({ deleted_at: null, is_active: true }).lean().catch(() => []),
-      ProjectType.find({ deleted_at: null, is_active: true }).sort({ sort_order: 1, name: 1 }).lean().catch(() => []),
-      KitIndustryMap.find({ deleted_at: null, is_active: true }).lean().catch(() => []),
-      ComboKit.find({ deleted_at: null, is_active: true }).sort({ created_at: -1 }).lean().catch(() => []),
-      SolarKitDefinition.find({ deleted_at: null }).lean().catch(() => [])
+      IndustryType.find({ deleted_at: null, is_active: true }).select('_id name code slug sort_order is_mandatory country_ids description').sort({ sort_order: 1, name: 1 }).lean().catch(() => []),
+      ProjectCategory.find({ deleted_at: null, is_active: true }).select('_id name industry_type_id sort_order is_mandatory country_ids description').sort({ sort_order: 1, name: 1 }).lean().catch(() => []),
+      ProjectSubcategory.find({ deleted_at: null, is_active: true }).select('_id name image color category').lean().catch(() => []),
+      ProjectType.find({ deleted_at: null, is_active: true }).select('_id name industry_type_id category_id is_mandatory country_ids sort_order').sort({ sort_order: 1, name: 1 }).lean().catch(() => []),
+      KitIndustryMap.find({ deleted_at: null, is_active: true }).select('kit_id industry_type_id').lean().catch(() => []),
+      ComboKit.find({ deleted_at: null, is_active: true }).select('_id name capacity kit_image solar_kit_id project_category_id selling_price_cached order_quantities created_at').sort({ created_at: -1 }).lean().catch(() => []),
+      SolarKitDefinition.find({ deleted_at: null }).select('_id name category_id').lean().catch(() => [])
     ]);
 
     const matchesCountry = (item) => {
@@ -126,22 +135,25 @@ exports.get_config_options = async (req, res) => {
       };
     });
 
+    const responseData = {
+      industries: hierarchy,
+      project_types: projectTypes.filter(matchesCountry).map((pt) => ({
+        id: pt._id,
+        _id: pt._id,
+        name: pt.name,
+        industry_type_id: pt.industry_type_id || null,
+        category_id: pt.category_id || null,
+        is_mandatory: Boolean(pt.is_mandatory),
+      })),
+      total_industries: hierarchy.length,
+      total_kits: comboKits.length
+    };
+    prefConfigCache.set(cacheKey, responseData);
+
     return res.status(200).json({
       status: 'success',
       success: true,
-      data: {
-        industries: hierarchy,
-        project_types: projectTypes.filter(matchesCountry).map((pt) => ({
-          id: pt._id,
-          _id: pt._id,
-          name: pt.name,
-          industry_type_id: pt.industry_type_id || null,
-          category_id: pt.category_id || null,
-          is_mandatory: Boolean(pt.is_mandatory),
-        })),
-        total_industries: hierarchy.length,
-        total_kits: comboKits.length
-      }
+      data: responseData
     });
   } catch (error) {
     console.error('[epc_preferences.get_config_options] Error:', error);
@@ -224,25 +236,27 @@ exports.check_epc_preference_status = async (req, res) => {
     // Populate blueprint/industry metadata for new kits alert
     const blueprints = await SolarKitDefinition.find({
       _id: { $in: unselectedNewKits.map((k) => k.solar_kit_id) }
-    }).lean();
+    }).select('_id name category_id subcategory_id').lean();
     const bpMap = new Map();
     blueprints.forEach((b) => bpMap.set(String(b._id), b));
 
-    const categories = await ProjectCategory.find({
-      _id: { $in: blueprints.map((b) => b.category_id).filter(Boolean) }
-    }).lean();
+    const [categories, subcategories] = await Promise.all([
+      ProjectCategory.find({
+        _id: { $in: blueprints.map((b) => b.category_id).filter(Boolean) }
+      }).select('_id name industry_type_id').lean(),
+      ProjectSubcategory.find({
+        _id: { $in: blueprints.map((b) => b.subcategory_id).filter(Boolean) }
+      }).select('_id name').lean()
+    ]);
     const catMap = new Map();
     categories.forEach((c) => catMap.set(String(c._id), c));
 
-    const subcategories = await ProjectSubcategory.find({
-      _id: { $in: blueprints.map((b) => b.subcategory_id).filter(Boolean) }
-    }).lean();
     const subcatMap = new Map();
     subcategories.forEach((s) => subcatMap.set(String(s._id), s));
 
     const industries = await IndustryType.find({
       _id: { $in: categories.map((c) => c.industry_type_id).filter(Boolean) }
-    }).lean();
+    }).select('_id name').lean();
     const indMap = new Map();
     industries.forEach((i) => indMap.set(String(i._id), i));
 
