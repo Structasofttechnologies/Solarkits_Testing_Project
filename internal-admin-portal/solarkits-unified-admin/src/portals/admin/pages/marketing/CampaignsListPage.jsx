@@ -10,6 +10,7 @@ import {
 import { marketingHttp, buildShortTrackingUrl, extractApiError } from './services/marketingApi';
 import CampaignLifecycleButtons from './CampaignLifecycleButtons';
 import CampaignFullDetailModal from './components/CampaignFullDetailModal';
+import useSmartAutoRefresh from '../../../../hooks/useSmartAutoRefresh';
 
 export default function CampaignsListPage({ panelMode = 'epc_marketing' }) {
   const isLeadMode = panelMode === 'lead_marketing';
@@ -133,6 +134,8 @@ export default function CampaignsListPage({ panelMode = 'epc_marketing' }) {
   useEffect(() => {
     fetchCampaigns();
   }, []);
+
+  useSmartAutoRefresh(['campaigns'], () => fetchCampaigns({ silent: true }), 10000);
 
   const hasRunning = campaigns.some((c) => c.status === 'running');
   useEffect(() => {

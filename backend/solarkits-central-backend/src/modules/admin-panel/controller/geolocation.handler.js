@@ -9,6 +9,14 @@ const { sendOTP } = require("../utils/nodemailer");
 const { geolocation_db } = require("../config/databases");
 const mongoose = require("mongoose");
 const { CompanyWarehouse } = require('../models/company_warehouse_db');
+const { FranchiseeCluster } = require('../models/india_solarshop_db');
+const {
+  normalizeGeoName,
+  normalizeGeoKey,
+  validateGeoName,
+  validateCoordinates,
+  validatePincode,
+} = require('../../../utils/geoNormalize.util');
 const NodeCache = require('node-cache');
 const geoCountriesCache = new NodeCache({ stdTTL: 120, checkperiod: 30, useClones: false });
 const geoEndpointCache = new NodeCache({ stdTTL: 600, checkperiod: 120, useClones: false });
@@ -476,7 +484,7 @@ const get_states = async (req, res) => {
             foreignField: 'level_1',
             pipeline: [
               { $match: { is_active: true, $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }] } },
-              { $project: { _id: 1, pincode_count: { $size: { $ifNull: ['$pincodes', []] } } } }
+              { $project: { _id: 1, area_type: 1, pincode_count: { $size: { $ifNull: ['$pincodes', []] } } } }
             ],
             as: 'active_districts'
           }
@@ -510,7 +518,23 @@ const get_states = async (req, res) => {
             id: { $toString: '$_id' },
             name: 1,
             is_active: 1,
+            lat: { $ifNull: ['$lat', 0] },
+            lng: { $ifNull: ['$lng', 0] },
+            expected_districts_count: { $ifNull: ['$expected_districts_count', 0] },
+            expected_pincodes_count: { $ifNull: ['$expected_pincodes_count', 0] },
+            state_pincodes_count: { $size: { $ifNull: ['$pincodes', []] } },
+            pincodes: { $ifNull: ['$pincodes', []] },
             active_districts_count: { $size: { $ifNull: ['$active_districts', []] } },
+            urban_districts_count: {
+              $size: {
+                $filter: { input: { $ifNull: ['$active_districts', []] }, as: 'd', cond: { $eq: ['$$d.area_type', 'urban'] } }
+              }
+            },
+            rural_districts_count: {
+              $size: {
+                $filter: { input: { $ifNull: ['$active_districts', []] }, as: 'd', cond: { $eq: ['$$d.area_type', 'rural'] } }
+              }
+            },
             total_pincodes_count: { $sum: '$active_districts.pincode_count' },
             active_clusters_count: { $size: { $ifNull: ['$active_clusters', []] } },
             active_zones_count: { $size: { $ifNull: ['$active_zones', []] } }
@@ -776,6 +800,7 @@ const deactivate_state_logic = async (state_id) => {
     }
     
     await GeoLevel1.updateOne({ _id: state_id }, { $set: { is_active: false } });
+    clearGeoCache();
     return {
       success: true,
       statusCode: 200,
@@ -818,6 +843,7 @@ const get_districts = async (req, res) => {
         state_id: d.level_1?._id ? d.level_1._id.toString() : (d.level_1 ? d.level_1.toString() : null),
         state_name: d.level_1?.name || '',
         is_active: d.is_active,
+        area_type: d.area_type || 'unassigned',
         pincodes_count: d.pincodes ? d.pincodes.length : 0,
         pincodes: d.pincodes || [],
         lat: d.lat || 0,
@@ -886,9 +912,11 @@ const get_districts = async (req, res) => {
           id: { $toString: '$_id' },
           name: 1,
           is_active: 1,
+          area_type: { $ifNull: ['$area_type', 'unassigned'] },
           urban_cities_count: { $size: { $ifNull: ['$urban_cities', []] } },
           rural_cities_count: { $size: { $ifNull: ['$rural_cities', []] } },
           pincodes_count: { $size: { $ifNull: ['$pincodes', []] } },
+          expected_pincodes_count: { $ifNull: ['$expected_pincodes_count', 0] },
           pincodes: { $ifNull: ['$pincodes', []] },
           lat: 1,
           lng: 1
@@ -1168,6 +1196,7 @@ const deactivate_district_logic = async (district_id) => {
     }
     
     await GeoLevel2.updateOne({ _id: district_id }, { $set: { is_active: false } });
+    clearGeoCache();
     return {
       success: true,
       statusCode: 200,
@@ -2036,7 +2065,7 @@ const delete_zone = async (req, res) => {
  */
 const bulk_upload_locations = async (req, res) => {
   try {
-    const { country_id, country_name, locations } = req.body;
+    const { country_id, country_name, state_id, locations } = req.body;
 
     if (!Array.isArray(locations) || locations.length === 0) {
       return res.status(400).json({
@@ -2045,60 +2074,94 @@ const bulk_upload_locations = async (req, res) => {
       });
     }
 
-    // 1. Resolve Country
+    // 1. Resolve Country (and optional locked State for state-level bulk upload)
+    let lockedState = null;
     let targetCountry = null;
-    if (country_id && mongoose.Types.ObjectId.isValid(country_id)) {
-      targetCountry = await GeoLevel0.findById(country_id);
+
+    if (state_id && mongoose.Types.ObjectId.isValid(state_id)) {
+      lockedState = await GeoLevel1.findOne({
+        _id: state_id,
+        $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }]
+      }).populate('level_0');
+      if (!lockedState) {
+        return res.status(404).json({ status: "error", message: "Target state not found." });
+      }
+      targetCountry = lockedState.level_0 || null;
+    }
+
+    if (!targetCountry && country_id && mongoose.Types.ObjectId.isValid(country_id)) {
+      targetCountry = await GeoLevel0.findOne({
+        _id: country_id,
+        $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }]
+      });
     }
     if (!targetCountry && country_name) {
       targetCountry = await GeoLevel0.findOne({
-        name: { $regex: new RegExp('^' + country_name.trim() + '$', 'i') },
+        name: { $regex: new RegExp('^' + escapeRegex(country_name.trim()) + '$', 'i') },
         $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }]
       });
     }
     if (!targetCountry) {
-      targetCountry = await GeoLevel0.findOne({
-        is_active: true,
-        $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }]
-      }).sort({ name: 1 });
-    }
-    if (!targetCountry) {
-      targetCountry = await GeoLevel0.create({
-        name: "India",
-        iso2: "IN",
-        phone_code: "+91",
-        currency_name: "Indian Rupee",
-        currency_code: "INR",
-        is_active: true
+      return res.status(400).json({
+        status: "error",
+        message: "Valid country_id or state_id is required for bulk upload."
       });
     }
 
-    // 2. Parse & Normalize rows
+    const countryIso2 = (targetCountry.iso2 || 'IN').toUpperCase();
+
+    // 2. Parse, Normalize & Validate rows (deduplicated by canonical normalizeGeoKey)
     const groupedData = new Map();
+    const rejectedRows = [];
 
-    for (const raw of locations) {
+    for (let idx = 0; idx < locations.length; idx++) {
+      const raw = locations[idx];
       if (!raw || typeof raw !== 'object') continue;
+      const rowNum = idx + 1;
 
-      const stateName = (raw.state || raw.State || raw.STATE || raw.state_name || raw['State Name'] || raw.StateName || '').toString().trim();
-      const districtName = (raw.district || raw.District || raw.DISTRICT || raw.district_name || raw['District Name'] || raw.DistrictName || '').toString().trim();
+      const rawState = (raw.state || raw.State || raw.STATE || raw.state_name || raw['State Name'] || raw.StateName || (lockedState ? lockedState.name : '')).toString().trim();
+      const rawDistrict = (raw.district || raw.District || raw.DISTRICT || raw.district_name || raw['District Name'] || raw.DistrictName || '').toString().trim();
       const pincodeRaw = (raw.pincode || raw.Pincode || raw.PINCODE || raw.pin || raw.PIN || raw['Pin Code'] || raw['Postal Code'] || raw.zip || raw.zipcode || '').toString().trim();
 
       const latVal = raw.latitude !== undefined ? raw.latitude : (raw.Latitude !== undefined ? raw.Latitude : (raw.lat !== undefined ? raw.lat : raw.Lat));
-      const lat = (latVal !== undefined && latVal !== null && latVal !== '' && !isNaN(Number(latVal))) ? Number(latVal) : 0;
-
       const lngVal = raw.longitude !== undefined ? raw.longitude : (raw.Longitude !== undefined ? raw.Longitude : (raw.lng !== undefined ? raw.lng : (raw.Lng !== undefined ? raw.Lng : raw.long)));
-      const lng = (lngVal !== undefined && lngVal !== null && lngVal !== '' && !isNaN(Number(lngVal))) ? Number(lngVal) : 0;
-
       const locality = (raw.locality || raw.Locality || raw.area || raw.Area || raw.city || raw.City || raw.taluk || raw.Taluk || '').toString().trim();
 
-      if (!stateName || !districtName) continue;
+      const stateCheck = lockedState
+        ? { valid: true, value: normalizeGeoName(lockedState.name), key: normalizeGeoKey(lockedState.name) }
+        : validateGeoName(rawState, 'State');
 
-      const stateKey = stateName.toLowerCase();
-      const districtKey = districtName.toLowerCase();
+      if (!stateCheck.valid) {
+        rejectedRows.push({ row: rowNum, state: rawState, district: rawDistrict, pincode: pincodeRaw, reason: stateCheck.message });
+        continue;
+      }
+
+      const distCheck = validateGeoName(rawDistrict, 'District');
+      if (!distCheck.valid) {
+        rejectedRows.push({ row: rowNum, state: stateCheck.value, district: rawDistrict, pincode: pincodeRaw, reason: distCheck.message });
+        continue;
+      }
+
+      const coordCheck = validateCoordinates(latVal, lngVal);
+      if (!coordCheck.valid) {
+        rejectedRows.push({ row: rowNum, state: stateCheck.value, district: distCheck.value, pincode: pincodeRaw, reason: coordCheck.message });
+        continue;
+      }
+
+      const pinCheck = validatePincode(pincodeRaw, countryIso2);
+      if (!pinCheck.valid) {
+        rejectedRows.push({ row: rowNum, state: stateCheck.value, district: distCheck.value, pincode: pincodeRaw, reason: pinCheck.message });
+        continue;
+      }
+
+      const stateKey = stateCheck.key;
+      const districtKey = distCheck.key;
+      const lat = coordCheck.lat;
+      const lng = coordCheck.lng;
 
       if (!groupedData.has(stateKey)) {
         groupedData.set(stateKey, {
-          stateName: stateName,
+          stateName: stateCheck.value,
           districts: new Map()
         });
       }
@@ -2106,7 +2169,7 @@ const bulk_upload_locations = async (req, res) => {
       const stateGroup = groupedData.get(stateKey);
       if (!stateGroup.districts.has(districtKey)) {
         stateGroup.districts.set(districtKey, {
-          districtName: districtName,
+          districtName: distCheck.value,
           lat: lat !== 0 ? lat : 0,
           lng: lng !== 0 ? lng : 0,
           pincodesMap: new Map()
@@ -2117,13 +2180,12 @@ const bulk_upload_locations = async (req, res) => {
       if (distGroup.lat === 0 && lat !== 0) distGroup.lat = lat;
       if (distGroup.lng === 0 && lng !== 0) distGroup.lng = lng;
 
-      if (pincodeRaw) {
-        const cleanPin = pincodeRaw.replace(/\s+/g, '');
-        distGroup.pincodesMap.set(cleanPin, {
-          pincode: cleanPin,
+      if (pinCheck.pincode) {
+        distGroup.pincodesMap.set(pinCheck.pincode, {
+          pincode: pinCheck.pincode,
           lat: lat !== 0 ? lat : (distGroup.lat || 0),
           lng: lng !== 0 ? lng : (distGroup.lng || 0),
-          locality: locality || '',
+          locality: locality ? normalizeGeoName(locality) : '',
           is_active: true
         });
       }
@@ -2132,22 +2194,32 @@ const bulk_upload_locations = async (req, res) => {
     if (groupedData.size === 0) {
       return res.status(400).json({
         status: "error",
-        message: "No valid State and District pairs found in uploaded data. Please check column headers (State, District, Pincode, Lat, Lng)."
+        message: "No valid State and District pairs found in uploaded data. Check rejected rows for details.",
+        rejected_rows: rejectedRows.slice(0, 50),
+        rejected_count: rejectedRows.length
       });
     }
 
-    let statesCount = 0;
-    let districtsCount = 0;
-    let pincodesCount = 0;
+    // 3. Load existing states for this country keyed by normalizeGeoKey (prevents any case/space/alias duplicates)
+    const existingStates = await GeoLevel1.find({
+      level_0: targetCountry._id,
+      $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }]
+    });
+    const existingStateByKey = new Map();
+    for (const s of existingStates) {
+      const k = normalizeGeoKey(s.name);
+      if (k && !existingStateByKey.has(k)) existingStateByKey.set(k, s);
+    }
 
-    // 3. Process database upserts
+    let statesCreated = 0;
+    let statesUpdated = 0;
+    let districtsCreated = 0;
+    let districtsUpdated = 0;
+    let pincodesAdded = 0;
+
+    // 4. Process database upserts
     for (const [stateKey, stateObj] of groupedData.entries()) {
-      const stateEscaped = stateObj.stateName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      let stateDoc = await GeoLevel1.findOne({
-        level_0: targetCountry._id,
-        name: { $regex: new RegExp('^' + stateEscaped + '$', 'i') },
-        $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }]
-      });
+      let stateDoc = lockedState || existingStateByKey.get(stateKey);
 
       if (!stateDoc) {
         stateDoc = await GeoLevel1.create({
@@ -2155,24 +2227,35 @@ const bulk_upload_locations = async (req, res) => {
           level_0: targetCountry._id,
           is_active: true
         });
-        statesCount++;
+        existingStateByKey.set(stateKey, stateDoc);
+        statesCreated++;
       } else {
+        let changed = false;
         if (!stateDoc.is_active) {
           stateDoc.is_active = true;
-          await stateDoc.save();
+          changed = true;
         }
-        statesCount++;
+        if (stateDoc.name !== stateObj.stateName && !lockedState) {
+          stateDoc.name = stateObj.stateName;
+          changed = true;
+        }
+        if (changed) await stateDoc.save();
+        statesUpdated++;
       }
 
-      // Process districts
-      for (const [distKey, distObj] of stateObj.districts.entries()) {
-        const distEscaped = distObj.districtName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        let distDoc = await GeoLevel2.findOne({
-          level_1: stateDoc._id,
-          name: { $regex: new RegExp('^' + distEscaped + '$', 'i') },
-          $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }]
-        });
+      // Load existing districts for this state keyed by normalizeGeoKey
+      const existingDistricts = await GeoLevel2.find({
+        level_1: stateDoc._id,
+        $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }]
+      });
+      const existingDistByKey = new Map();
+      for (const d of existingDistricts) {
+        const k = normalizeGeoKey(d.name);
+        if (k && !existingDistByKey.has(k)) existingDistByKey.set(k, d);
+      }
 
+      for (const [distKey, distObj] of stateObj.districts.entries()) {
+        let distDoc = existingDistByKey.get(distKey);
         const newPincodes = Array.from(distObj.pincodesMap.values());
 
         if (!distDoc) {
@@ -2184,8 +2267,9 @@ const bulk_upload_locations = async (req, res) => {
             lng: distObj.lng || 0,
             pincodes: newPincodes
           });
-          districtsCount++;
-          pincodesCount += newPincodes.length;
+          existingDistByKey.set(distKey, distDoc);
+          districtsCreated++;
+          pincodesAdded += newPincodes.length;
         } else {
           const existingPins = distDoc.pincodes || [];
           const pinMap = new Map();
@@ -2201,7 +2285,7 @@ const bulk_upload_locations = async (req, res) => {
               if (np.locality && !curr.locality) curr.locality = np.locality;
             } else {
               pinMap.set(key, np);
-              pincodesCount++;
+              pincodesAdded++;
             }
           }
 
@@ -2211,20 +2295,29 @@ const bulk_upload_locations = async (req, res) => {
           if (!distDoc.is_active) distDoc.is_active = true;
 
           await distDoc.save();
-          districtsCount++;
+          districtsUpdated++;
         }
       }
     }
 
+    clearGeoCache();
+
     return res.status(200).json({
       status: "success",
-      message: `Successfully processed ${locations.length} records. Updated ${statesCount} states, ${districtsCount} districts, and ${pincodesCount} pincodes.`,
+      message: `Imported ${locations.length - rejectedRows.length} valid rows. States: ${statesCreated} created, ${statesUpdated} matched. Districts: ${districtsCreated} created, ${districtsUpdated} updated. Pincodes added: ${pincodesAdded}.${rejectedRows.length ? ` (${rejectedRows.length} invalid rows skipped)` : ''}`,
       stats: {
         total_rows: locations.length,
-        states_count: statesCount,
-        districts_count: districtsCount,
-        pincodes_count: pincodesCount
-      }
+        valid_rows: locations.length - rejectedRows.length,
+        rejected_count: rejectedRows.length,
+        states_created: statesCreated,
+        states_updated: statesUpdated,
+        states_count: statesCreated + statesUpdated,
+        districts_created: districtsCreated,
+        districts_updated: districtsUpdated,
+        districts_count: districtsCreated + districtsUpdated,
+        pincodes_count: pincodesAdded
+      },
+      rejected_rows: rejectedRows.slice(0, 50)
     });
   } catch (error) {
     console.error("bulk_upload_locations error:", error);
@@ -2233,6 +2326,661 @@ const bulk_upload_locations = async (req, res) => {
       message: "Failed to process location bulk upload.",
       error: error.message
     });
+  }
+};
+
+/**
+ * Helper: Find any active FranchiseeCluster or Geo Cluster assigned to a district.
+ */
+const findAssignedClustersForDistrict = async (districtDoc) => {
+  const distId = districtDoc._id;
+  const distKey = normalizeGeoKey(districtDoc.name);
+
+  const [franchiseeClusters, geoClusters] = await Promise.all([
+    FranchiseeCluster.find({
+      deleted_at: null,
+      $or: [
+        { district_ids: distId },
+        { state_id: districtDoc.level_1 }
+      ]
+    }).select('_id cluster_name cluster_code district_ids district_names').lean(),
+    districtDoc.cluster
+      ? Cluster.findOne({
+          _id: districtDoc.cluster,
+          $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }]
+        }).select('_id name').lean()
+      : Promise.resolve(null)
+  ]);
+
+  const matched = [];
+  for (const fc of franchiseeClusters) {
+    const idMatch = (fc.district_ids || []).some((id) => id && id.toString() === distId.toString());
+    const nameMatch = (fc.district_names || []).some((n) => normalizeGeoKey(n) === distKey);
+    if (idMatch || nameMatch) {
+      matched.push({
+        id: fc._id.toString(),
+        name: fc.cluster_name,
+        code: fc.cluster_code || '',
+        type: 'franchisee_cluster'
+      });
+    }
+  }
+  if (geoClusters) {
+    matched.push({
+      id: geoClusters._id.toString(),
+      name: geoClusters.name,
+      code: '',
+      type: 'geo_cluster'
+    });
+  }
+  return matched;
+};
+
+/**
+ * Country CRUD: Add, Update, Delete
+ */
+const add_country = async (req, res) => {
+  try {
+    const { name, iso2, phone_code, min_phone_length, max_phone_length, currency_name, currency_code, lat, lng } = req.body;
+    const nameCheck = validateGeoName(name, 'Country');
+    if (!nameCheck.valid) {
+      return res.status(400).json({ status: "error", message: nameCheck.message });
+    }
+    if (!iso2 || !/^[a-zA-Z]{2}$/.test(String(iso2).trim())) {
+      return res.status(400).json({ status: "error", message: "Valid 2-letter ISO2 code is required." });
+    }
+    if (!phone_code || !String(phone_code).trim()) {
+      return res.status(400).json({ status: "error", message: "Phone code is required (e.g. +91)." });
+    }
+
+    const coordCheck = validateCoordinates(lat, lng);
+    if (!coordCheck.valid) {
+      return res.status(400).json({ status: "error", message: coordCheck.message });
+    }
+
+    const existing = await GeoLevel0.find({ $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }] }).lean();
+    const dup = existing.find((c) => normalizeGeoKey(c.name) === nameCheck.key || (c.iso2 || '').toUpperCase() === String(iso2).trim().toUpperCase());
+    if (dup) {
+      return res.status(409).json({ status: "error", message: `Country "${dup.name}" (${dup.iso2}) already exists.` });
+    }
+
+    const created = await GeoLevel0.create({
+      name: nameCheck.value,
+      iso2: String(iso2).trim().toUpperCase(),
+      phone_code: String(phone_code).trim(),
+      min_phone_length: Number(min_phone_length) || 0,
+      max_phone_length: Number(max_phone_length) || 0,
+      currency_name: (currency_name || '').toString().trim(),
+      currency_code: (currency_code || '').toString().trim().toUpperCase(),
+      is_active: true
+    });
+
+    if (coordCheck.lat !== 0 || coordCheck.lng !== 0) {
+      await BoundaryLevel0.findOneAndUpdate(
+        { iso2: created.iso2 },
+        { $set: { iso2: created.iso2, lat: coordCheck.lat, lng: coordCheck.lng } },
+        { upsert: true }
+      );
+    }
+
+    clearGeoCache();
+    return res.status(201).json({ status: "success", message: `Country "${created.name}" added successfully.`, country: created });
+  } catch (err) {
+    console.error("add_country error:", err);
+    return res.status(500).json({ status: "error", message: err.message || "Failed to add country." });
+  }
+};
+
+const update_country = async (req, res) => {
+  try {
+    const { country_id } = req.params;
+    const { name, iso2, phone_code, min_phone_length, max_phone_length, currency_name, currency_code, lat, lng } = req.body;
+    if (!country_id || !mongoose.Types.ObjectId.isValid(country_id)) {
+      return res.status(400).json({ status: "error", message: "Valid country_id is required." });
+    }
+
+    const countryDoc = await GeoLevel0.findOne({ _id: country_id, $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }] });
+    if (!countryDoc) {
+      return res.status(404).json({ status: "error", message: "Country not found." });
+    }
+
+    if (name !== undefined) {
+      const nameCheck = validateGeoName(name, 'Country');
+      if (!nameCheck.valid) return res.status(400).json({ status: "error", message: nameCheck.message });
+      const others = await GeoLevel0.find({ _id: { $ne: country_id }, $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }] }).lean();
+      if (others.some((c) => normalizeGeoKey(c.name) === nameCheck.key)) {
+        return res.status(409).json({ status: "error", message: `Another country named "${nameCheck.value}" already exists.` });
+      }
+      countryDoc.name = nameCheck.value;
+    }
+
+    if (iso2 !== undefined) {
+      const cleanIso = String(iso2).trim().toUpperCase();
+      if (!/^[A-Z]{2}$/.test(cleanIso)) return res.status(400).json({ status: "error", message: "Valid 2-letter ISO2 code is required." });
+      const isoDup = await GeoLevel0.findOne({ _id: { $ne: country_id }, iso2: cleanIso, $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }] }).lean();
+      if (isoDup) return res.status(409).json({ status: "error", message: `ISO2 code "${cleanIso}" is already used by "${isoDup.name}".` });
+      countryDoc.iso2 = cleanIso;
+    }
+
+    if (phone_code !== undefined) countryDoc.phone_code = String(phone_code).trim();
+    if (min_phone_length !== undefined) countryDoc.min_phone_length = Number(min_phone_length) || 0;
+    if (max_phone_length !== undefined) countryDoc.max_phone_length = Number(max_phone_length) || 0;
+    if (currency_name !== undefined) countryDoc.currency_name = String(currency_name).trim();
+    if (currency_code !== undefined) countryDoc.currency_code = String(currency_code).trim().toUpperCase();
+
+    await countryDoc.save();
+
+    if (lat !== undefined || lng !== undefined) {
+      const coordCheck = validateCoordinates(lat, lng);
+      if (!coordCheck.valid) return res.status(400).json({ status: "error", message: coordCheck.message });
+      await BoundaryLevel0.findOneAndUpdate(
+        { iso2: countryDoc.iso2 },
+        { $set: { iso2: countryDoc.iso2, lat: coordCheck.lat, lng: coordCheck.lng } },
+        { upsert: true }
+      );
+    }
+
+    clearGeoCache();
+    return res.status(200).json({ status: "success", message: `Country "${countryDoc.name}" updated successfully.`, country: countryDoc });
+  } catch (err) {
+    console.error("update_country error:", err);
+    return res.status(500).json({ status: "error", message: err.message || "Failed to update country." });
+  }
+};
+
+const delete_country = async (req, res) => {
+  try {
+    const { country_id } = req.params;
+    if (!country_id || !mongoose.Types.ObjectId.isValid(country_id)) {
+      return res.status(400).json({ status: "error", message: "Valid country_id is required." });
+    }
+    const countryDoc = await GeoLevel0.findOne({ _id: country_id, $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }] });
+    if (!countryDoc) return res.status(404).json({ status: "error", message: "Country not found." });
+
+    const stateCount = await GeoLevel1.countDocuments({ level_0: country_id, $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }] });
+    if (stateCount > 0) {
+      return res.status(409).json({
+        status: "error",
+        message: `Cannot delete "${countryDoc.name}" because it has ${stateCount} state(s). Please delete those states first.`
+      });
+    }
+
+    await GeoLevel0.updateOne({ _id: country_id }, { $set: { deleted_at: new Date(), is_active: false } });
+    clearGeoCache();
+    return res.status(200).json({ status: "success", message: `Country "${countryDoc.name}" deleted successfully.` });
+  } catch (err) {
+    console.error("delete_country error:", err);
+    return res.status(500).json({ status: "error", message: err.message || "Failed to delete country." });
+  }
+};
+
+/**
+ * State CRUD: Add, Update, Delete
+ */
+const add_state = async (req, res) => {
+  try {
+    const { country_id, name, lat, lng, expected_districts_count, expected_pincodes_count, pincodes } = req.body;
+    if (!country_id || !mongoose.Types.ObjectId.isValid(country_id)) {
+      return res.status(400).json({ status: "error", message: "Valid country_id is required." });
+    }
+    const countryDoc = await GeoLevel0.findOne({ _id: country_id, $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }] }).lean();
+    if (!countryDoc) return res.status(404).json({ status: "error", message: "Country not found." });
+
+    const nameCheck = validateGeoName(name, 'State');
+    if (!nameCheck.valid) return res.status(400).json({ status: "error", message: nameCheck.message });
+
+    const coordCheck = validateCoordinates(lat, lng);
+    if (!coordCheck.valid) return res.status(400).json({ status: "error", message: coordCheck.message });
+
+    const existingStates = await GeoLevel1.find({ level_0: country_id, $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }] }).lean();
+    const dup = existingStates.find((s) => normalizeGeoKey(s.name) === nameCheck.key);
+    if (dup) {
+      return res.status(409).json({ status: "error", message: `State "${dup.name}" already exists in ${countryDoc.name}.` });
+    }
+
+    const iso2 = (countryDoc.iso2 || 'IN').toUpperCase();
+    const pinMap = new Map();
+    if (Array.isArray(pincodes)) {
+      for (const p of pincodes) {
+        const rawPin = typeof p === 'object' ? p.pincode : p;
+        const pinCheck = validatePincode(rawPin, iso2);
+        if (!pinCheck.valid) return res.status(400).json({ status: "error", message: pinCheck.message });
+        if (pinCheck.pincode) {
+          pinMap.set(pinCheck.pincode, {
+            pincode: pinCheck.pincode,
+            lat: coordCheck.lat,
+            lng: coordCheck.lng,
+            locality: typeof p === 'object' && p.locality ? normalizeGeoName(String(p.locality)) : '',
+            is_active: true
+          });
+        }
+      }
+    }
+
+    const created = await GeoLevel1.create({
+      name: nameCheck.value,
+      level_0: country_id,
+      lat: coordCheck.lat,
+      lng: coordCheck.lng,
+      expected_districts_count: Math.max(0, Number(expected_districts_count) || 0),
+      expected_pincodes_count: Math.max(0, Number(expected_pincodes_count) || 0),
+      pincodes: Array.from(pinMap.values()),
+      is_active: true
+    });
+
+    clearGeoCache();
+    return res.status(201).json({ status: "success", message: `State "${created.name}" added successfully.`, state: created });
+  } catch (err) {
+    console.error("add_state error:", err);
+    return res.status(500).json({ status: "error", message: err.message || "Failed to add state." });
+  }
+};
+
+const update_state = async (req, res) => {
+  try {
+    const { state_id } = req.params;
+    const { name, lat, lng, expected_districts_count, expected_pincodes_count, pincodes } = req.body;
+    if (!state_id || !mongoose.Types.ObjectId.isValid(state_id)) {
+      return res.status(400).json({ status: "error", message: "Valid state_id is required." });
+    }
+
+    const stateDoc = await GeoLevel1.findOne({ _id: state_id, $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }] }).populate('level_0');
+    if (!stateDoc) return res.status(404).json({ status: "error", message: "State not found." });
+
+    if (name !== undefined) {
+      const nameCheck = validateGeoName(name, 'State');
+      if (!nameCheck.valid) return res.status(400).json({ status: "error", message: nameCheck.message });
+
+      const others = await GeoLevel1.find({
+        _id: { $ne: state_id },
+        level_0: stateDoc.level_0?._id || stateDoc.level_0,
+        $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }]
+      }).lean();
+      const dup = others.find((s) => normalizeGeoKey(s.name) === nameCheck.key);
+      if (dup) {
+        return res.status(409).json({ status: "error", message: `Another state "${dup.name}" already exists in this country.` });
+      }
+      stateDoc.name = nameCheck.value;
+    }
+
+    if (lat !== undefined || lng !== undefined) {
+      const coordCheck = validateCoordinates(lat ?? stateDoc.lat, lng ?? stateDoc.lng);
+      if (!coordCheck.valid) return res.status(400).json({ status: "error", message: coordCheck.message });
+      stateDoc.lat = coordCheck.lat;
+      stateDoc.lng = coordCheck.lng;
+    }
+
+    if (expected_districts_count !== undefined) {
+      stateDoc.expected_districts_count = Math.max(0, Number(expected_districts_count) || 0);
+    }
+    if (expected_pincodes_count !== undefined) {
+      stateDoc.expected_pincodes_count = Math.max(0, Number(expected_pincodes_count) || 0);
+    }
+
+    if (Array.isArray(pincodes)) {
+      const iso2 = (stateDoc.level_0?.iso2 || 'IN').toUpperCase();
+      const pinMap = new Map((stateDoc.pincodes || []).map((p) => [p.pincode, p]));
+      for (const p of pincodes) {
+        const rawPin = typeof p === 'object' ? p.pincode : p;
+        const pinCheck = validatePincode(rawPin, iso2);
+        if (!pinCheck.valid) return res.status(400).json({ status: "error", message: pinCheck.message });
+        if (pinCheck.pincode && !pinMap.has(pinCheck.pincode)) {
+          pinMap.set(pinCheck.pincode, {
+            pincode: pinCheck.pincode,
+            lat: stateDoc.lat || 0,
+            lng: stateDoc.lng || 0,
+            locality: typeof p === 'object' && p.locality ? normalizeGeoName(String(p.locality)) : '',
+            is_active: true
+          });
+        }
+      }
+      stateDoc.pincodes = Array.from(pinMap.values());
+    }
+
+    await stateDoc.save();
+    await FranchiseeCluster.updateMany({ state_id: stateDoc._id, deleted_at: null }, { $set: { state_name: stateDoc.name } });
+
+    clearGeoCache();
+    return res.status(200).json({ status: "success", message: `State "${stateDoc.name}" updated successfully.`, state: stateDoc });
+  } catch (err) {
+    console.error("update_state error:", err);
+    return res.status(500).json({ status: "error", message: err.message || "Failed to update state." });
+  }
+};
+
+const delete_state = async (req, res) => {
+  try {
+    const { state_id } = req.params;
+    if (!state_id || !mongoose.Types.ObjectId.isValid(state_id)) {
+      return res.status(400).json({ status: "error", message: "Valid state_id is required." });
+    }
+
+    const stateDoc = await GeoLevel1.findOne({ _id: state_id, $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }] });
+    if (!stateDoc) return res.status(404).json({ status: "error", message: "State not found." });
+
+    const [activeClusters, districtCount] = await Promise.all([
+      FranchiseeCluster.find({ state_id, deleted_at: null }).select('_id cluster_name cluster_code').lean(),
+      GeoLevel2.countDocuments({ level_1: state_id, $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }] })
+    ]);
+
+    if (activeClusters.length > 0) {
+      return res.status(409).json({
+        status: "error",
+        code: "STATE_HAS_CLUSTERS",
+        message: `State "${stateDoc.name}" has ${activeClusters.length} assigned cluster(s) (${activeClusters.map((c) => c.cluster_name).join(', ')}). Please delete those clusters first.`,
+        assigned_clusters: activeClusters.map((c) => ({ id: c._id.toString(), name: c.cluster_name, code: c.cluster_code }))
+      });
+    }
+
+    if (districtCount > 0) {
+      return res.status(409).json({
+        status: "error",
+        code: "STATE_HAS_DISTRICTS",
+        message: `State "${stateDoc.name}" still has ${districtCount} district(s). Please delete those districts first.`
+      });
+    }
+
+    await GeoLevel1.updateOne({ _id: state_id }, { $set: { deleted_at: new Date(), is_active: false } });
+    clearGeoCache();
+    return res.status(200).json({ status: "success", message: `State "${stateDoc.name}" deleted successfully.` });
+  } catch (err) {
+    console.error("delete_state error:", err);
+    return res.status(500).json({ status: "error", message: err.message || "Failed to delete state." });
+  }
+};
+
+/**
+ * District CRUD: Add, Update, Delete (with Cluster Guard)
+ */
+const add_district = async (req, res) => {
+  try {
+    const { state_id, name, lat, lng, expected_pincodes_count, pincodes } = req.body;
+    if (!state_id || !mongoose.Types.ObjectId.isValid(state_id)) {
+      return res.status(400).json({ status: "error", message: "Valid state_id is required." });
+    }
+    const stateDoc = await GeoLevel1.findOne({ _id: state_id, $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }] }).populate('level_0').lean();
+    if (!stateDoc) return res.status(404).json({ status: "error", message: "State not found." });
+
+    const nameCheck = validateGeoName(name, 'District');
+    if (!nameCheck.valid) return res.status(400).json({ status: "error", message: nameCheck.message });
+
+    const coordCheck = validateCoordinates(lat, lng);
+    if (!coordCheck.valid) return res.status(400).json({ status: "error", message: coordCheck.message });
+
+    const existing = await GeoLevel2.find({ level_1: state_id, $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }] }).lean();
+    const dup = existing.find((d) => normalizeGeoKey(d.name) === nameCheck.key);
+    if (dup) {
+      return res.status(409).json({ status: "error", message: `District "${dup.name}" already exists in ${stateDoc.name}.` });
+    }
+
+    const iso2 = (stateDoc.level_0?.iso2 || 'IN').toUpperCase();
+    const pinMap = new Map();
+    if (Array.isArray(pincodes)) {
+      for (const p of pincodes) {
+        const rawPin = typeof p === 'object' ? p.pincode : p;
+        const pinCheck = validatePincode(rawPin, iso2);
+        if (!pinCheck.valid) return res.status(400).json({ status: "error", message: pinCheck.message });
+        if (pinCheck.pincode) {
+          const pCoords = typeof p === 'object' ? validateCoordinates(p.lat ?? coordCheck.lat, p.lng ?? coordCheck.lng) : { valid: true, lat: coordCheck.lat, lng: coordCheck.lng };
+          if (!pCoords.valid) return res.status(400).json({ status: "error", message: pCoords.message });
+          pinMap.set(pinCheck.pincode, {
+            pincode: pinCheck.pincode,
+            lat: pCoords.lat,
+            lng: pCoords.lng,
+            locality: typeof p === 'object' && p.locality ? normalizeGeoName(String(p.locality)) : '',
+            is_active: true
+          });
+        }
+      }
+    }
+
+    const created = await GeoLevel2.create({
+      name: nameCheck.value,
+      level_1: state_id,
+      lat: coordCheck.lat,
+      lng: coordCheck.lng,
+      expected_pincodes_count: Math.max(0, Number(expected_pincodes_count) || 0),
+      pincodes: Array.from(pinMap.values()),
+      is_active: true
+    });
+
+    clearGeoCache();
+    return res.status(201).json({ status: "success", message: `District "${created.name}" added successfully.`, district: created });
+  } catch (err) {
+    console.error("add_district error:", err);
+    return res.status(500).json({ status: "error", message: err.message || "Failed to add district." });
+  }
+};
+
+const update_district = async (req, res) => {
+  try {
+    const { district_id } = req.params;
+    const { name, lat, lng, expected_pincodes_count, pincodes, area_type } = req.body;
+    if (!district_id || !mongoose.Types.ObjectId.isValid(district_id)) {
+      return res.status(400).json({ status: "error", message: "Valid district_id is required." });
+    }
+
+    const districtDoc = await GeoLevel2.findOne({ _id: district_id, $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }] })
+      .populate({ path: 'level_1', populate: { path: 'level_0' } });
+    if (!districtDoc) return res.status(404).json({ status: "error", message: "District not found." });
+
+    const oldName = districtDoc.name;
+    if (name !== undefined) {
+      const nameCheck = validateGeoName(name, 'District');
+      if (!nameCheck.valid) return res.status(400).json({ status: "error", message: nameCheck.message });
+      const others = await GeoLevel2.find({
+        _id: { $ne: district_id },
+        level_1: districtDoc.level_1?._id || districtDoc.level_1,
+        $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }]
+      }).lean();
+      const dup = others.find((d) => normalizeGeoKey(d.name) === nameCheck.key);
+      if (dup) {
+        return res.status(409).json({ status: "error", message: `Another district "${dup.name}" already exists in this state.` });
+      }
+      districtDoc.name = nameCheck.value;
+    }
+
+    if (lat !== undefined || lng !== undefined) {
+      const coordCheck = validateCoordinates(lat ?? districtDoc.lat, lng ?? districtDoc.lng);
+      if (!coordCheck.valid) return res.status(400).json({ status: "error", message: coordCheck.message });
+      districtDoc.lat = coordCheck.lat;
+      districtDoc.lng = coordCheck.lng;
+    }
+
+    if (expected_pincodes_count !== undefined) {
+      districtDoc.expected_pincodes_count = Math.max(0, Number(expected_pincodes_count) || 0);
+    }
+
+    if (area_type !== undefined && ['urban', 'rural', 'unassigned'].includes(String(area_type).toLowerCase())) {
+      districtDoc.area_type = String(area_type).toLowerCase();
+    }
+
+    if (Array.isArray(pincodes) && pincodes.length > 0) {
+      const iso2 = (districtDoc.level_1?.level_0?.iso2 || 'IN').toUpperCase();
+      const pinMap = new Map((districtDoc.pincodes || []).map((p) => [(p.pincode || '').trim(), p]));
+      for (const p of pincodes) {
+        const rawPin = typeof p === 'object' ? p.pincode : p;
+        const pinCheck = validatePincode(rawPin, iso2);
+        if (!pinCheck.valid) return res.status(400).json({ status: "error", message: pinCheck.message });
+        if (pinCheck.pincode && !pinMap.has(pinCheck.pincode)) {
+          pinMap.set(pinCheck.pincode, {
+            pincode: pinCheck.pincode,
+            lat: districtDoc.lat || 0,
+            lng: districtDoc.lng || 0,
+            locality: typeof p === 'object' && p.locality ? normalizeGeoName(String(p.locality)) : '',
+            is_active: true
+          });
+        }
+      }
+      districtDoc.pincodes = Array.from(pinMap.values());
+    }
+
+    await districtDoc.save();
+
+    if (oldName !== districtDoc.name) {
+      const linkedClusters = await FranchiseeCluster.find({ district_ids: districtDoc._id, deleted_at: null });
+      for (const clu of linkedClusters) {
+        const idx = (clu.district_ids || []).findIndex((id) => id && id.toString() === districtDoc._id.toString());
+        if (idx >= 0 && Array.isArray(clu.district_names)) {
+          clu.district_names[idx] = districtDoc.name;
+          await clu.save();
+        }
+      }
+    }
+
+    clearGeoCache();
+    try { require('../../../utils/syncVersion.util').bump(['clusters', 'cluster_pricing']); } catch {}
+    return res.status(200).json({ status: "success", message: `District "${districtDoc.name}" updated successfully.`, district: districtDoc });
+  } catch (err) {
+    console.error("update_district error:", err);
+    return res.status(500).json({ status: "error", message: err.message || "Failed to update district." });
+  }
+};
+
+const delete_district = async (req, res) => {
+  try {
+    const { district_id } = req.params;
+    if (!district_id || !mongoose.Types.ObjectId.isValid(district_id)) {
+      return res.status(400).json({ status: "error", message: "Valid district_id is required." });
+    }
+
+    const districtDoc = await GeoLevel2.findOne({ _id: district_id, $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }] });
+    if (!districtDoc) return res.status(404).json({ status: "error", message: "District not found." });
+
+    const assignedClusters = await findAssignedClustersForDistrict(districtDoc);
+    if (assignedClusters.length > 0) {
+      const clusterNames = assignedClusters.map((c) => c.code ? `${c.name} (${c.code})` : c.name).join(', ');
+      return res.status(409).json({
+        status: "error",
+        code: "DISTRICT_ASSIGNED_TO_CLUSTER",
+        message: `District "${districtDoc.name}" is assigned to cluster(s): ${clusterNames}. Please delete or unassign the cluster first before deleting this district.`,
+        assigned_clusters: assignedClusters
+      });
+    }
+
+    await GeoLevel2.updateOne({ _id: district_id }, { $set: { deleted_at: new Date(), is_active: false } });
+    clearGeoCache();
+    return res.status(200).json({ status: "success", message: `District "${districtDoc.name}" deleted successfully.` });
+  } catch (err) {
+    console.error("delete_district error:", err);
+    return res.status(500).json({ status: "error", message: err.message || "Failed to delete district." });
+  }
+};
+
+/**
+ * District Pincode CRUD: Add, Update, Delete
+ */
+const add_district_pincode = async (req, res) => {
+  try {
+    const { district_id } = req.params;
+    const { pincode, locality, lat, lng } = req.body;
+    if (!district_id || !mongoose.Types.ObjectId.isValid(district_id)) {
+      return res.status(400).json({ status: "error", message: "Valid district_id is required." });
+    }
+
+    const districtDoc = await GeoLevel2.findOne({ _id: district_id, $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }] })
+      .populate({ path: 'level_1', populate: { path: 'level_0' } });
+    if (!districtDoc) return res.status(404).json({ status: "error", message: "District not found." });
+
+    const iso2 = (districtDoc.level_1?.level_0?.iso2 || 'IN').toUpperCase();
+    const pinCheck = validatePincode(pincode, iso2);
+    if (!pinCheck.valid || !pinCheck.pincode) {
+      return res.status(400).json({ status: "error", message: pinCheck.message || "Valid pincode is required." });
+    }
+
+    const coordCheck = validateCoordinates(lat ?? districtDoc.lat, lng ?? districtDoc.lng);
+    if (!coordCheck.valid) return res.status(400).json({ status: "error", message: coordCheck.message });
+
+    const exists = (districtDoc.pincodes || []).some((p) => (p.pincode || '').trim() === pinCheck.pincode);
+    if (exists) {
+      return res.status(409).json({ status: "error", message: `Pincode ${pinCheck.pincode} already exists in ${districtDoc.name}.` });
+    }
+
+    districtDoc.pincodes.push({
+      pincode: pinCheck.pincode,
+      locality: locality ? normalizeGeoName(String(locality)) : '',
+      lat: coordCheck.lat,
+      lng: coordCheck.lng,
+      is_active: true
+    });
+    await districtDoc.save();
+    clearGeoCache();
+
+    return res.status(201).json({ status: "success", message: `Pincode ${pinCheck.pincode} added.`, pincodes: districtDoc.pincodes });
+  } catch (err) {
+    console.error("add_district_pincode error:", err);
+    return res.status(500).json({ status: "error", message: err.message || "Failed to add pincode." });
+  }
+};
+
+const update_district_pincode = async (req, res) => {
+  try {
+    const { district_id, pincode } = req.params;
+    const { new_pincode, locality, lat, lng, is_active } = req.body;
+    if (!district_id || !mongoose.Types.ObjectId.isValid(district_id)) {
+      return res.status(400).json({ status: "error", message: "Valid district_id is required." });
+    }
+    const cleanOldPin = String(pincode || '').trim();
+    const districtDoc = await GeoLevel2.findOne({ _id: district_id, $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }] })
+      .populate({ path: 'level_1', populate: { path: 'level_0' } });
+    if (!districtDoc) return res.status(404).json({ status: "error", message: "District not found." });
+
+    const idx = (districtDoc.pincodes || []).findIndex((p) => (p.pincode || '').trim() === cleanOldPin);
+    if (idx === -1) return res.status(404).json({ status: "error", message: `Pincode ${cleanOldPin} not found.` });
+
+    const iso2 = (districtDoc.level_1?.level_0?.iso2 || 'IN').toUpperCase();
+    const targetPin = new_pincode !== undefined ? new_pincode : cleanOldPin;
+    const pinCheck = validatePincode(targetPin, iso2);
+    if (!pinCheck.valid || !pinCheck.pincode) {
+      return res.status(400).json({ status: "error", message: pinCheck.message || "Valid pincode is required." });
+    }
+
+    if (pinCheck.pincode !== cleanOldPin) {
+      const dup = districtDoc.pincodes.some((p, i) => i !== idx && (p.pincode || '').trim() === pinCheck.pincode);
+      if (dup) return res.status(409).json({ status: "error", message: `Pincode ${pinCheck.pincode} already exists in ${districtDoc.name}.` });
+    }
+
+    const curr = districtDoc.pincodes[idx];
+    const coordCheck = validateCoordinates(lat !== undefined ? lat : curr.lat, lng !== undefined ? lng : curr.lng);
+    if (!coordCheck.valid) return res.status(400).json({ status: "error", message: coordCheck.message });
+
+    curr.pincode = pinCheck.pincode;
+    if (locality !== undefined) curr.locality = locality ? normalizeGeoName(String(locality)) : '';
+    curr.lat = coordCheck.lat;
+    curr.lng = coordCheck.lng;
+    if (is_active !== undefined) curr.is_active = Boolean(is_active);
+
+    await districtDoc.save();
+    clearGeoCache();
+    return res.status(200).json({ status: "success", message: `Pincode ${curr.pincode} updated.`, pincodes: districtDoc.pincodes });
+  } catch (err) {
+    console.error("update_district_pincode error:", err);
+    return res.status(500).json({ status: "error", message: err.message || "Failed to update pincode." });
+  }
+};
+
+const delete_district_pincode = async (req, res) => {
+  try {
+    const { district_id, pincode } = req.params;
+    if (!district_id || !mongoose.Types.ObjectId.isValid(district_id)) {
+      return res.status(400).json({ status: "error", message: "Valid district_id is required." });
+    }
+    const cleanPin = String(pincode || '').trim();
+    const districtDoc = await GeoLevel2.findOne({ _id: district_id, $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }] });
+    if (!districtDoc) return res.status(404).json({ status: "error", message: "District not found." });
+
+    const before = (districtDoc.pincodes || []).length;
+    districtDoc.pincodes = (districtDoc.pincodes || []).filter((p) => (p.pincode || '').trim() !== cleanPin);
+    if (districtDoc.pincodes.length === before) {
+      return res.status(404).json({ status: "error", message: `Pincode ${cleanPin} not found.` });
+    }
+
+    await districtDoc.save();
+    clearGeoCache();
+    return res.status(200).json({ status: "success", message: `Pincode ${cleanPin} deleted.`, pincodes: districtDoc.pincodes });
+  } catch (err) {
+    console.error("delete_district_pincode error:", err);
+    return res.status(500).json({ status: "error", message: err.message || "Failed to delete pincode." });
   }
 };
 
@@ -2269,9 +3017,53 @@ const get_district_pincodes = async (req, res) => {
 };
 
 
+const bulk_update_district_area_type = async (req, res) => {
+  try {
+    const { district_ids, area_type } = req.body;
+    const normalizedType = String(area_type || '').toLowerCase();
+    if (!Array.isArray(district_ids) || district_ids.length === 0) {
+      return res.status(400).json({ status: "error", message: "district_ids array is required." });
+    }
+    if (!['urban', 'rural', 'unassigned'].includes(normalizedType)) {
+      return res.status(400).json({ status: "error", message: "Valid area_type (urban | rural | unassigned) is required." });
+    }
+    const validIds = district_ids.filter((id) => mongoose.Types.ObjectId.isValid(id));
+    if (validIds.length === 0) {
+      return res.status(400).json({ status: "error", message: "No valid district IDs provided." });
+    }
+    const result = await GeoLevel2.updateMany(
+      { _id: { $in: validIds }, $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }] },
+      { $set: { area_type: normalizedType } }
+    );
+    clearGeoCache();
+    try { require('../../../utils/syncVersion.util').bump(['clusters', 'cluster_pricing']); } catch {}
+    return res.status(200).json({
+      status: "success",
+      message: `Updated ${result.modifiedCount || validIds.length} district(s) as ${normalizedType.toUpperCase()}.`,
+      modified_count: result.modifiedCount || 0
+    });
+  } catch (err) {
+    console.error("bulk_update_district_area_type error:", err);
+    return res.status(500).json({ status: "error", message: err.message || "Failed to update district area types." });
+  }
+};
+
 module.exports = {
   bulk_upload_locations,
   get_district_pincodes,
+  add_country,
+  update_country,
+  delete_country,
+  add_state,
+  update_state,
+  delete_state,
+  add_district,
+  update_district,
+  bulk_update_district_area_type,
+  delete_district,
+  add_district_pincode,
+  update_district_pincode,
+  delete_district_pincode,
   deactivation_otp,
   get_countries,
   get_active_countries,

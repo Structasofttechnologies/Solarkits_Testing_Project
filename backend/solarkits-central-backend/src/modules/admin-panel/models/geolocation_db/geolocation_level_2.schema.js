@@ -6,8 +6,10 @@ const schema = new mongoose.Schema({
   name:           { type: String, required: true, trim: true, maxlength: 100 },
   level_1:        { type: mongoose.Schema.Types.ObjectId, ref: 'geolocation_level_1', required: true },
   cluster:        { type: mongoose.Schema.Types.ObjectId, ref: 'clusters', default: null },
-  lat:            { type: Number, default: 0 },
-  lng:            { type: Number, default: 0 },
+  lat:                    { type: Number, default: 0 },
+  lng:                    { type: Number, default: 0 },
+  expected_pincodes_count:{ type: Number, default: 0 },
+  area_type:      { type: String, enum: ['urban', 'rural', 'unassigned'], default: 'unassigned' },
   pincodes:       [{
     pincode:      { type: String, trim: true },
     lat:          { type: Number, default: 0 },

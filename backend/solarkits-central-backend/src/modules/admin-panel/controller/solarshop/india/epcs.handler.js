@@ -10,15 +10,32 @@ const { promoteMatchingSegmentLeads } = require("../../../marketing/services/seg
 const { send_mail } = require("../../../../solarshop-india/utils/nodemailer");
 const { sendWhatsAppOTP } = require("../../../../solarshop-india/utils/whatsapp");
 
+const isSystemPlaceholderEmail = (val) => {
+    if (!val) return true;
+    const e = String(val).trim().toLowerCase();
+    if (!e || !e.includes('@')) return true;
+    return e.endsWith('@lead.solarkits.in') || e.endsWith('@epc.solarkits.in');
+};
+
+const getValidEpcEmail = (...candidates) => {
+    for (const candidate of candidates) {
+        if (!isSystemPlaceholderEmail(candidate)) {
+            return String(candidate).trim().toLowerCase();
+        }
+    }
+    return '';
+};
+
 const sendEpcApprovalCredentials = async ({ email, whatsapp, name, companyName, password, securityPin, gstin }) => {
-    const loginUrl = process.env.SOLARSHOP_INDIA_URL || 'https://solarkits.in/login';
+    const loginUrl = process.env.SOLARSHOP_INDIA_URL || 'https://store.solarkits.in/login';
     const displayName = companyName || name || 'EPC Partner';
+    const validEmail = getValidEpcEmail(email);
     const pinLine = securityPin ? `<p><strong>4-Digit Security PIN:</strong> ${securityPin}</p>` : '';
     const passLine = password ? `<p><strong>Login Password:</strong> ${password}</p>` : '';
     const gstLine = gstin ? `<p><strong>Verified GSTIN:</strong> ${gstin}</p>` : '';
 
     const jobs = [];
-    if (email && String(email).includes('@')) {
+    if (validEmail) {
         const subject = `SolarKits EPC Account Approved - Your Login Credentials`;
         const html = `
           <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 12px;">
@@ -26,7 +43,7 @@ const sendEpcApprovalCredentials = async ({ email, whatsapp, name, companyName, 
             <p style="color: #475569; font-size: 14px;">Your EPC account has been verified and approved by our Admin team. You can now log in using your credentials below:</p>
             <div style="background: #f8fafc; padding: 16px; border-radius: 8px; margin: 16px 0; font-size: 14px; color: #0f172a;">
               <p><strong>Login URL:</strong> <a href="${loginUrl}">${loginUrl}</a></p>
-              <p><strong>Registered Email:</strong> ${email}</p>
+              <p><strong>Registered Email:</strong> ${validEmail}</p>
               ${whatsapp ? `<p><strong>Registered Mobile / WhatsApp:</strong> ${whatsapp}</p>` : ''}
               ${passLine}
               ${pinLine}
@@ -36,7 +53,7 @@ const sendEpcApprovalCredentials = async ({ email, whatsapp, name, companyName, 
           </div>
         `;
         jobs.push(
-            send_mail(email, subject, html).catch((e) =>
+            send_mail(validEmail, subject, html).catch((e) =>
                 console.warn('[EPC Approval Email] Failed:', e.message)
             )
         );
@@ -48,7 +65,7 @@ const sendEpcApprovalCredentials = async ({ email, whatsapp, name, companyName, 
             `Congratulations ${displayName}! Your SolarKits EPC account has been verified & approved.`,
             ``,
             `Login URL: ${loginUrl}`,
-            email ? `Email: ${email}` : null,
+            validEmail ? `Email: ${validEmail}` : null,
             `Mobile: ${cleanPhone}`,
             password ? `Password: ${password}` : null,
             securityPin ? `Security PIN: ${securityPin}` : null,
@@ -251,6 +268,9 @@ const update_epc_request_status = async (req, res) => {
                 accountUpdate.gst_verification_context = null;
                 accountUpdate.is_gstin_active = true;
                 accountUpdate.gstin_verified_at = new Date();
+                const regDt = req.body?.gstin_registered_at || req.body?.gst_registration_date || null;
+                accountUpdate.verified_epc_subtype =
+                    regDt && (Date.now() - new Date(regDt).getTime()) >= 365 * 86400 * 1000 ? 'experienced' : 'new';
                 if (request.state_id) {
                     const gstFilter = existingGstDoc
                         ? { _id: existingGstDoc._id }
@@ -399,14 +419,22 @@ const update_epc_request_status = async (req, res) => {
 
             // Send login credentials via OTP Email & WhatsApp (non-blocking)
             const approvedAcc = await EpcAccount.findById(request.account_id)
-                .select('name email whatsapp security_pin gstin is_gstin_active gst_verification_status')
+                .select('name company_name gstin_trade_name gstin_legal_name email whatsapp security_pin gstin is_gstin_active gst_verification_status')
                 .lean();
             if (approvedAcc) {
+                const resolvedEmail = getValidEpcEmail(approvedAcc.email, request.email, epcCompany?.email);
+                const resolvedCompanyName =
+                    request.company_name ||
+                    approvedAcc.company_name ||
+                    approvedAcc.gstin_trade_name ||
+                    approvedAcc.gstin_legal_name ||
+                    epcCompany?.name ||
+                    approvedAcc.name;
                 sendEpcApprovalCredentials({
-                    email: approvedAcc.email || request.email,
+                    email: resolvedEmail,
                     whatsapp: approvedAcc.whatsapp || request.whatsapp,
                     name: approvedAcc.name,
-                    companyName: request.company_name,
+                    companyName: resolvedCompanyName,
                     password: cleanAdminPassword || null,
                     securityPin: approvedAcc.security_pin || null,
                     gstin: approvedAcc.is_gstin_active ? approvedAcc.gstin : null

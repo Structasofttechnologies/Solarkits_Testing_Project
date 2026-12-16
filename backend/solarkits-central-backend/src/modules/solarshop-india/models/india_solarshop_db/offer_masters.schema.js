@@ -3,7 +3,7 @@ const { india_solarshop_db: db } = require('../../config/databases');
 
 const schema = new mongoose.Schema({
   offer_name: { type: String, required: true, trim: true },
-  offer_type: { type: String, enum: ['discount', 'sales_day', 'bundle', 'coupon'], required: true },
+  offer_type: { type: String, enum: ['discount', 'sales_day', 'bundle', 'coupon', 'welcome_offer', 'profile_completion_coupon', 'welcome_coupon'], required: true },
   discount_type: { type: String, enum: ['flat', 'percent', 'per_kit'], default: 'flat' },
   discount_value: { type: Number, required: true },
   start_date: { type: Date, required: true },
@@ -19,6 +19,11 @@ const schema = new mongoose.Schema({
   min_order_qty: { type: Number, default: 1 },
   single_use_per_epc: { type: Boolean, default: false },
   redeemed_epc_ids: [{ type: mongoose.Schema.Types.ObjectId }],
+  target_epc_ids: [{ type: mongoose.Schema.Types.ObjectId, ref: 'epc_accounts' }],
+  is_personal_epc_offer: { type: Boolean, default: false },
+  requires_profile_completion: { type: Boolean, default: false },
+  applicable_warehouses: [{ type: mongoose.Schema.Types.ObjectId }],
+  applicable_states: [{ type: mongoose.Schema.Types.ObjectId }],
   deleted_at: { type: Date, default: null },
   created_at: { type: Date, default: Date.now }
 }, { collection: 'offer_masters', timestamps: false, toJSON: { virtuals: true }, toObject: { virtuals: true } });

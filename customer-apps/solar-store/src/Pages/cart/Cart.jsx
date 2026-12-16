@@ -2,7 +2,7 @@ import { useSelector, useDispatch } from "react-redux";
 import { useEffect, useState, useRef, useCallback } from "react";
 import PreConfiguredKitOrderCart from "./PreConfiguredKitOrderCart";
 import { FiShoppingCart, FiClock, FiAlertTriangle, FiX } from "react-icons/fi";
-import { selectCartTotalItems, selectCartExpiryTime, clearCart, fetchCart } from "@/features/slice";
+import { selectCartTotalItems, selectCartExpiryTime, selectCartItems, clearCart, fetchCart, syncCartWithBackend } from "@/features/slice";
 
 // ── Compact helper: format seconds → MM:SS ────────────────────────
 const formatCountdown = (seconds) => {
@@ -15,6 +15,7 @@ const formatCountdown = (seconds) => {
 export default function Cart() {
   const dispatch = useDispatch();
   const totalItems = useSelector(selectCartTotalItems);
+  const cartItems = useSelector(selectCartItems);
   const cartExpiryTime = useSelector(selectCartExpiryTime);
 
   const [secondsLeft, setSecondsLeft] = useState(null);
@@ -24,9 +25,14 @@ export default function Cart() {
   const { isAuthenticated } = useSelector((state) => state.auth_slice);
 
   // Fetch the latest cart from backend on mount (only for authenticated users).
+  // If Redux has unsynced local cart items (e.g. no active reservation expiry), sync them to DB.
   useEffect(() => {
     if (isAuthenticated) {
-      dispatch(fetchCart());
+      dispatch(fetchCart()).then(() => {
+        if (cartItems.length > 0 && !cartExpiryTime) {
+          dispatch(syncCartWithBackend());
+        }
+      });
     }
   }, [isAuthenticated, dispatch]);
 

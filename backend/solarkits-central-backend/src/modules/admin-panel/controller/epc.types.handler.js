@@ -316,6 +316,64 @@ const list_active_epc_types = async (req, res) => {
   }
 };
 
+const INTERNAL_EPC_TIER_REGEX = /^(buyer epc|verified epc|registered epc|new epc(\s*\(.*\))?|experienced epc(\s*\(.*\))?)$/i;
+
+const list_bde_epc_types = async (req, res) => {
+  try {
+    let leadTypes = [];
+    try {
+      const LeadMaster = require('../lead-marketing/models/LeadMaster.schema');
+      if (LeadMaster) {
+        leadTypes = await LeadMaster.distinct('epc_type', {
+          deleted_at: null,
+          is_archived: { $ne: true },
+          epc_type: { $nin: [null, ''] }
+        });
+      }
+    } catch {}
+
+    const cleanedLeadTypes = Array.from(
+      new Set(
+        (Array.isArray(leadTypes) ? leadTypes : [])
+          .map((t) => String(t || '').trim())
+          .filter((t) => t && !INTERNAL_EPC_TIER_REGEX.test(t))
+      )
+    );
+
+    if (cleanedLeadTypes.length > 0) {
+      const data = cleanedLeadTypes.map((name) => ({
+        id: name,
+        _id: name,
+        name,
+        code: name.toLowerCase().replace(/[^a-z0-9]+/g, '_'),
+        description: '',
+        badge_color: 'blue'
+      }));
+      return res.json({ status: 'success', data });
+    }
+
+    const types = await EpcType.find({ is_active: true, deleted_at: null })
+      .sort({ display_order: 1, created_at: 1 })
+      .select('name code description badge_color display_order')
+      .lean();
+
+    const filtered = types.filter((t) => t.name && !INTERNAL_EPC_TIER_REGEX.test(String(t.name).trim()));
+    const data = filtered.map((t) => ({
+      id: t._id,
+      _id: t._id,
+      name: t.name,
+      code: t.code,
+      description: t.description,
+      badge_color: t.badge_color,
+    }));
+
+    return res.json({ status: 'success', data });
+  } catch (error) {
+    console.error('[epc.types.handler] list_bde_epc_types error:', error);
+    return res.status(500).json({ status: 'error', message: 'Failed to fetch BDE EPC types' });
+  }
+};
+
 // ─── 3. ADD NEW EPC TYPE ──────────────────────────────────────────────────────
 const add_epc_type = async (req, res) => {
   try {
@@ -486,6 +544,7 @@ const delete_epc_type = async (req, res) => {
 module.exports = {
   list_epc_types,
   list_active_epc_types,
+  list_bde_epc_types,
   add_epc_type,
   update_epc_type,
   toggle_epc_type_status,

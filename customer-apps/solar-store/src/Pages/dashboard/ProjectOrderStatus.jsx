@@ -15,6 +15,7 @@ import { BsArrowRepeat } from "react-icons/bs";
 import Button from "@/Components/Button";
 import CustomInput from "@/Components/CustomInput";
 import MapLocationPicker from "@/Components/MapLocationPicker";
+import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 
 export default function ProjectOrderStatus() {
   const location = useLocation();
@@ -483,6 +484,11 @@ export default function ProjectOrderStatus() {
 
     return () => es.close();
   }, []);
+
+  useSmartAutoRefresh(["orders"], () => {
+    fetchOrders();
+    fetchPoAllocations();
+  }, 10000);
 
   const fetchStates = async () => {
     try {
@@ -1715,9 +1721,16 @@ export default function ProjectOrderStatus() {
                                   <span className={`w-2 h-2 rounded-full ${isTrialOrder ? "bg-emerald-500" : "bg-amber-500"}`}></span>
                                   {isTrialOrder ? "Trial Kit Order Payment (100% Upfront)" : "Payment Milestones Schedule"}
                                 </span>
-                                <span className="text-[11px] font-bold text-text-muted">
-                                  Total: ₹{(order.total_amount || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                </span>
+                                <div className="text-right">
+                                  <span className="text-[11px] font-bold text-text-muted block">
+                                    Total: ₹{(order.total_amount || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                  </span>
+                                  {(order.coupon_code || Number(order.discount_paise || 0) > 0) && (
+                                    <span className="inline-flex items-center gap-1 mt-0.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                                      Special Coupon Order{order.coupon_code ? ` (${order.coupon_code})` : ""} • Saved ₹{Math.round(Number(order.discount_paise || 0) / 100).toLocaleString("en-IN")}
+                                    </span>
+                                  )}
+                                </div>
                               </div>
 
                               {isTrialOrder ? (

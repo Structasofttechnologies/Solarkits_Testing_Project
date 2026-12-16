@@ -847,6 +847,11 @@ export default function LooseOrders({ moduleUniqueId = "ADM_LOOSE_ORDERS" }) {
                     <td className="p-4">
                       <div className="font-black text-text-primary text-xs">{fmtINR(row.grand_total_inr)}</div>
                       <div className="text-[11px] text-text-muted">Incl. Tax</div>
+                      {(row.coupon_code || Number(row.discount_paise || 0) > 0 || Number(row.discount_inr || 0) > 0) && (
+                        <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-700 border border-emerald-500/30">
+                          Special Coupon{row.coupon_code ? ` (${row.coupon_code})` : ""} • -₹{Math.round(Number(row.discount_inr || (row.discount_paise || 0) / 100)).toLocaleString("en-IN")}
+                        </div>
+                      )}
                     </td>
 
                     {/* Payment Status */}

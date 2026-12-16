@@ -87,7 +87,7 @@ exports.update_settings = async (req, res) => {
 exports.list_warranty_options = async (req, res) => {
   try {
     const { include_inactive = 'false' } = req.query;
-    const filter = { deleted_at: null };
+    const filter = { deleted_at: null, quote_source: { $ne: 'epc_self_service' } };
     if (include_inactive !== 'true') filter.is_active = true;
 
     const options = await QuoteWarrantyOption.find(filter).sort({ sort_order: 1, created_at: -1 }).lean();
@@ -185,7 +185,7 @@ exports.list_all_quotes = async (req, res) => {
       epc_id, date_from, date_to, search, sort_by = 'created_at', sort_dir = '-1',
     } = req.query;
 
-    const filter = { deleted_at: null };
+    const filter = { deleted_at: null, quote_source: { $ne: 'epc_self_service' } };
     if (status) filter.status = { $in: status.split(',') };
     if (franchisee_id && mongoose.Types.ObjectId.isValid(franchisee_id)) {
       filter.franchisee_id = new mongoose.Types.ObjectId(franchisee_id);
@@ -244,7 +244,7 @@ exports.get_quote_pdf = async (req, res) => {
 exports.get_analytics = async (req, res) => {
   try {
     const { date_from, date_to } = req.query;
-    const matchFilter = { deleted_at: null };
+    const matchFilter = { deleted_at: null, quote_source: { $ne: 'epc_self_service' } };
     if (date_from || date_to) {
       matchFilter.created_at = {};
       if (date_from) matchFilter.created_at.$gte = new Date(date_from);

@@ -98,6 +98,31 @@ app.use((req, res, next) => {
 // req.body, req.params and req.query before reaching any controller.
 app.use(require('./modules/admin-panel/middlewares/mongo.sanitize'));
 
+// Event-driven smart auto-refresh: bump in-memory version counters on successful mutations (zero DB overhead)
+const syncVersionUtil = require('./utils/syncVersion.util');
+app.use((req, res, next) => {
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    res.on('finish', () => {
+      if (res.statusCode >= 200 && res.statusCode < 400) {
+        const u = (req.originalUrl || '').toLowerCase();
+        if (u.includes('variant')) syncVersionUtil.bump('variants');
+        if (u.includes('bos')) syncVersionUtil.bump('bos');
+        if (u.includes('combo-kit') || u.includes('solar-kit') || u.includes('kit-cluster-auth')) syncVersionUtil.bump(['kits', 'cluster_pricing']);
+        if (u.includes('margin') || u.includes('pricing') || u.includes('moq') || u.includes('loose') || u.includes('bulk') || u.includes('po-settings') || u.includes('delivery-cost') || u.includes('pincode') || u.includes('reseller-plan') || u.includes('commission')) syncVersionUtil.bump(['kits', 'variants', 'bos', 'cluster_pricing']);
+        if (u.includes('inventory') || u.includes('stock') || u.includes('inward') || u.includes('warehouse-kit') || u.includes('trial-kit')) syncVersionUtil.bump(['kits', 'variants', 'bos', 'cluster_pricing', 'warehouses']);
+        if (u.includes('franchisee') || u.includes('cluster')) syncVersionUtil.bump(['clusters', 'cluster_pricing']);
+        if (u.includes('warehouse')) syncVersionUtil.bump(['warehouses', 'cluster_pricing']);
+        if (u.includes('offer') || u.includes('coupon')) syncVersionUtil.bump('coupons');
+        if (u.includes('order') || u.includes('checkout') || u.includes('quote') || u.includes('allocation')) syncVersionUtil.bump('orders');
+        if (u.includes('epc')) syncVersionUtil.bump('epcs');
+        if (u.includes('marketing') || u.includes('campaign')) syncVersionUtil.bump('campaigns');
+        if (u.includes('feature-flags')) syncVersionUtil.bump('feature_flags');
+      }
+    });
+  }
+  next();
+});
+
 // Static uploads folder
 app.use('/uploads', express.static(path.join(__dirname, '../public/uploads')));
 app.use('/public/uploads', express.static(path.join(__dirname, '../public/uploads')));
@@ -425,6 +450,12 @@ app.use('/account-api/api/v1/payments/icici', iciciEcollectionRouter);
 // Initialize Schedulers / Cron routines
 require('./modules/solarshop-india/utils/scheduler');
 require('./modules/warehouse-panel/utils/scheduler');
+try {
+  const { initOfferNotificationScheduler } = require('./modules/admin-panel/services/offer.notification.scheduler');
+  initOfferNotificationScheduler();
+} catch (offerSchedErr) {
+  console.warn('⚠️ Offer notification scheduler notice:', offerSchedErr.message);
+}
 
 // Global Error Handler (catches JSON parse errors, CORS, and unhandled exceptions)
 app.use((err, req, res, next) => {

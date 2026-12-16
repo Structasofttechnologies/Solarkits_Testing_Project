@@ -236,18 +236,26 @@ export default function KitComparisonDrawer({
                               {col.kit.kitName}
                             </h4>
                             <div>
-                              <p className="text-base font-black text-text-primary">
-                                {finalPrice > 0 ? `₹${finalPrice.toLocaleString("en-IN")}` : "Request Quote"}
-                              </p>
-                              {marketPrice > basePrice && (
-                                <p className="text-[11px] text-text-muted line-through">
-                                  ₹{marketPrice.toLocaleString("en-IN")}
+                              {col.variant?.priceMissingForCluster ? (
+                                <p className="text-xs font-bold text-danger">
+                                  Price Not Configured for Cluster
                                 </p>
-                              )}
-                              {extraBos > 0 && (
-                                <p className="text-[10px] font-semibold text-amber-600">
-                                  Includes +₹{extraBos.toLocaleString("en-IN")} optional BOS
-                                </p>
+                              ) : (
+                                <>
+                                  <p className="text-base font-black text-text-primary">
+                                    {finalPrice > 0 ? `₹${finalPrice.toLocaleString("en-IN")}` : "Request Quote"}
+                                  </p>
+                                  {marketPrice > basePrice && (
+                                    <p className="text-[11px] text-text-muted line-through">
+                                      ₹{marketPrice.toLocaleString("en-IN")}
+                                    </p>
+                                  )}
+                                  {extraBos > 0 && (
+                                    <p className="text-[10px] font-semibold text-amber-600">
+                                      Includes +₹{extraBos.toLocaleString("en-IN")} optional BOS
+                                    </p>
+                                  )}
+                                </>
                               )}
                             </div>
                             <div className="flex flex-col gap-1.5 pt-1">
@@ -255,12 +263,16 @@ export default function KitComparisonDrawer({
                                 variant="primary"
                                 size="sm"
                                 fullWidth
-                                disabled={col.variant?.inStock === false}
+                                disabled={col.variant?.inStock === false || col.variant?.priceMissingForCluster}
                                 onClick={() => handleAddToCart(col)}
                                 leftIcon={<FiShoppingCart size={13} />}
                                 className="font-bold rounded-lg shadow-xs"
                               >
-                                {col.variant?.inStock === false ? "Out of Stock" : "Add to Cart"}
+                                {col.variant?.priceMissingForCluster
+                                  ? "Unavailable in Cluster"
+                                  : col.variant?.inStock === false
+                                    ? "Out of Stock"
+                                    : "Add to Cart"}
                               </Button>
                               <button
                                 type="button"

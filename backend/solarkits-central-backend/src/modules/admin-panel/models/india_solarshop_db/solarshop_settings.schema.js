@@ -26,6 +26,8 @@ const schema = new mongoose.Schema({
   checkout_timer_duration: { type: Number, default: 20 },    // minutes
   combokit_bulk_panels_limit: { type: Number, default: 30 },
   gst_rate: { type: Number, default: 12 },
+  enable_kit_variants_and_compare: { type: Boolean, default: true },
+  enable_know_my_margin: { type: Boolean, default: true },
 
   // ── Stage TATs & Procurement Settings ──────────────────────────────────────
   payment_stage_tats: { type: mongoose.Schema.Types.Mixed, default: {} },

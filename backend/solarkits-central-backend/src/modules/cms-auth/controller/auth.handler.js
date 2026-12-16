@@ -562,7 +562,7 @@ const login = async (req, res) => {
     const tokenVersion = userDoc.token_version || 0;
 
     if (userDoc._id && (userDoc.failed_login_attempts > 0 || userDoc.last_failed_login_at)) {
-      await CmsUser.findByIdAndUpdate(userDoc._id, { $set: { failed_login_attempts: 0, last_failed_login_at: null } });
+      CmsUser.findByIdAndUpdate(userDoc._id, { $set: { failed_login_attempts: 0, last_failed_login_at: null } }).catch(() => {});
     }
 
     const REFRESH_EXP = process.env.AUTH_JWT_REFRESH_EXPIRES || '30d';

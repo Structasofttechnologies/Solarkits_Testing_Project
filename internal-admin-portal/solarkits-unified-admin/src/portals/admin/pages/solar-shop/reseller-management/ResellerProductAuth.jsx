@@ -61,6 +61,8 @@ export default function ResellerProductAuth() {
   // Cluster Pricing & Variant/BOS Authorization Modal State
   const [pricingModalKit, setPricingModalKit] = useState(null);
   const [pricingRules, setPricingRules] = useState([]);
+  const [modalVariants, setModalVariants] = useState([]);
+  const [modalBosGroups, setModalBosGroups] = useState([]);
   const [pricingSaving, setPricingSaving] = useState(false);
   const [pricingForm, setPricingForm] = useState({
     warehouse_id: "",
@@ -103,8 +105,12 @@ export default function ResellerProductAuth() {
         { headers: authHeaderObj() }
       );
       setPricingRules(res.data?.data || []);
+      setModalVariants(res.data?.meta?.available_variants || []);
+      setModalBosGroups(res.data?.meta?.available_bos_groups || []);
     } catch {
       setPricingRules([]);
+      setModalVariants([]);
+      setModalBosGroups([]);
     }
   };
 
@@ -1244,6 +1250,36 @@ export default function ResellerProductAuth() {
 
             <form onSubmit={handleSaveClusterPricing} className="space-y-4 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="font-bold text-text-secondary block mb-1">Kit Variant (Optional — All or Specific)</label>
+                  <select
+                    value={pricingForm.variant_id}
+                    onChange={(e) => setPricingForm({ ...pricingForm, variant_id: e.target.value })}
+                    className="w-full p-2 rounded-xl border border-border bg-surface text-xs"
+                  >
+                    <option value="">-- All Variants of this Kit --</option>
+                    {modalVariants.map((mv) => (
+                      <option key={mv._id} value={mv._id}>
+                        {mv.name}{mv.capacity_kw ? ` (${mv.capacity_kw} kW)` : ""}{mv.variant_code ? ` [${mv.variant_code}]` : ""}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="font-bold text-text-secondary block mb-1">BOS Kit Group (Optional — All or Specific)</label>
+                  <select
+                    value={pricingForm.bos_group_id}
+                    onChange={(e) => setPricingForm({ ...pricingForm, bos_group_id: e.target.value })}
+                    className="w-full p-2 rounded-xl border border-border bg-surface text-xs"
+                  >
+                    <option value="">-- All BOS Groups --</option>
+                    {modalBosGroups.map((bg) => (
+                      <option key={bg._id} value={bg._id}>
+                        {bg.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
                 <div>
                   <label className="font-bold text-text-secondary block mb-1">Authorized Warehouse</label>
                   <select

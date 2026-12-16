@@ -29,6 +29,7 @@ import Loader from "@/components/Loader";
 import ConfirmationPopup from "@/components/ConfirmationPopup";
 import CustomInput from "@/components/CustomInput";
 import { authHeaderObj } from "@/app/authHeader";
+import useSmartAutoRefresh from "../../../../../../hooks/useSmartAutoRefresh";
 
 const API_URL = import.meta.env.VITE_API_URL;
 const PREDEFINED_BENEFITS = [
@@ -63,6 +64,65 @@ export default function ComboKitVariants({ moduleUniqueId = "ADM_COMBO_KIT_VARIA
   const [bosGroups, setBosGroups] = useState([]);
   const [clustersList, setClustersList] = useState([]);
   const [warehousesList, setWarehousesList] = useState([]);
+  const [enableStoreCompare, setEnableStoreCompare] = useState(true);
+  const [enableKnowMyMargin, setEnableKnowMyMargin] = useState(true);
+  const [togglingFeature, setTogglingFeature] = useState(false);
+
+  useEffect(() => {
+    const shopBase = (import.meta.env.VITE_BACKEND_URL || "http://localhost:5000") + "/api";
+    axios.get(`${shopBase}/india/v1/shop/feature-flags`)
+      .then((res) => {
+        if (res.data?.data && typeof res.data.data.enable_kit_variants_and_compare === "boolean") {
+          setEnableStoreCompare(res.data.data.enable_kit_variants_and_compare);
+        }
+        if (res.data?.data && typeof res.data.data.enable_know_my_margin === "boolean") {
+          setEnableKnowMyMargin(res.data.data.enable_know_my_margin);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleToggleStoreCompare = async (nextVal) => {
+    try {
+      setTogglingFeature(true);
+      const shopBase = (import.meta.env.VITE_BACKEND_URL || "http://localhost:5000") + "/api";
+      await axios.post(`${shopBase}/india/v1/shop/feature-flags`, {
+        enable_kit_variants_and_compare: nextVal
+      });
+      setEnableStoreCompare(nextVal);
+      dispatch(setAlert({
+        type: "success",
+        message: nextVal ? "Store Variants & Compare ENABLED across system" : "Store Variants & Compare HIDDEN across system"
+      }));
+    } catch {
+      dispatch(setAlert({ type: "error", message: "Failed to update feature toggle." }));
+    } finally {
+      setTogglingFeature(false);
+    }
+  };
+
+  const handleToggleKnowMyMargin = async (nextVal) => {
+    try {
+      setTogglingFeature(true);
+      const shopBase = (import.meta.env.VITE_BACKEND_URL || "http://localhost:5000") + "/api";
+      await axios.post(`${shopBase}/india/v1/shop/feature-flags`, {
+        enable_know_my_margin: nextVal
+      });
+      setEnableKnowMyMargin(nextVal);
+      dispatch(setAlert({
+        type: "success",
+        message: nextVal ? "Know My Margin tab ENABLED in EPC Store" : "Know My Margin tab HIDDEN in EPC Store"
+      }));
+    } catch {
+      dispatch(setAlert({ type: "error", message: "Failed to update Know My Margin toggle." }));
+    } finally {
+      setTogglingFeature(false);
+    }
+  };
+
+  useSmartAutoRefresh(["variants", "bos", "kits", "feature_flags"], () => {
+    if (selectedCountry) fetchConfigs();
+  });
 
   // Filter lists for main table and form
   const [industryTypes, setIndustryTypes] = useState([]);
@@ -690,11 +750,33 @@ export default function ComboKitVariants({ moduleUniqueId = "ADM_COMBO_KIT_VARIA
         title="Combo Kit Variants"
         subtitle="Configure product variants with markup pricing and included benefits for different project configurations."
         actions={
-          allFiltersSelected ? (
-            <Button onClick={handleAddClick} leftIcon={<FaPlus />}>
-              Add Variant
-            </Button>
-          ) : null
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-white/10 border border-white/20 text-xs font-bold text-white cursor-pointer">
+              <input
+                type="checkbox"
+                checked={enableStoreCompare}
+                disabled={togglingFeature}
+                onChange={(e) => handleToggleStoreCompare(e.target.checked)}
+                className="w-4 h-4 accent-amber-400"
+              />
+              <span>Show Variants & Compare in Store</span>
+            </label>
+            <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-white/10 border border-white/20 text-xs font-bold text-white cursor-pointer">
+              <input
+                type="checkbox"
+                checked={enableKnowMyMargin}
+                disabled={togglingFeature}
+                onChange={(e) => handleToggleKnowMyMargin(e.target.checked)}
+                className="w-4 h-4 accent-emerald-400"
+              />
+              <span>Show Know My Margin in Store</span>
+            </label>
+            {allFiltersSelected && (
+              <Button onClick={handleAddClick} leftIcon={<FaPlus />}>
+                Add Variant
+              </Button>
+            )}
+          </div>
         }
       />
 

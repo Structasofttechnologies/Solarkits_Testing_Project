@@ -780,6 +780,18 @@ const executeLeadCampaignDispatch = async (campaignId) => {
       const qErr = new Error(qCheck.message || 'Lead Marketing email quota exhausted.');
       qErr.code = 'PANEL_QUOTA_EXHAUSTED';
       qErr.statusCode = 403;
+      qErr.quota = { ...qCheck, channel: 'email' };
+      throw qErr;
+    }
+  }
+  if (channel === 'whatsapp' || channel === 'both') {
+    const QuotaService = require('../../email-management/services/quota.service');
+    const waCheck = await QuotaService.checkWhatsAppPanelQuotaAvailable('lead_marketing', 1);
+    if (!waCheck.allowed) {
+      const qErr = new Error(waCheck.message || 'Lead Marketing WhatsApp quota exhausted.');
+      qErr.code = 'PANEL_QUOTA_EXHAUSTED';
+      qErr.statusCode = 403;
+      qErr.quota = { ...waCheck, channel: 'whatsapp' };
       throw qErr;
     }
   }
@@ -1259,7 +1271,12 @@ const launchCampaignNow = async (req, res) => {
     await logAudit(req, { action: 'START_CAMPAIGN', entity_type: 'lm_campaigns', entity_id: campaign.campaign_code, summary: `Started campaign "${campaign.campaign_name}"` });
     res.json({ success: true, data: updated, message: `Campaign "${campaign.campaign_name}" started.` });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    res.status(error.statusCode || 500).json({
+      success: false,
+      code: error.code || undefined,
+      quota: error.quota || undefined,
+      message: error.message
+    });
   }
 };
 
@@ -1271,7 +1288,12 @@ const resumeLeadCampaign = async (req, res) => {
     await logAudit(req, { action: 'RESUME_CAMPAIGN', entity_type: 'lm_campaigns', entity_id: campaign.campaign_code, summary: `Resumed campaign "${campaign.campaign_name}"` });
     res.json({ success: true, data: updated, message: `Campaign "${campaign.campaign_name}" resumed.` });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    res.status(error.statusCode || 500).json({
+      success: false,
+      code: error.code || undefined,
+      quota: error.quota || undefined,
+      message: error.message
+    });
   }
 };
 
@@ -1357,7 +1379,12 @@ const rerunLeadCampaign = async (req, res) => {
     const updated = await executeLeadCampaignDispatch(campaign._id);
     res.json({ success: true, data: updated, message: `Campaign "${campaign.campaign_name}" rerun dispatched.` });
   } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
+    res.status(error.statusCode || 500).json({
+      success: false,
+      code: error.code || undefined,
+      quota: error.quota || undefined,
+      message: error.message
+    });
   }
 };
 

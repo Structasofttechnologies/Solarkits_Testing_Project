@@ -15,6 +15,7 @@ const { CompanyWarehouse } = require('../../warehouse-panel/models/company_wareh
 const { GeoLevel0 } = require('../models/geolocation_db');
 const BosKit = require('../../solarshop-india/models/india_solarshop_db/bos_kits.schema');
 
+const { bump: bumpSyncVersion } = require('../../../utils/syncVersion.util');
 const mongoose = require('mongoose');
 const parseJSON = (val, defaultVal = []) => {
     if (!val) return defaultVal;
@@ -145,6 +146,7 @@ const createConfig = async (req, res, Model) => {
         });
 
         await newConfig.save();
+        bumpSyncVersion(['variants', 'kits']);
         return res.status(200).json({ status: 'success', data: newConfig });
     } catch (error) {
         console.error("Error in createConfig:", error);
@@ -247,6 +249,7 @@ const updateConfig = async (req, res, Model) => {
         config.updated_at = Date.now();
 
         await config.save();
+        bumpSyncVersion(['variants', 'kits']);
         return res.status(200).json({ status: 'success', data: config });
     } catch (error) {
         console.error("Error in updateConfig:", error);
@@ -299,6 +302,7 @@ const toggleVariantStatus = async (req, res, Model) => {
         }
         config.updated_at = Date.now();
         await config.save();
+        bumpSyncVersion(['variants', 'kits']);
         return res.status(200).json({ status: 'success', data: config });
     } catch (error) {
         console.error("Error in toggleVariantStatus:", error);

@@ -5,6 +5,7 @@ const EmailUsage = require('./EmailUsage');
 const EmailProvider = require('./EmailProvider');
 const EmailPayment = require('./EmailPayment');
 const EmailAlert = require('./EmailAlert');
+const EmailQuotaRequest = require('./EmailQuotaRequest');
 
 const PROVIDER_QUOTA_DEFAULTS = [
   {
@@ -92,5 +93,6 @@ module.exports = {
   EmailProvider,
   EmailPayment,
   EmailAlert,
+  EmailQuotaRequest,
   seedInitialDataIfEmpty
 };
