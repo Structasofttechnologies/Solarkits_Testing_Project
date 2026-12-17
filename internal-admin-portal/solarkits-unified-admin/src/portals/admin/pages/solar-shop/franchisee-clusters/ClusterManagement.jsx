@@ -1014,11 +1014,21 @@ export default function ClusterManagement({ onOpenMapWithDistrict, onOpenGoalTra
                     {availableDistricts.map((d) => {
                       const dId = String(d.id || d._id);
                       const isSelected = selectedDistricts.includes(dId);
-                      const isConflict = !isSelected && d.is_in_cluster && !isSharedAllowed;
+                      const assignedClusterId = d.cluster_info?.cluster_id ? String(d.cluster_info.cluster_id) : null;
+                      const editingClusterId = editingCluster?._id ? String(editingCluster._id) : null;
+                      const belongsToOtherCluster = Boolean(
+                        d.is_in_cluster && (!editingClusterId || !assignedClusterId || assignedClusterId !== editingClusterId)
+                      );
+                      const isConflict = !isSelected && belongsToOtherCluster;
 
                       return (
                         <label
                           key={dId}
+                          title={
+                            belongsToOtherCluster && d.cluster_info?.cluster_name
+                              ? `Assigned to ${d.cluster_info.cluster_name} (${d.cluster_info.cluster_code || ''})`
+                              : d.name
+                          }
                           className={`flex items-center gap-2 p-2 rounded-lg border text-xs cursor-pointer select-none transition-all ${isSelected
                             ? 'bg-orange-50 border-orange-300 font-extrabold text-orange-950'
                             : isConflict
@@ -1040,7 +1050,14 @@ export default function ClusterManagement({ onOpenMapWithDistrict, onOpenGoalTra
                             className="rounded text-orange-600 focus:ring-orange-500"
                           />
                           <span className="truncate">{d.name}</span>
-                          {d.is_allotted && <span className="ml-auto text-[9px] px-1 py-0.5 bg-blue-100 text-blue-700 rounded font-black">Allotted</span>}
+                          {belongsToOtherCluster && d.cluster_info?.cluster_code && (
+                            <span className="ml-auto text-[9px] px-1 py-0.5 bg-slate-200 text-slate-600 rounded font-bold shrink-0">
+                              {d.cluster_info.cluster_code}
+                            </span>
+                          )}
+                          {d.is_allotted && !belongsToOtherCluster && (
+                            <span className="ml-auto text-[9px] px-1 py-0.5 bg-blue-100 text-blue-700 rounded font-black">Allotted</span>
+                          )}
                         </label>
                       );
                     })}

@@ -25,6 +25,7 @@ import ReactCountryFlag from "react-country-flag";
 import DropdownWithSearchInput from "./DropdownWithSearchInput";
 import { getAdminApiBaseUrl, getAuthPortalUrl } from "@/utils/resolveApiUrl";
 import useAdminNotifications from "../hooks/useAdminNotifications";
+import useNotificationReminder from "../../../hooks/useNotificationReminder";
 
 const formatTimeAgo = (dateStr) => {
     if (!dateStr) return 'Recently';
@@ -80,6 +81,8 @@ export default function Header({ isOpen, setIsOpen, isMobile, title = "Dashboard
         removeNotification,
         clearAll: clearAllNotifications,
     } = useAdminNotifications();
+
+    useNotificationReminder(unreadCount, () => setShowNotifications(true), "admin_panel");
 
     const popupRef = useRef(null);
     const notificationsRef = useRef(null);

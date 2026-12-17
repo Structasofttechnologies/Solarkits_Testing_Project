@@ -14,6 +14,8 @@ import {
   FiShoppingCart,
   FiUsers,
   FiActivity,
+  FiMapPin,
+  FiEye,
 } from 'react-icons/fi';
 
 import EpcFilterPanel from './EpcFilterPanel';
@@ -22,7 +24,9 @@ import CartAbandonmentSection from './CartAbandonmentSection';
 import RepeatOrderSection from './RepeatOrderSection';
 import EpcDirectorySection from './EpcDirectorySection';
 import EpcProfileDrawer from './EpcProfileDrawer';
+import LocationEpcsModal from './LocationEpcsModal';
 import { epcAnalyticsApi } from '../../../api/epcAnalyticsApi';
+import useSmartAutoRefresh from '../../../../../hooks/useSmartAutoRefresh';
 
 export default function EpcAnalyticsDashboard() {
   const [filters, setFilters] = useState({
@@ -63,6 +67,10 @@ export default function EpcAnalyticsDashboard() {
 
   // Active view tab (Overview, Cart Abandonment, Repeat Orders, EPC Profiles)
   const [dashboardTab, setDashboardTab] = useState('all');
+  const [locationReport, setLocationReport] = useState(null);
+  const [locCategoryFilter, setLocCategoryFilter] = useState('all');
+  const [locStatusFilter, setLocStatusFilter] = useState('all');
+  const [locationModalContext, setLocationModalContext] = useState(null);
 
   const setFilter = (key, val) => {
     setFilters((prev) => ({ ...prev, [key]: val }));
@@ -365,6 +373,30 @@ export default function EpcAnalyticsDashboard() {
     }
   }, [filters]);
 
+  const fetchLocationReport = useCallback(async () => {
+    try {
+      const data = await epcAnalyticsApi.getLocationReport({
+        state_id: filters.state,
+        district_id: filters.district,
+        location_category: locCategoryFilter,
+        status: locStatusFilter,
+        date_range: filters.dateRange,
+      });
+      setLocationReport(data || null);
+    } catch (err) {
+      console.warn('Error fetching EPC location report:', err);
+    }
+  }, [filters.state, filters.district, filters.dateRange, locCategoryFilter, locStatusFilter]);
+
+  useEffect(() => {
+    fetchLocationReport();
+  }, [fetchLocationReport]);
+
+  useSmartAutoRefresh(['epcs', 'clusters', 'orders'], () => {
+    fetchData();
+    fetchLocationReport();
+  });
+
   useEffect(() => {
     fetchData();
   }, [fetchData]);
@@ -538,6 +570,18 @@ export default function EpcAnalyticsDashboard() {
           <FiUsers size={14} />
           <span>EPC Directory & Profiles</span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => setDashboardTab('locationReport')}
+          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-bold transition-all cursor-pointer ${dashboardTab === 'locationReport'
+            ? 'bg-indigo-600 text-white shadow-xs'
+            : 'text-text-muted hover:bg-surface-subtle hover:text-text'
+            }`}
+        >
+          <FiMapPin size={14} />
+          <span>Urban / Rural Location Report</span>
+        </button>
       </div>
 
       {/* Global Filter Bar (Behavior Filters + Quick Filters) */}
@@ -582,6 +626,198 @@ export default function EpcAnalyticsDashboard() {
         />
       )}
 
+      {/* 4B. Urban / Rural / Mixed / Unclassified Location Report */}
+      {dashboardTab === 'locationReport' && (
+        <div className="space-y-5">
+          <div className="bg-surface rounded-2xl border border-border p-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-extrabold text-text">EPC Location Classification Report</h3>
+              <p className="text-xs text-text-muted">Live distribution by Urban, Rural, Mixed &amp; Unclassified EPC accounts.</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={locCategoryFilter}
+                onChange={(e) => setLocCategoryFilter(e.target.value)}
+                className="px-3 py-1.5 text-xs rounded-lg border border-border bg-surface text-text font-semibold"
+              >
+                <option value="all">All Categories</option>
+                <option value="urban">Urban</option>
+                <option value="rural">Rural</option>
+                <option value="mixed">Mixed</option>
+                <option value="unclassified">Unclassified</option>
+              </select>
+              <select
+                value={locStatusFilter}
+                onChange={(e) => setLocStatusFilter(e.target.value)}
+                className="px-3 py-1.5 text-xs rounded-lg border border-border bg-surface text-text font-semibold"
+              >
+                <option value="all">All Status</option>
+                <option value="active">Active Only</option>
+                <option value="inactive">Inactive Only</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+            {[
+              { label: 'Total EPCs', val: locationReport?.counts?.total ?? 0, tone: 'text-primary', cat: 'all' },
+              { label: 'Urban EPCs', val: locationReport?.counts?.urban ?? 0, tone: 'text-indigo-600', cat: 'urban' },
+              { label: 'Rural EPCs', val: locationReport?.counts?.rural ?? 0, tone: 'text-emerald-600', cat: 'rural' },
+              { label: 'Mixed', val: locationReport?.counts?.mixed ?? 0, tone: 'text-amber-600', cat: 'mixed' },
+              { label: 'Unclassified', val: locationReport?.counts?.unclassified ?? 0, tone: 'text-slate-600', cat: 'unclassified' },
+            ].map((c) => (
+              <button
+                key={c.label}
+                type="button"
+                onClick={() =>
+                  setLocationModalContext({
+                    title: `${c.label} Details`,
+                    subtitle: `Showing all EPCs under ${c.label.toLowerCase()}`,
+                    location_category: c.cat,
+                    status: locStatusFilter,
+                  })
+                }
+                className="bg-surface p-4 rounded-xl border border-border shadow-xs text-left hover:border-primary/50 hover:shadow-sm transition-all cursor-pointer group"
+              >
+                <div className="flex items-center justify-between">
+                  <div className="text-[11px] font-bold text-text-muted uppercase">{c.label}</div>
+                  <span className="text-[10px] font-semibold text-primary opacity-0 group-hover:opacity-100 transition-opacity">
+                    View Details →
+                  </span>
+                </div>
+                <div className={`text-2xl font-black mt-1 ${c.tone}`}>{c.val}</div>
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div className="bg-surface rounded-2xl border border-border overflow-hidden">
+              <div className="px-4 py-3 border-b border-border text-xs font-extrabold text-text uppercase flex items-center justify-between">
+                <span>State-Wise EPC Distribution</span>
+                <span className="text-[10px] font-semibold text-text-muted normal-case">Click a row to view EPC details</span>
+              </div>
+              <div className="max-h-72 overflow-y-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-surface-subtle text-text-muted">
+                    <tr>
+                      <th className="px-4 py-2">State</th>
+                      <th className="px-4 py-2">Category</th>
+                      <th className="px-4 py-2 text-right">EPCs</th>
+                      <th className="px-4 py-2 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {(locationReport?.state_distribution || []).map((row, idx) => (
+                      <tr
+                        key={idx}
+                        onClick={() =>
+                          setLocationModalContext({
+                            title: `State: ${row.state_name} — ${String(row.location_category || 'unclassified').toUpperCase()}`,
+                            subtitle: `All EPC accounts in state "${row.state_name}" (${row.location_category})`,
+                            state_name: row.state_name,
+                            location_category: row.location_category || 'all',
+                            status: locStatusFilter,
+                          })
+                        }
+                        className="cursor-pointer hover:bg-surface-subtle/70 transition-colors"
+                      >
+                        <td className="px-4 py-2 font-semibold text-text">{row.state_name}</td>
+                        <td className="px-4 py-2 uppercase text-[10px] font-bold">{row.location_category}</td>
+                        <td className="px-4 py-2 text-right font-bold">{row.count}</td>
+                        <td className="px-4 py-2 text-right">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setLocationModalContext({
+                                title: `State: ${row.state_name} — ${String(row.location_category || 'unclassified').toUpperCase()}`,
+                                subtitle: `All EPC accounts in state "${row.state_name}" (${row.location_category})`,
+                                state_name: row.state_name,
+                                location_category: row.location_category || 'all',
+                                status: locStatusFilter,
+                              });
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 text-[11px] font-bold transition-colors"
+                          >
+                            <FiEye className="w-3 h-3" />
+                            View Details
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                    {(!locationReport?.state_distribution || locationReport.state_distribution.length === 0) && (
+                      <tr><td colSpan="4" className="px-4 py-6 text-center text-text-muted">No state data for current filters.</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div className="bg-surface rounded-2xl border border-border overflow-hidden">
+              <div className="px-4 py-3 border-b border-border text-xs font-extrabold text-text uppercase flex items-center justify-between">
+                <span>District-Wise EPC Distribution</span>
+                <span className="text-[10px] font-semibold text-text-muted normal-case">Click a row to view EPC details</span>
+              </div>
+              <div className="max-h-72 overflow-y-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-surface-subtle text-text-muted">
+                    <tr>
+                      <th className="px-4 py-2">District</th>
+                      <th className="px-4 py-2">Category</th>
+                      <th className="px-4 py-2 text-right">EPCs</th>
+                      <th className="px-4 py-2 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {(locationReport?.district_distribution || []).map((row, idx) => (
+                      <tr
+                        key={idx}
+                        onClick={() =>
+                          setLocationModalContext({
+                            title: `District: ${row.district_name} — ${String(row.location_category || 'unclassified').toUpperCase()}`,
+                            subtitle: `All EPC accounts in district "${row.district_name}" (${row.location_category})`,
+                            district_name: row.district_name,
+                            location_category: row.location_category || 'all',
+                            status: locStatusFilter,
+                          })
+                        }
+                        className="cursor-pointer hover:bg-surface-subtle/70 transition-colors"
+                      >
+                        <td className="px-4 py-2 font-semibold text-text">{row.district_name}</td>
+                        <td className="px-4 py-2 uppercase text-[10px] font-bold">{row.location_category}</td>
+                        <td className="px-4 py-2 text-right font-bold">{row.count}</td>
+                        <td className="px-4 py-2 text-right">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setLocationModalContext({
+                                title: `District: ${row.district_name} — ${String(row.location_category || 'unclassified').toUpperCase()}`,
+                                subtitle: `All EPC accounts in district "${row.district_name}" (${row.location_category})`,
+                                district_name: row.district_name,
+                                location_category: row.location_category || 'all',
+                                status: locStatusFilter,
+                              });
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 text-[11px] font-bold transition-colors"
+                          >
+                            <FiEye className="w-3 h-3" />
+                            View Details
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                    {(!locationReport?.district_distribution || locationReport.district_distribution.length === 0) && (
+                      <tr><td colSpan="4" className="px-4 py-6 text-center text-text-muted">No district data for current filters.</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* 5. EPC Profile Drawer (Slide-Over Editor) */}
       <EpcProfileDrawer
         isOpen={drawerOpen}
@@ -590,6 +826,18 @@ export default function EpcAnalyticsDashboard() {
         dateRange={filters.dateRange}
         bdeList={bdeList}
         onProfileUpdated={handleProfileUpdated}
+      />
+
+      {/* 6. Location Drill-Down EPCs Modal */}
+      <LocationEpcsModal
+        isOpen={Boolean(locationModalContext)}
+        onClose={() => setLocationModalContext(null)}
+        context={locationModalContext}
+        globalFilters={filters}
+        onOpenEpcProfile={(epcId) => {
+          setLocationModalContext(null);
+          handleOpenEpcProfile(epcId);
+        }}
       />
     </div>
   );

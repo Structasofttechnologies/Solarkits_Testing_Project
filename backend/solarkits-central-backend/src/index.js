@@ -156,6 +156,72 @@ if (process.env.LOG_SLOW_REQUESTS === 'true') {
   if (typeof memTimer.unref === 'function') memTimer.unref();
 }
 
+// Global event-driven syncVersion broadcaster: automatically notifies subscribed SSE clients
+// whenever a data-mutating POST/PUT/PATCH/DELETE request succeeds (2xx).
+const { bump: bumpSyncScope } = require('./utils/syncVersion.util');
+app.use((req, res, next) => {
+  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return next();
+  const url = String(req.originalUrl || req.url || '').toLowerCase();
+  if (
+    url.includes('/telemetry') ||
+    url.includes('/track') ||
+    url.includes('/login') ||
+    url.includes('/refresh') ||
+    url.includes('/logout')
+  ) {
+    return next();
+  }
+  res.on('finish', () => {
+    if (res.statusCode < 200 || res.statusCode >= 300) return;
+    const scopes = new Set();
+    if (url.includes('/epc') || url.includes('/profile') || url.includes('/gst') || url.includes('/kyc')) {
+      scopes.add('epcs');
+      scopes.add('kyc');
+    }
+    if (url.includes('/order') || url.includes('/po-') || url.includes('/checkout') || url.includes('/cart') || url.includes('/dispatch')) {
+      scopes.add('orders');
+    }
+    if (url.includes('/quote') || url.includes('/estimat')) {
+      scopes.add('quotes');
+      scopes.add('orders');
+    }
+    if (url.includes('/lead') || url.includes('/bde') || url.includes('/reseller')) {
+      scopes.add('leads');
+      scopes.add('epcs');
+    }
+    if (url.includes('/warehouse') || url.includes('/inventory') || url.includes('/delivery') || url.includes('/boskit')) {
+      scopes.add('warehouses');
+      scopes.add('orders');
+    }
+    if (url.includes('/account') || url.includes('/payment') || url.includes('/invoice') || url.includes('/ledger') || url.includes('/margin')) {
+      scopes.add('accounts');
+      scopes.add('orders');
+    }
+    if (url.includes('/offer') || url.includes('/coupon')) scopes.add('coupons');
+    if (url.includes('/campaign') || url.includes('/automation') || url.includes('/segment') || url.includes('/email')) scopes.add('campaigns');
+    if (url.includes('/kit') || url.includes('/combo')) {
+      scopes.add('kits');
+      scopes.add('variants');
+    }
+    if (url.includes('/bos')) scopes.add('bos');
+    if (url.includes('/cluster')) {
+      scopes.add('clusters');
+      scopes.add('cluster_pricing');
+    }
+    if (url.includes('/feature-flag') || url.includes('/flag')) scopes.add('feature_flags');
+    if (url.includes('/notification')) scopes.add('notifications');
+    if (url.includes('/archive') || url.includes('/manage-users')) {
+      scopes.add('epcs');
+      scopes.add('leads');
+      scopes.add('accounts');
+    }
+    if (scopes.size > 0) {
+      bumpSyncScope([...scopes]);
+    }
+  });
+  next();
+});
+
 // 1. CMS Auth routes (Mounted across all aliases to ensure 100% path coverage)
 const authRouter = require('./modules/cms-auth/routes/auth.route');
 app.use('/auth-api', authRouter);

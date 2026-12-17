@@ -2791,8 +2791,26 @@ const update_district = async (req, res) => {
       districtDoc.expected_pincodes_count = Math.max(0, Number(expected_pincodes_count) || 0);
     }
 
-    if (area_type !== undefined && ['urban', 'rural', 'unassigned'].includes(String(area_type).toLowerCase())) {
-      districtDoc.area_type = String(area_type).toLowerCase();
+    if (area_type !== undefined && ['urban', 'rural', 'mixed', 'unassigned'].includes(String(area_type).toLowerCase())) {
+      const nextType = String(area_type).toLowerCase();
+      const prevType = districtDoc.area_type || 'unassigned';
+      if (prevType !== nextType) {
+        const adminName = req.user?.name || req.user?.email || 'Admin';
+        districtDoc.area_type = nextType;
+        districtDoc.classification_source = nextType === 'unassigned' ? 'unclassified' : 'admin_configured';
+        districtDoc.effective_date = req.body.effective_date ? new Date(req.body.effective_date) : new Date();
+        districtDoc.updated_by = adminName;
+        districtDoc.last_updated = new Date();
+        districtDoc.classification_history = districtDoc.classification_history || [];
+        districtDoc.classification_history.push({
+          previous_area_type: prevType,
+          new_area_type: nextType,
+          source: 'admin_configured',
+          updated_by: adminName,
+          updated_at: new Date(),
+          note: req.body.note || ''
+        });
+      }
     }
 
     if (Array.isArray(pincodes) && pincodes.length > 0) {
@@ -2816,6 +2834,12 @@ const update_district = async (req, res) => {
     }
 
     await districtDoc.save();
+    try {
+      const { syncEpcsByDistrictIds } = require('../services/location.classification.service');
+      await syncEpcsByDistrictIds([districtDoc._id]);
+    } catch (syncErr) {
+      console.warn('syncEpcsByDistrictIds (update_district) warn:', syncErr.message);
+    }
 
     if (oldName !== districtDoc.name) {
       const linkedClusters = await FranchiseeCluster.find({ district_ids: districtDoc._id, deleted_at: null });
@@ -2829,7 +2853,7 @@ const update_district = async (req, res) => {
     }
 
     clearGeoCache();
-    try { require('../../../utils/syncVersion.util').bump(['clusters', 'cluster_pricing']); } catch {}
+    try { require('../../../utils/syncVersion.util').bump(['clusters', 'cluster_pricing', 'epcs']); } catch {}
     return res.status(200).json({ status: "success", message: `District "${districtDoc.name}" updated successfully.`, district: districtDoc });
   } catch (err) {
     console.error("update_district error:", err);
@@ -2873,7 +2897,7 @@ const delete_district = async (req, res) => {
 const add_district_pincode = async (req, res) => {
   try {
     const { district_id } = req.params;
-    const { pincode, locality, lat, lng } = req.body;
+    const { pincode, locality, lat, lng, block_or_town, area_type } = req.body;
     if (!district_id || !mongoose.Types.ObjectId.isValid(district_id)) {
       return res.status(400).json({ status: "error", message: "Valid district_id is required." });
     }
@@ -2896,14 +2920,25 @@ const add_district_pincode = async (req, res) => {
       return res.status(409).json({ status: "error", message: `Pincode ${pinCheck.pincode} already exists in ${districtDoc.name}.` });
     }
 
+    const pinAreaType = ['urban', 'rural', 'unassigned'].includes(String(area_type || '').toLowerCase())
+      ? String(area_type).toLowerCase()
+      : 'unassigned';
     districtDoc.pincodes.push({
       pincode: pinCheck.pincode,
       locality: locality ? normalizeGeoName(String(locality)) : '',
+      block_or_town: block_or_town ? String(block_or_town).trim() : '',
+      area_type: pinAreaType,
       lat: coordCheck.lat,
       lng: coordCheck.lng,
       is_active: true
     });
     await districtDoc.save();
+    try {
+      const { syncEpcsByDistrictIds } = require('../services/location.classification.service');
+      await syncEpcsByDistrictIds([districtDoc._id]);
+    } catch (syncErr) {
+      console.warn('syncEpcsByDistrictIds (update_district) warn:', syncErr.message);
+    }
     clearGeoCache();
 
     return res.status(201).json({ status: "success", message: `Pincode ${pinCheck.pincode} added.`, pincodes: districtDoc.pincodes });
@@ -2916,7 +2951,7 @@ const add_district_pincode = async (req, res) => {
 const update_district_pincode = async (req, res) => {
   try {
     const { district_id, pincode } = req.params;
-    const { new_pincode, locality, lat, lng, is_active } = req.body;
+    const { new_pincode, locality, lat, lng, is_active, block_or_town, area_type } = req.body;
     if (!district_id || !mongoose.Types.ObjectId.isValid(district_id)) {
       return res.status(400).json({ status: "error", message: "Valid district_id is required." });
     }
@@ -2949,8 +2984,18 @@ const update_district_pincode = async (req, res) => {
     curr.lat = coordCheck.lat;
     curr.lng = coordCheck.lng;
     if (is_active !== undefined) curr.is_active = Boolean(is_active);
+    if (block_or_town !== undefined) curr.block_or_town = String(block_or_town).trim();
+    if (area_type !== undefined && ['urban', 'rural', 'unassigned'].includes(String(area_type).toLowerCase())) {
+      curr.area_type = String(area_type).toLowerCase();
+    }
 
     await districtDoc.save();
+    try {
+      const { syncEpcsByDistrictIds } = require('../services/location.classification.service');
+      await syncEpcsByDistrictIds([districtDoc._id]);
+    } catch (syncErr) {
+      console.warn('syncEpcsByDistrictIds (update_district) warn:', syncErr.message);
+    }
     clearGeoCache();
     return res.status(200).json({ status: "success", message: `Pincode ${curr.pincode} updated.`, pincodes: districtDoc.pincodes });
   } catch (err) {
@@ -2976,6 +3021,12 @@ const delete_district_pincode = async (req, res) => {
     }
 
     await districtDoc.save();
+    try {
+      const { syncEpcsByDistrictIds } = require('../services/location.classification.service');
+      await syncEpcsByDistrictIds([districtDoc._id]);
+    } catch (syncErr) {
+      console.warn('syncEpcsByDistrictIds (update_district) warn:', syncErr.message);
+    }
     clearGeoCache();
     return res.status(200).json({ status: "success", message: `Pincode ${cleanPin} deleted.`, pincodes: districtDoc.pincodes });
   } catch (err) {
@@ -3019,24 +3070,59 @@ const get_district_pincodes = async (req, res) => {
 
 const bulk_update_district_area_type = async (req, res) => {
   try {
-    const { district_ids, area_type } = req.body;
+    const { district_ids, area_type, effective_date, note } = req.body;
     const normalizedType = String(area_type || '').toLowerCase();
     if (!Array.isArray(district_ids) || district_ids.length === 0) {
       return res.status(400).json({ status: "error", message: "district_ids array is required." });
     }
-    if (!['urban', 'rural', 'unassigned'].includes(normalizedType)) {
-      return res.status(400).json({ status: "error", message: "Valid area_type (urban | rural | unassigned) is required." });
+    if (!['urban', 'rural', 'mixed', 'unassigned'].includes(normalizedType)) {
+      return res.status(400).json({ status: "error", message: "Valid area_type (urban | rural | mixed | unassigned) is required." });
     }
     const validIds = district_ids.filter((id) => mongoose.Types.ObjectId.isValid(id));
     if (validIds.length === 0) {
       return res.status(400).json({ status: "error", message: "No valid district IDs provided." });
     }
-    const result = await GeoLevel2.updateMany(
-      { _id: { $in: validIds }, $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }] },
-      { $set: { area_type: normalizedType } }
-    );
+    const adminName = req.user?.name || req.user?.email || 'Admin';
+    const now = new Date();
+    const effDate = effective_date ? new Date(effective_date) : now;
+    const existingDocs = await GeoLevel2.find({
+      _id: { $in: validIds },
+      $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }]
+    }).select('_id area_type').lean();
+
+    const bulkOps = existingDocs.map((doc) => ({
+      updateOne: {
+        filter: { _id: doc._id },
+        update: {
+          $set: {
+            area_type: normalizedType,
+            classification_source: normalizedType === 'unassigned' ? 'unclassified' : 'admin_configured',
+            effective_date: effDate,
+            updated_by: adminName,
+            last_updated: now
+          },
+          $push: {
+            classification_history: {
+              previous_area_type: doc.area_type || 'unassigned',
+              new_area_type: normalizedType,
+              source: 'admin_configured',
+              updated_by: adminName,
+              updated_at: now,
+              note: note || 'Bulk update'
+            }
+          }
+        }
+      }
+    }));
+    const result = bulkOps.length > 0 ? await GeoLevel2.bulkWrite(bulkOps) : { modifiedCount: 0 };
     clearGeoCache();
-    try { require('../../../utils/syncVersion.util').bump(['clusters', 'cluster_pricing']); } catch {}
+    try {
+      const { syncEpcsByDistrictIds } = require('../services/location.classification.service');
+      await syncEpcsByDistrictIds(validIds);
+    } catch (syncErr) {
+      console.warn('syncEpcsByDistrictIds (bulk) warn:', syncErr.message);
+    }
+    try { require('../../../utils/syncVersion.util').bump(['clusters', 'cluster_pricing', 'epcs']); } catch {}
     return res.status(200).json({
       status: "success",
       message: `Updated ${result.modifiedCount || validIds.length} district(s) as ${normalizedType.toUpperCase()}.`,

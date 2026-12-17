@@ -136,7 +136,38 @@ async function main() {
     }
   }
 
-  console.log(`\nSummary: ${fixedNames} names normalized, ${mergedStates} duplicate states merged, ${mergedDistricts} duplicate districts merged.`);
+  // 4. Normalize FranchiseeCluster names, state_name, and district_names
+  let fixedClusters = 0;
+  const clusters = await FranchiseeCluster.find({ deleted_at: null });
+  for (const clu of clusters) {
+    let changed = false;
+    const normClusterName = normalizeGeoName(clu.cluster_name);
+    if (normClusterName && clu.cluster_name !== normClusterName) {
+      console.log(`  [Cluster] Rename "${clu.cluster_name}" -> "${normClusterName}"`);
+      if (APPLY) clu.cluster_name = normClusterName;
+      changed = true;
+    }
+    const normStateName = normalizeGeoName(clu.state_name);
+    if (normStateName && clu.state_name !== normStateName) {
+      console.log(`  [Cluster] State "${clu.state_name}" -> "${normStateName}" (${clu.cluster_code})`);
+      if (APPLY) clu.state_name = normStateName;
+      changed = true;
+    }
+    if (Array.isArray(clu.district_names) && clu.district_names.length > 0) {
+      const normDistricts = clu.district_names.map((dn) => normalizeGeoName(dn));
+      if (JSON.stringify(normDistricts) !== JSON.stringify(clu.district_names)) {
+        console.log(`  [Cluster] Districts normalized for ${clu.cluster_code}`);
+        if (APPLY) clu.district_names = normDistricts;
+        changed = true;
+      }
+    }
+    if (changed) {
+      if (APPLY) await clu.save();
+      fixedClusters++;
+    }
+  }
+
+  console.log(`\nSummary: ${fixedNames} names normalized, ${mergedStates} duplicate states merged, ${mergedDistricts} duplicate districts merged, ${fixedClusters} clusters normalized.`);
   if (!APPLY) console.log('Run with --apply to commit these changes to the database.\n');
   process.exit(0);
 }

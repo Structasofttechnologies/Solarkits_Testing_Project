@@ -76,6 +76,24 @@ export const epcAnalyticsApi = {
   },
 
   /**
+   * Fetch Urban / Rural / Mixed / Unclassified EPC Location Report
+   */
+  getLocationReport: async (params = {}) => {
+    const q = buildQuery(params);
+    const res = await axios.get(`${ADMIN_API}/epc-analytics/location-report?${q}`, headers());
+    return res.data?.data;
+  },
+
+  /**
+   * Fetch Drill-Down EPC List for Location Report (State / District / Category)
+   */
+  getLocationReportEpcs: async (params = {}) => {
+    const q = buildQuery(params);
+    const res = await axios.get(`${ADMIN_API}/epc-analytics/location-report/epcs?${q}`, headers());
+    return res.data?.data;
+  },
+
+  /**
    * Fetch 5-Level Shop Hierarchy for Quick Filters
    */
   getHierarchyOptions: async () => {

@@ -37,6 +37,10 @@ const schema = new mongoose.Schema({
   district_name:            { type: String, default: null },
   address:                  { type: String, default: null },
   pincode:                  { type: String, default: null },
+  location_category:        { type: String, enum: ['urban', 'rural', 'mixed', 'unclassified'], default: 'unclassified', index: true },
+  location_classified_at:   { type: Date, default: null },
+  block_sub_district:       { type: String, default: null, trim: true },
+  village_town:             { type: String, default: null, trim: true },
 
   // --- Phase R4: Canonical GSTIN & Reseller Identity ---
   gstin:                    { type: String, default: null, trim: true, uppercase: true, maxlength: 20 },

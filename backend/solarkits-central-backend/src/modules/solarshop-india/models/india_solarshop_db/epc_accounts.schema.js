@@ -35,6 +35,10 @@ const schema = new mongoose.Schema({
   district_name:            { type: String, default: null },
   address:                  { type: String, default: null },
   pincode:                  { type: String, default: null },
+  block_sub_district:       { type: String, default: null, trim: true },
+  village_town:             { type: String, default: null, trim: true },
+  location_category:        { type: String, enum: ['urban', 'rural', 'mixed', 'unclassified'], default: 'unclassified', index: true },
+  location_classified_at:   { type: Date, default: null },
 
   // --- Phase R4: Canonical GSTIN & Reseller Identity ---
   gstin:                    { type: String, default: null, trim: true, uppercase: true, maxlength: 20 },
@@ -69,6 +73,16 @@ const schema = new mongoose.Schema({
     question_title: { type: String, default: '' },
     answer:         { type: mongoose.Schema.Types.Mixed, default: null },
     answered_at:    { type: Date, default: Date.now }
+  }],
+  profile_status: {
+    type: String,
+    enum: ['not_started', 'in_progress', 'submitted', 'under_verification', 'completed', 'rejected_rework'],
+    default: 'not_started'
+  },
+  profile_update_history: [{
+    updated_by: { type: String, default: 'EPC' },
+    updated_at: { type: Date, default: Date.now },
+    summary:    { type: String, default: '' }
   }],
 
   deleted_at: { type: Date, default: null },

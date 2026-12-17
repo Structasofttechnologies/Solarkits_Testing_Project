@@ -26,6 +26,7 @@ export default function WelcomeProfileCouponsTab({
   const [steps, setSteps] = useState([]);
   const [welcomeCoupons, setWelcomeCoupons] = useState([]);
   const [epcStatuses, setEpcStatuses] = useState([]);
+  const [epcSummary, setEpcSummary] = useState(null);
   const [loading, setLoading] = useState(false);
   const [savingSteps, setSavingSteps] = useState(false);
   const [showAddQuestion, setShowAddQuestion] = useState(false);
@@ -34,6 +35,8 @@ export default function WelcomeProfileCouponsTab({
     title: "",
     description: "",
     question_type: "text",
+    field_category: "business",
+    completion_weight: 1,
     optionsText: "",
     is_required: true
   });
@@ -56,6 +59,7 @@ export default function WelcomeProfileCouponsTab({
       setSteps(stepsRes.data?.data || []);
       setWelcomeCoupons(offersRes.data?.data || []);
       setEpcStatuses(epcRes.data?.data || []);
+      setEpcSummary(epcRes.data?.summary || null);
     } catch (err) {
       console.error("Error loading profile completion coupon data:", err);
       if (!silent) {
@@ -98,6 +102,8 @@ export default function WelcomeProfileCouponsTab({
           title: newQuestion.title.trim(),
           description: newQuestion.description.trim(),
           question_type: newQuestion.question_type,
+          field_category: newQuestion.field_category || "business",
+          completion_weight: Math.max(0, Number(newQuestion.completion_weight ?? 1)),
           options,
           is_required: newQuestion.is_required,
           is_active: true
@@ -105,7 +111,7 @@ export default function WelcomeProfileCouponsTab({
         { headers: authHeaderObj() }
       );
       setSteps(res.data?.data || []);
-      setNewQuestion({ title: "", description: "", question_type: "text", optionsText: "", is_required: true });
+      setNewQuestion({ title: "", description: "", question_type: "text", field_category: "business", completion_weight: 1, optionsText: "", is_required: true });
       setShowAddQuestion(false);
       dispatch(setAlert({ type: "success", message: "Profile completion question added." }));
     } catch (err) {
@@ -215,17 +221,20 @@ export default function WelcomeProfileCouponsTab({
   return (
     <div className="space-y-6">
       {/* Welcome KPI Summary Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-3">
         {[
-          { label: "Total EPCs", val: welcomeKpis.total, tone: "text-primary" },
-          { label: "Incomplete Profile", val: welcomeKpis.incomplete, tone: "text-amber-600" },
-          { label: "Unlocked & Eligible", val: welcomeKpis.unlocked, tone: "text-blue-600" },
-          { label: "Applied by EPC", val: welcomeKpis.applied, tone: "text-purple-600" },
-          { label: "Order Placed / Claimed", val: welcomeKpis.claimed, tone: "text-emerald-600" }
+          { label: "Total EPCs", val: epcSummary?.total_epcs ?? welcomeKpis.total, tone: "text-primary" },
+          { label: "Completed", val: epcSummary?.completed_profiles ?? welcomeKpis.unlocked, tone: "text-emerald-600" },
+          { label: "In Progress", val: epcSummary?.in_progress_profiles ?? welcomeKpis.incomplete, tone: "text-amber-600" },
+          { label: "Pending Verify", val: epcSummary?.pending_verification_profiles ?? 0, tone: "text-orange-600" },
+          { label: "Avg Completion", val: `${epcSummary?.avg_completion_percent ?? 0}%`, tone: "text-indigo-600" },
+          { label: "Offer Eligible", val: epcSummary?.eligible_for_offer_count ?? welcomeKpis.unlocked, tone: "text-blue-600" },
+          { label: "Coupons Gen", val: epcSummary?.coupons_generated ?? 0, tone: "text-purple-600" },
+          { label: "Redeemed", val: epcSummary?.coupons_redeemed ?? welcomeKpis.claimed, tone: "text-emerald-700" }
         ].map((card) => (
-          <div key={card.label} className="bg-surface p-4 rounded-xl border border-border shadow-xs">
-            <div className="text-[11px] font-bold text-text-secondary uppercase">{card.label}</div>
-            <div className={`text-2xl font-black mt-1 ${card.tone}`}>{card.val}</div>
+          <div key={card.label} className="bg-surface p-3.5 rounded-xl border border-border shadow-xs">
+            <div className="text-[10px] font-bold text-text-secondary uppercase truncate">{card.label}</div>
+            <div className={`text-xl font-black mt-1 ${card.tone}`}>{card.val}</div>
           </div>
         ))}
       </div>
@@ -389,8 +398,34 @@ export default function WelcomeProfileCouponsTab({
                   <option value="yes_no">Yes / No</option>
                   <option value="single_select">Single Select (Dropdown)</option>
                   <option value="multi_select">Multi Select (Checkboxes)</option>
+                  <option value="date">Date</option>
+                  <option value="file_upload">File / Document Upload</option>
+                  <option value="location">Location</option>
                 </select>
-                <label className="flex items-center gap-2 px-3 py-2 text-xs rounded-lg border border-border bg-surface text-text-primary cursor-pointer">
+                <div className="flex items-center gap-2">
+                  <select
+                    className="flex-1 px-2.5 py-2 text-xs rounded-lg border border-border bg-surface text-text-primary"
+                    value={newQuestion.field_category}
+                    onChange={(e) => setNewQuestion((p) => ({ ...p, field_category: e.target.value }))}
+                  >
+                    <option value="company">Company</option>
+                    <option value="contact">Contact</option>
+                    <option value="business">Business</option>
+                    <option value="location">Location</option>
+                    <option value="documents">Documents</option>
+                    <option value="preferences">Preferences</option>
+                  </select>
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    className="w-16 px-2 py-2 text-xs rounded-lg border border-border bg-surface text-text-primary"
+                    title="Completion Weight"
+                    value={newQuestion.completion_weight}
+                    onChange={(e) => setNewQuestion((p) => ({ ...p, completion_weight: e.target.value }))}
+                  />
+                </div>
+                <label className="col-span-2 flex items-center gap-2 px-3 py-2 text-xs rounded-lg border border-border bg-surface text-text-primary cursor-pointer">
                   <input
                     type="checkbox"
                     checked={newQuestion.is_required}
@@ -469,6 +504,17 @@ export default function WelcomeProfileCouponsTab({
                         />
                         Active
                       </label>
+                      <label className="flex items-center gap-1 text-[11px] font-medium text-text-secondary">
+                        Wt:
+                        <input
+                          type="number"
+                          min="0"
+                          max="100"
+                          value={step.completion_weight ?? 1}
+                          onChange={(e) => handleStepToggle(step.step_key, "completion_weight", Number(e.target.value) || 0)}
+                          className="w-12 px-1.5 py-0.5 text-[11px] rounded border border-border bg-surface text-text-primary"
+                        />
+                      </label>
                       {step.is_custom_question && (
                         <button
                           type="button"
@@ -543,7 +589,20 @@ export default function WelcomeProfileCouponsTab({
                   filteredEpcs.map((epc) => (
                     <tr key={epc.epc_id} className="hover:bg-surface-hover/50">
                       <td className="px-4 py-3">
-                        <div className="font-bold text-text-primary">{epc.name}</div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-bold text-text-primary">{epc.name}</span>
+                          {epc.location_category && (
+                            <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                              epc.location_category === "urban"
+                                ? "bg-indigo-100 text-indigo-700"
+                                : epc.location_category === "rural"
+                                ? "bg-emerald-100 text-emerald-700"
+                                : "bg-slate-100 text-slate-600"
+                            }`}>
+                              {epc.location_category}
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[11px] text-text-muted">{epc.whatsapp} • {epc.email}</div>
                         <div className="text-[10px] font-mono text-text-secondary mt-0.5">
                           GSTIN: {epc.gstin || "Not Entered"}

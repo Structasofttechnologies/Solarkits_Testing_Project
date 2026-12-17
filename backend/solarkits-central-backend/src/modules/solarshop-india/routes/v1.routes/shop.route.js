@@ -113,6 +113,7 @@ router.get("/epc/analytics", verify_auth, epcAnalyticsHandler.get_epc_analytics)
 router.post("/cart/track-activity", verify_auth, epcAnalyticsHandler.track_cart_activity);
 router.post("/epc/gst/lookup", verify_auth, epcProfileHandler.lookup_gst_details);
 router.get("/epc/notifications", verify_auth, epcProfileHandler.get_epc_notifications);
+router.post("/epc/notifications/mark-read", verify_auth, epcProfileHandler.mark_epc_notifications_read);
 router.get("/epc/sidebar-counts", verify_auth, epcProfileHandler.get_epc_sidebar_counts);
 router.post("/epc/onboard-state", verify_auth, epcProfileHandler.onboard_state_gst);
 router.get("/epc/offices", verify_auth, epcProfileHandler.get_epc_offices);

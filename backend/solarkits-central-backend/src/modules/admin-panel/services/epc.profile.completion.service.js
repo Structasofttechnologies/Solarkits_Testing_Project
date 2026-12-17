@@ -157,9 +157,9 @@ function evaluateStepAgainstData(step, { epc, gstDocs, offices, pref, subUserCou
   }
 }
 
-async function evaluateEpcProfileCompletion(epcId, preloadedSteps = null) {
+async function evaluateEpcProfileCompletion(epcId, preloadedSteps = null, options = {}) {
   const steps = preloadedSteps || (await ensureProfileCompletionSteps());
-  const activeSteps = steps.filter((s) => s.is_active !== false);
+  const activeSteps = steps.filter((s) => s.is_active !== false && s.visibility !== 'hide');
 
   const epc = await EpcAccount.findById(epcId).lean();
   if (!epc) {
@@ -197,6 +197,10 @@ async function evaluateEpcProfileCompletion(epcId, preloadedSteps = null) {
       is_required: step.is_required !== false,
       is_custom_question: Boolean(step.is_custom_question),
       question_type: step.question_type || 'system_step',
+      field_category: step.field_category || 'business',
+      completion_weight: Number(step.completion_weight ?? 1),
+      editable_by: step.editable_by || 'epc',
+      verification_required: Boolean(step.verification_required),
       options: step.options || [],
       answer: answerMap.has(step.step_key) ? answerMap.get(step.step_key) : null,
       completed
@@ -212,8 +216,29 @@ async function evaluateEpcProfileCompletion(epcId, preloadedSteps = null) {
 
   const totalReq = requiredSteps.length || activeSteps.length;
   const completedReqCount = requiredSteps.length > 0 ? completedRequired.length : completedAll.length;
-  const completionPercent = totalReq > 0 ? Math.round((completedReqCount / totalReq) * 100) : 0;
+
+  // Weighted completion calculation (falls back to equal-weight mandatory ratio when weights are 1)
+  const useWeighted = options.scoring_mode === 'weighted' || activeSteps.some((s) => Number(s.completion_weight ?? 1) !== 1);
+  let completionPercent = 0;
+  if (useWeighted) {
+    const totalWeight = stepsStatus.reduce((sum, s) => sum + Math.max(0, Number(s.completion_weight ?? 1)), 0);
+    const completedWeight = stepsStatus
+      .filter((s) => s.completed)
+      .reduce((sum, s) => sum + Math.max(0, Number(s.completion_weight ?? 1)), 0);
+    completionPercent = totalWeight > 0 ? Math.round((completedWeight / totalWeight) * 100) : 0;
+  } else {
+    completionPercent = totalReq > 0 ? Math.round((completedReqCount / totalReq) * 100) : 0;
+  }
+
   const isProfileComplete = totalReq > 0 && completedReqCount >= totalReq;
+  const hasPendingGstVerification = epc?.gst_verification_status === 'pending_admin';
+  let profileStatus = epc?.profile_status;
+  if (profileStatus !== 'rejected_rework') {
+    if (completedAll.length === 0) profileStatus = 'not_started';
+    else if (isProfileComplete) profileStatus = 'completed';
+    else if (hasPendingGstVerification) profileStatus = 'under_verification';
+    else profileStatus = 'in_progress';
+  }
 
   return {
     epc_id: epc._id,
@@ -223,6 +248,7 @@ async function evaluateEpcProfileCompletion(epcId, preloadedSteps = null) {
     total_required_steps: totalReq,
     completion_percent: completionPercent,
     is_profile_complete: isProfileComplete,
+    profile_status: profileStatus,
     steps_status: stepsStatus,
     missing_steps: missingSteps
   };

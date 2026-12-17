@@ -12,6 +12,7 @@ import {
   FaSpinner
 } from "react-icons/fa";
 import { getExecutiveOverview } from "../../api/accounts";
+import useSmartAutoRefresh from "../../../../hooks/useSmartAutoRefresh";
 
 export default function ExecutiveFinanceDashboard() {
   const [data, setData] = useState(null);
@@ -24,6 +25,12 @@ export default function ExecutiveFinanceDashboard() {
       .catch(console.error)
       .finally(() => setLoading(false));
   }, []);
+
+  useSmartAutoRefresh(["accounts", "orders", "warehouses"], () => {
+    getExecutiveOverview()
+      .then((res) => setData(res?.data || null))
+      .catch(() => {});
+  });
 
   const formatInr = (val) => `₹${Number(val || 0).toLocaleString("en-IN")}`;
 

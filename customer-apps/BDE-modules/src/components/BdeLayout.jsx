@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useBdeAuth } from '../context/BdeAuthContext';
 import api from '../services/api';
+import useNotificationReminder from '../hooks/useNotificationReminder';
 import logoImg from '../assets/logo.png';
 import {
   LayoutDashboard,
@@ -35,6 +36,7 @@ export default function BdeLayout() {
   const [bellMenuOpen, setBellMenuOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const [recentNotifs, setRecentNotifs] = useState([]);
+  useNotificationReminder(unreadCount, () => setBellMenuOpen(true), 'bde_portal');
   const [sidebarCounts, setSidebarCounts] = useState({
     unread_notifications: 0,
     epc_leads: 0,

@@ -182,23 +182,38 @@ const evaluateCouponEligibility = async ({
     }
   }
 
-  // Profile Completion gate
+  // Welcome Offer gate: strictly once per EPC and only when priorOrdersCount === 0
+  if (offer.offer_type === 'welcome_offer') {
+    if (!epc_id || !epcDoc) {
+      return { valid: false, statusCode: 403, message: 'Please sign in with an EPC account to claim this Welcome Offer.' };
+    }
+    if (priorOrdersCount > 0) {
+      return { valid: false, statusCode: 403, message: 'Welcome Offer is valid only for your first order (0 prior orders).' };
+    }
+    if ((offer.redeemed_epc_ids || []).map(String).includes(String(epc_id))) {
+      return { valid: false, statusCode: 403, message: 'Welcome Offer can only be redeemed once.' };
+    }
+  }
+
+  // Profile Completion gate: applies whenever EPC completes their profile (no 0-order restriction)
   if (isProfileCompletionOffer(offer.offer_type) || offer.requires_profile_completion) {
     if (!epc_id || !epcDoc) {
       return { valid: false, statusCode: 403, message: 'Please sign in with an EPC account to claim this Profile Completion Coupon.' };
     }
-    if (priorOrdersCount > 0) {
-      return { valid: false, statusCode: 403, message: 'Profile Completion Coupon is valid only on your first order.' };
-    }
-    const completion = await evaluateEpcProfileCompletion(epc_id);
-    if (!completion.is_profile_complete) {
-      return {
-        valid: false,
-        statusCode: 403,
-        missing_steps: completion.missing_steps,
-        completion_percent: completion.completion_percent,
-        message: `Complete your EPC profile (${completion.completed_required_steps}/${completion.total_required_steps} steps) to unlock "${normalizedCode}".`
-      };
+    const alreadyIssued = (offer.issued_epc_coupons || []).some((ic) => String(ic.epc_id) === String(epc_id));
+    if (!alreadyIssued) {
+      const completion = await evaluateEpcProfileCompletion(epc_id);
+      const minPct = Number(offer.min_completion_percent ?? 100);
+      const meetsThreshold = minPct >= 100 ? completion.is_profile_complete : completion.completion_percent >= minPct;
+      if (!meetsThreshold) {
+        return {
+          valid: false,
+          statusCode: 403,
+          missing_steps: completion.missing_steps,
+          completion_percent: completion.completion_percent,
+          message: `Complete your EPC profile (${completion.completion_percent}% / ${minPct}% required) to unlock "${normalizedCode}".`
+        };
+      }
     }
   }
 
@@ -400,6 +415,9 @@ const create_offer = async (req, res) => {
     if (isProfileCompletionOffer(offerData.offer_type)) {
       offerData.requires_profile_completion = offerData.requires_profile_completion !== false;
     }
+    if (offerData.offer_type === 'welcome_offer') {
+      offerData.single_use_per_epc = true;
+    }
     const cleanNotif = sanitizeNotificationSettings(offerData.notification_settings);
     if (cleanNotif) offerData.notification_settings = cleanNotif;
     if (!offerData.status) {
@@ -446,6 +464,9 @@ const update_offer = async (req, res) => {
     }
     if (isProfileCompletionOffer(offerData.offer_type)) {
       offerData.requires_profile_completion = offerData.requires_profile_completion !== false;
+    }
+    if (offerData.offer_type === 'welcome_offer') {
+      offerData.single_use_per_epc = true;
     }
 
     const updatedOffer = await OfferMaster.findByIdAndUpdate(id, offerData, { new: true });
@@ -909,6 +930,11 @@ const update_profile_steps = async (req, res) => {
               ...(s.step_number !== undefined ? { step_number: Number(s.step_number) } : {}),
               ...(s.is_required !== undefined ? { is_required: Boolean(s.is_required) } : {}),
               ...(s.is_active !== undefined ? { is_active: Boolean(s.is_active) } : {}),
+              ...(s.completion_weight !== undefined ? { completion_weight: Math.max(0, Number(s.completion_weight) || 0) } : {}),
+              ...(s.field_category !== undefined ? { field_category: s.field_category } : {}),
+              ...(s.visibility !== undefined ? { visibility: s.visibility } : {}),
+              ...(s.editable_by !== undefined ? { editable_by: s.editable_by } : {}),
+              ...(s.verification_required !== undefined ? { verification_required: Boolean(s.verification_required) } : {}),
               updated_at: new Date()
             }
           },
@@ -942,7 +968,7 @@ const get_welcome_epc_status = async (req, res) => {
       ? new Set(String(state_ids).split(',').map((s) => s.trim()).filter(Boolean))
       : null;
 
-    const epcQuery = { parent_account_id: null };
+    const epcQuery = { parent_account_id: null, deleted_at: null, is_archived: { $ne: true } };
     if (stateFilterSet && stateFilterSet.size > 0) {
       epcQuery.states = { $in: Array.from(stateFilterSet) };
     }
@@ -956,10 +982,10 @@ const get_welcome_epc_status = async (req, res) => {
       SolarShopEpcAccount.find(epcQuery)
         .sort({ created_at: -1 })
         .limit(200)
-        .select('name email whatsapp gstin gst_verification_status is_gstin_active states districts created_at')
+        .select('name email whatsapp gstin gst_verification_status is_gstin_active states districts location_category profile_status created_at')
         .lean(),
       OfferMaster.find({ deleted_at: null, offer_type: { $in: PROFILE_COMPLETION_OFFER_TYPES } })
-        .select('offer_name coupon_code redeemed_epc_ids user_redemptions claim_history accepted_history')
+        .select('offer_name coupon_code end_date is_active redeemed_epc_ids user_redemptions claim_history accepted_history issued_epc_coupons')
         .lean()
     ]);
 
@@ -1005,6 +1031,8 @@ const get_welcome_epc_status = async (req, res) => {
           email: epc.email,
           whatsapp: epc.whatsapp,
           gstin: epc.gstin || null,
+          location_category: epc.location_category || 'unclassified',
+          profile_status: comp.profile_status || epc.profile_status || 'in_progress',
           orders_count: ordersCount,
           completed_steps: comp.completed_required_steps,
           total_steps: comp.total_required_steps,
@@ -1025,7 +1053,36 @@ const get_welcome_epc_status = async (req, res) => {
       })
     );
 
-    return res.status(200).json({ status: 'success', data: evaluations });
+    const now = new Date();
+    const totalEpcs = evaluations.length;
+    const completedProfiles = evaluations.filter((e) => e.is_profile_complete).length;
+    const pendingVerificationProfiles = evaluations.filter((e) => e.profile_status === 'under_verification').length;
+    const inProgressProfiles = evaluations.filter((e) => !e.is_profile_complete && e.profile_status !== 'under_verification').length;
+    const avgCompletionPercent = totalEpcs > 0
+      ? Math.round(evaluations.reduce((s, e) => s + (e.completion_percent || 0), 0) / totalEpcs)
+      : 0;
+    const eligibleForOfferCount = evaluations.filter((e) => e.welcome_status === 'unlocked').length;
+    const couponsRedeemed = evaluations.filter((e) => e.welcome_claimed).length;
+    const couponsGenerated = welcomeOffers.reduce((s, o) => s + ((o.issued_epc_coupons || []).length || 0), 0) || eligibleForOfferCount + couponsRedeemed;
+    const expiredOrUnusedCount = welcomeOffers
+      .filter((o) => o.end_date && new Date(o.end_date) < now)
+      .reduce((s, o) => s + Math.max(0, (o.issued_epc_coupons || []).filter((ic) => !ic.redeemed_at).length), 0);
+
+    return res.status(200).json({
+      status: 'success',
+      summary: {
+        total_epcs: totalEpcs,
+        completed_profiles: completedProfiles,
+        in_progress_profiles: inProgressProfiles,
+        pending_verification_profiles: pendingVerificationProfiles,
+        avg_completion_percent: avgCompletionPercent,
+        eligible_for_offer_count: eligibleForOfferCount,
+        coupons_generated: couponsGenerated,
+        coupons_redeemed: couponsRedeemed,
+        expired_or_unused_count: expiredOrUnusedCount
+      },
+      data: evaluations
+    });
   } catch (error) {
     console.error('get_welcome_epc_status error:', error);
     return res.status(500).json({ status: 'error', message: error.message });

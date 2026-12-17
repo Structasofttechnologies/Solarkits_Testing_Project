@@ -135,16 +135,7 @@ export default function CampaignsListPage({ panelMode = 'epc_marketing' }) {
     fetchCampaigns();
   }, []);
 
-  useSmartAutoRefresh(['campaigns'], () => fetchCampaigns({ silent: true }), 10000);
-
-  const hasRunning = campaigns.some((c) => c.status === 'running');
-  useEffect(() => {
-    if (!hasRunning) return undefined;
-    const timer = setInterval(() => {
-      if (!document.hidden) fetchCampaigns({ silent: true });
-    }, 5000);
-    return () => clearInterval(timer);
-  }, [hasRunning]);
+  useSmartAutoRefresh(['campaigns', 'leads'], () => fetchCampaigns({ silent: true }));
 
   const handleLifecycleAction = async (id, action) => {
     if (action === 'edit') {

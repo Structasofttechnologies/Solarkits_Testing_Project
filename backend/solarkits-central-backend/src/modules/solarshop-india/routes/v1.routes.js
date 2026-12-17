@@ -1,9 +1,40 @@
 const express = require("express");
 const router = express.Router();
-const { getSnapshot } = require("../../../utils/syncVersion.util");
+const { getSnapshot, subscribe } = require("../../../utils/syncVersion.util");
 
 router.get("/sync-version", (req, res) => {
   return res.status(200).json({ success: true, versions: getSnapshot() });
+});
+
+router.get("/sync-stream", (req, res) => {
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("Connection", "keep-alive");
+  res.setHeader("X-Accel-Buffering", "no");
+  if (typeof res.flushHeaders === "function") res.flushHeaders();
+
+  res.write(`event: init\ndata: ${JSON.stringify({ versions: getSnapshot() })}\n\n`);
+
+  const unsubscribe = subscribe((payload) => {
+    try {
+      res.write(`event: sync\ndata: ${JSON.stringify(payload)}\n\n`);
+    } catch {
+      // client disconnected
+    }
+  });
+
+  const heartbeat = setInterval(() => {
+    try {
+      res.write(`: heartbeat\n\n`);
+    } catch {
+      // client disconnected
+    }
+  }, 25000);
+
+  req.on("close", () => {
+    clearInterval(heartbeat);
+    unsubscribe();
+  });
 });
 
 router.use("/auth", require("./v1.routes/auth.route"));

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from "react";
 import axiosInstance from "@/utils/axiosInstance";
 import { useSelector, useDispatch } from "react-redux";
 import { useNavigate, useLocation } from "react-router-dom";
+import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 import {
   FiMapPin,
   FiShield,
@@ -102,9 +103,9 @@ export default function EpcProfile() {
   const [offerNotifications, setOfferNotifications] = useState([]);
 
   // Fetch full EPC Profile
-  const fetchProfile = async () => {
+  const fetchProfile = async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       const [res, compRes, notifRes] = await Promise.all([
         axiosInstance.get(`${API_URL}/india/v1/shop/epc/profile`, { withCredentials: true }),
         axiosInstance.get(`${API_URL}/india/v1/shop/epc/profile-completion`, { withCredentials: true }).catch(() => null),
@@ -119,13 +120,26 @@ export default function EpcProfile() {
       if (compRes?.data?.success && compRes.data.data) {
         const comp = compRes.data.data;
         setProfileCompletion(comp);
-        const initAns = {};
-        (comp.steps_status || []).forEach((st) => {
-          if (st.is_custom_question) {
-            initAns[st.step_key] = st.answer ?? (st.question_type === "multi_select" ? [] : "");
+        window.dispatchEvent(new Event("epc-profile-updated"));
+        setQuestionAnswers((prev) => {
+          if (!silent || Object.keys(prev).length === 0) {
+            const initAns = {};
+            (comp.steps_status || []).forEach((st) => {
+              if (st.is_custom_question) {
+                initAns[st.step_key] = st.answer ?? (st.question_type === "multi_select" ? [] : "");
+              }
+            });
+            return initAns;
           }
+          // On silent background refresh, preserve in-progress user inputs and only add new question keys
+          const merged = { ...prev };
+          (comp.steps_status || []).forEach((st) => {
+            if (st.is_custom_question && !(st.step_key in merged)) {
+              merged[st.step_key] = st.answer ?? (st.question_type === "multi_select" ? [] : "");
+            }
+          });
+          return merged;
         });
-        setQuestionAnswers(initAns);
         if (comp.is_profile_complete && (comp.welcome_coupons || []).length > 0) {
           const firstWelcome = comp.welcome_coupons[0];
           const seenKey = `welcome_congrats_shown_${firstWelcome._id}`;
@@ -143,14 +157,16 @@ export default function EpcProfile() {
       }
     } catch (err) {
       console.error("Failed to fetch EPC profile:", err);
-      dispatch(
-        setAlert({
-          type: "error",
-          message: err.response?.data?.message || "Failed to load EPC profile",
-        })
-      );
+      if (!silent) {
+        dispatch(
+          setAlert({
+            type: "error",
+            message: err.response?.data?.message || "Failed to load EPC profile",
+          })
+        );
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
@@ -207,14 +223,37 @@ export default function EpcProfile() {
     fetchAllStates();
   }, []);
 
-  // Auto-open Onboard State modal if navigated with ?onboardState=1
+  // Event-driven SSE auto-refresh: only refreshes when EPC profile/KYC/coupons/flags change
+  useSmartAutoRefresh(["epcs", "kyc", "coupons", "feature_flags"], () => {
+    fetchProfile(true);
+  });
+
+  // Auto-open Onboard State modal if navigated with ?onboardState=1, or focus Profile Completion section if ?focus=completion
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     if (params.get("onboardState") === "1") {
       setStateOtpStep(1);
       setShowAddStateModal(true);
     }
-  }, [location.search]);
+    if (params.get("focus") === "completion") {
+      if (profileCompletion?.missing_steps?.length > 0) {
+        const firstMissing = profileCompletion.missing_steps[0].step_key;
+        if (["home_office_address", "office_geo_photo", "authorized_contacts"].includes(firstMissing)) {
+          setActiveTab("offices");
+        } else if (firstMissing === "business_preferences") {
+          setActiveTab("preferences");
+        } else {
+          setActiveTab("states");
+        }
+      }
+      setTimeout(() => {
+        const el = document.getElementById("epc-profile-completion-section");
+        if (el) {
+          el.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      }, 150);
+    }
+  }, [location.search, profileCompletion]);
 
   // Filtered offices by state tab
   const filteredOffices = useMemo(() => {
@@ -727,16 +766,16 @@ export default function EpcProfile() {
             </div>
           </div>
 
-          <div className="flex items-center gap-3 w-full lg:w-auto">
+          <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto shrink-0">
             <button
               type="button"
               onClick={() => {
                 setStateOtpStep(1);
                 setShowAddStateModal(true);
               }}
-              className="bg-gradient-to-r from-accent to-amber-500 hover:from-amber-500 hover:to-accent text-white font-extrabold px-6 py-3 rounded-xl shadow-lg shadow-accent/25 hover:shadow-accent/40 hover:-translate-y-0.5 transition-all duration-200 border-0 flex-1 lg:flex-none flex items-center justify-center gap-2 cursor-pointer text-sm"
+              className="bg-gradient-to-r from-accent to-amber-500 hover:from-amber-500 hover:to-accent text-white font-extrabold px-4 py-2.5 rounded-xl shadow-lg shadow-accent/25 hover:shadow-accent/40 hover:-translate-y-0.5 transition-all duration-200 border-0 flex items-center justify-center gap-2 cursor-pointer text-xs sm:text-sm whitespace-nowrap"
             >
-              <FiPlus size={18} />
+              <FiPlus size={16} />
               <span>Onboard In New State</span>
             </button>
             <button
@@ -751,9 +790,9 @@ export default function EpcProfile() {
                 }
                 setShowAddOfficeModal(true);
               }}
-              className="border border-white/30 text-white hover:bg-white/15 backdrop-blur-sm font-bold px-5 py-3 rounded-xl hover:-translate-y-0.5 transition-all duration-200 flex-1 lg:flex-none flex items-center justify-center gap-2 cursor-pointer text-sm"
+              className="border border-white/30 text-white hover:bg-white/15 backdrop-blur-sm font-bold px-4 py-2.5 rounded-xl hover:-translate-y-0.5 transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer text-xs sm:text-sm whitespace-nowrap"
             >
-              <FiHome size={18} />
+              <FiHome size={16} />
               <span>Add District Office</span>
             </button>
           </div>
@@ -830,13 +869,17 @@ export default function EpcProfile() {
 
       {/* ── PROFILE COMPLETION & WELCOME OFFER BANNER ───────────────────── */}
       {profileCompletion && (
-        <div className={`rounded-2xl border p-4 sm:p-5 transition-all ${
+        <div
+          id="epc-profile-completion-section"
+          className={`rounded-2xl border p-4 sm:p-5 transition-all ${
           profileCompletion.is_profile_complete && (profileCompletion.welcome_coupons || []).length > 0
             ? "bg-gradient-to-r from-emerald-500/10 via-amber-500/10 to-primary/10 border-2 border-amber-500 shadow-md"
+            : (profileCompletion.available_welcome_offers || []).length > 0
+            ? "bg-gradient-to-r from-amber-500/10 via-orange-500/5 to-primary/5 border-2 border-amber-400/70 shadow-sm"
             : "bg-surface border-border shadow-xs"
         }`}>
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <div className="flex items-center gap-2 flex-wrap">
                 {profileCompletion.is_profile_complete ? (
                   <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold uppercase tracking-wider bg-emerald-600 text-white animate-pulse">
@@ -844,7 +887,7 @@ export default function EpcProfile() {
                   </span>
                 ) : (
                   <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase bg-amber-500/15 text-amber-700 border border-amber-500/30">
-                    Profile Completion: {profileCompletion.completion_percent}%
+                    Profile Completion: {profileCompletion.completion_percent}% ({100 - (profileCompletion.completion_percent || 0)}% left)
                   </span>
                 )}
                 <span className="text-xs font-bold text-text-secondary">
@@ -862,13 +905,50 @@ export default function EpcProfile() {
                   at Checkout on your first order.
                 </p>
               ) : profileCompletion.missing_steps?.length > 0 ? (
-                <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                  <span className="text-[11px] text-text-secondary font-medium mr-1">Complete these steps to unlock Profile Completion Coupon:</span>
-                  {profileCompletion.missing_steps.map((ms) => (
-                    <span key={ms.step_key} className="px-2 py-0.5 rounded bg-surface-hover border border-border text-[11px] text-text-primary">
-                      #{ms.step_number} {ms.title}
-                    </span>
-                  ))}
+                <div className="space-y-1.5 pt-0.5">
+                  {(profileCompletion.available_welcome_offers || []).length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs sm:text-sm font-bold text-amber-800 dark:text-amber-300">
+                      <span className="inline-flex items-center px-2 py-0.5 rounded bg-amber-500 text-white text-[10px] uppercase tracking-wider animate-pulse">
+                        Unlock Coupon Reward
+                      </span>
+                      <span>
+                        Complete your profile to get{" "}
+                        {profileCompletion.available_welcome_offers.map((ao, idx) => (
+                          <span key={ao._id || idx} className="underline decoration-amber-500 font-extrabold">
+                            {ao.discount_type === "percent"
+                              ? `${ao.discount_value}% OFF`
+                              : ao.discount_type === "per_kit"
+                              ? `₹${ao.discount_value}/Kit OFF`
+                              : `₹${ao.discount_value} Flat OFF`}
+                            {ao.order_tier === "loose" ? " (Loose Kit Order)" : ao.order_tier === "bulk_po" ? " (Bulk PO Order)" : " (Kit / Loose / PO Order)"}
+                            {idx < profileCompletion.available_welcome_offers.length - 1 ? " / " : ""}
+                          </span>
+                        ))}{" "}
+                        on your first order!
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] text-text-secondary font-medium mr-1">Pending steps:</span>
+                    {profileCompletion.missing_steps.map((ms) => (
+                      <button
+                        key={ms.step_key}
+                        type="button"
+                        onClick={() => {
+                          if (["home_office_address", "office_geo_photo", "authorized_contacts"].includes(ms.step_key)) {
+                            setActiveTab("offices");
+                          } else if (ms.step_key === "business_preferences") {
+                            setActiveTab("preferences");
+                          } else {
+                            setActiveTab("states");
+                          }
+                        }}
+                        className="px-2 py-0.5 rounded bg-surface-hover hover:bg-primary/10 border border-border text-[11px] text-text-primary cursor-pointer transition"
+                      >
+                        #{ms.step_number} {ms.title} →
+                      </button>
+                    ))}
+                  </div>
                 </div>
               ) : (
                 <p className="text-xs text-text-secondary">All required EPC profile steps are complete.</p>

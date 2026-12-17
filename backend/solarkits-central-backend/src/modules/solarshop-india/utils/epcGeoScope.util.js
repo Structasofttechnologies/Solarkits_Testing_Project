@@ -5,6 +5,7 @@ const EpcCompanyGst = require("../models/india_core_db/epc_company_gst.schema");
 const EpcAccountLocation = require("../models/india_solarshop_db/epc_account_locations.schema");
 const EpcOffice = require("../models/india_solarshop_db/epc_offices.schema");
 const { getStateNameFromGstCode } = require("../../../utils/gstStateCodes");
+const { normalizeGeoName, normalizeGeoKey } = require("../../../utils/geoNormalize.util");
 
 const escapeRegex = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -114,24 +115,32 @@ async function resolveEpcRegisteredGeoAndGst(accountDoc) {
   };
 
   const registeredStatesMap = new Map();
+  const seenStateKeys = new Set();
   const addRegisteredState = (doc) => {
     if (!doc || !doc._id) return;
     const idStr = doc._id.toString();
-    if (!registeredStatesMap.has(idStr)) {
-      registeredStatesMap.set(idStr, { id: idStr, _id: idStr, name: doc.name });
+    const normName = normalizeGeoName(doc.name);
+    const nameKey = normalizeGeoKey(normName);
+    if (!registeredStatesMap.has(idStr) && (!nameKey || !seenStateKeys.has(nameKey))) {
+      if (nameKey) seenStateKeys.add(nameKey);
+      registeredStatesMap.set(idStr, { id: idStr, _id: idStr, name: normName });
     }
   };
 
   const registeredDistrictsMap = new Map();
+  const seenDistKeys = new Set();
   const addRegisteredDistrict = (doc, fallbackStateId = null) => {
     if (!doc || !doc._id) return;
     const idStr = doc._id.toString();
     const stateIdStr = (doc.level_1 || fallbackStateId || "").toString() || null;
-    if (!registeredDistrictsMap.has(idStr)) {
+    const normName = normalizeGeoName(doc.name);
+    const distKey = `${stateIdStr || "all"}:${normalizeGeoKey(normName)}`;
+    if (!registeredDistrictsMap.has(idStr) && (!normalizeGeoKey(normName) || !seenDistKeys.has(distKey))) {
+      if (normalizeGeoKey(normName)) seenDistKeys.add(distKey);
       registeredDistrictsMap.set(idStr, {
         id: idStr,
         _id: idStr,
-        name: doc.name,
+        name: normName,
         ...(stateIdStr ? { state_id: stateIdStr } : {}),
       });
     }

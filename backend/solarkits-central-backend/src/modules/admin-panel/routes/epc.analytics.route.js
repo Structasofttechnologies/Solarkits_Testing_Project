@@ -27,5 +27,11 @@ router.put('/epc-profile/:id/behavior', permissiveAuth, controller.update_epc_pr
 // PUT /admin-api/epc-analytics/epc-profile/:id/epc-type
 router.put('/epc-profile/:id/epc-type', permissiveAuth, controller.update_epc_type);
 
+// GET /admin-api/epc-analytics/location-report
+router.get('/location-report', permissiveAuth, controller.get_epc_location_report);
+
+// GET /admin-api/epc-analytics/location-report/epcs
+router.get('/location-report/epcs', permissiveAuth, controller.get_epc_location_report_epcs);
+
 module.exports = router;
 

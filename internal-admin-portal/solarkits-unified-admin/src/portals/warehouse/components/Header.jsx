@@ -21,6 +21,7 @@ import { logout } from "@/features/auth.slice";
 import { FaClock } from "react-icons/fa";
 import { HiSun, HiMoon } from "react-icons/hi2";
 import useTheme from "@/hooks/useTheme";
+import useNotificationReminder from "../../../hooks/useNotificationReminder";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/admin-api";
 
@@ -137,6 +138,8 @@ export default function Header({ isOpen, setIsOpen, isMobile, title = "Dashboard
         } catch (_) {}
         setNotifications(prev => prev.filter(n => n.id !== id));
     };
+
+    useNotificationReminder(unreadCount, () => setShowNotifications(true), "warehouse_panel");
 
     const handleNotificationClick = (notification) => {
         if (!notification.read) {

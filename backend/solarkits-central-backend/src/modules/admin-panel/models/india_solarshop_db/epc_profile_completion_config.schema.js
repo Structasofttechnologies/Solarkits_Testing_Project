@@ -35,8 +35,13 @@ const schema = new mongoose.Schema({
   },
   question_type: {
     type: String,
-    enum: ['system_step', 'text', 'textarea', 'number', 'yes_no', 'single_select', 'multi_select'],
+    enum: ['system_step', 'text', 'textarea', 'number', 'yes_no', 'single_select', 'multi_select', 'date', 'file_upload', 'location'],
     default: 'system_step'
+  },
+  field_category: {
+    type: String,
+    enum: ['company', 'contact', 'business', 'location', 'documents', 'preferences'],
+    default: 'business'
   },
   options: [{
     type: String,
@@ -49,6 +54,31 @@ const schema = new mongoose.Schema({
   is_active: {
     type: Boolean,
     default: true
+  },
+  visibility: {
+    type: String,
+    enum: ['show', 'hide'],
+    default: 'show'
+  },
+  editable_by: {
+    type: String,
+    enum: ['epc', 'admin_only'],
+    default: 'epc'
+  },
+  verification_required: {
+    type: Boolean,
+    default: false
+  },
+  completion_weight: {
+    type: Number,
+    default: 1,
+    min: 0,
+    max: 100
+  },
+  validation: {
+    min_length: { type: Number, default: null },
+    max_length: { type: Number, default: null },
+    pattern: { type: String, default: '' }
   },
   updated_at: {
     type: Date,

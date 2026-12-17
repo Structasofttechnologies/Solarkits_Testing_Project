@@ -1213,6 +1213,286 @@ exports.get_epc_buying_analytics = async (req, res) => {
 };
 
 /**
+ * GET /admin-api/epc-analytics/location-report
+ * Live EPC Urban / Rural / Mixed / Unclassified distribution & kit preference report.
+ */
+exports.get_epc_location_report = async (req, res) => {
+  try {
+    try {
+      const { syncUnclassifiedEpcs } = require('../services/location.classification.service');
+      await syncUnclassifiedEpcs();
+    } catch (syncErr) {
+      console.warn('syncUnclassifiedEpcs warn:', syncErr.message);
+    }
+
+    const {
+      state_id = '',
+      district_id = '',
+      location_category = 'all',
+      status = 'all',
+      date_range = 'all'
+    } = req.query;
+
+    const match = { deleted_at: null, is_archived: { $ne: true }, ...buildDateFilter(date_range, 'created_at') };
+    if (state_id && mongoose.Types.ObjectId.isValid(state_id)) {
+      match.states = new mongoose.Types.ObjectId(state_id);
+    }
+    if (district_id && mongoose.Types.ObjectId.isValid(district_id)) {
+      match.districts = new mongoose.Types.ObjectId(district_id);
+    }
+    if (location_category && location_category !== 'all') {
+      match.location_category = location_category;
+    }
+    if (status === 'active') match.is_active = { $ne: false };
+    if (status === 'inactive') match.is_active = false;
+
+    const [summaryAgg, stateDistAgg, districtDistAgg] = await Promise.all([
+      EpcAccount.aggregate([
+        { $match: match },
+        {
+          $group: {
+            _id: { $ifNull: ['$location_category', 'unclassified'] },
+            total: { $sum: 1 },
+            active: { $sum: { $cond: [{ $ne: ['$is_active', false] }, 1, 0] } },
+            inactive: { $sum: { $cond: [{ $eq: ['$is_active', false] }, 1, 0] } }
+          }
+        }
+      ]),
+      EpcAccount.aggregate([
+        { $match: match },
+        {
+          $group: {
+            _id: {
+              state_name: { $ifNull: ['$state_name', 'Unknown'] },
+              location_category: { $ifNull: ['$location_category', 'unclassified'] }
+            },
+            count: { $sum: 1 }
+          }
+        },
+        { $sort: { count: -1 } },
+        { $limit: 100 }
+      ]),
+      EpcAccount.aggregate([
+        { $match: match },
+        {
+          $group: {
+            _id: {
+              district_name: { $ifNull: ['$district_name', 'Unknown'] },
+              location_category: { $ifNull: ['$location_category', 'unclassified'] }
+            },
+            count: { $sum: 1 }
+          }
+        },
+        { $sort: { count: -1 } },
+        { $limit: 100 }
+      ])
+    ]);
+
+    const counts = { total: 0, urban: 0, rural: 0, mixed: 0, unclassified: 0 };
+    const activeBreakdown = {};
+    for (const row of summaryAgg) {
+      const cat = row._id || 'unclassified';
+      counts.total += row.total;
+      if (counts[cat] !== undefined) counts[cat] += row.total;
+      activeBreakdown[cat] = { total: row.total, active: row.active, inactive: row.inactive };
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        counts,
+        active_breakdown: activeBreakdown,
+        state_distribution: stateDistAgg.map((r) => ({
+          state_name: r._id.state_name,
+          location_category: r._id.location_category,
+          count: r.count
+        })),
+        district_distribution: districtDistAgg.map((r) => ({
+          district_name: r._id.district_name,
+          location_category: r._id.location_category,
+          count: r.count
+        }))
+      }
+    });
+  } catch (err) {
+    console.error('get_epc_location_report error:', err);
+    return res.status(500).json({ success: false, message: err.message || 'Failed to load location report' });
+  }
+};
+
+/**
+ * GET /admin-api/epc-analytics/location-report/epcs
+ * Drill-down list of EPC accounts for a selected state, district, or location category with filters.
+ */
+exports.get_epc_location_report_epcs = async (req, res) => {
+  try {
+    try {
+      const { syncUnclassifiedEpcs } = require('../services/location.classification.service');
+      await syncUnclassifiedEpcs();
+    } catch (syncErr) {
+      console.warn('syncUnclassifiedEpcs warn:', syncErr.message);
+    }
+
+    const {
+      state_id = '',
+      district_id = '',
+      state_name = '',
+      district_name = '',
+      location_category = 'all',
+      status = 'all',
+      epc_status = 'all',
+      date_range = 'all',
+      search = '',
+    } = req.query;
+
+    const andConditions = [
+      { deleted_at: null },
+      { is_archived: { $ne: true } },
+    ];
+
+    const dateFilter = buildDateFilter(date_range, 'created_at');
+    if (Object.keys(dateFilter).length > 0) {
+      andConditions.push(dateFilter);
+    }
+
+    if (state_id && mongoose.Types.ObjectId.isValid(state_id)) {
+      andConditions.push({ states: new mongoose.Types.ObjectId(state_id) });
+    }
+    if (district_id && mongoose.Types.ObjectId.isValid(district_id)) {
+      andConditions.push({ districts: new mongoose.Types.ObjectId(district_id) });
+    }
+
+    if (state_name && state_name !== 'all') {
+      if (state_name === 'Unknown') {
+        andConditions.push({
+          $or: [{ state_name: null }, { state_name: '' }, { state_name: 'Unknown' }, { state_name: { $exists: false } }],
+        });
+      } else {
+        andConditions.push({ state_name });
+      }
+    }
+
+    if (district_name && district_name !== 'all') {
+      if (district_name === 'Unknown') {
+        andConditions.push({
+          $or: [{ district_name: null }, { district_name: '' }, { district_name: 'Unknown' }, { district_name: { $exists: false } }],
+        });
+      } else {
+        andConditions.push({ district_name });
+      }
+    }
+
+    if (location_category && location_category !== 'all') {
+      if (location_category === 'unclassified') {
+        andConditions.push({
+          $or: [
+            { location_category: null },
+            { location_category: '' },
+            { location_category: 'unclassified' },
+            { location_category: { $exists: false } },
+          ],
+        });
+      } else {
+        andConditions.push({ location_category });
+      }
+    }
+
+    if (status === 'active') andConditions.push({ is_active: { $ne: false } });
+    if (status === 'inactive') andConditions.push({ is_active: false });
+
+    if (epc_status && epc_status !== 'all') {
+      andConditions.push({ status: epc_status });
+    }
+
+    if (search && search.trim()) {
+      const regex = new RegExp(search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      andConditions.push({
+        $or: [
+          { name: regex },
+          { email: regex },
+          { whatsapp: regex },
+          { gstin: regex },
+          { gstin_trade_name: regex },
+          { gstin_legal_name: regex },
+          { state_name: regex },
+          { district_name: regex },
+          { pincode: regex },
+        ],
+      });
+    }
+
+    const match = andConditions.length === 1 ? andConditions[0] : { $and: andConditions };
+
+    const epcs = await EpcAccount.find(match)
+      .populate('company_id', 'company_name')
+      .populate('epc_type_id', 'name')
+      .sort({ created_at: -1 })
+      .limit(500)
+      .lean();
+
+    const epcIds = epcs.map((e) => e._id);
+    const orderStatsMap = new Map();
+    if (epcIds.length > 0 && EpcOrder) {
+      const orderStats = await EpcOrder.aggregate([
+        { $match: { epc_id: { $in: epcIds }, deleted_at: null } },
+        {
+          $group: {
+            _id: '$epc_id',
+            ordersCount: { $sum: 1 },
+            totalSpend: { $sum: { $ifNull: ['$grand_total', { $ifNull: ['$total_amount', 0] }] } },
+          },
+        },
+      ]);
+      for (const s of orderStats) {
+        orderStatsMap.set(String(s._id), {
+          ordersCount: s.ordersCount || 0,
+          totalSpend: s.totalSpend || 0,
+        });
+      }
+    }
+
+    const formatted = epcs.map((e) => {
+      const stats = orderStatsMap.get(String(e._id)) || { ordersCount: 0, totalSpend: 0 };
+      return {
+        id: String(e._id),
+        name: e.name || 'Unnamed EPC',
+        companyName: e.company_id?.company_name || e.gstin_trade_name || e.gstin_legal_name || '',
+        email: e.email || '',
+        whatsapp: e.whatsapp || e.registered_whatsapp || '',
+        stateName: e.state_name || 'Unknown',
+        districtName: e.district_name || 'Unknown',
+        pincode: e.pincode || '',
+        address: e.address || '',
+        locationCategory: e.location_category || 'unclassified',
+        epcType: e.epc_type_id?.name || e.epc_type || 'Unassigned',
+        customerTier: e.customer_tier || 'Standard EPC',
+        gstin: e.gstin || '',
+        gstVerificationStatus: e.gst_verification_status || 'unverified',
+        onboardingSource: e.onboarding_source || 'direct',
+        status: e.status || 'pending',
+        isActive: e.is_active !== false,
+        behaviorStatus: e.behavior_status || 'active',
+        ordersCount: stats.ordersCount,
+        totalSpend: stats.totalSpend,
+        createdAt: e.created_at || null,
+        lastActivityAt: e.last_activity_at || e.last_login_at || null,
+      };
+    });
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        total: formatted.length,
+        epcs: formatted,
+      },
+    });
+  } catch (err) {
+    console.error('get_epc_location_report_epcs error:', err);
+    return res.status(500).json({ success: false, message: err.message || 'Failed to load EPC location details' });
+  }
+};
+
+/**
  * PUT /admin-api/epc-analytics/epc-profile/:id/epc-type
  * Allows Admin to assign or reclassify an EPC's EPC Type
  */
@@ -1263,5 +1543,285 @@ exports.update_epc_type = async (req, res) => {
   } catch (err) {
     console.error('update_epc_type error:', err);
     return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+/**
+ * GET /admin-api/epc-analytics/location-report
+ * Live EPC Urban / Rural / Mixed / Unclassified distribution & kit preference report.
+ */
+exports.get_epc_location_report = async (req, res) => {
+  try {
+    try {
+      const { syncUnclassifiedEpcs } = require('../services/location.classification.service');
+      await syncUnclassifiedEpcs();
+    } catch (syncErr) {
+      console.warn('syncUnclassifiedEpcs warn:', syncErr.message);
+    }
+
+    const {
+      state_id = '',
+      district_id = '',
+      location_category = 'all',
+      status = 'all',
+      date_range = 'all'
+    } = req.query;
+
+    const match = { deleted_at: null, is_archived: { $ne: true }, ...buildDateFilter(date_range, 'created_at') };
+    if (state_id && mongoose.Types.ObjectId.isValid(state_id)) {
+      match.states = new mongoose.Types.ObjectId(state_id);
+    }
+    if (district_id && mongoose.Types.ObjectId.isValid(district_id)) {
+      match.districts = new mongoose.Types.ObjectId(district_id);
+    }
+    if (location_category && location_category !== 'all') {
+      match.location_category = location_category;
+    }
+    if (status === 'active') match.is_active = { $ne: false };
+    if (status === 'inactive') match.is_active = false;
+
+    const [summaryAgg, stateDistAgg, districtDistAgg] = await Promise.all([
+      EpcAccount.aggregate([
+        { $match: match },
+        {
+          $group: {
+            _id: { $ifNull: ['$location_category', 'unclassified'] },
+            total: { $sum: 1 },
+            active: { $sum: { $cond: [{ $ne: ['$is_active', false] }, 1, 0] } },
+            inactive: { $sum: { $cond: [{ $eq: ['$is_active', false] }, 1, 0] } }
+          }
+        }
+      ]),
+      EpcAccount.aggregate([
+        { $match: match },
+        {
+          $group: {
+            _id: {
+              state_name: { $ifNull: ['$state_name', 'Unknown'] },
+              location_category: { $ifNull: ['$location_category', 'unclassified'] }
+            },
+            count: { $sum: 1 }
+          }
+        },
+        { $sort: { count: -1 } },
+        { $limit: 100 }
+      ]),
+      EpcAccount.aggregate([
+        { $match: match },
+        {
+          $group: {
+            _id: {
+              district_name: { $ifNull: ['$district_name', 'Unknown'] },
+              location_category: { $ifNull: ['$location_category', 'unclassified'] }
+            },
+            count: { $sum: 1 }
+          }
+        },
+        { $sort: { count: -1 } },
+        { $limit: 100 }
+      ])
+    ]);
+
+    const counts = { total: 0, urban: 0, rural: 0, mixed: 0, unclassified: 0 };
+    const activeBreakdown = {};
+    for (const row of summaryAgg) {
+      const cat = row._id || 'unclassified';
+      counts.total += row.total;
+      if (counts[cat] !== undefined) counts[cat] += row.total;
+      activeBreakdown[cat] = { total: row.total, active: row.active, inactive: row.inactive };
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        counts,
+        active_breakdown: activeBreakdown,
+        state_distribution: stateDistAgg.map((r) => ({
+          state_name: r._id.state_name,
+          location_category: r._id.location_category,
+          count: r.count
+        })),
+        district_distribution: districtDistAgg.map((r) => ({
+          district_name: r._id.district_name,
+          location_category: r._id.location_category,
+          count: r.count
+        }))
+      }
+    });
+  } catch (err) {
+    console.error('get_epc_location_report error:', err);
+    return res.status(500).json({ success: false, message: err.message || 'Failed to load location report' });
+  }
+};
+
+/**
+ * GET /admin-api/epc-analytics/location-report/epcs
+ * Drill-down list of EPC accounts for a selected state, district, or location category with filters.
+ */
+exports.get_epc_location_report_epcs = async (req, res) => {
+  try {
+    try {
+      const { syncUnclassifiedEpcs } = require('../services/location.classification.service');
+      await syncUnclassifiedEpcs();
+    } catch (syncErr) {
+      console.warn('syncUnclassifiedEpcs warn:', syncErr.message);
+    }
+
+    const {
+      state_id = '',
+      district_id = '',
+      state_name = '',
+      district_name = '',
+      location_category = 'all',
+      status = 'all',
+      epc_status = 'all',
+      date_range = 'all',
+      search = '',
+    } = req.query;
+
+    const andConditions = [
+      { deleted_at: null },
+      { is_archived: { $ne: true } },
+    ];
+
+    const dateFilter = buildDateFilter(date_range, 'created_at');
+    if (Object.keys(dateFilter).length > 0) {
+      andConditions.push(dateFilter);
+    }
+
+    if (state_id && mongoose.Types.ObjectId.isValid(state_id)) {
+      andConditions.push({ states: new mongoose.Types.ObjectId(state_id) });
+    }
+    if (district_id && mongoose.Types.ObjectId.isValid(district_id)) {
+      andConditions.push({ districts: new mongoose.Types.ObjectId(district_id) });
+    }
+
+    if (state_name && state_name !== 'all') {
+      if (state_name === 'Unknown') {
+        andConditions.push({
+          $or: [{ state_name: null }, { state_name: '' }, { state_name: 'Unknown' }, { state_name: { $exists: false } }],
+        });
+      } else {
+        andConditions.push({ state_name });
+      }
+    }
+
+    if (district_name && district_name !== 'all') {
+      if (district_name === 'Unknown') {
+        andConditions.push({
+          $or: [{ district_name: null }, { district_name: '' }, { district_name: 'Unknown' }, { district_name: { $exists: false } }],
+        });
+      } else {
+        andConditions.push({ district_name });
+      }
+    }
+
+    if (location_category && location_category !== 'all') {
+      if (location_category === 'unclassified') {
+        andConditions.push({
+          $or: [
+            { location_category: null },
+            { location_category: '' },
+            { location_category: 'unclassified' },
+            { location_category: { $exists: false } },
+          ],
+        });
+      } else {
+        andConditions.push({ location_category });
+      }
+    }
+
+    if (status === 'active') andConditions.push({ is_active: { $ne: false } });
+    if (status === 'inactive') andConditions.push({ is_active: false });
+
+    if (epc_status && epc_status !== 'all') {
+      andConditions.push({ status: epc_status });
+    }
+
+    if (search && search.trim()) {
+      const regex = new RegExp(search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      andConditions.push({
+        $or: [
+          { name: regex },
+          { email: regex },
+          { whatsapp: regex },
+          { gstin: regex },
+          { gstin_trade_name: regex },
+          { gstin_legal_name: regex },
+          { state_name: regex },
+          { district_name: regex },
+          { pincode: regex },
+        ],
+      });
+    }
+
+    const match = andConditions.length === 1 ? andConditions[0] : { $and: andConditions };
+
+    const epcs = await EpcAccount.find(match)
+      .populate('company_id', 'company_name')
+      .populate('epc_type_id', 'name')
+      .sort({ created_at: -1 })
+      .limit(500)
+      .lean();
+
+    const epcIds = epcs.map((e) => e._id);
+    const orderStatsMap = new Map();
+    if (epcIds.length > 0 && EpcOrder) {
+      const orderStats = await EpcOrder.aggregate([
+        { $match: { epc_id: { $in: epcIds }, deleted_at: null } },
+        {
+          $group: {
+            _id: '$epc_id',
+            ordersCount: { $sum: 1 },
+            totalSpend: { $sum: { $ifNull: ['$grand_total', { $ifNull: ['$total_amount', 0] }] } },
+          },
+        },
+      ]);
+      for (const s of orderStats) {
+        orderStatsMap.set(String(s._id), {
+          ordersCount: s.ordersCount || 0,
+          totalSpend: s.totalSpend || 0,
+        });
+      }
+    }
+
+    const formatted = epcs.map((e) => {
+      const stats = orderStatsMap.get(String(e._id)) || { ordersCount: 0, totalSpend: 0 };
+      return {
+        id: String(e._id),
+        name: e.name || 'Unnamed EPC',
+        companyName: e.company_id?.company_name || e.gstin_trade_name || e.gstin_legal_name || '',
+        email: e.email || '',
+        whatsapp: e.whatsapp || e.registered_whatsapp || '',
+        stateName: e.state_name || 'Unknown',
+        districtName: e.district_name || 'Unknown',
+        pincode: e.pincode || '',
+        address: e.address || '',
+        locationCategory: e.location_category || 'unclassified',
+        epcType: e.epc_type_id?.name || e.epc_type || 'Unassigned',
+        customerTier: e.customer_tier || 'Standard EPC',
+        gstin: e.gstin || '',
+        gstVerificationStatus: e.gst_verification_status || 'unverified',
+        onboardingSource: e.onboarding_source || 'direct',
+        status: e.status || 'pending',
+        isActive: e.is_active !== false,
+        behaviorStatus: e.behavior_status || 'active',
+        ordersCount: stats.ordersCount,
+        totalSpend: stats.totalSpend,
+        createdAt: e.created_at || null,
+        lastActivityAt: e.last_activity_at || e.last_login_at || null,
+      };
+    });
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        total: formatted.length,
+        epcs: formatted,
+      },
+    });
+  } catch (err) {
+    console.error('get_epc_location_report_epcs error:', err);
+    return res.status(500).json({ success: false, message: err.message || 'Failed to load EPC location details' });
   }
 };

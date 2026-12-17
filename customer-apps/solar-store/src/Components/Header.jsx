@@ -22,6 +22,7 @@ import Button from "./Button";
 import IconButton from "./IconButton";
 import DropdownWithSearchInput from "./DropdownWithSearchInput";
 import PincodeLocationModal from "./PincodeLocationModal";
+import useNotificationReminder from "../hooks/useNotificationReminder";
 import axios from "axios";
 
 export default function Header({ isOpen, setIsOpen, isMobile }) {
@@ -45,6 +46,8 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
   const [statesList, setStatesList] = useState([]);
   const [districtsList, setDistrictsList] = useState([]);
   const [showLocationWarning, setShowLocationWarning] = useState(false);
+  const [profileComp, setProfileComp] = useState(null);
+  const [showProfileOfferPopup, setShowProfileOfferPopup] = useState(false);
   const popupRef = useRef(null);
   const cartDropdownRef = useRef(null);
   const bellDropdownRef = useRef(null);
@@ -52,6 +55,59 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
   const dispatch = useDispatch();
 
   const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setProfileComp(null);
+      setShowProfileOfferPopup(false);
+      return;
+    }
+    const API_URL = import.meta.env.VITE_API_URL;
+    let cancelled = false;
+
+    const ONE_HOUR_MS = 60 * 60 * 1000;
+
+    const checkProfileAndNotify = async () => {
+      try {
+        const res = await axios.get(`${API_URL}/india/v1/shop/epc/profile-completion`, { withCredentials: true });
+        if (cancelled || !res.data?.success) return;
+        const data = res.data.data;
+        setProfileComp(data);
+
+        const prefStep = (data.steps_status || []).find((s) => s.step_key === "business_preferences");
+        const isPreferencesSubmitted = prefStep ? Boolean(prefStep.completed) : true;
+        const shouldNotify =
+          isPreferencesSubmitted &&
+          !data.is_profile_complete &&
+          (data.available_welcome_offers || []).length > 0;
+
+        if (!shouldNotify) {
+          setShowProfileOfferPopup(false);
+          return;
+        }
+        const storageKey = `epc_profile_offer_popup_ts_${user?._id || user?.id || "epc"}`;
+        const lastShown = Number(localStorage.getItem(storageKey) || 0);
+        if (Date.now() - lastShown >= ONE_HOUR_MS) {
+          localStorage.setItem(storageKey, String(Date.now()));
+          setShowProfileOfferPopup(true);
+        }
+      } catch {
+        // silent fail
+      }
+    };
+
+    checkProfileAndNotify();
+    const intervalId = setInterval(checkProfileAndNotify, 5 * 60 * 1000);
+    const handlePrefsSubmitted = () => checkProfileAndNotify();
+    window.addEventListener("epc:preferences-submitted", handlePrefsSubmitted);
+    window.addEventListener("epc-profile-updated", handlePrefsSubmitted);
+    return () => {
+      cancelled = true;
+      clearInterval(intervalId);
+      window.removeEventListener("epc:preferences-submitted", handlePrefsSubmitted);
+      window.removeEventListener("epc-profile-updated", handlePrefsSubmitted);
+    };
+  }, [isAuthenticated, user?._id, user?.id]);
 
 
   const isEpcUser = Boolean(user && (user.gstin || user.primaryLocation || (user.registeredStates && user.registeredStates.length > 0) || (user.gstNumbers && user.gstNumbers.length > 0)));
@@ -294,6 +350,12 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
     };
   }, [isAuthenticated, user, apiBase]);
 
+  useNotificationReminder(
+    isAuthenticated ? (epcNotifications.unread_count || 0) : 0,
+    () => setShowBellDropdown(true),
+    `epc_store_${user?._id || user?.id || "epc"}`
+  );
+
   if (loading) {
     return (
       <header className="flex items-center justify-between px-6 py-3 bg-surface border-b border-border shadow-sm relative z-30">
@@ -451,6 +513,31 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
 
         {/* Right side - Actions */}
         <div className="flex items-center space-x-2 sm:space-x-2.5">
+
+          {/* Live Profile Completion % Pill */}
+          {isAuthenticated && profileComp && (
+            <button
+              type="button"
+              onClick={() => navigate("/profile")}
+              className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border transition cursor-pointer whitespace-nowrap ${
+                profileComp.is_profile_complete
+                  ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
+                  : "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40 animate-pulse"
+              }`}
+              title={
+                profileComp.is_profile_complete
+                  ? "Profile 100% Complete"
+                  : `Profile ${profileComp.completion_percent}% complete (${100 - (profileComp.completion_percent || 0)}% left) — Click to complete & unlock coupon`
+              }
+            >
+              <span>Profile {profileComp.completion_percent}%</span>
+              {!profileComp.is_profile_complete && (
+                <span className="text-[10px] opacity-80">
+                  ({100 - (profileComp.completion_percent || 0)}% left)
+                </span>
+              )}
+            </button>
+          )}
 
           {/* Find Nearby Store */}
           {/* <button
@@ -889,6 +976,64 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
         isOpen={pincodeModalOpen}
         onClose={() => setPincodeModalOpen(false)}
       />
+
+      {/* 1-Hour Welcome / Profile Completion Coupon Reminder Popup (only after Preferences are submitted) */}
+      {showProfileOfferPopup &&
+        profileComp &&
+        !profileComp.is_profile_complete &&
+        (profileComp.available_welcome_offers || []).length > 0 &&
+        ((profileComp.steps_status || []).find((s) => s.step_key === "business_preferences")?.completed ?? true) &&
+        createPortal(
+        <div className="fixed inset-0 z-[10000] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-surface border-2 border-amber-400 shadow-2xl rounded-2xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <span className="px-2.5 py-1 rounded-full bg-amber-500 text-white text-[10px] font-extrabold uppercase tracking-wider animate-pulse">
+                Profile Completion Reward
+              </span>
+              <span className="text-xs font-bold text-amber-700 dark:text-amber-300">
+                {profileComp.completion_percent}% Complete ({100 - (profileComp.completion_percent || 0)}% Left)
+              </span>
+            </div>
+            <h3 className="text-base font-extrabold text-text-primary">
+              Complete Your EPC Profile &amp; Unlock Your Welcome Coupon!
+            </h3>
+            <p className="text-xs text-text-secondary leading-relaxed">
+              Finish your remaining {profileComp.missing_steps?.length || 0} required step(s) to unlock{" "}
+              {profileComp.available_welcome_offers.map((ao, idx) => (
+                <strong key={ao._id || idx} className="text-amber-700 dark:text-amber-300">
+                  {ao.discount_type === "percent"
+                    ? `${ao.discount_value}% OFF`
+                    : ao.discount_type === "per_kit"
+                    ? `₹${ao.discount_value}/Kit OFF`
+                    : `₹${ao.discount_value} Flat OFF`}
+                  {idx < profileComp.available_welcome_offers.length - 1 ? " / " : ""}
+                </strong>
+              ))}{" "}
+              on your first order.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowProfileOfferPopup(false)}
+                className="px-4 py-2 rounded-xl border border-border text-xs font-bold text-text-secondary hover:bg-surface-hover cursor-pointer"
+              >
+                Remind Me Later
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowProfileOfferPopup(false);
+                  navigate("/profile?focus=completion");
+                }}
+                className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-white text-xs font-extrabold shadow-md hover:shadow-lg cursor-pointer"
+              >
+                Complete Profile Now →
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
     </>
   );
 }
