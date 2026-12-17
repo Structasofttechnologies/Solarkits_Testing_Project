@@ -202,6 +202,7 @@ export default function EpcBusinessPreferenceModal({ isOpen, onClose, onSubmitte
           })
         );
         if (onSubmitted) onSubmitted();
+        window.dispatchEvent(new Event("epc:preferences-submitted"));
         if (onClose) onClose();
       }
     } catch (err) {

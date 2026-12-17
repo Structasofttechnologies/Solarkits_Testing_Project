@@ -15,6 +15,7 @@ const {
   LeadMarketingAuditLog
 } = require('../models/LeadMarketingMaster.schema');
 const { ensureLeadMarketingMasterData, slugify } = require('../services/leadMarketingSeed.service');
+const { buildMasterLookups } = require('../services/leadGeoResolver.service');
 const MarketingSender = require('../../marketing/models/MarketingSender.schema');
 const emailService = require('../../marketing/services/email.service');
 
@@ -535,9 +536,16 @@ exports.importLeadsBatch = async (req, res) => {
     let errors = [];
 
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    const geoLookups = await buildMasterLookups();
 
     for (let i = 0; i < rows.length; i++) {
       const r = rows[i];
+      const resolvedGeo = geoLookups.resolve({
+        country: r.country || 'India',
+        state: r.state,
+        district: r.district,
+        cluster: r.cluster
+      });
       const company = String(r.company_name || '').trim();
       if (!company) {
         errors.push({ row: i + 1, reason: 'Missing mandatory Company Name' });
@@ -584,9 +592,9 @@ exports.importLeadsBatch = async (req, res) => {
         });
         existing.subgroup_ids = mergedSubgroups;
         if (r.contact_person) existing.contact_person = r.contact_person;
-        if (r.state) existing.state = r.state;
-        if (r.district) existing.district = r.district;
-        if (r.cluster) existing.cluster = r.cluster;
+        if (resolvedGeo.state_name) existing.state = resolvedGeo.state_name;
+        if (resolvedGeo.district_name) existing.district = resolvedGeo.district_name;
+        if (resolvedGeo.cluster_name) existing.cluster = resolvedGeo.cluster_name;
         if (r.remarks) existing.remarks = r.remarks;
         if (r.custom_fields && typeof r.custom_fields === 'object') {
           existing.custom_fields = { ...(existing.custom_fields || {}), ...r.custom_fields };
@@ -602,10 +610,10 @@ exports.importLeadsBatch = async (req, res) => {
           email,
           country_code: r.country_code || '+91',
           mobile,
-          country: r.country || 'India',
-          state: r.state || '',
-          district: r.district || '',
-          cluster: r.cluster || '',
+          country: resolvedGeo.country_name || r.country || 'India',
+          state: resolvedGeo.state_name || '',
+          district: resolvedGeo.district_name || '',
+          cluster: resolvedGeo.cluster_name || '',
           primary_segment,
           subgroup_ids,
           lead_source: r.lead_source || 'Excel/CSV Upload',

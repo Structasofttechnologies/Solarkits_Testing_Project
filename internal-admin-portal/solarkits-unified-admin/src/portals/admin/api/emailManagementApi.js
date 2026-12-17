@@ -64,6 +64,17 @@ export const resetQuotaUsage = async (provider) => {
   return res.data;
 };
 
+export const getQuotaCreditRequests = async (params = {}) => {
+  const query = new URLSearchParams(params).toString();
+  const res = await axios.get(`${BASE_URL}/quotas/requests${query ? `?${query}` : ""}`, { headers: getHeaders() });
+  return res.data;
+};
+
+export const reviewQuotaCreditRequest = async (id, data) => {
+  const res = await axios.post(`${BASE_URL}/quotas/requests/${id}/review`, data, { headers: getHeaders() });
+  return res.data;
+};
+
 export const getEmailLogs = async (params = {}) => {
   const query = new URLSearchParams(params).toString();
   const res = await axios.get(`${BASE_URL}/logs${query ? `?${query}` : ""}`, { headers: getHeaders() });

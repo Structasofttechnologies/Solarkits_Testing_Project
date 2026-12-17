@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useMemo } from "react";
 import { useSelector } from "react-redux";
+import useSmartAutoRefresh from "../../../../../hooks/useSmartAutoRefresh";
 import {
   FaFileInvoiceDollar,
   FaUserShield,
@@ -183,6 +184,10 @@ export default function AdminEpcOrders() {
   useEffect(() => {
     fetchOrders();
   }, [page, activeTab, selectedStatus, selectedPaymentMode, selectedSignal]);
+
+  useSmartAutoRefresh(["orders"], () => {
+    fetchOrders();
+  }, 10000);
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();

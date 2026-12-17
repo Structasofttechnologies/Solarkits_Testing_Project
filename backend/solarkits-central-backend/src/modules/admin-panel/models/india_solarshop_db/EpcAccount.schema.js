@@ -19,6 +19,7 @@ const schema = new mongoose.Schema({
   // --- EPC Classification Type ---
   epc_type:                 { type: String, default: null, trim: true },
   epc_type_id:              { type: mongoose.Schema.Types.ObjectId, ref: 'epc_types', default: null },
+  verified_epc_subtype:     { type: String, enum: ['new', 'experienced', null], default: null },
   group_ids:                [{ type: mongoose.Schema.Types.ObjectId }],
   group_names:              [{ type: String, trim: true }],
   kit_capacity_kw:          { type: Number, default: null },
@@ -36,6 +37,10 @@ const schema = new mongoose.Schema({
   district_name:            { type: String, default: null },
   address:                  { type: String, default: null },
   pincode:                  { type: String, default: null },
+  location_category:        { type: String, enum: ['urban', 'rural', 'mixed', 'unclassified'], default: 'unclassified', index: true },
+  location_classified_at:   { type: Date, default: null },
+  block_sub_district:       { type: String, default: null, trim: true },
+  village_town:             { type: String, default: null, trim: true },
 
   // --- Phase R4: Canonical GSTIN & Reseller Identity ---
   gstin:                    { type: String, default: null, trim: true, uppercase: true, maxlength: 20 },

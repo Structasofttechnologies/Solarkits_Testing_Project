@@ -1905,7 +1905,7 @@ export default function ResellerPlans({ moduleUniqueId }) {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="w-full min-w-[960px] text-sm">
               <thead>
                 <tr className="border-b border-border bg-bg text-text-muted font-semibold text-xs">
                   <th className="text-left px-5 py-3.5">Store Type & Category</th>

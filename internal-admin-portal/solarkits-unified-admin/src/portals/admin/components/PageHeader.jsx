@@ -22,22 +22,22 @@ const PageHeader = ({
       <div className="absolute inset-0 bg-grid-white/10 mask-[linear-gradient(0deg,transparent,black)]"></div>
       <div className="absolute -right-20 -top-20 w-64 h-64 bg-white/10 rounded-full blur-3xl pointer-events-none" />
       
-      <div className="relative px-6 py-8 lg:px-8 lg:py-10">
-        <div className="flex flex-col lg:flex-row lg:flex-wrap lg:items-center justify-between gap-6">
-          <div className="flex items-start gap-5">
+      <div className="relative px-4 py-5 sm:px-6 sm:py-8 lg:px-8 lg:py-10">
+        <div className="flex flex-col lg:flex-row lg:flex-wrap lg:items-center justify-between gap-4 sm:gap-6 min-w-0">
+          <div className="flex items-start gap-3 sm:gap-5 min-w-0 flex-1">
             {Icon && (
-              <div className="w-16 h-16 bg-white/20 backdrop-blur-md rounded-2xl flex items-center justify-center border border-white/30 shadow-lg shrink-0">
+              <div className="w-11 h-11 sm:w-16 sm:h-16 bg-white/20 backdrop-blur-md rounded-xl sm:rounded-2xl flex items-center justify-center border border-white/30 shadow-lg shrink-0">
                 {React.isValidElement(Icon) ? (
                   Icon
                 ) : typeof Icon === 'function' ? (
-                  <Icon className="text-white text-3xl" />
+                  <Icon className="text-white text-xl sm:text-3xl" />
                 ) : null}
               </div>
             )}
-            <div>
+            <div className="min-w-0 flex-1">
               {/* Breadcrumbs */}
-              <nav className="flex items-center gap-2 text-white/70 text-xs font-medium mb-3 uppercase tracking-wider">
-                <Link to="/admin-panel/home" className="hover:text-white transition-colors flex items-center gap-1">
+              <nav className="flex flex-wrap items-center gap-x-2 gap-y-1 text-white/70 text-[11px] sm:text-xs font-medium mb-2 sm:mb-3 uppercase tracking-wider min-w-0">
+                <Link to="/admin-panel/home" className="hover:text-white transition-colors flex items-center gap-1 shrink-0">
                   <FiHome size={12} />
                   Home
                 </Link>
@@ -48,11 +48,11 @@ const PageHeader = ({
 
                   return (
                     <React.Fragment key={name}>
-                      <FiChevronRight size={12} className="text-white/40" />
+                      <FiChevronRight size={12} className="text-white/40 shrink-0" />
                       {isLast ? (
-                        <span className="text-white font-bold">{displayName}</span>
+                        <span className="text-white font-bold break-words">{displayName}</span>
                       ) : (
-                        <Link to={routeTo} className="hover:text-white transition-colors">
+                        <Link to={routeTo} className="hover:text-white transition-colors break-words">
                           {displayName}
                         </Link>
                       )}
@@ -61,11 +61,11 @@ const PageHeader = ({
                 })}
               </nav>
 
-              <h1 className="text-3xl lg:text-4xl font-bold text-white tracking-tight mb-2">
+              <h1 className="text-xl sm:text-3xl lg:text-4xl font-bold text-white tracking-tight mb-1.5 sm:mb-2 break-words [overflow-wrap:anywhere]">
                 {title}
               </h1>
               {displaySubtitle && (
-                <p className="text-white/80 text-lg max-w-2xl font-medium">
+                <p className="text-white/80 text-sm sm:text-base lg:text-lg max-w-2xl font-medium break-words [overflow-wrap:anywhere]">
                   {displaySubtitle}
                 </p>
               )}
@@ -74,11 +74,11 @@ const PageHeader = ({
 
           {/* Stats Grid */}
           {stats.length > 0 && (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4 w-full lg:w-auto">
               {stats.map((stat, idx) => (
-                <div key={idx} className="bg-white/10 backdrop-blur-sm rounded-xl p-4 border border-white/20 min-w-[120px]">
-                  <p className="text-white/70 text-xs font-medium uppercase tracking-wider">{stat.label}</p>
-                  <p className="text-white text-2xl font-bold mt-1">{stat.value}</p>
+                <div key={idx} className="bg-white/10 backdrop-blur-sm rounded-xl p-3 sm:p-4 border border-white/20 min-w-0">
+                  <p className="text-white/70 text-[11px] sm:text-xs font-medium uppercase tracking-wider">{stat.label}</p>
+                  <p className="text-white text-xl sm:text-2xl font-bold mt-1">{stat.value}</p>
                   {stat.description && (
                     <p className="text-white/50 text-[10px] mt-1 font-medium">{stat.description}</p>
                   )}
@@ -89,7 +89,7 @@ const PageHeader = ({
 
           {/* Actions */}
           {actions && (
-            <div className="flex flex-wrap gap-3 items-center">
+            <div className="flex flex-wrap gap-2.5 sm:gap-3 items-center w-full lg:w-auto [&>*]:flex-wrap">
               {actions}
             </div>
           )}

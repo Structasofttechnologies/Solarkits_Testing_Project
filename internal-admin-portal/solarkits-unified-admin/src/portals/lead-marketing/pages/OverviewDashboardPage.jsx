@@ -5,6 +5,7 @@ import {
   FaFunnelDollar, FaSyncAlt, FaFileUpload, FaMapMarkedAlt, FaBullhorn
 } from 'react-icons/fa';
 import { fetchOverviewDashboard } from '../services/leadMarketingApi';
+import useSmartAutoRefresh from '../../../hooks/useSmartAutoRefresh';
 
 export default function OverviewDashboardPage() {
   const navigate = useNavigate();
@@ -26,6 +27,10 @@ export default function OverviewDashboardPage() {
   useEffect(() => {
     load();
   }, []);
+
+  useSmartAutoRefresh(['leads', 'campaigns', 'epcs'], () => {
+    fetchOverviewDashboard().then((res) => setData(res?.data || null)).catch(() => {});
+  });
 
   const kpis = [
     { label: 'Total Unique Leads', value: data?.total_leads ?? 0, icon: FaUsers, color: 'text-blue-600 bg-blue-50' },

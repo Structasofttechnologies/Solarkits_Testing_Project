@@ -66,7 +66,7 @@ router.post('/leads/start-signup/:id', verify_bde_auth, handler.start_franchisee
 router.get('/pipeline', verify_bde_auth, handler.get_bde_pipeline);
 
 // ── 1 & 2. EPC Leads Management & Master Classification Types ────────────────
-router.get('/epc-types/active', epcTypesHandler.list_active_epc_types);
+router.get('/epc-types/active', epcTypesHandler.list_bde_epc_types || epcTypesHandler.list_active_epc_types);
 router.get('/epc-leads/groups', verify_bde_auth, groupCatalogCtrl.getGroups);
 router.post('/epc-leads/groups', verify_bde_auth, groupCatalogCtrl.createGroup);
 router.post('/epc-leads/create', verify_bde_auth, handler.create_epc_lead);

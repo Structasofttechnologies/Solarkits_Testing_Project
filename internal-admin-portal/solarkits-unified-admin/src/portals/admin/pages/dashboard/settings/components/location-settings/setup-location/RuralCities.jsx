@@ -1247,16 +1247,75 @@ export default function RuralCities({ moduleUniqueId }) {
                 }
             >
                 <div className="space-y-6">
+                    {/* 3-STEP QUICK GUIDE BANNER */}
+                    <div className="bg-linear-to-r from-blue-50 via-indigo-50 to-emerald-50 border border-blue-200 rounded-2xl p-4">
+                        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 flex-1">
+                                <div className="flex items-start gap-2.5 bg-white/80 rounded-xl p-3 border border-blue-100">
+                                    <span className="w-6 h-6 rounded-full bg-primary text-white text-xs font-bold flex items-center justify-center shrink-0">1</span>
+                                    <div>
+                                        <p className="text-xs font-bold text-slate-800">Add or Upload Rural Cities</p>
+                                        <p className="text-[11px] text-slate-600">Upload Excel (city_name, lat, lng) or add a single city below.</p>
+                                    </div>
+                                </div>
+                                <div className="flex items-start gap-2.5 bg-white/80 rounded-xl p-3 border border-indigo-100">
+                                    <span className="w-6 h-6 rounded-full bg-indigo-600 text-white text-xs font-bold flex items-center justify-center shrink-0">2</span>
+                                    <div>
+                                        <p className="text-xs font-bold text-slate-800">Verify on Map & Table</p>
+                                        <p className="text-[11px] text-slate-600">Check "Included Cities" vs "Outside" points before saving.</p>
+                                    </div>
+                                </div>
+                                <div className="flex items-start gap-2.5 bg-white/80 rounded-xl p-3 border border-emerald-100">
+                                    <span className="w-6 h-6 rounded-full bg-emerald-600 text-white text-xs font-bold flex items-center justify-center shrink-0">3</span>
+                                    <div>
+                                        <p className="text-xs font-bold text-slate-800">Save to Urban City</p>
+                                        <p className="text-[11px] text-slate-600">Click "Save Cities" to permanently save them.</p>
+                                    </div>
+                                </div>
+                            </div>
+                            {excelData.length > 0 && (
+                                <div className="flex items-center gap-2 shrink-0">
+                                    <Button
+                                        onClick={handleBulkUpload}
+                                        variant="success"
+                                        leftIcon={<FaUpload className="mr-2" />}
+                                    >
+                                        Save {excelData.length} {excelData.length === 1 ? "City" : "Cities"}
+                                    </Button>
+                                    <IconButton
+                                        onClick={clearAllCities}
+                                        variant="danger"
+                                        size="md"
+                                        title="Clear pending cities"
+                                    >
+                                        <FaTrash />
+                                    </IconButton>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+
                     {/* MAIN CONTENT GRID */}
                     <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
-                        {/* LEFT COLUMN - UPLOAD & MAP */}
+                        {/* LEFT COLUMN - UPLOAD, SINGLE CITY & MAP */}
                         <div className="md:col-span-2 xl:col-span-2 space-y-6">
-                            {/* UPLOAD CARD */}
-                            <UploadCard
-                                boundaryFetched={boundaryFetched}
-                                handleFile={handleFile}
-                                excelData={excelData}
-                            />
+                            {/* OPTION A & B SIDE BY SIDE */}
+                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                                <UploadCard
+                                    boundaryFetched={boundaryFetched}
+                                    handleFile={handleFile}
+                                    excelData={excelData}
+                                />
+                                <SingleCityForm
+                                    isAdding={isAdding}
+                                    singleCity={singleCity}
+                                    setSingleCity={setSingleCity}
+                                    onAddCity={handleAddSingleCity}
+                                    country={country}
+                                    stateData={stateData}
+                                    district={district}
+                                />
+                            </div>
 
                             {/* MAP SECTION */}
                             <MapSection
@@ -1270,17 +1329,6 @@ export default function RuralCities({ moduleUniqueId }) {
                                 excludedForDistrict={excludedForUrbanCity}
                                 selectedMarker={selectedMarker}
                                 setSelectedMarker={setSelectedMarker}
-                            />
-
-                            {/* SINGLE CITY ADD FORM */}
-                            <SingleCityForm
-                                isAdding={isAdding}
-                                singleCity={singleCity}
-                                setSingleCity={setSingleCity}
-                                onAddCity={handleAddSingleCity}
-                                country={country}
-                                stateData={stateData}
-                                district={district}
                             />
                         </div>
 
@@ -1410,7 +1458,7 @@ export default function RuralCities({ moduleUniqueId }) {
                                                 variant="success"
                                                 leftIcon={<FaUpload className="mr-2" />}
                                             >
-                                                Upload All ({excelData.length})
+                                                Save {excelData.length} {excelData.length === 1 ? "City" : "Cities"}
                                             </Button>
                                             <IconButton
                                                 onClick={clearAllCities}

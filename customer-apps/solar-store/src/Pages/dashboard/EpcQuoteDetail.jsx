@@ -26,6 +26,7 @@ import {
 import { FaWhatsapp } from 'react-icons/fa';
 import toast from 'react-hot-toast';
 import axiosInstance from '@/utils/axiosInstance';
+import useSmartAutoRefresh from '@/hooks/useSmartAutoRefresh';
 
 const STATUS_CONFIG = {
   draft: { label: 'Draft Proposal', bg: 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300', dot: 'bg-slate-400' },
@@ -83,6 +84,8 @@ export default function EpcQuoteDetail() {
   useEffect(() => {
     fetchQuote();
   }, [fetchQuote]);
+
+  useSmartAutoRefresh(['orders', 'kits', 'cluster_pricing'], () => fetchQuote(0), 10000);
 
   // Handle PDF Download
   const handleDownloadPdf = async () => {

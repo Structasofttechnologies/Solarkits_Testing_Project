@@ -202,6 +202,7 @@ function KitsSelectorWidget({
 function OfferCouponSelectorWidget({
   widget,
   coupons = [],
+  selectedClusterIds = [],
   couponOfferId = '',
   couponCode = '',
   discountType = 'per_kit',
@@ -241,12 +242,25 @@ function OfferCouponSelectorWidget({
           onChange={(e) => {
             const sel = coupons.find((c) => String(c._id) === e.target.value);
             if (sel) {
+              const dType =
+                sel.discount_type === 'percentage' || sel.discount_type === 'percent'
+                  ? 'percent'
+                  : sel.discount_type === 'per_kit'
+                    ? 'per_kit'
+                    : 'flat';
+              const expStr = sel.end_date
+                ? new Date(sel.end_date).toISOString().slice(0, 16)
+                : couponExpiry;
               onUpdateCouponFields({
                 hasCoupon: true,
                 coupon_offer_id: String(sel._id),
                 couponCode: sel.coupon_code || couponCode,
-                discountType: sel.discount_type === 'percentage' ? 'percent' : 'flat',
-                discountValue: sel.discount_value ?? discountValue
+                discountType: dType,
+                discountValue: sel.discount_value ?? discountValue,
+                minOrderQty: sel.min_order_qty ?? minOrderQty ?? 1,
+                couponExpiry: expStr,
+                singleUsePerEpc: sel.single_use_per_epc ?? (Number(sel.per_user_limit || 1) === 1),
+                productsApplicable: (sel.products_applicable || []).map((id) => String(id._id || id))
               });
             } else {
               onUpdateCouponFields({ coupon_offer_id: '' });
@@ -256,7 +270,18 @@ function OfferCouponSelectorWidget({
         >
           <option value="">-- Custom / New Coupon Code --</option>
           {coupons
-            .filter((c) => c.coupon_code)
+            .filter((c) => {
+              if (!c.coupon_code) return false;
+              if (c.is_active === false || c.status === 'disabled' || c.status === 'expired') return false;
+              if (c.end_date && new Date(c.end_date) < new Date()) return false;
+              if (!Array.isArray(selectedClusterIds) || selectedClusterIds.length === 0) return true;
+              const couponClusters = [
+                ...(Array.isArray(c.applicable_clusters) ? c.applicable_clusters : []),
+                ...(c.cluster_id ? [c.cluster_id] : [])
+              ].map(String);
+              // Show Pan-Country coupons (no cluster restriction) OR coupons matching selected audience clusters
+              return couponClusters.length === 0 || couponClusters.some((cid) => selectedClusterIds.includes(cid));
+            })
             .map((c) => (
               <option key={c._id} value={String(c._id)}>
                 {c.coupon_code} — {c.offer_name} ({c.discount_value}
@@ -793,6 +818,7 @@ export default function DynamicStep3PurposeRenderer({
   warehouses = [],
   platformLinks = [],
   selectedStates = [],
+  selectedClusterIds = [],
   servingWarehouses = [],
   selectedKitIds = [],
   onToggleKit,
@@ -885,6 +911,7 @@ export default function DynamicStep3PurposeRenderer({
                 key={widget.widget_key}
                 widget={widget}
                 coupons={coupons}
+                selectedClusterIds={selectedClusterIds}
                 couponOfferId={couponOfferId}
                 couponCode={couponCode}
                 discountType={discountType}

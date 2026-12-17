@@ -223,7 +223,8 @@ export default function Step4Solutions({
                   rangesMap.set(idVal.toLowerCase(), {
                     value: r.range_label || idVal,
                     text: r.range_label || `${r.min_value} - ${r.max_value} ${r.unit_symbol || "kW"}`,
-                    min: r.min_value || 0,
+                    min: r.min_value ?? null,
+                    max: r.max_value ?? null,
                   });
                 }
               });
@@ -239,7 +240,7 @@ export default function Step4Solutions({
 
     return [
       { value: "all", text: "All Project Ranges" },
-      ...uniqueRanges.map((r) => ({ value: r.value, text: r.text })),
+      ...uniqueRanges.map((r) => ({ value: r.value, text: r.text, min: r.min, max: r.max })),
     ];
   }, [
     shopHierarchy,
@@ -308,7 +309,8 @@ export default function Step4Solutions({
       result = result.filter((sol) => {
         const cat = (sol.category || "").toLowerCase();
         if (cat === selCat) return true;
-        if (sol.category_id && String(sol.category_id) === String(filters.category)) return true;
+        const catId = sol.category_id || sol.project_category_id;
+        if (catId && String(catId) === String(filters.category)) return true;
         return cat.includes(selCat) || selCat.includes(cat);
       });
     }
@@ -318,7 +320,8 @@ export default function Step4Solutions({
       result = result.filter((sol) => {
         const sub = (sol.subCategory || sol.usageType || "").toLowerCase();
         if (sub === selSub) return true;
-        if (sol.subcategory_id && String(sol.subcategory_id) === String(filters.subCategory))
+        const subId = sol.subcategory_id || sol.project_subcategory_id;
+        if (subId && String(subId) === String(filters.subCategory))
           return true;
         return sub.includes(selSub) || selSub.includes(sub);
       });
@@ -339,17 +342,33 @@ export default function Step4Solutions({
     }
 
     if (filters.projectRange && filters.projectRange !== "all") {
+      const selNorm = String(filters.projectRange).trim().toLowerCase();
+      const selOpt = projectRangeOptions.find(
+        (o) => String(o.value).trim().toLowerCase() === selNorm
+      );
       result = result.filter((sol) => {
         if (sol.projectRange) {
-          const rId = String(sol.projectRange.id || sol.projectRange.text);
-          return rId === String(filters.projectRange);
+          if (typeof sol.projectRange === "object") {
+            const rId = String(sol.projectRange.id || "").trim().toLowerCase();
+            const rText = String(sol.projectRange.text || "").trim().toLowerCase();
+            if (rId === selNorm || rText === selNorm) return true;
+          } else if (String(sol.projectRange).trim().toLowerCase() === selNorm) {
+            return true;
+          }
+        }
+        if (sol.project_range_id && String(sol.project_range_id).trim().toLowerCase() === selNorm) {
+          return true;
+        }
+        const cap = Number(sol.capacity_kw || sol.capacityKW || 0);
+        if (cap > 0 && selOpt && selOpt.min != null && selOpt.max != null) {
+          return cap >= Number(selOpt.min) && cap <= Number(selOpt.max);
         }
         return false;
       });
     }
 
     return result;
-  }, [solutions, searchTerm, selectedCapacity, filters]);
+  }, [solutions, searchTerm, selectedCapacity, filters, projectRangeOptions]);
 
   const isInCompare = (sol) => {
     const id = String(sol._id || sol.id);

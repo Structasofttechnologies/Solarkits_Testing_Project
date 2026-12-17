@@ -14,10 +14,24 @@ import { fetchPurposeConfigs } from './services/marketingDataService';
 import { marketingHttp, extractApiError } from './services/marketingApi';
 import { cachedGet, invalidateCachedGet } from '../../utils/cachedGet';
 
+const REGION_LANGUAGES = [
+  { code: 'en_US', label: 'English (Pan-India Default)' },
+  { code: 'hi', label: 'Hindi (North & Central India)' },
+  { code: 'gu', label: 'Gujarati (Gujarat)' },
+  { code: 'mr', label: 'Marathi (Maharashtra & Goa)' },
+  { code: 'ta', label: 'Tamil (Tamil Nadu)' },
+  { code: 'te', label: 'Telugu (Telangana & AP)' },
+  { code: 'kn', label: 'Kannada (Karnataka)' },
+  { code: 'ml', label: 'Malayalam (Kerala)' },
+  { code: 'bn', label: 'Bengali (West Bengal)' },
+  { code: 'pa', label: 'Punjabi (Punjab)' }
+];
+
 const DEFAULT_MODAL_DATA = {
   templateName: '',
   purpose: 'product_promotion',
   sub_heading: 'Marketing & Promotional',
+  language: 'en_US',
   emailSubject: 'SolarKits: Complete Solar Systems, Ready to Dispatch!',
   emailPreviewText: DEFAULT_EXECUTIVE_CREATIVE.subheading,
   ctaText: DEFAULT_EXECUTIVE_CREATIVE.primaryCtaText,
@@ -43,6 +57,7 @@ export default function EmailTemplatesPage() {
   const [autoFillOnSwitch, setAutoFillOnSwitch] = useState(true);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [translating, setTranslating] = useState(false);
   const [search, setSearch] = useState('');
   const [selectedTemplate, setSelectedTemplate] = useState(null);
   const [showModal, setShowModal] = useState(false);
@@ -185,6 +200,7 @@ export default function EmailTemplatesPage() {
         channel: 'email',
         purpose: tmpl.purpose || blocks.purpose || 'product_promotion',
         sub_heading: tmpl.sub_heading || blocks.sub_heading || 'Marketing & Promotional',
+        language: tmpl.language || blocks.language || 'en_US',
         type: tmpl.type || (/transactional/i.test(tmpl.sub_heading || '') ? 'utility' : 'marketing'),
         tags: Array.isArray(tmpl.tags) ? tmpl.tags : [],
         subject: tmpl.subject || copyName,
@@ -399,10 +415,94 @@ export default function EmailTemplatesPage() {
       templateName: tmpl.name || '',
       purpose: tmpl.purpose || savedBlocks.purpose || 'product_promotion',
       sub_heading: tmpl.sub_heading || savedBlocks.sub_heading || 'Marketing & Promotional',
+      language: tmpl.language || savedBlocks.language || 'en_US',
       emailSubject: tmpl.subject || '',
       emailPreviewText: tmpl.preview_text || ''
     });
     setShowBuilderModal(true);
+  };
+
+  const handleSuggestEmailTranslation = async () => {
+    const cr = modalFormData.customCreative || {};
+    const targetLang = modalFormData.language || 'en_US';
+    if (!targetLang || targetLang.startsWith('en')) {
+      setBanner({ type: 'info', text: 'Pehle koi regional language (Hindi, Gujarati, Marathi, etc.) select karein.' });
+      return;
+    }
+    const bodyText = cr.customBodyText || '';
+    const subjectText = modalFormData.emailSubject || '';
+    const headlineText = cr.headline || cr.h1Title || '';
+    const subheadingText = cr.subheading || modalFormData.emailPreviewText || '';
+    const closingText = cr.closingPitch || '';
+
+    if (![bodyText, subjectText, headlineText, subheadingText].some((s) => String(s).trim())) {
+      setBanner({ type: 'error', text: 'Pehle email subject ya body content likhein, fir translate karein.' });
+      return;
+    }
+
+    setTranslating(true);
+    setBanner(null);
+    try {
+      const translateField = async (text, buttonTexts = []) => {
+        if (!String(text || '').trim() && buttonTexts.length === 0) return null;
+        const res = await marketingHttp.post('/templates/suggest-translation', {
+          body_text: text || '',
+          target_language: targetLang,
+          button_texts: buttonTexts
+        });
+        return res.data || null;
+      };
+
+      const btnInputs = [
+        modalFormData.ctaText || cr.primaryCtaText || '',
+        cr.primaryDualCtaText || '',
+        cr.secondaryCtaText || ''
+      ];
+
+      const [bodyRes, subjRes, headRes, subRes, closeRes] = await Promise.all([
+        translateField(bodyText),
+        translateField(subjectText),
+        translateField(headlineText),
+        translateField(subheadingText),
+        translateField(closingText, btnInputs)
+      ]);
+
+      const langLabel = bodyRes?.languageLabel || subjRes?.languageLabel || closeRes?.languageLabel || targetLang;
+      const tBtns = closeRes?.translatedButtons || [];
+
+      setModalFormData((prev) => {
+        const prevCr = prev.customCreative || {};
+        const nextPrimaryCta = (btnInputs[0] && tBtns[0]) ? tBtns[0] : (prev.ctaText || prevCr.primaryCtaText);
+        const nextDualLeft = (btnInputs[1] && tBtns[1]) ? tBtns[1] : prevCr.primaryDualCtaText;
+        const nextDualRight = (btnInputs[2] && tBtns[2]) ? tBtns[2] : prevCr.secondaryCtaText;
+        return {
+          ...prev,
+          emailSubject: subjRes?.translatedBody || prev.emailSubject,
+          emailPreviewText: subRes?.translatedBody || prev.emailPreviewText,
+          ctaText: nextPrimaryCta,
+          customCreative: {
+            ...prevCr,
+            headline: headRes?.translatedBody || prevCr.headline,
+            h1Title: headRes?.translatedBody || prevCr.h1Title,
+            subheading: subRes?.translatedBody || prevCr.subheading,
+            customBodyText: bodyRes?.translatedBody || prevCr.customBodyText,
+            closingPitch: closeRes?.translatedBody || prevCr.closingPitch,
+            primaryCtaText: nextPrimaryCta,
+            primaryDualCtaText: nextDualLeft,
+            secondaryCtaText: nextDualRight
+          }
+        };
+      });
+
+      setBanner({
+        type: 'success',
+        text: `${langLabel} me email subject, heading, body aur CTA buttons translate ho gaye hain — review karke Save Email Template karein.`
+      });
+    } catch (err) {
+      setBanner({ type: 'error', text: extractApiError(err, 'Email translation suggestion failed') });
+    } finally {
+      setTranslating(false);
+    }
   };
 
   const handleSaveTemplate = async () => {
@@ -422,6 +522,7 @@ export default function EmailTemplatesPage() {
         channel: 'email',
         purpose: modalFormData.purpose || 'product_promotion',
         sub_heading: modalFormData.sub_heading || 'Marketing & Promotional',
+        language: modalFormData.language || 'en_US',
         type: /transactional/i.test(modalFormData.sub_heading || '') ? 'utility' : 'marketing',
         tags: [
           purposeLabelMap[modalFormData.purpose] || modalFormData.purpose || 'Marketing',
@@ -622,6 +723,11 @@ export default function EmailTemplatesPage() {
                         {t.sub_heading}
                       </span>
                     )}
+                    {(t.language || t.blocks_json?.language) && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70">
+                        {t.language || t.blocks_json?.language}
+                      </span>
+                    )}
                   </div>
                   <span className="text-[11px] text-slate-400">
                     {t.updated_at ? new Date(t.updated_at).toLocaleDateString('en-IN') : ''}
@@ -763,7 +869,7 @@ export default function EmailTemplatesPage() {
               </button>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
               <div>
                 <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">Internal Template Name *</label>
                 <input
@@ -811,6 +917,29 @@ export default function EmailTemplatesPage() {
                 >
                   {subHeadingOptions.map((sh) => (
                     <option key={sh} value={sh}>{sh}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300">Region / Language *</label>
+                  <button
+                    type="button"
+                    disabled={translating}
+                    onClick={handleSuggestEmailTranslation}
+                    className="text-[10px] font-bold text-indigo-600 hover:underline cursor-pointer disabled:opacity-50"
+                  >
+                    {translating ? 'Translating...' : '✨ Suggest Translation'}
+                  </button>
+                </div>
+                <select
+                  value={modalFormData.language || 'en_US'}
+                  onChange={(e) => setModalFormData({ ...modalFormData, language: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-semibold cursor-pointer"
+                >
+                  {REGION_LANGUAGES.map((rl) => (
+                    <option key={rl.code} value={rl.code}>{rl.label} ({rl.code})</option>
                   ))}
                 </select>
               </div>

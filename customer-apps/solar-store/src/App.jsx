@@ -46,15 +46,13 @@ function AppContent() {
 
   useEffect(() => {
     if (
-      !isAuthenticated &&
       locationSource !== "manual" &&
       locationSource !== "account" &&
-      locationPopupDismissCount >= 2 &&
       !selectedDistrict
     ) {
       dispatch(detectLocationByIp());
     }
-  }, [isAuthenticated, locationSource, locationPopupDismissCount, selectedDistrict, dispatch]);
+  }, [locationSource, selectedDistrict, dispatch]);
 
   return (
     <>

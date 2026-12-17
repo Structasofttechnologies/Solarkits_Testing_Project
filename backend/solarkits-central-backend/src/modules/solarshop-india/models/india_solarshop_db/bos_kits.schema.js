@@ -1,8 +1,20 @@
 const mongoose = require('mongoose');
 const { india_solarshop_db: db } = require('../../config/databases');
 
-const schema = new mongoose.Schema({
+const bosGroupItemSchema = new mongoose.Schema({
   name: { type: String, required: true, trim: true },
+  quantity: { type: Number, default: 1 },
+  description: { type: String, default: '' },
+  charge_type: { type: String, enum: ['included', 'optional', 'extra_charge'], default: 'included' },
+  price: { type: Number, default: 0 },
+  is_available: { type: Boolean, default: true },
+  exclusion_note: { type: String, default: '' }
+}, { _id: true });
+
+const schema = new mongoose.Schema({
+  group_code: { type: String, default: null, trim: true },
+  name: { type: String, required: true, trim: true },
+  description: { type: String, default: '' },
   category: { type: String, default: "Complete BOS Combos" },
   subCategory: { type: String, default: "Single Phase" },
   systemType: { type: String, default: "On-Grid & Hybrid" },
@@ -19,6 +31,8 @@ const schema = new mongoose.Schema({
   rating: { type: Number, default: 4.9 },
   reviewsCount: { type: Number, default: 25 },
   components: [{ type: String }],
+  items: { type: [bosGroupItemSchema], default: [] },
+  exclusions: [{ type: String }],
   specifications: { type: mongoose.Schema.Types.Mixed, default: {} },
   country_id: { type: mongoose.Schema.Types.ObjectId, default: null },
   state_id: { type: mongoose.Schema.Types.ObjectId, default: null },

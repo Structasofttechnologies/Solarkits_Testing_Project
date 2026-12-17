@@ -544,7 +544,7 @@ exports.permanent_delete_entity = async (req, res) => {
 };
 
 /**
- * Cascade-cleanup GSTIN and signup records when an EPC Account or EPC Company is permanently deleted.
+ * Cascade-cleanup all EPC-linked records across collections when an EPC Account or EPC Company is permanently deleted.
  */
 exports.cascadeCleanupEpcGst = async ({
   accountIds = [],
@@ -553,8 +553,54 @@ exports.cascadeCleanupEpcGst = async ({
   deletingCompanyDirectly = false,
 } = {}) => {
   try {
-    if (accountIds.length > 0 && EpcSignupRequest) {
-      await EpcSignupRequest.deleteMany({ account_id: { $in: accountIds } }).catch(() => {});
+    const safeRequire = (p) => {
+      try { return require(p); } catch { return null; }
+    };
+    const EpcOffice = safeRequire('../../solarshop-india/models/india_solarshop_db/epc_offices.schema');
+    const EpcPreference = safeRequire('../../solarshop-india/models/india_solarshop_db/epc_preferences.schema');
+    const EpcAccountLocation = safeRequire('../../solarshop-india/models/india_solarshop_db/epc_account_locations.schema');
+    const EpcCart = safeRequire('../../solarshop-india/models/india_solarshop_db/epc_carts.schema');
+    const UserRefreshToken = safeRequire('../../solarshop-india/models/india_solarshop_db/user_refresh_tokens.schema');
+    const GstVerificationLog = safeRequire('../../solarshop-india/models/india_solarshop_db/gst_verification_logs.schema');
+
+    const validAccountIds = [...new Set(accountIds.map((a) => a && String(a)).filter(Boolean))];
+    let allAccountIds = [...validAccountIds];
+
+    if (validAccountIds.length > 0) {
+      // Also find and remove any sub-accounts created under these EPC accounts
+      const subAccounts = await EpcAccount.find({ parent_account_id: { $in: validAccountIds } })
+        .select('_id company_id gstin')
+        .lean()
+        .catch(() => []);
+      if (subAccounts.length > 0) {
+        allAccountIds.push(...subAccounts.map((s) => String(s._id)));
+        await EpcAccount.deleteMany({ _id: { $in: subAccounts.map((s) => s._id) } }).catch(() => {});
+      }
+
+      if (EpcSignupRequest) {
+        await EpcSignupRequest.deleteMany({ account_id: { $in: allAccountIds } }).catch(() => {});
+      }
+      if (EpcOffice) {
+        await EpcOffice.deleteMany({ account_id: { $in: allAccountIds } }).catch(() => {});
+      }
+      if (EpcPreference) {
+        await EpcPreference.deleteMany({ epc_id: { $in: allAccountIds } }).catch(() => {});
+      }
+      if (EpcAccountLocation) {
+        await EpcAccountLocation.deleteMany({ epc_id: { $in: allAccountIds } }).catch(() => {});
+      }
+      if (EpcCart) {
+        await EpcCart.deleteMany({ epc_id: { $in: allAccountIds } }).catch(() => {});
+      }
+      if (UserRefreshToken) {
+        await UserRefreshToken.deleteMany({ account_id: { $in: allAccountIds } }).catch(() => {});
+      }
+      if (GstVerificationLog) {
+        await GstVerificationLog.deleteMany({ epc_account_id: { $in: allAccountIds } }).catch(() => {});
+      }
+      if (ArchiveRequest) {
+        await ArchiveRequest.deleteMany({ entity_id: { $in: allAccountIds }, entity_type: 'epc_account' }).catch(() => {});
+      }
     }
 
     const validCompanyIds = [...new Set(companyIds.map((c) => c && String(c)).filter(Boolean))];
@@ -569,8 +615,19 @@ exports.cascadeCleanupEpcGst = async ({
       orphanCompanyIds = validCompanyIds.filter((cid) => !activeSet.has(cid));
     }
 
-    if (orphanCompanyIds.length > 0 && EpcCompanyGst) {
-      await EpcCompanyGst.deleteMany({ company_id: { $in: orphanCompanyIds } }).catch(() => {});
+    if (orphanCompanyIds.length > 0) {
+      if (EpcCompanyGst) {
+        await EpcCompanyGst.deleteMany({ company_id: { $in: orphanCompanyIds } }).catch(() => {});
+      }
+      if (EpcOffice) {
+        await EpcOffice.deleteMany({ company_id: { $in: orphanCompanyIds } }).catch(() => {});
+      }
+      if (EpcCompany) {
+        await EpcCompany.deleteMany({ _id: { $in: orphanCompanyIds } }).catch(() => {});
+      }
+      if (ArchiveRequest) {
+        await ArchiveRequest.deleteMany({ entity_id: { $in: orphanCompanyIds }, entity_type: 'epc_company' }).catch(() => {});
+      }
     }
 
     const normalizedGstins = [...new Set(

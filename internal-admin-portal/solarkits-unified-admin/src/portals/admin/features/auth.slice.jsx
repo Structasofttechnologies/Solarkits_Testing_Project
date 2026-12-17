@@ -260,21 +260,24 @@ export const logout = createAsyncThunk(
       const res = await axios.post(`${getAuthApiBaseUrl()}/logout`, {}, {
         withCredentials: true,
       });
-
       if (res.data?.status === 'success') {
-        invalidateCachedGet();
-        dispatch({ type: 'user/logoutUser' });
-        dispatch({ type: 'auth/clearAuth' });
-        localStorage.removeItem('login');
-        localStorage.removeItem('user');
-        localStorage.removeItem('allowed_panels');
         return res.data;
       }
-
       return rejectWithValue(res.data?.message || 'Logout failed');
     } catch (err) {
       const message = err.response?.data?.message || err.message || 'Failed to logout';
       return rejectWithValue(message);
+    } finally {
+      invalidateCachedGet();
+      dispatch({ type: 'user/logoutUser' });
+      dispatch({ type: 'auth/clearAuth' });
+      localStorage.removeItem('login');
+      localStorage.removeItem('user');
+      localStorage.removeItem('allowed_panels');
+      localStorage.removeItem('refresh_token');
+      localStorage.removeItem('url_prefix');
+      localStorage.removeItem('selected_country_admin');
+      sessionStorage.clear();
     }
   }
 );

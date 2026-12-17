@@ -59,7 +59,7 @@ export default function PhysicalVehicles() {
   };
 
   return (
-    <div className="p-6 space-y-6">
+    <div className="p-1 sm:p-4 md:p-6 space-y-4 sm:space-y-6">
       <PageHeader
         title="Vehicle Database – Live Fleet"
         subtitle="Live physical vehicles, real-time availability, driver assignments, and active delivery concurrency."
@@ -91,7 +91,7 @@ export default function PhysicalVehicles() {
       ) : (
         <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
+            <table className="w-full min-w-[800px] text-left text-sm">
               <thead className="bg-slate-50 text-slate-700 border-b border-slate-200 font-semibold uppercase text-xs">
                 <tr>
                   <th className="py-3 px-4">Registration #</th>

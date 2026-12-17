@@ -71,7 +71,7 @@ export default function DistributorApplicationsPage() {
           <h1 className="font-heading font-black text-2xl sm:text-3xl text-text-primary">
             Distributor Dealership Applications
           </h1>
-          <p className="text-xs sm:text-sm text-text-secondary mt-0.5">
+          <p className="text-xs sm:text-sm text-text-secondary mt-1.5">
             Review 17-step onboarding dossiers, inspect statutory KYC documents, and approve exclusive territorial rights.
           </p>
         </div>
@@ -85,15 +85,15 @@ export default function DistributorApplicationsPage() {
       </div>
 
       {/* Filter Tabs & Search Bar */}
-      <div className="p-4 rounded-2xl bg-surface border border-border shadow-sm flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">
-        <div className="flex flex-wrap gap-2">
+      <div className="p-3 sm:p-4 rounded-2xl bg-surface border border-border shadow-sm flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 sm:gap-4">
+        <div className="flex flex-nowrap sm:flex-wrap gap-2 overflow-x-auto pb-1 sm:pb-0">
           {STATUS_TABS.map((tab) => {
             const isActive = currentTab === tab.value;
             return (
               <button
                 key={tab.value}
                 onClick={() => handleTabChange(tab.value)}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                   isActive
                     ? "bg-primary text-white font-bold shadow-md shadow-primary/20"
                     : "text-text-secondary hover:bg-surface-hover hover:text-text-primary"
@@ -121,9 +121,9 @@ export default function DistributorApplicationsPage() {
       </div>
 
       {/* Applications Table */}
-      <div className="p-6 rounded-2xl bg-surface border border-border shadow-sm">
+      <div className="p-3 sm:p-6 rounded-2xl bg-surface border border-border shadow-sm">
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs text-text-secondary">
+          <table className="w-full min-w-[740px] text-left text-xs text-text-secondary">
             <thead className="bg-surface-hover/70 text-text-muted font-bold uppercase text-[10px] border-b border-border">
               <tr>
                 <th className="p-3.5">Company / Legal Entity</th>

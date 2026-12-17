@@ -9,9 +9,11 @@ import {
   FaWhatsapp,
   FaPlusCircle,
   FaExternalLinkAlt,
-  FaCreditCard
+  FaCreditCard,
+  FaClock,
+  FaTimesCircle
 } from "react-icons/fa";
-import { getQuotas, updateQuotaConfig, resetQuotaUsage } from "../../api/emailManagementApi";
+import { getQuotas, updateQuotaConfig, resetQuotaUsage, getQuotaCreditRequests, reviewQuotaCreditRequest } from "../../api/emailManagementApi";
 import ProviderQuotaCards from "../../components/email/ProviderQuotaCards";
 import { marketingHttp } from "../marketing/services/marketingApi";
 
@@ -36,6 +38,9 @@ export default function QuotaManagement() {
   const [waTopupUrlInput, setWaTopupUrlInput] = useState("https://business.facebook.com/billing_hub/accounts");
   const [waSaving, setWaSaving] = useState(false);
   const [waPack, setWaPack] = useState("5000");
+  const [creditRequests, setCreditRequests] = useState([]);
+  const [reviewDrafts, setReviewDrafts] = useState({});
+  const [reviewingId, setReviewingId] = useState(null);
   const [form, setForm] = useState({
     daily_limit: "",
     monthly_limit: "",
@@ -68,6 +73,24 @@ export default function QuotaManagement() {
       setMessage({ type: "error", text: err.message });
     } finally {
       setLoading(false);
+    }
+    try {
+      const reqRes = await getQuotaCreditRequests();
+      if (reqRes?.success) {
+        const reqList = reqRes.data || [];
+        setCreditRequests(reqList);
+        const drafts = {};
+        reqList.forEach((r) => {
+          const rid = r._id || r.id;
+          drafts[rid] = {
+            approved_credits: String(r.requested_credits || 0),
+            admin_note: ""
+          };
+        });
+        setReviewDrafts(drafts);
+      }
+    } catch (_) {
+      // Optional credit requests
     }
     try {
       const wRes = await marketingHttp.get("/whatsapp-quota");
@@ -194,6 +217,30 @@ export default function QuotaManagement() {
     quotas.find((c) => c.provider === "resend") ||
     quotas[0];
 
+  const pendingRequests = creditRequests.filter((r) => r.status === "pending");
+
+  const handleReviewRequest = async (reqId, action) => {
+    const draft = reviewDrafts[reqId] || {};
+    try {
+      setReviewingId(reqId);
+      const res = await reviewQuotaCreditRequest(reqId, {
+        action,
+        approved_credits: action === "approve" ? Number(draft.approved_credits || 0) : undefined,
+        admin_note: draft.admin_note || ""
+      });
+      if (res?.success) {
+        setMessage({ type: "success", text: res.message || `Request ${action}d.` });
+        await fetchQuotas();
+      } else {
+        setMessage({ type: "error", text: res?.message || `Failed to ${action} request.` });
+      }
+    } catch (err) {
+      setMessage({ type: "error", text: err?.response?.data?.message || err.message || `Failed to ${action} request.` });
+    } finally {
+      setReviewingId(null);
+    }
+  };
+
   const handleSaveSplit = async (e) => {
     e.preventDefault();
     if (!activePrimary?.provider) return;
@@ -258,6 +305,146 @@ export default function QuotaManagement() {
         >
           <span>{message.text}</span>
           <button onClick={() => setMessage(null)} className="text-slate-400 hover:text-slate-600">×</button>
+        </div>
+      )}
+
+      {/* Panel Credit Requests (Admin Approval) */}
+      {creditRequests.length > 0 && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
+                Panel Credit Requests (Email &amp; WhatsApp)
+                {pendingRequests.length > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-extrabold">
+                    {pendingRequests.length} Pending
+                  </span>
+                )}
+              </h3>
+              <p className="text-xs text-slate-500">
+                Approve or reject Email and WhatsApp (Meta) credit allocation requests submitted from EPC Marketing or Lead Marketing panels.
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            {creditRequests.slice(0, 10).map((req) => {
+              const rid = req._id || req.id;
+              const draft = reviewDrafts[rid] || { approved_credits: String(req.requested_credits || 0), admin_note: "" };
+              const isPending = req.status === "pending";
+              const panelName = req.panel === "epc_marketing" ? "EPC Marketing Panel" : "Lead Marketing Panel";
+              return (
+                <div
+                  key={rid}
+                  className={`p-4 rounded-xl border ${
+                    isPending ? "border-amber-200 bg-amber-50/40" : "border-slate-200 bg-slate-50/50"
+                  } flex flex-col lg:flex-row lg:items-center justify-between gap-3`}
+                >
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                        req.panel === "epc_marketing"
+                          ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                          : "bg-teal-50 text-teal-700 border-teal-200"
+                      }`}>
+                        {panelName}
+                      </span>
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${
+                        req.channel === "whatsapp"
+                          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          : "bg-blue-50 text-blue-700 border-blue-200"
+                      }`}>
+                        {req.channel === "whatsapp" ? "WhatsApp (Meta)" : "Email"}
+                      </span>
+                      <span className="text-xs font-black text-slate-900">
+                        Requested: +{Number(req.requested_credits || 0).toLocaleString()} credits
+                      </span>
+                      <span className="text-[11px] text-slate-500">
+                        ({String(req.provider || "resend").toUpperCase()})
+                      </span>
+                      {!isPending && (
+                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                          req.status === "approved"
+                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            : "bg-rose-50 text-rose-700 border-rose-200"
+                        }`}>
+                          {req.status === "approved" ? <FaCheckCircle className="w-2.5 h-2.5" /> : <FaTimesCircle className="w-2.5 h-2.5" />}
+                          {req.status === "approved"
+                            ? `Approved (+${Number(req.approved_credits || 0).toLocaleString()})`
+                            : "Rejected"}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-slate-600">
+                      {req.reason ? `Reason: "${req.reason}"` : "No reason provided"}
+                      {req.requested_by?.name || req.requested_by?.email ? (
+                        <span className="text-slate-400">
+                          {" "}• By {req.requested_by.name || req.requested_by.email}
+                        </span>
+                      ) : null}
+                      {req.created_at ? (
+                        <span className="text-slate-400">
+                          {" "}• {new Date(req.created_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}
+                        </span>
+                      ) : null}
+                    </div>
+                    {!isPending && req.admin_note && (
+                      <div className="text-[11px] text-indigo-700 font-semibold">
+                        Admin Note: {req.admin_note}
+                      </div>
+                    )}
+                  </div>
+
+                  {isPending && (
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <input
+                        type="number"
+                        min="1"
+                        value={draft.approved_credits}
+                        onChange={(e) =>
+                          setReviewDrafts((prev) => ({
+                            ...prev,
+                            [rid]: { ...draft, approved_credits: e.target.value }
+                          }))
+                        }
+                        className="w-28 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold"
+                        title="Credits to allocate"
+                      />
+                      <input
+                        type="text"
+                        value={draft.admin_note}
+                        onChange={(e) =>
+                          setReviewDrafts((prev) => ({
+                            ...prev,
+                            [rid]: { ...draft, admin_note: e.target.value }
+                          }))
+                        }
+                        placeholder="Optional note..."
+                        className="w-40 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                      />
+                      <button
+                        type="button"
+                        disabled={reviewingId === rid}
+                        onClick={() => handleReviewRequest(rid, "approve")}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1"
+                      >
+                        <FaCheckCircle className="w-3 h-3" />
+                        {reviewingId === rid ? "Working..." : "Approve & Allocate"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={reviewingId === rid}
+                        onClick={() => handleReviewRequest(rid, "reject")}
+                        className="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 disabled:opacity-50 text-rose-700 text-xs font-bold cursor-pointer inline-flex items-center gap-1"
+                      >
+                        <FaTimesCircle className="w-3 h-3" /> Reject
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 

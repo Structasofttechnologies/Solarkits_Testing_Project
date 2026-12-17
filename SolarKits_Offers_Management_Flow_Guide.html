@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>SolarKits — Offers & Promotions Management Flow Guide</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 14mm 14mm 16mm 14mm;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Segoe UI', Arial, sans-serif;
+      color: #1e293b;
+      line-height: 1.5;
+      margin: 0;
+      padding: 0;
+      font-size: 11.5px;
+      background: #ffffff;
+    }
+    .cover {
+      background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%);
+      color: #ffffff;
+      padding: 26px 28px;
+      border-radius: 12px;
+      margin-bottom: 18px;
+    }
+    .cover h1 {
+      margin: 0 0 6px 0;
+      font-size: 22px;
+      letter-spacing: -0.3px;
+    }
+    .cover p {
+      margin: 0;
+      font-size: 12.5px;
+      opacity: 0.92;
+    }
+    .meta-row {
+      display: flex;
+      gap: 16px;
+      margin-top: 14px;
+      font-size: 11px;
+      opacity: 0.9;
+    }
+    .meta-pill {
+      background: rgba(255,255,255,0.16);
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-weight: 600;
+    }
+    .section {
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      padding: 16px 18px;
+      margin-bottom: 16px;
+      page-break-inside: avoid;
+      background: #ffffff;
+    }
+    .section-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 2px solid #eff6ff;
+      padding-bottom: 8px;
+      margin-bottom: 10px;
+    }
+    .section-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: #1e3a8a;
+      margin: 0;
+    }
+    .badge {
+      background: #dbeafe;
+      color: #1d4ed8;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 999px;
+      text-transform: uppercase;
+    }
+    .flow-steps {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: 10px 0 12px 0;
+    }
+    .step-chip {
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      padding: 5px 9px;
+      font-size: 10.5px;
+      font-weight: 600;
+      color: #334155;
+    }
+    .step-chip span {
+      color: #2563eb;
+      font-weight: 800;
+      margin-right: 4px;
+    }
+    ul {
+      margin: 6px 0 10px 18px;
+      padding: 0;
+    }
+    li {
+      margin-bottom: 4px;
+    }
+    .screenshot-box {
+      margin-top: 10px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 8px;
+      background: #f8fafc;
+      text-align: center;
+    }
+    .screenshot-box img {
+      max-width: 100%;
+      max-height: 290px;
+      object-fit: contain;
+      border-radius: 4px;
+      border: 1px solid #e2e8f0;
+    }
+    .caption {
+      font-size: 10px;
+      color: #64748b;
+      margin-top: 5px;
+      font-style: italic;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-top: 8px;
+    }
+    .highlight-box {
+      background: #fffbeb;
+      border: 1px solid #fde68a;
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 11px;
+      color: #78350f;
+      margin-top: 8px;
+    }
+    .page-break {
+      page-break-before: always;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- COVER HEADER -->
+  <div class="cover">
+    <h1>SolarKits — Offers &amp; Promotions Management</h1>
+    <p>Complete Flow-Wise Executive Guide: Particular EPC Cart Coupons, Warehouse-First Filters, 9-Step Welcome Profile Coupons &amp; Checkout Rate Sync</p>
+    <div class="meta-row">
+      <div class="meta-pill">Admin Portal + EPC Solar Store</div>
+      <div class="meta-pill">100% Live Database &amp; Real-Time Alerts</div>
+      <div class="meta-pill">Date: 16 Dec 2026</div>
+    </div>
+  </div>
+
+  <!-- FLOW 1: PARTICULAR EPC COUPONS -->
+  <div class="section">
+    <div class="section-header">
+      <h2 class="section-title">Flow 1: Particular EPC Coupons (Cart-Triggered Personal Offers)</h2>
+      <span class="badge">Real-Time Sales Conversion</span>
+    </div>
+    <p>Jab koi EPC apne Cart mein koi Solar Kit add karta hai, toh Admin ko turant live popup aur list milti hai taaki sales team call karke sirf usi EPC ke liye locked personal coupon send kar sake.</p>
+
+    <div class="flow-steps">
+      <div class="step-chip"><span>1.</span>EPC Adds Kit to Cart</div>
+      <div class="step-chip"><span>2.</span>Live Admin Popup + Auto-Refresh List</div>
+      <div class="step-chip"><span>3.</span>Admin Sends Locked Personal Coupon</div>
+      <div class="step-chip"><span>4.</span>EPC Sees Blinking Offer in Cart &amp; Checkout</div>
+      <div class="step-chip"><span>5.</span>Order Placed → Live Claimed Status</div>
+    </div>
+
+    <ul>
+      <li><strong>Live KPI Cards</strong>: <em>EPCs Added to Cart</em>, <em>Offer Not Sent Yet</em>, <em>Sent (Not Applied Yet)</em>, <em>Applied / Accepted</em>, aur <em>Order Placed / Claimed</em>.</li>
+      <li><strong>Auto-Locked Kit, Tier &amp; Qty</strong>: <em>Send Offer</em> click karne par EPC ke cart ki exact kit, Loose/Bulk PO tier, aur quantity form mein auto-fill aur lock ho jaati hai.</li>
+      <li><strong>Kit-Wise Separation</strong>: Agar wahi EPC kisi doosri kit (e.g. 2 kW ke baad 3 kW) par add-to-cart kare, toh purana coupon naye kit par nahi dikhta — naye kit ke liye alag <em>Awaiting Offer</em> dikhta hai.</li>
+    </ul>
+
+    <div class="screenshot-box">
+      <img src="file:///C:/Users/Admin/.gemini/antigravity/brain/5e68b747-23ed-4cf7-9e28-f57fe8596e37/.user_uploaded/media_1797402438207_385bc5f4.jpg" alt="Particular EPC Coupons Tab" />
+      <div class="caption">Admin Portal → Offers Management → Particular EPC Coupons (Live EPC Carts + Issued Personal Coupons &amp; Claim History)</div>
+    </div>
+  </div>
+
+  <!-- FLOW 2: EPC STORE CART & CHECKOUT -->
+  <div class="section page-break">
+    <div class="section-header">
+      <h2 class="section-title">Flow 2: EPC Store — Blinking Coupon Display, Checkout Apply &amp; Order Tagging</h2>
+      <span class="badge">Customer Experience</span>
+    </div>
+    <p>Personal aur Welcome coupons sirf eligible EPC ko hi dikhte hain. Cart par savings highlight hoti hain aur Checkout par ek click mein apply hokar exact warehouse rate se discount minus hota hai.</p>
+
+    <div class="grid-2">
+      <div class="screenshot-box">
+        <img src="file:///C:/Users/Admin/.gemini/antigravity/brain/5e68b747-23ed-4cf7-9e28-f57fe8596e37/.user_uploaded/media_1797401352664_3d1eaf8f.jpg" alt="EPC Cart Coupons" />
+        <div class="caption">EPC Cart Page: Blinking Special Offer card showing coupon code &amp; savings to apply at Checkout</div>
+      </div>
+      <div class="screenshot-box">
+        <img src="file:///C:/Users/Admin/.gemini/antigravity/brain/5e68b747-23ed-4cf7-9e28-f57fe8596e37/.user_uploaded/media_1797402554345_afc949cf.png" alt="EPC Checkout Blinking Coupon" />
+        <div class="caption">EPC Checkout: Blinking "SPECIAL COUPON FOR YOU" (EPC0MCFC — ₹2,30,000 OFF) at top of Apply list</div>
+      </div>
+    </div>
+
+    <div class="screenshot-box">
+      <img src="file:///C:/Users/Admin/.gemini/antigravity/brain/5e68b747-23ed-4cf7-9e28-f57fe8596e37/.user_uploaded/media_1797403662730_ee586ede.jpg" alt="Track Order Status Special Coupon Badge" />
+      <div class="caption">EPC Track Order Status &amp; Admin Loose Orders: Exact warehouse rate minus coupon + "Special Coupon Order (EPC0MCFC) • Saved ₹2,30,000" tag</div>
+    </div>
+
+    <div class="highlight-box">
+      <strong>Rate Consistency Fix:</strong> Checkout par dikhne wala warehouse rate aur Order create hone ke baad save hone wala rate ab 100% match karta hai, aur har coupon order par <em>Special Coupon Order • Saved ₹X</em> tag dikhta hai.
+    </div>
+  </div>
+
+  <!-- FLOW 3: WELCOME & PROFILE COMPLETION COUPONS -->
+  <div class="section page-break">
+    <div class="section-header">
+      <h2 class="section-title">Flow 3: Welcome &amp; Profile Completion Coupons (9-Step Checklist)</h2>
+      <span class="badge">Onboarding Incentive</span>
+    </div>
+    <p>Naye EPCs ko platform par apni poori profile complete karne par Welcome Coupon unlock hota hai (sirf 1st order ke liye).</p>
+
+    <div class="flow-steps">
+      <div class="step-chip"><span>1.</span>Admin Configures 9 Required Steps (Left)</div>
+      <div class="step-chip"><span>2.</span>Admin Creates Welcome Coupon (All Kits / Pan-Platform)</div>
+      <div class="step-chip"><span>3.</span>EPC Completes Profile → Congrats Notification</div>
+      <div class="step-chip"><span>4.</span>EPC Applies at Checkout → Live Claimed Tracker (Right)</div>
+    </div>
+
+    <ul>
+      <li><strong>Left Panel (9-Step Checklist)</strong>: Har step par <em>Required / Active</em> toggles aur live <em>Completed / Pending</em> EPC counts.</li>
+      <li><strong>Right Panel (Live EPC Tracker)</strong>: Search &amp; status filter ke saath har EPC ka progress bar, missing steps, aur <em>Incomplete → Eligible &amp; Unlocked → Applied by EPC → Order Placed / Claimed</em> status.</li>
+      <li><strong>Simplified Form</strong>: Welcome Coupon mein <em>All Kits (All Over Platform)</em> select karne par Order Tier / Min Qty puchha nahi jaata — EPC kisi bhi pehli kit par use kar sakta hai.</li>
+    </ul>
+
+    <div class="grid-2">
+      <div class="screenshot-box">
+        <img src="file:///C:/Users/Admin/.gemini/antigravity/brain/5e68b747-23ed-4cf7-9e28-f57fe8596e37/.user_uploaded/media_1797403832801_1c056c0e.jpg" alt="Welcome & Profile Coupons Tab" />
+        <div class="caption">Admin Portal → Welcome &amp; Profile Coupons (9-Step Checklist + Live EPC Tracker)</div>
+      </div>
+      <div class="screenshot-box">
+        <img src="file:///C:/Users/Admin/.gemini/antigravity/brain/5e68b747-23ed-4cf7-9e28-f57fe8596e37/.user_uploaded/media_1797405059079_6d03496c.jpg" alt="Create Welcome Coupon Modal" />
+        <div class="caption">Create Welcome Offer Modal: Region Scope (All Over Platform), Products (All Kits), Customer Eligibility</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- FLOW 4: LOCATION FILTERS & ELIGIBILITY -->
+  <div class="section">
+    <div class="section-header">
+      <h2 class="section-title">Flow 4: Warehouse-First Location Filters &amp; Customer Eligibility Rules</h2>
+      <span class="badge">Targeting &amp; Governance</span>
+    </div>
+    <ul>
+      <li><strong>Warehouse-First Hierarchy (All Tabs)</strong>: Filter bar ab sabhi subtabs mein available hai: <strong>Warehouse → Multi-Select States → Franchisee Cluster → District</strong>.</li>
+      <li><strong>Customer Eligibility Cleanup</strong>: <em>Lead</em> option remove kiya gaya hai aur naya <strong>Registered EPC (No GSTIN)</strong> option add kiya gaya hai (All Customers, EPC, Verified EPC, New EPC, EPC Buyer, Registered EPC No GSTIN).</li>
+      <li><strong>Live Auto-Refresh Everywhere</strong>: Sabhi tabs aur counts bina manual refresh ke real-time update hote hain.</li>
+    </ul>
+  </div>
+
+</body>
+</html>

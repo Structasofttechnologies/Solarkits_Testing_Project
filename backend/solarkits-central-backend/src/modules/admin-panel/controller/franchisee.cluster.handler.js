@@ -12,6 +12,7 @@ const { CmsUser } = require('../models/user_db');
 const { GeoLevel1, GeoLevel2, Level1, Level2 } = require('../models/geolocation_db');
 const { invalidateGoalCache } = require('../services/franchisee.goal.service');
 const { cleanGeoToken, DISTRICT_SPELLING_ALIASES } = require('../marketing/services/segmentGeo.service');
+const { normalizeGeoName, normalizeGeoKey } = require('../../../utils/geoNormalize.util');
 const StateLevel = GeoLevel1 || Level1;
 const DistrictLevel = GeoLevel2 || Level2;
 
@@ -146,18 +147,28 @@ const generateClusterCode = async (stateId) => {
 };
 
 /**
- * Validates district exclusivity across all active clusters.
- * If any district is already in an active cluster where shared territory is NOT allowed, returns error.
+ * Validates strict 1-to-1 district exclusivity across all active (non-deleted, non-inactive) clusters.
+ * A district belongs exclusively to one active cluster until that cluster is deleted or marked inactive.
+ * Checks both district_ids and normalized district_names within the same state to prevent duplicate-record bypasses.
  */
-const checkDistrictExclusivity = async (districtIds, excludeClusterId = null, allowShared = false) => {
-  if (allowShared) return { hasConflict: false };
+const checkDistrictExclusivity = async (districtIds, excludeClusterId = null, _allowShared = false, stateId = null) => {
+  const incomingDistrictDocs = await DistrictLevel.find({ _id: { $in: districtIds } })
+    .select('_id name level_1')
+    .lean();
+  const incomingIds = incomingDistrictDocs.map((d) => String(d._id));
+  const incomingNameKeys = new Set(incomingDistrictDocs.map((d) => normalizeGeoKey(d.name)).filter(Boolean));
+  const resolvedStateId = stateId || incomingDistrictDocs[0]?.level_1 || null;
+
+  const orConditions = [{ district_ids: { $in: districtIds } }];
+  if (resolvedStateId && incomingNameKeys.size > 0) {
+    orConditions.push({ state_id: resolvedStateId });
+  }
 
   const query = {
-    district_ids: { $in: districtIds },
+    $or: orConditions,
     is_active: true,
     deleted_at: null,
     status: { $in: ['available', 'reserved', 'allotted'] },
-    is_shared_territory_allowed: false,
   };
 
   if (excludeClusterId) {
@@ -169,20 +180,45 @@ const checkDistrictExclusivity = async (districtIds, excludeClusterId = null, al
     .lean();
 
   if (conflictingClusters.length > 0) {
-    const districtIdSet = new Set(districtIds.map(d => String(d)));
+    const districtIdSet = new Set(incomingIds);
     const conflicts = [];
+    const seenConflictPairs = new Set();
 
     for (const clu of conflictingClusters) {
       for (const d of clu.district_ids || []) {
-        if (districtIdSet.has(String(d._id || d))) {
-          conflicts.push({
-            district_id: d._id || d,
-            district_name: d.name || 'Unknown District',
-            conflicting_cluster_id: clu._id,
-            conflicting_cluster_name: clu.cluster_name,
-            cluster_code: clu.cluster_code,
-            status: clu.status,
-          });
+        const dIdStr = String(d._id || d);
+        const dName = d.name || '';
+        const dKey = normalizeGeoKey(dName);
+        if (districtIdSet.has(dIdStr) || (dKey && incomingNameKeys.has(dKey))) {
+          const pairKey = `${clu._id}:${dKey || dIdStr}`;
+          if (!seenConflictPairs.has(pairKey)) {
+            seenConflictPairs.add(pairKey);
+            conflicts.push({
+              district_id: d._id || d,
+              district_name: dName || 'Unknown District',
+              conflicting_cluster_id: clu._id,
+              conflicting_cluster_name: clu.cluster_name,
+              cluster_code: clu.cluster_code,
+              status: clu.status,
+            });
+          }
+        }
+      }
+      for (const dName of clu.district_names || []) {
+        const dKey = normalizeGeoKey(dName);
+        if (dKey && incomingNameKeys.has(dKey)) {
+          const pairKey = `${clu._id}:${dKey}`;
+          if (!seenConflictPairs.has(pairKey)) {
+            seenConflictPairs.add(pairKey);
+            conflicts.push({
+              district_id: null,
+              district_name: dName,
+              conflicting_cluster_id: clu._id,
+              conflicting_cluster_name: clu.cluster_name,
+              cluster_code: clu.cluster_code,
+              status: clu.status,
+            });
+          }
         }
       }
     }
@@ -191,7 +227,7 @@ const checkDistrictExclusivity = async (districtIds, excludeClusterId = null, al
       return {
         hasConflict: true,
         conflicts,
-        message: `District(s) already allocated: ${conflicts.map(c => `"${c.district_name}" in Cluster "${c.conflicting_cluster_name}" (${c.cluster_code})`).join(', ')}.`,
+        message: `District(s) already allocated: ${conflicts.map(c => `"${c.district_name}" in Cluster "${c.conflicting_cluster_name}" (${c.cluster_code})`).join(', ')}. Delete or deactivate that cluster first to reassign.`,
       };
     }
   }
@@ -355,9 +391,10 @@ exports.create_cluster = async (req, res) => {
       });
     }
 
-    // Resolve state name & district names
+    // Resolve state name & district names (normalized to Title Case)
     const stateDoc = await StateLevel.findById(state_id).lean();
-    const state_name = stateDoc ? stateDoc.name : 'Unknown State';
+    const state_name = stateDoc ? normalizeGeoName(stateDoc.name) : 'Unknown State';
+    const normalizedClusterName = normalizeGeoName(cluster_name);
 
     // Optional regional warehouse lookup (cluster creation is independent of state warehouse)
     const { CompanyWarehouse } = require('../models/company_warehouse_db');
@@ -371,7 +408,7 @@ exports.create_cluster = async (req, res) => {
     const isStaffed = warehouseStaff.length > 0;
 
     const districtDocs = await DistrictLevel.find({ _id: { $in: district_ids } }).lean();
-    const district_names = districtDocs.map(d => d.name);
+    const district_names = districtDocs.map(d => normalizeGeoName(d.name));
 
     // Auto-generate unique cluster code
     const cluster_code = await generateClusterCode(state_id);
@@ -383,7 +420,7 @@ exports.create_cluster = async (req, res) => {
       action: 'CREATED',
       timestamp: new Date(),
       new_state: {
-        cluster_name,
+        cluster_name: normalizedClusterName,
         cluster_code,
         districts: district_names,
         status: status || (assigned_franchisee_id ? 'allotted' : 'available'),
@@ -392,7 +429,7 @@ exports.create_cluster = async (req, res) => {
     }];
 
     const cluster = new FranchiseeCluster({
-      cluster_name: cluster_name.trim(),
+      cluster_name: normalizedClusterName,
       cluster_code,
       country_id: country_id || stateDoc?.level_0 || new mongoose.Types.ObjectId(),
       country_name: 'India',
@@ -649,21 +686,22 @@ exports.update_cluster = async (req, res) => {
 
         const districtDocs = await DistrictLevel.find({ _id: { $in: district_ids } }).lean();
         cluster.district_ids = district_ids;
-        cluster.district_names = districtDocs.map(d => d.name);
+        cluster.district_names = districtDocs.map(d => normalizeGeoName(d.name));
       }
     }
 
-    if (cluster_name && cluster_name.trim() !== cluster.cluster_name) {
-      const safeNameRegex = cluster_name.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (cluster_name && normalizeGeoName(cluster_name) !== cluster.cluster_name) {
+      const normalizedUpdateName = normalizeGeoName(cluster_name);
+      const safeNameRegex = normalizedUpdateName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const existing = await FranchiseeCluster.findOne({
         _id: { $ne: cluster._id },
         cluster_name: { $regex: new RegExp(`^${safeNameRegex}$`, 'i') },
         deleted_at: null,
       });
       if (existing) {
-        return res.status(400).json({ status: 'error', message: `Cluster name "${cluster_name}" already exists.` });
+        return res.status(400).json({ status: 'error', message: `Cluster name "${normalizedUpdateName}" already exists.` });
       }
-      cluster.cluster_name = cluster_name.trim();
+      cluster.cluster_name = normalizedUpdateName;
     }
 
     if (status) cluster.status = status;
@@ -841,28 +879,39 @@ exports.get_state_districts_availability = async (req, res) => {
       .populate('primary_bde_id', 'full_name')
       .lean();
 
-    // Map district IDs to their cluster info
+    // Map district IDs and normalized names to their active cluster info
     const districtClusterMap = {};
+    const districtNameClusterMap = {};
     for (const clu of activeClusters) {
+      const info = {
+        cluster_id: clu._id,
+        cluster_name: clu.cluster_name,
+        cluster_code: clu.cluster_code,
+        cluster_status: clu.status,
+        franchisee_name: clu.assigned_franchisee_id?.business_name || null,
+        bde_name: clu.primary_bde_id?.full_name || null,
+        is_shared_allowed: false,
+      };
       for (const dId of clu.district_ids || []) {
-        districtClusterMap[String(dId)] = {
-          cluster_id: clu._id,
-          cluster_name: clu.cluster_name,
-          cluster_code: clu.cluster_code,
-          cluster_status: clu.status,
-          franchisee_name: clu.assigned_franchisee_id?.business_name || null,
-          bde_name: clu.primary_bde_id?.full_name || null,
-          is_shared_allowed: clu.is_shared_territory_allowed,
-        };
+        districtClusterMap[String(dId)] = info;
+      }
+      for (const dName of clu.district_names || []) {
+        const key = normalizeGeoKey(dName);
+        if (key && !districtNameClusterMap[key]) {
+          districtNameClusterMap[key] = info;
+        }
       }
     }
 
-    const categorizedDistricts = allDistricts.map(d => {
-      const clusterInfo = districtClusterMap[String(d._id)];
-      return {
+    // Deduplicate districts by canonical name key, preferring assigned records if duplicate DB rows exist
+    const dedupedByKey = new Map();
+    for (const d of allDistricts) {
+      const key = normalizeGeoKey(d.name);
+      const clusterInfo = districtClusterMap[String(d._id)] || (key ? districtNameClusterMap[key] : null);
+      const item = {
         id: d._id,
         _id: d._id,
-        name: d.name,
+        name: normalizeGeoName(d.name),
         code: d.code || '',
         lat: d.lat || 0,
         lng: d.lng || 0,
@@ -871,7 +920,15 @@ exports.get_state_districts_availability = async (req, res) => {
         is_in_cluster: Boolean(clusterInfo),
         cluster_info: clusterInfo || null,
       };
-    });
+      if (!key) continue;
+      const existing = dedupedByKey.get(key);
+      if (!existing || (!existing.is_in_cluster && item.is_in_cluster)) {
+        dedupedByKey.set(key, item);
+      }
+    }
+    const categorizedDistricts = Array.from(dedupedByKey.values()).sort((a, b) =>
+      String(a.name).localeCompare(String(b.name))
+    );
 
     return res.status(200).json({
       status: 'success',

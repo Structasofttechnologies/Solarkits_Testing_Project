@@ -22,7 +22,16 @@ import {
   FaFileExport,
   FaCog,
   FaCoins,
-  FaWhatsapp
+  FaWhatsapp,
+  FaFileAlt,
+  FaComments,
+  FaPlus,
+  FaTag,
+  FaMousePointer,
+  FaUsers,
+  FaBullhorn,
+  FaGift,
+  FaChartBar
 } from "react-icons/fa";
 
 const LeadOverviewPage = lazy(() => import("../pages/LeadOverviewPage"));
@@ -32,6 +41,10 @@ const GeographicalLeadMapPage = lazy(() => import("../pages/GeographicalLeadMapP
 const LeadEmailCampaignsPage = lazy(() => import("../pages/LeadEmailCampaignsPage"));
 const CampaignsListPage = lazy(() => import("../../admin/pages/marketing/CampaignsListPage"));
 const CreateCampaignWizard = lazy(() => import("../../admin/pages/marketing/CreateCampaignWizard"));
+const MarketingDashboard = lazy(() => import("../../admin/pages/marketing/MarketingDashboard"));
+const SeasonalCouponsPage = lazy(() => import("../../admin/pages/marketing/SeasonalCouponsPage"));
+const EmailTemplatesPage = lazy(() => import("../../admin/pages/marketing/EmailTemplatesPage"));
+const WhatsAppTemplatesPage = lazy(() => import("../../admin/pages/marketing/WhatsAppTemplatesPage"));
 const CampaignAnalyticsAndGeoPage = lazy(() => import("../pages/CampaignAnalyticsAndGeoPage"));
 const OverallConversionDashboardPage = lazy(() => import("../pages/OverallConversionDashboardPage"));
 const BdeFollowUpTrackingPage = lazy(() => import("../pages/BdeFollowUpTrackingPage"));
@@ -40,99 +53,149 @@ const LeadMarketingSettingsPage = lazy(() => import("../pages/LeadMarketingSetti
 const EmailQuotaOverviewPage = lazy(() => import("../../admin/pages/email-management/EmailQuotaOverviewPage"));
 const WhatsAppQuotaPage = lazy(() => import("../../admin/pages/marketing/WhatsAppQuotaPage"));
 
-/* Complete 14-Module Admin Sidebar Menu (FRD Section 3) */
+/* Complete Lead Marketing Admin Sidebar Menu (Parity with EPC Marketing Panel) */
 const menus = [
   [
     {
-      name: "01 Marketing Overview",
+      name: "Lead Marketing Dashboard",
       icon: <FaChartLine />,
       path: "/lead-marketing-panel/dashboard",
-      unique_id: "LM_OVERVIEW"
+      unique_id: "LM_OVERVIEW",
+      subMenu: [
+        {
+          name: "01 Dashboard Overview",
+          icon: <FaChartLine />,
+          path: "/lead-marketing-panel/dashboard",
+          unique_id: "LM_OVERVIEW"
+        },
+        {
+          name: "02 Territory & Cluster Map",
+          icon: <FaGlobeAsia />,
+          path: "/lead-marketing-panel/geo-map",
+          unique_id: "LM_GEO_MAP"
+        },
+        {
+          name: "03 Campaigns Performance",
+          icon: <FaBullseye />,
+          path: "/lead-marketing-panel/campaign-analytics",
+          unique_id: "LM_INDIV_ANALYTICS"
+        },
+        {
+          name: "04 CTA & Click Analytics",
+          icon: <FaMousePointer />,
+          path: "/lead-marketing-panel/cta-analytics",
+          unique_id: "LM_CTA_ANALYTICS"
+        },
+        {
+          name: "05 Campaign Attributed Leads",
+          icon: <FaUsers />,
+          path: "/lead-marketing-panel/attributed-leads",
+          unique_id: "LM_ATTRIBUTED_LEADS"
+        },
+        {
+          name: "06 Coupons & Discounts",
+          icon: <FaTag />,
+          path: "/lead-marketing-panel/coupons",
+          unique_id: "LM_COUPONS"
+        },
+        {
+          name: "07 Area-wise Conversions",
+          icon: <FaChartBar />,
+          path: "/lead-marketing-panel/conversions",
+          unique_id: "LM_OVERALL_CONV"
+        },
+        {
+          name: "08 Central Lead Database",
+          icon: <FaDatabase />,
+          path: "/lead-marketing-panel/leads",
+          unique_id: "LM_CENTRAL_DB"
+        }
+      ]
     },
     {
-      name: "02 Central Lead Database",
-      icon: <FaDatabase />,
-      path: "/lead-marketing-panel/leads",
-      unique_id: "LM_CENTRAL_DB"
-    },
-    {
-      name: "03 Franchisee Leads",
+      name: "Franchisee Leads",
       icon: <FaStore />,
       path: "/lead-marketing-panel/franchisee-leads",
       unique_id: "LM_FRANCHISEE"
     },
     {
-      name: "04 EPC Signup Leads",
+      name: "EPC Signup Leads",
       icon: <FaUserPlus />,
       path: "/lead-marketing-panel/epc-signup-leads",
       unique_id: "LM_EPC_SIGNUP"
     },
     {
-      name: "05 EPC Sales Leads",
+      name: "EPC Sales Leads",
       icon: <FaShoppingCart />,
       path: "/lead-marketing-panel/epc-sales-leads",
       unique_id: "LM_EPC_SALES"
     },
     {
-      name: "07 Geographical Lead Map",
-      icon: <FaGlobeAsia />,
-      path: "/lead-marketing-panel/geo-map",
-      unique_id: "LM_GEO_MAP"
-    }
-  ],
-  [
-    {
-      name: "08 Email Campaigns",
-      icon: <FaEnvelopeOpenText />,
+      name: "Campaign Management",
+      icon: <FaBullhorn />,
       path: "/lead-marketing-panel/campaigns",
       unique_id: "LM_CAMPAIGNS"
     },
     {
-      name: "09 Individual Campaign Analytics",
-      icon: <FaBullseye />,
-      path: "/lead-marketing-panel/campaign-analytics",
-      unique_id: "LM_INDIV_ANALYTICS"
+      name: "Seasonal Coupons & Offers",
+      icon: <FaGift />,
+      path: "/lead-marketing-panel/seasonal-coupons",
+      unique_id: "LM_SEASONAL_COUPONS"
     },
     {
-      name: "10 Campaign Geo Analytics",
-      icon: <FaMapMarkedAlt />,
-      path: "/lead-marketing-panel/geo-analytics",
-      unique_id: "LM_GEO_ANALYTICS"
-    },
-    {
-      name: "11 Overall Conversion Dashboard",
-      icon: <FaTrophy />,
-      path: "/lead-marketing-panel/conversions",
-      unique_id: "LM_OVERALL_CONV"
+      name: "Create New Campaign",
+      icon: <FaPlus />,
+      path: "/lead-marketing-panel/create-campaign",
+      unique_id: "LM_CREATE_CAMPAIGN"
     }
   ],
   [
     {
-      name: "12 BDE Follow-up Tracking",
-      icon: <FaUserTie />,
-      path: "/lead-marketing-panel/bde-tracking",
-      unique_id: "LM_BDE_TRACK"
+      name: "Email Templates",
+      icon: <FaFileAlt />,
+      path: "/lead-marketing-panel/email-templates",
+      unique_id: "LM_EML_TPL"
     },
     {
-      name: "13 Reports & Export",
-      icon: <FaFileExport />,
-      path: "/lead-marketing-panel/reports",
-      unique_id: "LM_REPORTS"
-    },
-    {
-      name: "14 Email Quota & Usage",
+      name: "Email Quota & Usage",
       icon: <FaCoins />,
       path: "/lead-marketing-panel/email-quota",
       unique_id: "LM_EMAIL_QUOTA"
     },
     {
-      name: "15 WhatsApp Quota & Credits",
+      name: "WhatsApp Templates",
+      icon: <FaComments />,
+      path: "/lead-marketing-panel/whatsapp-templates",
+      unique_id: "LM_WA_TPL"
+    },
+    {
+      name: "WhatsApp Quota & Usage",
       icon: <FaWhatsapp />,
       path: "/lead-marketing-panel/whatsapp-quota",
       unique_id: "LM_WA_QUOTA"
+    }
+  ],
+  [
+    {
+      name: "Campaign Geo Analytics",
+      icon: <FaMapMarkedAlt />,
+      path: "/lead-marketing-panel/geo-analytics",
+      unique_id: "LM_GEO_ANALYTICS"
     },
     {
-      name: "15 Marketing Settings",
+      name: "BDE Follow-up Tracking",
+      icon: <FaUserTie />,
+      path: "/lead-marketing-panel/bde-tracking",
+      unique_id: "LM_BDE_TRACK"
+    },
+    {
+      name: "Reports & Export",
+      icon: <FaFileExport />,
+      path: "/lead-marketing-panel/reports",
+      unique_id: "LM_REPORTS"
+    },
+    {
+      name: "Marketing Settings",
       icon: <FaCog />,
       path: "/lead-marketing-panel/settings",
       unique_id: "LM_SETTINGS"
@@ -201,23 +264,25 @@ export default function LeadMarketingDashboardPortal() {
   }, [location.pathname]);
 
   const enrichedMenus = useMemo(() => {
-    return menus.map((group) =>
-      group.map((item) => {
-        if (item.path === "/lead-marketing-panel/leads") {
-          return { ...item, badge: leadCounts.total };
-        }
-        if (item.path === "/lead-marketing-panel/franchisee-leads") {
-          return { ...item, badge: leadCounts.bySegment.franchisee_leads || 0 };
-        }
-        if (item.path === "/lead-marketing-panel/epc-signup-leads") {
-          return { ...item, badge: leadCounts.bySegment.epc_signup_leads || 0 };
-        }
-        if (item.path === "/lead-marketing-panel/epc-sales-leads") {
-          return { ...item, badge: leadCounts.bySegment.epc_sales_leads || 0 };
-        }
-        return item;
-      })
-    );
+    const applyBadge = (item) => {
+      if (item.path === "/lead-marketing-panel/leads") {
+        return { ...item, badge: leadCounts.total };
+      }
+      if (item.path === "/lead-marketing-panel/franchisee-leads") {
+        return { ...item, badge: leadCounts.bySegment.franchisee_leads || 0 };
+      }
+      if (item.path === "/lead-marketing-panel/epc-signup-leads") {
+        return { ...item, badge: leadCounts.bySegment.epc_signup_leads || 0 };
+      }
+      if (item.path === "/lead-marketing-panel/epc-sales-leads") {
+        return { ...item, badge: leadCounts.bySegment.epc_sales_leads || 0 };
+      }
+      if (Array.isArray(item.subMenu)) {
+        return { ...item, subMenu: item.subMenu.map(applyBadge) };
+      }
+      return item;
+    };
+    return menus.map((group) => group.map(applyBadge));
   }, [leadCounts]);
 
   return (
@@ -329,6 +394,30 @@ export default function LeadMarketingDashboardPortal() {
                   <Route
                     path="/whatsapp-quota"
                     element={<Suspense fallback={<Loader text="Loading WhatsApp Quota..." />}><WhatsAppQuotaPage panelLabel="Lead Marketing" /></Suspense>}
+                  />
+                  <Route
+                    path="/cta-analytics"
+                    element={<Suspense fallback={<Loader text="Loading CTA & Click Analytics..." />}><MarketingDashboard panelMode="lead_marketing" defaultTab="cta_analytics" /></Suspense>}
+                  />
+                  <Route
+                    path="/attributed-leads"
+                    element={<Suspense fallback={<Loader text="Loading Campaign Attributed Leads..." />}><MarketingDashboard panelMode="lead_marketing" defaultTab="attributed_leads" /></Suspense>}
+                  />
+                  <Route
+                    path="/coupons"
+                    element={<Suspense fallback={<Loader text="Loading Coupons & Discounts..." />}><MarketingDashboard panelMode="lead_marketing" defaultTab="coupons" /></Suspense>}
+                  />
+                  <Route
+                    path="/seasonal-coupons"
+                    element={<Suspense fallback={<Loader text="Loading Seasonal Coupons..." />}><SeasonalCouponsPage /></Suspense>}
+                  />
+                  <Route
+                    path="/email-templates"
+                    element={<Suspense fallback={<Loader text="Loading Email Templates..." />}><EmailTemplatesPage /></Suspense>}
+                  />
+                  <Route
+                    path="/whatsapp-templates"
+                    element={<Suspense fallback={<Loader text="Loading WhatsApp Templates..." />}><WhatsAppTemplatesPage /></Suspense>}
                   />
                   <Route path="*" element={<Navigate to="/lead-marketing-panel/dashboard" replace />} />
                 </Routes>

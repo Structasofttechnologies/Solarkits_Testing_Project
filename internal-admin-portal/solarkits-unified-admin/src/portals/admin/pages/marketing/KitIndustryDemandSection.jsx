@@ -102,6 +102,24 @@ export default function KitIndustryDemandSection({ onOpenTerritoryMap }) {
     return list;
   }, [opts.districts, filters.state_name, filters.cluster_name]);
 
+  const filteredCategoryOptions = useMemo(() => {
+    const list = opts.categories || [];
+    if (!filters.industry_id) return list;
+    return list.filter((c) => !c.industry_id || String(c.industry_id) === String(filters.industry_id));
+  }, [opts.categories, filters.industry_id]);
+
+  const filteredSubcategoryOptions = useMemo(() => {
+    const list = opts.subcategories || [];
+    if (filters.category_id) {
+      return list.filter((sc) => !sc.category_id || String(sc.category_id) === String(filters.category_id));
+    }
+    if (filters.industry_id) {
+      const validCatIds = new Set(filteredCategoryOptions.map((c) => String(c._id)));
+      return list.filter((sc) => !sc.category_id || validCatIds.has(String(sc.category_id)));
+    }
+    return list;
+  }, [opts.subcategories, filters.category_id, filters.industry_id, filteredCategoryOptions]);
+
   const handleResetFilters = () => {
     setFilters({
       industry_id: '',
@@ -319,7 +337,7 @@ export default function KitIndustryDemandSection({ onOpenTerritoryMap }) {
           </select>
           <select
             value={filters.industry_id}
-            onChange={(e) => setFilters((f) => ({ ...f, industry_id: e.target.value }))}
+            onChange={(e) => setFilters((f) => ({ ...f, industry_id: e.target.value, category_id: '', subcategory_id: '' }))}
             className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 font-semibold"
           >
             <option value="">All Industry Types ({opts.industries.length})</option>
@@ -330,11 +348,11 @@ export default function KitIndustryDemandSection({ onOpenTerritoryMap }) {
 
           <select
             value={filters.category_id}
-            onChange={(e) => setFilters((f) => ({ ...f, category_id: e.target.value }))}
+            onChange={(e) => setFilters((f) => ({ ...f, category_id: e.target.value, subcategory_id: '' }))}
             className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 font-semibold"
           >
-            <option value="">All Categories ({opts.categories.length})</option>
-            {opts.categories.map((c) => (
+            <option value="">All Categories ({filteredCategoryOptions.length})</option>
+            {filteredCategoryOptions.map((c) => (
               <option key={c._id} value={c._id}>{c.name}</option>
             ))}
           </select>
@@ -344,8 +362,8 @@ export default function KitIndustryDemandSection({ onOpenTerritoryMap }) {
             onChange={(e) => setFilters((f) => ({ ...f, subcategory_id: e.target.value }))}
             className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 font-semibold"
           >
-            <option value="">All Sub-Categories ({opts.subcategories.length})</option>
-            {opts.subcategories.map((sc) => (
+            <option value="">All Sub-Categories ({filteredSubcategoryOptions.length})</option>
+            {filteredSubcategoryOptions.map((sc) => (
               <option key={sc._id} value={sc._id}>{sc.name}</option>
             ))}
           </select>
@@ -421,7 +439,7 @@ export default function KitIndustryDemandSection({ onOpenTerritoryMap }) {
         {[
           { label: 'Total Registered EPCs', val: kpis.total_registered_epcs ?? 0, sub: 'Click to show all', onClick: () => setFilters((f) => ({ ...f, preference_status: 'all', epc_segment: 'all', interest_group: 'all' })), active: filters.preference_status === 'all' && filters.epc_segment === 'all' },
           { label: 'Preferences Submitted', val: kpis.preferences_submitted ?? 0, sub: 'Click to filter submitted', onClick: () => setFilters((f) => ({ ...f, preference_status: 'submitted' })), active: filters.preference_status === 'submitted' },
-          { label: 'Preferences Pending', val: kpis.preferences_pending ?? 0, sub: 'Click to filter pending', onClick: () => setFilters((f) => ({ ...f, preference_status: f.preference_status === 'pending' ? 'submitted' : 'pending' })), active: filters.preference_status === 'pending' },
+          { label: 'Preferences Pending', val: kpis.preferences_pending ?? 0, sub: 'Click to filter pending', onClick: () => setFilters((f) => ({ ...f, preference_status: f.preference_status === 'pending' ? 'submitted' : 'pending', industry_id: '', category_id: '', subcategory_id: '', kit_id: '', interest_group: 'all' })), active: filters.preference_status === 'pending' },
           { label: 'Industry Preferences', val: kpis.total_industry_preferences ?? 0, sub: 'Total Industry Selections' },
           { label: 'Project Type Prefs', val: kpis.total_project_type_preferences ?? 0, sub: 'Total Project Selections' },
           { label: 'Total Kit Preferences', val: kpis.total_kit_preferences ?? 0, sub: 'Total Kit Selections' },

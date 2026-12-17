@@ -17,6 +17,7 @@ import { FaPlus, FaShoppingBag, FaEye, FaTrash, FaImage, FaEdit, FaSearch, FaTru
 import SkuDetailsModal from "../components/SkuDetailsModal";
 import ComboKitFormDrawer from "../components/ComboKitFormDrawer";
 import ComboKitDetailsModal from "../components/ComboKitDetailsModal";
+import useSmartAutoRefresh from "../../../../../../hooks/useSmartAutoRefresh";
 
 const API_URL = import.meta.env.VITE_API_URL;
 
@@ -444,6 +445,13 @@ export default function ComboKits({ moduleUniqueId = "ADM_COMBO_KITS" }) {
       fetchVariantConfigs(selectedCountry);
     }
   }, [selectedCountry, baseEndpoint]);
+
+  useSmartAutoRefresh(["kits", "variants", "bos", "cluster_pricing"], () => {
+    if (selectedCountry) {
+      fetchConfiguredKits(selectedCountry);
+      fetchVariantConfigs(selectedCountry);
+    }
+  }, 10000);
 
   const fetchConfiguredKits = async (countryId) => {
     if (!countryId) return;

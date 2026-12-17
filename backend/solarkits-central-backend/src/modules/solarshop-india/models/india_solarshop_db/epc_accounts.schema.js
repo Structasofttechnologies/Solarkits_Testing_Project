@@ -19,6 +19,7 @@ const schema = new mongoose.Schema({
   // --- EPC Classification Type ---
   epc_type:                 { type: String, default: null, trim: true },
   epc_type_id:              { type: mongoose.Schema.Types.ObjectId, ref: 'epc_types', default: null },
+  verified_epc_subtype:     { type: String, enum: ['new', 'experienced', null], default: null },
 
   // --- Phase 5: Reseller Onboarding Pipeline (backward-compatible) ---
   onboarded_by_reseller_id: { type: mongoose.Schema.Types.ObjectId, ref: 'resellers', default: null },
@@ -34,6 +35,10 @@ const schema = new mongoose.Schema({
   district_name:            { type: String, default: null },
   address:                  { type: String, default: null },
   pincode:                  { type: String, default: null },
+  block_sub_district:       { type: String, default: null, trim: true },
+  village_town:             { type: String, default: null, trim: true },
+  location_category:        { type: String, enum: ['urban', 'rural', 'mixed', 'unclassified'], default: 'unclassified', index: true },
+  location_classified_at:   { type: Date, default: null },
 
   // --- Phase R4: Canonical GSTIN & Reseller Identity ---
   gstin:                    { type: String, default: null, trim: true, uppercase: true, maxlength: 20 },
@@ -62,6 +67,23 @@ const schema = new mongoose.Schema({
   archived_by_type:          { type: String, enum: ['cms_user', 'bde', 'reseller', null], default: null },
   archived_by_name:          { type: String, default: null, trim: true },
   archive_reason:            { type: String, default: null, trim: true },
+
+  profile_question_answers: [{
+    step_key:       { type: String, required: true, trim: true },
+    question_title: { type: String, default: '' },
+    answer:         { type: mongoose.Schema.Types.Mixed, default: null },
+    answered_at:    { type: Date, default: Date.now }
+  }],
+  profile_status: {
+    type: String,
+    enum: ['not_started', 'in_progress', 'submitted', 'under_verification', 'completed', 'rejected_rework'],
+    default: 'not_started'
+  },
+  profile_update_history: [{
+    updated_by: { type: String, default: 'EPC' },
+    updated_at: { type: Date, default: Date.now },
+    summary:    { type: String, default: '' }
+  }],
 
   deleted_at: { type: Date, default: null },
   signup_ip:  { type: String, default: null, trim: true, index: true }

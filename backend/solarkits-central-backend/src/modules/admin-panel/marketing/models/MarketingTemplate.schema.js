@@ -6,7 +6,9 @@ const buttonSchema = new mongoose.Schema(
     type: { type: String, enum: ['URL', 'QUICK_REPLY', 'PHONE_NUMBER'], default: 'URL' },
     text: { type: String, required: true },
     url: { type: String },
-    phone_number: { type: String }
+    phone_number: { type: String },
+    is_tracked: { type: Boolean, default: false },
+    meta_url: { type: String }
   },
   { _id: false }
 );

@@ -808,7 +808,13 @@ export function generateResponsiveEmailHtml(formData = {}) {
       }
 
       case 'closing_pitch': {
-        const leftLabel = cr.primaryDualCtaText || '';
+        const rawLeftLabel = cr.primaryDualCtaText || '';
+        const hasPrimaryCtaBlock = (Array.isArray(cr.sectionOrder) ? cr.sectionOrder : DEFAULT_SECTIONS_ORDER).includes('primary_cta');
+        const isDupPrimary =
+          hasPrimaryCtaBlock &&
+          primaryCta &&
+          rawLeftLabel.trim().toLowerCase() === primaryCta.trim().toLowerCase();
+        const leftLabel = isDupPrimary ? '' : rawLeftLabel;
         const leftUrl = normalizeActionUrl(cr.primaryDualCtaUrl || destUrl, destUrl);
         const leftDlAttr = cr.primaryDualCtaIsPdf || isPdfDownloadUrl(leftUrl) ? ' data-cta-dl="1"' : '';
         const rightLabel = cr.secondaryCtaText || '';

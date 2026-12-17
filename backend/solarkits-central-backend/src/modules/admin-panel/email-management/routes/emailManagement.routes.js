@@ -29,6 +29,8 @@ router.post('/providers/send-test-email', ProviderController.sendTestEmail);
 
 // 3. Quota Management
 router.get('/quotas', QuotaController.getOverview);
+router.get('/quotas/requests', QuotaController.listCreditRequests);
+router.post('/quotas/requests/:id/review', QuotaController.reviewCreditRequest);
 router.put('/quotas/:provider', QuotaController.updateConfig);
 router.post('/quotas/:provider/reset', QuotaController.resetUsage);
 

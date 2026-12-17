@@ -144,6 +144,8 @@ export default function BosKitManager() {
     imageUrl: "https://images.unsplash.com/photo-1592833159057-651427788523?w=800&auto=format&fit=crop&q=80",
     selectedComponents: [],
     customInputComponent: "",
+    items: [],
+    exclusionsText: "",
   });
 
   // Form states for Customize Component
@@ -180,6 +182,18 @@ export default function BosKitManager() {
         imageUrl: kit.imageUrl || kit.image || "",
         selectedComponents: Array.isArray(kit.components) ? [...kit.components] : [],
         customInputComponent: "",
+        items: Array.isArray(kit.items) && kit.items.length > 0
+          ? kit.items.map((it) => ({ ...it }))
+          : (Array.isArray(kit.components) ? kit.components.map((c) => ({
+              name: c,
+              quantity: 1,
+              description: "",
+              charge_type: "included",
+              price: 0,
+              is_available: true,
+              exclusion_note: "",
+            })) : []),
+        exclusionsText: Array.isArray(kit.exclusions) ? kit.exclusions.join(", ") : "",
       });
     } else {
       setEditingKit(null);
@@ -199,6 +213,8 @@ export default function BosKitManager() {
         imageUrl: "https://images.unsplash.com/photo-1592833159057-651427788523?w=800&auto=format&fit=crop&q=80",
         selectedComponents: [],
         customInputComponent: "",
+        items: [],
+        exclusionsText: "",
       });
     }
     setShowKitModal(true);
@@ -210,16 +226,40 @@ export default function BosKitManager() {
       setKitForm((prev) => ({
         ...prev,
         selectedComponents: [...prev.selectedComponents, compName],
+        items: [
+          ...(prev.items || []),
+          {
+            name: compName,
+            quantity: 1,
+            description: "",
+            charge_type: "included",
+            price: 0,
+            is_available: true,
+            exclusion_note: "",
+          },
+        ],
         customInputComponent: "",
       }));
     }
   };
 
   const handleRemoveComponentFromKit = (indexToRemove) => {
-    setKitForm((prev) => ({
-      ...prev,
-      selectedComponents: prev.selectedComponents.filter((_, idx) => idx !== indexToRemove),
-    }));
+    setKitForm((prev) => {
+      const removedName = prev.selectedComponents[indexToRemove];
+      return {
+        ...prev,
+        selectedComponents: prev.selectedComponents.filter((_, idx) => idx !== indexToRemove),
+        items: (prev.items || []).filter((it) => it.name !== removedName),
+      };
+    });
+  };
+
+  const handleUpdateBosItemField = (idx, field, value) => {
+    setKitForm((prev) => {
+      const nextItems = [...(prev.items || [])];
+      nextItems[idx] = { ...nextItems[idx], [field]: value };
+      return { ...prev, items: nextItems };
+    });
   };
 
   const handleSaveKit = async (e) => {
@@ -246,6 +286,19 @@ export default function BosKitManager() {
       components: kitForm.selectedComponents.length > 0
         ? kitForm.selectedComponents
         : ["DCDB Protection Box", "ACDB Enclosure Box", "4.0 sq mm Solar DC Cable"],
+      items: (kitForm.items || []).map((it) => ({
+        name: it.name,
+        quantity: Math.max(1, Number(it.quantity || 1)),
+        description: it.description || "",
+        charge_type: it.charge_type || "included",
+        price: Number(it.price || 0),
+        is_available: it.is_available !== false,
+        exclusion_note: it.exclusion_note || "",
+      })),
+      exclusions: (kitForm.exclusionsText || "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
       specifications: editingKit?.specifications || {
         "Enclosure Rating": "IP65 Weatherproof",
         "Certification": "BIS & MNRE Approved"
@@ -420,23 +473,25 @@ export default function BosKitManager() {
     <div className="min-h-screen space-y-6 text-text-primary">
       <PageHeader
         title="BOS Kits & Customize Components Configuration"
-        subtitle="Create and manage pre-configured Solar BOS Combos and Customize Component Catalogs live on http://localhost:5177/solar-bos-kit"
+        subtitle="Create and manage pre-configured Solar BOS Combos and Customize Component Catalogs"
         icon={FiPackage}
         actions={
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => {
-                localStorage.setItem("solar_bos_kits_admin_store", JSON.stringify(SEED_BOS_KITS));
-                localStorage.setItem("solar_custom_bos_catalog_admin_store", JSON.stringify(SEED_CUSTOM_CATALOG));
-                setBosKits(SEED_BOS_KITS);
-                setCustomCatalog(SEED_CUSTOM_CATALOG);
-                window.dispatchEvent(new Event("solar_bos_data_updated"));
-              }}
-              className="flex items-center gap-2 px-3 py-2 bg-surface hover:bg-surface-hover border border-border rounded-xl text-xs font-semibold cursor-pointer"
-            >
-              <FiRefreshCw className={loading ? "animate-spin" : ""} /> Seed & Reload Real Data
-            </button>
-          </div>
+          import.meta.env.DEV ? (
+            <div className="flex items-center gap-3">
+              <button
+                onClick={() => {
+                  localStorage.setItem("solar_bos_kits_admin_store", JSON.stringify(SEED_BOS_KITS));
+                  localStorage.setItem("solar_custom_bos_catalog_admin_store", JSON.stringify(SEED_CUSTOM_CATALOG));
+                  setBosKits(SEED_BOS_KITS);
+                  setCustomCatalog(SEED_CUSTOM_CATALOG);
+                  window.dispatchEvent(new Event("solar_bos_data_updated"));
+                }}
+                className="flex items-center gap-2 px-3 py-2 bg-surface hover:bg-surface-hover border border-border rounded-xl text-xs font-semibold cursor-pointer"
+              >
+                <FiRefreshCw className={loading ? "animate-spin" : ""} /> Seed & Reload Real Data
+              </button>
+            </div>
+          ) : null
         }
       />
 
@@ -875,6 +930,67 @@ export default function BosKitManager() {
                       + Add
                     </button>
                   </div>
+                </div>
+
+                {/* Structured BOS Group Item Configuration (Included / Optional / Extra Charge) */}
+                {(kitForm.items || []).length > 0 && (
+                  <div className="space-y-2 pt-2">
+                    <label className="font-semibold block text-xs text-text-secondary">
+                      Configure BOS Item Qty, Charge Type & Price
+                    </label>
+                    <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                      {kitForm.items.map((item, idx) => (
+                        <div key={idx} className="grid grid-cols-12 gap-2 items-center p-2 rounded-lg bg-surface-hover/40 border border-border text-xs">
+                          <span className="col-span-3 font-semibold truncate" title={item.name}>{item.name}</span>
+                          <input
+                            type="number"
+                            min={1}
+                            value={item.quantity ?? 1}
+                            onChange={(e) => handleUpdateBosItemField(idx, "quantity", Number(e.target.value || 1))}
+                            className="col-span-2 p-1.5 border border-border rounded bg-surface text-xs"
+                            title="Quantity"
+                          />
+                          <select
+                            value={item.charge_type || "included"}
+                            onChange={(e) => handleUpdateBosItemField(idx, "charge_type", e.target.value)}
+                            className="col-span-3 p-1.5 border border-border rounded bg-surface text-xs font-semibold"
+                          >
+                            <option value="included">Included</option>
+                            <option value="optional">Optional</option>
+                            <option value="extra_charge">Extra Charge</option>
+                          </select>
+                          <input
+                            type="number"
+                            min={0}
+                            value={item.price ?? 0}
+                            disabled={item.charge_type === "included"}
+                            onChange={(e) => handleUpdateBosItemField(idx, "price", Number(e.target.value || 0))}
+                            className="col-span-2 p-1.5 border border-border rounded bg-surface text-xs disabled:opacity-50"
+                            placeholder="₹ Price"
+                          />
+                          <label className="col-span-2 flex items-center gap-1 text-[11px] cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={item.is_available !== false}
+                              onChange={(e) => handleUpdateBosItemField(idx, "is_available", e.target.checked)}
+                            />
+                            Avail.
+                          </label>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="pt-2">
+                  <label className="font-semibold block text-xs mb-1">Exclusions (comma-separated, optional)</label>
+                  <input
+                    type="text"
+                    value={kitForm.exclusionsText || ""}
+                    onChange={(e) => setKitForm({ ...kitForm, exclusionsText: e.target.value })}
+                    placeholder="e.g., Civil foundation work, Earthing pit excavation"
+                    className="w-full p-2.5 border border-border rounded-xl bg-surface text-xs"
+                  />
                 </div>
               </div>
 

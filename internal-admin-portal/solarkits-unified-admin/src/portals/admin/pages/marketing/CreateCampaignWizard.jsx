@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import WhatsAppRegionLanguagePanel from './components/WhatsAppRegionLanguagePanel';
+import useSmartAutoRefresh from '../../../../hooks/useSmartAutoRefresh';
 import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import {
   FaBullhorn,
@@ -123,6 +124,8 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
   });
   const [previewLoading, setPreviewLoading] = useState(false);
   const [audienceChannelFilter, setAudienceChannelFilter] = useState('all');
+  const [audienceVerifiedExpFilter, setAudienceVerifiedExpFilter] = useState('all'); // 'all' | 'experienced' | 'new'
+  const [expandedClusterDistrictId, setExpandedClusterDistrictId] = useState(null);
   const [savingCampaign, setSavingCampaign] = useState(false);
   const [submitError, setSubmitError] = useState(null);
 
@@ -131,7 +134,7 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
   const [testPhone, setTestPhone] = useState('');
   const [testSending, setTestSending] = useState(false);
   const [testResult, setTestResult] = useState(null);
-  const [quotaExhaustedModal, setQuotaExhaustedModal] = useState({ open: false, message: '' });
+  const [quotaExhaustedModal, setQuotaExhaustedModal] = useState({ open: false, message: '', channel: 'email' });
 
   // Form State
   const [formData, setFormData] = useState({
@@ -151,6 +154,8 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
     selectedStates: [],
     selectedClusterIds: [],
     selectedDistricts: [],
+    locationCategories: [],
+    selectedPincodesText: '',
     servingWarehouses: [],
     locationBasis: 'registered',
     inactivityWindow: 'all',
@@ -213,10 +218,19 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
     launchMode: 'immediate', // 'immediate' | 'scheduled'
     scheduledDate: '',
     scheduledTime: '',
-    repeatFrequency: 'weekly', // 'once' | 'daily' | 'weekly' | 'monthly'
+    enableRecurringSchedule: false,
+    repeatFrequency: 'once', // 'once' | 'daily' | 'weekly' | 'monthly'
     repeatDay: 'Monday',
     repeatTime: '10:30',
     stopOnGoalAchievement: true, // Smart suppression
+    isMultiStepAutomation: false,
+    automationStepCount: 2,
+    activePipelineStep: 1,
+    step1Snapshot: null,
+    step1PurposeSnapshot: null,
+    goalEvent: 'none',
+    automationSteps: [],
+    enableAutoFollowUp: false,
     followUpTrigger: 'clicked_no_cart',
     followUpDelayValue: 2,
     followUpDelayUnit: 'days', // 'hours' | 'days'
@@ -313,7 +327,7 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
           setEpcTypesCatalogList(loadedCatalogEpcTypes);
         });
 
-        const resourcesRaw = await fetchMarketingMasterResources(false).catch((err) => {
+        const resourcesRaw = await fetchMarketingMasterResources(true).catch((err) => {
           console.warn('[CreateCampaignWizard] Master resources unavailable:', err?.message || err);
           return null;
         });
@@ -321,13 +335,44 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
         if (!mounted) return;
         const resources = resourcesRaw || {};
 
-        const normClusters = (resources.clusters || []).map((c) => ({
-          ...c,
-          id: String(c._id || c.id),
-          name: c.cluster_name || c.name,
-          state: c.state_name || '',
-          districts: c.district_names || []
-        }));
+        const distAreaByName = new Map();
+        (resources.districts || []).forEach((d) => {
+          const nm = String(d?.name || '').trim().toLowerCase();
+          if (nm) distAreaByName.set(nm, { id: String(d._id || d.id), name: d.name, area_type: d.area_type || 'unassigned' });
+        });
+
+        const normClusters = (resources.clusters || []).map((c) => {
+          const rawDists = Array.isArray(c.districts) && c.districts.length > 0
+            ? c.districts
+            : (c.district_names || []);
+          const normalizedDists = rawDists.map((d) => {
+            if (d && typeof d === 'object') {
+              const nm = String(d.name || '').trim();
+              const matched = distAreaByName.get(nm.toLowerCase());
+              return {
+                id: String(d.id || d._id || matched?.id || nm),
+                name: nm || matched?.name || '',
+                area_type: d.area_type || matched?.area_type || 'unassigned'
+              };
+            }
+            const nm = String(d || '').trim();
+            const matched = distAreaByName.get(nm.toLowerCase());
+            return {
+              id: matched?.id || nm,
+              name: matched?.name || nm,
+              area_type: matched?.area_type || 'unassigned'
+            };
+          }).filter((d) => d.name);
+
+          return {
+            ...c,
+            id: String(c._id || c.id),
+            name: c.cluster_name || c.name,
+            state: c.state_name || '',
+            district_names: c.district_names || normalizedDists.map((d) => d.name),
+            districts: normalizedDists
+          };
+        });
         const normWarehouses = (resources.warehouses || []).map((w) => ({
           ...w,
           id: String(w._id || w.id),
@@ -400,7 +445,9 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
         const firstOwner = (resources.owners || [])[0];
 
         const firstEpcPurpose =
-          loadedPurposes.find((p) => !Array.isArray(p.applicable_panels) || p.applicable_panels.length === 0 || p.applicable_panels.includes('epc_marketing')) ||
+          (isLeadMarketingPanel
+            ? loadedPurposes.find((p) => ['store_visits', 'epc_onboarding', 'sales'].includes(p.purpose_id))
+            : loadedPurposes.find((p) => !Array.isArray(p.applicable_panels) || p.applicable_panels.length === 0 || p.applicable_panels.includes('epc_marketing'))) ||
           loadedPurposes[0] ||
           null;
 
@@ -465,27 +512,65 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
           const fromTerritory = searchParams.get('from_territory') === '1' || Boolean(tPrefill);
           if (fromTerritory) {
             appliedTerritoryPrefillRef.current = true;
+            const splitCsvParam = (val) =>
+              String(val || '')
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean);
+
             const stName = tPrefill?.state_name || searchParams.get('state_name') || '';
+            const stNamesRaw = stName ? [stName] : splitCsvParam(searchParams.get('state_names'));
             const clName = tPrefill?.cluster_name || searchParams.get('cluster_name') || '';
+            const clNamesRaw = clName ? [clName] : splitCsvParam(searchParams.get('cluster_names'));
             const distName = tPrefill?.district_name || searchParams.get('district_name') || '';
+            const distNamesRaw = distName ? [distName] : splitCsvParam(searchParams.get('district_names'));
             const epcTypeVal = tPrefill?.epc_type || searchParams.get('epc_type') || '';
             const grpVal = tPrefill?.group_name || tPrefill?.group || searchParams.get('group') || '';
             const recEmails = Array.isArray(tPrefill?.recipient_emails) ? tPrefill.recipient_emails : [];
 
-            const matchedStateNames = stName
-              ? (Array.isArray(resources.states) ? resources.states : [])
-                .filter((s) => String(s.name || '').trim().toLowerCase() === stName.trim().toLowerCase())
-                .map((s) => s.name)
+            const matchedGroupNames = grpVal
+              ? Array.from(new Set(
+                  loadedCatalogGroups
+                    .filter((g) => String(g.name || '').trim().toLowerCase() === grpVal.trim().toLowerCase())
+                    .map((g) => g.name)
+                ))
               : [];
-            const finalStates = matchedStateNames.length > 0 ? matchedStateNames : (stName ? [stName] : []);
+            const finalGroupNames = matchedGroupNames.length > 0 ? matchedGroupNames : (grpVal ? [grpVal] : []);
+
+            // If no explicit geo was passed but group(s) are prefilled in Lead Marketing, derive area from group metadata
+            let effectiveStatesRaw = stNamesRaw;
+            let effectiveClustersRaw = clNamesRaw;
+            let effectiveDistsRaw = distNamesRaw;
+            if (
+              isLeadMarketingPanel &&
+              effectiveStatesRaw.length === 0 &&
+              effectiveClustersRaw.length === 0 &&
+              effectiveDistsRaw.length === 0 &&
+              finalGroupNames.length > 0
+            ) {
+              const gLowerSet = new Set(finalGroupNames.map((g) => String(g).trim().toLowerCase()));
+              const matchedObjs = loadedCatalogGroups.filter((g) => gLowerSet.has(String(g.name || '').trim().toLowerCase()));
+              effectiveStatesRaw = Array.from(new Set(matchedObjs.flatMap((g) => g.state_names || [])));
+              effectiveClustersRaw = Array.from(new Set(matchedObjs.flatMap((g) => g.cluster_names || [])));
+              effectiveDistsRaw = Array.from(new Set(matchedObjs.flatMap((g) => g.district_names || [])));
+            }
+
+            const allStatesPool = Array.isArray(resources.states) ? resources.states : [];
+            const finalStates = effectiveStatesRaw.map((rawSt) => {
+              const hit = allStatesPool.find((s) => String(s.name || '').trim().toLowerCase() === rawSt.trim().toLowerCase());
+              return hit ? hit.name : rawSt;
+            });
 
             const matchedClusterIds = normClusters
               .filter((c) => {
-                if (clName && String(c.name || c.cluster_name || '').trim().toLowerCase() === clName.trim().toLowerCase()) {
+                if (effectiveClustersRaw.some((cl) => String(c.name || c.cluster_name || '').trim().toLowerCase() === cl.trim().toLowerCase())) {
                   return true;
                 }
-                if (!clName && distName && Array.isArray(c.districts)) {
-                  return c.districts.some((d) => String(d || '').trim().toLowerCase() === distName.trim().toLowerCase());
+                if (effectiveClustersRaw.length === 0 && effectiveDistsRaw.length > 0 && Array.isArray(c.districts)) {
+                  return c.districts.some((d) => {
+                    const dName = typeof d === 'string' ? d : d?.name;
+                    return effectiveDistsRaw.some((dn) => String(dName || '').trim().toLowerCase() === dn.trim().toLowerCase());
+                  });
                 }
                 return false;
               })
@@ -500,15 +585,6 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                 )
                 .map((t) => String(t._id))
               : [];
-
-            const matchedGroupNames = grpVal
-              ? Array.from(new Set(
-                  loadedCatalogGroups
-                    .filter((g) => String(g.name || '').trim().toLowerCase() === grpVal.trim().toLowerCase())
-                    .map((g) => g.name)
-                ))
-              : [];
-            const finalGroupNames = matchedGroupNames.length > 0 ? matchedGroupNames : (grpVal ? [grpVal] : []);
 
             const segMap = {
               registered: ['registered_epc'],
@@ -527,7 +603,7 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
               campaignName: prev.campaignName || (tPrefill?.label ? `${tPrefill.label} ${isLeadMarketingPanel ? 'Lead Campaign' : 'EPC Campaign'}` : ''),
               selectedStates: finalStates.length > 0 ? finalStates : prev.selectedStates,
               selectedClusterIds: matchedClusterIds.length > 0 ? matchedClusterIds : prev.selectedClusterIds,
-              selectedDistricts: distName ? [distName] : prev.selectedDistricts,
+              selectedDistricts: effectiveDistsRaw.length > 0 ? effectiveDistsRaw : prev.selectedDistricts,
               selectedEpcTypes: matchedEpcTypes.length > 0 ? matchedEpcTypes : prev.selectedEpcTypes,
               selectedGroupNames: finalGroupNames.length > 0 ? finalGroupNames : prev.selectedGroupNames,
               selectedIndustryIds: prefillIndIds.length > 0 ? prefillIndIds : prev.selectedIndustryIds,
@@ -609,9 +685,21 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                   : prev.customCreative,
                 targetKitCount: Number(cmp.target_conversions ?? prev.targetKitCount),
                 targetLeads: Number(cmp.target_leads ?? prev.targetLeads),
-                repeatFrequency: cmp.send_mode === 'one_time' ? 'once' : cmp.repeat_frequency || prev.repeatFrequency,
+                launchMode: cmp.status === 'scheduled' ? 'scheduled' : prev.launchMode,
+                scheduledDate: cmp.start_date ? new Date(cmp.start_date).toISOString().slice(0, 10) : prev.scheduledDate,
+                scheduledTime: cmp.start_date ? new Date(cmp.start_date).toTimeString().slice(0, 5) : prev.scheduledTime,
+                enableRecurringSchedule: cmp.send_mode === 'recurring',
+                repeatFrequency: cmp.send_mode === 'one_time' ? 'once' : cmp.repeat_frequency || 'weekly',
+                repeatDay: cmp.repeat_day || prev.repeatDay,
                 repeatTime: cmp.send_time || prev.repeatTime,
-                stopOnGoalAchievement: cmp.stop_on_purchase ?? prev.stopOnGoalAchievement
+                stopOnGoalAchievement: cmp.stop_on_purchase ?? prev.stopOnGoalAchievement,
+                isMultiStepAutomation: Array.isArray(cmp.automation_steps) && cmp.automation_steps.length > 0,
+                automationStepCount: Array.isArray(cmp.automation_steps) && cmp.automation_steps.length > 0 ? cmp.automation_steps.length + 1 : 2,
+                activePipelineStep: 1,
+                goalEvent: cmp.goal_event || 'none',
+                automationSteps: Array.isArray(cmp.automation_steps) ? cmp.automation_steps : [],
+                enableAutoFollowUp: Array.isArray(cmp.followup_rules) && cmp.followup_rules.some((r) => r.is_active !== false),
+                followUpDelayValue: cmp.followup_rules?.[0]?.delay_days ?? prev.followUpDelayValue
               }));
             }
           } catch (editErr) {
@@ -712,7 +800,10 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
     formData.selectedClusterIds.forEach(cid => {
       const found = clustersList.find(c => (c.cluster_code || c.id || c._id) === cid);
       if (found && Array.isArray(found.districts)) {
-        found.districts.forEach(d => dSet.add(d));
+        found.districts.forEach(d => {
+          const dName = typeof d === 'string' ? d : d?.name;
+          if (dName) dSet.add(dName);
+        });
       }
     });
     return Array.from(dSet);
@@ -925,6 +1016,8 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
       cluster_names: clusterNames,
       cluster_codes: clusterCodes,
       district_names: Array.isArray(formData.selectedDistricts) ? formData.selectedDistricts : [],
+      location_categories: Array.isArray(formData.locationCategories) ? formData.locationCategories : [],
+      selected_pincodes: String(formData.selectedPincodesText || '').split(',').map((s) => s.trim()).filter(Boolean),
       warehouse_ids: warehouseIds,
       warehouse_names: formData.servingWarehouses,
       location_basis: formData.locationBasis || 'registered',
@@ -938,6 +1031,7 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
       country_names: Array.isArray(formData.selectedCountryNames) ? formData.selectedCountryNames : [],
       channel: String(formData.channel || 'both').toLowerCase(),
       include_imported_leads: Boolean(formData.include_imported_leads),
+      verified_experience: formData.verifiedExperience || audienceVerifiedExpFilter || 'all',
       lead_sources: formData.include_imported_leads ? (formData.selectedLeadSources || []) : [],
       group_names: Array.isArray(formData.selectedGroupNames) ? formData.selectedGroupNames : [],
       group_ids: groupsCatalogList
@@ -960,6 +1054,8 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
     formData.selectedStates,
     formData.selectedClusterIds,
     formData.selectedDistricts,
+    formData.locationCategories,
+    formData.selectedPincodesText,
     formData.servingWarehouses,
     formData.locationBasis,
     formData.inactivityWindow,
@@ -970,13 +1066,16 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
     formData.selectedCountryNames,
     formData.channel,
     formData.include_imported_leads,
+    formData.verifiedExperience,
+    audienceVerifiedExpFilter,
     formData.selectedLeadSources,
     formData.selectedGroupNames,
     formData.selectedEpcTypes,
     formData.require_consent,
     formData.recipientLimit,
     formData.selectedRecipientEmails,
-    formData.audienceSearch
+    formData.audienceSearch,
+    isLeadMarketingPanel
   ]);
 
   const handleToggleEpcType = (typeId) => {
@@ -992,16 +1091,78 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
     });
   };
 
+  const resolveAreasForGroups = (groupNamesList) => {
+    const gSet = new Set((groupNamesList || []).map((g) => String(g || '').trim().toLowerCase()));
+    const matchedGroups = groupsCatalogList.filter((g) => gSet.has(String(g.name || '').trim().toLowerCase()));
+    const rawStates = Array.from(new Set(matchedGroups.flatMap((g) => g.state_names || [])));
+    const rawClusters = Array.from(new Set(matchedGroups.flatMap((g) => g.cluster_names || [])));
+    const rawDistricts = Array.from(new Set(matchedGroups.flatMap((g) => g.district_names || [])));
+
+    const matchedClusters = clustersList.filter((c) => {
+      const cName = String(c.name || c.cluster_name || '').trim().toLowerCase();
+      const cCode = String(c.cluster_code || '').trim().toLowerCase();
+      if (rawClusters.some((rc) => {
+        const t = rc.trim().toLowerCase();
+        return (cName && t === cName) || (cCode && t === cCode);
+      })) return true;
+      if (rawDistricts.length > 0 && Array.isArray(c.districts)) {
+        return c.districts.some((d) => {
+          const dName = typeof d === 'string' ? d : d?.name;
+          return rawDistricts.some((rd) => String(dName || '').trim().toLowerCase() === rd.trim().toLowerCase());
+        });
+      }
+      return false;
+    });
+
+    const nextClusterIds = matchedClusters.map((c) => String(c.cluster_code || c.id || c._id));
+    const derivedStatesFromClusters = matchedClusters
+      .map((c) => String(c.state || c.state_name || '').trim())
+      .filter(Boolean);
+
+    const combinedRawStates = Array.from(new Set([...rawStates, ...derivedStatesFromClusters]));
+    const statesPool = activeStatesList.length > 0 ? activeStatesList : marketingStates;
+    const nextStates = combinedRawStates.map((st) => {
+      const hit = statesPool.find((s) => String(s?.name || s || '').trim().toLowerCase() === st.trim().toLowerCase());
+      return hit ? (hit.name || hit) : st;
+    });
+
+    return { nextStates, nextClusterIds, nextDistricts: rawDistricts };
+  };
+
   const handleToggleGroupName = (groupName) => {
     if (!groupName) return;
     setFormData((prev) => {
       const current = prev.selectedGroupNames || [];
       const exists = current.includes(groupName);
+      const nextGroups = exists ? current.filter((g) => g !== groupName) : [...current, groupName];
+      if (nextGroups.length === 0) {
+        return {
+          ...prev,
+          selectedGroupNames: [],
+          selectedStates: [],
+          selectedClusterIds: [],
+          selectedDistricts: []
+        };
+      }
+      const { nextStates, nextClusterIds, nextDistricts } = resolveAreasForGroups(nextGroups);
       return {
         ...prev,
-        selectedGroupNames: exists ? current.filter((g) => g !== groupName) : [...current, groupName]
+        selectedGroupNames: nextGroups,
+        selectedStates: nextStates,
+        selectedClusterIds: nextClusterIds,
+        selectedDistricts: nextDistricts
       };
     });
+  };
+
+  const handleClearGroupNames = () => {
+    setFormData((prev) => ({
+      ...prev,
+      selectedGroupNames: [],
+      selectedStates: [],
+      selectedClusterIds: [],
+      selectedDistricts: []
+    }));
   };
 
   // Toggle uploaded/website Lead Source selection
@@ -1016,6 +1177,11 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
   };
 
   // Live MongoDB Audience Preview (waits for initial load & cancels superseded requests)
+  const [previewRefreshNonce, setPreviewRefreshNonce] = useState(0);
+  useSmartAutoRefresh(['epcs', 'leads', 'geo', 'coupons'], () => {
+    setPreviewRefreshNonce((n) => n + 1);
+  });
+
   useEffect(() => {
     if (loadingData) return undefined;
     let active = true;
@@ -1023,7 +1189,8 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
     const timer = setTimeout(async () => {
       setPreviewLoading(true);
       try {
-        const res = await marketingHttp.post('/audience/preview', resolvedTargeting, {
+        const previewUrl = previewRefreshNonce > 0 ? '/audience/preview?refresh=true' : '/audience/preview';
+        const res = await marketingHttp.post(previewUrl, resolvedTargeting, {
           signal: controller.signal
         });
         if (active && res.data?.success && res.data?.data) {
@@ -1035,13 +1202,13 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
       } finally {
         if (active) setPreviewLoading(false);
       }
-    }, 600);
+    }, 250);
     return () => {
       active = false;
       controller.abort();
       clearTimeout(timer);
     };
-  }, [loadingData, resolvedTargeting]);
+  }, [loadingData, resolvedTargeting, previewRefreshNonce]);
 
   const audienceCalculation = useMemo(() => {
     const eligible = Number(audiencePreview?.total_eligible ?? audiencePreview?.deduplicatedTotal ?? 0);
@@ -1169,6 +1336,114 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
           destinationUrl: nextUrl,
           ...(nextBtns ? { ctaButtons: nextBtns } : {})
         }
+      };
+    });
+  };
+
+  const switchPipelineStep = (stepNum) => {
+    const prevStep = formData.activePipelineStep || 1;
+    if (prevStep === stepNum) return;
+    setFormData((prev) => {
+      const updatedSteps = [...(prev.automationSteps || [])];
+      let nextPSnap = prev.step1PurposeSnapshot;
+      let nextCSnap = prev.step1Snapshot;
+
+      const curPurposePack = {
+        objective: prev.objective || '',
+        subHeading: prev.subHeading || '',
+        ctaText: prev.ctaText || '',
+        destinationUrl: prev.destinationUrl || '',
+        ctaButtons: prev.ctaButtons || [],
+        hasCoupon: Boolean(prev.hasCoupon),
+        step3Payload: prev.step3Payload || {}
+      };
+      const curCreativePack = {
+        selectedEmailTemplateId: prev.selectedEmailTemplateId || '',
+        selectedWhatsAppTemplateId: prev.selectedWhatsAppTemplateId || '',
+        emailSubject: prev.emailSubject || '',
+        emailPreviewText: prev.emailPreviewText || '',
+        emailHtml: generatedEmailHtml || '',
+        customCreative: prev.customCreative || { ...DEFAULT_EXECUTIVE_CREATIVE },
+        templateMode: prev.templateMode || 'custom'
+      };
+
+      if (prevStep === 1) {
+        nextPSnap = curPurposePack;
+        nextCSnap = curCreativePack;
+      } else {
+        const pIdx = prevStep - 2;
+        updatedSteps[pIdx] = {
+          ...(updatedSteps[pIdx] || { step_order: prevStep }),
+          purpose: curPurposePack.objective,
+          sub_heading: curPurposePack.subHeading,
+          cta_text: curPurposePack.ctaText,
+          destination_url: curPurposePack.destinationUrl,
+          cta_buttons: curPurposePack.ctaButtons,
+          has_coupon: curPurposePack.hasCoupon,
+          step3_payload: curPurposePack.step3Payload,
+          email_template_id: curCreativePack.selectedEmailTemplateId || null,
+          whatsapp_template_id: curCreativePack.selectedWhatsAppTemplateId || null,
+          email_subject: curCreativePack.emailSubject,
+          email_preview_text: curCreativePack.emailPreviewText,
+          email_html_content: curCreativePack.emailHtml,
+          custom_creative: curCreativePack.customCreative,
+          template_mode: curCreativePack.templateMode
+        };
+      }
+
+      if (stepNum === 1) {
+        const s1P = nextPSnap || curPurposePack;
+        const s1C = nextCSnap || curCreativePack;
+        return {
+          ...prev,
+          activePipelineStep: 1,
+          step1PurposeSnapshot: nextPSnap,
+          step1Snapshot: nextCSnap,
+          automationSteps: updatedSteps,
+          objective: s1P.objective || prev.objective,
+          subHeading: s1P.subHeading || '',
+          ctaText: s1P.ctaText || '',
+          destinationUrl: s1P.destinationUrl || '',
+          ctaButtons: s1P.ctaButtons || [],
+          hasCoupon: Boolean(s1P.hasCoupon),
+          step3Payload: s1P.step3Payload || {},
+          selectedEmailTemplateId: s1C.selectedEmailTemplateId || '',
+          selectedWhatsAppTemplateId: s1C.selectedWhatsAppTemplateId || '',
+          emailSubject: s1C.emailSubject || '',
+          emailPreviewText: s1C.emailPreviewText || '',
+          customCreative: s1C.customCreative || { ...DEFAULT_EXECUTIVE_CREATIVE },
+          templateMode: s1C.templateMode || 'custom'
+        };
+      }
+
+      const tIdx = stepNum - 2;
+      const targetObj = updatedSteps[tIdx] || {};
+      const targetPurpose = targetObj.purpose || '';
+      const pDoc = targetPurpose ? (purposeConfigs.find((p) => p.purpose_id === targetPurpose) || null) : null;
+      const targetSub = targetObj.sub_heading !== undefined ? targetObj.sub_heading : (pDoc?.default_sub_heading || '');
+      const cleanDraft = targetObj.custom_creative
+        ? null
+        : applyPurposeSubHeadingToDraft(targetPurpose, targetSub, { customCreative: { ...DEFAULT_EXECUTIVE_CREATIVE } });
+
+      return {
+        ...prev,
+        activePipelineStep: stepNum,
+        step1PurposeSnapshot: nextPSnap,
+        step1Snapshot: nextCSnap,
+        automationSteps: updatedSteps,
+        objective: targetPurpose,
+        subHeading: targetSub,
+        ctaText: targetObj.cta_text !== undefined ? targetObj.cta_text : (pDoc?.default_cta || ''),
+        destinationUrl: targetObj.destination_url !== undefined ? targetObj.destination_url : (pDoc?.destination_url || ''),
+        ctaButtons: targetObj.cta_buttons !== undefined ? targetObj.cta_buttons : (pDoc?.cta_buttons || []),
+        hasCoupon: targetObj.has_coupon !== undefined ? Boolean(targetObj.has_coupon) : false,
+        step3Payload: targetObj.step3_payload || {},
+        selectedEmailTemplateId: targetObj.email_template_id ? String(targetObj.email_template_id) : '',
+        selectedWhatsAppTemplateId: targetObj.whatsapp_template_id ? String(targetObj.whatsapp_template_id) : '',
+        emailSubject: targetObj.email_subject !== undefined ? targetObj.email_subject : (cleanDraft?.emailSubject || ''),
+        emailPreviewText: targetObj.email_preview_text || '',
+        customCreative: targetObj.custom_creative || cleanDraft?.customCreative || { ...DEFAULT_EXECUTIVE_CREATIVE },
+        templateMode: targetObj.template_mode || (targetObj.email_template_id || targetObj.whatsapp_template_id ? 'preset' : 'custom')
       };
     });
   };
@@ -1389,11 +1664,21 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
       const payload = {
         campaign_name: formData.campaignName.trim(),
         campaign_type: ch,
-        campaign_objective: formData.objective,
-        sub_heading: formData.subHeading || null,
-        call_to_action: formData.ctaText || null,
-        cta_buttons: resolvedCtaBtns,
-        step3_payload: formData.step3Payload || {},
+        campaign_objective: (formData.isMultiStepAutomation && (formData.activePipelineStep || 1) >= 2 && formData.step1PurposeSnapshot)
+          ? formData.step1PurposeSnapshot.objective
+          : formData.objective,
+        sub_heading: ((formData.isMultiStepAutomation && (formData.activePipelineStep || 1) >= 2 && formData.step1PurposeSnapshot)
+          ? formData.step1PurposeSnapshot.subHeading
+          : formData.subHeading) || null,
+        call_to_action: ((formData.isMultiStepAutomation && (formData.activePipelineStep || 1) >= 2 && formData.step1PurposeSnapshot)
+          ? formData.step1PurposeSnapshot.ctaText
+          : formData.ctaText) || null,
+        cta_buttons: (formData.isMultiStepAutomation && (formData.activePipelineStep || 1) >= 2 && formData.step1PurposeSnapshot?.ctaButtons?.length)
+          ? formData.step1PurposeSnapshot.ctaButtons
+          : resolvedCtaBtns,
+        step3_payload: (formData.isMultiStepAutomation && (formData.activePipelineStep || 1) >= 2 && formData.step1PurposeSnapshot)
+          ? (formData.step1PurposeSnapshot.step3Payload || {})
+          : (formData.step3Payload || {}),
         assigned_manager: /^[a-f\d]{24}$/i.test(String(formData.assigned_manager)) ? formData.assigned_manager : null,
         owner_name: formData.owner?.trim() || 'Ravi Harsoda',
         owner_email: formData.owner_email?.trim() || 'ravi.s@sunnovative.com',
@@ -1402,24 +1687,92 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
         status: mode === 'scheduled' ? 'scheduled' : 'draft',
         launch_immediately: mode === 'launch',
         start_date: startDateIso,
-        send_mode: formData.repeatFrequency === 'once' ? 'one_time' : 'recurring',
+        send_mode: formData.enableRecurringSchedule && formData.repeatFrequency !== 'once' ? 'recurring' : 'one_time',
         repeat_frequency: ['daily', 'weekly', 'monthly'].includes(formData.repeatFrequency) ? formData.repeatFrequency : 'weekly',
+        repeat_day: formData.repeatDay || 'Monday',
         send_time: formData.repeatTime || '10:30',
+        followup_rules: formData.enableAutoFollowUp
+          ? [{
+              condition: ['epc_onboarding', 'lead_generation', 'store_visits'].includes(formData.objective)
+                ? 'form_not_submitted'
+                : 'clicked_no_cart',
+              delay_days: formData.followUpDelayUnit === 'hours'
+                ? Math.max(0.1, Number(formData.followUpDelayValue || 24) / 24)
+                : Number(formData.followUpDelayValue || 2),
+              channel: ch === 'whatsapp' ? 'whatsapp' : 'email',
+              is_active: true
+            }]
+          : [],
         stop_on_purchase: Boolean(formData.stopOnGoalAchievement),
         stop_on_target_reached: Boolean(formData.stopOnGoalAchievement),
-        destination_url: formData.destinationUrl || 'https://solarkits.in',
+        suppress_if_goal_completed: Boolean(formData.stopOnGoalAchievement),
+        goal_event: formData.goalEvent || 'none',
+        automation_steps: (() => {
+          const steps = Array.isArray(formData.automationSteps) ? [...formData.automationSteps] : [];
+          if (formData.isMultiStepAutomation && (formData.activePipelineStep || 1) >= 2) {
+            const curIdx = (formData.activePipelineStep || 2) - 2;
+            const curObj = steps[curIdx] || { step_order: curIdx + 2 };
+            steps[curIdx] = {
+              ...curObj,
+              purpose: formData.objective || curObj.purpose || '',
+              sub_heading: formData.subHeading || '',
+              cta_text: formData.ctaText || '',
+              destination_url: formData.destinationUrl || '',
+              step3_payload: formData.step3Payload || {},
+              email_template_id: /^[a-f\d]{24}$/i.test(String(formData.selectedEmailTemplateId)) ? formData.selectedEmailTemplateId : null,
+              whatsapp_template_id: /^[a-f\d]{24}$/i.test(String(formData.selectedWhatsAppTemplateId)) ? formData.selectedWhatsAppTemplateId : null,
+              email_subject: resolvedEmailSubject,
+              email_html_content: resolvedEmailHtml
+            };
+          }
+          return steps;
+        })(),
+        purpose: (formData.isMultiStepAutomation && (formData.activePipelineStep || 1) >= 2 && formData.step1PurposeSnapshot)
+          ? formData.step1PurposeSnapshot.objective
+          : (formData.objective || 'epc_onboarding'),
+        destination_url: ((formData.isMultiStepAutomation && (formData.activePipelineStep || 1) >= 2 && formData.step1PurposeSnapshot)
+          ? formData.step1PurposeSnapshot.destinationUrl
+          : formData.destinationUrl) || 'https://solarkits.in',
         email_sender_id: /^[a-f\d]{24}$/i.test(String(formData.email_sender_id)) ? formData.email_sender_id : null,
         whatsapp_sender_id: /^[a-f\d]{24}$/i.test(String(formData.whatsapp_sender_id)) ? formData.whatsapp_sender_id : null,
-        email_template_id: /^[a-f\d]{24}$/i.test(String(formData.selectedEmailTemplateId)) ? formData.selectedEmailTemplateId : null,
-        whatsapp_template_id: /^[a-f\d]{24}$/i.test(String(formData.selectedWhatsAppTemplateId)) ? formData.selectedWhatsAppTemplateId : null,
+        email_template_id: (() => {
+          const id = (formData.isMultiStepAutomation && (formData.activePipelineStep || 1) >= 2 && formData.step1Snapshot)
+            ? formData.step1Snapshot.selectedEmailTemplateId
+            : formData.selectedEmailTemplateId;
+          return /^[a-f\d]{24}$/i.test(String(id)) ? id : null;
+        })(),
+        whatsapp_template_id: (() => {
+          const id = (formData.isMultiStepAutomation && (formData.activePipelineStep || 1) >= 2 && formData.step1Snapshot)
+            ? formData.step1Snapshot.selectedWhatsAppTemplateId
+            : formData.selectedWhatsAppTemplateId;
+          return /^[a-f\d]{24}$/i.test(String(id)) ? id : null;
+        })(),
         wa_language_mode: formData.wa_language_mode || 'fixed',
         wa_state_language_map: formData.wa_state_language_map || {},
-        email_subject: resolvedEmailSubject,
-        email_html_content: resolvedEmailHtml,
-        email_subject_override: resolvedEmailSubject,
-        email_html_override: resolvedEmailHtml,
-        whatsapp_body_override: formData.selectedWhatsAppTemplateId ? null : (formData.customCreative?.whatsapp?.body || null),
+        email_subject: (formData.isMultiStepAutomation && (formData.activePipelineStep || 1) >= 2 && formData.step1Snapshot)
+          ? formData.step1Snapshot.emailSubject
+          : resolvedEmailSubject,
+        email_html_content: (formData.isMultiStepAutomation && (formData.activePipelineStep || 1) >= 2 && formData.step1Snapshot)
+          ? formData.step1Snapshot.emailHtml
+          : resolvedEmailHtml,
+        email_subject_override: (formData.isMultiStepAutomation && (formData.activePipelineStep || 1) >= 2 && formData.step1Snapshot)
+          ? formData.step1Snapshot.emailSubject
+          : resolvedEmailSubject,
+        email_html_override: (formData.isMultiStepAutomation && (formData.activePipelineStep || 1) >= 2 && formData.step1Snapshot)
+          ? formData.step1Snapshot.emailHtml
+          : resolvedEmailHtml,
+        whatsapp_body_override: (() => {
+          if (formData.isMultiStepAutomation && (formData.activePipelineStep || 1) >= 2 && formData.step1Snapshot) {
+            return formData.step1Snapshot.selectedWhatsAppTemplateId
+              ? null
+              : (formData.step1Snapshot.customCreative?.whatsapp?.body || null);
+          }
+          return formData.selectedWhatsAppTemplateId ? null : (formData.customCreative?.whatsapp?.body || null);
+        })(),
         coupon_offer_id: couponOfferId,
+        target_cluster_ids: (clustersList || [])
+          .filter((c) => formData.selectedClusterIds.includes(c.cluster_code) || formData.selectedClusterIds.includes(c.id) || formData.selectedClusterIds.includes(String(c._id)))
+          .map((c) => String(c._id || c.id)),
         coupon_code: formData.hasCoupon && formData.couponCode ? formData.couponCode.trim().toUpperCase() : null,
         target_leads: Number(formData.targetLeads || 0),
         target_conversions: isEpcSignupGoal ? Number(formData.targetEpcSignups || 0) : Number(formData.targetKitCount || 0),
@@ -1447,7 +1800,8 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
       const apiCode = err?.response?.data?.code;
       const errMsg = extractApiError(err, 'Failed to save/launch campaign');
       if (apiCode === 'PANEL_QUOTA_EXHAUSTED') {
-        setQuotaExhaustedModal({ open: true, message: errMsg });
+        const quotaChannel = err?.response?.data?.quota?.channel || err?.response?.data?.channel || 'email';
+        setQuotaExhaustedModal({ open: true, message: errMsg, channel: quotaChannel });
       }
       setSubmitError(errMsg);
     } finally {
@@ -1802,6 +2156,135 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
               )}
             </div>
           </div>
+
+          {/* Step 1: Automation Mode Selection (Single vs Multi-Step Pipeline) */}
+          <div className="bg-gradient-to-r from-emerald-50/70 to-teal-50/50 dark:from-slate-800 dark:to-slate-800 p-5 rounded-2xl border border-emerald-200 dark:border-emerald-800/60 shadow-xs space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Campaign Mode: Single Blast vs Multi-Step Automation
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Decide here if this campaign runs once or as a linked Multi-Step Automation Pipeline (Step 3 &amp; Step 4 will adapt per step).
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setFormData((prev) => ({ ...prev, isMultiStepAutomation: false, activePipelineStep: 1 }))}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold border cursor-pointer transition ${
+                    !formData.isMultiStepAutomation
+                      ? 'bg-indigo-600 text-white border-indigo-600'
+                      : 'bg-white dark:bg-slate-900 text-slate-600 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  Single Campaign
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFormData((prev) => {
+                      const count = prev.automationStepCount || 2;
+                      const needed = count - 1;
+                      const nextSteps = Array.from({ length: needed }, (_, i) => {
+                        const ord = i + 2;
+                        return prev.automationSteps?.[i] || {
+                          step_order: ord,
+                          step_name: `Step ${ord} Follow-up`,
+                          purpose: '',
+                          channel: prev.channel === 'WHATSAPP' ? 'whatsapp' : 'email',
+                          required_previous_step_event: ord === 2 ? 'cta_clicked' : 'add_to_cart',
+                          delay_minutes: 60,
+                          email_template_id: null,
+                          whatsapp_template_id: null,
+                          email_subject: '',
+                          email_html_content: '',
+                          is_active: true
+                        };
+                      });
+                      return { ...prev, isMultiStepAutomation: true, automationStepCount: count, automationSteps: nextSteps, activePipelineStep: 1 };
+                    });
+                  }}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold border cursor-pointer transition ${
+                    formData.isMultiStepAutomation
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-white dark:bg-slate-900 text-slate-600 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  Multi-Step Automation Pipeline
+                </button>
+              </div>
+            </div>
+
+            {formData.isMultiStepAutomation && (() => {
+              const updateStepCount = (rawCnt) => {
+                const cnt = Math.max(2, Number(rawCnt) || 2);
+                setFormData((prev) => {
+                  const needed = cnt - 1;
+                  const nextSteps = Array.from({ length: needed }, (_, i) => {
+                    const ord = i + 2;
+                    return prev.automationSteps?.[i] || {
+                      step_order: ord,
+                      step_name: `Step ${ord} Follow-up`,
+                      purpose: '',
+                      channel: prev.channel === 'WHATSAPP' ? 'whatsapp' : 'email',
+                      required_previous_step_event: ord === 2 ? 'cta_clicked' : 'add_to_cart',
+                      delay_value: 60,
+                      delay_unit: 'minutes',
+                      delay_minutes: 60,
+                      trigger_time_mode: 'any',
+                      trigger_time_hhmm: '10:00',
+                      email_template_id: null,
+                      whatsapp_template_id: null,
+                      email_subject: '',
+                      email_html_content: '',
+                      is_active: true
+                    };
+                  });
+                  return {
+                    ...prev,
+                    automationStepCount: cnt,
+                    automationSteps: nextSteps,
+                    activePipelineStep: Math.min(prev.activePipelineStep || 1, cnt)
+                  };
+                });
+              };
+              return (
+              <div className="pt-2 border-t border-emerald-200/70 dark:border-emerald-800/50 flex flex-wrap items-center gap-3">
+                <span className="text-xs font-bold text-slate-700 dark:text-slate-200">Total Automation Steps:</span>
+                <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1">
+                  <button
+                    type="button"
+                    onClick={() => updateStepCount((formData.automationStepCount || 2) - 1)}
+                    className="w-6 h-6 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold text-xs hover:bg-slate-200 cursor-pointer"
+                    title="Decrease Steps"
+                  >
+                    -
+                  </button>
+                  <input
+                    type="number"
+                    min="2"
+                    value={formData.automationStepCount || 2}
+                    onChange={(e) => updateStepCount(e.target.value)}
+                    className="w-14 text-center text-xs font-bold bg-transparent text-slate-800 dark:text-white focus:outline-hidden"
+                    title="Enter any number of automation steps (minimum 2)"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => updateStepCount((formData.automationStepCount || 2) + 1)}
+                    className="w-6 h-6 rounded bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 font-bold text-xs hover:bg-emerald-200 cursor-pointer"
+                    title="Add Step"
+                  >
+                    +
+                  </button>
+                </div>
+                <span className="text-[11px] text-emerald-700 dark:text-emerald-300 font-medium">
+                  Enter any step count (e.g. 2, 5, 10) — Step 3 &amp; Step 4 will let you configure Purpose, Trigger, Timer &amp; Templates for each step.
+                </span>
+              </div>
+              );
+            })()}
+          </div>
         </div>
       )}
 
@@ -1835,6 +2318,9 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
               <div className="w-full flex justify-center overflow-hidden border border-slate-100 dark:border-slate-700/60 rounded-xl bg-slate-50/50 dark:bg-slate-900/30 p-2">
                 <IndiaTargetingMap
                   selectedStates={formData.selectedStates}
+            selectedClusterIds={(clustersList || [])
+              .filter((c) => formData.selectedClusterIds.includes(c.cluster_code) || formData.selectedClusterIds.includes(c.id) || formData.selectedClusterIds.includes(String(c._id)))
+              .map((c) => String(c._id || c.id))}
                   onToggleState={handleToggleState}
                 />
               </div>
@@ -1909,6 +2395,57 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                 </div>
               </div>
 
+              {/* 1B. LOCATION CATEGORY (URBAN / RURAL) & PIN CODE FILTERS */}
+              <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-extrabold text-slate-800 dark:text-slate-100">
+                      EPC Location Category &amp; PIN Code Filter
+                    </div>
+                    <p className="text-[11px] text-slate-500">
+                      Filter audience by Urban / Rural / Mixed / Unclassified classification or specific PIN codes (marketing consent still applies).
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {[
+                      { k: 'urban', label: 'Urban EPCs' },
+                      { k: 'rural', label: 'Rural EPCs' },
+                      { k: 'mixed', label: 'Mixed' },
+                      { k: 'unclassified', label: 'Unclassified' }
+                    ].map((opt) => {
+                      const active = (formData.locationCategories || []).includes(opt.k);
+                      return (
+                        <button
+                          key={opt.k}
+                          type="button"
+                          onClick={() =>
+                            setFormData((p) => {
+                              const curr = p.locationCategories || [];
+                              const next = curr.includes(opt.k) ? curr.filter((x) => x !== opt.k) : [...curr, opt.k];
+                              return { ...p, locationCategories: next };
+                            })
+                          }
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition ${
+                            active
+                              ? 'bg-indigo-600 text-white border-indigo-600'
+                              : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <input
+                  type="text"
+                  value={formData.selectedPincodesText || ''}
+                  onChange={(e) => setFormData((p) => ({ ...p, selectedPincodesText: e.target.value }))}
+                  placeholder="Optional PIN codes (comma-separated, e.g. 302001, 411001, 560001)"
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100"
+                />
+              </div>
+
               {/* 2. TARGET CLUSTERS IN SELECTED STATES */}
               <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs space-y-3">
                 {Array.isArray(formData.selectedDistricts) && formData.selectedDistricts.length > 0 && (
@@ -1969,33 +2506,158 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                       const cstate = c.state_name || c.state;
                       const cwh = c.warehouse_name || c.warehouseName || c.warehouse_code || c.warehouseCode;
                       const checked = formData.selectedClusterIds.includes(cid);
+                      const clusterDists = Array.isArray(c.districts) ? c.districts : [];
+                      const isDistExpanded = expandedClusterDistrictId === cid;
+                      const selectedInCluster = clusterDists.filter((d) => (formData.selectedDistricts || []).includes(d.name));
+
+                      const applyClusterAreaMode = (mode) => {
+                        const targetNames = clusterDists
+                          .filter((d) => mode === 'all' || (d.area_type || 'unassigned') === mode)
+                          .map((d) => d.name);
+                        const allClusterNames = new Set(clusterDists.map((d) => d.name));
+                        setFormData((prev) => {
+                          const nextClusterIds = prev.selectedClusterIds.includes(cid)
+                            ? prev.selectedClusterIds
+                            : [...prev.selectedClusterIds, cid];
+                          const otherDists = (prev.selectedDistricts || []).filter((nm) => !allClusterNames.has(nm));
+                          return {
+                            ...prev,
+                            selectedClusterIds: nextClusterIds,
+                            selectedDistricts: Array.from(new Set([...otherDists, ...targetNames]))
+                          };
+                        });
+                      };
 
                       return (
                         <div
                           key={cid}
-                          onClick={() => handleToggleCluster(cid)}
-                          className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between ${checked
+                          className={`rounded-xl border transition-all ${checked
                             ? 'bg-indigo-50/80 dark:bg-indigo-950/50 border-indigo-500 text-indigo-900 dark:text-indigo-100 shadow-2xs'
                             : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:border-slate-300'
                             }`}
                         >
-                          <div className="flex items-center gap-3">
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => { }}
-                              className="rounded-sm text-indigo-600 cursor-pointer"
-                            />
-                            <div>
-                              <p className="text-xs font-bold">{cname}</p>
-                              <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-                                State: <strong className="text-slate-700 dark:text-slate-300">{cstate}</strong> • Depot: {cwh}
-                              </p>
+                          <div
+                            onClick={() => handleToggleCluster(cid)}
+                            className="p-3 cursor-pointer flex flex-wrap items-center justify-between gap-2"
+                          >
+                            <div className="flex items-center gap-3">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => { }}
+                                className="rounded-sm text-indigo-600 cursor-pointer"
+                              />
+                              <div>
+                                <p className="text-xs font-bold">{cname}</p>
+                                <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                  State: <strong className="text-slate-700 dark:text-slate-300">{cstate}</strong> • Depot: {cwh} • Districts: <strong>{clusterDists.length}</strong>
+                                  {selectedInCluster.length > 0 && (
+                                    <span className="ml-1 text-teal-600 font-bold">({selectedInCluster.length} targeted)</span>
+                                  )}
+                                </p>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              {clusterDists.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setExpandedClusterDistrictId(isDistExpanded ? null : cid);
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-indigo-100 text-[10px] font-bold text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-600 cursor-pointer"
+                                >
+                                  {isDistExpanded ? 'Hide Districts ▲' : `Select Districts (${clusterDists.length}) ▼`}
+                                </button>
+                              )}
+                              <span className="text-[10px] font-mono font-bold bg-slate-100 dark:bg-slate-700 px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-600">
+                                {cid}
+                              </span>
                             </div>
                           </div>
-                          <span className="text-[10px] font-mono font-bold bg-slate-100 dark:bg-slate-700 px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-600">
-                            {cid}
-                          </span>
+
+                          {isDistExpanded && clusterDists.length > 0 && (
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              className="px-3 pb-3 pt-2 border-t border-slate-200/70 dark:border-slate-700/70 space-y-2 bg-white/70 dark:bg-slate-900/40 rounded-b-xl"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                <span className="text-[10px] font-bold uppercase text-slate-500">
+                                  Filter / Target Districts in {cname}:
+                                </span>
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => applyClusterAreaMode('rural')}
+                                    className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer"
+                                  >
+                                    Rural Only ({clusterDists.filter((d) => d.area_type === 'rural').length})
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => applyClusterAreaMode('urban')}
+                                    className="px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold cursor-pointer"
+                                  >
+                                    Urban Only ({clusterDists.filter((d) => d.area_type === 'urban').length})
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => applyClusterAreaMode('all')}
+                                    className="px-2 py-0.5 rounded bg-slate-600 hover:bg-slate-700 text-white text-[10px] font-bold cursor-pointer"
+                                  >
+                                    All ({clusterDists.length})
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 max-h-40 overflow-y-auto">
+                                {clusterDists.map((d) => {
+                                  const isDistSelected = (formData.selectedDistricts || []).includes(d.name);
+                                  return (
+                                    <label
+                                      key={d.id || d.name}
+                                      className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] cursor-pointer ${
+                                        isDistSelected
+                                          ? 'bg-teal-50 dark:bg-teal-950/40 border-teal-500 text-teal-900 dark:text-teal-100 font-bold'
+                                          : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                                      }`}
+                                    >
+                                      <div className="flex items-center gap-1.5 truncate">
+                                        <input
+                                          type="checkbox"
+                                          checked={isDistSelected}
+                                          onChange={() => {
+                                            setFormData((prev) => {
+                                              const curr = prev.selectedDistricts || [];
+                                              const nextDists = curr.includes(d.name)
+                                                ? curr.filter((nm) => nm !== d.name)
+                                                : [...curr, d.name];
+                                              const nextClusters = prev.selectedClusterIds.includes(cid)
+                                                ? prev.selectedClusterIds
+                                                : [...prev.selectedClusterIds, cid];
+                                              return { ...prev, selectedClusterIds: nextClusters, selectedDistricts: nextDists };
+                                            });
+                                          }}
+                                          className="accent-teal-600"
+                                        />
+                                        <span className="truncate">{d.name}</span>
+                                      </div>
+                                      <span
+                                        className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0 ${
+                                          d.area_type === 'urban'
+                                            ? 'bg-indigo-100 text-indigo-800'
+                                            : d.area_type === 'rural'
+                                            ? 'bg-emerald-100 text-emerald-800'
+                                            : 'bg-slate-100 text-slate-500'
+                                        }`}
+                                      >
+                                        {d.area_type === 'urban' ? 'Urban' : d.area_type === 'rural' ? 'Rural' : 'Unmarked'}
+                                      </span>
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
                         </div>
                       );
                     })
@@ -2275,7 +2937,7 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                     {(formData.selectedGroupNames || []).length > 0 && (
                       <button
                         type="button"
-                        onClick={() => setFormData((prev) => ({ ...prev, selectedGroupNames: [] }))}
+                        onClick={handleClearGroupNames}
                         className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200 cursor-pointer shrink-0"
                       >
                         Clear Groups ({formData.selectedGroupNames.length})
@@ -2603,26 +3265,55 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                       <span className="font-bold text-slate-200">
                         Live Matching EPCs &amp; Leads Preview (Showing {(audiencePreview?.sample_preview || []).length.toLocaleString('en-IN')} of {audienceCalculation.deduplicatedTotal.toLocaleString('en-IN')})
                       </span>
-                      <div className="flex flex-wrap items-center gap-1">
-                        {[
-                          { id: 'all', label: 'All' },
-                          { id: 'whatsapp', label: 'Has Phone (WA)' },
-                          { id: 'email', label: 'Has Email' },
-                          { id: 'both', label: 'Both' }
-                        ].map((f) => (
-                          <button
-                            key={f.id}
-                            type="button"
-                            onClick={() => setAudienceChannelFilter(f.id)}
-                            className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
-                              audienceChannelFilter === f.id
-                                ? 'bg-emerald-500 text-slate-950'
-                                : 'bg-slate-700 text-slate-300 hover:bg-slate-600'
-                            }`}
-                          >
-                            {f.label}
-                          </button>
-                        ))}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-1">
+                          {[
+                            { id: 'all', label: 'All Tiers' },
+                            { id: 'experienced', label: 'Verified: Experienced (>1 Yr)' },
+                            { id: 'new', label: 'Verified: New (<1 Yr)' }
+                          ].map((ef) => (
+                            <button
+                              key={ef.id}
+                              type="button"
+                              onClick={() => {
+                                setAudienceVerifiedExpFilter(ef.id);
+                                setFormData((prev) => ({
+                                  ...prev,
+                                  verifiedExperience: ef.id,
+                                  ...(ef.id !== 'all' ? { audienceGroups: { ...prev.audienceGroups, verified: true } } : {})
+                                }));
+                              }}
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                                (formData.verifiedExperience || audienceVerifiedExpFilter) === ef.id
+                                  ? 'bg-amber-400 text-slate-950'
+                                  : 'bg-slate-700 text-slate-300 hover:bg-slate-600'
+                              }`}
+                            >
+                              {ef.label}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1">
+                          {[
+                            { id: 'all', label: 'All' },
+                            { id: 'whatsapp', label: 'Has Phone (WA)' },
+                            { id: 'email', label: 'Has Email' },
+                            { id: 'both', label: 'Both' }
+                          ].map((f) => (
+                            <button
+                              key={f.id}
+                              type="button"
+                              onClick={() => setAudienceChannelFilter(f.id)}
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                                audienceChannelFilter === f.id
+                                  ? 'bg-emerald-500 text-slate-950'
+                                  : 'bg-slate-700 text-slate-300 hover:bg-slate-600'
+                              }`}
+                            >
+                              {f.label}
+                            </button>
+                          ))}
+                        </div>
                       </div>
                     </div>
                     {previewLoading ? (
@@ -2650,6 +3341,9 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                           <tbody className="divide-y divide-slate-700/70 text-slate-200">
                             {(audiencePreview?.sample_preview || [])
                               .filter((rec) => {
+                                if (audienceVerifiedExpFilter !== 'all' && rec.verified_experience !== audienceVerifiedExpFilter) {
+                                  return false;
+                                }
                                 const hasE = Boolean(rec.email && String(rec.email).includes('@'));
                                 const hasP = String(rec.phone || '').replace(/\D/g, '').length >= 10;
                                 if (audienceChannelFilter === 'whatsapp') return hasP;
@@ -2705,6 +3399,15 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                                     <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-200 text-[10px] font-semibold">
                                       {rec.epc_tier || (rec.is_buyer ? 'Buyer EPC' : rec.is_verified ? 'Verified EPC' : 'Registered EPC')}
                                     </span>
+                                    {rec.verified_experience && (
+                                      <span className={`ml-1 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                                        rec.verified_experience === 'experienced'
+                                          ? 'bg-emerald-500/20 text-emerald-300'
+                                          : 'bg-amber-500/20 text-amber-300'
+                                      }`}>
+                                        {rec.verified_experience === 'experienced' ? 'Exp (>1Yr)' : 'New (<1Yr)'}
+                                      </span>
+                                    )}
                                   </td>
                                   <td className="py-1.5 px-2.5 truncate max-w-[130px]">
                                     {[rec.district_name, rec.state_name].filter(Boolean).join(', ') || '—'}
@@ -2749,6 +3452,161 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
             </a>
           </div>
 
+          {formData.isMultiStepAutomation && (
+            <div className="p-4 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  {Array.from({ length: formData.automationStepCount || 2 }, (_, idx) => idx + 1).map((stepNum) => (
+                    <button
+                      key={stepNum}
+                      type="button"
+                      onClick={() => switchPipelineStep(stepNum)}
+                      className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition ${
+                        (formData.activePipelineStep || 1) === stepNum
+                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                          : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      Pipeline Step {stepNum} {stepNum === 1 ? '(Initial)' : ''}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-bold uppercase text-emerald-800 dark:text-emerald-300">Goal Event:</span>
+                  <select
+                    value={formData.goalEvent || 'none'}
+                    onChange={(e) => setFormData((prev) => ({ ...prev, goalEvent: e.target.value }))}
+                    className="px-3 py-1.5 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 text-xs font-bold"
+                  >
+                    <option value="none">None (Standard Purchase Stop)</option>
+                    <option value="epc_signup">EPC Signup Completed</option>
+                    <option value="store_visit">Store Visited</option>
+                    <option value="add_to_cart">Added Kit to Cart</option>
+                    <option value="order_completed">Order Completed</option>
+                    <option value="form_submitted">Lead Form Submitted</option>
+                    <option value="cta_clicked">Any CTA Clicked</option>
+                  </select>
+                </div>
+              </div>
+
+              {(formData.activePipelineStep || 1) >= 2 && (() => {
+                const idx = (formData.activePipelineStep || 2) - 2;
+                const stepObj = formData.automationSteps?.[idx] || {};
+                const updateStep = (patch) => {
+                  const updated = [...(formData.automationSteps || [])];
+                  updated[idx] = { ...stepObj, step_order: idx + 2, ...patch };
+                  setFormData((prev) => ({ ...prev, automationSteps: updated }));
+                };
+                const delayUnit = stepObj.delay_unit || 'minutes';
+                const delayValue = stepObj.delay_value ?? (
+                  delayUnit === 'days'
+                    ? Math.round((stepObj.delay_minutes ?? 60) / 1440)
+                    : delayUnit === 'hours'
+                    ? Math.round((stepObj.delay_minutes ?? 60) / 60)
+                    : (stepObj.delay_minutes ?? 60)
+                );
+                const computeDelayMinutes = (val, unit) => {
+                  const num = Math.max(0, Number(val || 0));
+                  if (unit === 'days') return num * 1440;
+                  if (unit === 'hours') return num * 60;
+                  return num;
+                };
+                const timeMode = stepObj.trigger_time_mode || 'any';
+                return (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-emerald-200 dark:border-emerald-800/50 text-xs">
+                    <div>
+                      <label className="block font-bold mb-1 uppercase text-[10px]">Trigger Condition</label>
+                      <select
+                        value={stepObj.required_previous_step_event || 'cta_clicked'}
+                        onChange={(e) => updateStep({ required_previous_step_event: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
+                      >
+                        <option value="cta_clicked">After: CTA Clicked</option>
+                        <option value="store_visit">After: Store Visit</option>
+                        <option value="add_to_cart">After: Add to Cart</option>
+                        <option value="epc_signup">After: EPC Signup</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-bold mb-1 uppercase text-[10px]">Step Channel</label>
+                      <select
+                        value={stepObj.channel || 'email'}
+                        onChange={(e) => updateStep({ channel: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
+                      >
+                        <option value="email">Email</option>
+                        <option value="whatsapp">WhatsApp</option>
+                        <option value="both">Both (Email + WhatsApp)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-bold mb-1 uppercase text-[10px]">Delay Timer (Min / Hrs / Days)</label>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="number"
+                          min="0"
+                          value={delayValue}
+                          onChange={(e) => {
+                            const val = Math.max(0, Number(e.target.value || 0));
+                            updateStep({
+                              delay_value: val,
+                              delay_unit: delayUnit,
+                              delay_minutes: computeDelayMinutes(val, delayUnit)
+                            });
+                          }}
+                          className="w-20 px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
+                        />
+                        <select
+                          value={delayUnit}
+                          onChange={(e) => {
+                            const nextUnit = e.target.value;
+                            updateStep({
+                              delay_value: delayValue,
+                              delay_unit: nextUnit,
+                              delay_minutes: computeDelayMinutes(delayValue, nextUnit)
+                            });
+                          }}
+                          className="flex-1 px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
+                        >
+                          <option value="minutes">Minutes</option>
+                          <option value="hours">Hours</option>
+                          <option value="days">Days</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block font-bold mb-1 uppercase text-[10px]">Day / Night / Time Trigger (IST)</label>
+                      <div className="flex gap-1.5">
+                        <select
+                          value={timeMode}
+                          onChange={(e) => {
+                            const nextMode = e.target.value;
+                            const defaultTime = nextMode === 'day' ? '10:00' : nextMode === 'night' ? '20:30' : (stepObj.trigger_time_hhmm || '10:00');
+                            updateStep({ trigger_time_mode: nextMode, trigger_time_hhmm: defaultTime });
+                          }}
+                          className="flex-1 px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
+                        >
+                          <option value="any">Anytime (After Delay)</option>
+                          <option value="day">Day Time (10:00 AM)</option>
+                          <option value="night">Night Time (08:30 PM)</option>
+                          <option value="specific_time">Specific Time</option>
+                        </select>
+                        {timeMode !== 'any' && (
+                          <input
+                            type="time"
+                            value={stepObj.trigger_time_hhmm || (timeMode === 'night' ? '20:30' : '10:00')}
+                            onChange={(e) => updateStep({ trigger_time_hhmm: e.target.value })}
+                            className="w-26 px-2 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold"
+                          />
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
             <div>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5 uppercase tracking-wider">
@@ -2761,6 +3619,9 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
               >
                 {epcPurposes.length === 0 && (
                   <option value="">No EPC purposes loaded — check Admin Settings</option>
+                )}
+                {(formData.activePipelineStep || 1) >= 2 && (
+                  <option value="">-- Select Purpose for Step {formData.activePipelineStep} --</option>
                 )}
                 {epcPurposes.map((obj) => (
                   <option key={obj.purpose_id} value={obj.purpose_id}>
@@ -3028,6 +3889,11 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
             })()}
           </div>
 
+          {(formData.activePipelineStep || 1) >= 2 && !formData.objective ? (
+            <div className="p-6 rounded-2xl border border-dashed border-emerald-300 dark:border-emerald-700 bg-emerald-50/40 dark:bg-emerald-900/10 text-center text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+              Select a <strong>Campaign Purpose / Objective</strong> above for <strong>Pipeline Step {formData.activePipelineStep}</strong> to configure its Sub-Heading, CTA, Kits, Coupons &amp; Dynamic Modules.
+            </div>
+          ) : (
           <DynamicStep3PurposeRenderer
             purposeConfig={activePurposeConfig}
             kits={dynamicAreaKits}
@@ -3036,6 +3902,9 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
             warehouses={servingWarehousesDetailed}
             platformLinks={platformLinks}
             selectedStates={formData.selectedStates}
+            selectedClusterIds={(clustersList || [])
+              .filter((c) => formData.selectedClusterIds.includes(c.cluster_code) || formData.selectedClusterIds.includes(c.id) || formData.selectedClusterIds.includes(String(c._id)))
+              .map((c) => String(c._id || c.id))}
             servingWarehouses={formData.servingWarehouses}
             selectedKitIds={formData.selectedKitIds}
             onToggleKit={handleToggleKit}
@@ -3062,7 +3931,36 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
             couponExpiry={formData.couponExpiry}
             singleUsePerEpc={formData.singleUsePerEpc}
             deactivateOnCampaignEnd={formData.deactivateOnCampaignEnd}
-            onUpdateCouponFields={(patch) => setFormData((prev) => ({ ...prev, ...patch }))}
+            onUpdateCouponFields={(patch) =>
+              setFormData((prev) => {
+                const { productsApplicable, ...rest } = patch || {};
+                const next = { ...prev, ...rest };
+                let targetKitIds = prev.selectedKitIds || [];
+                if (Array.isArray(productsApplicable) && productsApplicable.length > 0) {
+                  const availableIds = new Set((dynamicAreaKits || []).map((k) => String(k.id || k._id)));
+                  const matchedIds = productsApplicable.filter((id) => availableIds.has(String(id)));
+                  if (matchedIds.length > 0) {
+                    next.selectedKitIds = matchedIds;
+                    targetKitIds = matchedIds;
+                  }
+                }
+                if (rest.coupon_offer_id) {
+                  const targetKits = (dynamicAreaKits || []).filter((k) => targetKitIds.includes(String(k.id || k._id)));
+                  const maxStoreMoq = targetKits.length > 0
+                    ? Math.max(...targetKits.map((k) => Number(k.moq || 1)))
+                    : 1;
+                  const effectiveMoq = Math.max(Number(rest.minOrderQty || 1), maxStoreMoq);
+                  next.minOrderQty = effectiveMoq;
+                  const updatedMoqs = { ...(prev.kitMoqs || {}) };
+                  targetKits.forEach((kitObj) => {
+                    const kid = String(kitObj.id || kitObj._id);
+                    updatedMoqs[kid] = Math.max(effectiveMoq, Number(kitObj?.moq || 1));
+                  });
+                  next.kitMoqs = updatedMoqs;
+                }
+                return next;
+              })
+            }
             step3Payload={formData.step3Payload}
             onUpdateStep3Field={(key, val) =>
               setFormData((prev) => ({
@@ -3072,19 +3970,21 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
             }
             mode="epc"
           />
-
-
-
-
-
-
-
+          )}
 
         </div>
       )}
 
       {/* STEP 4: Creative & Message Template Studio (WhatsApp & Email) */}
-      {currentStep === 4 && (
+      {currentStep === 4 && (() => {
+        const activeStepObj =
+          formData.isMultiStepAutomation && (formData.activePipelineStep || 1) >= 2
+            ? formData.automationSteps?.[(formData.activePipelineStep || 2) - 2] || {}
+            : null;
+        const activeStepChannel = activeStepObj
+          ? String(activeStepObj.channel || 'email').toUpperCase()
+          : formData.channel;
+        return (
         <div className="space-y-6">
           <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
@@ -3096,8 +3996,8 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
               </p>
             </div>
 
-            {/* If channel is BOTH, allow switching between WhatsApp and Email studios */}
-            {formData.channel === 'BOTH' && (
+            {/* If active step channel is BOTH, allow switching between WhatsApp and Email studios */}
+            {activeStepChannel === 'BOTH' && (
               <div className="flex bg-slate-100 dark:bg-slate-700/60 p-1 rounded-xl">
                 <button
                   type="button"
@@ -3124,6 +4024,40 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
           </div>
 
           {/* MongoDB Saved Templates & Subject Quick Binding */}
+          {formData.isMultiStepAutomation && (
+            <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-emerald-200 dark:border-emerald-800 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {Array.from({ length: formData.automationStepCount || 2 }, (_, idx) => idx + 1).map((stepNum) => (
+                    <button
+                      key={stepNum}
+                      type="button"
+                      onClick={() => switchPipelineStep(stepNum)}
+                      className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition ${
+                        (formData.activePipelineStep || 1) === stepNum
+                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                          : 'bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      Step {stepNum} Template {stepNum === 1 ? '(Initial)' : ''}
+                    </button>
+                  ))}
+                </div>
+                {(formData.activePipelineStep || 1) >= 2 && (() => {
+                  const st = formData.automationSteps?.[(formData.activePipelineStep || 2) - 2] || {};
+                  const delayLabel = `${st.delay_value ?? st.delay_minutes ?? 60} ${st.delay_unit || 'min'}`;
+                  const timeLabel = st.trigger_time_mode && st.trigger_time_mode !== 'any'
+                    ? ` @ ${st.trigger_time_mode === 'night' ? 'Night' : st.trigger_time_mode === 'day' ? 'Day' : 'Time'} (${st.trigger_time_hhmm || '10:00'})`
+                    : '';
+                  return (
+                    <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                      Editing Step {formData.activePipelineStep} (Trigger: {st.required_previous_step_event || 'cta_clicked'} | Channel: {(st.channel || 'email').toUpperCase()} | Delay: {delayLabel}{timeLabel})
+                    </span>
+                  );
+                })()}
+              </div>
+            </div>
+          )}
           <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs space-y-3 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-700/60">
               <div className="flex flex-wrap items-center gap-2">
@@ -3148,7 +4082,7 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              {(formData.channel === 'EMAIL' || formData.channel === 'BOTH') && (
+              {(activeStepChannel === 'EMAIL' || activeStepChannel === 'BOTH') && (
                 <>
                   <div>
                     <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Email Subject Line *</label>
@@ -3206,7 +4140,7 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                   </div>
                 </>
               )}
-              {(formData.channel === 'WHATSAPP' || formData.channel === 'BOTH') && (
+              {(activeStepChannel === 'WHATSAPP' || activeStepChannel === 'BOTH') && (
                 <div>
                   <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
                     Saved DB WhatsApp Template ({showAllPurposeTemplates ? 'All Purposes' : 'Filtered by Purpose'})
@@ -3262,7 +4196,7 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
           </div>
 
           {/* Render Active Studio */}
-          {(formData.channel === 'WHATSAPP' || (formData.channel === 'BOTH' && creativeChannelTab === 'WHATSAPP')) && (
+          {(activeStepChannel === 'WHATSAPP' || (activeStepChannel === 'BOTH' && creativeChannelTab === 'WHATSAPP')) && (
             <div className="space-y-4">
               {formData.selectedWhatsAppTemplateId && (() => {
                 const chosenWa = dbTemplates.find((t) => String(t._id) === String(formData.selectedWhatsAppTemplateId));
@@ -3297,7 +4231,7 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
             </div>
           )}
 
-          {(formData.channel === 'EMAIL' || (formData.channel === 'BOTH' && creativeChannelTab === 'EMAIL')) && (
+          {(activeStepChannel === 'EMAIL' || (activeStepChannel === 'BOTH' && creativeChannelTab === 'EMAIL')) && (
             <EmailStudio
               formData={formData}
               setFormData={setFormData}
@@ -3313,7 +4247,8 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
             />
           )}
         </div>
-      )}
+        );
+      })()}
 
       {/* STEP 5: MIS Target Reference */}
       {currentStep === 5 && (
@@ -3591,60 +4526,107 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5 uppercase tracking-wider">
-                Launch Execution Mode
-              </label>
-              <select
-                value={formData.launchMode}
-                onChange={(e) => setFormData({ ...formData, launchMode: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold"
-              >
-                <option value="immediate">Immediate Dispatch on Launch</option>
-                <option value="scheduled">Scheduled Date & Time</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5 uppercase tracking-wider">
-                Repeat Frequency
-              </label>
-              <select
-                value={formData.repeatFrequency}
-                onChange={(e) => setFormData({ ...formData, repeatFrequency: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold"
-              >
-                <option value="once">One-Time Broadcast Only</option>
-                <option value="weekly">Weekly Repeat Blast</option>
-                <option value="monthly">Monthly Repeat Blast</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5 uppercase tracking-wider">
-                Preferred Blast Day & Time
-              </label>
-              <div className="flex gap-2">
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5 uppercase tracking-wider">
+                  Launch Execution Mode
+                </label>
                 <select
-                  value={formData.repeatDay}
-                  disabled={formData.repeatFrequency === 'once'}
-                  onChange={(e) => setFormData({ ...formData, repeatDay: e.target.value })}
-                  className="w-1/2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold disabled:opacity-45 disabled:cursor-not-allowed"
+                  value={formData.launchMode}
+                  onChange={(e) => {
+                    const nextMode = e.target.value;
+                    setFormData({
+                      ...formData,
+                      launchMode: nextMode,
+                      ...(nextMode === 'immediate' ? { enableRecurringSchedule: false, repeatFrequency: 'once' } : {})
+                    });
+                  }}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold"
                 >
-                  {['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map(d => (
-                    <option key={d} value={d}>{d}</option>
-                  ))}
+                  <option value="immediate">Immediate Dispatch on Launch</option>
+                  <option value="scheduled">Scheduled Date & Time</option>
                 </select>
-                <input
-                  type="time"
-                  value={formData.repeatTime}
-                  disabled={formData.repeatFrequency === 'once'}
-                  onChange={(e) => setFormData({ ...formData, repeatTime: e.target.value })}
-                  className="w-1/2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold disabled:opacity-45 disabled:cursor-not-allowed"
-                />
+              </div>
+
+              {/* Recurring Schedule Toggle */}
+              <div className="flex items-center justify-between p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/40">
+                <div>
+                  <span className="text-xs font-bold text-slate-800 dark:text-slate-100 block">
+                    Repeat This Campaign Automatically (Recurring Blast)
+                  </span>
+                  <span className="text-[11px] text-slate-500">
+                    {formData.enableRecurringSchedule
+                      ? 'ON: Step 1 will repeat automatically on your chosen schedule (Goal-completed EPCs stay excluded)'
+                      : 'OFF: Sends once only (Recommended for one-time blasts & Multi-Step Pipelines)'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={formData.enableRecurringSchedule}
+                  onClick={() =>
+                    setFormData((prev) => ({
+                      ...prev,
+                      enableRecurringSchedule: !prev.enableRecurringSchedule,
+                      repeatFrequency: !prev.enableRecurringSchedule && prev.repeatFrequency === 'once' ? 'weekly' : prev.repeatFrequency
+                    }))
+                  }
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ${
+                    formData.enableRecurringSchedule ? 'bg-indigo-600' : 'bg-slate-300 dark:bg-slate-600'
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition duration-200 ${
+                      formData.enableRecurringSchedule ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
               </div>
             </div>
+
+            {formData.enableRecurringSchedule && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-xl bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-200 dark:border-indigo-800">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5 uppercase tracking-wider">
+                    Repeat Frequency
+                  </label>
+                  <select
+                    value={formData.repeatFrequency}
+                    onChange={(e) => setFormData({ ...formData, repeatFrequency: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
+                  >
+                    <option value="daily">Daily Repeat Blast</option>
+                    <option value="weekly">Weekly Repeat Blast</option>
+                    <option value="monthly">Monthly Repeat Blast</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-200 mb-1.5 uppercase tracking-wider">
+                    Preferred Blast Day & Time
+                  </label>
+                  <div className="flex gap-2">
+                    <select
+                      value={formData.repeatDay}
+                      disabled={formData.repeatFrequency === 'daily'}
+                      onChange={(e) => setFormData({ ...formData, repeatDay: e.target.value })}
+                      className="w-1/2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      {['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map(d => (
+                        <option key={d} value={d}>{d}</option>
+                      ))}
+                    </select>
+                    <input
+                      type="time"
+                      value={formData.repeatTime}
+                      onChange={(e) => setFormData({ ...formData, repeatTime: e.target.value })}
+                      className="w-1/2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           {formData.launchMode === 'scheduled' && (
@@ -3697,35 +4679,111 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
               />
               <div className="text-xs text-slate-700 dark:text-slate-200">
                 <strong className="text-slate-900 dark:text-white block">
-                  Auto-Exclude Converted EPCs (Do not repeat messages once goal fulfilled):
+                  Stop Future Messages Once EPC Completes Goal (No Repeat / No Spam):
                 </strong>
-                If an EPC completes the targeted objective (e.g. registers for an EPC account, redeems the coupon code, or places a solar kit order), immediately remove them from future blasts and follow-up reminders. Saves your message wallet quota and prevents spamming.
+                Works for both <strong>Single Campaign (1-step)</strong> and <strong>Multi-Step Pipeline</strong>. As soon as an EPC completes the selected Goal Event below (e.g. signs up or places an order), they are immediately excluded from any repeat blasts, reminders, or next pipeline steps.
               </div>
             </label>
+
+            <div className="mt-3 pt-3 border-t border-emerald-200 dark:border-emerald-800/50 space-y-3">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-200 mb-1 uppercase">
+                  Final Goal Event (Stop Trigger — Goal Poora Hote Hi Ruk Jaayega)
+                </label>
+                <select
+                  value={formData.goalEvent || 'none'}
+                  onChange={(e) => setFormData({ ...formData, goalEvent: e.target.value })}
+                  className="w-full md:w-1/2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
+                >
+                  <option value="none">None (Standard Purchase Stop Only)</option>
+                  <option value="epc_signup">EPC Signup Completed</option>
+                  <option value="store_visit">Store Visited</option>
+                  <option value="add_to_cart">Added Kit to Cart</option>
+                  <option value="order_completed">Order Completed</option>
+                  <option value="form_submitted">Lead Form Submitted</option>
+                  <option value="cta_clicked">Any CTA Clicked</option>
+                </select>
+              </div>
+
+              {formData.isMultiStepAutomation && Array.isArray(formData.automationSteps) && formData.automationSteps.length > 0 && (
+                <div className="p-3 rounded-xl bg-white/80 dark:bg-slate-900/60 border border-emerald-200 dark:border-emerald-800 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-bold text-emerald-800 dark:text-emerald-300 uppercase">
+                    <span>Linked Pipeline Summary ({formData.automationSteps.length + 1} Steps)</span>
+                    <span className="text-[10px] font-semibold normal-case text-slate-500">Configured in Step 1, Step 3 &amp; Step 4</span>
+                  </div>
+                  <div className="flex flex-wrap gap-2 text-[11px]">
+                    <span className="px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-200 font-semibold">
+                      Step 1 (Initial): {formData.channel}
+                    </span>
+                    {formData.automationSteps.map((step, sIdx) => (
+                      <span key={sIdx} className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold">
+                        Step {step.step_order}: After {step.required_previous_step_event || 'cta_clicked'} • {(step.channel || 'email').toUpperCase()} • Delay {step.delay_value ?? step.delay_minutes ?? 60} {step.delay_unit || 'min'}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
 
-          {/* Follow-up triggers */}
-          <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/30 border border-slate-200 dark:border-slate-700 space-y-2">
-            <span className="text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider block">
-              Automated Dynamic Follow-up Timing
-            </span>
-            <div className="flex items-center gap-3">
-              <span className="text-xs text-slate-500">If clicked but cart abandoned, re-trigger after:</span>
-              <input
-                type="number"
-                value={formData.followUpDelayValue}
-                onChange={(e) => setFormData({ ...formData, followUpDelayValue: e.target.value })}
-                className="w-20 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold"
-              />
-              <select
-                value={formData.followUpDelayUnit}
-                onChange={(e) => setFormData({ ...formData, followUpDelayUnit: e.target.value })}
-                className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold"
+          {/* Follow-up triggers (Objective-relevant + Toggle) */}
+          <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/30 border border-slate-200 dark:border-slate-700 space-y-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <span className="text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider block">
+                  {formData.isMultiStepAutomation
+                    ? 'Extra Fallback Reminder (Optional — Multi-Step Pipeline Already Active)'
+                    : 'Auto-Reminder for Non-Converted Clickers (Single Campaign)'}
+                </span>
+                <span className="text-[11px] text-slate-500">
+                  {formData.enableAutoFollowUp
+                    ? 'ON: If EPC clicks CTA but does not complete Goal, sends 1 automatic reminder after delay'
+                    : formData.isMultiStepAutomation
+                      ? 'OFF (Recommended when Multi-Step Automation Pipeline is already configured)'
+                      : 'OFF: No automatic follow-up reminder if EPC does not convert'}
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={formData.enableAutoFollowUp}
+                onClick={() => setFormData((prev) => ({ ...prev, enableAutoFollowUp: !prev.enableAutoFollowUp }))}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ${
+                  formData.enableAutoFollowUp ? 'bg-indigo-600' : 'bg-slate-300 dark:bg-slate-600'
+                }`}
               >
-                <option value="hours">Hours</option>
-                <option value="days">Days</option>
-              </select>
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition duration-200 ${
+                    formData.enableAutoFollowUp ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
             </div>
+
+            {formData.enableAutoFollowUp && (
+              <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
+                <span className="text-xs text-slate-600 dark:text-slate-300">
+                  {['epc_onboarding', 'lead_generation', 'store_visits'].includes(formData.objective)
+                    ? 'If clicked CTA but did not complete signup / form, re-trigger after:'
+                    : 'If clicked but cart abandoned, re-trigger after:'}
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  value={formData.followUpDelayValue}
+                  onChange={(e) => setFormData({ ...formData, followUpDelayValue: e.target.value })}
+                  className="w-20 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
+                />
+                <select
+                  value={formData.followUpDelayUnit}
+                  onChange={(e) => setFormData({ ...formData, followUpDelayUnit: e.target.value })}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
+                >
+                  <option value="hours">Hours</option>
+                  <option value="days">Days</option>
+                </select>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -4077,7 +5135,7 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
               </div>
               <div>
                 <h3 className="text-base font-black text-slate-900 dark:text-white">
-                  Email Quota Khatam Ho Gaya Hai
+                  {quotaExhaustedModal.channel === 'whatsapp' ? 'WhatsApp (Meta) Quota Khatam Ho Gaya Hai' : 'Email Quota Khatam Ho Gaya Hai'}
                 </h3>
                 <p className="text-xs text-slate-500">
                   {isLeadMarketingPanel ? 'Lead Marketing Panel' : 'EPC Marketing Panel'}
@@ -4085,12 +5143,12 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
               </div>
             </div>
             <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/50 rounded-xl p-3">
-              {quotaExhaustedModal.message || 'Aapka Email Quota khatam ho gaya hai. Kripya Email Quota & Usage me jakar quota allocate ya top-up karein.'}
+              {quotaExhaustedModal.message || 'Aapka Quota khatam ho gaya hai. Kripya Quota & Usage me jakar Admin se credits request karein.'}
             </p>
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => setQuotaExhaustedModal({ open: false, message: '' })}
+                onClick={() => setQuotaExhaustedModal({ open: false, message: '', channel: 'email' })}
                 className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold cursor-pointer"
               >
                 Close
@@ -4098,12 +5156,13 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
               <button
                 type="button"
                 onClick={() => {
-                  setQuotaExhaustedModal({ open: false, message: '' });
-                  navigate(isLeadMarketingPanel ? '/lead-marketing-panel/email-quota' : '/marketing-panel/email-quota');
+                  const ch = quotaExhaustedModal.channel === 'whatsapp' ? 'whatsapp-quota' : 'email-quota';
+                  setQuotaExhaustedModal({ open: false, message: '', channel: 'email' });
+                  navigate(isLeadMarketingPanel ? `/lead-marketing-panel/${ch}` : `/marketing-panel/${ch}`);
                 }}
                 className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
               >
-                Go to Email Quota
+                {quotaExhaustedModal.channel === 'whatsapp' ? 'Request WhatsApp Credits' : 'Request Email Credits'}
               </button>
             </div>
           </div>

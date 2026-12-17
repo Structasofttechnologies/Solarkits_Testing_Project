@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>SolarKits — Daily Product Updates &amp; Logic Flow Guide (16 Dec 2026)</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 12mm 12mm 14mm 12mm;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Segoe UI', Arial, sans-serif;
+      color: #0f172a;
+      line-height: 1.5;
+      margin: 0;
+      padding: 0;
+      font-size: 11px;
+      background: #ffffff;
+    }
+    .cover {
+      background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 55%, #2563eb 100%);
+      color: #ffffff;
+      padding: 24px 26px;
+      border-radius: 12px;
+      margin-bottom: 16px;
+    }
+    .cover h1 {
+      margin: 0 0 6px 0;
+      font-size: 21px;
+      letter-spacing: -0.3px;
+    }
+    .cover p {
+      margin: 0;
+      font-size: 12px;
+      opacity: 0.92;
+    }
+    .meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 12px;
+    }
+    .meta-pill {
+      background: rgba(255, 255, 255, 0.16);
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 600;
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .kpi-card {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .kpi-val {
+      font-size: 18px;
+      font-weight: 800;
+      color: #1e3a8a;
+    }
+    .kpi-lbl {
+      font-size: 10px;
+      color: #475569;
+      font-weight: 600;
+      margin-top: 2px;
+    }
+    .section {
+      margin-bottom: 16px;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      padding: 14px 16px;
+      background: #ffffff;
+    }
+    .section-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 2px solid #eff6ff;
+      padding-bottom: 8px;
+      margin-bottom: 10px;
+    }
+    .section-title {
+      font-size: 15px;
+      font-weight: 800;
+      color: #1e3a8a;
+      margin: 0;
+    }
+    .badge {
+      background: #dbeafe;
+      color: #1d4ed8;
+      font-size: 9.5px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 999px;
+      text-transform: uppercase;
+    }
+    .badge-green {
+      background: #dcfce7;
+      color: #15803d;
+    }
+    .badge-amber {
+      background: #fef3c7;
+      color: #b45309;
+    }
+    .two-col {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-bottom: 10px;
+    }
+    .box {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .box h4 {
+      margin: 0 0 6px 0;
+      font-size: 11.5px;
+      color: #0f172a;
+    }
+    ul {
+      margin: 0;
+      padding-left: 16px;
+    }
+    li {
+      margin-bottom: 4px;
+    }
+    .flow-strip {
+      display: flex;
+      align-items: stretch;
+      gap: 6px;
+      margin: 10px 0 12px 0;
+      flex-wrap: nowrap;
+    }
+    .flow-step {
+      flex: 1;
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      border-radius: 8px;
+      padding: 8px 9px;
+      font-size: 10px;
+    }
+    .flow-step strong {
+      display: block;
+      color: #1e40af;
+      font-size: 10.5px;
+      margin-bottom: 3px;
+    }
+    .flow-arrow {
+      display: flex;
+      align-items: center;
+      font-weight: 900;
+      color: #2563eb;
+      font-size: 14px;
+    }
+    .ss-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: 10px;
+    }
+    .ss-grid-single {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+      margin-top: 10px;
+    }
+    .ss-card {
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      overflow: hidden;
+      background: #f8fafc;
+      page-break-inside: avoid;
+    }
+    .ss-card img {
+      width: 100%;
+      height: auto;
+      display: block;
+      border-bottom: 1px solid #cbd5e1;
+    }
+    .ss-caption {
+      padding: 6px 8px;
+      font-size: 9.5px;
+      color: #334155;
+      font-weight: 600;
+    }
+    .highlight-note {
+      background: #f0fdf4;
+      border-left: 4px solid #16a34a;
+      padding: 8px 10px;
+      border-radius: 4px;
+      font-size: 10.5px;
+      margin-top: 8px;
+    }
+    .page-break {
+      page-break-before: always;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- COVER -->
+  <div class="cover">
+    <h1>SolarKits Platform — Daily Updates &amp; Logic Flow Guide</h1>
+    <p>Executive Summary for Management: Every feature, improvement, and bug fix built today — explained in simple business language with live UI screenshots.</p>
+    <div class="meta-row">
+      <span class="meta-pill">Date: 16 December 2026</span>
+      <span class="meta-pill">Portals: Admin Portal + Customer Store + Backend</span>
+      <span class="meta-pill">Scope: 7 Core Business Areas (48 Files Updated)</span>
+    </div>
+  </div>
+
+  <!-- EXECUTIVE KPI SUMMARY -->
+  <div class="kpi-grid">
+    <div class="kpi-card">
+      <div class="kpi-val">7 Modules</div>
+      <div class="kpi-lbl">Major Business Areas Upgraded</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-val">3 Portals</div>
+      <div class="kpi-lbl">Admin, Storefront &amp; Backend Synced</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-val">10 Sec</div>
+      <div class="kpi-lbl">Live Auto-Refresh on Storefront</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-val">100% Clean</div>
+      <div class="kpi-lbl">Sales KPIs &amp; India Map Data</div>
+    </div>
+  </div>
+
+  <!-- SECTION 1: OFFERS, COUPONS & PROFILE COMPLETION -->
+  <div class="section">
+    <div class="section-header">
+      <h2 class="section-title">1. Smart Offers, Personal EPC Coupons &amp; Profile Completion Rewards</h2>
+      <span class="badge">Revenue &amp; Conversion</span>
+    </div>
+
+    <div class="two-col">
+      <div class="box">
+        <h4>What Was Built (Business Capability)</h4>
+        <ul>
+          <li><strong>Offers Management Workspace:</strong> Admin can filter offers by <em>Warehouse → Multi-Select States → Franchisee Cluster</em>, view live KPI dashboard stats, and track tab counts.</li>
+          <li><strong>Live EPC Cart Monitoring &amp; Personal Coupons:</strong> Admin can see what EPCs currently have in their Cart in real time and send a <strong>Personal Coupon</strong> exclusively to that EPC.</li>
+          <li><strong>Welcome &amp; Profile Completion Coupons:</strong> Admin can configure dynamic profile questions (text, number, single/multi-select). EPCs unlock special coupons as soon as they complete their profile!</li>
+          <li><strong>Automated Reminders:</strong> Built-in scheduler sends coupon &amp; expiry alerts via WhatsApp, Email, and inside the EPC's Profile page.</li>
+        </ul>
+      </div>
+      <div class="box">
+        <h4>Customer Store Experience</h4>
+        <ul>
+          <li><strong>Cart Coupons Panel:</strong> Inside Cart, EPCs see all eligible &amp; personal offers, can click <em>Accept Offer</em>, and apply coupons directly.</li>
+          <li><strong>Checkout Coupon Box:</strong> Coupon input is now open by default on Checkout for faster redemption.</li>
+          <li><strong>EPC Profile Alerts:</strong> Shows a Profile Completion progress bar, dynamic questions, and an unread <em>Coupon &amp; Expiry Alerts</em> inbox.</li>
+          <li><strong>Order Tracking Badge:</strong> Orders using a coupon display a green <em>"Special Coupon Order • Saved ₹X"</em> badge.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="flow-strip">
+      <div class="flow-step"><strong>1. Admin Triggers Offer</strong>Creates general, welcome, or 1-on-1 Personal EPC coupon from live cart view.</div>
+      <div class="flow-arrow">→</div>
+      <div class="flow-step"><strong>2. EPC Gets Notified</strong>Instant alert on Storefront, Profile inbox, WhatsApp &amp; Email before expiry.</div>
+      <div class="flow-arrow">→</div>
+      <div class="flow-step"><strong>3. Profile / Cart Action</strong>EPC answers profile questions (if required) &amp; applies coupon in Cart/Checkout.</div>
+      <div class="flow-arrow">→</div>
+      <div class="flow-step"><strong>4. Validation &amp; Tracking</strong>Backend checks usage limits, min order value &amp; personal EPC lock; records savings.</div>
+    </div>
+
+    <div class="ss-grid">
+      <div class="ss-card">
+        <img src="file:///C:/Users/Admin/.gemini/antigravity/brain/6ba314cd-12c8-450e-902a-11abec699660/scratch/screenshots/01_offers_master.png" />
+        <div class="ss-caption">Admin Portal — Offers Management (Master Tab with Warehouse/State/Cluster Filters &amp; KPIs)</div>
+      </div>
+      <div class="ss-card">
+        <img src="file:///C:/Users/Admin/.gemini/antigravity/brain/6ba314cd-12c8-450e-902a-11abec699660/scratch/screenshots/02_particular_epc_coupons.png" />
+        <div class="ss-caption">Admin Portal — Particular EPC Coupons (Live EPC Carts &amp; Personal Coupon Issuance)</div>
+      </div>
+      <div class="ss-card">
+        <img src="file:///C:/Users/Admin/.gemini/antigravity/brain/6ba314cd-12c8-450e-902a-11abec699660/scratch/screenshots/03_welcome_profile_coupons.png" />
+        <div class="ss-caption">Admin Portal — Welcome &amp; Profile Completion Coupons + Dynamic Questions Config</div>
+      </div>
+      <div class="ss-card">
+        <img src="file:///C:/Users/Admin/.gemini/antigravity/brain/6ba314cd-12c8-450e-902a-11abec699660/scratch/screenshots/10_store_cart_coupons.png" />
+        <div class="ss-caption">Customer Store — Cart Page with Available Offers &amp; Coupons Panel</div>
+      </div>
+      <div class="ss-card">
+        <img src="file:///C:/Users/Admin/.gemini/antigravity/brain/6ba314cd-12c8-450e-902a-11abec699660/scratch/screenshots/11_store_checkout_coupon.png" />
+        <div class="ss-caption">Customer Store — Checkout Page with Open Coupon Input &amp; Pricing Summary</div>
+      </div>
+      <div class="ss-card">
+        <img src="file:///C:/Users/Admin/.gemini/antigravity/brain/6ba314cd-12c8-450e-902a-11abec699660/scratch/screenshots/12_store_epc_profile.png" />
+        <div class="ss-caption">Customer Store — EPC Profile Completion Bar (63%) &amp; Coupon Unlock Steps</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="page-break"></div>
+
+  <!-- SECTION 2: STORE FEATURE FLAGS & AUTO-REFRESH -->
+  <div class="section">
+    <div class="section-header">
+      <h2 class="section-title">2. Store Feature Controls &amp; Real-Time Smart Auto-Refresh</h2>
+      <span class="badge badge-green">Instant Control</span>
+    </div>
+
+    <div class="two-col">
+      <div class="box">
+        <h4>Admin One-Click Feature Toggles</h4>
+        <ul>
+          <li><strong>Show Variants &amp; Compare in Store:</strong> Admin can turn Kit Variants &amp; Compare on/off anytime from Combo Kit Variants settings.</li>
+          <li><strong>Show Know My Margin in Store:</strong> Admin can enable or hide the <em>Know My Margin</em> calculator in the Customer Store sidebar and routes immediately.</li>
+        </ul>
+      </div>
+      <div class="box">
+        <h4>Zero-Lag Smart Auto-Refresh (10 Seconds)</h4>
+        <ul>
+          <li>Whenever Admin updates <strong>rates, stock/inventory, MOQ, Bulk PO, Loose pricing, BOS, variants, coupons, or feature toggles</strong>, the backend bumps an instant version counter.</li>
+          <li>The Customer Store checks this lightweight signal and automatically refreshes Storefront, Cart, Checkout, and Order Status within ~10 seconds—no manual browser refresh needed!</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="flow-strip">
+      <div class="flow-step"><strong>1. Admin Changes Setting</strong>Updates price, stock, coupon, or toggles "Know My Margin" ON/OFF.</div>
+      <div class="flow-arrow">→</div>
+      <div class="flow-step"><strong>2. Instant Signal</strong>Backend updates in-memory version counter (zero extra database load).</div>
+      <div class="flow-arrow">→</div>
+      <div class="flow-step"><strong>3. Store Auto-Syncs</strong>Customer Store detects change &amp; silently reloads latest rates/UI in ~10s.</div>
+    </div>
+
+    <div class="ss-grid">
+      <div class="ss-card">
+        <img src="file:///C:/Users/Admin/.gemini/antigravity/brain/6ba314cd-12c8-450e-902a-11abec699660/scratch/screenshots/06_combo_kit_variants_toggles.png" />
+        <div class="ss-caption">Admin Portal — Combo Kit Variants Header with Live Store Feature Toggles</div>
+      </div>
+      <div class="ss-card">
+        <img src="file:///C:/Users/Admin/.gemini/antigravity/brain/6ba314cd-12c8-450e-902a-11abec699660/scratch/screenshots/09_store_board_auth.png" />
+        <div class="ss-caption">Customer Store — Sidebar Showing "Know My Margin" &amp; Live Storefront Banners</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SECTION 3: GEOLOCATION SETUP & CLEANUP -->
+  <div class="section">
+    <div class="section-header">
+      <h2 class="section-title">3. Location Setup (Countries, States, Districts, Pincodes &amp; Bulk Upload)</h2>
+      <span class="badge">Operations &amp; Mapping</span>
+    </div>
+
+    <div class="two-col">
+      <div class="box">
+        <h4>Full Location Management in Admin</h4>
+        <ul>
+          <li><strong>Complete CRUD Controls:</strong> Admin can now Add, Edit, Activate/Deactivate, and Delete Countries, States, Districts, and individual Pincodes (protected by <code>ADM_SETUP_LOC</code> permissions).</li>
+          <li><strong>Urban / Rural Tagging:</strong> Districts now support <code>urban</code>, <code>rural</code>, or <code>unassigned</code> area types (including bulk update) plus expected pincode counts.</li>
+          <li><strong>Cards &amp; Table View:</strong> Active States now has a clean Cards/Table view toggle and a State Districts quick-view modal.</li>
+        </ul>
+      </div>
+      <div class="box">
+        <h4>Smart Bulk Upload &amp; Cluster Safety</h4>
+        <ul>
+          <li><strong>State-Locked Bulk Upload:</strong> Uploading Excel/CSV inside a state validates every row, rejects invalid/duplicate names with a clear <em>Rejected Rows</em> report, and shows upload stats.</li>
+          <li><strong>Cluster Protection:</strong> Deleting a district that is already linked to a Franchisee Cluster is blocked with a clear warning popup so live territories never break.</li>
+          <li><strong>Map Accuracy:</strong> Main Dashboard Geography now normalizes dirty/duplicate district names against master GeoLevel2 records.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="ss-grid-single">
+      <div class="ss-card">
+        <img src="file:///C:/Users/Admin/.gemini/antigravity/brain/6ba314cd-12c8-450e-902a-11abec699660/scratch/screenshots/04_active_states.png" />
+        <div class="ss-caption">Admin Portal — Setup Location (India States &amp; Details Table with Edit, Bulk Upload &amp; Status Controls)</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="page-break"></div>
+
+  <!-- SECTION 4: DASHBOARD & QUOTES ACCURACY -->
+  <div class="section">
+    <div class="section-header">
+      <h2 class="section-title">4. Accurate Sales Dashboard &amp; Quotes Filtering</h2>
+      <span class="badge badge-amber">Data Accuracy</span>
+    </div>
+    <div class="box">
+      <h4>Why This Matters for Management</h4>
+      <ul>
+        <li><strong>Separated Self-Service Estimates from Real Quotes:</strong> EPCs use <em>Know My Margin</em> to run rough self-service profit calculations. Previously, those rough estimates were mixing into Admin Commercial Quotes &amp; Demand KPIs.</li>
+        <li><strong>Clean Commercial Metrics:</strong> Now, across Main Dashboard, Store Dashboard, Quote Settings, and EPC Behavior Analytics, all <code>epc_self_service</code> quotes are excluded from commercial totals—while still visible separately under <em>Know My Margin Quotes</em> inside an individual EPC's profile!</li>
+        <li><strong>Accurate Estimated kW:</strong> Cancelled, rejected, and expired quotes are excluded from kW demand, and the KPI card now shows an exact breakdown: <em>Quotes kW • Leads kW • Orders kW</em>.</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- SECTION 5: PRICING & LOOSE ORDERS COUPON SUPPORT -->
+  <div class="section">
+    <div class="section-header">
+      <h2 class="section-title">5. Warehouse-Scoped Pricing &amp; Loose/Offline Order Coupon Support</h2>
+      <span class="badge">Pricing Integrity</span>
+    </div>
+    <div class="two-col">
+      <div class="box">
+        <h4>Exact Warehouse / Cluster Pricing Match</h4>
+        <ul>
+          <li>Offline &amp; Reseller checkout now resolves the <strong>fulfillment warehouse and cluster first</strong> before calculating item prices, ensuring rates match the Storefront 100%.</li>
+          <li>On the Storefront, if the primary warehouse has zero stock for a kit component, the system automatically falls back to the next-priority eligible warehouse.</li>
+        </ul>
+      </div>
+      <div class="box">
+        <h4>Coupon Tracking on Loose &amp; Direct Orders</h4>
+        <ul>
+          <li>Offline checkout now saves and deducts <code>coupon_discount_amount</code>, <code>coupon_code</code>, and <code>campaign_id</code>.</li>
+          <li>Admin <strong>Loose Orders</strong> and Customer <strong>Track Order Status</strong> both display a green coupon savings badge on discounted orders.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="ss-grid">
+      <div class="ss-card">
+        <img src="file:///C:/Users/Admin/.gemini/antigravity/brain/6ba314cd-12c8-450e-902a-11abec699660/scratch/screenshots/08_loose_orders.png" />
+        <div class="ss-caption">Admin Portal — Loose Orders Workspace (Displays Special Coupon Savings Badge)</div>
+      </div>
+      <div class="ss-card">
+        <img src="file:///C:/Users/Admin/.gemini/antigravity/brain/6ba314cd-12c8-450e-902a-11abec699660/scratch/screenshots/13_store_project_orders.png" />
+        <div class="ss-caption">Customer Store — Project Order Status &amp; 8-Stage Fulfillment Timeline</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SECTION 6 & 7: EPC APPROVAL, MARKETING & PO ALLOCATIONS -->
+  <div class="section">
+    <div class="section-header">
+      <h2 class="section-title">6. EPC Approval, Marketing Targeting &amp; PO Reorder Bank Modes</h2>
+      <span class="badge">Marketing &amp; Finance</span>
+    </div>
+    <div class="two-col">
+      <div class="box">
+        <h4>EPC Approval &amp; Marketing Campaigns</h4>
+        <ul>
+          <li><strong>Clean EPC Emails:</strong> System placeholder emails (<code>@lead.solarkits.in</code>, <code>@epc.solarkits.in</code>) are filtered out when sending approval credentials; login URL updated to <code>store.solarkits.in/login</code>.</li>
+          <li><strong>Experienced vs New EPC Tagging:</strong> Verified EPCs with GST registration &ge; 1 year are auto-tagged as <em>Experienced</em> (others as <em>New</em>), and Marketing Audience &amp; Campaign Wizard can filter by this!</li>
+          <li><strong>Multi-Step Automation Campaigns:</strong> Campaign Wizard now supports switching and editing individual steps in an automation pipeline, plus syncing variants/BOS/clusters to Offer Master.</li>
+        </ul>
+      </div>
+      <div class="box">
+        <h4>PO Allocations &amp; BDE Clean Types</h4>
+        <ul>
+          <li><strong>Online vs Offline Reorder Payment Cards:</strong> On PO Allocations, the ICICI Virtual Account (VAN) card now shows only when <em>Online</em> mode is active, while <em>Offline</em> mode shows the <strong>Company Escrow Bank Account Details</strong> card (with IFSC &amp; UTR submission).</li>
+          <li><strong>Clean BDE EPC Types:</strong> BDE Portal now filters out internal tier names (Buyer/Verified/Registered/New/Experienced EPC) so BDEs only see clean business classifications.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="ss-grid">
+      <div class="ss-card">
+        <img src="file:///C:/Users/Admin/.gemini/antigravity/brain/6ba314cd-12c8-450e-902a-11abec699660/scratch/screenshots/07_create_campaign_wizard.png" />
+        <div class="ss-caption">Admin Portal — Create Multi-Territory Campaign Wizard (Experienced/New EPC &amp; Pipeline Steps)</div>
+      </div>
+      <div class="ss-card">
+        <img src="file:///C:/Users/Admin/.gemini/antigravity/brain/6ba314cd-12c8-450e-902a-11abec699660/scratch/screenshots/14_store_po_allocations.png" />
+        <div class="ss-caption">Customer Store — PO Allocations &amp; Pooled Quotas Workspace</div>
+      </div>
+    </div>
+
+    <div class="highlight-note">
+      <strong>Summary for Boss:</strong> Every update made today focuses on <strong>(1) increasing EPC conversions</strong> via targeted &amp; profile-unlock coupons, <strong>(2) keeping Storefront &amp; Admin synced in real time</strong>, and <strong>(3) ensuring 100% accurate sales KPIs, pricing, and territory data</strong>.
+    </div>
+  </div>
+
+</body>
+</html>

@@ -170,7 +170,6 @@ const findDuplicateEpcAccount = async ({ email, phones = [], gstin = null }) => 
         $or: dupOr,
         status: { $in: ['approved', 'pending'] },
         deleted_at: null,
-        is_archived: { $ne: true },
     }).lean();
 
     if (!existing) {
@@ -183,14 +182,20 @@ const findDuplicateEpcAccount = async ({ email, phones = [], gstin = null }) => 
                 const ownerCompany = await EpcCompany.findOne({
                     _id: existingGst.company_id,
                     deleted_at: null,
-                    is_archived: { $ne: true },
                 }).lean();
                 if (ownerCompany) {
+                    if (ownerCompany.is_archived) {
+                        return "This GSTIN is already in our system and the account is currently archived/inactive. You cannot use this account right now — please contact the Admin team.";
+                    }
                     return "This GSTIN is already registered. Please use a different GSTIN.";
                 }
             }
         }
         return null;
+    }
+
+    if (existing.is_archived) {
+        return "This account (email, mobile number, or GSTIN) is already in our system and is currently archived/inactive. You cannot use or re-register this account right now — please contact the Admin team.";
     }
 
     const emailMatched = Boolean(cleanEmail && existing.email && existing.email.toLowerCase() === cleanEmail);
@@ -829,30 +834,8 @@ const create_account = async (req, res) => {
                 }
             }
 
-            try {
-                const candidateGst = finalGstin || cleanGstin;
-                let verifiedLog = null;
-                let shouldPromote = Boolean(is_gstin_active && candidateGst);
-                if (!shouldPromote && candidateGst) {
-                    verifiedLog = await GstVerificationLog.findOne({ gstin: candidateGst, is_valid: true }).lean();
-                    if (verifiedLog) shouldPromote = true;
-                }
-                if (shouldPromote) {
-                    await promoteMatchingSegmentLeads({
-                        email,
-                        phone: finalWhatsapp,
-                        gstin: candidateGst,
-                        epcAccount: account,
-                        legalName: verifiedLog?.legal_name || company_name || name,
-                        tradeName: verifiedLog?.trade_name || company_name || name,
-                        stateId: state,
-                        districtId: district,
-                        verificationStatus: 'verified_automatic'
-                    });
-                }
-            } catch (promoErr) {
-                console.warn('[create_account] Segment promotion notice:', promoErr.message);
-            }
+            // Note: Do NOT auto-promote to verified_automatic at signup;
+            // EPCs remain pending until Admin explicitly approves & verifies GSTIN.
         });
 
         return res.json({
@@ -1021,7 +1004,7 @@ const login_pin = async (req, res) => {
         if (account.is_archived) {
             return res.status(403).json({
                 success: false,
-                message: "Your EPC account has been archived. Please contact administrator."
+                message: "Your account is already in our system and is currently archived/inactive. You cannot use this account right now — please contact the Admin team."
             });
         }
 
@@ -1095,7 +1078,7 @@ const login = async (req, res) => {
         if (account.is_archived) {
             return res.status(403).json({
                 success: false,
-                message: "Your EPC account has been archived. Please contact administrator."
+                message: "Your account is already in our system and is currently archived/inactive. You cannot use this account right now — please contact the Admin team."
             });
         }
 
@@ -1222,6 +1205,7 @@ const logout = async (req, res) => {
         const clearOpts = buildClearCookieOptions(req);
         res.clearCookie("epc_access_token", clearOpts);
         res.clearCookie("epc_refresh_token", clearOpts);
+        res.clearCookie("refresh_token", clearOpts);
         res.clearCookie("access_token", clearOpts);
         res.clearCookie("token", clearOpts);
         res.clearCookie("refreshToken", clearOpts);

@@ -1720,10 +1720,16 @@ exports.list_quotes = async (req, res) => {
       filter.epc_id = new mongoose.Types.ObjectId(rootEpcId);
     }
 
+    filter.quote_source = { $ne: 'epc_self_service' };
+
     if (status) filter.status = { $in: status.split(',') };
     if (epc_id) filter.epc_id = new mongoose.Types.ObjectId(epc_id);
     if (bde_id) filter.bde_id = new mongoose.Types.ObjectId(bde_id);
-    if (quote_source) filter.quote_source = quote_source;
+    if (quote_source) {
+      filter.quote_source = quote_source;
+    } else {
+      filter.quote_source = { $ne: 'epc_self_service' };
+    }
     if (industry_type_id) filter.industry_type_id = new mongoose.Types.ObjectId(industry_type_id);
     if (project_type_id) filter.project_type_id = new mongoose.Types.ObjectId(project_type_id);
     if (combo_kit_id) filter.combo_kit_id = new mongoose.Types.ObjectId(combo_kit_id);
@@ -1788,6 +1794,8 @@ exports.get_dashboard = async (req, res) => {
       const rootEpcId = callerAccount?.parent_account_id || actor.id;
       filter.epc_id = new mongoose.Types.ObjectId(rootEpcId);
     }
+
+    filter.quote_source = { $ne: 'epc_self_service' };
 
     const today = new Date(); today.setHours(0, 0, 0, 0);
     const tomorrow = new Date(today); tomorrow.setDate(tomorrow.getDate() + 1);

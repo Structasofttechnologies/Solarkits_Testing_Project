@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
+import axiosInstance from "@/utils/axiosInstance";
+import CartCouponsPanel from "./CartCouponsPanel";
 import {
     FiGrid, FiList, FiSearch, FiX, FiShoppingCart,
     FiDollarSign, FiTag, FiPackage, FiPercent, FiTruck,
@@ -55,6 +57,13 @@ export default function PreConfiguredKitOrderCart() {
     const [showGstDialog, setShowGstDialog] = useState(false);
     const [gstStateId, setGstStateId] = useState("");
     const [mobileFooterExpanded, setMobileFooterExpanded] = useState(false);
+    const knownPersonalIdsRef = useRef(new Set());
+
+    const buildCheckoutUrl = (targetGroupKey = null) => {
+        return targetGroupKey
+            ? `/checkout?milestone_group=${encodeURIComponent(targetGroupKey)}`
+            : "/checkout";
+    };
 
     const handleProceedToCheckout = async (targetGroupKey = null) => {
         if (!canCheckout) {
@@ -80,20 +89,12 @@ export default function PreConfiguredKitOrderCart() {
                 console.error("GST checkout check failed:", err);
             }
         }
-        if (targetGroupKey) {
-            navigate(`/checkout?milestone_group=${encodeURIComponent(targetGroupKey)}`);
-        } else {
-            navigate('/checkout');
-        }
+        navigate(buildCheckoutUrl(targetGroupKey));
     };
 
     const handleGstVerified = () => {
         setShowGstDialog(false);
-        if (pendingTargetGroupKey) {
-            navigate(`/checkout?milestone_group=${encodeURIComponent(pendingTargetGroupKey)}`);
-        } else {
-            navigate('/checkout');
-        }
+        navigate(buildCheckoutUrl(pendingTargetGroupKey));
     };
 
     const [checkoutSettings, setCheckoutSettings] = useState({
@@ -120,18 +121,40 @@ export default function PreConfiguredKitOrderCart() {
     useEffect(() => {
         const fetchActiveOffers = async () => {
             try {
-                const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
                 const distId = selectedDistrict?._id || selectedDistrict?.id || "";
-                const res = await axios.get(`${apiBase}/india/v1/shop/active-offers?district_id=${distId}`);
+                const epcId = user?._id || user?.id || user?.account_id || "";
+                const res = await axiosInstance.get(
+                    `/india/v1/shop/active-offers?district_id=${distId}&epc_id=${epcId}`
+                );
                 if (res.data?.success) {
-                    setActiveOffers(res.data.data || []);
+                    const list = res.data.data || [];
+                    setActiveOffers(list);
+
+                    // Notify EPC immediately if a new Personal EPC Coupon arrives
+                    const personalList = list.filter((o) => o.is_personal_epc_offer && !o.already_used_by_me);
+                    const newPersonal = personalList.find((o) => !knownPersonalIdsRef.current.has(String(o._id)));
+                    if (newPersonal && knownPersonalIdsRef.current.size >= 0) {
+                        if (knownPersonalIdsRef.current.size > 0 || personalList.length > 0) {
+                            dispatch(setAlert({
+                                type: "success",
+                                message: `Special Personal Offer unlocked for you: ${newPersonal.coupon_code}!`
+                            }));
+                        }
+                    }
+                    personalList.forEach((o) => knownPersonalIdsRef.current.add(String(o._id)));
                 }
             } catch (error) {
                 console.error("Error loading offers in cart:", error);
             }
         };
         fetchActiveOffers();
-    }, [selectedDistrict]);
+        const id = setInterval(() => {
+            if (typeof document !== "undefined" && document.visibilityState === "visible") {
+                fetchActiveOffers();
+            }
+        }, 5000);
+        return () => clearInterval(id);
+    }, [selectedDistrict, user?._id, user?.id, dispatch]);
 
     const bundleOffer = useMemo(() => {
         return activeOffers.find(o => o.offer_type === 'bundle');
@@ -896,7 +919,7 @@ export default function PreConfiguredKitOrderCart() {
                     </div>
                 ) : (
                     /* ── Normal View (Single Milestone Policy) ── */
-                    <>
+                    <div className="flex flex-col lg:flex-row gap-6 items-start">
                         {/* Desktop Results */}
                         <main className="flex-1 hidden lg:block">
                             {finalKits.length === 0 ? (
@@ -1006,7 +1029,13 @@ export default function PreConfiguredKitOrderCart() {
                                 </div>
                             )}
                         </div>
-                    </>
+
+                        {/* Offers & Personal Coupons Panel */}
+                        <CartCouponsPanel
+                            activeOffers={activeOffers}
+                            cart={cart}
+                        />
+                    </div>
                 )}
             </div>
 

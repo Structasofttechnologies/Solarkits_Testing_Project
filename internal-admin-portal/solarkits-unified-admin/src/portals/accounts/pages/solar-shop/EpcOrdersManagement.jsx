@@ -28,6 +28,7 @@ import {
   FaTruckMoving,
   FaRegCopy,
   FaCheck,
+  FaCheckCircle,
   FaUserShield,
   FaCalculator,
   FaFileInvoiceDollar,
@@ -124,6 +125,7 @@ export default function EpcOrdersManagement() {
     duplicateCheck: { checked: false, isDuplicate: false, matchingOrder: null, checking: false },
   });
   const [submittingAccounts, setSubmittingAccounts] = useState(false);
+  const [nextStepPopup, setNextStepPopup] = useState(null);
 
   // Audit History Modal
   const [historyModal, setHistoryModal] = useState({
@@ -331,8 +333,24 @@ export default function EpcOrdersManagement() {
 
       const res = await accountsVerifyEpcPayment(accountsModal.order._id || accountsModal.order.id, payload);
       if (res.status === "success") {
+        const verifiedOrder = accountsModal.order;
+        const isOnlineOrder = Boolean(
+          verifiedOrder?.is_online ||
+          verifiedOrder?.payment_mode === "online" ||
+          verifiedOrder?.payment_method === "icici_ecollection"
+        );
+        const decision = accountsModal.decision;
         setAccountsModal((prev) => ({ ...prev, isOpen: false }));
         fetchOrders();
+        setNextStepPopup({
+          orderRef: verifiedOrder?.order_request_id || verifiedOrder?.order_number || "Order",
+          epcName: verifiedOrder?.epc_name || verifiedOrder?.customer_name || "EPC Partner",
+          amount: Number(accountsModal.amount_paid) || 0,
+          utr: accountsModal.utr_number.trim(),
+          decision,
+          isOnlineOrder,
+          backendMessage: res.message || "",
+        });
       } else {
         alert(res.message || "Failed to update verification status");
       }
@@ -357,7 +375,7 @@ export default function EpcOrdersManagement() {
   ].filter(Boolean).length;
 
   return (
-    <div className="space-y-6 pb-12 font-sans text-slate-800 dark:text-slate-100">
+    <div className="w-full min-w-0 space-y-6 pb-12 font-sans text-slate-800 dark:text-slate-100">
       {/* ── Top Header ──────────────────────────────────────────────────────── */}
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 bg-gradient-to-r from-amber-500/10 via-primary/5 to-transparent p-5 rounded-3xl border border-border shadow-sm">
         <div>
@@ -829,9 +847,9 @@ export default function EpcOrdersManagement() {
       </form>
 
       {/* ── Order-wise Payment Tracking Table (Section 4) ────────────────────── */}
-      <div className="bg-surface rounded-2xl border border-border shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs border-collapse">
+      <div className="w-full min-w-0 bg-surface rounded-2xl border border-border shadow-sm overflow-hidden">
+        <div className="w-full overflow-x-auto">
+          <table className="w-full min-w-[1150px] text-left text-xs border-collapse">
             <thead>
               <tr className="bg-surface-hover/70 border-b border-border text-text-secondary font-black uppercase text-[10px] tracking-wider">
                 <th className="py-3 px-3">Order Ref / ID</th>
@@ -1735,6 +1753,126 @@ export default function EpcOrdersManagement() {
                   className="max-h-[70vh] max-w-full object-contain rounded-xl shadow-md"
                 />
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Payment Verification Next-Step Guide Popup ─────────────────────── */}
+      {nextStepPopup && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+          <div className="bg-surface border border-border rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center ${
+                    nextStepPopup.decision === "submitted_for_approval"
+                      ? "bg-emerald-100 text-emerald-700"
+                      : nextStepPopup.decision === "returned"
+                      ? "bg-amber-100 text-amber-700"
+                      : "bg-rose-100 text-rose-700"
+                  }`}
+                >
+                  <FaCheckCircle className="text-lg" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-text-primary dark:text-white">
+                    {nextStepPopup.decision === "submitted_for_approval"
+                      ? nextStepPopup.isOnlineOrder
+                        ? "Payment Verified & Order Activated!"
+                        : "Payment Verified by Accounts!"
+                      : nextStepPopup.decision === "returned"
+                      ? "Payment Returned to EPC"
+                      : "Payment Rejected"}
+                  </h3>
+                  <p className="text-xs text-text-secondary">
+                    {nextStepPopup.orderRef} • {nextStepPopup.epcName}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNextStepPopup(null)}
+                className="p-1.5 rounded-lg text-text-secondary hover:text-text-primary"
+              >
+                <FiX />
+              </button>
+            </div>
+
+            {nextStepPopup.decision === "submitted_for_approval" ? (
+              <div className="rounded-xl bg-surface-hover/60 border border-border p-4 space-y-2.5 text-xs">
+                <div className="font-bold text-text-primary dark:text-white uppercase tracking-wider text-[11px]">
+                  Aage ka Process (Next Steps):
+                </div>
+                {nextStepPopup.isOnlineOrder ? (
+                  <ol className="list-decimal list-inside space-y-1.5 text-text-secondary">
+                    <li>
+                      Ye order ab <strong className="text-emerald-600">Approved &amp; Paid (Official)</strong> tab me move ho gaya hai.
+                    </li>
+                    <li>
+                      Official Order Number &amp; <strong className="text-text-primary dark:text-white">Proforma Invoice (PI)</strong> generate ho chuki hai.
+                    </li>
+                    <li>
+                      Order fulfillment ke liye seedha <strong className="text-text-primary dark:text-white">Warehouse Panel → New Orders</strong> me chala gaya hai.
+                    </li>
+                  </ol>
+                ) : (
+                  <ol className="list-decimal list-inside space-y-1.5 text-text-secondary">
+                    <li>
+                      Ab ye order <strong className="text-amber-600">Awaiting Admin Approval</strong> tab aur{" "}
+                      <strong className="text-text-primary dark:text-white">Admin Panel → EPC Orders</strong> me chala gaya hai.
+                    </li>
+                    <li>
+                      Admin ke approve karte hi Official Order Number &amp;{" "}
+                      <strong className="text-text-primary dark:text-white">Proforma Invoice (PI)</strong> generate hogi.
+                    </li>
+                    <li>
+                      Uske baad order <strong className="text-text-primary dark:text-white">Approved &amp; Paid (Official)</strong> tab aur{" "}
+                      <strong className="text-text-primary dark:text-white">Warehouse Panel → New Orders</strong> me dispatch ke liye jayega.
+                    </li>
+                  </ol>
+                )}
+              </div>
+            ) : (
+              <div className="rounded-xl bg-surface-hover/60 border border-border p-4 text-xs text-text-secondary">
+                {nextStepPopup.backendMessage || "Order payment status update ho gaya hai aur EPC ko notification bhej diya gaya hai."}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+              {nextStepPopup.decision === "submitted_for_approval" && !nextStepPopup.isOnlineOrder && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab("awaiting_admin");
+                    setPage(1);
+                    setNextStepPopup(null);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-extrabold cursor-pointer transition"
+                >
+                  Open "Awaiting Admin Approval" Tab →
+                </button>
+              )}
+              {nextStepPopup.decision === "submitted_for_approval" && nextStepPopup.isOnlineOrder && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab("approved_paid");
+                    setPage(1);
+                    setNextStepPopup(null);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer transition"
+                >
+                  Open "Approved &amp; Paid" Tab →
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setNextStepPopup(null)}
+                className="px-4 py-2 rounded-xl border border-border text-xs font-bold text-text-secondary hover:bg-surface-hover cursor-pointer"
+              >
+                OK, Got It
+              </button>
             </div>
           </div>
         </div>

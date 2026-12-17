@@ -80,15 +80,36 @@ export default function KnowledgeCenter() {
     });
   }, [videos, selectedCategory, search]);
 
-  const getEmbedUrl = (url) => {
-    if (!url) return "";
-    if (url.includes("youtube.com/watch?v=")) {
-      return url.replace("watch?v=", "embed/");
+  const getVideoMedia = (rawUrl) => {
+    const url = String(rawUrl || "").trim();
+    if (!url) return { type: "iframe", src: "", isPortrait: false };
+
+    if (/\.(mp4|webm|ogg|mov|m4v)(\?.*)?$/i.test(url) || url.includes("/video/upload/")) {
+      return { type: "video", src: url, isPortrait: false };
     }
-    if (url.includes("youtu.be/")) {
-      return url.replace("youtu.be/", "www.youtube.com/embed/");
+
+    const ytMatch = url.match(
+      /(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{6,})/
+    );
+    if (ytMatch && ytMatch[1]) {
+      const isShorts = url.includes("youtube.com/shorts/");
+      return {
+        type: "iframe",
+        src: `https://www.youtube.com/embed/${ytMatch[1]}?rel=0&playsinline=1`,
+        isPortrait: isShorts,
+      };
     }
-    return url;
+
+    const vimeoMatch = url.match(/vimeo\.com\/(?:video\/)?(\d+)/);
+    if (vimeoMatch && vimeoMatch[1]) {
+      return {
+        type: "iframe",
+        src: `https://player.vimeo.com/video/${vimeoMatch[1]}?playsinline=1`,
+        isPortrait: false,
+      };
+    }
+
+    return { type: "iframe", src: url, isPortrait: false };
   };
 
   return (
@@ -184,15 +205,25 @@ export default function KnowledgeCenter() {
                 onClick={() => setActiveVideo(video)}
                 className="relative aspect-video bg-gradient-to-tr from-slate-900 via-blue-950 to-slate-800 cursor-pointer overflow-hidden flex items-center justify-center"
               >
-                <div className="w-14 h-14 rounded-full bg-amber-400 text-slate-900 flex items-center justify-center pl-1 shadow-lg group-hover:scale-110 transition-transform">
+                {video.thumbnail_url && (
+                  <img
+                    src={video.thumbnail_url}
+                    alt={video.title || video.headline || "Tutorial"}
+                    className="absolute inset-0 w-full h-full object-cover opacity-80 group-hover:scale-105 transition-transform duration-300"
+                    onError={(e) => {
+                      e.currentTarget.style.display = "none";
+                    }}
+                  />
+                )}
+                <div className="relative z-10 w-14 h-14 rounded-full bg-amber-400 text-slate-900 flex items-center justify-center pl-1 shadow-lg group-hover:scale-110 transition-transform">
                   <FiPlay className="text-base fill-current" />
                 </div>
                 {/* Duration Badge */}
-                <div className="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded bg-black/70 backdrop-blur-sm text-white text-[11px] font-bold">
+                <div className="absolute bottom-2.5 right-2.5 z-10 px-2 py-0.5 rounded bg-black/70 backdrop-blur-sm text-white text-[11px] font-bold">
                   {video.duration_label || video.duration || "5 mins"}
                 </div>
                 {/* Category Badge */}
-                <div className="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-blue-600/90 backdrop-blur-sm text-white text-[10px] font-bold uppercase tracking-wider">
+                <div className="absolute top-2.5 left-2.5 z-10 max-w-[70%] truncate px-2.5 py-0.5 rounded-full bg-blue-600/90 backdrop-blur-sm text-white text-[10px] font-bold uppercase tracking-wider">
                   {video.category_name || video.category || "Tutorial"}
                 </div>
               </div>
@@ -241,57 +272,81 @@ export default function KnowledgeCenter() {
 
       {/* Video Modal */}
       <AnimatePresence>
-        {activeVideo && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-4xl overflow-hidden shadow-2xl text-white flex flex-col"
-            >
-              <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <span className="px-2.5 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-bold uppercase">
-                    {activeVideo.category_name || activeVideo.category || "Tutorial"}
-                  </span>
-                  <h4 className="text-sm font-bold text-white truncate max-w-md">
-                    {activeVideo.title || activeVideo.headline}
-                  </h4>
-                </div>
-                <button
-                  onClick={() => setActiveVideo(null)}
-                  className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors"
-                >
-                  <FiX className="text-base" />
-                </button>
-              </div>
-
-              <div className="relative aspect-video w-full bg-black">
-                <iframe
-                  src={getEmbedUrl(activeVideo.video_url)}
-                  title={activeVideo.title || activeVideo.headline}
-                  className="w-full h-full border-0"
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                  allowFullScreen
-                />
-              </div>
-
-              <div className="p-5 space-y-2 bg-slate-950">
-                <h3 className="font-bold text-white text-base">{activeVideo.title || activeVideo.headline}</h3>
-                <p className="text-xs text-slate-300 leading-relaxed">{activeVideo.description}</p>
-                {Array.isArray(activeVideo.tags) && activeVideo.tags.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 pt-2">
-                    {activeVideo.tags.map((t, idx) => (
-                      <span key={idx} className="px-2 py-0.5 rounded bg-slate-800 text-slate-400 text-[10px]">
-                        #{t}
-                      </span>
-                    ))}
+        {activeVideo && (() => {
+          const media = getVideoMedia(activeVideo.video_url);
+          return (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
+              <motion.div
+                initial={{ opacity: 0, scale: 0.95 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.95 }}
+                className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-4xl max-h-[92vh] overflow-y-auto shadow-2xl text-white flex flex-col my-auto"
+              >
+                <div className="px-3.5 sm:px-5 py-3 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                    <span className="shrink-0 whitespace-nowrap px-2.5 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-bold uppercase">
+                      {activeVideo.category_name || activeVideo.category || "Tutorial"}
+                    </span>
+                    <h4 className="text-xs sm:text-sm font-bold text-white truncate">
+                      {activeVideo.title || activeVideo.headline}
+                    </h4>
                   </div>
-                )}
-              </div>
-            </motion.div>
-          </div>
-        )}
+                  <button
+                    onClick={() => setActiveVideo(null)}
+                    aria-label="Close video"
+                    className="shrink-0 p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors"
+                  >
+                    <FiX className="text-base" />
+                  </button>
+                </div>
+
+                <div className="w-full bg-black flex items-center justify-center shrink-0">
+                  {media.type === "video" ? (
+                    <video
+                      key={media.src}
+                      src={media.src}
+                      poster={activeVideo.thumbnail_url || undefined}
+                      controls
+                      playsInline
+                      preload="metadata"
+                      className="w-full max-h-[65vh] sm:max-h-[72vh] object-contain bg-black"
+                    />
+                  ) : (
+                    <div
+                      className={`relative w-full bg-black ${
+                        media.isPortrait
+                          ? "max-w-[360px] aspect-[9/16] max-h-[68vh]"
+                          : "aspect-video"
+                      }`}
+                    >
+                      <iframe
+                        src={media.src}
+                        title={activeVideo.title || activeVideo.headline}
+                        className="absolute inset-0 w-full h-full border-0"
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                        allowFullScreen
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="p-4 sm:p-5 space-y-2 bg-slate-950">
+                  <h3 className="font-bold text-white text-sm sm:text-base">{activeVideo.title || activeVideo.headline}</h3>
+                  <p className="text-xs text-slate-300 leading-relaxed">{activeVideo.description}</p>
+                  {Array.isArray(activeVideo.tags) && activeVideo.tags.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-2">
+                      {activeVideo.tags.map((t, idx) => (
+                        <span key={idx} className="px-2 py-0.5 rounded bg-slate-800 text-slate-400 text-[10px]">
+                          #{t}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </motion.div>
+            </div>
+          );
+        })()}
       </AnimatePresence>
     </div>
   );

@@ -181,7 +181,7 @@ export default function BdeClusterManagement() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
+            <table className="w-full min-w-[780px] text-left text-sm">
               <thead className="bg-slate-50 border-b border-slate-200 text-xs font-black text-slate-500 uppercase tracking-wider">
                 <tr>
                   <th className="px-5 py-4">BDE Officer</th>
@@ -218,11 +218,11 @@ export default function BdeClusterManagement() {
                       {m.primary_clusters.length === 0 ? (
                         <span className="text-xs italic text-slate-400">None</span>
                       ) : (
-                        <div className="flex flex-wrap gap-1.5 max-w-sm">
+                        <div className="flex flex-wrap gap-1.5 min-w-[240px] max-w-sm">
                           {m.primary_clusters.map((c) => (
                             <span
                               key={c.id}
-                              className="px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-xs font-bold text-slate-800"
+                              className="px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-xs font-bold text-slate-800 whitespace-nowrap"
                               title={`${c.state_name}: ${(c.district_names || []).join(', ')}`}
                             >
                               {c.cluster_name} <span className="text-purple-600">({c.cluster_code})</span>

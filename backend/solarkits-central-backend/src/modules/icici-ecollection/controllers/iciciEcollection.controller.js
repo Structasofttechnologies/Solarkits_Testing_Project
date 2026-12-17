@@ -646,6 +646,23 @@ async function handleMisPosting(req, res) {
         action_url: '/admin-panel/solar-shop/po-orders',
         metadata: { utr: UTR, amount: amountNum, order_number: reconciledOrderNumber }
       }).catch(e => console.warn('[Payment Notification Warning]:', e.message));
+
+      const targetEpcId = resolution?.epcAccount?._id || resolution?.pendingOrder?.epc_id || null;
+      if (targetEpcId) {
+        const { notifyEpcTransaction } = require('../../solarshop-india/services/epc.notification.service');
+        notifyEpcTransaction({
+          epcId: targetEpcId,
+          title: `Payment Received: ₹${amountNum.toLocaleString('en-IN')}`,
+          message: `Your payment of ₹${amountNum.toLocaleString('en-IN')} via ${Mode || 'Bank Transfer'} (UTR: ${UTR}) has been received${reconciledOrderNumber ? ` for Order ${reconciledOrderNumber}` : ''}.`,
+          type: 'payment_received',
+          category: 'payment',
+          priority: 'high',
+          action_label: 'View Orders',
+          action_path: '/po-orders',
+          metadata: { utr: UTR, amount: amountNum, order_number: reconciledOrderNumber },
+          sendWhatsapp: true,
+        }).catch(e => console.warn('[EPC Payment Notification Warning]:', e.message));
+      }
     } catch (notifErr) {
       console.warn('[Payment Admin Notification Error]:', notifErr.message);
     }

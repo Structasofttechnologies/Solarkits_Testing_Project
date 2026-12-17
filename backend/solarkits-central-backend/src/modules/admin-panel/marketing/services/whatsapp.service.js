@@ -721,6 +721,29 @@ const buildWhatsAppComponents = (waTemplate, vars = {}) => {
     result.push({ type: 'body', parameters });
   }
 
+  // Attach Dynamic URL button parameters when template uses tracked {{1}} URL buttons
+  if (Array.isArray(waTemplate?.buttons)) {
+    waTemplate.buttons.slice(0, 3).forEach((btn, idx) => {
+      if (btn?.type !== 'URL') return;
+      const isDynamic =
+        btn.is_tracked === true ||
+        String(btn.url || '').includes('{{1}}') ||
+        String(btn.meta_url || '').includes('{{1}}');
+      if (!isDynamic) return;
+      const querySuffix =
+        vars.waButtonQueries?.[idx] ||
+        `slot=wa_btn_${idx}&cta=${encodeURIComponent(btn.text || 'View')}&dest=${encodeURIComponent(
+          !String(btn.url || '').includes('{{') && btn.url ? btn.url : resolvedUrl
+        )}`;
+      result.push({
+        type: 'button',
+        sub_type: 'url',
+        index: String(idx),
+        parameters: [{ type: 'text', text: String(querySuffix) }]
+      });
+    });
+  }
+
   return result;
 };
 
@@ -1054,10 +1077,14 @@ const submitTemplateToMeta = async ({ template, senderId = null }) => {
     components.push({ type: 'FOOTER', text: String(template.footer_text).slice(0, 60) });
   }
 
+  const trackedButtonsMeta = [];
   if (Array.isArray(template.buttons) && template.buttons.length > 0) {
+    const envPublicBase = String(process.env.BACKEND_PUBLIC_URL || 'https://api.solarkits.in').replace(/\/+$/, '');
+    const trackerBase = /^https:\/\//i.test(envPublicBase) ? envPublicBase : 'https://api.solarkits.in';
+
     const metaButtons = template.buttons
       .slice(0, 3)
-      .map((b) => {
+      .map((b, idx) => {
         if (b.type === 'PHONE_NUMBER' && b.phone_number) {
           return { type: 'PHONE_NUMBER', text: String(b.text || 'Call Us').slice(0, 25), phone_number: b.phone_number };
         }
@@ -1065,8 +1092,17 @@ const submitTemplateToMeta = async ({ template, senderId = null }) => {
           return { type: 'QUICK_REPLY', text: String(b.text || 'Interested').slice(0, 25) };
         }
         if (b.url) {
-          const cleanUrl = String(b.url).includes('{{') ? 'https://store.solarkits.in/preconfigured-combo-kit' : b.url;
-          return { type: 'URL', text: String(b.text || 'View Offer').slice(0, 25), url: cleanUrl };
+          const rawUrl = String(b.url).trim();
+          const destSample = rawUrl.includes('{{') ? 'https://store.solarkits.in/preconfigured-combo-kit' : rawUrl;
+          const dynamicMetaUrl = `${trackerBase}/api/marketing/c/click?{{1}}`;
+          const sampleQuery = `cid=sample&rid=sample&slot=wa_btn_${idx}&cta=${encodeURIComponent(String(b.text || 'Offer').slice(0, 25))}&dest=${encodeURIComponent(destSample)}&sig=sample`;
+          trackedButtonsMeta.push({ index: idx, is_tracked: true, meta_url: dynamicMetaUrl });
+          return {
+            type: 'URL',
+            text: String(b.text || 'View Offer').slice(0, 25),
+            url: dynamicMetaUrl,
+            example: [`${trackerBase}/api/marketing/c/click?${sampleQuery}`]
+          };
         }
         return null;
       })
@@ -1096,6 +1132,7 @@ const submitTemplateToMeta = async ({ template, senderId = null }) => {
       category: String(response.data?.category || payload.category).toUpperCase(),
       name: cleanName,
       language: payload.language,
+      trackedButtonsMeta,
       details: response.data
     };
   } catch (error) {
@@ -1146,6 +1183,8 @@ const syncTemplatesFromMeta = async ({ senderId = null } = {}) => {
         : 'NONE';
       const bodyComp = (mt.components || []).find((c) => c.type === 'BODY');
       const footerComp = (mt.components || []).find((c) => c.type === 'FOOTER');
+      const buttonsComp = (mt.components || []).find((c) => c.type === 'BUTTONS');
+      const metaBtns = Array.isArray(buttonsComp?.buttons) ? buttonsComp.buttons : [];
       const existing = await MarketingTemplate.findOne({
         channel: 'whatsapp',
         wa_template_name: String(mt.name).toLowerCase(),
@@ -1160,6 +1199,16 @@ const syncTemplatesFromMeta = async ({ senderId = null } = {}) => {
         existing.rejection_reason = mt.rejected_reason || null;
         existing.last_synced_at = new Date();
         if (bodyComp?.text && !existing.body_text) existing.body_text = bodyComp.text;
+        if (metaBtns.length > 0 && Array.isArray(existing.buttons)) {
+          metaBtns.forEach((mb, idx) => {
+            if (existing.buttons[idx] && mb.type === 'URL') {
+              const isDyn = String(mb.url || '').includes('{{1}}');
+              existing.buttons[idx].is_tracked = isDyn;
+              existing.buttons[idx].meta_url = isDyn ? mb.url : null;
+            }
+          });
+          existing.markModified('buttons');
+        }
         await existing.save();
         updated += 1;
       } else {
@@ -1178,6 +1227,14 @@ const syncTemplatesFromMeta = async ({ senderId = null } = {}) => {
           rejection_reason: mt.rejected_reason || null,
           body_text: bodyComp?.text || '',
           footer_text: footerComp?.text || '',
+          buttons: metaBtns.map((mb) => ({
+            type: mb.type === 'PHONE_NUMBER' ? 'PHONE_NUMBER' : mb.type === 'QUICK_REPLY' ? 'QUICK_REPLY' : 'URL',
+            text: mb.text || 'Action',
+            url: mb.type === 'URL' ? (String(mb.url || '').includes('{{1}}') ? 'https://store.solarkits.in' : mb.url) : undefined,
+            phone_number: mb.type === 'PHONE_NUMBER' ? mb.phone_number : undefined,
+            is_tracked: mb.type === 'URL' && String(mb.url || '').includes('{{1}}'),
+            meta_url: mb.type === 'URL' && String(mb.url || '').includes('{{1}}') ? mb.url : undefined
+          })),
           last_synced_at: new Date(),
           is_active: true
         });

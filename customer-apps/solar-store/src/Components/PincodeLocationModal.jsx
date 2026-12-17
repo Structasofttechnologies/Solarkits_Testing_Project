@@ -17,6 +17,30 @@ import {
   FiAward
 } from "react-icons/fi";
 
+const GEO_COMPACT_ALIASES = {
+  ahmadabad: "ahmedabad",
+  arvalli: "aravalli",
+  chhotaudepur: "chhotaudaipur",
+  devbhoomidwarka: "devbhumidwarka",
+  dohad: "dahod",
+  mahesana: "mehsana",
+  panchmahal: "panchmahals",
+};
+
+const dedupeGeoItems = (items = []) => {
+  const seen = new Map();
+  for (const item of items) {
+    const rawName = String(item?.name || item?.label || "").trim();
+    if (!rawName) continue;
+    const compact = rawName.toLowerCase().replace(/[\s\-_]+/g, "");
+    const normKey = GEO_COMPACT_ALIASES[compact] || compact;
+    if (!seen.has(normKey)) {
+      seen.set(normKey, item);
+    }
+  }
+  return Array.from(seen.values());
+};
+
 export default function PincodeLocationModal({ isOpen, onClose }) {
   const dispatch = useDispatch();
   const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
@@ -55,7 +79,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
       try {
         const res = await axios.get(`${apiBase}/india/v1/geo/states`, { withCredentials: true });
         if (res.data?.states) {
-          setStatesList(res.data.states);
+          setStatesList(dedupeGeoItems(res.data.states));
         }
       } catch (err) {
         console.error("Error fetching states:", err);
@@ -74,7 +98,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
       try {
         const res = await axios.get(`${apiBase}/india/v1/geo/districts?state_id=${manualState}&scope=all`, { withCredentials: true });
         if (res.data?.districts) {
-          setDistrictsList(res.data.districts);
+          setDistrictsList(dedupeGeoItems(res.data.districts));
         }
       } catch (err) {
         console.error("Error fetching districts:", err);

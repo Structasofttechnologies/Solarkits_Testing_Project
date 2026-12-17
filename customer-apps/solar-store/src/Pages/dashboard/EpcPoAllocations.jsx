@@ -3,6 +3,7 @@ import { useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import axiosInstance from '@/utils/axiosInstance';
+import useSmartAutoRefresh from '@/hooks/useSmartAutoRefresh';
 import {
   FiCheckCircle,
   FiUploadCloud,
@@ -456,6 +457,12 @@ export default function EpcPoAllocations() {
   const [reorderPayFull, setReorderPayFull] = useState(false); // false = 30% Advance, true = 100% Full Order
   const [reorderPaymentMethod, setReorderPaymentMethod] = useState("offline"); // 'offline' | 'online'
   const [reorderEffectiveMode, setReorderEffectiveMode] = useState("offline"); // 'offline' | 'online' | 'both'
+  const [reorderBankDetails, setReorderBankDetails] = useState({
+    account_name: "SolarKits Technologies Pvt Ltd",
+    bank_name: "",
+    account_number: "",
+    ifsc_code: "",
+  });
   const [reorderLoadingConfig, setReorderLoadingConfig] = useState(false);
 
   // Refund Modal State
@@ -763,6 +770,11 @@ export default function EpcPoAllocations() {
     fetchAllocations();
   }, [fetchDirectOrders, fetchAllocations]);
 
+  useSmartAutoRefresh(['orders'], () => {
+    fetchDirectOrders();
+    fetchAllocations();
+  }, 10000);
+
   // ICICI Virtual Account Stream
   useEffect(() => {
     const rawApiUrl = import.meta.env.VITE_API_URL || "http://localhost:5000";
@@ -880,10 +892,30 @@ export default function EpcPoAllocations() {
           const mode = cfg.payment_mode || "offline";
           setReorderEffectiveMode(mode);
           setReorderPaymentMethod(mode === "online" ? "online" : "offline");
+          if (cfg.offline_bank_details?.account_number) {
+            setReorderBankDetails({
+              account_name: cfg.offline_bank_details.account_holder_name || cfg.offline_bank_details.account_name || "SolarKits Technologies Pvt Ltd",
+              bank_name: cfg.offline_bank_details.bank_name || "",
+              account_number: cfg.offline_bank_details.account_number || "",
+              ifsc_code: cfg.offline_bank_details.ifsc_code || "",
+            });
+            return;
+          }
         } else {
           setReorderEffectiveMode("offline");
           setReorderPaymentMethod("offline");
         }
+        return axiosInstance.get(`/payment-config/bank-account`).then((bRes) => {
+          const d = bRes.data?.data;
+          if (d?.account_number) {
+            setReorderBankDetails({
+              account_name: d.account_holder_name || d.account_name || "SolarKits Technologies Pvt Ltd",
+              bank_name: d.bank_name || "",
+              account_number: d.account_number || "",
+              ifsc_code: d.ifsc_code || "",
+            });
+          }
+        }).catch(() => {});
       })
       .catch(() => {
         setReorderEffectiveMode("offline");
@@ -895,6 +927,44 @@ export default function EpcPoAllocations() {
 
     setReorderModal(true);
   };
+
+  useEffect(() => {
+    if (!reorderModal) return;
+    let active = true;
+    const distName = reorderAddress.district_name;
+    const stName = reorderAddress.state_name;
+    if (!distName && !stName) return;
+
+    setReorderLoadingConfig(true);
+    axiosInstance
+      .get(`/payment-config/resolve?order_type=fpo_order${distName ? `&district_name=${encodeURIComponent(distName)}` : ""}${stName ? `&state_name=${encodeURIComponent(stName)}` : ""}`)
+      .then((res) => {
+        if (!active) return;
+        const cfg = res.data?.config;
+        if (cfg) {
+          const mode = cfg.payment_mode || "offline";
+          setReorderEffectiveMode(mode);
+          setReorderPaymentMethod(mode === "online" ? "online" : "offline");
+          if (cfg.offline_bank_details?.account_number) {
+            setReorderBankDetails({
+              account_name: cfg.offline_bank_details.account_holder_name || cfg.offline_bank_details.account_name || "SolarKits Technologies Pvt Ltd",
+              bank_name: cfg.offline_bank_details.bank_name || "",
+              account_number: cfg.offline_bank_details.account_number || "",
+              ifsc_code: cfg.offline_bank_details.ifsc_code || "",
+            });
+          }
+        } else {
+          setReorderEffectiveMode("offline");
+          setReorderPaymentMethod("offline");
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setReorderLoadingConfig(false);
+      });
+
+    return () => { active = false; };
+  }, [reorderModal, reorderAddress.state_name, reorderAddress.district_name]);
 
   const handleReorderPincodesLoaded = useCallback((meta) => {
     setReorderPincodeMeta(meta);
@@ -2593,7 +2663,8 @@ export default function EpcPoAllocations() {
                             </div>
                           )}
 
-                          {/* 3. Official ICICI Bank eCollection Virtual Account (VAN) Card */}
+                          {/* 3. Official ICICI Bank eCollection Virtual Account (VAN) Card (Only when Online mode is active) */}
+                          {(reorderEffectiveMode === "online" || (reorderEffectiveMode === "both" && reorderPaymentMethod === "online")) && (
                           <div className="bg-gradient-to-br from-[#264baa]/10 via-surface to-[#264baa]/5 p-5 rounded-2xl border-2 border-[#264baa]/40 shadow-xs space-y-3.5">
                             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#264baa]/20 pb-2.5">
                               <div>
@@ -2663,6 +2734,89 @@ export default function EpcPoAllocations() {
                               </div>
                             </div>
                           </div>
+                          )}
+
+                          {/* 3B. Offline Company Escrow Bank Account Details Card (Only when Offline mode is active) */}
+                          {(reorderEffectiveMode === "offline" || (reorderEffectiveMode === "both" && reorderPaymentMethod === "offline")) && (
+                            <div className="bg-surface p-5 rounded-2xl border border-border shadow-xs space-y-3.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2.5">
+                                <div>
+                                  <h4 className="text-sm font-black text-text-primary flex items-center gap-1.5">
+                                    <FiUploadCloud className="text-primary" /> Company Escrow Bank Account Details
+                                  </h4>
+                                  <p className="text-[11px] text-text-secondary mt-0.5">
+                                    Transfer ₹{amountDueToday.toLocaleString("en-IN")} via RTGS / NEFT / IMPS and enter UTR below
+                                  </p>
+                                </div>
+                                <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
+                                  Accounts Team Verification Required
+                                </span>
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                                <div className="p-3 bg-surface-hover rounded-xl border border-border flex justify-between items-center">
+                                  <div>
+                                    <span className="text-[10px] text-text-muted uppercase font-bold block">Beneficiary Name</span>
+                                    <span className="font-extrabold text-text-primary text-xs block mt-0.5">
+                                      {reorderBankDetails.account_name}
+                                    </span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCopyText(reorderBankDetails.account_name, "reorder_acc_name")}
+                                    className="p-1.5 text-text-secondary hover:text-primary rounded-lg cursor-pointer"
+                                  >
+                                    {copiedField === "reorder_acc_name" ? <FiCheck className="text-emerald-500" /> : <FiCopy />}
+                                  </button>
+                                </div>
+
+                                {reorderBankDetails.bank_name ? (
+                                  <div className="p-3 bg-surface-hover rounded-xl border border-border">
+                                    <span className="text-[10px] text-text-muted uppercase font-bold block">Bank Name</span>
+                                    <span className="font-extrabold text-text-primary text-xs block mt-0.5">
+                                      {reorderBankDetails.bank_name}
+                                    </span>
+                                  </div>
+                                ) : null}
+
+                                <div className="p-3 bg-surface-hover rounded-xl border border-border flex justify-between items-center">
+                                  <div>
+                                    <span className="text-[10px] text-text-muted uppercase font-bold block">Account Number</span>
+                                    <span className="font-mono font-black text-text-primary text-sm block mt-0.5">
+                                      {reorderBankDetails.account_number || "Configured in Admin Payment Settings"}
+                                    </span>
+                                  </div>
+                                  {reorderBankDetails.account_number && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCopyText(reorderBankDetails.account_number, "reorder_acc_no")}
+                                      className="p-1.5 text-text-secondary hover:text-primary rounded-lg cursor-pointer"
+                                    >
+                                      {copiedField === "reorder_acc_no" ? <FiCheck className="text-emerald-500" /> : <FiCopy />}
+                                    </button>
+                                  )}
+                                </div>
+
+                                <div className="p-3 bg-surface-hover rounded-xl border border-border flex justify-between items-center">
+                                  <div>
+                                    <span className="text-[10px] text-text-muted uppercase font-bold block">IFSC Code</span>
+                                    <span className="font-mono font-bold text-text-primary text-xs block mt-0.5">
+                                      {reorderBankDetails.ifsc_code || "—"}
+                                    </span>
+                                  </div>
+                                  {reorderBankDetails.ifsc_code && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCopyText(reorderBankDetails.ifsc_code, "reorder_acc_ifsc")}
+                                      className="p-1.5 text-text-secondary hover:text-primary rounded-lg cursor-pointer"
+                                    >
+                                      {copiedField === "reorder_acc_ifsc" ? <FiCheck className="text-emerald-500" /> : <FiCopy />}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          )}
 
                           {/* 4. Step 1: Delivery Site Address */}
                           <div className="p-5 rounded-2xl bg-surface border border-border shadow-xs space-y-4">
@@ -2953,8 +3107,47 @@ export default function EpcPoAllocations() {
                               </div>
                             </div>
 
-                            {/* Payment Input Fields */}
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                            {/* Step 2 Payment Mode Switcher (when region supports Both) */}
+                            {reorderEffectiveMode === "both" && (
+                              <div className="bg-surface-hover/70 p-2 rounded-2xl border border-border flex flex-col sm:flex-row gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setReorderPaymentMethod("online")}
+                                  className={`flex-1 py-2 px-3 rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer ${reorderPaymentMethod === "online"
+                                    ? "bg-[#264baa] text-white shadow-md shadow-[#264baa]/30"
+                                    : "text-text-secondary hover:text-text-primary hover:bg-surface"
+                                    }`}
+                                >
+                                  <FiDollarSign className="text-sm" />
+                                  <span>Pay Online (Instant)</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setReorderPaymentMethod("offline")}
+                                  className={`flex-1 py-2 px-3 rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer ${reorderPaymentMethod === "offline"
+                                    ? "bg-primary text-white shadow-md shadow-primary/30"
+                                    : "text-text-secondary hover:text-text-primary hover:bg-surface"
+                                    }`}
+                                >
+                                  <FiUploadCloud className="text-sm" />
+                                  <span>Offline Bank Transfer (UTR + Slip)</span>
+                                </button>
+                              </div>
+                            )}
+
+                            {reorderPaymentMethod === "online" ? (
+                              <div className="p-4 rounded-2xl bg-[#264baa]/10 border border-[#264baa]/30 text-xs space-y-1">
+                                <div className="font-black text-[#264baa] dark:text-blue-400 flex items-center gap-1.5">
+                                  <FiDollarSign /> Online Payment Mode Active
+                                </div>
+                                <p className="text-text-secondary text-[11px]">
+                                  No UTR or receipt upload needed. Click <strong>Proceed to Online Payment</strong> in the summary panel to complete your ₹{amountDueToday.toLocaleString("en-IN")} payment.
+                                </p>
+                              </div>
+                            ) : (
+                              <>
+                                {/* Payment Input Fields */}
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                               <div>
                                 <label className="block text-[11px] font-bold text-text-primary mb-1">
                                   UTR / Transaction Ref No. <span className="text-rose-500">*</span>
@@ -3062,6 +3255,8 @@ export default function EpcPoAllocations() {
                                 )}
                               </div>
                             </div>
+                              </>
+                            )}
                           </div>
                         </div>
 

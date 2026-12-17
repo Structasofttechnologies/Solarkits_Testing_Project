@@ -17,6 +17,7 @@ import {
 } from 'react-icons/fa';
 import { useDispatch } from 'react-redux';
 import { setAlert } from '@/features/alert.slice';
+import useSmartAutoRefresh from '../../../../hooks/useSmartAutoRefresh';
 
 import {
   getDeliveryOrders,
@@ -1226,6 +1227,10 @@ export default function NewOrdersDeliveryManager({ onNavigateToOutward, onNaviga
       setClaimingShipmentId(null);
     }
   };
+
+  useSmartAutoRefresh(['orders', 'warehouses', 'bos'], () => {
+    fetchOrders();
+  });
 
   // Load orders
   const fetchOrders = async () => {

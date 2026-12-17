@@ -23,6 +23,10 @@ const initScheduler = () => {
           console.error(`Scheduler launch error for ${camp._id}:`, err.message);
         });
       }
+
+      if (typeof campaignService.processDueAutomationSteps === 'function') {
+        await campaignService.processDueAutomationSteps().catch(() => {});
+      }
     } catch (err) {
       console.error('Scheduler scan error:', err.message);
     }

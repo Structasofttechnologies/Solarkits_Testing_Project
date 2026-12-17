@@ -184,24 +184,24 @@ export default function ComboKitWeightMaster() {
   }, [vehicleMasters, simResult.totalKg]);
 
   return (
-    <div className="p-6 space-y-6">
+    <div className="p-1 sm:p-4 md:p-6 space-y-4 sm:space-y-6">
       <PageHeader
         title="ComboKit KG Capacity Chart & Weight Master"
         subtitle="BOM individual component weights (Modules, Inverter, BOSKIT, Structure, Packaging) & safe vehicle load calculations."
         icon={FaWeightHanging}
         actions={
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
             <Button
               onClick={handleOpenSimulator}
-              className="flex items-center gap-2 bg-white/15 hover:bg-white/25 text-white border border-white/20 backdrop-blur-xs font-semibold px-4 py-2.5 rounded-xl text-sm transition-all"
+              className="inline-flex items-center gap-2 whitespace-nowrap bg-white/15 hover:bg-white/25 text-white border border-white/20 backdrop-blur-xs font-semibold px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-xl text-xs sm:text-sm transition-all"
             >
-              <FaCalculator /> Mixed-Kit Load Simulator
+              <FaCalculator className="shrink-0" /> <span>Mixed-Kit Load Simulator</span>
             </Button>
             <Button
               onClick={() => handleOpenDrawer()}
-              className="flex items-center gap-2 bg-white text-blue-700 hover:bg-white/90 font-semibold shadow-md px-4 py-2.5 rounded-xl text-sm transition-all"
+              className="inline-flex items-center gap-2 whitespace-nowrap bg-white text-blue-700 hover:bg-white/90 font-semibold shadow-md px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-xl text-xs sm:text-sm transition-all"
             >
-              <FaPlus /> {unconfiguredKits.length > 0 ? `Configure New Kit (${unconfiguredKits.length})` : 'Configure Kit BOM Weight'}
+              <FaPlus className="shrink-0" /> <span>{unconfiguredKits.length > 0 ? `Configure New Kit (${unconfiguredKits.length})` : 'Configure Kit BOM Weight'}</span>
             </Button>
           </div>
         }
@@ -212,10 +212,10 @@ export default function ComboKitWeightMaster() {
       ) : (
         <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
+            <table className="w-full min-w-[880px] text-left text-sm">
               <thead className="bg-slate-50 text-slate-700 border-b border-slate-200 font-semibold uppercase text-xs">
                 <tr>
-                  <th className="py-3 px-4">ComboKit</th>
+                  <th className="py-3 px-4 min-w-[180px]">ComboKit</th>
                   <th className="py-3 px-4">Solar Modules</th>
                   <th className="py-3 px-4">Inverter</th>
                   <th className="py-3 px-4">BOSKIT</th>

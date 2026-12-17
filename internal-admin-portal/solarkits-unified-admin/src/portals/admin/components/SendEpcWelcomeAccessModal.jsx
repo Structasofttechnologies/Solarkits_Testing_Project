@@ -20,6 +20,13 @@ import {
 import { FiExternalLink, FiCopy, FiCheck, FiSend, FiFileText } from "react-icons/fi";
 import Dialog from "@/components/Dialog";
 
+const isSystemPlaceholderEmail = (val) => {
+  if (!val) return true;
+  const e = String(val).trim().toLowerCase();
+  if (!e || !e.includes("@")) return true;
+  return e.endsWith("@lead.solarkits.in") || e.endsWith("@epc.solarkits.in");
+};
+
 export default function SendEpcWelcomeAccessModal({ isOpen, onClose, epc }) {
   const [activeTab, setActiveTab] = useState("structured"); // 'structured' | 'raw'
   const [customNote, setCustomNote] = useState("");
@@ -29,15 +36,28 @@ export default function SendEpcWelcomeAccessModal({ isOpen, onClose, epc }) {
   const [sentWhatsapp, setSentWhatsapp] = useState(false);
   const [sentEmail, setSentEmail] = useState(false);
 
-  const companyName = epc?.company_name || epc?.name || "Solar Contractor Partner";
-  const contactEmail = epc?.email || "";
+  const companyName =
+    epc?.company_name ||
+    epc?.gstin_trade_name ||
+    epc?.gstin_legal_name ||
+    epc?.name ||
+    "Solar Contractor Partner";
+  const rawEmailCandidate = epc?.email || epc?.account_id?.email || epc?.company_email || "";
+  const contactEmail = isSystemPlaceholderEmail(rawEmailCandidate) ? "" : String(rawEmailCandidate).trim();
   const rawPhone = epc?.whatsapp || epc?.phone_number || epc?.phone || "";
   const cleanPhone = rawPhone.replace(/\D/g, "");
+  const formattedPhone = cleanPhone ? `+91 ${cleanPhone.slice(-10)}` : "";
   const bdeName = epc?.assigned_bde_name || "";
   const bdePhone = epc?.assigned_bde_phone || "";
   const storeUrl = "https://store.solarkits.in/login";
 
   const buildCompiledMessage = (note = customNote) => {
+    const loginIdLines = [
+      contactEmail ? `📧 *Registered Email:* ${contactEmail}` : null,
+      formattedPhone ? `📱 *Registered Mobile / Login ID:* ${formattedPhone}` : null,
+      !contactEmail && !formattedPhone ? `👤 *Registered Login ID:* Registered Mobile` : null,
+    ].filter(Boolean).join("\n");
+
     let msg = `🎉 *Congratulations ${companyName}!*
 Aapka SolarKits EPC Contractor Business Account successfully verify & approve ho chuka hai.
 
@@ -47,11 +67,11 @@ Ab aap SolarKits B2B Store par login karke wholesale combo kits, dynamic margins
 🔑 *APKI LOGIN CREDENTIALS & ACCESS DETAILS:*
 ━━━━━━━━━━━━━━━━━━━━━
 🌐 *Store Login Link:* ${storeUrl}
-👤 *Registered Login ID:* ${contactEmail || rawPhone}
+${loginIdLines}
 🔐 *Security PIN Setup Instructions:*
 1. Login link par jaayein aur "Quick 4-Digit PIN" choose karein.
 2. "First time user? Set PIN" par click karke apna *Unique 4-Digit Security PIN* set karein.
-3. Ek baar aapka PIN save ho gaya, to next time aapko email ya password daalne ki zaroorat nahi — sirf apna 4-Digit PIN daalkar 1-click me login karein!
+3. Ek baar aapka PIN save ho gaya, to next time aapko password daalne ki zaroorat nahi — sirf apna 4-Digit PIN daalkar 1-click me login karein!
 
 📦 *Platform Par Kya Kar Sakte Hain:*
 • 1kW se 50kW+ Preconfigured Solar Combo Kits book karein
@@ -261,7 +281,9 @@ Shubhkaamnayein,
                     Registered Login ID
                   </span>
                   <p className="font-mono font-bold text-slate-900 dark:text-white truncate">
-                    {contactEmail || rawPhone || "Contractor Email/Mobile"}
+                    {contactEmail
+                      ? `${contactEmail}${formattedPhone ? ` / ${formattedPhone}` : ""}`
+                      : (formattedPhone || "Contractor Mobile")}
                   </p>
                 </div>
               </div>

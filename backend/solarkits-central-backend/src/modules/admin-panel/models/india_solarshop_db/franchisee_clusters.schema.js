@@ -217,6 +217,9 @@ schema.pre('save', function () {
   }
 });
 
+const { attachGeoNameHooks } = require('../../../../utils/geoNormalize.util');
+attachGeoNameHooks(schema, ['cluster_name', 'state_name', 'district_names']);
+
 schema.index(
   { cluster_name: 1 },
   { unique: true, partialFilterExpression: { deleted_at: null } }

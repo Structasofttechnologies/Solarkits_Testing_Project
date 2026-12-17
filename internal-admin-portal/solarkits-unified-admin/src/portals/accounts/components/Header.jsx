@@ -20,6 +20,7 @@ import { setSelectedScope } from "@/features/user.slice";
 import { FaClock } from "react-icons/fa";
 import { HiSun, HiMoon } from "react-icons/hi2";
 import useTheme from "@/hooks/useTheme";
+import useNotificationReminder from "../../../hooks/useNotificationReminder";
 import axios from "axios";
 import { authHeaderObj } from "@/app/authHeader";
 import ReactCountryFlag from "react-country-flag";
@@ -58,8 +59,8 @@ export default function Header({ isOpen, setIsOpen, isMobile, title = "Dashboard
         { icon: <HiUser />, name: "Profile", action: () => { navigate('/account-panel/profile') } },
         { icon: <MdSettings />, name: "Account Settings", action: () => { navigate('/account-panel/account-settings') } },
         {
-            icon: <MdLogout />, name: "Logout", action: () => {
-                dispatch(logout())
+            icon: <MdLogout />, name: "Logout", action: async () => {
+                await dispatch(logout());
                 window.location.href = '/login';
             }
         },
@@ -496,6 +497,8 @@ export default function Header({ isOpen, setIsOpen, isMobile, title = "Dashboard
             navigate(notification.action_url);
         }
     };
+
+    useNotificationReminder(unreadCount, () => setShowNotifications(true), "accounts_panel");
 
     // Resolve active panel name from allowed panels or fallback based on pathname
     const getActivePanelName = () => {

@@ -39,7 +39,7 @@ const DEFAULT_ACTIVE_EPC_DAYS = 30;
 const MIN_ACTIVE_EPC_DAYS = 1;
 const MAX_ACTIVE_EPC_DAYS = 365;
 
-const VERIFIED_GST_STATUSES = new Set(['verified_admin', 'verified_automatic', 'verified']);
+const VERIFIED_GST_STATUSES = new Set(['verified_admin']);
 
 const normalizeEmail = (v) => {
   const s = String(v || '').trim().toLowerCase();
@@ -102,8 +102,8 @@ const isEpcRegistered = (e = {}) => Boolean(e && (e._id || e.company_name || e.n
 const isEpcVerified = (e = {}) => {
   if (!e || e.has_account === false) return false;
   if (e.status !== 'approved') return false;
-  const hasValidGst = Boolean(e.is_gstin_active || normalizeGstin(e.gstin));
-  if (!hasValidGst) return false;
+  const hasSavedGstin = Boolean(normalizeGstin(e.gstin));
+  if (!hasSavedGstin || e.is_gstin_active !== true) return false;
   const gstStatus = String(e.gst_verification_status || '').trim().toLowerCase();
   return VERIFIED_GST_STATUSES.has(gstStatus);
 };
@@ -207,8 +207,6 @@ const isEpcPrevWindowActive = (e = {}, orderStats = null) => {
 const isEpcVerificationPending = (e = {}) => {
   if (!e || e.has_account === false) return false;
   if (e.status === 'rejected') return false;
-  if (!e.is_database_epc) return false;
-  if (!e.has_store_login) return false;
   return !isEpcVerified(e);
 };
 

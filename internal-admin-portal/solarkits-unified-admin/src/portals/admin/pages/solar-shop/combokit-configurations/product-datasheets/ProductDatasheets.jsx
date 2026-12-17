@@ -378,20 +378,20 @@ export default function ProductDatasheets({ moduleUniqueId = "ADM_COMBO_KITS" })
       />
 
       {/* Modern Navigation Tabs */}
-      <div className="flex items-center gap-2 border-b border-border/80 pb-3">
+      <div className="flex flex-wrap items-center gap-2 border-b border-border/80 pb-3">
         <button
           type="button"
           onClick={() => setActiveTab("kits")}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
+          className={`flex items-center gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
             activeTab === "kits"
               ? "bg-primary text-white shadow-xs"
               : "bg-surface hover:bg-surface-hover text-text-muted hover:text-text-primary border border-border/60"
           }`}
         >
-          <FaFilePdf size={13} />
+          <FaFilePdf size={13} className="shrink-0" />
           <span>ComboKit Datasheets</span>
           <span
-            className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+            className={`px-2 py-0.5 rounded-full text-[10px] font-black shrink-0 ${
               activeTab === "kits" ? "bg-white/20 text-white" : "bg-bg text-text-muted"
             }`}
           >
@@ -402,15 +402,15 @@ export default function ProductDatasheets({ moduleUniqueId = "ADM_COMBO_KITS" })
         <button
           type="button"
           onClick={() => setActiveTab("design")}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
+          className={`flex items-center gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer whitespace-nowrap ${
             activeTab === "design"
               ? "bg-primary text-white shadow-xs"
               : "bg-surface hover:bg-surface-hover text-text-muted hover:text-text-primary border border-border/60"
           }`}
         >
-          <FaPalette size={13} />
+          <FaPalette size={13} className="shrink-0" />
           <span>Datasheet Table Design Settings</span>
-          <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500/20 text-amber-500">
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500/20 text-amber-500 shrink-0 whitespace-nowrap">
             Live Preview
           </span>
         </button>
@@ -443,7 +443,7 @@ export default function ProductDatasheets({ moduleUniqueId = "ADM_COMBO_KITS" })
         </div>
 
         {/* Status Filter Pills */}
-        <div className="flex items-center gap-1.5 p-1 bg-bg/80 border border-border/60 rounded-xl w-full md:w-auto overflow-x-auto">
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 p-1 bg-bg/80 border border-border/60 rounded-xl w-full md:w-auto">
           <button
             type="button"
             onClick={() => setStatusFilter("all")}

@@ -55,11 +55,74 @@ const schema = new mongoose.Schema({
     ref: 'pc_combo_kits',
     required: true
   },
+  variant_id: {
+    type: mongoose.Schema.Types.ObjectId,
+    default: null
+  },
+  bos_group_id: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'bos_kits',
+    default: null
+  },
+  warehouse_id: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'company_warehouses',
+    default: null
+  },
+  routing_priority: {
+    type: Number,
+    default: 1
+  },
   is_authorized: {
     type: Boolean,
     required: true,
     default: true // true = Visible in Store (ON), false = Hidden in Store (OFF)
   },
+  is_variant_authorized: {
+    type: Boolean,
+    default: true
+  },
+  is_bos_authorized: {
+    type: Boolean,
+    default: true
+  },
+  standard_price: {
+    type: Number,
+    default: null
+  },
+  cluster_selling_price: {
+    type: Number,
+    default: null
+  },
+  special_price: {
+    type: Number,
+    default: null
+  },
+  valid_from: {
+    type: Date,
+    default: null
+  },
+  valid_to: {
+    type: Date,
+    default: null
+  },
+  is_price_mandatory: {
+    type: Boolean,
+    default: false
+  },
+  pricing_version: {
+    type: Number,
+    default: 1
+  },
+  history: [{
+    changed_at: { type: Date, default: Date.now },
+    changed_by: { type: mongoose.Schema.Types.ObjectId, ref: 'cms_users', default: null },
+    changed_by_name: { type: String, default: 'Admin' },
+    field: { type: String, default: 'pricing' },
+    old_value: { type: mongoose.Schema.Types.Mixed, default: null },
+    new_value: { type: mongoose.Schema.Types.Mixed, default: null },
+    note: { type: String, default: '' }
+  }],
   notes: {
     type: String,
     default: null

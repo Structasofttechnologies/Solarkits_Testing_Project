@@ -8,6 +8,7 @@ const CompanyWarehouse = require("../../models/india_core_db/company_warehouses.
 const EpcAccount = require("../../models/india_solarshop_db/epc_accounts.schema");
 const EpcAccountLocation = require("../../models/india_solarshop_db/epc_account_locations.schema");
 const { resolveEpcRegisteredGeoAndGst } = require("../../utils/epcGeoScope.util");
+const { normalizeGeoName, normalizeGeoKey } = require("../../../../utils/geoNormalize.util");
 
 const get_states = async (req, res) => {
     try {
@@ -48,13 +49,22 @@ const get_states = async (req, res) => {
 
         const states = await GeoLevel1.find(query).sort({ name: 1 }).select('_id name is_active');
 
-        // Map response to match standard format (id instead of _id)
-        const formattedStates = states.map(s => ({
-            id: s._id.toString(),
-            _id: s._id.toString(),
-            name: s.name,
-            is_active: s.is_active
-        }));
+        // Deduplicate by canonical state key & normalize casing (Title Case)
+        const stateByKey = new Map();
+        for (const s of states) {
+            const normName = normalizeGeoName(s.name);
+            const key = normalizeGeoKey(normName);
+            if (!key || stateByKey.has(key)) continue;
+            stateByKey.set(key, {
+                id: s._id.toString(),
+                _id: s._id.toString(),
+                name: normName,
+                is_active: s.is_active
+            });
+        }
+        const formattedStates = Array.from(stateByKey.values()).sort((a, b) =>
+            String(a.name).localeCompare(String(b.name))
+        );
 
         return res.status(200).json({ states: formattedStates, data: formattedStates });
 
@@ -110,17 +120,27 @@ const get_districts_by_state = async (req, res) => {
         // Fetch active districts (optionally filtered by state)
         const districts = await GeoLevel2.find(query).populate('level_1', 'name is_active').sort({ name: 1 }).select('_id name level_1 is_active pincodes');
 
-        // Map response to match standard format
-        const formattedDistricts = districts.map(d => ({
-            id: d._id.toString(),
-            _id: d._id.toString(),
-            name: d.name,
-            state_id: d.level_1?._id ? d.level_1._id.toString() : (d.level_1 ? d.level_1.toString() : null),
-            state_name: d.level_1?.name || '',
-            pincodes_count: d.pincodes?.length || 0,
-            pincodes: d.pincodes || [],
-            is_active: d.is_active
-        }));
+        // Deduplicate by canonical district+state key & normalize casing
+        const distByKey = new Map();
+        for (const d of districts) {
+            const normDistName = normalizeGeoName(d.name);
+            const stateIdStr = d.level_1?._id ? d.level_1._id.toString() : (d.level_1 ? d.level_1.toString() : null);
+            const key = `${stateIdStr || 'all'}:${normalizeGeoKey(normDistName)}`;
+            if (!normalizeGeoKey(normDistName) || distByKey.has(key)) continue;
+            distByKey.set(key, {
+                id: d._id.toString(),
+                _id: d._id.toString(),
+                name: normDistName,
+                state_id: stateIdStr,
+                state_name: d.level_1?.name ? normalizeGeoName(d.level_1.name) : '',
+                pincodes_count: d.pincodes?.length || 0,
+                pincodes: d.pincodes || [],
+                is_active: d.is_active
+            });
+        }
+        const formattedDistricts = Array.from(distByKey.values()).sort((a, b) =>
+            String(a.name).localeCompare(String(b.name))
+        );
 
         return res.status(200).json({ districts: formattedDistricts, data: formattedDistricts });
 

@@ -26,6 +26,8 @@ const schema = new mongoose.Schema({
   checkout_timer_duration: { type: Number, default: 20 },    // minutes
   combokit_bulk_panels_limit: { type: Number, default: 30 },
   gst_rate: { type: Number, default: 12 },
+  enable_kit_variants_and_compare: { type: Boolean, default: true },
+  enable_know_my_margin: { type: Boolean, default: true },
 
   // ── Stage TATs & Procurement Settings ──────────────────────────────────────
   payment_stage_tats: { type: mongoose.Schema.Types.Mixed, default: {} },
@@ -279,6 +281,13 @@ By digitally signing below, the Franchise Partner certifies that they have read,
 
   // ── Main Dashboard: Active EPC Window (Days) ───────────────────────────────
   active_epc_days: { type: Number, default: 30, min: 1, max: 365 },
+
+  // ── Particular EPC Personal Offer Eligibility Rule ─────────────────────────
+  particular_epc_offer_rule: {
+    mode: { type: String, enum: ['exact', 'up_to', 'all'], default: 'exact' },
+    order_count: { type: Number, default: 0, min: 0 },
+    updated_at: { type: Date, default: Date.now },
+  },
 
   created_at: { type: Date, default: Date.now },
   updated_at: { type: Date, default: Date.now },

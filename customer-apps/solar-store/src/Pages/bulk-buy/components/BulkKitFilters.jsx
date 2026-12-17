@@ -271,7 +271,7 @@ export default function BulkKitFilters({
       ],
     },
     {
-      title: "Panel",
+      title: "Solar Panel",
       key: "panel",
       filters: [
         { label: "Technology", key: "panelTechnology", options: dynamicOptions.panelTechnologies },

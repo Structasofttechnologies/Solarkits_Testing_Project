@@ -44,6 +44,11 @@ const recipientSchema = new mongoose.Schema(
     ],
     visited_at: { type: Date, default: null },
     converted_at: { type: Date, default: null },
+    current_step: { type: Number, default: 1 },
+    completed_events: [{ type: String, trim: true }],
+    goal_completed_at: { type: Date, default: null },
+    next_step_due_at: { type: Date, default: null },
+    suppressed_reason: { type: String, default: null },
     error_code: { type: String, default: null },
     error_message: { type: String, default: null }
   },
@@ -105,6 +110,7 @@ const campaignSchema = new mongoose.Schema(
     end_date: { type: Date, default: null },
     send_mode: { type: String, enum: ['one_time', 'recurring', 'event_triggered'], default: 'one_time' },
     repeat_frequency: { type: String, enum: ['daily', 'weekly', 'monthly', 'custom'], default: 'daily' },
+    repeat_day: { type: String, default: 'Monday' },
     send_time: { type: String, default: '10:00' },
     timezone: { type: String, default: 'Asia/Kolkata' },
     wa_language_mode: { type: String, enum: ['fixed', 'region_mapped'], default: 'fixed' },
@@ -146,6 +152,8 @@ const campaignSchema = new mongoose.Schema(
     cluster_ids: [{ type: mongoose.Schema.Types.ObjectId, ref: 'geolocation_clusters' }],
     cluster_codes: [{ type: String, trim: true }],
     district_ids: [{ type: mongoose.Schema.Types.ObjectId, ref: 'geolocation_level_2' }],
+    location_categories: [{ type: String, enum: ['urban', 'rural', 'mixed', 'unclassified'] }],
+    selected_pincodes: [{ type: String, trim: true }],
     store_ids: [{ type: mongoose.Schema.Types.ObjectId, ref: 'franchisee_stores' }],
     location_basis: { type: String, enum: ['registered', 'delivery'], default: 'registered' },
 
@@ -227,6 +235,37 @@ const campaignSchema = new mongoose.Schema(
     },
 
     // Step 7: Automation & Follow-up Rules
+    goal_event: {
+      type: String,
+      enum: ['none', 'epc_signup', 'store_visit', 'add_to_cart', 'order_completed', 'form_submitted', 'cta_clicked'],
+      default: 'none'
+    },
+    suppress_if_goal_completed: { type: Boolean, default: true },
+    automation_steps: [
+      {
+        _id: false,
+        step_order: { type: Number, required: true },
+        step_name: { type: String, trim: true, default: '' },
+        purpose: { type: String, trim: true, default: '' },
+        sub_heading: { type: String, trim: true, default: '' },
+        cta_text: { type: String, trim: true, default: '' },
+        destination_url: { type: String, trim: true, default: '' },
+        step3_payload: { type: mongoose.Schema.Types.Mixed, default: {} },
+        channel: { type: String, enum: ['email', 'whatsapp', 'both'], default: 'email' },
+        template_id: { type: mongoose.Schema.Types.ObjectId, ref: 'marketing_templates', default: null },
+        email_template_id: { type: mongoose.Schema.Types.ObjectId, ref: 'marketing_templates', default: null },
+        whatsapp_template_id: { type: mongoose.Schema.Types.ObjectId, ref: 'marketing_templates', default: null },
+        email_subject: { type: String, trim: true, default: '' },
+        email_html_content: { type: String, default: '' },
+        required_previous_step_event: { type: String, trim: true, default: 'none' },
+        delay_value: { type: Number, default: 60 },
+        delay_unit: { type: String, enum: ['minutes', 'hours', 'days'], default: 'minutes' },
+        delay_minutes: { type: Number, default: 0 },
+        trigger_time_mode: { type: String, enum: ['any', 'day', 'night', 'specific_time'], default: 'any' },
+        trigger_time_hhmm: { type: String, trim: true, default: '' },
+        is_active: { type: Boolean, default: true }
+      }
+    ],
     followup_rules: [followupRuleSchema],
     max_sends_per_epc: { type: Number, default: 3 },
     audience_refresh_on_send: { type: Boolean, default: true },
