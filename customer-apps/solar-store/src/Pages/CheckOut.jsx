@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { useSelector, useDispatch } from "react-redux";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import axios from "axios";
+import axios from "@/utils/axiosInstance";
 import {
   FiClock, FiTag, FiCheckCircle, FiAlertTriangle, FiShoppingCart,
   FiLock, FiAward, FiMapPin, FiUsers, FiUploadCloud, FiCopy,
@@ -2416,7 +2416,7 @@ export default function CheckOut() {
               <div className="flex justify-between text-text-secondary border-t border-border pt-2">
                 <span>Subtotal (Incl. GST):</span>
                 <span className="font-black text-text-primary dark:text-white">
-                  ₹{(calculatedDiscounts.discountedSubtotal || 0).toLocaleString("en-IN")}
+                  ₹{(subtotal || 0).toLocaleString("en-IN")}
                 </span>
               </div>
               <div className="flex justify-between text-text-secondary">

@@ -152,6 +152,8 @@ const campaignSchema = new mongoose.Schema(
     cluster_ids: [{ type: mongoose.Schema.Types.ObjectId, ref: 'geolocation_clusters' }],
     cluster_codes: [{ type: String, trim: true }],
     district_ids: [{ type: mongoose.Schema.Types.ObjectId, ref: 'geolocation_level_2' }],
+    location_categories: [{ type: String, enum: ['urban', 'rural', 'mixed', 'unclassified'] }],
+    selected_pincodes: [{ type: String, trim: true }],
     store_ids: [{ type: mongoose.Schema.Types.ObjectId, ref: 'franchisee_stores' }],
     location_basis: { type: String, enum: ['registered', 'delivery'], default: 'registered' },
 

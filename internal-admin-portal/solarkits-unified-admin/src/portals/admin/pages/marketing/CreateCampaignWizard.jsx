@@ -153,6 +153,8 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
     selectedStates: [],
     selectedClusterIds: [],
     selectedDistricts: [],
+    locationCategories: [],
+    selectedPincodesText: '',
     servingWarehouses: [],
     locationBasis: 'registered',
     inactivityWindow: 'all',
@@ -1013,6 +1015,8 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
       cluster_names: clusterNames,
       cluster_codes: clusterCodes,
       district_names: Array.isArray(formData.selectedDistricts) ? formData.selectedDistricts : [],
+      location_categories: Array.isArray(formData.locationCategories) ? formData.locationCategories : [],
+      selected_pincodes: String(formData.selectedPincodesText || '').split(',').map((s) => s.trim()).filter(Boolean),
       warehouse_ids: warehouseIds,
       warehouse_names: formData.servingWarehouses,
       location_basis: formData.locationBasis || 'registered',
@@ -2377,6 +2381,57 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                     </span>
                   ))}
                 </div>
+              </div>
+
+              {/* 1B. LOCATION CATEGORY (URBAN / RURAL) & PIN CODE FILTERS */}
+              <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-extrabold text-slate-800 dark:text-slate-100">
+                      EPC Location Category &amp; PIN Code Filter
+                    </div>
+                    <p className="text-[11px] text-slate-500">
+                      Filter audience by Urban / Rural / Mixed / Unclassified classification or specific PIN codes (marketing consent still applies).
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {[
+                      { k: 'urban', label: 'Urban EPCs' },
+                      { k: 'rural', label: 'Rural EPCs' },
+                      { k: 'mixed', label: 'Mixed' },
+                      { k: 'unclassified', label: 'Unclassified' }
+                    ].map((opt) => {
+                      const active = (formData.locationCategories || []).includes(opt.k);
+                      return (
+                        <button
+                          key={opt.k}
+                          type="button"
+                          onClick={() =>
+                            setFormData((p) => {
+                              const curr = p.locationCategories || [];
+                              const next = curr.includes(opt.k) ? curr.filter((x) => x !== opt.k) : [...curr, opt.k];
+                              return { ...p, locationCategories: next };
+                            })
+                          }
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition ${
+                            active
+                              ? 'bg-indigo-600 text-white border-indigo-600'
+                              : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <input
+                  type="text"
+                  value={formData.selectedPincodesText || ''}
+                  onChange={(e) => setFormData((p) => ({ ...p, selectedPincodesText: e.target.value }))}
+                  placeholder="Optional PIN codes (comma-separated, e.g. 302001, 411001, 560001)"
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100"
+                />
               </div>
 
               {/* 2. TARGET CLUSTERS IN SELECTED STATES */}

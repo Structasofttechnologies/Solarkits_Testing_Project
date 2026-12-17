@@ -37,4 +37,30 @@ const sendWhatsAppOTP = async (phone, customOtpOrMessage, expiryMinutes = 10) =>
   }
 };
 
-module.exports = { sendWhatsAppOTP };
+/**
+ * Sends a transactional WhatsApp message (payment updates, order alerts, etc.)
+ * to an EPC's registered 10-digit Indian mobile/WhatsApp number.
+ */
+const sendWhatsAppMessage = async (phone, message) => {
+  const cleanPhone = String(phone || '').replace(/\D/g, '').slice(-10);
+  if (cleanPhone.length !== 10 || !message) {
+    return { sent: false, reason: 'invalid_phone_or_message' };
+  }
+  if (!process.env.TWILIO_SID || !process.env.TWILIO_AUTH_TOKEN || !process.env.TWILIO_WHATSAPP_NUMBER) {
+    console.warn('[WhatsApp] Twilio credentials missing; skipping WhatsApp dispatch.');
+    return { sent: false, reason: 'twilio_not_configured' };
+  }
+  try {
+    const res = await client.messages.create({
+      body: String(message),
+      from: `whatsapp:${process.env.TWILIO_WHATSAPP_NUMBER}`,
+      to: `whatsapp:+91${cleanPhone}`,
+    });
+    return { sent: true, sid: res?.sid || null, phone: cleanPhone };
+  } catch (error) {
+    console.error('WhatsApp Message Error:', error.message || error);
+    return { sent: false, reason: error.message || 'whatsapp_send_failed' };
+  }
+};
+
+module.exports = { sendWhatsAppOTP, sendWhatsAppMessage };

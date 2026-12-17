@@ -902,13 +902,16 @@ export default function ActiveDistricts({ moduleUniqueId }) {
                           ? "bg-indigo-100 text-indigo-800 border-indigo-200"
                           : d.area_type === "rural"
                           ? "bg-emerald-100 text-emerald-800 border-emerald-200"
+                          : d.area_type === "mixed"
+                          ? "bg-amber-100 text-amber-800 border-amber-200"
                           : "bg-slate-100 text-slate-600 border-slate-200"
                       }`}
-                      title="Mark District as Urban or Rural"
+                      title="Mark District as Urban, Rural or Mixed"
                     >
                       <option value="unassigned">Unmarked</option>
                       <option value="urban">Urban</option>
                       <option value="rural">Rural</option>
+                      <option value="mixed">Mixed</option>
                     </select>
                   </div>
                 </div>
@@ -1465,12 +1468,13 @@ export default function ActiveDistricts({ moduleUniqueId }) {
                                 </p>
                                 <div className="flex flex-wrap items-center gap-2">
                                   <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg p-0.5 text-[11px] font-bold">
-                                    {[
-                                      { k: "all", label: "All" },
-                                      { k: "urban", label: "Urban" },
-                                      { k: "rural", label: "Rural" },
-                                      { k: "unassigned", label: "Unmarked" }
-                                    ].map((tab) => (
+                                      {[
+                                        { k: "all", label: "All" },
+                                        { k: "urban", label: "Urban" },
+                                        { k: "rural", label: "Rural" },
+                                        { k: "mixed", label: "Mixed" },
+                                        { k: "unassigned", label: "Unmarked" }
+                                      ].map((tab) => (
                                       <button
                                         key={tab.k}
                                         type="button"
@@ -1502,6 +1506,14 @@ export default function ActiveDistricts({ moduleUniqueId }) {
                                         className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold cursor-pointer"
                                       >
                                         Mark Rural ({selectedAreaDistrictIds.length})
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={updatingAreaType}
+                                        onClick={() => handleBulkSetAreaType("mixed")}
+                                        className="px-2.5 py-1 rounded-lg bg-amber-600 text-white text-[11px] font-bold cursor-pointer"
+                                      >
+                                        Mark Mixed ({selectedAreaDistrictIds.length})
                                       </button>
                                     </div>
                                   )}

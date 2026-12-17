@@ -237,7 +237,7 @@ const refreshEpcCandidatesSnapshot = (epcQuery, key) => {
   if (epcCandidatesSnapshotInFlight.has(key)) return epcCandidatesSnapshotInFlight.get(key);
   const promise = (EpcAccount
     ? EpcAccount.find(epcQuery)
-      .select('name company_name email whatsapp phone states districts state_name district_name gstin gst_verification_status is_gstin_active epc_type epc_type_id group_ids group_names kit_capacity_kw created_at primary_location country_name')
+      .select('name company_name email whatsapp phone states districts state_name district_name gstin gst_verification_status is_gstin_active epc_type epc_type_id group_ids group_names kit_capacity_kw created_at primary_location country_name location_category pincode')
       .lean()
       .catch(logQueryWarn('resolveAudience.EpcAccount', []))
     : Promise.resolve([])
@@ -637,6 +637,8 @@ const resolveAudience = async (inputConfig = {}) => {
     cluster_names = [],
     cluster_codes = [],
     warehouse_ids = [],
+    location_categories = [],
+    selected_pincodes = [],
     location_basis = 'registered',
     purchase_activity = 'all',
     last_order_days_condition = 'any',
@@ -985,6 +987,15 @@ const resolveAudience = async (inputConfig = {}) => {
         const cleanEmail = normalizeEmail(epc.email);
         const rawPhone = epc.whatsapp || epc.phone || '';
         const cleanPhone10 = normalizePhone10(rawPhone);
+
+        if (Array.isArray(location_categories) && location_categories.length > 0) {
+          const epcLocCat = epc.location_category || 'unclassified';
+          if (!location_categories.includes(epcLocCat)) continue;
+        }
+        if (Array.isArray(selected_pincodes) && selected_pincodes.length > 0) {
+          const pinSet = new Set(selected_pincodes.map((p) => String(p).trim()).filter(Boolean));
+          if (pinSet.size > 0 && !pinSet.has(String(epc.pincode || '').trim())) continue;
+        }
 
         if (!area.isAllIndia) {
           const delivList = deliveryAddressesByEpcId.get(epcIdStr) || [];

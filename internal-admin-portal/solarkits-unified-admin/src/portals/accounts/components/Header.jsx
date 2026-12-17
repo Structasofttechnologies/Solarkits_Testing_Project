@@ -20,6 +20,7 @@ import { setSelectedScope } from "@/features/user.slice";
 import { FaClock } from "react-icons/fa";
 import { HiSun, HiMoon } from "react-icons/hi2";
 import useTheme from "@/hooks/useTheme";
+import useNotificationReminder from "../../../hooks/useNotificationReminder";
 import axios from "axios";
 import { authHeaderObj } from "@/app/authHeader";
 import ReactCountryFlag from "react-country-flag";
@@ -496,6 +497,8 @@ export default function Header({ isOpen, setIsOpen, isMobile, title = "Dashboard
             navigate(notification.action_url);
         }
     };
+
+    useNotificationReminder(unreadCount, () => setShowNotifications(true), "accounts_panel");
 
     // Resolve active panel name from allowed panels or fallback based on pathname
     const getActivePanelName = () => {

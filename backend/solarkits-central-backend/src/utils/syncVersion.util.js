@@ -1,7 +1,12 @@
+const { EventEmitter } = require('events');
+
 /**
- * Lightweight in-memory version registry for event-driven frontend auto-refresh.
- * Frontends poll /api/india/v1/sync-version and ONLY refetch when a watched scope's version changes.
+ * Event-driven version registry & SSE broadcaster for instant component-level auto-refresh.
+ * Frontends subscribe via /api/india/v1/sync-stream (SSE) and ONLY refetch when a watched scope bumps.
  */
+const emitter = new EventEmitter();
+emitter.setMaxListeners(0);
+
 const versions = {
   kits: 1,
   variants: 1,
@@ -14,22 +19,43 @@ const versions = {
   clusters: 1,
   warehouses: 1,
   epcs: 1,
+  leads: 1,
+  accounts: 1,
+  quotes: 1,
+  notifications: 1,
+  kyc: 1,
 };
 
-function bump(scope) {
+function bump(scope, meta = null) {
   if (!scope) return;
-  if (Array.isArray(scope)) {
-    scope.forEach((s) => bump(s));
-    return;
+  const list = Array.isArray(scope) ? scope : [scope];
+  const changed = [];
+  for (const s of list) {
+    if (!s) continue;
+    versions[s] = (versions[s] || 1) + 1;
+    changed.push(s);
   }
-  versions[scope] = (versions[scope] || 1) + 1;
+  if (changed.length > 0) {
+    emitter.emit('bump', {
+      scopes: changed,
+      versions: { ...versions },
+      meta,
+      ts: Date.now(),
+    });
+  }
 }
 
 function getSnapshot() {
   return { ...versions };
 }
 
+function subscribe(listener) {
+  emitter.on('bump', listener);
+  return () => emitter.off('bump', listener);
+}
+
 module.exports = {
   bump,
   getSnapshot,
+  subscribe,
 };

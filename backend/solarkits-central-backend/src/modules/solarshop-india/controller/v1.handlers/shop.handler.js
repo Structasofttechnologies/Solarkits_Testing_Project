@@ -3035,10 +3035,13 @@ const get_active_offers = async (req, res) => {
       return true;
     });
 
-    // Profile Completion Coupon gating: only show to first-time EPCs who completed profile steps + questions
+    // Profile Completion Coupon gating: applies whenever profile is complete (regardless of prior orders)
+    // Welcome Offer gating: strictly once per EPC and only when priorOrders === 0
     const PROFILE_COMPLETION_OFFER_TYPES = ['profile_completion_coupon', 'welcome_coupon'];
-    const hasWelcome = visibleOffers.some((o) => PROFILE_COMPLETION_OFFER_TYPES.includes(o.offer_type) || o.requires_profile_completion);
-    if (hasWelcome) {
+    const hasGatedOffer = visibleOffers.some(
+      (o) => PROFILE_COMPLETION_OFFER_TYPES.includes(o.offer_type) || o.requires_profile_completion || o.offer_type === 'welcome_offer'
+    );
+    if (hasGatedOffer) {
       let isProfileComplete = false;
       let priorOrders = 1;
       if (viewerEpcId && mongoose.Types.ObjectId.isValid(String(viewerEpcId))) {
@@ -3052,8 +3055,16 @@ const get_active_offers = async (req, res) => {
         priorOrders = ordCount;
       }
       visibleOffers = visibleOffers.filter((o) => {
+        const alreadyRedeemed = Boolean(
+          viewerEpcId &&
+          Array.isArray(o.redeemed_epc_ids) &&
+          o.redeemed_epc_ids.some((id) => String(id) === String(viewerEpcId))
+        );
+        if (o.offer_type === 'welcome_offer') {
+          return priorOrders === 0 && !alreadyRedeemed;
+        }
         if (PROFILE_COMPLETION_OFFER_TYPES.includes(o.offer_type) || o.requires_profile_completion) {
-          return isProfileComplete && priorOrders === 0;
+          return isProfileComplete && !alreadyRedeemed;
         }
         return true;
       });
@@ -7433,19 +7444,51 @@ const get_my_profile_completion = async (req, res) => {
       }).lean()
     ]);
 
-    const unlockedWelcomeCoupons = (completion.is_profile_complete && priorOrders === 0)
-      ? welcomeOffers
-          .filter((o) => !(o.redeemed_epc_ids || []).map(String).includes(String(epc_id)))
-          .map((o) => ({
-            _id: o._id,
-            offer_name: o.offer_name,
-            coupon_code: o.coupon_code,
-            discount_type: o.discount_type,
-            discount_value: o.discount_value,
-            end_date: o.end_date,
-            products_applicable: o.products_applicable || []
-          }))
-      : [];
+    // Profile Completion Coupons unlock whenever profile is completed (no 0-order restriction)
+    const unlockedWelcomeCoupons = [];
+    for (const o of welcomeOffers) {
+      if ((o.redeemed_epc_ids || []).map(String).includes(String(epc_id))) continue;
+      const minPct = Number(o.min_completion_percent ?? 100);
+      const meetsThreshold = minPct >= 100 ? completion.is_profile_complete : completion.completion_percent >= minPct;
+      const issuedList = o.issued_epc_coupons || [];
+      let issuedEntry = issuedList.find((ic) => String(ic.epc_id) === String(epc_id));
+
+      if (!issuedEntry && !meetsThreshold) continue;
+
+      // Model 1: Auto-generate a unique coupon code per qualifying EPC when configured
+      if (!issuedEntry && o.auto_generate_unique_code) {
+        const suffix = Math.random().toString(36).substring(2, 6).toUpperCase();
+        const uniqueCode = `EPC-${String(epc_id).slice(-5).toUpperCase()}-${suffix}`;
+        await OfferMaster.updateOne(
+          { _id: o._id, 'issued_epc_coupons.epc_id': { $ne: epc_id } },
+          { $push: { issued_epc_coupons: { epc_id, coupon_code: uniqueCode, issued_at: new Date() } } }
+        );
+        issuedEntry = { epc_id, coupon_code: uniqueCode };
+      }
+
+      unlockedWelcomeCoupons.push({
+        _id: o._id,
+        offer_name: o.offer_name,
+        coupon_code: issuedEntry?.coupon_code || o.coupon_code,
+        discount_type: o.discount_type,
+        discount_value: o.discount_value,
+        end_date: o.end_date,
+        products_applicable: o.products_applicable || []
+      });
+    }
+
+    const availableWelcomeOffers = welcomeOffers
+      .filter((o) => !(o.redeemed_epc_ids || []).map(String).includes(String(epc_id)))
+      .map((o) => ({
+        _id: o._id,
+        offer_name: o.offer_name,
+        discount_type: o.discount_type,
+        discount_value: o.discount_value,
+        min_order_value: o.min_order_value || 0,
+        order_tier: o.order_tier || 'all',
+        min_completion_percent: Number(o.min_completion_percent ?? 100),
+        end_date: o.end_date
+      }));
 
     return res.status(200).json({
       success: true,
@@ -7453,7 +7496,8 @@ const get_my_profile_completion = async (req, res) => {
         ...completion,
         prior_orders_count: priorOrders,
         welcome_coupons: unlockedWelcomeCoupons,
-        profile_completion_coupons: unlockedWelcomeCoupons
+        profile_completion_coupons: unlockedWelcomeCoupons,
+        available_welcome_offers: availableWelcomeOffers
       }
     });
   } catch (error) {
@@ -7496,9 +7540,18 @@ const save_my_profile_question_answers = async (req, res) => {
     });
 
     epcDoc.profile_question_answers = Array.from(existingMap.values());
+    epcDoc.profile_update_history = epcDoc.profile_update_history || [];
+    epcDoc.profile_update_history.push({
+      updated_by: req.user?.name || epcDoc.name || 'EPC',
+      updated_at: new Date(),
+      summary: `Updated ${answers.length} profile response(s)`
+    });
     await epcDoc.save();
 
     const updatedCompletion = await evaluateEpcProfileCompletion(epc_id);
+    if (updatedCompletion.profile_status && epcDoc.profile_status !== updatedCompletion.profile_status) {
+      await EpcAccountModel.updateOne({ _id: epc_id }, { $set: { profile_status: updatedCompletion.profile_status } });
+    }
     return res.status(200).json({
       success: true,
       message: 'Profile question responses saved.',

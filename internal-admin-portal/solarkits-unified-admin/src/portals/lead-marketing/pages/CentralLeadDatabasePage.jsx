@@ -30,6 +30,7 @@ import {
 } from '../services/leadMarketingApi';
 import LeadMarketingBulkUploadModal from '../components/LeadMarketingBulkUploadModal';
 import IndiaChoroplethMap from '../../admin/pages/solar-shop/franchisee-clusters/components/IndiaChoroplethMap';
+import useSmartAutoRefresh from '../../../hooks/useSmartAutoRefresh';
 
 export default function CentralLeadDatabasePage() {
   const navigate = useNavigate();
@@ -213,6 +214,11 @@ export default function CentralLeadDatabasePage() {
     const t = setTimeout(() => loadGeoSummary(), 250);
     return () => clearTimeout(t);
   }, [loadGeoSummary]);
+
+  useSmartAutoRefresh(['leads', 'epcs', 'campaigns'], () => {
+    loadLeads(pagination.page || 1);
+    loadGeoSummary();
+  });
 
   const openTerritoryDetailsModal = async ({ stateName = 'ALL', clusterName = 'ALL', districtName = 'ALL', label = 'All India' }) => {
     setFilters((p) => ({

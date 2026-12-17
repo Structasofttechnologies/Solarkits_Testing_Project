@@ -348,26 +348,12 @@ export default function OffersManagement() {
     }
   }, [activeTab, token]);
 
-  useSmartAutoRefresh(["coupons"], () => {
+  useSmartAutoRefresh(["coupons", "epcs", "orders"], () => {
     fetchTabCounts();
     if (warehouseFilter) fetchOffers();
     if (activeTab === "dashboard") fetchDashboardStats();
     setSubtabRefreshTrigger((n) => n + 1);
-  }, 4000);
-
-  // Silent fallback auto-refresh across all tabs so data stays live without manual Refresh
-  useEffect(() => {
-    if (!token) return;
-    const id = setInterval(() => {
-      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
-      fetchTabCounts();
-      if (activeTab === "dashboard") fetchDashboardStats();
-      if (activeTab === "particular_epc" || activeTab === "welcome") {
-        setSubtabRefreshTrigger((n) => n + 1);
-      }
-    }, 8000);
-    return () => clearInterval(id);
-  }, [token, activeTab]);
+  });
 
   // Real-time SSE listener for new EPC add-to-cart alerts
   useEffect(() => {

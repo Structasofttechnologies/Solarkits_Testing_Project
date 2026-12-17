@@ -2359,6 +2359,28 @@ const verify_epc_order_payment = async (req, res) => {
       req,
     });
 
+    const { notifyEpcTransaction } = require('../../solarshop-india/services/epc.notification.service');
+    if (updatedOrder?.epc_id) {
+      const ordNum = updatedOrder.order_number || id;
+      const isApproved = decision === 'approved';
+      notifyEpcTransaction({
+        epcId: updatedOrder.epc_id,
+        title: isApproved
+          ? `Payment Approved — Order #${ordNum}`
+          : `Payment Rejected — Order #${ordNum}`,
+        message: isApproved
+          ? `Your payment${milestone_number ? ` (Milestone ${milestone_number})` : ''} for Order #${ordNum} has been verified & approved.${updatedOrder.invoice?.invoice_number ? ` Invoice #${updatedOrder.invoice.invoice_number} generated.` : ''}`
+          : `Your payment for Order #${ordNum} was rejected. Reason: ${rejection_reason || 'Please check details and resubmit.'}`,
+        type: isApproved ? 'payment_approved' : 'payment_rejected',
+        category: 'payment',
+        priority: 'high',
+        action_label: 'View Order',
+        action_path: '/po-orders',
+        metadata: { order_id: updatedOrder._id, order_number: ordNum, decision, milestone_number },
+        sendWhatsapp: true,
+      }).catch(() => {});
+    }
+
     return res.status(200).json({
       status: 'success',
       message: decision === 'approved'
@@ -4556,6 +4578,32 @@ const admin_approve_epc_payment = async (req, res) => {
       await order.save();
     }
 
+    const epcTargetId = order?.epc_id || order?.po_origin?.epc_id || null;
+    if (epcTargetId) {
+      const { notifyEpcTransaction } = require('../../solarshop-india/services/epc.notification.service');
+      const ordNum = order.order_number || order.po_number || id;
+      const isApproved = decision === 'approved';
+      const msgMap = {
+        approved: `Your payment for Order #${ordNum} has been approved and your official order is confirmed.`,
+        returned: `Your payment for Order #${ordNum} was returned for correction. Remarks: ${admin_remarks || 'Please re-upload proof.'}`,
+        rejected: `Your payment for Order #${ordNum} was rejected. Reason: ${rejection_reason || admin_remarks || 'Please contact support.'}`,
+      };
+      notifyEpcTransaction({
+        epcId: epcTargetId,
+        title: isApproved
+          ? `Payment Confirmed — Order #${ordNum}`
+          : `Payment ${decision === 'returned' ? 'Returned' : 'Rejected'} — Order #${ordNum}`,
+        message: msgMap[decision] || `Payment status updated for Order #${ordNum}.`,
+        type: isApproved ? 'payment_approved' : `payment_${decision}`,
+        category: 'payment',
+        priority: 'high',
+        action_label: 'View Orders',
+        action_path: '/po-orders',
+        metadata: { order_id: order._id, order_number: ordNum, decision },
+        sendWhatsapp: true,
+      }).catch(() => {});
+    }
+
     return res.status(200).json({
       status: 'success',
       message: decision === 'approved'
@@ -5477,6 +5525,24 @@ const record_milestone_two_payment = async (req, res) => {
       order.markModified('follow_up');
       order.markModified('invoice');
       await order.save();
+    }
+
+    const epcM2TargetId = order?.epc_id || order?.po_origin?.epc_id || null;
+    if (epcM2TargetId) {
+      const { notifyEpcTransaction } = require('../../solarshop-india/services/epc.notification.service');
+      const ordNum = order.order_number || order.po_number || id;
+      notifyEpcTransaction({
+        epcId: epcM2TargetId,
+        title: `2nd Payment Verified — Order #${ordNum}`,
+        message: `Your Milestone 2 (${remPct}%) payment of ₹${paidAmt.toLocaleString('en-IN')} (UTR: ${cleanUtr}) for Order #${ordNum} is verified. Order is now unlocked for dispatch!`,
+        type: 'milestone_2_verified',
+        category: 'payment',
+        priority: 'high',
+        action_label: 'Track Order',
+        action_path: '/po-orders',
+        metadata: { order_id: order._id, order_number: ordNum, utr: cleanUtr, amount_paid: paidAmt, milestone_number: 2 },
+        sendWhatsapp: true,
+      }).catch(() => {});
     }
 
     return res.status(200).json({

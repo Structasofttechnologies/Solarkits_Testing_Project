@@ -4,6 +4,7 @@ const EpcAccount = require('../../models/india_solarshop_db/epc_accounts.schema'
 const EpcCompany = require('../../models/india_core_db/epc_companies.schema');
 const EpcCompanyGst = require('../../models/india_core_db/epc_company_gst.schema');
 const EpcOffice = require('../../models/india_solarshop_db/epc_offices.schema');
+const { resolveLocationCategory, syncEpcLocationCategory } = require('../../../admin-panel/services/location.classification.service');
 const GeoLevel1 = require('../../models/geolocation_db/geo_level_1.schema');
 const GeoLevel2 = require('../../models/geolocation_db/geo_level_2.schema');
 const EpcType = require('../../../admin-panel/models/india_solarshop_db/epc_types.schema');
@@ -85,14 +86,14 @@ const get_epc_profile = async (req, res) => {
           created_at: gst.created_at,
           is_verified: true,
         });
-      } else {
+      } else if (gst.verification_status === 'pending_admin') {
         if (sIdStr) pendingStateIdsFound.add(sIdStr);
         pendingVerificationStates.push({
           id: gst._id,
           state_id: sIdStr,
           state_name: stateDoc ? stateDoc.name : 'Unknown State',
           gst_number: gst.gst_number,
-          verification_status: gst.verification_status || 'pending_admin',
+          verification_status: 'pending_admin',
           verification_context: gst.verification_context || 'multi_state_profile',
           created_at: gst.created_at,
           is_verified: false,
@@ -641,6 +642,11 @@ const add_epc_office = async (req, res) => {
       );
     }
 
+    const officeLocCategory = await resolveLocationCategory({
+      districtId: district_id,
+      pincode: pincode.trim()
+    });
+
     const newOffice = await EpcOffice.create({
       account_id: account._id,
       company_id: company?._id || null,
@@ -651,6 +657,9 @@ const add_epc_office = async (req, res) => {
       office_name: office_name || `${districtDoc.name} ${markAsHomeOffice ? 'Home Office' : 'Branch Office'}`,
       address,
       pincode: pincode.trim(),
+      block_sub_district: req.body.block_sub_district ? String(req.body.block_sub_district).trim() : null,
+      village_town: req.body.village_town ? String(req.body.village_town).trim() : null,
+      location_category: officeLocCategory,
       photo_url: photo_url || null,
       is_home_office: markAsHomeOffice,
       contact_person: contact_person || account.name,
@@ -658,10 +667,25 @@ const add_epc_office = async (req, res) => {
       is_active: true
     });
 
-    // Also activate this district on account.districts if not already present
+    // Also activate this district on account.districts and sync Home Office location fields
     if (!account.districts.some(d => d.toString() === district_id.toString())) {
       account.districts.push(district_id);
-      await account.save();
+    }
+    if (markAsHomeOffice) {
+      account.state_name = stateDoc.name;
+      account.district_name = districtDoc.name;
+      account.pincode = pincode.trim();
+      account.address = address;
+    }
+    await account.save();
+    if (markAsHomeOffice || account.location_category === 'unclassified') {
+      await syncEpcLocationCategory(account._id, {
+        districtId: district_id,
+        districtName: districtDoc.name,
+        pincode: pincode.trim(),
+        block_sub_district: req.body.block_sub_district,
+        village_town: req.body.village_town
+      });
     }
 
     return res.status(201).json({
@@ -746,7 +770,38 @@ const update_epc_office = async (req, res) => {
       }
     }
 
+    if (req.body.block_sub_district !== undefined) {
+      office.block_sub_district = req.body.block_sub_district ? String(req.body.block_sub_district).trim() : null;
+    }
+    if (req.body.village_town !== undefined) {
+      office.village_town = req.body.village_town ? String(req.body.village_town).trim() : null;
+    }
+    office.location_category = await resolveLocationCategory({
+      districtId: office.district_id,
+      pincode: office.pincode
+    });
+
     await office.save();
+    if (office.is_home_office) {
+      await EpcAccount.updateOne(
+        { _id: account._id },
+        {
+          $set: {
+            state_name: office.state_name,
+            district_name: office.district_name,
+            pincode: office.pincode,
+            address: office.address
+          }
+        }
+      );
+      await syncEpcLocationCategory(account._id, {
+        districtId: office.district_id,
+        districtName: office.district_name,
+        pincode: office.pincode,
+        block_sub_district: office.block_sub_district,
+        village_town: office.village_town
+      });
+    }
 
     return res.status(200).json({
       success: true,
@@ -797,7 +852,38 @@ const set_home_office = async (req, res) => {
     );
 
     office.is_home_office = true;
+    if (req.body.block_sub_district !== undefined) {
+      office.block_sub_district = req.body.block_sub_district ? String(req.body.block_sub_district).trim() : null;
+    }
+    if (req.body.village_town !== undefined) {
+      office.village_town = req.body.village_town ? String(req.body.village_town).trim() : null;
+    }
+    office.location_category = await resolveLocationCategory({
+      districtId: office.district_id,
+      pincode: office.pincode
+    });
+
     await office.save();
+    if (office.is_home_office) {
+      await EpcAccount.updateOne(
+        { _id: account._id },
+        {
+          $set: {
+            state_name: office.state_name,
+            district_name: office.district_name,
+            pincode: office.pincode,
+            address: office.address
+          }
+        }
+      );
+      await syncEpcLocationCategory(account._id, {
+        districtId: office.district_id,
+        districtName: office.district_name,
+        pincode: office.pincode,
+        block_sub_district: office.block_sub_district,
+        village_town: office.village_town
+      });
+    }
 
     return res.status(200).json({
       success: true,
@@ -835,7 +921,38 @@ const delete_epc_office = async (req, res) => {
 
     const wasHomeOffice = office.is_home_office;
     office.deleted_at = new Date();
+    if (req.body?.block_sub_district !== undefined) {
+      office.block_sub_district = req.body.block_sub_district ? String(req.body.block_sub_district).trim() : null;
+    }
+    if (req.body?.village_town !== undefined) {
+      office.village_town = req.body.village_town ? String(req.body.village_town).trim() : null;
+    }
+    office.location_category = await resolveLocationCategory({
+      districtId: office.district_id,
+      pincode: office.pincode
+    });
+
     await office.save();
+    if (office.is_home_office) {
+      await EpcAccount.updateOne(
+        { _id: account._id },
+        {
+          $set: {
+            state_name: office.state_name,
+            district_name: office.district_name,
+            pincode: office.pincode,
+            address: office.address
+          }
+        }
+      );
+      await syncEpcLocationCategory(account._id, {
+        districtId: office.district_id,
+        districtName: office.district_name,
+        pincode: office.pincode,
+        block_sub_district: office.block_sub_district,
+        village_town: office.village_town
+      });
+    }
 
     // If it was the home office, designate another remaining office in that state as home office
     if (wasHomeOffice) {
@@ -1164,8 +1281,9 @@ const get_epc_notifications = async (req, res) => {
     const EpcOrder = require('../../../admin-panel/models/india_solarshop_db/epc_orders.schema');
     const EpcQuote = require('../../../admin-panel/models/india_solarshop_db/epc_quotes.schema');
     const EpcPoQuoteRequest = require('../../../admin-panel/models/india_solarshop_db/epc_po_quote_requests.schema');
+    const EpcNotification = require('../../../admin-panel/models/india_solarshop_db/epc_notifications.schema');
 
-    const [gstRecords, offices, recentOrders, recentQuotes, recentPoQuotes] = await Promise.all([
+    const [gstRecords, offices, recentOrders, recentQuotes, recentPoQuotes, persistedNotifs] = await Promise.all([
       company?._id
         ? EpcCompanyGst.find({ company_id: company._id, deleted_at: null, verification_status: { $ne: 'rejected' } }).lean()
         : Promise.resolve([]),
@@ -1189,6 +1307,11 @@ const get_epc_notifications = async (req, res) => {
         .sort({ updated_at: -1 })
         .limit(5)
         .select('request_id kit_name status converted_po_number rejection_reason updated_at')
+        .lean()
+        .catch(() => []),
+      EpcNotification.find({ epc_id: account._id, deleted_at: null })
+        .sort({ created_at: -1 })
+        .limit(20)
         .lean()
         .catch(() => [])
     ]);
@@ -1215,6 +1338,24 @@ const get_epc_notifications = async (req, res) => {
 
     const notifications = [];
     const suggestions = [];
+
+    // 0. Persistent Transactional / Payment Notifications
+    for (const pn of persistedNotifs) {
+      notifications.push({
+        id: String(pn._id),
+        _id: pn._id,
+        type: pn.type || 'payment_update',
+        category: pn.category || 'payment',
+        priority: pn.priority || 'high',
+        title: pn.title,
+        message: pn.message,
+        action_label: pn.action_label || 'View Orders',
+        action_path: pn.action_path || '/po-orders',
+        is_read: Boolean(pn.is_read),
+        whatsapp_sent: Boolean(pn.whatsapp_sent),
+        created_at: pn.created_at,
+      });
+    }
 
     // 1. Primary GST Pending Admin Verification
     if (account.gst_verification_status === 'pending_admin' && account.gstin) {
@@ -1355,13 +1496,16 @@ const get_epc_notifications = async (req, res) => {
       });
     }
 
+    const unreadPersistedCount = persistedNotifs.filter(n => !n.is_read).length;
+    const dynamicUnreadCount = suggestions.length + notifications.filter(n => !n._id && n.priority !== 'normal').length;
+
     return res.status(200).json({
       success: true,
       is_multi_state_registered: workingStateIds.length > 1,
       pending_registered_states: pendingRegisteredStates,
       suggestions,
       notifications,
-      unread_count: suggestions.length + notifications.filter(n => n.priority !== 'normal').length
+      unread_count: unreadPersistedCount + dynamicUnreadCount
     });
   } catch (error) {
     console.error('get_epc_notifications error:', error);
@@ -1429,11 +1573,28 @@ const get_epc_sidebar_counts = async (req, res) => {
   }
 };
 
+const mark_epc_notifications_read = async (req, res) => {
+  try {
+    const { account } = await resolveAccountAndCompany(req);
+    const EpcNotification = require('../../../admin-panel/models/india_solarshop_db/epc_notifications.schema');
+    const { notification_id } = req.body || {};
+    const filter = { epc_id: account._id, is_read: false, deleted_at: null };
+    if (notification_id && mongoose.Types.ObjectId.isValid(notification_id)) {
+      filter._id = notification_id;
+    }
+    await EpcNotification.updateMany(filter, { $set: { is_read: true, read_at: new Date() } });
+    return res.status(200).json({ success: true, message: 'Notifications marked as read' });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message || 'Failed to mark notifications read' });
+  }
+};
+
 module.exports = {
   get_epc_profile,
   onboard_state_gst,
   lookup_gst_details,
   get_epc_notifications,
+  mark_epc_notifications_read,
   get_epc_sidebar_counts,
   get_epc_offices,
   add_epc_office,

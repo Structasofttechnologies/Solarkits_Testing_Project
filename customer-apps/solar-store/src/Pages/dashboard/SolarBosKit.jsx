@@ -4,6 +4,7 @@ import { useSelector, useDispatch } from "react-redux";
 import { setAlert } from "../../features/alert.slice";
 import { addToCart, syncCartWithBackend, getAvailableKitData, fetchShopHierarchy } from "../../features/slice";
 import { hasPermission } from "@/utils/permissions";
+import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 import Dropdown from "@/Components/Dropdown";
 import Button from "@/Components/Button";
 import {
@@ -139,13 +140,10 @@ export default function SolarBosKit() {
 
   useEffect(() => {
     fetchCatalogFromApi();
-    const interval = setInterval(fetchCatalogFromApi, 3000);
-    window.addEventListener("focus", fetchCatalogFromApi);
-    return () => {
-      clearInterval(interval);
-      window.removeEventListener("focus", fetchCatalogFromApi);
-    };
   }, []);
+
+  // Event-driven SSE auto-refresh: only refreshes when BOS/kits/variants/pricing change
+  useSmartAutoRefresh(["bos", "kits", "variants", "cluster_pricing"], fetchCatalogFromApi);
 
   // Listen for admin changes from localStorage / Admin portal
   useEffect(() => {

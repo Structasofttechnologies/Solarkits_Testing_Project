@@ -4,7 +4,9 @@ const {
   FpoOrder,
   DeliveryOrder,
   SolarShopSettings,
+  EpcAccount,
 } = require('../models/india_solarshop_db');
+const { getArchivedIds } = require('../../../utils/archiveFilter');
 const {
   PurchaseIndent,
 } = require('../../account-panel/models/company_warehouse_db');
@@ -60,9 +62,13 @@ exports.get_summary = async (req, res) => {
 
     const tatHours = config.stage_tat_hours || {};
 
+    const archivedEpcIds = await getArchivedIds(EpcAccount);
+    const epcArchiveFilter = archivedEpcIds.length > 0 ? { epc_id: { $nin: archivedEpcIds } } : {};
+
     // 1. Pending Orders (EPC + FPO)
     const [epcPendingOrders, fpoPendingOrders] = await Promise.all([
       EpcOrder.find({
+        ...epcArchiveFilter,
         $or: [
           { order_status: 'pending' },
           { payment_status: 'pending_verification' },
@@ -428,6 +434,10 @@ const formatFpoOrderDetails = (fpo) => {
         }
       }
 
+      const archivedEpcIds = await getArchivedIds(EpcAccount);
+      if (archivedEpcIds.length > 0) {
+        epcQuery.epc_id = { $nin: archivedEpcIds };
+      }
       const [epcList, fpoList] = await Promise.all([
         EpcOrder.find(epcQuery)
           .populate('epc_id', 'name email whatsapp registered_whatsapp gstin gstin_trade_name gstin_legal_name address district_name state_name pincode')

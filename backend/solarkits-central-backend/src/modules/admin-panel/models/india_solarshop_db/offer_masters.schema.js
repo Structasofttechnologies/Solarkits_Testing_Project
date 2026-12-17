@@ -46,6 +46,14 @@ const schema = new mongoose.Schema({
   target_epc_ids:          [{ type: mongoose.Schema.Types.ObjectId, ref: 'epc_accounts' }],
   is_personal_epc_offer:   { type: Boolean, default: false },
   requires_profile_completion: { type: Boolean, default: false },
+  min_completion_percent:      { type: Number, default: 100, min: 0, max: 100 },
+  auto_generate_unique_code:   { type: Boolean, default: false },
+  issued_epc_coupons: [{
+    epc_id:      { type: mongoose.Schema.Types.ObjectId, ref: 'epc_accounts', required: true },
+    coupon_code: { type: String, required: true, trim: true, uppercase: true },
+    issued_at:   { type: Date, default: Date.now },
+    redeemed_at: { type: Date, default: null }
+  }],
   notification_settings: {
     enabled:                  { type: Boolean, default: false },
     channels:                 [{ type: String, enum: ['whatsapp', 'email', 'platform_profile'] }],

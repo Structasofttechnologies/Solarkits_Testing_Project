@@ -9,12 +9,26 @@ const schema = new mongoose.Schema({
   lat:                    { type: Number, default: 0 },
   lng:                    { type: Number, default: 0 },
   expected_pincodes_count:{ type: Number, default: 0 },
-  area_type:      { type: String, enum: ['urban', 'rural', 'unassigned'], default: 'unassigned' },
+  area_type:      { type: String, enum: ['urban', 'rural', 'mixed', 'unassigned'], default: 'unassigned' },
+  classification_source: { type: String, enum: ['admin_configured', 'imported', 'unclassified'], default: 'unclassified' },
+  effective_date: { type: Date, default: null },
+  updated_by:     { type: String, default: null, trim: true },
+  last_updated:   { type: Date, default: null },
+  classification_history: [{
+    previous_area_type: { type: String, default: 'unassigned' },
+    new_area_type:      { type: String, required: true },
+    source:             { type: String, default: 'admin_configured' },
+    updated_by:         { type: String, default: null },
+    updated_at:         { type: Date, default: Date.now },
+    note:               { type: String, default: '' }
+  }],
   pincodes:       [{
     pincode:      { type: String, trim: true },
     lat:          { type: Number, default: 0 },
     lng:          { type: Number, default: 0 },
     locality:     { type: String, default: '' },
+    block_or_town:{ type: String, default: '', trim: true },
+    area_type:    { type: String, enum: ['urban', 'rural', 'unassigned'], default: 'unassigned' },
     is_active:    { type: Boolean, default: true }
   }],
   is_active:      { type: Boolean, default: true },
