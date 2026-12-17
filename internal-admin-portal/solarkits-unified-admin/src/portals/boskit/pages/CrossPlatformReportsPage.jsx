@@ -228,13 +228,13 @@ export default function CrossPlatformReportsPage() {
       </div>
 
       {/* State-Wise Territory Penetration Table */}
-      <div className="p-6 sm:p-8 rounded-2xl bg-surface border border-border shadow-sm space-y-6">
-        <h3 className="font-heading font-bold text-lg text-text-primary flex items-center gap-2">
-          <FiMapPin className="text-primary" /> State & District Penetration Matrix
+      <div className="p-3.5 sm:p-8 rounded-2xl bg-surface border border-border shadow-sm space-y-4 sm:space-y-6">
+        <h3 className="font-heading font-bold text-base sm:text-lg text-text-primary flex items-center gap-2">
+          <FiMapPin className="text-primary shrink-0" /> State & District Penetration Matrix
         </h3>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs text-text-secondary">
+          <table className="w-full min-w-[680px] text-left text-xs text-text-secondary">
             <thead className="bg-surface-hover/70 text-text-muted font-bold uppercase text-[10px] border-b border-border">
               <tr>
                 <th className="p-3.5">State / Jurisdiction</th>
@@ -250,12 +250,12 @@ export default function CrossPlatformReportsPage() {
                   <td className="p-3.5 font-bold text-text-primary text-sm">{t.state}</td>
                   <td className="p-3.5 font-semibold text-text-secondary">{t.total_districts} Districts</td>
                   <td className="p-3.5">
-                    <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-500/10 text-amber-600 border border-amber-500/20">
+                    <span className="inline-block whitespace-nowrap px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-500/10 text-amber-600 border border-amber-500/20">
                       {t.active_hubs} Master Hubs
                     </span>
                   </td>
                   <td className="p-3.5">
-                    <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-cyan-500/10 text-cyan-600 border border-cyan-500/20">
+                    <span className="inline-block whitespace-nowrap px-2.5 py-1 rounded-lg text-xs font-bold bg-cyan-500/10 text-cyan-600 border border-cyan-500/20">
                       {t.dealers_count} Installers
                     </span>
                   </td>

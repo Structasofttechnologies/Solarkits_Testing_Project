@@ -1026,7 +1026,7 @@ export default function DeliveryCostSettings() {
   };
 
   return (
-    <div className="p-6 space-y-6">
+    <div className="p-1 sm:p-4 md:p-6 space-y-4 sm:space-y-6">
       <PageHeader
         title="Delivery Cost Settings"
         subtitle="Configure Warehouse-wise + Vehicle-wise + Geography-wise transport cost benchmarks & Kit purchase rules."
@@ -1044,10 +1044,10 @@ export default function DeliveryCostSettings() {
       />
 
       {/* Tabs */}
-      <div className="flex border-b border-slate-200">
+      <div className="flex border-b border-slate-200 overflow-x-auto scrollbar-none">
         <button
           onClick={() => setActiveTab('benchmarks')}
-          className={`px-5 py-3 font-semibold text-sm border-b-2 transition-colors cursor-pointer ${activeTab === 'benchmarks'
+          className={`px-3.5 sm:px-5 py-2.5 sm:py-3 font-semibold text-xs sm:text-sm border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${activeTab === 'benchmarks'
             ? 'border-blue-600 text-blue-600'
             : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
@@ -1056,14 +1056,14 @@ export default function DeliveryCostSettings() {
         </button>
         <button
           onClick={() => setActiveTab('kit_rules')}
-          className={`px-5 py-3 font-semibold text-sm border-b-2 transition-colors cursor-pointer flex items-center gap-2 ${activeTab === 'kit_rules'
+          className={`px-3.5 sm:px-5 py-2.5 sm:py-3 font-semibold text-xs sm:text-sm border-b-2 transition-colors cursor-pointer flex items-center gap-2 whitespace-nowrap shrink-0 ${activeTab === 'kit_rules'
             ? 'border-blue-600 text-blue-600'
             : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
         >
           <span>Kit-Wise Delivery Cost</span>
           <span
-            className={`text-xs px-2 py-0.5 rounded-full font-bold ${activeTab === 'kit_rules' ? 'bg-blue-100 text-blue-800' : 'bg-slate-100 text-slate-600'
+            className={`text-xs px-2 py-0.5 rounded-full font-bold whitespace-nowrap ${activeTab === 'kit_rules' ? 'bg-blue-100 text-blue-800' : 'bg-slate-100 text-slate-600'
               }`}
           >
             {filteredKitCards.length} Kits
@@ -1078,7 +1078,7 @@ export default function DeliveryCostSettings() {
           {/* Search & Filter Bar: Multi-field Search (State, District, Price, Warehouse, Vendor, Vehicle) + Dropdowns */}
           <div className="flex flex-wrap items-center gap-3 bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
             {/* Real-time Multi-Field Search Bar */}
-            <div className="relative flex-1 min-w-[260px]">
+            <div className="relative flex-1 min-w-0 w-full sm:min-w-[260px]">
               <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
                 <FaSearch className="text-sm" />
               </div>
@@ -1197,7 +1197,8 @@ export default function DeliveryCostSettings() {
           )}
 
           <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-            <table className="w-full text-left text-sm">
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[820px] text-left text-sm">
               <thead className="bg-slate-50 text-slate-700 border-b border-slate-200 font-semibold uppercase text-xs">
                 <tr>
                   <th className="py-3 px-3 w-10 text-center">
@@ -1313,6 +1314,7 @@ export default function DeliveryCostSettings() {
                 )}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       ) : (
@@ -1475,7 +1477,7 @@ export default function DeliveryCostSettings() {
           {/* Search & Filter Bar */}
           <div className="flex flex-wrap items-center gap-3 bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
             {/* Real-time Multi-Field Search Bar */}
-            <div className="relative flex-1 min-w-[260px]">
+            <div className="relative flex-1 min-w-0 w-full sm:min-w-[260px]">
               <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
                 <FaSearch className="text-sm" />
               </div>

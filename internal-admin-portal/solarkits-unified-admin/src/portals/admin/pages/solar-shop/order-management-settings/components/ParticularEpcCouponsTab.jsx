@@ -22,6 +22,9 @@ export default function ParticularEpcCouponsTab({
   const [issuedCoupons, setIssuedCoupons] = useState([]);
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState("");
+  const [rule, setRule] = useState({ mode: "exact", order_count: 0 });
+  const [customCount, setCustomCount] = useState("0");
+  const [savingRule, setSavingRule] = useState(false);
 
   const fetchData = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -41,6 +44,10 @@ export default function ParticularEpcCouponsTab({
       ]);
 
       setLiveCarts(cartsRes.data?.data || []);
+      if (cartsRes.data?.rule) {
+        setRule(cartsRes.data.rule);
+        setCustomCount(String(cartsRes.data.rule.order_count ?? 0));
+      }
       setIssuedCoupons(couponsRes.data?.data || []);
     } catch (err) {
       console.error("Error loading particular EPC carts/coupons:", err);
@@ -67,6 +74,32 @@ export default function ParticularEpcCouponsTab({
     }, 6000);
     return () => clearInterval(id);
   }, [fetchData]);
+
+  const handleRuleChange = async (nextRule) => {
+    setSavingRule(true);
+    try {
+      const res = await axios.put(
+        `${API_URL}/solarshop/offers/particular-epc-rule?unique_id=${MODULE_UNIQUE_ID}&req_for=edit`,
+        nextRule,
+        { headers: authHeaderObj() }
+      );
+      const saved = res.data?.data || nextRule;
+      setRule(saved);
+      setCustomCount(String(saved.order_count ?? 0));
+      await fetchData(true);
+    } catch (err) {
+      console.error("Error updating particular EPC eligibility rule:", err);
+    } finally {
+      setSavingRule(false);
+    }
+  };
+
+  const ruleSummaryText =
+    rule.mode === "all"
+      ? "All EPCs (No order limit)"
+      : rule.mode === "up_to"
+        ? `Range: 0 to ${rule.order_count} Order${rule.order_count === 1 ? "" : "s"}`
+        : `Exact: ${rule.order_count} Order${rule.order_count === 1 ? "" : "s"} only`;
 
   const kpis = {
     inCart: liveCarts.length,
@@ -103,7 +136,7 @@ export default function ParticularEpcCouponsTab({
               Live EPCs with Kits in Cart ({liveCarts.length})
             </h3>
             <p className="text-xs text-text-secondary mt-0.5">
-              EPCs who have added kits to their cart appear here automatically. Contact them and send a personal locked coupon.
+              EPCs matching the active order-count rule ({ruleSummaryText}) appear here automatically.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -123,6 +156,83 @@ export default function ParticularEpcCouponsTab({
           </div>
         </div>
 
+        {/* Dynamic Eligibility Rule Control Bar */}
+        <div className="px-6 py-3 bg-surface-hover/60 border-b border-border flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-bold text-text-secondary uppercase tracking-wide">
+              Eligibility Rule:
+            </span>
+            <div className="inline-flex rounded-lg border border-border bg-surface p-0.5">
+              {[
+                { id: "exact", label: "Exact (=)" },
+                { id: "up_to", label: "Range (0–N)" },
+                { id: "all", label: "All EPCs" }
+              ].map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  disabled={savingRule}
+                  onClick={() => handleRuleChange({ ...rule, mode: m.id })}
+                  className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${
+                    rule.mode === m.id
+                      ? "bg-primary text-white"
+                      : "text-text-secondary hover:text-text-primary"
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+
+            {rule.mode !== "all" && (
+              <div className="flex flex-wrap items-center gap-1.5 ml-1">
+                {[0, 1, 2, 3].map((cnt) => (
+                  <button
+                    key={cnt}
+                    type="button"
+                    disabled={savingRule}
+                    onClick={() => handleRuleChange({ ...rule, order_count: cnt })}
+                    className={`px-2.5 py-1 text-xs font-bold rounded-lg border transition-colors ${
+                      Number(rule.order_count) === cnt
+                        ? "bg-primary/15 border-primary text-primary"
+                        : "bg-surface border-border text-text-secondary hover:text-text-primary"
+                    }`}
+                  >
+                    {cnt === 0 ? "0 Orders" : `${rule.mode === "up_to" ? "≤ " : ""}${cnt} Order${cnt > 1 ? "s" : ""}`}
+                  </button>
+                ))}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const parsed = Math.max(0, Math.floor(Number(customCount) || 0));
+                    handleRuleChange({ ...rule, order_count: parsed });
+                  }}
+                  className="inline-flex items-center gap-1 ml-1"
+                >
+                  <input
+                    type="number"
+                    min="0"
+                    value={customCount}
+                    onChange={(e) => setCustomCount(e.target.value)}
+                    className="w-14 px-2 py-1 text-xs rounded-lg border border-border bg-surface text-text-primary focus:outline-none focus:border-primary"
+                    aria-label="Custom order count"
+                  />
+                  <button
+                    type="submit"
+                    disabled={savingRule}
+                    className="px-2.5 py-1 text-xs font-semibold rounded-lg border border-border bg-surface hover:bg-surface-hover text-text-primary"
+                  >
+                    {savingRule ? "Saving..." : "Apply"}
+                  </button>
+                </form>
+              </div>
+            )}
+          </div>
+          <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-primary/10 text-primary">
+            {ruleSummaryText}
+          </span>
+        </div>
+
         {loading ? (
           <Loader text="Loading live EPC carts..." />
         ) : (
@@ -131,6 +241,7 @@ export default function ParticularEpcCouponsTab({
               <thead>
                 <tr className="bg-surface-hover border-b border-border text-xs font-bold text-text-secondary uppercase">
                   <th className="px-5 py-3">EPC Details</th>
+                  <th className="px-5 py-3">Orders Placed</th>
                   <th className="px-5 py-3">Contact (Phone & Email)</th>
                   <th className="px-5 py-3">Kits in Cart</th>
                   <th className="px-5 py-3">Cart Value</th>
@@ -141,8 +252,8 @@ export default function ParticularEpcCouponsTab({
               <tbody className="divide-y divide-border">
                 {liveCarts.length === 0 ? (
                   <tr>
-                    <td colSpan="6" className="text-center py-8 text-text-secondary">
-                      No EPCs currently have items in their cart matching the selected filters.
+                    <td colSpan="7" className="text-center py-8 text-text-secondary">
+                      No EPCs currently have items in their cart matching the selected filters and eligibility rule.
                     </td>
                   </tr>
                 ) : (
@@ -155,6 +266,15 @@ export default function ParticularEpcCouponsTab({
                           <div className="text-xs text-text-muted mt-0.5">
                             Updated: {row.updated_at ? new Date(row.updated_at).toLocaleString() : "—"}
                           </div>
+                        </td>
+                        <td className="px-5 py-3.5">
+                          <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold ${
+                            Number(row.order_count || 0) === 0
+                              ? "bg-emerald-100 text-emerald-700"
+                              : "bg-blue-100 text-blue-700"
+                          }`}>
+                            {Number(row.order_count || 0)} {Number(row.order_count || 0) === 1 ? "Order" : "Orders"}
+                          </span>
                         </td>
                         <td className="px-5 py-3.5 text-xs space-y-1">
                           <div className="flex items-center gap-1.5 font-semibold text-text-primary">

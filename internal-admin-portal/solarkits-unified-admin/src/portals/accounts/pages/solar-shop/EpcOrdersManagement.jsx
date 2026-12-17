@@ -28,6 +28,7 @@ import {
   FaTruckMoving,
   FaRegCopy,
   FaCheck,
+  FaCheckCircle,
   FaUserShield,
   FaCalculator,
   FaFileInvoiceDollar,
@@ -374,7 +375,7 @@ export default function EpcOrdersManagement() {
   ].filter(Boolean).length;
 
   return (
-    <div className="space-y-6 pb-12 font-sans text-slate-800 dark:text-slate-100">
+    <div className="w-full min-w-0 space-y-6 pb-12 font-sans text-slate-800 dark:text-slate-100">
       {/* ── Top Header ──────────────────────────────────────────────────────── */}
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 bg-gradient-to-r from-amber-500/10 via-primary/5 to-transparent p-5 rounded-3xl border border-border shadow-sm">
         <div>
@@ -846,9 +847,9 @@ export default function EpcOrdersManagement() {
       </form>
 
       {/* ── Order-wise Payment Tracking Table (Section 4) ────────────────────── */}
-      <div className="bg-surface rounded-2xl border border-border shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs border-collapse">
+      <div className="w-full min-w-0 bg-surface rounded-2xl border border-border shadow-sm overflow-hidden">
+        <div className="w-full overflow-x-auto">
+          <table className="w-full min-w-[1150px] text-left text-xs border-collapse">
             <thead>
               <tr className="bg-surface-hover/70 border-b border-border text-text-secondary font-black uppercase text-[10px] tracking-wider">
                 <th className="py-3 px-3">Order Ref / ID</th>

@@ -5,6 +5,7 @@ const EpcCompany = require('../../models/india_core_db/epc_companies.schema');
 const EpcCompanyGst = require('../../models/india_core_db/epc_company_gst.schema');
 const EpcOffice = require('../../models/india_solarshop_db/epc_offices.schema');
 const { resolveLocationCategory, syncEpcLocationCategory } = require('../../../admin-panel/services/location.classification.service');
+const { validateCheckoutDistrictPincode } = require('../../../admin-panel/services/epc.offline.checkout.service');
 const GeoLevel1 = require('../../models/geolocation_db/geo_level_1.schema');
 const GeoLevel2 = require('../../models/geolocation_db/geo_level_2.schema');
 const EpcType = require('../../../admin-panel/models/india_solarshop_db/epc_types.schema');
@@ -599,6 +600,18 @@ const add_epc_office = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Invalid state or district ID.' });
     }
 
+    try {
+      await validateCheckoutDistrictPincode({
+        state_id,
+        district_id,
+        state_name: stateDoc.name,
+        district_name: districtDoc.name,
+        pincode: String(pincode).trim()
+      });
+    } catch (pinErr) {
+      return res.status(400).json({ success: false, message: pinErr.message });
+    }
+
     // If file was uploaded via multer (Cloudinary sets file.path to secure_url; local fallback uses filename)
     const uploadedPhoto = req.file || (Array.isArray(req.files) && req.files.length > 0 ? req.files[0] : null);
     if (uploadedPhoto) {
@@ -734,7 +747,24 @@ const update_epc_office = async (req, res) => {
 
     if (office_name !== undefined) office.office_name = office_name;
     if (address !== undefined) office.address = address;
-    if (pincode !== undefined) office.pincode = pincode;
+    if (pincode !== undefined) {
+      const cleanPin = String(pincode).trim();
+      if (!cleanPin) {
+        return res.status(400).json({ success: false, message: 'Pincode cannot be empty.' });
+      }
+      try {
+        await validateCheckoutDistrictPincode({
+          state_id: office.state_id,
+          district_id: office.district_id,
+          state_name: office.state_name,
+          district_name: office.district_name,
+          pincode: cleanPin
+        });
+      } catch (pinErr) {
+        return res.status(400).json({ success: false, message: pinErr.message });
+      }
+      office.pincode = cleanPin;
+    }
     if (photo_url !== undefined) office.photo_url = photo_url;
     if (contact_person !== undefined) office.contact_person = contact_person;
     if (contact_phone !== undefined) office.contact_phone = contact_phone;

@@ -1463,10 +1463,10 @@ export default function FranchiseeCommissionSettings() {
                       )}
                     </div>
                   ) : (
-                    <table className="w-full text-xs">
+                    <table className="w-full min-w-[680px] text-xs">
                       <thead>
                         <tr className="border-b border-border bg-bg/60 text-text-muted">
-                          <th className="text-left font-black px-4 py-3 uppercase tracking-wider">Product / Combo Kit</th>
+                          <th className="text-left font-black px-4 py-3 uppercase tracking-wider min-w-[220px]">Product / Combo Kit</th>
                           <th className="text-left font-black px-4 py-3 uppercase tracking-wider hidden md:table-cell">Capacity</th>
                           <th className="text-left font-black px-4 py-3 uppercase tracking-wider hidden lg:table-cell">Industry & Category</th>
                           <th className="text-right font-black px-4 py-3 uppercase tracking-wider hidden sm:table-cell">Base / Selling Price</th>
@@ -2153,10 +2153,10 @@ export default function FranchiseeCommissionSettings() {
               </div>
 
               {/* ── Sticky Bottom Save Bar ── */}
-              <div className="sticky bottom-4 left-0 right-0 bg-surface/95 backdrop-blur-md border-2 border-border px-5 py-3.5 rounded-2xl shadow-xl flex items-center justify-between gap-4 z-20">
+              <div className="sticky bottom-4 left-0 right-0 bg-surface/95 backdrop-blur-md border-2 border-border px-3.5 sm:px-5 py-3 sm:py-3.5 rounded-2xl shadow-xl flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 sm:gap-4 z-20">
                 <div className="text-xs text-text-muted font-medium flex items-center gap-2">
-                  <FiAward className="text-primary" size={16} />
-                  <span>
+                  <FiAward className="text-primary shrink-0" size={16} />
+                  <span className="truncate">
                     Configuring for <strong className="text-text-primary">{selectedFranchise.business_name || selectedFranchise.name}</strong>
                   </span>
                 </div>
@@ -2166,7 +2166,7 @@ export default function FranchiseeCommissionSettings() {
                     loading={savingRules}
                     variant="primary"
                     leftIcon={<FiSave size={14} />}
-                    className="rounded-xl font-black text-xs uppercase tracking-wider shadow-md cursor-pointer px-6"
+                    className="w-full sm:w-auto rounded-xl font-black text-xs uppercase tracking-wider shadow-md cursor-pointer px-6 justify-center"
                   >
                     {savingRules ? "Saving Rules..." : "Save Commission Rules"}
                   </Button>

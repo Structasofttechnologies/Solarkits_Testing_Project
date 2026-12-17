@@ -183,52 +183,51 @@ export default function MultiSelectDropdownWithSearchInput({
                                     static
                                 >
                                     {/* 🔍 Search box - sticky at top */}
-                                    <div className="sticky top-0 z-10 bg-surface border-b border-border p-2 flex items-center justify-between gap-2">
-                                        <div className="flex items-center gap-2 flex-1 min-w-0">
+                                    <div className="sticky top-0 z-10 bg-surface border-b border-border p-2 flex flex-col gap-1.5">
+                                        <div className="flex items-center gap-2 w-full">
                                             <FaSearch className="text-primary text-xs shrink-0" />
                                             <input
                                                 type="text"
                                                 value={query}
                                                 onChange={handleQueryChange}
                                                 placeholder={searchPlaceholder}
-                                                className="w-full text-sm bg-transparent outline-none text-text-primary placeholder-text-secondary"
+                                                className="w-full min-w-0 text-sm bg-transparent outline-none text-text-primary placeholder-text-secondary"
                                                 onClick={(e) => e.stopPropagation()}
+                                                onKeyDown={(e) => e.stopPropagation()}
                                             />
-                                        </div>
-                                        <div className="flex items-center gap-2 shrink-0">
-                                            {showSelectAll && options.length > 0 && (
-                                                <div className="flex items-center gap-1.5">
-                                                    <button
-                                                        type="button"
-                                                        onClick={(e) => {
-                                                            e.preventDefault();
-                                                            e.stopPropagation();
-                                                            const allValues = options.map(o => o.value);
-                                                            onChange(allValues);
-                                                        }}
-                                                        className="text-[10px] font-black uppercase tracking-wider bg-primary/10 text-primary hover:bg-primary/20 px-2.5 py-1 rounded-lg border border-primary/20 transition-all cursor-pointer"
-                                                    >
-                                                        Select All
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        onClick={(e) => {
-                                                            e.preventDefault();
-                                                            e.stopPropagation();
-                                                            onChange([]);
-                                                        }}
-                                                        className="text-[10px] font-black uppercase tracking-wider bg-danger/10 text-danger hover:bg-danger/20 px-2 py-1 rounded-lg border border-danger/20 transition-all cursor-pointer"
-                                                    >
-                                                        Unselect All
-                                                    </button>
-                                                </div>
-                                            )}
                                             {filteredOptions.length > 0 && (
                                                 <span className="text-xs text-text-secondary bg-surface-hover px-2 py-0.5 rounded-lg shrink-0 font-medium">
                                                     {filteredOptions.length}
                                                 </span>
                                             )}
                                         </div>
+                                        {showSelectAll && options.length > 0 && (
+                                            <div className="flex items-center gap-1.5 pt-1 border-t border-border/60">
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                        e.preventDefault();
+                                                        e.stopPropagation();
+                                                        const allValues = options.map(o => o.value);
+                                                        onChange(allValues);
+                                                    }}
+                                                    className="text-[10px] font-black uppercase tracking-wider bg-primary/10 text-primary hover:bg-primary/20 px-2.5 py-1 rounded-lg border border-primary/20 transition-all cursor-pointer"
+                                                >
+                                                    Select All
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                        e.preventDefault();
+                                                        e.stopPropagation();
+                                                        onChange([]);
+                                                    }}
+                                                    className="text-[10px] font-black uppercase tracking-wider bg-danger/10 text-danger hover:bg-danger/20 px-2 py-1 rounded-lg border border-danger/20 transition-all cursor-pointer"
+                                                >
+                                                    Unselect All
+                                                </button>
+                                            </div>
+                                        )}
                                     </div>
 
                                     {/* Options */}

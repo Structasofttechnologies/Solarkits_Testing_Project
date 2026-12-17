@@ -1036,16 +1036,21 @@ export default function CheckOut() {
       selectedOffers.push(`Buy Pack Offer: -₹${bundleDiscount.toLocaleString("en-IN")}`);
       activeOfferName = bundleOffer?.offer_name || "Buy Pack Offer";
       activeOfferType = "Bundle";
-    } else if (hasCoupon) {
-      appliedDiscountValue += couponDiscount;
-      selectedOffers.push(`Coupon (${appliedCoupon.coupon_code}): -₹${couponDiscount.toLocaleString("en-IN")}`);
-      activeOfferName = `Coupon: ${appliedCoupon.coupon_code}`;
-      activeOfferType = "Coupon";
-    } else if (hasStandard) {
-      appliedDiscountValue += standardDiscount;
-      selectedOffers.push(`Standard Discount: -₹${standardDiscount.toLocaleString("en-IN")}`);
-      activeOfferName = "Standard Discount";
-      activeOfferType = "Discount";
+    } else {
+      if (hasStandard) {
+        appliedDiscountValue += standardDiscount;
+        selectedOffers.push(`Standard Discount: -₹${standardDiscount.toLocaleString("en-IN")}`);
+        activeOfferName = "Standard Discount";
+        activeOfferType = "Discount";
+      }
+      if (hasCoupon) {
+        appliedDiscountValue += couponDiscount;
+        selectedOffers.push(`Coupon (${appliedCoupon.coupon_code}): -₹${couponDiscount.toLocaleString("en-IN")}`);
+        activeOfferName = hasStandard
+          ? `Standard Discount + ${appliedCoupon.coupon_code}`
+          : `Coupon: ${appliedCoupon.coupon_code}`;
+        activeOfferType = "Coupon";
+      }
     }
 
     const totalDeliveryFreight = checkoutItems.reduce((sum, item) => sum + (Number(item.delivery_cost) || 0), 0);

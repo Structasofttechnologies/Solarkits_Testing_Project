@@ -5,6 +5,7 @@ const SNAPSHOT_TTL_MS = 300_000; // 5-minute stale-while-revalidate window
 const BASE_SNAPSHOT_TTL_MS = 120_000; // 2-minute filter-independent base snapshot TTL
 let epcCompaniesSnapshotInFlight = null;
 let geoStatesSnapshotInFlight = null;
+let geoAreaClassificationInFlight = null;
 let unsubsSnapshotInFlight = null;
 let orderAggSnapshotInFlight = null;
 const epcCandidatesSnapshotInFlight = new Map();
@@ -180,6 +181,98 @@ const getCachedUnsubscribes = async () => {
   return refreshUnsubscribesSnapshot();
 };
 
+const refreshGeoAreaClassificationSnapshot = () => {
+  if (geoAreaClassificationInFlight) return geoAreaClassificationInFlight;
+  geoAreaClassificationInFlight = (GeoLevel2
+    ? GeoLevel2.aggregate([
+      { $match: { deleted_at: null } },
+      {
+        $project: {
+          _id: 1,
+          name: 1,
+          area_type: 1,
+          pincodes: {
+            $map: {
+              input: { $ifNull: ['$pincodes', []] },
+              as: 'p',
+              in: { pincode: '$$p.pincode', area_type: '$$p.area_type' }
+            }
+          }
+        }
+      }
+    ])
+      .allowDiskUse(true)
+      .catch(logQueryWarn('refreshGeoAreaClassification.GeoLevel2', []))
+    : Promise.resolve([])
+  )
+    .then((districts) => {
+      const districtAreaById = new Map();
+      const districtAreaByName = new Map();
+      const pincodeAreaMap = new Map();
+      const validTypes = new Set(['urban', 'rural', 'mixed']);
+
+      for (const d of districts) {
+        const dType = String(d.area_type || '').trim().toLowerCase();
+        if (validTypes.has(dType)) {
+          if (d._id) districtAreaById.set(String(d._id), dType);
+          const tok = String(d.name || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+          if (tok) districtAreaByName.set(tok, dType);
+        }
+        for (const p of d.pincodes || []) {
+          const pType = String(p?.area_type || '').trim().toLowerCase();
+          const pin = String(p?.pincode || '').trim();
+          if (pin && validTypes.has(pType)) {
+            pincodeAreaMap.set(pin, pType);
+          }
+        }
+      }
+
+      const value = { districtAreaById, districtAreaByName, pincodeAreaMap };
+      audienceSnapshotCache.set('geo_area_classification', { value, fetchedAt: Date.now() });
+      return value;
+    })
+    .finally(() => {
+      geoAreaClassificationInFlight = null;
+    });
+  return geoAreaClassificationInFlight;
+};
+
+const getCachedGeoAreaClassification = async (forceRefresh = false) => {
+  if (forceRefresh) return refreshGeoAreaClassificationSnapshot();
+  const cached = audienceSnapshotCache.get('geo_area_classification');
+  if (cached) {
+    if (Date.now() - cached.fetchedAt > BASE_SNAPSHOT_TTL_MS) {
+      refreshGeoAreaClassificationSnapshot();
+    }
+    return cached.value;
+  }
+  return refreshGeoAreaClassificationSnapshot();
+};
+
+const resolveEffectiveLocationCategory = (epc, geoAreaLookup) => {
+  if (!epc) return 'unclassified';
+  const validTypes = ['urban', 'rural', 'mixed'];
+  const pin = String(epc.pincode || '').trim();
+  if (pin && geoAreaLookup?.pincodeAreaMap?.has(pin)) {
+    return geoAreaLookup.pincodeAreaMap.get(pin);
+  }
+  const explicit = String(epc.location_category || '').trim().toLowerCase();
+  if (validTypes.includes(explicit)) {
+    return explicit;
+  }
+  if (geoAreaLookup) {
+    for (const dId of epc.districts || []) {
+      const dType = geoAreaLookup.districtAreaById.get(String(dId));
+      if (dType) return dType;
+    }
+    const dTok = String(epc.district_name || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (dTok && geoAreaLookup.districtAreaByName.has(dTok)) {
+      return geoAreaLookup.districtAreaByName.get(dTok);
+    }
+  }
+  return 'unclassified';
+};
+
 const refreshOrderAggSnapshot = () => {
   if (orderAggSnapshotInFlight) return orderAggSnapshotInFlight;
   orderAggSnapshotInFlight = (EpcOrder
@@ -236,9 +329,36 @@ const getCachedOrderAgg = async (forceRefresh = false) => {
 const refreshEpcCandidatesSnapshot = (epcQuery, key) => {
   if (epcCandidatesSnapshotInFlight.has(key)) return epcCandidatesSnapshotInFlight.get(key);
   const promise = (EpcAccount
-    ? EpcAccount.find(epcQuery)
-      .select('name company_name email whatsapp phone states districts state_name district_name gstin gst_verification_status is_gstin_active epc_type epc_type_id group_ids group_names kit_capacity_kw created_at primary_location country_name location_category pincode')
-      .lean()
+    ? EpcAccount.aggregate([
+      { $match: epcQuery || { deleted_at: null } },
+      {
+        $project: {
+          name: 1,
+          company_name: 1,
+          email: 1,
+          whatsapp: 1,
+          phone: 1,
+          states: 1,
+          districts: 1,
+          state_name: 1,
+          district_name: 1,
+          gstin: 1,
+          gst_verification_status: 1,
+          is_gstin_active: 1,
+          epc_type: 1,
+          epc_type_id: 1,
+          group_ids: 1,
+          group_names: 1,
+          kit_capacity_kw: 1,
+          created_at: 1,
+          primary_location: 1,
+          country_name: 1,
+          location_category: 1,
+          pincode: 1
+        }
+      }
+    ])
+      .allowDiskUse(true)
       .catch(logQueryWarn('resolveAudience.EpcAccount', []))
     : Promise.resolve([])
   )
@@ -883,8 +1003,14 @@ const resolveAudience = async (inputConfig = {}) => {
   if (epcTypeObjIds.length > 0) {
     epcQuery.epc_type_id = { $in: epcTypeObjIds };
   }
+  if (Array.isArray(selected_pincodes) && selected_pincodes.length > 0) {
+    const cleanPins = selected_pincodes.map((p) => String(p || '').trim()).filter(Boolean);
+    if (cleanPins.length > 0) {
+      epcQuery.pincode = { $in: cleanPins };
+    }
+  }
 
-  const [area, unsubs, orders, allCandidates] = await Promise.all([
+  const [area, unsubs, orders, allCandidates, geoAreaLookup] = await Promise.all([
     expandAreaFilters({
       area_type,
       state_ids,
@@ -902,7 +1028,10 @@ const resolveAudience = async (inputConfig = {}) => {
       : Promise.resolve([]),
     needsEpcAccounts
       ? getCachedEpcCandidates(epcQuery, Boolean(inputConfig.refresh))
-      : Promise.resolve([])
+      : Promise.resolve([]),
+    needsEpcAccounts || (Array.isArray(location_categories) && location_categories.length > 0)
+      ? getCachedGeoAreaClassification(Boolean(inputConfig.refresh))
+      : Promise.resolve(null)
   ]);
 
   const unsubscribedEmailSet = new Set();
@@ -979,19 +1108,23 @@ const resolveAudience = async (inputConfig = {}) => {
     }
 
     if (needsEpcAccounts) {
-      const allEpcIds = allCandidates.map((c) => c._id).filter(Boolean);
-      const { prefMap, consentMap } = await getCachedPrefsAndConsents(allEpcIds, epcQuery, Boolean(inputConfig.refresh));
+      const cleanLocCats = Array.isArray(location_categories)
+        ? location_categories.map((c) => String(c || '').trim().toLowerCase()).filter(Boolean)
+        : [];
+      const filteredCandidates = cleanLocCats.length > 0
+        ? allCandidates.filter((epc) => cleanLocCats.includes(resolveEffectiveLocationCategory(epc, geoAreaLookup)))
+        : allCandidates;
 
-      for (const epc of allCandidates) {
+      const allEpcIds = filteredCandidates.map((c) => c._id).filter(Boolean);
+      const prefsQueryKey = cleanLocCats.length > 0 ? { ...epcQuery, _loc: cleanLocCats } : epcQuery;
+      const { prefMap, consentMap } = await getCachedPrefsAndConsents(allEpcIds, prefsQueryKey, Boolean(inputConfig.refresh));
+
+      for (const epc of filteredCandidates) {
         const epcIdStr = String(epc._id);
         const cleanEmail = normalizeEmail(epc.email);
         const rawPhone = epc.whatsapp || epc.phone || '';
         const cleanPhone10 = normalizePhone10(rawPhone);
 
-        if (Array.isArray(location_categories) && location_categories.length > 0) {
-          const epcLocCat = epc.location_category || 'unclassified';
-          if (!location_categories.includes(epcLocCat)) continue;
-        }
         if (Array.isArray(selected_pincodes) && selected_pincodes.length > 0) {
           const pinSet = new Set(selected_pincodes.map((p) => String(p).trim()).filter(Boolean));
           if (pinSet.size > 0 && !pinSet.has(String(epc.pincode || '').trim())) continue;
@@ -1333,6 +1466,23 @@ const resolveAudience = async (inputConfig = {}) => {
           return;
         }
 
+        if (Array.isArray(location_categories) && location_categories.length > 0) {
+          const cleanLocCats = location_categories.map((c) => String(c || '').trim().toLowerCase()).filter(Boolean);
+          if (cleanLocCats.length > 0) {
+            const candLocCat = resolveEffectiveLocationCategory({
+              pincode: candidate.pincode || '',
+              location_category: candidate.location_category || '',
+              districts: candidate.districtIds || [],
+              district_name: candidate.district_name || ''
+            }, geoAreaLookup);
+            if (!cleanLocCats.includes(candLocCat)) return;
+          }
+        }
+        if (Array.isArray(selected_pincodes) && selected_pincodes.length > 0) {
+          const pinSet = new Set(selected_pincodes.map((p) => String(p).trim()).filter(Boolean));
+          if (pinSet.size > 0 && !pinSet.has(String(candidate.pincode || '').trim())) return;
+        }
+
         if (!area.isAllIndia) {
           const territoryOk = matchesTerritoryFields(area, {
             stateIds: candidate.stateIds || [],
@@ -1505,6 +1655,8 @@ const resolveAudience = async (inputConfig = {}) => {
           district_name: comp.district_name || '',
           cluster_name: comp.cluster_name || '',
           cluster_code: comp.cluster_code || '',
+          pincode: comp.pincode || '',
+          location_category: comp.location_category || '',
           gst_number: comp.gst_number,
           force_buyer: comp.epc_type_code === 'buyer',
           force_verified: comp.epc_type_code === 'verified_epc' || comp.source === 'verified' || /verified/i.test(String(comp.epc_type || '')),
@@ -1539,6 +1691,8 @@ const resolveAudience = async (inputConfig = {}) => {
           district_name: lm.district_name || '',
           cluster_name: lm.cluster_name || '',
           cluster_code: lm.cluster_code || '',
+          pincode: lm.pincode || '',
+          location_category: lm.location_category || '',
           gst_number: lm.gst_number,
           force_buyer: Boolean(lm.milestones?.epc_sales_converted?.has_order),
           force_verified: Boolean(lm.gst_number && GSTIN_REGEX.test(String(lm.gst_number).trim())),

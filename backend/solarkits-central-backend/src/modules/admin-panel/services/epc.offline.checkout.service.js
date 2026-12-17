@@ -110,7 +110,7 @@ async function validateCheckoutDistrictPincode(delivery_address = {}) {
     distDoc = await GeoLevel2.findOne({
       _id: distId,
       $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }],
-    }).select('name pincodes').lean();
+    }).select('name pincodes level_1').lean();
   } else if (delivery_address?.district_name) {
     const esc = (s) => String(s).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const query = {
@@ -127,10 +127,16 @@ async function validateCheckoutDistrictPincode(delivery_address = {}) {
       }).select('_id').lean();
       if (stDoc) query.level_1 = stDoc._id;
     }
-    distDoc = await GeoLevel2.findOne(query).select('name pincodes').lean();
+    distDoc = await GeoLevel2.findOne(query).select('name pincodes level_1').lean();
   }
 
   if (!distDoc) return;
+
+  if (delivery_address?.state_id && mongoose.Types.ObjectId.isValid(delivery_address.state_id) && distDoc.level_1) {
+    if (String(distDoc.level_1) !== String(delivery_address.state_id)) {
+      throw new Error(`District ${distDoc.name} does not belong to the selected state.`);
+    }
+  }
 
   const activePins = (distDoc.pincodes || [])
     .filter((p) => p && p.pincode && p.is_active !== false)

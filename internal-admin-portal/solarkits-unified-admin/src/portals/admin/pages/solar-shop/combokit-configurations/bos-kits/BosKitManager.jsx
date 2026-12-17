@@ -473,23 +473,25 @@ export default function BosKitManager() {
     <div className="min-h-screen space-y-6 text-text-primary">
       <PageHeader
         title="BOS Kits & Customize Components Configuration"
-        subtitle="Create and manage pre-configured Solar BOS Combos and Customize Component Catalogs live on http://localhost:5177/solar-bos-kit"
+        subtitle="Create and manage pre-configured Solar BOS Combos and Customize Component Catalogs"
         icon={FiPackage}
         actions={
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => {
-                localStorage.setItem("solar_bos_kits_admin_store", JSON.stringify(SEED_BOS_KITS));
-                localStorage.setItem("solar_custom_bos_catalog_admin_store", JSON.stringify(SEED_CUSTOM_CATALOG));
-                setBosKits(SEED_BOS_KITS);
-                setCustomCatalog(SEED_CUSTOM_CATALOG);
-                window.dispatchEvent(new Event("solar_bos_data_updated"));
-              }}
-              className="flex items-center gap-2 px-3 py-2 bg-surface hover:bg-surface-hover border border-border rounded-xl text-xs font-semibold cursor-pointer"
-            >
-              <FiRefreshCw className={loading ? "animate-spin" : ""} /> Seed & Reload Real Data
-            </button>
-          </div>
+          import.meta.env.DEV ? (
+            <div className="flex items-center gap-3">
+              <button
+                onClick={() => {
+                  localStorage.setItem("solar_bos_kits_admin_store", JSON.stringify(SEED_BOS_KITS));
+                  localStorage.setItem("solar_custom_bos_catalog_admin_store", JSON.stringify(SEED_CUSTOM_CATALOG));
+                  setBosKits(SEED_BOS_KITS);
+                  setCustomCatalog(SEED_CUSTOM_CATALOG);
+                  window.dispatchEvent(new Event("solar_bos_data_updated"));
+                }}
+                className="flex items-center gap-2 px-3 py-2 bg-surface hover:bg-surface-hover border border-border rounded-xl text-xs font-semibold cursor-pointer"
+              >
+                <FiRefreshCw className={loading ? "animate-spin" : ""} /> Seed & Reload Real Data
+              </button>
+            </div>
+          ) : null
         }
       />
 

@@ -282,6 +282,13 @@ By digitally signing below, the Franchise Partner certifies that they have read,
   // ── Main Dashboard: Active EPC Window (Days) ───────────────────────────────
   active_epc_days: { type: Number, default: 30, min: 1, max: 365 },
 
+  // ── Particular EPC Personal Offer Eligibility Rule ─────────────────────────
+  particular_epc_offer_rule: {
+    mode: { type: String, enum: ['exact', 'up_to', 'all'], default: 'exact' },
+    order_count: { type: Number, default: 0, min: 0 },
+    updated_at: { type: Date, default: Date.now },
+  },
+
   created_at: { type: Date, default: Date.now },
   updated_at: { type: Date, default: Date.now },
 }, {

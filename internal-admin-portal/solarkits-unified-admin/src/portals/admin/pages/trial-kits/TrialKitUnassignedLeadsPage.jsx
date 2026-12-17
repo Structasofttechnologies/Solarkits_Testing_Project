@@ -361,11 +361,11 @@ export default function TrialKitUnassignedLeadsPage() {
       </div>
 
       {/* Tabs Navigation: Pending vs Assigned vs All */}
-      <div className="flex items-center gap-2 p-1.5 bg-gray-100 rounded-2xl w-fit">
+      <div className="flex items-center gap-2 p-1.5 bg-gray-100 rounded-2xl w-full sm:w-fit overflow-x-auto">
         <button
           type="button"
           onClick={() => setActiveTab("pending")}
-          className={`px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-2 ${activeTab === "pending"
+          className={`px-3 sm:px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-2 whitespace-nowrap shrink-0 ${activeTab === "pending"
               ? "bg-white text-gray-900 shadow-sm"
               : "text-gray-600 hover:text-gray-900"
             }`}
@@ -381,7 +381,7 @@ export default function TrialKitUnassignedLeadsPage() {
         <button
           type="button"
           onClick={() => setActiveTab("assigned")}
-          className={`px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-2 ${activeTab === "assigned"
+          className={`px-3 sm:px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-2 whitespace-nowrap shrink-0 ${activeTab === "assigned"
               ? "bg-white text-gray-900 shadow-sm"
               : "text-gray-600 hover:text-gray-900"
             }`}
@@ -397,7 +397,7 @@ export default function TrialKitUnassignedLeadsPage() {
         <button
           type="button"
           onClick={() => setActiveTab("all")}
-          className={`px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-2 ${activeTab === "all"
+          className={`px-3 sm:px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-2 whitespace-nowrap shrink-0 ${activeTab === "all"
               ? "bg-white text-gray-900 shadow-sm"
               : "text-gray-600 hover:text-gray-900"
             }`}
@@ -454,8 +454,8 @@ export default function TrialKitUnassignedLeadsPage() {
 
       {/* Main Leads Table */}
       <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
-        <div className="p-4 border-b border-gray-100 flex items-center justify-between">
-          <div className="flex items-center gap-2">
+        <div className="p-4 border-b border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <h3 className="font-black text-gray-900 text-sm">
               {activeTab === "pending"
                 ? `Pending Unassigned Leads (${filteredOrders.length})`
@@ -463,7 +463,7 @@ export default function TrialKitUnassignedLeadsPage() {
                   ? `Assigned BDE Leads (${filteredOrders.length})`
                   : `All Trial Kit Intent Leads (${filteredOrders.length})`}
             </h3>
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 whitespace-nowrap">
               Only Paid & Confirmed Orders
             </span>
           </div>
@@ -495,7 +495,7 @@ export default function TrialKitUnassignedLeadsPage() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
+            <table className="w-full min-w-[820px] text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-gray-50/75 border-b border-gray-200 text-gray-600 font-bold uppercase tracking-wider text-[11px]">
                   <th className="py-3 px-4"># / Order</th>

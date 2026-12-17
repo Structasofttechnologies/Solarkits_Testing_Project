@@ -734,20 +734,20 @@ export default function ClusterWarehouseRouting() {
         </div>
 
         {/* Tab Navigation & Refresh */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 w-full min-w-0">
           <button
             onClick={() => fetchAllData(true)}
             disabled={refreshing}
-            className="p-2.5 rounded-lg border border-border bg-bg text-text-secondary hover:text-primary transition-colors disabled:opacity-50"
+            className="p-2.5 rounded-lg border border-border bg-bg text-text-secondary hover:text-primary transition-colors disabled:opacity-50 shrink-0"
             title="Refresh Data"
           >
             <FaSync className={refreshing ? "animate-spin text-primary" : ""} />
           </button>
 
-          <div className="flex bg-bg p-1 rounded-lg border border-border">
+          <div className="flex flex-1 min-w-0 bg-bg p-1 rounded-lg border border-border overflow-x-auto">
             <button
               onClick={() => setActiveTab("clusters")}
-              className={`px-4 py-2 text-sm font-medium rounded-md transition-all flex items-center gap-2 ${activeTab === "clusters"
+              className={`px-3 sm:px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-all flex items-center gap-2 whitespace-nowrap shrink-0 ${activeTab === "clusters"
                 ? "bg-primary text-white shadow-sm"
                 : "text-text-secondary hover:text-text-primary"
                 }`}
@@ -756,7 +756,7 @@ export default function ClusterWarehouseRouting() {
             </button>
             <button
               onClick={() => setActiveTab("mappings")}
-              className={`px-4 py-2 text-sm font-medium rounded-md transition-all flex items-center gap-2 ${activeTab === "mappings"
+              className={`px-3 sm:px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-all flex items-center gap-2 whitespace-nowrap shrink-0 ${activeTab === "mappings"
                 ? "bg-primary text-white shadow-sm"
                 : "text-text-secondary hover:text-text-primary"
                 }`}
@@ -765,7 +765,7 @@ export default function ClusterWarehouseRouting() {
             </button>
             <button
               onClick={() => setActiveTab("capabilities")}
-              className={`px-4 py-2 text-sm font-medium rounded-md transition-all flex items-center gap-2 ${activeTab === "capabilities"
+              className={`px-3 sm:px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-all flex items-center gap-2 whitespace-nowrap shrink-0 ${activeTab === "capabilities"
                 ? "bg-primary text-white shadow-sm"
                 : "text-text-secondary hover:text-text-primary"
                 }`}
@@ -774,7 +774,7 @@ export default function ClusterWarehouseRouting() {
             </button>
             <button
               onClick={() => setActiveTab("authorizations")}
-              className={`px-4 py-2 text-sm font-medium rounded-md transition-all flex items-center gap-2 ${activeTab === "authorizations"
+              className={`px-3 sm:px-4 py-2 text-xs sm:text-sm font-medium rounded-md transition-all flex items-center gap-2 whitespace-nowrap shrink-0 ${activeTab === "authorizations"
                 ? "bg-primary text-white shadow-sm"
                 : "text-text-secondary hover:text-text-primary"
                 }`}
@@ -809,15 +809,15 @@ export default function ClusterWarehouseRouting() {
                 </div>
                 <Button
                   onClick={() => handleOpenClusterModal()}
-                  className="w-full sm:w-auto flex items-center justify-center gap-2"
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 whitespace-nowrap"
                 >
-                  <FaPlus /> Add New Cluster
+                  <FaPlus className="shrink-0" /> <span>Add New Cluster</span>
                 </Button>
               </div>
 
               <div className="bg-surface rounded-xl border border-border overflow-hidden shadow-sm">
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
+                  <table className="w-full min-w-[680px] text-left border-collapse">
                     <thead>
                       <tr className="bg-bg border-b border-border text-xs uppercase font-semibold text-text-secondary">
                         <th className="p-4">Cluster Name & Code</th>

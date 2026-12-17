@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-const { OfferMaster, EpcAccount, EpcOrder, FranchiseeCluster, WarehouseComboKit, ComboKitVariant } = require('../../models/india_solarshop_db');
+const { OfferMaster, EpcAccount, EpcOrder, FranchiseeCluster, WarehouseComboKit, ComboKitVariant, SolarShopSettings } = require('../../models/india_solarshop_db');
 const Cart = require('../../../solarshop-india/models/india_solarshop_db/cart.schema');
 const SolarShopEpcAccount = require('../../../solarshop-india/models/india_solarshop_db/epc_accounts.schema');
 const EpcProfileCompletionConfig = require('../../models/india_solarshop_db/epc_profile_completion_config.schema');
@@ -13,6 +13,29 @@ const syncVersion = require('../../../../utils/syncVersion.util');
 
 const PROFILE_COMPLETION_OFFER_TYPES = ['profile_completion_coupon', 'welcome_coupon'];
 const isProfileCompletionOffer = (type) => PROFILE_COMPLETION_OFFER_TYPES.includes(type);
+
+const DEFAULT_PARTICULAR_EPC_RULE = { mode: 'exact', order_count: 0 };
+
+const normalizeParticularEpcRule = (raw) => {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_PARTICULAR_EPC_RULE };
+  const mode = ['exact', 'up_to', 'all'].includes(raw.mode) ? raw.mode : 'exact';
+  const parsedCount = Number(raw.order_count);
+  const order_count = Number.isFinite(parsedCount) && parsedCount >= 0 ? Math.floor(parsedCount) : 0;
+  return { mode, order_count };
+};
+
+const matchesParticularEpcRule = (epcOrderCount, rule) => {
+  const count = Number(epcOrderCount || 0);
+  if (!rule || rule.mode === 'all') return true;
+  if (rule.mode === 'up_to') return count <= Number(rule.order_count || 0);
+  return count === Number(rule.order_count || 0);
+};
+
+const getActiveParticularEpcRule = async () => {
+  if (!SolarShopSettings) return { ...DEFAULT_PARTICULAR_EPC_RULE };
+  const settings = await SolarShopSettings.findOne().select('particular_epc_offer_rule').lean().catch(() => null);
+  return normalizeParticularEpcRule(settings?.particular_epc_offer_rule);
+};
 
 const sanitizeNotificationSettings = (raw) => {
   if (!raw || typeof raw !== 'object') return undefined;
@@ -418,6 +441,32 @@ const create_offer = async (req, res) => {
     if (offerData.offer_type === 'welcome_offer') {
       offerData.single_use_per_epc = true;
     }
+    if (offerData.is_personal_epc_offer && Array.isArray(offerData.target_epc_ids) && offerData.target_epc_ids.length > 0 && EpcOrder) {
+      const activeRule = await getActiveParticularEpcRule();
+      if (activeRule.mode !== 'all') {
+        const targetIds = offerData.target_epc_ids
+          .filter((id) => mongoose.Types.ObjectId.isValid(String(id)))
+          .map((id) => new mongoose.Types.ObjectId(String(id)));
+        if (targetIds.length > 0) {
+          const orderCounts = await EpcOrder.aggregate([
+            { $match: { epc_id: { $in: targetIds }, deleted_at: null, order_status: { $ne: 'cancelled' } } },
+            { $group: { _id: '$epc_id', count: { $sum: 1 } } }
+          ]).catch(() => []);
+          const countMap = new Map(orderCounts.map((o) => [String(o._id), Number(o.count || 0)]));
+          const ineligible = targetIds.find((tid) => !matchesParticularEpcRule(countMap.get(String(tid)) || 0, activeRule));
+          if (ineligible) {
+            const actualCount = countMap.get(String(ineligible)) || 0;
+            const ruleLabel = activeRule.mode === 'up_to'
+              ? `up to ${activeRule.order_count} order(s)`
+              : `exactly ${activeRule.order_count} order(s)`;
+            return res.status(400).json({
+              status: 'error',
+              message: `This EPC has ${actualCount} order(s), which does not match the active Personal Offer eligibility rule (${ruleLabel}).`
+            });
+          }
+        }
+      }
+    }
     const cleanNotif = sanitizeNotificationSettings(offerData.notification_settings);
     if (cleanNotif) offerData.notification_settings = cleanNotif;
     if (!offerData.status) {
@@ -467,6 +516,32 @@ const update_offer = async (req, res) => {
     }
     if (offerData.offer_type === 'welcome_offer') {
       offerData.single_use_per_epc = true;
+    }
+    if (offerData.is_personal_epc_offer && Array.isArray(offerData.target_epc_ids) && offerData.target_epc_ids.length > 0 && EpcOrder) {
+      const activeRule = await getActiveParticularEpcRule();
+      if (activeRule.mode !== 'all') {
+        const targetIds = offerData.target_epc_ids
+          .filter((id) => mongoose.Types.ObjectId.isValid(String(id)))
+          .map((id) => new mongoose.Types.ObjectId(String(id)));
+        if (targetIds.length > 0) {
+          const orderCounts = await EpcOrder.aggregate([
+            { $match: { epc_id: { $in: targetIds }, deleted_at: null, order_status: { $ne: 'cancelled' } } },
+            { $group: { _id: '$epc_id', count: { $sum: 1 } } }
+          ]).catch(() => []);
+          const countMap = new Map(orderCounts.map((o) => [String(o._id), Number(o.count || 0)]));
+          const ineligible = targetIds.find((tid) => !matchesParticularEpcRule(countMap.get(String(tid)) || 0, activeRule));
+          if (ineligible) {
+            const actualCount = countMap.get(String(ineligible)) || 0;
+            const ruleLabel = activeRule.mode === 'up_to'
+              ? `up to ${activeRule.order_count} order(s)`
+              : `exactly ${activeRule.order_count} order(s)`;
+            return res.status(400).json({
+              status: 'error',
+              message: `This EPC has ${actualCount} order(s), which does not match the active Personal Offer eligibility rule (${ruleLabel}).`
+            });
+          }
+        }
+      }
     }
 
     const updatedOffer = await OfferMaster.findByIdAndUpdate(id, offerData, { new: true });
@@ -673,15 +748,52 @@ const get_coupon_dashboard_stats = async (req, res) => {
   }
 };
 
+const get_particular_epc_rule = async (req, res) => {
+  try {
+    const rule = await getActiveParticularEpcRule();
+    return res.status(200).json({ status: 'success', data: rule });
+  } catch (error) {
+    console.error('get_particular_epc_rule error:', error);
+    return res.status(500).json({ status: 'error', message: error.message });
+  }
+};
+
+const update_particular_epc_rule = async (req, res) => {
+  try {
+    const normalized = normalizeParticularEpcRule(req.body);
+    if (!SolarShopSettings) {
+      return res.status(500).json({ status: 'error', message: 'Settings model unavailable.' });
+    }
+    await SolarShopSettings.findOneAndUpdate(
+      {},
+      {
+        $set: {
+          particular_epc_offer_rule: { ...normalized, updated_at: new Date() },
+          updated_at: new Date()
+        }
+      },
+      { upsert: true, new: true }
+    );
+    syncVersion.bump('coupons');
+    return res.status(200).json({ status: 'success', data: normalized });
+  } catch (error) {
+    console.error('update_particular_epc_rule error:', error);
+    return res.status(500).json({ status: 'error', message: error.message });
+  }
+};
+
 const get_live_epc_carts = async (req, res) => {
   try {
-    const { state_ids, cluster_id, district_id, search } = req.query;
-    const carts = await Cart.find({ 'cart.0': { $exists: true } })
-      .sort({ updated_at: -1 })
-      .lean();
+    const { state_ids, cluster_id, district_id, search, include_all } = req.query;
+    const [carts, activeRule] = await Promise.all([
+      Cart.find({ 'cart.0': { $exists: true } })
+        .sort({ updated_at: -1 })
+        .lean(),
+      getActiveParticularEpcRule()
+    ]);
 
     if (!carts.length) {
-      return res.status(200).json({ status: 'success', data: [] });
+      return res.status(200).json({ status: 'success', data: [], rule: activeRule });
     }
 
     const accountIds = carts.map((c) => c.account_id).filter(Boolean);
@@ -697,7 +809,7 @@ const get_live_epc_carts = async (req, res) => {
       });
     });
 
-    const [epcAccounts, kitsDocs, variantDocs, personalOffers] = await Promise.all([
+    const [epcAccounts, kitsDocs, variantDocs, personalOffers, orderCounts] = await Promise.all([
       SolarShopEpcAccount.find({ _id: { $in: accountIds } })
         .select('name email whatsapp states districts gstin gst_verification_status status is_gstin_active')
         .lean(),
@@ -713,12 +825,19 @@ const get_live_epc_carts = async (req, res) => {
         target_epc_ids: { $in: accountIds }
       })
         .sort({ created_at: -1 })
-        .lean()
+        .lean(),
+      EpcOrder
+        ? EpcOrder.aggregate([
+            { $match: { epc_id: { $in: accountIds }, deleted_at: null, order_status: { $ne: 'cancelled' } } },
+            { $group: { _id: '$epc_id', count: { $sum: 1 } } }
+          ]).catch(() => [])
+        : Promise.resolve([])
     ]);
 
     const epcMap = new Map(epcAccounts.map((e) => [String(e._id), e]));
     const kitMap = new Map(kitsDocs.map((k) => [String(k._id), k]));
     const varMap = new Map(variantDocs.map((v) => [String(v._id), v]));
+    const orderCountMap = new Map(orderCounts.map((o) => [String(o._id), Number(o.count || 0)]));
 
     let allowedDistrictIds = null;
     if (cluster_id && cluster_id !== 'ALL' && mongoose.Types.ObjectId.isValid(String(cluster_id))) {
@@ -737,6 +856,11 @@ const get_live_epc_carts = async (req, res) => {
     for (const c of carts) {
       const epc = epcMap.get(String(c.account_id));
       if (!epc) continue;
+
+      const epcOrderCount = orderCountMap.get(String(epc._id)) || 0;
+      if (include_all !== 'true' && !matchesParticularEpcRule(epcOrderCount, activeRule)) {
+        continue;
+      }
 
       if (stateFilterSet && stateFilterSet.size > 0) {
         const epcStates = (epc.states || []).map(String);
@@ -834,12 +958,14 @@ const get_live_epc_carts = async (req, res) => {
         cart_items: cartItems,
         cart_subtotal: cartSubtotal,
         total_qty: cartItems.reduce((sum, it) => sum + Number(it.qty || 0), 0),
+        order_count: epcOrderCount,
+        is_rule_eligible: matchesParticularEpcRule(epcOrderCount, activeRule),
         updated_at: c.updated_at || c.created_at,
         sent_coupons: epcPersonalOffers
       });
     }
 
-    return res.status(200).json({ status: 'success', data: rows });
+    return res.status(200).json({ status: 'success', data: rows, rule: activeRule });
   } catch (error) {
     console.error('get_live_epc_carts error:', error);
     return res.status(500).json({ status: 'error', message: error.message });
@@ -1091,7 +1217,7 @@ const get_welcome_epc_status = async (req, res) => {
 
 const get_offer_tab_counts = async (req, res) => {
   try {
-    const [masterCount, welcomeCouponsCount, nonEmptyCarts, personalOffers] = await Promise.all([
+    const [masterCount, welcomeCouponsCount, nonEmptyCarts, personalOffers, activeRule] = await Promise.all([
       OfferMaster.countDocuments({
         deleted_at: null,
         is_personal_epc_offer: { $ne: true },
@@ -1105,15 +1231,36 @@ const get_offer_tab_counts = async (req, res) => {
       OfferMaster.find({
         deleted_at: null,
         is_personal_epc_offer: true
-      }).select('target_epc_ids products_applicable claim_history redeemed_epc_ids').lean()
+      }).select('target_epc_ids products_applicable claim_history redeemed_epc_ids').lean(),
+      getActiveParticularEpcRule()
     ]);
 
     const cartAccountIds = nonEmptyCarts.map((c) => c.account_id).filter(Boolean);
-    const validEpcCount = cartAccountIds.length > 0
-      ? await SolarShopEpcAccount.countDocuments({ _id: { $in: cartAccountIds } })
-      : 0;
+    const [validEpcs, orderCounts] = await Promise.all([
+      cartAccountIds.length > 0
+        ? SolarShopEpcAccount.find({ _id: { $in: cartAccountIds } }).select('_id').lean()
+        : Promise.resolve([]),
+      cartAccountIds.length > 0 && EpcOrder
+        ? EpcOrder.aggregate([
+            { $match: { epc_id: { $in: cartAccountIds }, deleted_at: null, order_status: { $ne: 'cancelled' } } },
+            { $group: { _id: '$epc_id', count: { $sum: 1 } } }
+          ]).catch(() => [])
+        : Promise.resolve([])
+    ]);
 
-    const awaitingOfferCount = nonEmptyCarts.filter((c) => {
+    const validEpcIdSet = new Set(validEpcs.map((e) => String(e._id)));
+    const orderCountMap = new Map(orderCounts.map((o) => [String(o._id), Number(o.count || 0)]));
+
+    const eligibleCarts = nonEmptyCarts.filter((c) => {
+      const uid = String(c.account_id || '');
+      if (!validEpcIdSet.has(uid)) return false;
+      const epcOrderCount = orderCountMap.get(uid) || 0;
+      return matchesParticularEpcRule(epcOrderCount, activeRule);
+    });
+
+    const validEpcCount = eligibleCarts.length;
+
+    const awaitingOfferCount = eligibleCarts.filter((c) => {
       const uid = String(c.account_id || '');
       const cartKitIds = new Set(
         (c.cart || [])
@@ -1149,12 +1296,25 @@ const get_offer_tab_counts = async (req, res) => {
 
 const add_profile_question = async (req, res) => {
   try {
-    const { title, description = '', question_type = 'text', options = [], is_required = true, is_active = true } = req.body || {};
+    const {
+      title,
+      description = '',
+      question_type = 'text',
+      field_category = 'business',
+      completion_weight = 1,
+      options = [],
+      is_required = true,
+      is_active = true
+    } = req.body || {};
     if (!title || !String(title).trim()) {
       return res.status(400).json({ status: 'error', message: 'Question title is required.' });
     }
     const allowedTypes = ['text', 'textarea', 'number', 'yes_no', 'single_select', 'multi_select'];
     const cleanType = allowedTypes.includes(question_type) ? question_type : 'text';
+    const allowedCategories = ['company', 'contact', 'business', 'location', 'documents', 'preferences'];
+    const cleanCategory = allowedCategories.includes(field_category) ? field_category : 'business';
+    const parsedWeight = Number(completion_weight);
+    const cleanWeight = Number.isFinite(parsedWeight) && parsedWeight >= 0 ? Math.min(100, parsedWeight) : 1;
     const cleanOptions = Array.isArray(options)
       ? options.map((o) => String(o).trim()).filter(Boolean)
       : [];
@@ -1175,6 +1335,8 @@ const add_profile_question = async (req, res) => {
       data_source: 'epc_accounts (profile_question_answers)',
       is_custom_question: true,
       question_type: cleanType,
+      field_category: cleanCategory,
+      completion_weight: cleanWeight,
       options: cleanOptions,
       is_required: Boolean(is_required),
       is_active: Boolean(is_active),
@@ -1193,7 +1355,7 @@ const add_profile_question = async (req, res) => {
 const update_profile_question = async (req, res) => {
   try {
     const { step_key } = req.params;
-    const { title, description, question_type, options, is_required, is_active, step_number } = req.body || {};
+    const { title, description, question_type, field_category, completion_weight, options, is_required, is_active, step_number } = req.body || {};
     const existing = await EpcProfileCompletionConfig.findOne({ step_key });
     if (!existing) {
       return res.status(404).json({ status: 'error', message: 'Profile step/question not found.' });
@@ -1204,6 +1366,13 @@ const update_profile_question = async (req, res) => {
     if (is_required !== undefined) existing.is_required = Boolean(is_required);
     if (is_active !== undefined) existing.is_active = Boolean(is_active);
     if (step_number !== undefined && Number.isFinite(Number(step_number))) existing.step_number = Number(step_number);
+    if (completion_weight !== undefined && Number.isFinite(Number(completion_weight))) {
+      existing.completion_weight = Math.min(100, Math.max(0, Number(completion_weight)));
+    }
+    const allowedCategories = ['company', 'contact', 'business', 'location', 'documents', 'preferences'];
+    if (field_category && allowedCategories.includes(field_category)) {
+      existing.field_category = field_category;
+    }
 
     if (existing.is_custom_question) {
       const allowedTypes = ['text', 'textarea', 'number', 'yes_no', 'single_select', 'multi_select'];
@@ -1257,6 +1426,8 @@ module.exports = {
   evaluateCouponEligibility,
   get_live_epc_carts,
   get_particular_epc_coupons,
+  get_particular_epc_rule,
+  update_particular_epc_rule,
   get_profile_steps,
   update_profile_steps,
   add_profile_question,

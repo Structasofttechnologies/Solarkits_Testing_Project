@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import axios from "axios";
@@ -211,13 +211,18 @@ export default function OffersManagement() {
     setDistrictFilter("");
   }, [warehouseFilter, stateFilters, allWarehouses, states, allClusters]);
 
-  // 3. Fetch combo kits for the selected cluster (authorized kits) or country fallback
+  const lastKitsFetchKeyRef = useRef("");
+
+  // 3. Lazy-fetch combo kits ONLY when Create/Edit Offer modal is opened (avoids loading 77k+ kits on page mount)
   useEffect(() => {
+    if (!showModal || personalOfferContext) return;
     const fetchKits = async () => {
       const currentCountryObj = activeCountries.find(
         c => c.name.toLowerCase() === (countryName || "india").toLowerCase()
       );
       if (!currentCountryObj) return;
+      const cacheKey = `${currentCountryObj.id}|${clusterFilter || "ALL"}|${warehouseFilter || "ALL"}`;
+      if (lastKitsFetchKeyRef.current === cacheKey && comboKits.length > 0) return;
       try {
         let kitsList = [];
         if (clusterFilter && clusterFilter !== "ALL") {
@@ -261,6 +266,7 @@ export default function OffersManagement() {
           }
         }
         setComboKits(kitsList);
+        lastKitsFetchKeyRef.current = cacheKey;
       } catch (err) {
         console.error("Error loading combo kits in offers:", err);
       }
@@ -269,7 +275,7 @@ export default function OffersManagement() {
     if (activeCountries.length > 0) {
       fetchKits();
     }
-  }, [activeCountries, countryName, clusterFilter, warehouseFilter]);
+  }, [showModal, personalOfferContext, activeCountries, countryName, clusterFilter, warehouseFilter]);
 
   const fetchOffers = async () => {
     if (!warehouseFilter) {
