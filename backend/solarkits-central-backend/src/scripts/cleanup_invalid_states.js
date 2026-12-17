@@ -38,6 +38,9 @@ const STATE_ALIASES = {
   mh: 'Maharashtra',
   mah: 'Maharashtra',
   maha: 'Maharashtra',
+  maharashtr: 'Maharashtra',
+  maharshtra: 'Maharashtra',
+  maharastr: 'Maharashtra',
   maharastra: 'Maharashtra',
   maharashtrs: 'Maharashtra',
   mharashtra: 'Maharashtra',
@@ -46,6 +49,15 @@ const STATE_ALIASES = {
   mahatrashtra: 'Maharashtra',
   indiamahatrashtra: 'Maharashtra',
   indiamaharashtra: 'Maharashtra',
+  nandedmaharashtra: 'Maharashtra',
+  madhaypradesh: 'Madhya Pradesh',
+  ahmedabadgujarat: 'Gujarat',
+  kotarajasthan: 'Rajasthan',
+  portblair: 'Andaman and Nicobar Islands',
+  jamshedpur: 'Jharkhand',
+  bhandara: 'Maharashtra',
+  chikhli: 'Maharashtra',
+  rahuri: 'Maharashtra',
   gj: 'Gujarat',
   guj: 'Gujarat',
   gujrat: 'Gujarat',
@@ -88,8 +100,10 @@ const STATE_ALIASES = {
   pondicherry: 'Puducherry',
   ld: 'Lakshadweep',
   thedadraandnagarhavelianddamananddiu: 'Dadra and Nagar Haveli and Daman and Diu',
+  thedadraandnagarhaveliand: 'Dadra and Nagar Haveli and Daman and Diu',
   dadranagarhaveli: 'Dadra and Nagar Haveli and Daman and Diu',
   damandiu: 'Dadra and Nagar Haveli and Daman and Diu',
+  damananddiu: 'Dadra and Nagar Haveli and Daman and Diu',
   dadraandnagarhavelianddamananddiu: 'Dadra and Nagar Haveli and Daman and Diu',
   andamanandnicobar: 'Andaman and Nicobar Islands',
   andamannicobarislands: 'Andaman and Nicobar Islands',
@@ -127,6 +141,25 @@ const cleanToken = (val) =>
     .replace(/\b(district|dist|state|india)\b/g, ' ')
     .replace(/[^a-z0-9]/g, '');
 
+const DEVANAGARI_STATE_MAP = [
+  [/महाराष्ट्र/, 'Maharashtra'],
+  [/uttar\s*प्रदेश|उत्तर\s*प्रदेश/, 'Uttar Pradesh'],
+];
+
+const toTitleCase = (val) =>
+  String(val || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .split(' ')
+    .filter(Boolean)
+    .map((w) => {
+      const lower = w.toLowerCase();
+      if (['and', 'of', 'the', 'in', 'on'].includes(lower)) return lower;
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
+    })
+    .join(' ')
+    .replace(/^(and|of|the)\s+/i, (m) => m.charAt(0).toUpperCase() + m.slice(1));
+
 const officialByToken = new Map(OFFICIAL_36_STATES.map((s) => [cleanToken(s), s]));
 
 function resolveCleanState(rawState, districtToStateMap) {
@@ -134,6 +167,10 @@ function resolveCleanState(rawState, districtToStateMap) {
   const trimmed = rawState.trim();
   if (!trimmed) return { state: '', fromCity: false };
   if (OFFICIAL_SET.has(trimmed)) return { state: trimmed, fromCity: false };
+
+  for (const [re, target] of DEVANAGARI_STATE_MAP) {
+    if (re.test(trimmed)) return { state: target, fromCity: false };
+  }
 
   // Comma-separated multi-state dump (e.g. "Rajasthan, Maharashtra, ...") -> invalid single state
   if (trimmed.includes(',') && trimmed.length > 60) {
@@ -147,6 +184,15 @@ function resolveCleanState(rawState, districtToStateMap) {
   if (districtToStateMap.has(tok)) return { state: districtToStateMap.get(tok), fromCity: true };
 
   return { state: '', fromCity: false };
+}
+
+function normalizeCleanDistrict(rawDistrict) {
+  if (!rawDistrict || typeof rawDistrict !== 'string') return '';
+  const trimmed = rawDistrict.trim().replace(/\s+/g, ' ');
+  if (!trimmed) return '';
+  // Reject pure numbers (pincodes/phones like 465687, 8104408327) or single-letter junk ("B", "S")
+  if (/^\d+$/.test(trimmed) || trimmed.length <= 1) return '';
+  return toTitleCase(trimmed);
 }
 
 (async () => {
@@ -248,7 +294,10 @@ function resolveCleanState(rawState, districtToStateMap) {
         updateSet[t.idField] = cleanState ? officialStateIdByName.get(cleanState) || null : null;
       }
       if (fromCity && t.distField && !doc[t.distField]) {
-        updateSet[t.distField] = String(rawVal).trim();
+        updateSet[t.distField] = normalizeCleanDistrict(String(rawVal));
+      } else if (t.distField && !t.distField.includes('.') && doc[t.distField]) {
+        const cleanDist = normalizeCleanDistrict(doc[t.distField]);
+        if (cleanDist !== doc[t.distField]) updateSet[t.distField] = cleanDist;
       }
 
       if (cleanState) fixedCount++;

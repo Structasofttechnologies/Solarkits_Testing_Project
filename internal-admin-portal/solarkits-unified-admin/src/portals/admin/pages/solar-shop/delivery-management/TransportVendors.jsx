@@ -175,18 +175,18 @@ export default function TransportVendors() {
   };
 
   return (
-    <div className="p-6 space-y-6">
+    <div className="p-1 sm:p-4 md:p-6 space-y-4 sm:space-y-6">
       <PageHeader
         title="Transport Vendor Onboarding"
         subtitle="Manage Delivery Service Providers, contact details, GST, and onboard actual physical vehicles."
         icon={FaBuilding}
         actions={
-          <Button
-            onClick={() => handleOpenProviderDrawer()}
-            className="flex items-center gap-2 bg-white text-blue-700 hover:bg-white/90 font-semibold shadow-md px-4 py-2.5 rounded-xl text-sm transition-all"
-          >
-            <FaPlus /> Onboard Service Provider
-          </Button>
+            <Button
+              onClick={() => handleOpenProviderDrawer()}
+              className="inline-flex items-center gap-2 whitespace-nowrap bg-white text-blue-700 hover:bg-white/90 font-semibold shadow-md px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-xl text-xs sm:text-sm transition-all"
+            >
+              <FaPlus className="shrink-0" /> <span>Onboard Service Provider</span>
+            </Button>
         }
       />
 
@@ -195,7 +195,7 @@ export default function TransportVendors() {
       ) : (
         <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
+            <table className="w-full min-w-[780px] text-left text-sm">
               <thead className="bg-slate-50 text-slate-700 border-b border-slate-200 font-semibold uppercase text-xs">
                 <tr>
                   <th className="py-3 px-4">Provider Code</th>

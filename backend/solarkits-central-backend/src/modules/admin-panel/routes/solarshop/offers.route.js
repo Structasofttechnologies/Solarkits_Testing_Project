@@ -16,6 +16,8 @@ router.get('/tab-counts', check_auth, check_view_perms, handler.get_offer_tab_co
 router.get('/dashboard-stats', check_auth, check_view_perms, handler.get_coupon_dashboard_stats);
 router.get('/live-epc-carts', check_auth, check_view_perms, handler.get_live_epc_carts);
 router.get('/particular-epc-coupons', check_auth, check_view_perms, handler.get_particular_epc_coupons);
+router.get('/particular-epc-rule', check_auth, check_view_perms, handler.get_particular_epc_rule);
+router.put('/particular-epc-rule', check_auth, check_edit_perms, handler.update_particular_epc_rule);
 router.get('/profile-steps', check_auth, check_view_perms, handler.get_profile_steps);
 router.put('/profile-steps', check_auth, check_edit_perms, handler.update_profile_steps);
 router.post('/profile-steps/question', check_auth, check_edit_perms, handler.add_profile_question);

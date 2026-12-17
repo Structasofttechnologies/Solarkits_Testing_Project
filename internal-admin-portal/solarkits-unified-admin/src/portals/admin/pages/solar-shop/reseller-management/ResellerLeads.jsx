@@ -916,7 +916,7 @@ export default function ResellerLeads() {
             />
           </div>
 
-          <div className="flex gap-2 flex-wrap sm:flex-nowrap">
+          <div className="grid grid-cols-1 sm:flex gap-2 sm:flex-wrap">
             {/* Channel / Source Filter */}
             <select
               value={sourceFilter}
@@ -1046,7 +1046,7 @@ export default function ResellerLeads() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="w-full min-w-[820px] text-sm">
               <thead>
                 <tr className="border-b border-border bg-bg text-xs">
                   <th className="text-left text-text-muted font-semibold px-5 py-3.5">Applicant & Business</th>

@@ -761,7 +761,7 @@ export default function IndiaChoroplethMap({
       onWheel={handleWheel}
     >
       {/* ── Floating Controls Toolbar (Top Left) ───────────────────────────── */}
-      <div className="absolute top-4 left-4 z-20 flex flex-col gap-2">
+      <div className="absolute top-12 sm:top-4 left-2.5 sm:left-4 z-20 flex flex-col gap-2">
         <div className="flex items-center gap-1 bg-white/95 backdrop-blur-md p-1.5 rounded-xl border border-slate-200/90 shadow-md">
           <button
             type="button"
@@ -808,7 +808,7 @@ export default function IndiaChoroplethMap({
       </div>
 
       {/* ── Status Indicator Pill (Top Right) ─────────────────────────────── */}
-      <div className="absolute top-4 right-4 z-20 bg-white/95 backdrop-blur-md px-3 py-1.5 rounded-xl border border-slate-200/90 shadow-md flex items-center gap-2 text-xs font-bold text-slate-700">
+      <div className="absolute top-2 left-2.5 right-2.5 sm:left-auto sm:top-4 sm:right-4 z-20 bg-white/95 backdrop-blur-md px-3 py-1.5 rounded-xl border border-slate-200/90 shadow-md flex items-center gap-2 text-[11px] sm:text-xs font-bold text-slate-700 truncate">
         {mapViewMode === 'clusters' ? (
           <>
             <span className="w-2.5 h-2.5 rounded-full bg-orange-500 animate-pulse" />

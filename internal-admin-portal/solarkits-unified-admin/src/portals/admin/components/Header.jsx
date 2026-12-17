@@ -235,9 +235,9 @@ export default function Header({ isOpen, setIsOpen, isMobile, title = "Dashboard
     const selectedOptionVal = pathCountry?.toLowerCase() || "";
 
     return (
-        <header className="flex items-center justify-between px-4 sm:px-6 py-3 bg-surface border-b border-border shadow-md">
+        <header className="flex items-center justify-between gap-2 px-2.5 sm:px-6 py-2.5 sm:py-3 bg-surface border-b border-border shadow-md">
             {/* Left side - Mobile Menu Toggle & Title */}
-            <div className="flex gap-1.5 sm:gap-3 items-center min-w-0">
+            <div className="flex gap-1.5 sm:gap-3 items-center min-w-0 flex-1 overflow-hidden">
                 {isMobile && (
                     <IconButton
                         variant="ghost"
@@ -252,7 +252,7 @@ export default function Header({ isOpen, setIsOpen, isMobile, title = "Dashboard
                     <div className="w-8 h-8 bg-linear-120 from-primary to-primary-end rounded-lg flex items-center justify-center shadow-md flex-shrink-0">
                         <span className="text-white text-sm font-bold">{(title || currentPanelName).charAt(0)}</span>
                     </div>
-                    <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+                    <div className={`items-center gap-1.5 sm:gap-2 min-w-0 ${activeProduct && activeCountries.length > 0 ? "hidden sm:flex" : "flex"}`}>
                         {title && title !== currentPanelName ? (
                             <>
                                 <span className="text-xs sm:text-sm md:text-[15px] font-semibold text-text-muted hidden md:inline-block truncate max-w-[100px] lg:max-w-none">
@@ -274,10 +274,10 @@ export default function Header({ isOpen, setIsOpen, isMobile, title = "Dashboard
             </div>
 
             {/* Right side - Actions */}
-            <div className="flex items-center gap-1.5 sm:gap-3 md:gap-4 flex-shrink-0">
+            <div className="flex items-center gap-1 sm:gap-3 md:gap-4 flex-shrink-0">
                 {/* Active Country Selector */}
                 {activeProduct && activeCountries.length > 0 && (
-                    <div className="flex-shrink-0 w-32 sm:w-40 mr-1 sm:mr-2">
+                    <div className="flex-shrink-0 w-24 sm:w-40 sm:mr-2">
                         <DropdownWithSearchInput
                             value={selectedOptionVal}
                             onChange={(val) => {

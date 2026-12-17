@@ -859,14 +859,14 @@ export default function ComboKitVariants({ moduleUniqueId = "ADM_COMBO_KIT_VARIA
 
           {/* Configs Table */}
           <div className="bg-surface rounded-2xl border-2 border-border/60 shadow-sm overflow-hidden flex flex-col min-h-[400px]">
-            <div className="px-6 py-4 bg-surface-hover/30 border-b border-border flex items-center justify-between">
-              <h2 className="text-xs font-black text-text-primary flex items-center gap-3 uppercase tracking-[0.2em]">
-                <div className="p-2.5 bg-primary/10 rounded-xl text-primary border border-primary/10 shadow-inner">
+            <div className="px-4 sm:px-6 py-3.5 sm:py-4 bg-surface-hover/30 border-b border-border flex flex-wrap items-center justify-between gap-2.5">
+              <h2 className="text-xs font-black text-text-primary flex items-center gap-2.5 sm:gap-3 uppercase tracking-wider sm:tracking-[0.2em]">
+                <div className="p-2 sm:p-2.5 bg-primary/10 rounded-xl text-primary border border-primary/10 shadow-inner shrink-0">
                   <FaLayerGroup size={14} />
                 </div>
                 Configured Upgrade Variants
               </h2>
-              <span className="text-[10px] font-black text-text-muted uppercase tracking-widest bg-surface-hover px-3 py-1.5 rounded-lg border border-border/40">
+              <span className="text-[10px] font-black text-text-muted uppercase tracking-wider sm:tracking-widest bg-surface-hover px-3 py-1.5 rounded-lg border border-border/40 whitespace-nowrap">
                 {filteredConfigs.length} Kit Group{filteredConfigs.length === 1 ? "" : "s"} • {tableData.length} Variants
               </span>
             </div>

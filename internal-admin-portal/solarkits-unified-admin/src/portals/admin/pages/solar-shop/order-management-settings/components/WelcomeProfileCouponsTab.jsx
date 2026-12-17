@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useDispatch } from "react-redux";
 import axios from "axios";
 import {
@@ -134,19 +134,35 @@ export default function WelcomeProfileCouponsTab({
     }
   };
 
-  useEffect(() => {
-    const id = setInterval(() => {
-      if (typeof document !== "undefined" && document.visibilityState === "visible") {
-        fetchAll(true);
-      }
-    }, 10000);
-    return () => clearInterval(id);
-  }, [fetchAll]);
+  const weightSaveTimersRef = useRef({});
+
+  const persistSingleStepField = useCallback(async (stepKey, payload) => {
+    try {
+      await axios.put(
+        `${API_URL}/solarshop/offers/profile-steps/question/${encodeURIComponent(stepKey)}?unique_id=${MODULE_UNIQUE_ID}&req_for=edit`,
+        payload,
+        { headers: authHeaderObj() }
+      );
+    } catch (err) {
+      console.error("Error auto-saving profile step field:", err);
+      dispatch(setAlert({ type: "error", message: err.response?.data?.message || "Failed to save step change." }));
+    }
+  }, [dispatch]);
 
   const handleStepToggle = (stepKey, field, value) => {
     setSteps((prev) =>
       prev.map((s) => (s.step_key === stepKey ? { ...s, [field]: value } : s))
     );
+    if (field === "completion_weight") {
+      if (weightSaveTimersRef.current[stepKey]) {
+        clearTimeout(weightSaveTimersRef.current[stepKey]);
+      }
+      weightSaveTimersRef.current[stepKey] = setTimeout(() => {
+        persistSingleStepField(stepKey, { completion_weight: value });
+      }, 500);
+    } else {
+      persistSingleStepField(stepKey, { [field]: value });
+    }
   };
 
   const handleSaveSteps = async () => {

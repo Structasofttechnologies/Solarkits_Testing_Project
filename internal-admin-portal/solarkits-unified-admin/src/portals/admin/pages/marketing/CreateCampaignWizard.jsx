@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import WhatsAppRegionLanguagePanel from './components/WhatsAppRegionLanguagePanel';
+import useSmartAutoRefresh from '../../../../hooks/useSmartAutoRefresh';
 import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import {
   FaBullhorn,
@@ -1053,6 +1054,8 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
     formData.selectedStates,
     formData.selectedClusterIds,
     formData.selectedDistricts,
+    formData.locationCategories,
+    formData.selectedPincodesText,
     formData.servingWarehouses,
     formData.locationBasis,
     formData.inactivityWindow,
@@ -1063,13 +1066,16 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
     formData.selectedCountryNames,
     formData.channel,
     formData.include_imported_leads,
+    formData.verifiedExperience,
+    audienceVerifiedExpFilter,
     formData.selectedLeadSources,
     formData.selectedGroupNames,
     formData.selectedEpcTypes,
     formData.require_consent,
     formData.recipientLimit,
     formData.selectedRecipientEmails,
-    formData.audienceSearch
+    formData.audienceSearch,
+    isLeadMarketingPanel
   ]);
 
   const handleToggleEpcType = (typeId) => {
@@ -1171,6 +1177,11 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
   };
 
   // Live MongoDB Audience Preview (waits for initial load & cancels superseded requests)
+  const [previewRefreshNonce, setPreviewRefreshNonce] = useState(0);
+  useSmartAutoRefresh(['epcs', 'leads', 'geo', 'coupons'], () => {
+    setPreviewRefreshNonce((n) => n + 1);
+  });
+
   useEffect(() => {
     if (loadingData) return undefined;
     let active = true;
@@ -1178,7 +1189,8 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
     const timer = setTimeout(async () => {
       setPreviewLoading(true);
       try {
-        const res = await marketingHttp.post('/audience/preview', resolvedTargeting, {
+        const previewUrl = previewRefreshNonce > 0 ? '/audience/preview?refresh=true' : '/audience/preview';
+        const res = await marketingHttp.post(previewUrl, resolvedTargeting, {
           signal: controller.signal
         });
         if (active && res.data?.success && res.data?.data) {
@@ -1190,13 +1202,13 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
       } finally {
         if (active) setPreviewLoading(false);
       }
-    }, 600);
+    }, 250);
     return () => {
       active = false;
       controller.abort();
       clearTimeout(timer);
     };
-  }, [loadingData, resolvedTargeting]);
+  }, [loadingData, resolvedTargeting, previewRefreshNonce]);
 
   const audienceCalculation = useMemo(() => {
     const eligible = Number(audiencePreview?.total_eligible ?? audiencePreview?.deduplicatedTotal ?? 0);

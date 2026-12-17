@@ -132,7 +132,7 @@ export default function SolarShopAccountsDashboard() {
         menuItems={enrichedMenus}
       />
 
-      <div className="flex flex-col flex-1 max-w-full">
+      <div className="flex flex-col flex-1 min-w-0 max-w-full overflow-hidden">
         <Header
           isOpen={isOpen}
           setIsOpen={setIsOpen}
@@ -151,7 +151,7 @@ export default function SolarShopAccountsDashboard() {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -8 }}
                 transition={{ duration: 0.25, ease: [0.4, 0, 0.2, 1] }}
-                className="min-h-full"
+                className="min-h-full w-full min-w-0"
               >
                 <Routes location={location}>
                   <Route

@@ -123,24 +123,24 @@ export default function VehicleMaster() {
   };
 
   return (
-    <div className="p-6 space-y-6">
+    <div className="p-1 sm:p-4 md:p-6 space-y-4 sm:space-y-6">
       <PageHeader
         title="Vehicle Master – Delivery Management"
         subtitle="Master catalog of vehicle types, dimensions, weight capacity and max delivery range."
         icon={FaTruck}
         actions={
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
             <Button
               onClick={loadCapacityChart}
-              className="flex items-center gap-2 bg-white/15 hover:bg-white/25 text-white border border-white/20 backdrop-blur-xs font-semibold px-4 py-2.5 rounded-xl text-sm transition-all"
+              className="inline-flex items-center gap-2 whitespace-nowrap bg-white/15 hover:bg-white/25 text-white border border-white/20 backdrop-blur-xs font-semibold px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-xl text-xs sm:text-sm transition-all"
             >
-              <FaCalculator /> Kit Capacity Chart
+              <FaCalculator className="shrink-0" /> <span>Kit Capacity Chart</span>
             </Button>
             <Button
               onClick={() => handleOpenDrawer()}
-              className="flex items-center gap-2 bg-white text-blue-700 hover:bg-white/90 font-semibold shadow-md px-4 py-2.5 rounded-xl text-sm transition-all"
+              className="inline-flex items-center gap-2 whitespace-nowrap bg-white text-blue-700 hover:bg-white/90 font-semibold shadow-md px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-xl text-xs sm:text-sm transition-all"
             >
-              <FaPlus /> Add Vehicle Type
+              <FaPlus className="shrink-0" /> <span>Add Vehicle Type</span>
             </Button>
           </div>
         }
@@ -151,7 +151,7 @@ export default function VehicleMaster() {
       ) : (
         <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
+            <table className="w-full min-w-[780px] text-left text-sm">
               <thead className="bg-slate-50 text-slate-700 border-b border-slate-200 font-semibold uppercase text-xs">
                 <tr>
                   <th className="py-3 px-4">Vehicle ID</th>
