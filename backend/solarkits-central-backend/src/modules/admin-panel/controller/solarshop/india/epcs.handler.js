@@ -3,6 +3,8 @@ const bcrypt = require('bcrypt');
 const { EpcAccount, EpcSignupRequest, EPCLead } = require("../../../models/india_solarshop_db");
 const { EpcCompany } = require("../../../models/india_core_db");
 const EpcCompanyGst = require("../../../../solarshop-india/models/india_core_db/epc_company_gst.schema");
+const EpcWarehouse = require("../../../../solarshop-india/models/india_solarshop_db/epc_warehouses.schema");
+const EpcNotification = require("../../../models/india_solarshop_db/epc_notifications.schema");
 const EpcType = require("../../../models/india_solarshop_db/epc_types.schema");
 const { GeoLevel0, GeoLevel1 } = require("../../../models/geolocation_db");
 const { delete_uploaded_files } = require("../../../utils/upload.files");
@@ -565,7 +567,7 @@ const get_pending_gst_verifications = async (req, res) => {
     try {
         const { context = 'all' } = req.query;
 
-        const [pendingAccounts, pendingCompanyGsts] = await Promise.all([
+        const [pendingAccounts, pendingCompanyGsts, pendingWarehouses] = await Promise.all([
             EpcAccount.find({
                 deleted_at: null,
                 gst_verification_status: 'pending_admin',
@@ -577,6 +579,13 @@ const get_pending_gst_verifications = async (req, res) => {
             EpcCompanyGst.find({
                 deleted_at: null,
                 verification_status: 'pending_admin'
+            })
+                .sort({ created_at: -1 })
+                .lean(),
+            EpcWarehouse.find({
+                deleted_at: null,
+                gst_verification_status: 'pending',
+                gstin: { $nin: [null, ''] }
             })
                 .sort({ created_at: -1 })
                 .lean()
@@ -595,11 +604,16 @@ const get_pending_gst_verifications = async (req, res) => {
             if (g.company_id) companyIds.add(String(g.company_id));
             if (g.requested_by_account_id) accountIds.add(String(g.requested_by_account_id));
         }
+        for (const w of pendingWarehouses) {
+            if (w.state_id) stateIds.add(String(w.state_id));
+            if (w.company_id) companyIds.add(String(w.company_id));
+            if (w.account_id) accountIds.add(String(w.account_id));
+        }
 
         const [states, companies, reqAccounts] = await Promise.all([
             stateIds.size > 0 ? GeoLevel1.find({ _id: { $in: [...stateIds] } }).select('name').lean() : [],
             companyIds.size > 0 ? EpcCompany.find({ _id: { $in: [...companyIds] } }).select('name email legal_name brand_name epc_type').lean() : [],
-            accountIds.size > 0 ? EpcAccount.find({ _id: { $in: [...accountIds] } }).select('name email whatsapp epc_type').lean() : []
+            accountIds.size > 0 ? EpcAccount.find({ _id: { $in: [...accountIds] } }).select('name email whatsapp epc_type state_name states').lean() : []
         ]);
 
         const stateMap = new Map(states.map(s => [String(s._id), s.name]));
@@ -664,6 +678,46 @@ const get_pending_gst_verifications = async (req, res) => {
             });
         }
 
+        for (const w of pendingWarehouses) {
+            const comp = w.company_id ? companyMap.get(String(w.company_id)) : null;
+            const acct = w.account_id ? reqAcctMap.get(String(w.account_id)) : null;
+            const whStateName = w.state_name || stateMap.get(String(w.state_id)) || 'Unknown State';
+            const primaryStateName =
+                acct?.state_name ||
+                (acct?.states?.[0] ? stateMap.get(String(acct.states[0])) : null) ||
+                null;
+            const isMultiState = Boolean(
+                primaryStateName &&
+                whStateName &&
+                primaryStateName.trim().toLowerCase() !== whStateName.trim().toLowerCase()
+            );
+
+            items.push({
+                target_type: 'warehouse_gst',
+                target_id: String(w._id),
+                account_id: acct ? String(acct._id) : (w.account_id ? String(w.account_id) : null),
+                company_id: w.company_id ? String(w.company_id) : null,
+                epc_name: acct?.name || comp?.name || w.contact_person || 'EPC Partner',
+                company_name: comp?.name || comp?.legal_name || acct?.name || '',
+                email: acct?.email || w.email || comp?.email || '',
+                whatsapp: acct?.whatsapp || w.mobile || '',
+                epc_type: acct?.epc_type || comp?.epc_type || 'Registered EPC',
+                state_id: w.state_id ? String(w.state_id) : null,
+                state_name: whStateName,
+                district_name: w.district_name || '',
+                city: w.city || '',
+                warehouse_name: w.warehouse_name || 'Warehouse',
+                primary_state_name: primaryStateName,
+                is_multi_state_epc: isMultiState,
+                gst_number: w.gstin,
+                legal_name: comp?.legal_name || null,
+                trade_name: comp?.brand_name || null,
+                context: 'multi_state_warehouse',
+                is_checkout_urgent: false,
+                created_at: w.created_at || w.updated_at
+            });
+        }
+
         // Sort checkout-urgent items first, then newest
         items.sort((a, b) => {
             if (a.is_checkout_urgent !== b.is_checkout_urgent) return a.is_checkout_urgent ? -1 : 1;
@@ -680,7 +734,8 @@ const get_pending_gst_verifications = async (req, res) => {
                 total_pending: items.length,
                 checkout_urgent_count: checkoutUrgentCount,
                 signup_count: items.filter(i => i.context === 'signup').length,
-                multi_state_count: items.filter(i => i.context === 'multi_state_profile').length
+                multi_state_count: items.filter(i => i.context === 'multi_state_profile').length,
+                multi_state_warehouse_count: items.filter(i => i.context === 'multi_state_warehouse').length
             }
         });
     } catch (error) {
@@ -702,6 +757,155 @@ const verify_or_reject_gst = async (req, res) => {
         }
 
         const reviewerId = (req.user?.id && mongoose.Types.ObjectId.isValid(req.user.id)) ? req.user.id : null;
+
+        if (target_type === 'warehouse_gst') {
+            const wh = await EpcWarehouse.findOne({ _id: target_id, deleted_at: null });
+            if (!wh) {
+                return res.status(404).json({ status: 'error', message: 'Warehouse GST verification record not found' });
+            }
+
+            if (action === 'approve') {
+                wh.gst_verification_status = 'verified';
+                wh.status = 'active';
+                wh.gst_registered_state = wh.state_name || wh.gst_registered_state;
+                wh.gst_verification_history.push({
+                    status: 'verified',
+                    gstin_snapshot: wh.gstin,
+                    registered_state: wh.state_name,
+                    remarks: req.body?.remarks || 'Approved by Admin via GST Verification queue.',
+                    verified_by: req.user?.name || req.user?.email || 'Admin',
+                    verified_at: new Date()
+                });
+                await wh.save();
+
+                // Sync verified warehouse GSTIN & state into EpcCompanyGst + EpcCompany + EpcAccount so Multi-State Onboarding card shows automatically
+                const resolvedCompanyId = wh.company_id || (wh.account_id ? (await EpcAccount.findById(wh.account_id).select('company_id').lean())?.company_id : null);
+                if (resolvedCompanyId && wh.state_id && wh.gstin) {
+                    const existingStateGst = await EpcCompanyGst.findOne({
+                        company_id: resolvedCompanyId,
+                        state_id: wh.state_id,
+                        deleted_at: null,
+                        verification_status: { $in: ['verified_automatic', 'verified_admin'] }
+                    }).lean();
+                    if (!existingStateGst) {
+                        await EpcCompanyGst.findOneAndUpdate(
+                            { company_id: resolvedCompanyId, state_id: wh.state_id, deleted_at: null },
+                            {
+                                $set: {
+                                    gst_number: wh.gstin,
+                                    verification_status: 'verified_admin',
+                                    verification_context: 'multi_state_warehouse',
+                                    requested_by_account_id: wh.account_id || null,
+                                    verified_at: new Date(),
+                                    verified_by: reviewerId
+                                }
+                            },
+                            { upsert: true }
+                        ).catch(() => {});
+                    }
+                    await EpcCompany.updateOne(
+                        { _id: resolvedCompanyId },
+                        { $addToSet: { working_states: wh.state_id } }
+                    ).catch(() => {});
+                }
+                if (wh.account_id && wh.state_id) {
+                    await EpcAccount.updateOne(
+                        { _id: wh.account_id },
+                        { $addToSet: { states: wh.state_id } }
+                    ).catch(() => {});
+                }
+
+                if (EpcNotification && wh.account_id) {
+                    await EpcNotification.create({
+                        epc_id: wh.account_id,
+                        title: `Warehouse Approved (${wh.state_name})`,
+                        message: `Your warehouse "${wh.warehouse_name}" (${wh.gstin}) in ${wh.state_name} is now Approved and active.`,
+                        type: 'warehouse_gst_verified',
+                        category: 'profile',
+                        priority: 'high',
+                        action_label: 'View Warehouses',
+                        action_path: '/profile?tab=epc_warehouses',
+                        metadata: { warehouse_id: wh._id, status: 'verified' }
+                    }).catch(() => {});
+                }
+
+                return res.json({
+                    status: 'success',
+                    message: `Warehouse "${wh.warehouse_name}" (${wh.gstin}) approved & activated.`,
+                    warehouse: wh
+                });
+            } else {
+                const rejectReason = String(req.body?.remarks || 'GSTIN / Warehouse details rejected by Admin. Please review and update.').trim();
+                wh.gst_verification_status = 'rejected';
+                wh.status = 'pending_approval';
+                wh.gst_verification_history.push({
+                    status: 'rejected',
+                    gstin_snapshot: wh.gstin,
+                    registered_state: wh.state_name,
+                    remarks: rejectReason,
+                    verified_by: req.user?.name || req.user?.email || 'Admin',
+                    verified_at: new Date()
+                });
+                await wh.save();
+
+                // Sync verified warehouse GSTIN & state into EpcCompanyGst + EpcCompany + EpcAccount so Multi-State Onboarding card shows automatically
+                const resolvedCompanyId = wh.company_id || (wh.account_id ? (await EpcAccount.findById(wh.account_id).select('company_id').lean())?.company_id : null);
+                if (resolvedCompanyId && wh.state_id && wh.gstin) {
+                    const existingStateGst = await EpcCompanyGst.findOne({
+                        company_id: resolvedCompanyId,
+                        state_id: wh.state_id,
+                        deleted_at: null,
+                        verification_status: { $in: ['verified_automatic', 'verified_admin'] }
+                    }).lean();
+                    if (!existingStateGst) {
+                        await EpcCompanyGst.findOneAndUpdate(
+                            { company_id: resolvedCompanyId, state_id: wh.state_id, deleted_at: null },
+                            {
+                                $set: {
+                                    gst_number: wh.gstin,
+                                    verification_status: 'verified_admin',
+                                    verification_context: 'multi_state_warehouse',
+                                    requested_by_account_id: wh.account_id || null,
+                                    verified_at: new Date(),
+                                    verified_by: reviewerId
+                                }
+                            },
+                            { upsert: true }
+                        ).catch(() => {});
+                    }
+                    await EpcCompany.updateOne(
+                        { _id: resolvedCompanyId },
+                        { $addToSet: { working_states: wh.state_id } }
+                    ).catch(() => {});
+                }
+                if (wh.account_id && wh.state_id) {
+                    await EpcAccount.updateOne(
+                        { _id: wh.account_id },
+                        { $addToSet: { states: wh.state_id } }
+                    ).catch(() => {});
+                }
+
+                if (EpcNotification && wh.account_id) {
+                    await EpcNotification.create({
+                        epc_id: wh.account_id,
+                        title: `Warehouse Verification Pending Action (${wh.state_name})`,
+                        message: `Your warehouse "${wh.warehouse_name}" (${wh.gstin}) was rejected: ${rejectReason}`,
+                        type: 'warehouse_gst_rejected',
+                        category: 'profile',
+                        priority: 'high',
+                        action_label: 'Update Warehouse',
+                        action_path: '/profile?tab=epc_warehouses',
+                        metadata: { warehouse_id: wh._id, status: 'rejected' }
+                    }).catch(() => {});
+                }
+
+                return res.json({
+                    status: 'success',
+                    message: `Warehouse "${wh.warehouse_name}" (${wh.gstin}) rejected.`,
+                    warehouse: wh
+                });
+            }
+        }
 
         if (target_type === 'company_gst') {
             const gstDoc = await EpcCompanyGst.findById(target_id);

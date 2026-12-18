@@ -1,7 +1,8 @@
 
 import { useEffect, useState, useMemo, useRef } from "react";
 import { useSelector, useDispatch } from "react-redux";
-import { useSearchParams } from "react-router-dom";
+import { useSearchParams, useNavigate } from "react-router-dom";
+import axiosInstance from "@/utils/axiosInstance";
 import KitCard from "./components/KitCard";
 import SelectedKitCard from "./components/SelectedKitCard";
 import KitFilters, { options } from "./components/KitFilters";
@@ -159,6 +160,8 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo=
   // Track URL params already auto-opened so closing the modal keeps it closed
   const autoOpenedCapRef = useRef("");
   const autoOpenedKitRef = useRef("");
+  const navigate = useNavigate();
+  const isAuthenticated = useSelector((state) => Boolean(state.auth?.isAuthenticated));
 
   useEffect(() => {
     if (!urlCapacity) {
@@ -222,22 +225,25 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo=
     }
   }, [dispatch, shopHierarchy]);
 
-  useEffect(() => {
-    const fetchOffers = async () => {
-      try {
-        const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
-        const districtId = selectedDistrict?.id || selectedDistrict?._id || "";
-        const res = await fetch(`${apiBase}/india/v1/shop/active-offers?district_id=${districtId}`);
-        const json = await res.json();
-        if (json.success) {
-          setActiveOffers(json.data || []);
-        }
-      } catch (err) {
-        console.error("Error fetching active offers:", err);
+  const fetchActiveOffersList = async () => {
+    try {
+      const districtId = selectedDistrict?.id || selectedDistrict?._id || "";
+      const res = await axiosInstance.get(`/india/v1/shop/active-offers?district_id=${districtId}`);
+      if (res.data?.success) {
+        setActiveOffers(res.data.data || []);
       }
-    };
-    fetchOffers();
-  }, [selectedDistrict]);
+    } catch (err) {
+      console.error("Error fetching active offers:", err);
+    }
+  };
+
+  useEffect(() => {
+    fetchActiveOffersList();
+  }, [selectedDistrict, isAuthenticated]);
+
+  useSmartAutoRefresh(["coupons", "epcs"], () => {
+    fetchActiveOffersList();
+  });
 
   useEffect(() => {
     if (activeOffers.length <= 1) return;
@@ -1413,35 +1419,59 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo=
       </div>
 
 
-      {/* Active Offers Banners */}
-      {activeOffers.length > 0 && (
+      {/* Active Offers Banners (Guests see ONLY Welcome Offer; Logged-in EPCs see eligible offers) */}
+      {(() => {
+        const bannerOffers = isAuthenticated
+          ? activeOffers
+          : activeOffers.filter((o) => o.offer_type === "welcome_offer");
+        if (bannerOffers.length === 0) return null;
+        return (
         <div className="relative overflow-hidden rounded-xl mb-6 shadow-sm border border-border bg-surface">
           <div
             className="flex transition-transform duration-500 ease-out"
-            style={{ transform: `translateX(-${currentOfferIndex * 100}%)` }}
+            style={{ transform: `translateX(-${(currentOfferIndex % bannerOffers.length) * 100}%)` }}
           >
-            {activeOffers.map((offer) => {
-              let bgGradient = "from-amber-500 to-orange-600";
+            {bannerOffers.map((offer) => {
+              let bgGradient = "from-slate-900 via-blue-900 to-indigo-900";
               let icon = "⚡";
               let badgeText = "FLASH SALE";
 
-              if (offer.offer_type === 'bundle') {
-                bgGradient = "from-blue-600 to-indigo-700";
+              if (offer.offer_type === 'welcome_offer') {
+                bgGradient = "from-blue-950 via-blue-900 to-orange-600";
+                icon = "🎁";
+                badgeText = "WELCOME OFFER";
+              } else if (offer.offer_type === 'bundle') {
+                bgGradient = "from-blue-900 to-indigo-950";
                 icon = "📦";
                 badgeText = "BUY PACK OFFER";
               } else if (offer.offer_type === 'coupon') {
-                bgGradient = "from-emerald-500 to-teal-600";
+                bgGradient = "from-slate-900 via-blue-900 to-orange-600";
                 icon = "🎟️";
                 badgeText = "COUPON CODE";
               } else if (offer.offer_type === 'discount') {
-                bgGradient = "from-pink-500 to-rose-600";
+                bgGradient = "from-blue-900 via-indigo-900 to-orange-500";
                 icon = "🏷️";
                 badgeText = "SPECIAL DISCOUNT";
               }
 
               const formattedValue = offer.discount_type === 'percent'
                 ? `${offer.discount_value}%`
-                : `₹${offer.discount_value.toLocaleString("en-IN")}`;
+                : `₹${Number(offer.discount_value || 0).toLocaleString("en-IN")}`;
+
+              const hasRange = offer.reward_range_min !== null && offer.reward_range_min !== undefined && offer.reward_range_max;
+              const rangeLabel = hasRange
+                ? `₹${Number(offer.reward_range_min).toLocaleString("en-IN")} – ₹${Number(offer.reward_range_max).toLocaleString("en-IN")}`
+                : formattedValue;
+
+              const displayTitle = offer.banner_title || offer.offer_name;
+              const displayDesc = offer.banner_description
+                || (offer.offer_type === 'welcome_offer'
+                  ? `Sign in as an EPC & scratch to unlock ${rangeLabel} off on your first solar kit order!`
+                  : offer.offer_type === 'bundle'
+                    ? `Save ${formattedValue} per kW on purchasing a minimum of ${offer.max_qty || 5} kits.`
+                    : offer.offer_type === 'coupon' && offer.coupon_code
+                      ? `Use coupon code "${offer.coupon_code}" to get ${formattedValue} off on your order!`
+                      : `Get ${formattedValue} off on eligible solar shop preconfigured kits.`);
 
               return (
                 <div
@@ -1449,31 +1479,37 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo=
                   className={`w-full shrink-0 bg-gradient-to-r ${bgGradient} text-white p-6 md:p-8 flex flex-col md:flex-row items-center justify-between gap-6`}
                 >
                   <div className="space-y-2 flex-1 text-left">
-                    <span className="inline-block text-xs font-bold bg-white/20 px-3 py-1 rounded-full backdrop-blur-sm tracking-wider">
+                    <span className="inline-block text-xs font-bold bg-orange-500 text-white px-3 py-1 rounded-full shadow-xs tracking-wider">
                       {icon} {badgeText}
                     </span>
                     <h2 className="text-xl md:text-2xl font-bold tracking-tight">
-                      {offer.offer_name}
+                      {displayTitle}
                     </h2>
-                    <p className="text-white/80 text-sm max-w-xl">
-                      {offer.offer_type === 'bundle'
-                        ? `Save ${formattedValue} per kW on purchasing a minimum of ${offer.max_qty || 5} kits.`
-                        : offer.offer_type === 'coupon'
-                          ? `Use coupon code "${offer.coupon_code}" to get ${formattedValue} off on your order!`
-                          : `Get ${formattedValue} off on eligible solar shop preconfigured kits.`
-                      }
+                    <p className="text-blue-100 text-sm max-w-xl">
+                      {displayDesc}
                     </p>
-                    <div className="text-xs text-white/60">
-                      Offer valid until {new Date(offer.end_date).toLocaleDateString("en-IN", { day: 'numeric', month: 'long', year: 'numeric' })}
+                    <div className="flex flex-wrap items-center gap-3 pt-1">
+                      <span className="text-xs text-blue-200">
+                        Offer valid until {new Date(offer.end_date).toLocaleDateString("en-IN", { day: 'numeric', month: 'long', year: 'numeric' })}
+                      </span>
+                      {offer.is_guest_banner && (
+                        <button
+                          type="button"
+                          onClick={() => navigate("/auth/login")}
+                          className="px-4 py-1.5 rounded-lg bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold shadow-sm transition cursor-pointer"
+                        >
+                          Login to Claim Welcome Offer →
+                        </button>
+                      )}
                     </div>
                   </div>
-                  <div className="shrink-0 flex items-center justify-center bg-white/10 rounded-2xl p-6 border border-white/10 backdrop-blur-sm w-36 h-36">
+                  <div className="shrink-0 flex items-center justify-center bg-white/10 rounded-2xl p-5 border border-orange-400/40 backdrop-blur-sm min-w-36 min-h-32">
                     <div className="text-center">
-                      <span className="block text-2xl font-extrabold md:text-3xl leading-none">
-                        {formattedValue}
+                      <span className={`block font-extrabold leading-tight ${hasRange ? "text-lg md:text-xl" : "text-2xl md:text-3xl"}`}>
+                        {offer.offer_type === 'welcome_offer' && hasRange ? rangeLabel : formattedValue}
                       </span>
-                      <span className="block text-xs uppercase tracking-widest text-white/70 mt-1 font-bold">
-                        {offer.discount_type === 'percent' ? 'Discount' : 'Off'}
+                      <span className="block text-xs uppercase tracking-widest text-orange-300 mt-1 font-bold">
+                        {offer.offer_type === 'welcome_offer' && hasRange ? 'Up To Off' : offer.discount_type === 'percent' ? 'Discount' : 'Off'}
                       </span>
                     </div>
                   </div>
@@ -1483,9 +1519,9 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo=
           </div>
 
           {/* Carousel dots */}
-          {activeOffers.length > 1 && (
+          {bannerOffers.length > 1 && (
             <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex gap-1.5 z-10">
-              {activeOffers.map((_, idx) => (
+              {bannerOffers.map((_, idx) => (
                 <button
                   key={idx}
                   onClick={() => setCurrentOfferIndex(idx)}
@@ -1496,7 +1532,8 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo=
             </div>
           )}
         </div>
-      )}
+        );
+      })()}
 
       <div className="">
         {/* REGIONAL PINCODE & LOCATION FILTER BANNER */}

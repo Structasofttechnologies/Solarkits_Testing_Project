@@ -25,8 +25,26 @@ import DashboardCampaignSection from './main-dashboard/DashboardCampaignSection'
 import DashboardDrilldownDrawer from './main-dashboard/DashboardDrilldownDrawer';
 
 import { mainDashboardApi } from '../../api/mainDashboardApi';
+import { authHeaderObj } from '@/app/authHeader';
+
+const ADMIN_API_URL = import.meta.env.VITE_API_URL || '/admin-api';
 
 export default function Home() {
+  const [dashboardPhaseMode, setDashboardPhaseMode] = useState('phase1_core_only');
+
+  useEffect(() => {
+    axios
+      .get(`${ADMIN_API_URL}/solarshop/checkout-cart-settings?req_for=view&unique_id=ADM_ORDER_SETTINGS`, {
+        headers: authHeaderObj(),
+      })
+      .then((res) => {
+        const mode = res.data?.data?.dashboard_phase_mode;
+        if (mode === 'all_sections' || mode === 'phase1_core_only') {
+          setDashboardPhaseMode(mode);
+        }
+      })
+      .catch(() => {});
+  }, []);
   // Global Filter State
   const [filters, setFilters] = useState({
     dateRange: 'last_30_days',
@@ -434,58 +452,80 @@ export default function Home() {
         onDrillDown={handleOpenDrillDown}
       />
 
-      {/* 6. Sales Pipeline */}
-      <DashboardPipelineSection
-        data={pipelineData}
-        onDrillDown={handleOpenDrillDown}
-      />
+      {dashboardPhaseMode === 'phase1_core_only' ? (
+        <div className="my-6 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-bold text-amber-800 dark:text-amber-300">
+              Phase 1 Core Dashboard Mode Active
+            </p>
+            <p className="text-[11px] text-text-secondary">
+              Showing Global Filters, KPIs, Website Performance, Enquiry Funnel &amp; Live EPC Status first. Switch to &quot;Show All Dashboard Sections&quot; in Checkout &amp; Cart Settings anytime.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDashboardPhaseMode('all_sections')}
+            className="px-3.5 py-1.5 rounded-lg bg-amber-500 text-white text-xs font-bold hover:bg-amber-600 cursor-pointer shrink-0"
+          >
+            Preview All Sections
+          </button>
+        </div>
+      ) : (
+        <>
+          {/* 6. Sales Pipeline */}
+          <DashboardPipelineSection
+            data={pipelineData}
+            onDrillDown={handleOpenDrillDown}
+          />
 
-      {/* 7. Conversion Analytics (with Formula Verification Inspector) */}
-      <DashboardConversionSection
-        data={conversionData}
-        onDrillDown={handleOpenDrillDown}
-      />
+          {/* 7. Conversion Analytics (with Formula Verification Inspector) */}
+          <DashboardConversionSection
+            data={conversionData}
+            onDrillDown={handleOpenDrillDown}
+          />
 
-      {/* 8. Kit Potential & Demand */}
-      <DashboardDemandSection
-        data={demandData}
-        onDrillDown={handleOpenDrillDown}
-      />
+          {/* 8. Kit Potential & Demand */}
+          <DashboardDemandSection
+            data={demandData}
+            onDrillDown={handleOpenDrillDown}
+          />
 
-      {/* 9. Geography Analytics & Interactive India Map */}
-      <DashboardMapSection
-        data={geographyData}
-        epcStatusFilter={filters.epcStatus}
-        stateFilter={filters.state}
-        onDrillDown={handleOpenDrillDown}
-        onExport={handleExportDashboard}
-      />
+          {/* 9. Geography Analytics & Interactive India Map */}
+          <DashboardMapSection
+            data={geographyData}
+            epcStatusFilter={filters.epcStatus}
+            stateFilter={filters.state}
+            onDrillDown={handleOpenDrillDown}
+            onExport={handleExportDashboard}
+          />
 
-      {/* 9B. Franchise Cluster Geography Analytics & Interactive Map */}
-      <DashboardClusterMapSection
-        data={clusterGeographyData}
-        epcStatusFilter={filters.epcStatus}
-        onDrillDown={handleOpenDrillDown}
-      />
+          {/* 9B. Franchise Cluster Geography Analytics & Interactive Map */}
+          <DashboardClusterMapSection
+            data={clusterGeographyData}
+            epcStatusFilter={filters.epcStatus}
+            onDrillDown={handleOpenDrillDown}
+          />
 
-      {/* 10. Insights & Suggestive AI */}
-      <DashboardInsightsAiSection
-        data={insightsAiData}
-        activeEpcDays={effectiveActiveEpcDays}
-        onDrillDown={handleOpenDrillDown}
-      />
+          {/* 10. Insights & Suggestive AI */}
+          <DashboardInsightsAiSection
+            data={insightsAiData}
+            activeEpcDays={effectiveActiveEpcDays}
+            onDrillDown={handleOpenDrillDown}
+          />
 
-      {/* 11. Revenue & Margin */}
-      <DashboardRevenueSection
-        data={revenueData}
-        onDrillDown={handleOpenDrillDown}
-      />
+          {/* 11. Revenue & Margin */}
+          <DashboardRevenueSection
+            data={revenueData}
+            onDrillDown={handleOpenDrillDown}
+          />
 
-      {/* 11. Campaign Performance */}
-      <DashboardCampaignSection
-        data={campaignData}
-        onDrillDown={handleOpenDrillDown}
-      />
+          {/* 11. Campaign Performance */}
+          <DashboardCampaignSection
+            data={campaignData}
+            onDrillDown={handleOpenDrillDown}
+          />
+        </>
+      )}
 
       {/* In-Page Drill-Down Drawer */}
       <DashboardDrilldownDrawer

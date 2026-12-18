@@ -18,5 +18,7 @@ router.use('/oem-partner-products', require('./solarshop/oem_partner_products.ro
 router.use('/warehouse-partner-mappings', require('./solarshop/warehouse_partner_mappings.route'));
 router.use('/epc-orders', require('./solarshop/epc_orders.route'));
 router.use('/kit-cluster-auth', require('./solarshop/kit_cluster_auth.route'));
+router.use('/operational-dashboard', require('./solarshop/operational_dashboard.route'));
+router.use('/cart-leads', require('./solarshop/cart_leads.route'));
 
 module.exports = router

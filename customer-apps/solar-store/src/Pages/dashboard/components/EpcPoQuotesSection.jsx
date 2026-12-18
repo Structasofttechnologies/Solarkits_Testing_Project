@@ -12,6 +12,7 @@ export default function EpcPoQuotesSection() {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(false);
   const [payModal, setPayModal] = useState(null);
+  const [acceptConfirmRow, setAcceptConfirmRow] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [payForm, setPayForm] = useState({
     utr_number: "",
@@ -145,26 +146,74 @@ export default function EpcPoQuotesSection() {
               </div>
 
               <div className="flex flex-wrap gap-2">
-                {["TOKEN_PENDING", "QUOTE_SHARED"].includes(row.status) && !row.accepted_at && (
-                  <button
-                    onClick={() => handleAccept(row)}
-                    className="px-3.5 py-2 rounded-xl bg-blue-600 text-white font-bold flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <FiCheckCircle /> Accept Quote
-                  </button>
-                )}
-                {["TOKEN_PENDING", "QUOTE_SHARED", "QUOTE_ACCEPTED"].includes(row.status) &&
-                  row.token_settings?.token_required !== false && (
-                    <button
-                      onClick={() => setPayModal(row)}
-                      className="px-3.5 py-2 rounded-xl bg-amber-500 text-white font-bold flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <FiCreditCard /> Submit Token Payment
-                    </button>
-                  )}
+                {(() => {
+                  const isAccepted = Boolean(row.accepted_at) || row.status === "QUOTE_ACCEPTED";
+                  return (
+                    <>
+                      {["TOKEN_PENDING", "QUOTE_SHARED"].includes(row.status) && !isAccepted && (
+                        <button
+                          onClick={() => setAcceptConfirmRow(row)}
+                          className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <FiCheckCircle /> Accept Quote
+                        </button>
+                      )}
+                      {["TOKEN_PENDING", "QUOTE_SHARED", "QUOTE_ACCEPTED"].includes(row.status) &&
+                        row.token_settings?.token_required !== false && (
+                          <button
+                            disabled={!isAccepted}
+                            onClick={() => isAccepted && setPayModal(row)}
+                            title={isAccepted ? "Submit token payment" : "Please accept the quote first"}
+                            className={`px-3.5 py-2 rounded-xl font-bold flex items-center gap-1.5 transition ${
+                              isAccepted
+                                ? "bg-amber-500 hover:bg-amber-600 text-white cursor-pointer"
+                                : "bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-400 cursor-not-allowed"
+                            }`}
+                          >
+                            <FiCreditCard /> Submit Token Payment
+                          </button>
+                        )}
+                    </>
+                  );
+                })()}
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {acceptConfirmRow && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-surface border border-border rounded-2xl w-full max-w-md p-5 space-y-4 shadow-xl">
+            <h3 className="font-bold text-base text-text-primary flex items-center gap-2">
+              <FiCheckCircle className="text-blue-600" /> Confirm Accept Quote
+            </h3>
+            <p className="text-xs text-text-secondary leading-relaxed">
+              Are you sure you want to accept PO Quote <strong>{acceptConfirmRow.quote_number}</strong> for{" "}
+              <strong>{acceptConfirmRow.kit_name || "Solar Kit"}</strong> (Qty: {acceptConfirmRow.quantity})?
+              Once accepted, you can proceed to Submit Token Payment.
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setAcceptConfirmRow(null)}
+                className="px-4 py-2 rounded-xl border border-border text-xs font-bold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const row = acceptConfirmRow;
+                  setAcceptConfirmRow(null);
+                  await handleAccept(row);
+                }}
+                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer"
+              >
+                Confirm &amp; Accept Quote
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

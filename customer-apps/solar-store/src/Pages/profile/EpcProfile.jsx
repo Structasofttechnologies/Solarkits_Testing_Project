@@ -36,6 +36,8 @@ import Dialog from "@/Components/Dialog";
 import DropdownWithSearchInput from "@/Components/DropdownWithSearchInput";
 import Loader from "@/Components/Loader";
 import EpcPreferencesProfileTab from "@/Components/EpcPreferencesProfileTab";
+import EpcWarehouseManagementTab from "./components/EpcWarehouseManagementTab";
+import EpcCartApprovalsTab from "./components/EpcCartApprovalsTab";
 import {
   validateGstStateMatch,
   getGstStateCodesForState,
@@ -53,6 +55,10 @@ export default function EpcProfile() {
   const [loading, setLoading] = useState(true);
   const [profileData, setProfileData] = useState(null);
   const [profileCompletion, setProfileCompletion] = useState(null);
+  const [availableWarehouses, setAvailableWarehouses] = useState([]);
+  const [selectedWarehouses, setSelectedWarehouses] = useState([]);
+  const [warehousePickerId, setWarehousePickerId] = useState("");
+  const [savingWarehouse, setSavingWarehouse] = useState(false);
   const [allStates, setAllStates] = useState([]);
   const [stateClusters, setStateClusters] = useState([]);
   const [loadingClusters, setLoadingClusters] = useState(false);
@@ -113,6 +119,15 @@ export default function EpcProfile() {
       ]);
       if (res.data?.success) {
         setProfileData(res.data);
+        const firstStateId = res.data?.onboarded_states?.[0]?.state_id || "";
+        const firstDistrictId = res.data?.offices?.[0]?.district_id || "";
+        axiosInstance
+          .get(`${API_URL}/india/v1/shop/epc/assigned-warehouses?state_id=${firstStateId}&district_id=${firstDistrictId}`, { withCredentials: true })
+          .then((stRes) => {
+            setAvailableWarehouses(Array.isArray(stRes.data?.available) ? stRes.data.available : []);
+            setSelectedWarehouses(Array.isArray(stRes.data?.selected) ? stRes.data.selected : []);
+          })
+          .catch(() => {});
       }
       if (notifRes?.data?.success && notifRes.data.data) {
         setOfferNotifications(notifRes.data.data.notifications || []);
@@ -223,14 +238,18 @@ export default function EpcProfile() {
     fetchAllStates();
   }, []);
 
-  // Event-driven SSE auto-refresh: only refreshes when EPC profile/KYC/coupons/flags change
-  useSmartAutoRefresh(["epcs", "kyc", "coupons", "feature_flags"], () => {
+  // Event-driven SSE auto-refresh: refreshes when EPC profile/KYC/coupons/flags/warehouses/clusters change
+  useSmartAutoRefresh(["epcs", "kyc", "coupons", "feature_flags", "warehouses", "clusters"], () => {
     fetchProfile(true);
   });
 
-  // Auto-open Onboard State modal if navigated with ?onboardState=1, or focus Profile Completion section if ?focus=completion
+  // Auto-open Onboard State modal if navigated with ?onboardState=1, switch tab via ?tab=, or focus Profile Completion section if ?focus=completion
   useEffect(() => {
     const params = new URLSearchParams(location.search);
+    const tabParam = params.get("tab");
+    if (tabParam) {
+      setActiveTab(tabParam);
+    }
     if (params.get("onboardState") === "1") {
       setStateOtpStep(1);
       setShowAddStateModal(true);
@@ -702,7 +721,7 @@ export default function EpcProfile() {
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-8 animate-in fade-in duration-300">
+    <div className="w-full px-4 sm:px-6 py-5 space-y-6 animate-in fade-in duration-300">
       {/* ── TOP HERO BANNER: EPC Identity & Stats (Solar Store Theme) ────── */}
       <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-primary via-[#1e2f70] to-[#152250] text-white border border-primary-400/20 shadow-xl shadow-primary/15 p-6 sm:p-8">
         <div className="absolute top-0 right-0 -mr-16 -mt-16 w-80 h-80 bg-accent/20 rounded-full blur-3xl pointer-events-none" />
@@ -718,7 +737,7 @@ export default function EpcProfile() {
                 <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
                   {account.name || "Solar EPC Partner"}
                 </h1>
-                {account.is_gstin_active || ["verified_automatic", "verified_admin"].includes(account.gst_verification_status) || (profileData?.onboarded_states?.length > 0) ? (
+                {account.is_gstin_active || ["verified_automatic", "verified_admin"].includes(account.gst_verification_status) ? (
                   <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 backdrop-blur-sm">
                     <FiCheckCircle size={13} /> Verified Solar EPC
                   </span>
@@ -1118,19 +1137,19 @@ export default function EpcProfile() {
         </div>
       )}
 
-      {/* ── TAB SELECTOR (Solar Store Pill Container) ────────────────────── */}
-      <div className="flex items-center gap-2 p-1.5 bg-surface border border-border rounded-2xl shadow-xs w-fit flex-wrap">
+      {/* ── TAB SELECTOR (Solar Store Pill Container - Single Row) ───────── */}
+      <div className="flex items-center gap-1.5 p-1.5 bg-surface border border-border rounded-2xl shadow-xs w-full overflow-x-auto">
         <button
           onClick={() => setActiveTab("states")}
-          className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all duration-200 cursor-pointer ${activeTab === "states"
+          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all duration-200 cursor-pointer ${activeTab === "states"
             ? "bg-gradient-to-r from-primary to-primary-end text-white shadow-md shadow-primary/25"
             : "text-text-secondary hover:text-text-primary hover:bg-surface-hover"
             }`}
         >
-          <FiShield size={16} />
+          <FiShield size={14} />
           <span>1. Multi-State GST Onboarding</span>
           <span
-            className={`text-xs px-2 py-0.5 rounded-full font-bold ${activeTab === "states"
+            className={`text-[11px] px-1.5 py-0.5 rounded-full font-bold ${activeTab === "states"
               ? "bg-white/20 text-white"
               : "bg-surface-hover text-text-muted border border-border"
               }`}
@@ -1141,15 +1160,15 @@ export default function EpcProfile() {
 
         <button
           onClick={() => setActiveTab("offices")}
-          className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all duration-200 cursor-pointer ${activeTab === "offices"
+          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all duration-200 cursor-pointer ${activeTab === "offices"
             ? "bg-gradient-to-r from-primary to-primary-end text-white shadow-md shadow-primary/25"
             : "text-text-secondary hover:text-text-primary hover:bg-surface-hover"
             }`}
         >
-          <FiHome size={16} />
-          <span>2. Multi-District Offices & Home Office Tagging</span>
+          <FiHome size={14} />
+          <span>2. Multi-District Offices &amp; HQ</span>
           <span
-            className={`text-xs px-2 py-0.5 rounded-full font-bold ${activeTab === "offices"
+            className={`text-[11px] px-1.5 py-0.5 rounded-full font-bold ${activeTab === "offices"
               ? "bg-white/20 text-white"
               : "bg-surface-hover text-text-muted border border-border"
               }`}
@@ -1160,13 +1179,54 @@ export default function EpcProfile() {
 
         <button
           onClick={() => setActiveTab("preferences")}
-          className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all duration-200 cursor-pointer ${activeTab === "preferences"
+          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all duration-200 cursor-pointer ${activeTab === "preferences"
             ? "bg-gradient-to-r from-primary to-primary-end text-white shadow-md shadow-primary/25"
             : "text-text-secondary hover:text-text-primary hover:bg-surface-hover"
             }`}
         >
-          <FiZap size={16} />
-          <span>3. My Business & Kit Preferences</span>
+          <FiZap size={14} />
+          <span>3. Business &amp; Kit Preferences</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab("verification_form")}
+          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all duration-200 cursor-pointer ${activeTab === "verification_form"
+            ? "bg-gradient-to-r from-primary to-primary-end text-white shadow-md shadow-primary/25"
+            : "text-text-secondary hover:text-text-primary hover:bg-surface-hover"
+            }`}
+        >
+          <FiCheckCircle size={14} />
+          <span>4. Verification Form</span>
+          <span
+            className={`text-[11px] px-1.5 py-0.5 rounded-full font-bold ${activeTab === "verification_form"
+              ? "bg-white/20 text-white"
+              : "bg-surface-hover text-text-muted border border-border"
+              }`}
+          >
+            {(profileCompletion?.steps_status || []).filter((s) => s.is_custom_question).length}
+          </span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab("epc_warehouses")}
+          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all duration-200 cursor-pointer ${activeTab === "epc_warehouses"
+            ? "bg-gradient-to-r from-primary to-primary-end text-white shadow-md shadow-primary/25"
+            : "text-text-secondary hover:text-text-primary hover:bg-surface-hover"
+            }`}
+        >
+          <FiMapPin size={14} />
+          <span>5. Warehouse Management</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab("cart_approvals")}
+          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all duration-200 cursor-pointer ${activeTab === "cart_approvals"
+            ? "bg-gradient-to-r from-primary to-primary-end text-white shadow-md shadow-primary/25"
+            : "text-text-secondary hover:text-text-primary hover:bg-surface-hover"
+            }`}
+        >
+          <FiCheckCircle size={14} />
+          <span>6. Cart Approvals</span>
         </button>
       </div>
 
@@ -1642,7 +1702,293 @@ export default function EpcProfile() {
         <EpcPreferencesProfileTab />
       )}
 
+      {/* ═══════════════════════════════════════════════════════════════════ */}
+      {/* TAB 4: ADDITIONAL VERIFICATION & SURVEY FORM (ADMIN QUESTIONS)      */}
+      {/* ═══════════════════════════════════════════════════════════════════ */}
+      {activeTab === "verification_form" && (
+        <div className="bg-surface border border-border rounded-2xl p-5 sm:p-6 shadow-xs space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
+            <div>
+              <h2 className="text-base sm:text-lg font-extrabold text-text-primary">
+                Additional Verification &amp; Profile Completion Form
+              </h2>
+              <p className="text-xs text-text-secondary mt-0.5">
+                Fill and submit all required questions below to reach 100% Profile Completion and unlock your Profile Completion Coupon.
+              </p>
+            </div>
+            <Button
+              variant="primary"
+              size="sm"
+              loading={savingQuestions}
+              onClick={async () => {
+                setSavingQuestions(true);
+                try {
+                  const payload = Object.entries(questionAnswers).map(([step_key, answer]) => ({ step_key, answer }));
+                  const ansRes = await axiosInstance.post(
+                    `${API_URL}/india/v1/shop/epc/profile-completion/answers`,
+                    { answers: payload },
+                    { withCredentials: true }
+                  );
+                  if (ansRes.data?.success) {
+                    setProfileCompletion((prev) => ({ ...(prev || {}), ...(ansRes.data.data || {}) }));
+                    window.dispatchEvent(new Event("epc-profile-updated"));
+                    dispatch(setAlert({ type: "success", message: "Verification form submitted & saved to your profile!" }));
+                  }
+                } catch (err) {
+                  dispatch(setAlert({ type: "error", message: err.response?.data?.message || "Failed to save form answers." }));
+                } finally {
+                  setSavingQuestions(false);
+                }
+              }}
+            >
+              Save &amp; Submit Form
+            </Button>
+          </div>
 
+          {(profileCompletion?.steps_status || []).filter((s) => s.is_custom_question).length === 0 ? (
+            <div className="p-8 text-center text-xs text-text-secondary border border-dashed border-border rounded-xl">
+              No additional verification form questions configured right now.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {(profileCompletion?.steps_status || [])
+                .filter((s) => s.is_custom_question)
+                .map((q) => {
+                  const val = questionAnswers[q.step_key];
+                  return (
+                    <div key={q.step_key} className="p-4 rounded-xl bg-surface-hover/60 border border-border space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-xs font-bold text-text-primary">
+                          {q.title} {q.is_required && <span className="text-danger">*</span>}
+                        </label>
+                        {q.completed && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700">
+                            Saved
+                          </span>
+                        )}
+                      </div>
+                      {q.description && <p className="text-[11px] text-text-secondary">{q.description}</p>}
+                      {q.question_type === "textarea" ? (
+                        <textarea
+                          rows={2}
+                          className="w-full px-3 py-2 text-xs rounded-lg border border-border bg-surface text-text-primary"
+                          value={val || ""}
+                          onChange={(e) => setQuestionAnswers((p) => ({ ...p, [q.step_key]: e.target.value }))}
+                        />
+                      ) : q.question_type === "yes_no" ? (
+                        <select
+                          className="w-full px-3 py-2 text-xs rounded-lg border border-border bg-surface text-text-primary"
+                          value={val || ""}
+                          onChange={(e) => setQuestionAnswers((p) => ({ ...p, [q.step_key]: e.target.value }))}
+                        >
+                          <option value="">-- Select --</option>
+                          <option value="Yes">Yes</option>
+                          <option value="No">No</option>
+                        </select>
+                      ) : q.question_type === "single_select" ? (
+                        <select
+                          className="w-full px-3 py-2 text-xs rounded-lg border border-border bg-surface text-text-primary"
+                          value={val || ""}
+                          onChange={(e) => setQuestionAnswers((p) => ({ ...p, [q.step_key]: e.target.value }))}
+                        >
+                          <option value="">-- Select --</option>
+                          {(q.options || []).map((opt) => (
+                            <option key={opt} value={opt}>{opt}</option>
+                          ))}
+                        </select>
+                      ) : q.question_type === "multi_select" ? (
+                        <div className="flex flex-wrap gap-2">
+                          {(q.options || []).map((opt) => {
+                            const arr = Array.isArray(val) ? val : [];
+                            const checked = arr.includes(opt);
+                            return (
+                              <label key={opt} className="inline-flex items-center gap-1.5 text-xs bg-surface px-2.5 py-1 rounded-lg border border-border cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => {
+                                    const next = checked ? arr.filter((x) => x !== opt) : [...arr, opt];
+                                    setQuestionAnswers((p) => ({ ...p, [q.step_key]: next }));
+                                  }}
+                                />
+                                <span>{opt}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <input
+                          type={q.question_type === "number" ? "number" : q.question_type === "date" ? "date" : "text"}
+                          className="w-full px-3 py-2 text-xs rounded-lg border border-border bg-surface text-text-primary"
+                          value={val || ""}
+                          onChange={(e) => setQuestionAnswers((p) => ({ ...p, [q.step_key]: e.target.value }))}
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+            </div>
+          )}
+        </div>
+      )}
+
+
+
+      {/* ═══════════════════════════════════════════════════════════════════ */}
+      {/* TAB 5: DELIVERY WAREHOUSES (SELECT FROM STATE/GSTIN WAREHOUSES)     */}
+      {/* ═══════════════════════════════════════════════════════════════════ */}
+      {activeTab === "warehouses" && (
+        <div className="bg-surface border border-border rounded-2xl p-5 sm:p-6 shadow-xs space-y-5">
+          <div className="border-b border-border pb-4">
+            <h2 className="text-base sm:text-lg font-extrabold text-text-primary">
+              Select Delivery Warehouses ({selectedWarehouses.length} Selected)
+            </h2>
+            <p className="text-xs text-text-secondary mt-0.5">
+              Choose active warehouses in your GSTIN-registered states/clusters where you want direct delivery. Selected warehouses will appear at Checkout.
+            </p>
+          </div>
+
+          {/* Dropdown Picker + Add Warehouse Button */}
+          <div className="p-4 rounded-xl bg-surface-hover/50 border border-border space-y-3">
+            <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
+              <select
+                value={warehousePickerId}
+                onChange={(e) => setWarehousePickerId(e.target.value)}
+                className="flex-1 px-3 py-2 text-xs font-bold rounded-xl border border-border bg-surface text-text-primary"
+              >
+                <option value="">-- Select Warehouse in Your State/Cluster ({availableWarehouses.length} available) --</option>
+                {availableWarehouses.map((wh) => {
+                  const alreadyAdded = selectedWarehouses.some((s) => String(s.warehouse_id) === String(wh._id));
+                  return (
+                    <option key={wh._id} value={wh._id} disabled={alreadyAdded}>
+                      {wh.warehouse_code} • {wh.state_name || "Active"}{wh.pincode ? ` (${wh.pincode})` : ""}{alreadyAdded ? " [Already Added]" : ""}
+                    </option>
+                  );
+                })}
+              </select>
+              <Button
+                variant="primary"
+                size="sm"
+                loading={savingWarehouse}
+                disabled={!warehousePickerId}
+                onClick={async () => {
+                  if (!warehousePickerId) return;
+                  setSavingWarehouse(true);
+                  try {
+                    const addRes = await axiosInstance.post(
+                      `${API_URL}/india/v1/shop/epc/selected-warehouses`,
+                      { warehouse_id: warehousePickerId },
+                      { withCredentials: true }
+                    );
+                    if (addRes.data?.success) {
+                      setSelectedWarehouses(addRes.data.data || []);
+                      setWarehousePickerId("");
+                      dispatch(setAlert({ type: "success", message: "Warehouse added to your profile!" }));
+                    }
+                  } catch (err) {
+                    dispatch(setAlert({ type: "error", message: err.response?.data?.message || "Failed to add warehouse." }));
+                  } finally {
+                    setSavingWarehouse(false);
+                  }
+                }}
+              >
+                + Add Warehouse
+              </Button>
+            </div>
+
+            {/* Live Manager Preview for Selected Dropdown Option */}
+            {warehousePickerId && (() => {
+              const previewWh = availableWarehouses.find((w) => String(w._id) === String(warehousePickerId));
+              if (!previewWh) return null;
+              return (
+                <div className="p-3 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 text-xs flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <div className="font-extrabold text-blue-900 dark:text-blue-200">
+                      {previewWh.warehouse_code} ({previewWh.state_name})
+                    </div>
+                    {previewWh.address && <div className="text-[11px] text-slate-600 dark:text-slate-300">{previewWh.address} {previewWh.pincode ? `• PIN: ${previewWh.pincode}` : ""}</div>}
+                  </div>
+                  <div className="text-[11px] bg-white dark:bg-slate-800 px-3 py-1.5 rounded-lg border border-blue-200 dark:border-blue-700">
+                    <span className="font-bold text-slate-700 dark:text-slate-200">Warehouse Manager: </span>
+                    <span className="font-semibold text-blue-700 dark:text-blue-300">
+                      {previewWh.manager_name || "Not Assigned"}
+                    </span>
+                    {previewWh.manager_phone && <span className="text-slate-500"> • {previewWh.manager_phone}</span>}
+                    {previewWh.manager_email && <span className="text-slate-500"> • {previewWh.manager_email}</span>}
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+
+          {/* Saved Selected Warehouses List */}
+          {selectedWarehouses.length === 0 ? (
+            <div className="p-8 text-center text-xs text-text-secondary border border-dashed border-border rounded-xl">
+              No warehouses added yet. Select a warehouse from the dropdown above and click <strong>+ Add Warehouse</strong>.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {selectedWarehouses.map((wh) => (
+                <div
+                  key={wh.warehouse_id || wh._id}
+                  className="p-4 rounded-xl bg-surface-hover/50 border border-border flex flex-col justify-between gap-3"
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-extrabold text-sm text-text-primary">
+                        {wh.warehouse_code || wh.warehouse_name}
+                      </span>
+                      {wh.state_name && (
+                        <span className="px-2 py-0.5 rounded bg-blue-600 text-white text-[10px] font-bold">
+                          {wh.state_name}
+                        </span>
+                      )}
+                    </div>
+                    {wh.address && (
+                      <div className="text-[11px] text-text-secondary">{wh.address} {wh.pincode ? `(PIN: ${wh.pincode})` : ""}</div>
+                    )}
+                    <div className="p-2.5 rounded-lg bg-surface border border-border text-[11px] space-y-0.5 mt-2">
+                      <div className="font-bold text-text-primary">
+                        Manager: {wh.manager_name || "Not Assigned"}
+                      </div>
+                      {wh.manager_phone && <div className="text-text-secondary">Phone: {wh.manager_phone}</div>}
+                      {wh.manager_email && <div className="text-text-secondary">Email: {wh.manager_email}</div>}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const delRes = await axiosInstance.delete(
+                          `${API_URL}/india/v1/shop/epc/selected-warehouses/${wh.warehouse_id || wh._id}`,
+                          { withCredentials: true }
+                        );
+                        if (delRes.data?.success) {
+                          setSelectedWarehouses(delRes.data.data || []);
+                          dispatch(setAlert({ type: "success", message: "Warehouse removed." }));
+                        }
+                      } catch (err) {
+                        dispatch(setAlert({ type: "error", message: "Failed to remove warehouse." }));
+                      }
+                    }}
+                    className="w-full py-1.5 rounded-lg border border-red-200 bg-red-50 text-red-600 hover:bg-red-100 text-xs font-bold cursor-pointer"
+                  >
+                    Remove Warehouse
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeTab === "epc_warehouses" && (
+        <EpcWarehouseManagementTab statesList={allStates} />
+      )}
+
+      {activeTab === "cart_approvals" && (
+        <EpcCartApprovalsTab />
+      )}
 
       {/* ═══════════════════════════════════════════════════════════════════ */}
       {/* MODAL: ONBOARD NEW STATE WITH GST                                   */}
@@ -1926,7 +2272,7 @@ export default function EpcProfile() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {/* State Selection */}
             <div>
               <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-1.5">
@@ -1953,50 +2299,6 @@ export default function EpcProfile() {
                 triggerClassName="py-2.5 text-sm font-bold"
                 mobileBottomSheet
                 sheetTitle="Select Onboarded State"
-              />
-            </div>
-
-            {/* Franchise Cluster Selection (State-wise from Admin Panel) */}
-            <div>
-              <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-1.5">
-                Franchise Cluster
-              </label>
-              <DropdownWithSearchInput
-                value={newOfficeForm.cluster_id}
-                onChange={(val) =>
-                  setNewOfficeForm((prev) => ({
-                    ...prev,
-                    cluster_id: val,
-                    district_id: "",
-                  }))
-                }
-                disabled={!newOfficeForm.state_id || loadingClusters}
-                options={[
-                  {
-                    value: "",
-                    text: loadingClusters
-                      ? "Loading Clusters..."
-                      : stateClusters.length > 0
-                      ? `-- All Clusters (${stateClusters.length}) --`
-                      : "-- No Clusters Configured --",
-                  },
-                  ...stateClusters.map((clu) => ({
-                    value: (clu._id || clu.id)?.toString(),
-                    text: `${clu.cluster_name}${clu.cluster_code ? ` (${clu.cluster_code})` : ""}`,
-                  })),
-                ]}
-                placeholder={
-                  loadingClusters
-                    ? "Loading Clusters..."
-                    : stateClusters.length > 0
-                    ? `-- All Clusters (${stateClusters.length}) --`
-                    : "-- No Clusters Configured --"
-                }
-                searchPlaceholder="Search cluster..."
-                className="w-full"
-                triggerClassName="py-2.5 text-sm font-bold"
-                mobileBottomSheet
-                sheetTitle="Select Franchise Cluster"
               />
             </div>
 
@@ -2058,7 +2360,7 @@ export default function EpcProfile() {
           </div>
 
           {/* Address & Pincode */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="sm:col-span-2">
               <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-1.5">
                 Complete Office Address <span className="text-danger">*</span>

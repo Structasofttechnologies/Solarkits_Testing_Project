@@ -67,6 +67,10 @@ export default function OffersManagement() {
   // Form State
   const [formData, setFormData] = useState({
     offer_name: "",
+    banner_title: "",
+    banner_description: "",
+    reward_range_min: "",
+    reward_range_max: "",
     offer_type: "discount",
     discount_type: "flat",
     discount_value: "",
@@ -509,6 +513,10 @@ export default function OffersManagement() {
     setEditingId(offer.id || offer._id);
     setFormData({
       offer_name: offer.offer_name,
+      banner_title: offer.banner_title || "",
+      banner_description: offer.banner_description || "",
+      reward_range_min: offer.reward_range_min ?? "",
+      reward_range_max: offer.reward_range_max ?? "",
       offer_type: offer.offer_type,
       discount_type: offer.discount_type || "flat",
       discount_value: offer.discount_value,
@@ -587,6 +595,10 @@ export default function OffersManagement() {
             }
           : undefined,
         discount_value: Number(formData.discount_value),
+        banner_title: formData.banner_title || "",
+        banner_description: formData.banner_description || "",
+        reward_range_min: formData.reward_range_min !== "" ? Number(formData.reward_range_min) : null,
+        reward_range_max: formData.reward_range_max !== "" ? Number(formData.reward_range_max) : null,
         min_order_value: isWelcomeAllKits ? 0 : (formData.min_order_value ? Number(formData.min_order_value) : 0),
         max_discount_cap: formData.max_discount_cap ? Number(formData.max_discount_cap) : null,
         total_usage_limit: formData.total_usage_limit ? Number(formData.total_usage_limit) : null,
@@ -1224,6 +1236,44 @@ export default function OffersManagement() {
 
               <div className="grid grid-cols-2 gap-4">
                 <CustomInput
+                  label="Dynamic Banner Title (Optional)"
+                  type="text"
+                  name="banner_title"
+                  value={formData.banner_title}
+                  onChange={(e) => setFormData(prev => ({ ...prev, banner_title: e.target.value }))}
+                  placeholder="e.g. Welcome Bonus up to ₹50,000!"
+                />
+                <CustomInput
+                  label="Dynamic Banner Description (Optional)"
+                  type="text"
+                  name="banner_description"
+                  value={formData.banner_description}
+                  onChange={(e) => setFormData(prev => ({ ...prev, banner_description: e.target.value }))}
+                  placeholder="e.g. Login & place your first order to unlock!"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <CustomInput
+                  label="Suspense Range Min ₹ (Optional)"
+                  type="number"
+                  name="reward_range_min"
+                  value={formData.reward_range_min}
+                  onChange={(e) => setFormData(prev => ({ ...prev, reward_range_min: e.target.value }))}
+                  placeholder="e.g. 2000"
+                />
+                <CustomInput
+                  label="Suspense Range Max ₹ (Optional)"
+                  type="number"
+                  name="reward_range_max"
+                  value={formData.reward_range_max}
+                  onChange={(e) => setFormData(prev => ({ ...prev, reward_range_max: e.target.value }))}
+                  placeholder="e.g. 50000"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <CustomInput
                   label="Start Date *"
                   type="date"
                   name="start_date"
@@ -1570,6 +1620,76 @@ export default function OffersManagement() {
                     />
                   </div>
                 )}
+              </div>
+
+              {/* Display Settings & Kit-Wise Single-Use Control */}
+              <div className="p-4 rounded-xl border border-border bg-surface-hover/40 space-y-3">
+                <div className="text-xs font-bold uppercase tracking-wide text-text-secondary">
+                  Display Settings &amp; Kit-Wise Usage Rule
+                </div>
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                  <label className="flex items-center gap-2 font-medium cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(formData.display_settings?.display_outside_login)}
+                      onChange={(e) => setFormData((prev) => ({ ...prev, display_settings: { ...(prev.display_settings || {}), display_outside_login: e.target.checked } }))}
+                    />
+                    Outside EPC Login (Public)
+                  </label>
+                  <label className="flex items-center gap-2 font-medium cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={formData.display_settings?.display_inside_epc_login !== false}
+                      onChange={(e) => setFormData((prev) => ({ ...prev, display_settings: { ...(prev.display_settings || {}), display_inside_epc_login: e.target.checked } }))}
+                    />
+                    Inside EPC Login
+                  </label>
+                  <label className="flex items-center gap-2 font-medium cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(formData.display_settings?.display_as_banner)}
+                      onChange={(e) => setFormData((prev) => ({ ...prev, display_settings: { ...(prev.display_settings || {}), display_as_banner: e.target.checked } }))}
+                    />
+                    Display as Banner
+                  </label>
+                  <label className="flex items-center gap-2 font-medium cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={formData.display_settings?.display_in_coupon_listing !== false}
+                      onChange={(e) => setFormData((prev) => ({ ...prev, display_settings: { ...(prev.display_settings || {}), display_in_coupon_listing: e.target.checked } }))}
+                    />
+                    Show in Coupon Listing
+                  </label>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-text-secondary mb-1">Single-Use Restriction Scope</label>
+                    <select
+                      value={formData.single_use_scope || "per_order"}
+                      onChange={(e) => setFormData((prev) => ({ ...prev, single_use_scope: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-lg border border-border bg-surface text-xs"
+                    >
+                      <option value="per_order">One use per order</option>
+                      <option value="per_epc_per_kit">One use per EPC per kit type</option>
+                      <option value="per_epc_per_variant">One use per EPC per variant</option>
+                      <option value="per_offer_global">One use across entire offer</option>
+                      <option value="multiple_allowed">Multiple uses allowed</option>
+                    </select>
+                  </div>
+                  <CustomInput
+                    label="Banner CTA Label"
+                    type="text"
+                    value={formData.display_settings?.cta_label || ""}
+                    onChange={(e) => setFormData((prev) => ({ ...prev, display_settings: { ...(prev.display_settings || {}), cta_label: e.target.value } }))}
+                    placeholder="e.g. Apply Coupon / Login to Avail"
+                  />
+                  <CustomInput
+                    label="Banner Priority (1 = Top)"
+                    type="number"
+                    value={formData.display_settings?.display_priority ?? 10}
+                    onChange={(e) => setFormData((prev) => ({ ...prev, display_settings: { ...(prev.display_settings || {}), display_priority: Number(e.target.value) || 10 } }))}
+                  />
+                </div>
               </div>
 
               <div className="flex items-center gap-8 pt-2">

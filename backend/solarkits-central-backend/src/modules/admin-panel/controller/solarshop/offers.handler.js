@@ -75,7 +75,9 @@ const evaluateCouponEligibility = async ({
   order_subtotal = 0,
   total_qty = 1,
   kit_ids = [],
-  variant_ids = []
+  variant_ids = [],
+  kit_types = [],
+  capacities = []
 }) => {
   const normalizedCode = String(coupon_code || '').trim().toUpperCase();
   if (!normalizedCode) {
@@ -152,6 +154,27 @@ const evaluateCouponEligibility = async ({
         statusCode: 400,
         message: `You have already used coupon "${normalizedCode}" the maximum allowed (${perUserLimit}) time(s).`
       };
+    }
+
+    // Kit-wise & Variant-wise Single-Use Restriction
+    const singleUseScope = offer.single_use_scope || 'per_order';
+    const kitHist = Array.isArray(offer.kit_redemption_history) ? offer.kit_redemption_history : [];
+    if (uidStr && singleUseScope === 'per_epc_per_kit' && Array.isArray(kit_ids) && kit_ids.length > 0) {
+      const kitSet = new Set(kit_ids.map(String));
+      const alreadyUsedKit = kitHist.find((h) => String(h.epc_id) === uidStr && h.kit_id && kitSet.has(String(h.kit_id)));
+      if (alreadyUsedKit) {
+        return { valid: false, statusCode: 400, message: 'Already used for this kit.' };
+      }
+    }
+    if (uidStr && singleUseScope === 'per_epc_per_variant' && Array.isArray(variant_ids) && variant_ids.length > 0) {
+      const varSet = new Set(variant_ids.map(String));
+      const alreadyUsedVar = kitHist.find((h) => String(h.epc_id) === uidStr && h.variant_id && varSet.has(String(h.variant_id)));
+      if (alreadyUsedVar) {
+        return { valid: false, statusCode: 400, message: 'Already used for this kit variant.' };
+      }
+    }
+    if (uidStr && singleUseScope === 'per_offer_global' && usedByThisUser >= 1) {
+      return { valid: false, statusCode: 400, message: 'This offer can only be redeemed once per EPC.' };
     }
   }
 
@@ -277,6 +300,23 @@ const evaluateCouponEligibility = async ({
     const hasMatch = (variant_ids || []).some((vid) => allowedVars.has(String(vid)));
     if (!hasMatch) {
       return { valid: false, statusCode: 400, message: `Coupon "${normalizedCode}" is not applicable to the selected kit variant(s).` };
+    }
+  }
+
+  // Kit Type & Capacity eligibility check (1 coupon per kit type & capacity)
+  if (Array.isArray(offer.applicable_kit_types) && offer.applicable_kit_types.length > 0 && Array.isArray(kit_types) && kit_types.length > 0) {
+    const allowedTypes = new Set(offer.applicable_kit_types.map((t) => String(t).trim().toLowerCase()));
+    const hasTypeMatch = kit_types.some((t) => allowedTypes.has(String(t || '').trim().toLowerCase()));
+    if (!hasTypeMatch) {
+      return { valid: false, statusCode: 400, message: `Coupon "${normalizedCode}" is not applicable to the selected kit type(s).` };
+    }
+  }
+  if (Array.isArray(offer.applicable_capacities) && offer.applicable_capacities.length > 0 && Array.isArray(capacities) && capacities.length > 0) {
+    const normCap = (c) => String(c || '').replace(/kw/gi, '').trim().toLowerCase();
+    const allowedCaps = new Set(offer.applicable_capacities.map(normCap));
+    const hasCapMatch = capacities.some((c) => allowedCaps.has(normCap(c)));
+    if (!hasCapMatch) {
+      return { valid: false, statusCode: 400, message: `Coupon "${normalizedCode}" is not applicable to the selected kit capacity.` };
     }
   }
 
@@ -413,6 +453,75 @@ const get_offers = async (req, res) => {
   }
 };
 
+function arraysOverlap(arrA = [], arrB = []) {
+  if (!arrA.length || !arrB.length) return true; // empty = global scope, overlaps with any
+  const setA = new Set(arrA.map(String));
+  return arrB.some((x) => setA.has(String(x)));
+}
+
+async function findOverlappingCouponConflict(offerData, excludeId = null) {
+  if (offerData.is_personal_epc_offer) return null;
+  if (['expired', 'disabled', 'draft'].includes(offerData.status)) return null;
+
+  const start = new Date(offerData.start_date);
+  const end = new Date(offerData.end_date);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return null;
+
+  const query = {
+    deleted_at: null,
+    is_personal_epc_offer: { $ne: true },
+    status: { $in: ['active', 'scheduled'] },
+    is_active: true,
+    start_date: { $lte: end },
+    end_date: { $gte: start }
+  };
+  if (excludeId && mongoose.Types.ObjectId.isValid(String(excludeId))) {
+    query._id = { $ne: excludeId };
+  }
+
+  const candidates = await OfferMaster.find(query).lean();
+  const newOrderTier = offerData.order_tier || 'all';
+  const newCustType = offerData.customer_type || 'all';
+  const newScope = offerData.applicable_scope || 'all_kits';
+
+  for (const ex of candidates) {
+    // 1. Order type overlap
+    const exOrderTier = ex.order_tier || 'all';
+    if (newOrderTier !== 'all' && exOrderTier !== 'all' && newOrderTier !== exOrderTier) continue;
+
+    // 2. Customer/EPC segment overlap
+    const exCustType = ex.customer_type || 'all';
+    if (newCustType !== 'all' && exCustType !== 'all' && newCustType !== exCustType) continue;
+
+    // 3. Region overlap (states, clusters, warehouses)
+    const stateOverlap = arraysOverlap(offerData.applicable_states || [], ex.applicable_states || []);
+    const clusterOverlap = arraysOverlap(offerData.applicable_clusters || [], ex.applicable_clusters || []);
+    const whOverlap = arraysOverlap(offerData.applicable_warehouses || [], ex.applicable_warehouses || []);
+    if (!stateOverlap || !clusterOverlap || !whOverlap) continue;
+
+    // 4. Kit / Variant overlap
+    const exScope = ex.applicable_scope || 'all_kits';
+    if (newScope !== 'all_kits' && exScope !== 'all_kits') {
+      const kitOverlap = arraysOverlap(offerData.products_applicable || [], ex.products_applicable || []);
+      const varOverlap = arraysOverlap(offerData.applicable_variants || [], ex.applicable_variants || []);
+      if (!kitOverlap && !varOverlap) continue;
+    }
+
+    return {
+      _id: ex._id,
+      offer_name: ex.offer_name,
+      coupon_code: ex.coupon_code,
+      offer_type: ex.offer_type,
+      order_tier: exOrderTier,
+      customer_type: exCustType,
+      start_date: ex.start_date,
+      end_date: ex.end_date,
+      status: ex.status
+    };
+  }
+  return null;
+}
+
 const create_offer = async (req, res) => {
   try {
     const offerData = { ...req.body };
@@ -474,6 +583,39 @@ const create_offer = async (req, res) => {
     }
     offerData.is_active = offerData.status !== 'disabled' && offerData.status !== 'draft';
 
+    // Server-side duplicate / overlapping coupon conflict check
+    const conflict = await findOverlappingCouponConflict(offerData);
+    if (conflict) {
+      const shopSettings = SolarShopSettings
+        ? await SolarShopSettings.findOne().select('duplicate_coupon_override_mode').lean().catch(() => null)
+        : null;
+      const overrideMode = shopSettings?.duplicate_coupon_override_mode || 'super_admin_with_reason';
+
+      if (
+        overrideMode === 'super_admin_with_reason' &&
+        offerData.override_conflict === true &&
+        String(offerData.override_reason || '').trim()
+      ) {
+        offerData.conflict_override = {
+          overridden: true,
+          reason: String(offerData.override_reason).trim(),
+          overridden_by: req.user?.name || req.user?.email || 'Admin',
+          overridden_at: new Date()
+        };
+      } else {
+        return res.status(409).json({
+          status: 'error',
+          code: 'COUPON_CONFLICT',
+          message:
+            overrideMode === 'strict_block'
+              ? `Strict block enabled: Overlapping coupon "${conflict.offer_name}" (${conflict.coupon_code || conflict.offer_type}) already covers this scope.`
+              : `Overlapping coupon detected: "${conflict.offer_name}" (${conflict.coupon_code || conflict.offer_type}) already covers this region, kit, order type, and validity period.`,
+          conflicting_offer: conflict,
+          override_allowed: overrideMode === 'super_admin_with_reason'
+        });
+      }
+    }
+
     const newOffer = await OfferMaster.create(offerData);
     syncVersion.bump('coupons');
     return res.status(201).json({ status: 'success', data: newOffer });
@@ -506,6 +648,27 @@ const update_offer = async (req, res) => {
 
     if (offerData.status) {
       offerData.is_active = !['disabled', 'draft'].includes(offerData.status);
+    }
+
+    if (offerData.start_date && offerData.end_date) {
+      const conflict = await findOverlappingCouponConflict(offerData, id);
+      if (conflict) {
+        if (offerData.override_conflict === true && String(offerData.override_reason || '').trim()) {
+          offerData.conflict_override = {
+            overridden: true,
+            reason: String(offerData.override_reason).trim(),
+            overridden_by: req.user?.name || req.user?.email || 'Admin',
+            overridden_at: new Date()
+          };
+        } else {
+          return res.status(409).json({
+            status: 'error',
+            code: 'COUPON_CONFLICT',
+            message: `Overlapping coupon detected: "${conflict.offer_name}" (${conflict.coupon_code || conflict.offer_type}).`,
+            conflicting_offer: conflict
+          });
+        }
+      }
     }
     if (offerData.notification_settings !== undefined) {
       const cleanNotif = sanitizeNotificationSettings(offerData.notification_settings);
@@ -605,7 +768,9 @@ const validate_coupon = async (req, res) => {
       order_subtotal,
       total_qty,
       kit_ids,
-      variant_ids
+      variant_ids,
+      kit_types: req.body?.kit_types || [],
+      capacities: req.body?.capacities || []
     });
 
     if (result.valid && epc_id && mongoose.Types.ObjectId.isValid(String(epc_id)) && result.offer_id) {
@@ -1415,6 +1580,41 @@ const delete_profile_question = async (req, res) => {
   }
 };
 
+const check_coupon_conflict = async (req, res) => {
+  try {
+    const conflict = await findOverlappingCouponConflict(req.body || {}, req.body?.exclude_id || null);
+    return res.status(200).json({ success: true, has_conflict: Boolean(conflict), conflicting_offer: conflict });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+const get_coupon_banners = async (req, res) => {
+  try {
+    const isLoggedIn = Boolean(req.user?.account_id || req.user?.id || req.user?._id);
+    const now = new Date();
+    const filter = {
+      deleted_at: null,
+      is_active: true,
+      status: 'active',
+      start_date: { $lte: now },
+      end_date: { $gte: now },
+      'display_settings.display_as_banner': true
+    };
+    if (isLoggedIn) {
+      filter['display_settings.display_inside_epc_login'] = true;
+    } else {
+      filter['display_settings.display_outside_login'] = true;
+    }
+    const banners = await OfferMaster.find(filter)
+      .sort({ 'display_settings.display_priority': 1, priority: 1, created_at: -1 })
+      .lean();
+    return res.status(200).json({ success: true, is_logged_in: isLoggedIn, banners });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
 module.exports = {
   get_offers,
   get_offer_tab_counts,
@@ -1422,6 +1622,8 @@ module.exports = {
   update_offer,
   delete_offer,
   validate_coupon,
+  check_coupon_conflict,
+  get_coupon_banners,
   get_coupon_dashboard_stats,
   evaluateCouponEligibility,
   get_live_epc_carts,

@@ -714,22 +714,43 @@ const get_ip_location = async (req, res) => {
     try {
         const rawIp = extractClientIp(req);
         const cleanIp = String(rawIp || "").split(",")[0].trim().replace(/^::ffff:/, "");
+        const useSelfPublicIp = !cleanIp || isPrivateIp(cleanIp);
+        const cacheKey = useSelfPublicIp ? "__SELF_PUBLIC_IP__" : cleanIp;
 
-        if (!cleanIp || isPrivateIp(cleanIp)) {
-            return res.status(200).json({ success: false, reason: "private_ip" });
-        }
-
-        const cached = ipLocationCache.get(cleanIp);
+        const cached = ipLocationCache.get(cacheKey);
         if (cached) {
             return res.status(200).json(cached);
         }
 
-        const resp = await axios.get(
-            `http://ip-api.com/json/${encodeURIComponent(cleanIp)}?fields=status,country,countryCode,regionName,city,zip`,
-            { timeout: 2500 }
-        );
+        const ipApiUrl = useSelfPublicIp
+            ? `http://ip-api.com/json/?fields=status,country,countryCode,regionName,city,zip`
+            : `http://ip-api.com/json/${encodeURIComponent(cleanIp)}?fields=status,country,countryCode,regionName,city,zip`;
+
+        const resp = await axios.get(ipApiUrl, { timeout: 2500 }).catch(() => null);
         const geo = resp?.data;
         if (!geo || geo.status !== "success") {
+            if (useSelfPublicIp) {
+                const CompanyWarehouse = require("../../models/india_core_db/company_warehouses.schema");
+                const activeWh = await CompanyWarehouse.findOne({ is_active: true, deleted_at: null, level_1: { $ne: null }, level_2: { $ne: null } })
+                    .select("level_1 level_2 pincode")
+                    .lean()
+                    .catch(() => null);
+                if (activeWh) {
+                    const [st, dist] = await Promise.all([
+                        GeoLevel1.findById(activeWh.level_1).select("_id name").lean().catch(() => null),
+                        GeoLevel2.findById(activeWh.level_2).select("_id name level_1").lean().catch(() => null)
+                    ]);
+                    if (st && dist) {
+                        return res.status(200).json({
+                            success: true,
+                            source: "ip_default_warehouse",
+                            state: { _id: st._id, id: st._id, name: st.name },
+                            district: { _id: dist._id, id: dist._id, name: dist.name, level_1: dist.level_1 },
+                            pincode: activeWh.pincode || null
+                        });
+                    }
+                }
+            }
             return res.status(200).json({ success: false, reason: "lookup_failed" });
         }
 
@@ -778,7 +799,7 @@ const get_ip_location = async (req, res) => {
                     level_1: matchedState._id,
                     name: { $regex: new RegExp(`^${escapeRegex(geo.city.trim())}$`, "i") }
                 })
-                    .select("_id name level_1")
+                    .select("_id name level_1 pincodes")
                     .lean();
             }
 
@@ -788,8 +809,15 @@ const get_ip_location = async (req, res) => {
                     level_1: matchedState._id
                 })
                     .sort({ name: 1 })
-                    .select("_id name level_1")
+                    .select("_id name level_1 pincodes")
                     .lean();
+            }
+        }
+
+        if (matchedDistrict && !matchedPincode && Array.isArray(matchedDistrict.pincodes)) {
+            const activePin = matchedDistrict.pincodes.find((p) => p && p.is_active !== false && p.pincode);
+            if (activePin) {
+                matchedPincode = String(activePin.pincode).trim();
             }
         }
 
@@ -817,7 +845,7 @@ const get_ip_location = async (req, res) => {
             pincode: matchedPincode
         };
 
-        ipLocationCache.set(cleanIp, payload);
+        ipLocationCache.set(cacheKey, payload);
         return res.status(200).json(payload);
     } catch (error) {
         console.warn("get_ip_location error:", error?.message || error);

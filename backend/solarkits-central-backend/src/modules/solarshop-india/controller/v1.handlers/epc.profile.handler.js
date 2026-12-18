@@ -4,6 +4,7 @@ const EpcAccount = require('../../models/india_solarshop_db/epc_accounts.schema'
 const EpcCompany = require('../../models/india_core_db/epc_companies.schema');
 const EpcCompanyGst = require('../../models/india_core_db/epc_company_gst.schema');
 const EpcOffice = require('../../models/india_solarshop_db/epc_offices.schema');
+const EpcWarehouse = require('../../models/india_solarshop_db/epc_warehouses.schema');
 const { resolveLocationCategory, syncEpcLocationCategory } = require('../../../admin-panel/services/location.classification.service');
 const { validateCheckoutDistrictPincode } = require('../../../admin-panel/services/epc.offline.checkout.service');
 const GeoLevel1 = require('../../models/geolocation_db/geo_level_1.schema');
@@ -136,6 +137,38 @@ const get_epc_profile = async (req, res) => {
           is_verified: false,
         });
       }
+    }
+
+    // Also include states verified via Approved EPC Warehouses so Multi-State Onboarding cards appear automatically
+    const verifiedWarehouses = await EpcWarehouse.find({
+      deleted_at: null,
+      gst_verification_status: 'verified',
+      status: 'active',
+      $or: [
+        { account_id: account._id },
+        ...(company?._id ? [{ company_id: company._id }] : [])
+      ]
+    })
+      .select('state_id state_name gstin updated_at created_at')
+      .lean();
+
+    for (const wh of verifiedWarehouses) {
+      const wSid = wh.state_id ? String(wh.state_id) : '';
+      const cleanWhGst = String(wh.gstin || '').trim().toUpperCase();
+      if (!wSid || stateIdsFound.has(wSid) || !cleanWhGst) continue;
+      stateIdsFound.add(wSid);
+      verifiedGstNumbers.add(cleanWhGst);
+      const stDoc = geoMap.get(wSid);
+      onboardedStates.push({
+        id: `wh_${wSid}`,
+        state_id: wSid,
+        state_name: stDoc?.name || wh.state_name || 'State',
+        gst_number: cleanWhGst,
+        verification_status: 'verified_admin',
+        created_at: wh.updated_at || wh.created_at || new Date(),
+        is_verified: true,
+        source: 'warehouse',
+      });
     }
 
     // Never show a state or GSTIN as Pending Admin if it is already Active/Verified
@@ -409,6 +442,19 @@ const onboard_state_gst = async (req, res) => {
     }
 
     if (account.company_id) {
+      // Enforce 1 GSTIN per state per EPC company
+      const existingStateGst = await EpcCompanyGst.findOne({
+        company_id: account.company_id,
+        state_id: stateDoc._id,
+        deleted_at: null
+      }).lean();
+      if (existingStateGst) {
+        return res.status(409).json({
+          success: false,
+          message: `Only one GSTIN can be registered per state. A GSTIN (${existingStateGst.gst_number}) is already registered for ${stateDoc.name}.`
+        });
+      }
+
       // Check that GSTIN is DIFFERENT from GSTINs already registered in other states for THIS company
       const ownExistingGst = await EpcCompanyGst.findOne({
         company_id: account.company_id,
@@ -1102,7 +1148,7 @@ const create_epc_user = async (req, res) => {
       });
     }
 
-    const { name, email, whatsapp, password, role, permissions, assigned_districts } = req.body;
+    const { name, email, whatsapp, password, role, permissions, assigned_districts, authorized_states, assigned_warehouses } = req.body;
 
     if (!name || !email || !password || !whatsapp) {
       return res.status(400).json({
@@ -1153,6 +1199,20 @@ const create_epc_user = async (req, res) => {
           .map((id) => new mongoose.Types.ObjectId(id))
       : [];
 
+    const sanitizedStates = Array.isArray(authorized_states) && authorized_states.length > 0
+      ? authorized_states
+          .map((s) => (typeof s === 'object' ? (s?.id || s?._id) : s))
+          .filter((id) => id && mongoose.Types.ObjectId.isValid(id))
+          .map((id) => new mongoose.Types.ObjectId(id))
+      : (account.states || []);
+
+    const sanitizedWarehouses = Array.isArray(assigned_warehouses)
+      ? assigned_warehouses
+          .map((w) => (typeof w === 'object' ? (w?.id || w?._id) : w))
+          .filter((id) => id && mongoose.Types.ObjectId.isValid(id))
+          .map((id) => new mongoose.Types.ObjectId(id))
+      : [];
+
     const newUser = await EpcAccount.create({
       name: name.trim(),
       email: cleanEmail,
@@ -1163,7 +1223,8 @@ const create_epc_user = async (req, res) => {
       parent_account_id: account._id,
       company_id: company?._id || account.company_id || null,
       assigned_districts: sanitizedDistricts,
-      states: account.states || [],
+      assigned_warehouses: sanitizedWarehouses,
+      states: sanitizedStates,
       districts: sanitizedDistricts.length > 0 ? sanitizedDistricts : (account.districts || []),
       is_email_verified: true,
       is_whatsapp_verified: true,

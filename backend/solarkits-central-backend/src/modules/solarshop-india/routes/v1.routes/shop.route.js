@@ -7,6 +7,8 @@ const {
   get_checkout_settings,
   get_active_offers,
   accept_epc_coupon,
+  get_my_offers,
+  scratch_my_offer,
   get_my_profile_completion,
   save_my_profile_question_answers,
   get_my_offer_notifications,
@@ -31,6 +33,9 @@ const {
   get_bos_custom_catalog,
   save_bos_custom_catalog,
   get_nearby_stores,
+  get_epc_assigned_warehouses,
+  add_epc_selected_warehouse,
+  remove_epc_selected_warehouse,
   get_shop_hierarchy,
   get_company_bank_details,
   check_warehouse_stock,
@@ -89,8 +94,11 @@ router.get("/inventory-status", get_inventory_status);
 router.get("/checkout-settings", get_checkout_settings);
 router.get("/feature-flags", require("../../controller/v1.handlers/shop.handler").get_feature_flags);
 router.post("/feature-flags", require("../../controller/v1.handlers/shop.handler").update_feature_flags);
-router.get("/active-offers", get_active_offers);
+router.get("/active-offers", optional_auth, get_active_offers);
+router.get("/epc/my-offers", verify_auth, get_my_offers);
+router.post("/epc/my-offers/:offerId/scratch", verify_auth, scratch_my_offer);
 router.post("/coupons/validate", verify_auth, require("../../../admin-panel/controller/solarshop/offers.handler").validate_coupon);
+router.get("/banners/coupons", optional_auth, require("../../../admin-panel/controller/solarshop/offers.handler").get_coupon_banners);
 router.post("/coupons/accept", verify_auth, accept_epc_coupon);
 router.post("/reserve-stock", verify_auth, reserve_stock);
 router.post("/confirm-order", verify_auth, confirm_order);
@@ -105,6 +113,9 @@ const epcAnalyticsHandler = require("../../controller/v1.handlers/epc.analytics.
 const epcOfficePhotoUpload = upload_any_files('public/uploads/epc_offices', 10);
 
 router.get("/epc/profile", verify_auth, epcProfileHandler.get_epc_profile);
+router.get("/epc/assigned-warehouses", verify_auth, get_epc_assigned_warehouses);
+router.post("/epc/selected-warehouses", verify_auth, add_epc_selected_warehouse);
+router.delete("/epc/selected-warehouses/:warehouseId", verify_auth, remove_epc_selected_warehouse);
 router.get("/epc/profile-completion", verify_auth, get_my_profile_completion);
 router.post("/epc/profile-completion/answers", verify_auth, save_my_profile_question_answers);
 router.get("/epc/offer-notifications", verify_auth, get_my_offer_notifications);
@@ -127,12 +138,29 @@ router.post("/epc/users", verify_auth, epcProfileHandler.create_epc_user);
 router.put("/epc/users/:id", verify_auth, epcProfileHandler.update_epc_user);
 router.delete("/epc/users/:id", verify_auth, epcProfileHandler.delete_epc_user);
 
+// ── EPC Multi-Warehouse, Single-State Checkout & Cart Approval Routes ─────────
+const epcWarehouseHandler = require("../../controller/v1.handlers/epc.warehouse.handler");
+router.get("/epc/warehouses", verify_auth, epcWarehouseHandler.get_epc_warehouses);
+router.post("/epc/warehouses", verify_auth, epcWarehouseHandler.add_epc_warehouse);
+router.put("/epc/warehouses/:id", verify_auth, epcWarehouseHandler.update_epc_warehouse);
+router.patch("/epc/warehouses/:id/set-default", verify_auth, epcWarehouseHandler.set_default_epc_warehouse);
+router.delete("/epc/warehouses/:id", verify_auth, epcWarehouseHandler.delete_epc_warehouse);
+
+router.get("/checkout/eligible-warehouses", verify_auth, epcWarehouseHandler.get_checkout_eligible_warehouses);
+router.post("/checkout/validate-single-state", verify_auth, epcWarehouseHandler.validate_single_state_checkout);
+
+router.get("/epc/cart-approvals", verify_auth, epcWarehouseHandler.get_cart_approvals);
+router.post("/epc/cart-approvals", verify_auth, epcWarehouseHandler.submit_cart_for_approval);
+router.post("/epc/cart-approvals/:id/review", verify_auth, epcWarehouseHandler.review_cart_approval);
+router.post("/epc/cart-approvals/:id/revalidate", verify_auth, epcWarehouseHandler.revalidate_approval_for_payment);
+
 // ── Checkout phone OTP (same proven flow as forgot-password OTP) ──────────────
 router.post("/checkout/send-phone-otp", verify_auth, checkout_send_phone_otp);
 router.post("/checkout/verify-phone-otp", verify_auth, checkout_verify_phone_otp);
 
 router.get("/cart", verify_auth, get_cart);
 router.post("/cart", verify_auth, update_cart);
+router.post("/cart/lead-event", verify_auth, require("../../../admin-panel/controller/solarshop/cart_leads.handler").record_cart_lead_event);
 router.get("/orders", verify_auth, get_orders);
 router.put("/orders/:id/address", verify_auth, update_order_address);
 
