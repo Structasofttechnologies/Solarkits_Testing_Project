@@ -39,7 +39,7 @@ export default function OffersManagement() {
   const [availableStates, setAvailableStates] = useState([]);
   const [clusters, setClusters] = useState([]);
   const [comboKits, setComboKits] = useState([]);
-  const [warehouseFilter, setWarehouseFilter] = useState("");
+  const [warehouseFilter, setWarehouseFilter] = useState("ALL");
   const [stateFilters, setStateFilters] = useState([]);
   const [clusterFilter, setClusterFilter] = useState("");
   const [districtFilter, setDistrictFilter] = useState("");
@@ -63,6 +63,8 @@ export default function OffersManagement() {
   // Form modal visibility
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState(null);
+  const [conflictState, setConflictState] = useState(null);
+  const [overrideReason, setOverrideReason] = useState("");
 
   // Form State
   const [formData, setFormData] = useState({
@@ -93,6 +95,9 @@ export default function OffersManagement() {
     applicable_scope: "all_kits",
     products_applicable: [],
     region_scope: "selected_filter",
+    applicable_states: [],
+    applicable_warehouses: [],
+    applicable_clusters: [],
     notification_settings: {
       enabled: false,
       channels: ["platform_profile"],
@@ -132,7 +137,7 @@ export default function OffersManagement() {
     };
     if (token) {
       fetchGeoData();
-      setWarehouseFilter("");
+      setWarehouseFilter("ALL");
       setStateFilters([]);
       setClusterFilter("");
       setDistrictFilter("");
@@ -422,8 +427,13 @@ export default function OffersManagement() {
       per_user_limit: "1",
       applicable_scope: "all_kits",
       products_applicable: [],
-      region_scope: warehouseFilter && warehouseFilter !== "ALL" ? "selected_filter" : "pan_platform"
+      region_scope: (warehouseFilter && warehouseFilter !== "ALL") || stateFilters.length > 0 || (clusterFilter && clusterFilter !== "ALL") ? "selected_filter" : "pan_platform",
+      applicable_states: stateFilters || [],
+      applicable_warehouses: warehouseFilter && warehouseFilter !== "ALL" ? [warehouseFilter] : [],
+      applicable_clusters: clusterFilter && clusterFilter !== "ALL" ? [clusterFilter] : []
     });
+    setConflictState(null);
+    setOverrideReason("");
     setShowModal(true);
   };
 
@@ -510,6 +520,8 @@ export default function OffersManagement() {
   };
 
   const handleOpenEdit = (offer) => {
+    setConflictState(null);
+    setOverrideReason("");
     setEditingId(offer.id || offer._id);
     setFormData({
       offer_name: offer.offer_name,
@@ -538,9 +550,24 @@ export default function OffersManagement() {
       per_user_limit: offer.per_user_limit ?? "1",
       applicable_scope: offer.applicable_scope || (offer.products_applicable?.length ? "selected_kits" : "all_kits"),
       products_applicable: offer.products_applicable || [],
-      region_scope: (!offer.cluster_id && !(offer.applicable_warehouses?.length) && !(offer.applicable_states?.length))
+      region_scope: (!offer.cluster_id && !(offer.applicable_clusters?.length) && !(offer.applicable_warehouses?.length) && !(offer.applicable_states?.length))
         ? "pan_platform"
         : "selected_filter",
+      applicable_states: (offer.applicable_states || []).map(String),
+      applicable_warehouses: (offer.applicable_warehouses || []).map(String),
+      applicable_clusters: offer.applicable_clusters?.length
+        ? offer.applicable_clusters.map(String)
+        : (offer.cluster_id ? [String(offer.cluster_id)] : []),
+      single_use_scope: offer.single_use_scope || "per_order",
+      display_settings: {
+        display_outside_login: Boolean(offer.display_settings?.display_outside_login),
+        display_inside_epc_login: offer.display_settings?.display_inside_epc_login !== false,
+        display_as_banner: Boolean(offer.display_settings?.display_as_banner),
+        display_in_coupon_listing: offer.display_settings?.display_in_coupon_listing !== false,
+        cta_label: offer.display_settings?.cta_label || "",
+        cta_destination: offer.display_settings?.cta_destination || "",
+        display_priority: offer.display_settings?.display_priority ?? 10,
+      },
       notification_settings: {
         enabled: Boolean(offer.notification_settings?.enabled),
         channels: Array.isArray(offer.notification_settings?.channels) ? offer.notification_settings.channels : ["platform_profile"],
@@ -580,9 +607,16 @@ export default function OffersManagement() {
       const isWelcomeAllKits = ['profile_completion_coupon', 'welcome_coupon'].includes(formData.offer_type) && cleanedProducts.length === 0;
       const payload = {
         ...formData,
-        cluster_id: (!isPanPlatform && clusterFilter && clusterFilter !== "ALL") ? clusterFilter : null,
-        applicable_warehouses: (!isPanPlatform && warehouseFilter && warehouseFilter !== "ALL") ? [warehouseFilter] : [],
-        applicable_states: (!isPanPlatform && stateFilters.length > 0) ? stateFilters : [],
+        cluster_id: (!isPanPlatform && (formData.applicable_clusters?.length > 0 ? formData.applicable_clusters[0] : (clusterFilter && clusterFilter !== "ALL" ? clusterFilter : null))) || null,
+        applicable_clusters: !isPanPlatform
+          ? (formData.applicable_clusters?.length > 0 ? formData.applicable_clusters : (clusterFilter && clusterFilter !== "ALL" ? [clusterFilter] : []))
+          : [],
+        applicable_warehouses: !isPanPlatform
+          ? (formData.applicable_warehouses?.length > 0 ? formData.applicable_warehouses : (warehouseFilter && warehouseFilter !== "ALL" ? [warehouseFilter] : []))
+          : [],
+        applicable_states: !isPanPlatform
+          ? (formData.applicable_states?.length > 0 ? formData.applicable_states : (stateFilters.length > 0 ? stateFilters : []))
+          : [],
         is_personal_epc_offer: Boolean(personalOfferContext),
         target_epc_ids: personalOfferContext ? [personalOfferContext.epc_id] : [],
         requires_profile_completion: ['profile_completion_coupon', 'welcome_coupon'].includes(formData.offer_type),
@@ -610,7 +644,10 @@ export default function OffersManagement() {
           ? Number(formData.min_order_qty || formData.max_qty || 1)
           : (formData.max_qty ? Number(formData.max_qty) : null),
         min_order_qty: isWelcomeAllKits ? 1 : (formData.min_order_qty ? Number(formData.min_order_qty) : 1),
-        order_tier: isWelcomeAllKits ? "all" : (formData.order_tier || "all")
+        order_tier: isWelcomeAllKits ? "all" : (formData.order_tier || "all"),
+        ...(conflictState?.override_allowed && overrideReason.trim()
+          ? { override_conflict: true, override_reason: overrideReason.trim() }
+          : {})
       };
 
       if (editingId) {
@@ -620,12 +657,17 @@ export default function OffersManagement() {
         await axios.post(`${API_URL}/solarshop/offers?req_for=add&unique_id=ADM_ORDER_SETTINGS`, payload, { headers: authHeaderObj() });
         dispatch(setAlert({ type: "success", message: "Offer created successfully!" }));
       }
+      setConflictState(null);
+      setOverrideReason("");
       setShowModal(false);
       setPersonalOfferContext(null);
       fetchOffers();
       setSubtabRefreshTrigger((n) => n + 1);
     } catch (error) {
       console.error("Error saving offer:", error);
+      if (error.response?.status === 409 && error.response?.data?.code === "COUPON_CONFLICT") {
+        setConflictState(error.response.data);
+      }
       dispatch(setAlert({ type: "error", message: error.response?.data?.message || "Failed to save offer." }));
     } finally {
       setSaving(false);
@@ -868,7 +910,7 @@ export default function OffersManagement() {
             <button
               type="button"
               onClick={() => {
-                setWarehouseFilter("");
+                setWarehouseFilter("ALL");
                 setStateFilters([]);
                 setClusterFilter("");
                 setDistrictFilter("");
@@ -1130,8 +1172,8 @@ export default function OffersManagement() {
       {/* Modal Form */}
       {showModal && (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-surface rounded-2xl border border-border shadow-2xl w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-250">
-            <div className="gradient-primary px-6 py-4 flex justify-between items-center">
+          <div className="bg-surface rounded-2xl border border-primary/25 shadow-2xl w-full max-w-4xl overflow-hidden animate-in fade-in zoom-in-95 duration-250 flex flex-col max-h-[92vh]">
+            <div className="gradient-primary px-6 py-4 flex justify-between items-center shrink-0">
               <h3 className="font-bold text-lg text-text-inverse">
                 {editingId ? "Edit Promotion Offer" : "Create New Promotion Offer"}
               </h3>
@@ -1293,15 +1335,122 @@ export default function OffersManagement() {
                 />
               </div>
               {!personalOfferContext && (
-                <Dropdown
-                  label="Region / Platform Applicability"
-                  value={formData.region_scope || "pan_platform"}
-                  onChange={(val) => setFormData((prev) => ({ ...prev, region_scope: val }))}
-                  options={[
-                    { text: "All Over Platform (All Regions / Pan-Country)", value: "pan_platform" },
-                    { text: "Selected Filter Location Only (Warehouse / States / Cluster)", value: "selected_filter" }
-                  ]}
-                />
+                <>
+                  <Dropdown
+                    label="Region / Platform Applicability"
+                    value={formData.region_scope || "pan_platform"}
+                    onChange={(val) => setFormData((prev) => ({ ...prev, region_scope: val }))}
+                    options={[
+                      { text: "All Over Platform (All Regions / Pan-Country)", value: "pan_platform" },
+                      { text: "Selected Filter Location Only (Warehouse / States / Cluster)", value: "selected_filter" }
+                    ]}
+                  />
+                  {formData.region_scope === "selected_filter" && (() => {
+                    const selWhIds = new Set((formData.applicable_warehouses || []).map(String));
+                    const selectedWhObjs = allWarehouses.filter((w) => selWhIds.has(String(w.id || w.warehouse_id || w._id)));
+
+                    // 1. Cascade Warehouses -> States
+                    let modalStates = states;
+                    if (selectedWhObjs.length > 0) {
+                      const whStateNames = new Set();
+                      const whClusterIds = new Set();
+                      selectedWhObjs.forEach((w) => {
+                        (w.states || []).forEach((st) => whStateNames.add(String(st).trim().toLowerCase()));
+                        (w.franchise_cluster_ids || []).forEach((cid) => whClusterIds.add(String(cid)));
+                      });
+                      const clusterStateIds = new Set(
+                        allClusters
+                          .filter((c) => whClusterIds.has(String(c.id || c.cluster_id || c._id)) || (c.warehouse_ids || []).some((wid) => selWhIds.has(String(wid))))
+                          .map((c) => String(c.state_id))
+                          .filter(Boolean)
+                      );
+                      const matched = states.filter((s) => {
+                        const sid = String(s.id || s._id);
+                        const sname = String(s.name || s.state_name || "").trim().toLowerCase();
+                        return whStateNames.has(sname) || clusterStateIds.has(sid);
+                      });
+                      if (matched.length > 0) modalStates = matched;
+                    }
+
+                    // 2. Cascade Warehouses + States -> Franchisee Clusters
+                    let modalClusters = allClusters;
+                    if (selectedWhObjs.length > 0) {
+                      const whClusterIds = new Set();
+                      const whStateNames = new Set();
+                      selectedWhObjs.forEach((w) => {
+                        (w.franchise_cluster_ids || []).forEach((cid) => whClusterIds.add(String(cid)));
+                        (w.states || []).forEach((st) => whStateNames.add(String(st).trim().toLowerCase()));
+                      });
+                      let filtered = allClusters.filter(
+                        (c) => whClusterIds.has(String(c.id || c.cluster_id || c._id)) || (c.warehouse_ids || []).some((wid) => selWhIds.has(String(wid)))
+                      );
+                      if (filtered.length === 0 && whStateNames.size > 0) {
+                        filtered = allClusters.filter((c) => whStateNames.has(String(c.state_name || "").trim().toLowerCase()));
+                      }
+                      modalClusters = filtered;
+                    }
+                    const selStateIds = new Set((formData.applicable_states || []).map(String));
+                    if (selStateIds.size > 0) {
+                      const selStateNames = new Set(
+                        states
+                          .filter((s) => selStateIds.has(String(s.id || s._id)))
+                          .map((s) => String(s.name || s.state_name || "").trim().toLowerCase())
+                      );
+                      modalClusters = modalClusters.filter(
+                        (c) => selStateIds.has(String(c.state_id)) || selStateNames.has(String(c.state_name || "").trim().toLowerCase())
+                      );
+                    }
+
+                    return (
+                      <div className="p-4 rounded-xl border border-primary/25 bg-primary/5 space-y-3">
+                        <div className="text-[11px] font-bold uppercase tracking-wide text-primary">
+                          Target Area Selection (1. Warehouse → 2. States → 3. Franchisee Clusters)
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                          <MultiSelectDropdownWithSearchInput
+                            label="1. Applicable Warehouses"
+                            placeholder="All Warehouses or pick..."
+                            options={allWarehouses.map((w) => ({
+                              text: w.warehouse_name || w.name || w.warehouse_code,
+                              value: String(w.id || w.warehouse_id || w._id),
+                            }))}
+                            values={(formData.applicable_warehouses || []).map(String)}
+                            onChange={(vals) => setFormData((prev) => ({
+                              ...prev,
+                              applicable_warehouses: vals,
+                              applicable_states: [],
+                              applicable_clusters: [],
+                            }))}
+                          />
+                          <MultiSelectDropdownWithSearchInput
+                            label="2. Applicable States"
+                            placeholder={selectedWhObjs.length > 0 ? "States in selected warehouse..." : "All States or pick..."}
+                            options={modalStates.map((s) => ({
+                              text: s.name || s.state_name,
+                              value: String(s.id || s._id),
+                            }))}
+                            values={(formData.applicable_states || []).map(String)}
+                            onChange={(vals) => setFormData((prev) => ({
+                              ...prev,
+                              applicable_states: vals,
+                              applicable_clusters: [],
+                            }))}
+                          />
+                          <MultiSelectDropdownWithSearchInput
+                            label="3. Applicable Clusters"
+                            placeholder={modalClusters.length > 0 ? "Pick Franchisee Cluster..." : "No clusters in selection"}
+                            options={modalClusters.map((c) => ({
+                              text: c.cluster_name || c.name,
+                              value: String(c.id || c.cluster_id || c._id),
+                            }))}
+                            values={(formData.applicable_clusters || []).map(String)}
+                            onChange={(vals) => setFormData((prev) => ({ ...prev, applicable_clusters: vals }))}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </>
               )}
 
               <div>
@@ -1623,11 +1772,11 @@ export default function OffersManagement() {
               </div>
 
               {/* Display Settings & Kit-Wise Single-Use Control */}
-              <div className="p-4 rounded-xl border border-border bg-surface-hover/40 space-y-3">
-                <div className="text-xs font-bold uppercase tracking-wide text-text-secondary">
+              <div className="p-4 rounded-xl border border-primary/20 bg-primary/5 space-y-4">
+                <div className="text-xs font-bold uppercase tracking-wide text-primary">
                   Display Settings &amp; Kit-Wise Usage Rule
                 </div>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                <div className="flex flex-wrap items-center gap-x-6 gap-y-2.5 text-xs">
                   <label className="flex items-center gap-2 font-medium cursor-pointer">
                     <input
                       type="checkbox"
@@ -1661,7 +1810,7 @@ export default function OffersManagement() {
                     Show in Coupon Listing
                   </label>
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[11px] font-semibold text-text-secondary mb-1">Single-Use Restriction Scope</label>
                     <select
@@ -1675,6 +1824,85 @@ export default function OffersManagement() {
                       <option value="per_offer_global">One use across entire offer</option>
                       <option value="multiple_allowed">Multiple uses allowed</option>
                     </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-text-secondary mb-1">Banner CTA Redirect Preset</label>
+                    <select
+                      value={
+                        [
+                          "",
+                          "/auth/login",
+                          "/auth/signup",
+                          "/preconfigured-combo-kit",
+                          "/custom-combo-kit",
+                          "/solar-bos-kit",
+                          "/bulk-buy",
+                          "/cart",
+                          "/checkout",
+                          "/my-offers",
+                          "/profile"
+                        ].includes(formData.display_settings?.cta_destination || "")
+                          ? (formData.display_settings?.cta_destination || "")
+                          : "__custom__"
+                      }
+                      onChange={(e) => {
+                        const val = e.target.value === "__custom__" ? (formData.display_settings?.cta_destination || "/preconfigured-combo-kit") : e.target.value;
+                        setFormData((prev) => ({
+                          ...prev,
+                          display_settings: { ...(prev.display_settings || {}), cta_destination: val }
+                        }));
+                      }}
+                      className="w-full px-3 py-2 rounded-lg border border-border bg-surface text-xs"
+                    >
+                      <option value="">Auto (Guest → /auth/login | Logged-in → /preconfigured-combo-kit)</option>
+                      <option value="/preconfigured-combo-kit">Solar Kits / Add to Cart (/preconfigured-combo-kit)</option>
+                      <option value="/custom-combo-kit">Custom Combo Kit (/custom-combo-kit)</option>
+                      <option value="/solar-bos-kit">Solar BOS Kit (/solar-bos-kit)</option>
+                      <option value="/bulk-buy">Bulk Buy (/bulk-buy)</option>
+                      <option value="/cart">Cart Page (/cart)</option>
+                      <option value="/checkout">Direct Checkout (/checkout)</option>
+                      <option value="/my-offers">My Offers &amp; Coupons (/my-offers)</option>
+                      <option value="/profile">EPC Profile &amp; KYC (/profile)</option>
+                      <option value="/auth/login">Login Page (/auth/login)</option>
+                      <option value="/auth/signup">Sign Up / Register (/auth/signup)</option>
+                      <option value="__custom__">Custom Link / Path (Edit below)</option>
+                    </select>
+                  </div>
+                  <div className="md:col-span-2">
+                    <CustomInput
+                      label="CTA Destination Link (Editable — where button redirects)"
+                      type="text"
+                      value={formData.display_settings?.cta_destination || ""}
+                      onChange={(e) =>
+                        setFormData((prev) => ({
+                          ...prev,
+                          display_settings: { ...(prev.display_settings || {}), cta_destination: e.target.value }
+                        }))
+                      }
+                      placeholder="Auto (e.g. /preconfigured-combo-kit, /cart, /checkout, /auth/login)"
+                    />
+                    {(() => {
+                      const rawDest = (formData.display_settings?.cta_destination || "").trim();
+                      const normDest = rawDest === "/login" ? "/auth/login" : rawDest === "/signup" ? "/auth/signup" : rawDest;
+                      const loggedInTarget =
+                        !normDest || ["/auth/login", "/auth/signup"].includes(normDest)
+                          ? "/preconfigured-combo-kit"
+                          : normDest;
+                      const guestTarget =
+                        normDest && ["/auth/login", "/auth/signup", "/shop"].includes(normDest)
+                          ? normDest
+                          : `/auth/login?redirect=${encodeURIComponent(loggedInTarget)}`;
+                      return (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-text-secondary">
+                          <span className="px-2 py-0.5 rounded bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/25 font-mono">
+                            Guest (Not Logged In) → {guestTarget}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 font-mono">
+                            Logged In EPC → {loggedInTarget}
+                          </span>
+                        </div>
+                      );
+                    })()}
                   </div>
                   <CustomInput
                     label="Banner CTA Label"
@@ -1702,12 +1930,58 @@ export default function OffersManagement() {
                  </div>
                </div>
 
+              {conflictState && (
+                <div className="p-4 rounded-xl border border-red-300 bg-red-50/80 dark:bg-red-950/30 dark:border-red-800 space-y-2.5 text-xs">
+                  <div className="font-bold text-red-700 dark:text-red-300">
+                    {conflictState.message}
+                  </div>
+                  {conflictState.conflicting_offer && (
+                    <div className="text-[11px] text-red-700 dark:text-red-300">
+                      Conflicting Offer: <span className="font-bold">{conflictState.conflicting_offer.offer_name}</span>
+                      {conflictState.conflicting_offer.coupon_code ? ` (${conflictState.conflicting_offer.coupon_code})` : ""}
+                    </div>
+                  )}
+                  {(conflictState.overlap_reasons || conflictState.conflicting_offer?.overlap_reasons || []).length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {(conflictState.overlap_reasons || conflictState.conflicting_offer?.overlap_reasons || []).map((reason, idx) => (
+                        <span
+                          key={idx}
+                          className="px-2 py-0.5 rounded-full bg-red-100 dark:bg-red-900/50 text-red-800 dark:text-red-200 border border-red-300 dark:border-red-700 text-[11px] font-semibold"
+                        >
+                          {reason}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {conflictState.override_allowed ? (
+                    <div className="space-y-1.5 pt-1">
+                      <label className="block font-semibold text-text-primary">
+                        Super Admin Override Reason (Required to override conflict):
+                      </label>
+                      <input
+                        type="text"
+                        value={overrideReason}
+                        onChange={(e) => setOverrideReason(e.target.value)}
+                        placeholder="e.g. Festival special approval"
+                        className="w-full px-3 py-2 rounded-lg border border-red-300 bg-surface text-xs"
+                      />
+                    </div>
+                  ) : (
+                    <div className="text-[11px] font-semibold text-red-700 dark:text-red-300">
+                      Strict Block is enabled in Checkout &amp; Cart Settings — override is not permitted.
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="flex justify-end gap-3 pt-4 border-t border-border mt-6">
-                <Button onClick={() => setShowModal(false)} variant="secondary">
+                <Button onClick={() => { setConflictState(null); setOverrideReason(""); setShowModal(false); }} variant="secondary">
                   Cancel
                 </Button>
                 <Button type="submit" variant="primary" loading={saving}>
-                  {editingId ? "Save Changes" : "Create Offer"}
+                  {conflictState?.override_allowed && overrideReason.trim()
+                    ? "Override & Save Offer"
+                    : editingId ? "Save Changes" : "Create Offer"}
                 </Button>
               </div>
             </form>

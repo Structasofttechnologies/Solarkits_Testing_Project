@@ -1070,25 +1070,83 @@ const delete_epc_office = async (req, res) => {
   }
 };
 
-// Helper to populate district names without cross-database populate errors
+// Helper to derive state_ids and district_ids automatically from assigned EPC warehouses
+async function deriveGeoFromWarehouses(warehouseIds = []) {
+  const validWhIds = (Array.isArray(warehouseIds) ? warehouseIds : [])
+    .map((w) => (typeof w === 'object' ? (w?.id || w?._id) : w))
+    .filter((id) => id && mongoose.Types.ObjectId.isValid(id))
+    .map((id) => new mongoose.Types.ObjectId(id));
+
+  if (validWhIds.length === 0) {
+    return { warehouseIds: [], stateIds: [], districtIds: [], warehouses: [] };
+  }
+
+  const whDocs = await EpcWarehouse.find({ _id: { $in: validWhIds }, deleted_at: null })
+    .select('_id warehouse_name state_id state_name district_id district_name city status gst_verification_status')
+    .lean();
+
+  const stateIdSet = new Set();
+  const districtIdSet = new Set();
+
+  for (const wh of whDocs) {
+    if (wh.state_id) stateIdSet.add(String(wh.state_id));
+    if (wh.district_id) {
+      districtIdSet.add(String(wh.district_id));
+    } else if (wh.state_id && wh.city) {
+      // Fallback: match GeoLevel2 by city/district name within the warehouse's state
+      const matchedDist = await GeoLevel2.findOne({
+        level_1: wh.state_id,
+        name: new RegExp(`^${String(wh.city).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'),
+        $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }]
+      }).select('_id').lean();
+      if (matchedDist?._id) districtIdSet.add(String(matchedDist._id));
+    }
+  }
+
+  return {
+    warehouseIds: whDocs.map((w) => w._id),
+    stateIds: Array.from(stateIdSet).map((id) => new mongoose.Types.ObjectId(id)),
+    districtIds: Array.from(districtIdSet).map((id) => new mongoose.Types.ObjectId(id)),
+    warehouses: whDocs,
+  };
+}
+
+// Helper to populate district names & warehouse details without cross-database populate errors
 async function attachDistrictsToUsers(users) {
   const isArray = Array.isArray(users);
   const list = isArray ? users : [users];
 
   const allDistrictIds = new Set();
+  const allWarehouseIds = new Set();
   list.forEach(u => {
     const arr = u.assigned_districts || u.districts || [];
     arr.forEach(d => {
       const idStr = (d?._id || d)?.toString();
       if (idStr && mongoose.Types.ObjectId.isValid(idStr)) allDistrictIds.add(idStr);
     });
+    const whArr = u.assigned_warehouses || [];
+    whArr.forEach(w => {
+      const idStr = (w?._id || w)?.toString();
+      if (idStr && mongoose.Types.ObjectId.isValid(idStr)) allWarehouseIds.add(idStr);
+    });
   });
 
-  const districtDocs = await GeoLevel2.find({ _id: { $in: Array.from(allDistrictIds) } }).select('_id name').lean();
+  const [districtDocs, warehouseDocs] = await Promise.all([
+    allDistrictIds.size > 0
+      ? GeoLevel2.find({ _id: { $in: Array.from(allDistrictIds) } }).select('_id name').lean()
+      : Promise.resolve([]),
+    allWarehouseIds.size > 0
+      ? EpcWarehouse.find({ _id: { $in: Array.from(allWarehouseIds) }, deleted_at: null })
+          .select('_id warehouse_name state_id state_name district_id district_name city status gst_verification_status')
+          .lean()
+      : Promise.resolve([]),
+  ]);
   const districtMap = new Map(districtDocs.map(d => [d._id.toString(), d.name]));
+  const warehouseMap = new Map(warehouseDocs.map(w => [w._id.toString(), w]));
 
   const formatted = list.map(u => {
     const rawDistricts = u.assigned_districts || u.districts || [];
+    const rawWarehouses = u.assigned_warehouses || [];
     const effectiveRole = u.role || 'shopper';
     const effectivePermissions = u.permissions && u.permissions.length > 0
       ? u.permissions
@@ -1102,6 +1160,20 @@ async function attachDistrictsToUsers(users) {
       role: effectiveRole,
       permissions: effectivePermissions,
       is_active: u.is_active !== false,
+      assigned_warehouses: rawWarehouses.map(w => {
+        const wIdStr = (w?._id || w).toString();
+        const wh = warehouseMap.get(wIdStr);
+        return {
+          id: wIdStr,
+          warehouse_name: wh?.warehouse_name || 'Warehouse',
+          state_id: wh?.state_id ? String(wh.state_id) : null,
+          state_name: wh?.state_name || '',
+          district_id: wh?.district_id ? String(wh.district_id) : null,
+          district_name: wh?.district_name || wh?.city || '',
+          status: wh?.status || 'active',
+          gst_verification_status: wh?.gst_verification_status || 'pending',
+        };
+      }),
       assigned_districts: rawDistricts.map(d => {
         const dIdStr = (d?._id || d).toString();
         return {
@@ -1204,12 +1276,20 @@ const create_epc_user = async (req, res) => {
 
     const password_hash = await bcrypt.hash(password.trim(), 10);
 
-    const sanitizedDistricts = Array.isArray(assigned_districts)
+    const whGeo = await deriveGeoFromWarehouses(assigned_warehouses);
+    const sanitizedWarehouses = whGeo.warehouseIds;
+
+    const manualDistricts = Array.isArray(assigned_districts)
       ? assigned_districts
           .map((d) => (typeof d === 'object' ? (d?.id || d?._id) : d))
           .filter((id) => id && mongoose.Types.ObjectId.isValid(id))
           .map((id) => new mongoose.Types.ObjectId(id))
       : [];
+
+    // Warehouse-first auto-assignment: merge warehouse districts with any explicit districts
+    const distMap = new Map();
+    [...whGeo.districtIds, ...manualDistricts].forEach((id) => distMap.set(String(id), id));
+    const sanitizedDistricts = Array.from(distMap.values());
 
     let sanitizedStates = Array.isArray(authorized_states) && authorized_states.length > 0
       ? authorized_states
@@ -1217,6 +1297,12 @@ const create_epc_user = async (req, res) => {
           .filter((id) => id && mongoose.Types.ObjectId.isValid(id))
           .map((id) => new mongoose.Types.ObjectId(id))
       : [];
+
+    if (whGeo.stateIds.length > 0) {
+      const stateMap = new Map();
+      [...sanitizedStates, ...whGeo.stateIds].forEach((id) => stateMap.set(String(id), id));
+      sanitizedStates = Array.from(stateMap.values());
+    }
 
     if (sanitizedStates.length === 0 && sanitizedDistricts.length > 0) {
       const distRows = await GeoLevel2.find({ _id: { $in: sanitizedDistricts } }).select('level_1').lean();
@@ -1226,13 +1312,6 @@ const create_epc_user = async (req, res) => {
     if (sanitizedStates.length === 0) {
       sanitizedStates = account.states || [];
     }
-
-    const sanitizedWarehouses = Array.isArray(assigned_warehouses)
-      ? assigned_warehouses
-          .map((w) => (typeof w === 'object' ? (w?.id || w?._id) : w))
-          .filter((id) => id && mongoose.Types.ObjectId.isValid(id))
-          .map((id) => new mongoose.Types.ObjectId(id))
-      : [];
 
     const newUser = await EpcAccount.create({
       name: name.trim(),
@@ -1284,7 +1363,7 @@ const update_epc_user = async (req, res) => {
       });
     }
 
-    const { name, whatsapp, password, role, permissions, assigned_districts, is_active } = req.body;
+    const { name, whatsapp, password, role, permissions, assigned_districts, assigned_warehouses, is_active } = req.body;
 
     const effectiveCompanyId = company?._id || account.company_id || null;
     const userToUpdate = await EpcAccount.findOne({
@@ -1318,7 +1397,24 @@ const update_epc_user = async (req, res) => {
     if (role !== undefined) userToUpdate.role = role;
     if (Array.isArray(permissions)) userToUpdate.permissions = permissions;
     if (is_active !== undefined) userToUpdate.is_active = is_active;
-    if (Array.isArray(assigned_districts)) {
+    if (Array.isArray(assigned_warehouses)) {
+      const whGeo = await deriveGeoFromWarehouses(assigned_warehouses);
+      userToUpdate.assigned_warehouses = whGeo.warehouseIds;
+      const manualDistricts = Array.isArray(assigned_districts)
+        ? assigned_districts
+            .map((d) => (typeof d === 'object' ? (d?.id || d?._id) : d))
+            .filter((did) => did && mongoose.Types.ObjectId.isValid(did))
+            .map((did) => new mongoose.Types.ObjectId(did))
+        : [];
+      const distMap = new Map();
+      [...whGeo.districtIds, ...manualDistricts].forEach((did) => distMap.set(String(did), did));
+      const mergedDistricts = Array.from(distMap.values());
+      userToUpdate.assigned_districts = mergedDistricts;
+      userToUpdate.districts = mergedDistricts;
+      if (whGeo.stateIds.length > 0) {
+        userToUpdate.states = whGeo.stateIds;
+      }
+    } else if (Array.isArray(assigned_districts)) {
       userToUpdate.assigned_districts = assigned_districts;
       userToUpdate.districts = assigned_districts;
       const validDistIds = assigned_districts
@@ -1735,6 +1831,122 @@ const mark_epc_notifications_read = async (req, res) => {
   }
 };
 
+// ─── GET /api/india/v1/shop/epc/admin-overview ──────────────────────────────
+// Returns EPC Admin overview: warehouses, assigned staff per warehouse, and related active kits.
+const get_epc_admin_overview = async (req, res) => {
+  try {
+    const { account, company } = await resolveAccountAndCompany(req);
+    const effectiveCompanyId = company?._id || account.company_id || null;
+
+    const whQuery = {
+      deleted_at: null,
+      $or: [
+        { account_id: account._id },
+        ...(effectiveCompanyId ? [{ company_id: effectiveCompanyId }] : [])
+      ]
+    };
+
+    const userQuery = {
+      deleted_at: null,
+      $or: [
+        { parent_account_id: account._id },
+        ...(effectiveCompanyId ? [{ company_id: effectiveCompanyId, _id: { $ne: account._id } }] : [])
+      ]
+    };
+
+    const { getCanonicalComboKits } = require('../../../admin-panel/services/kit.lifecycle.service');
+    const { CompanyWarehouse } = require('../../../admin-panel/models/company_warehouse_db');
+    const WarehouseKitActivation = require('../../models/india_core_db/warehouse_kit_activations.schema');
+
+    const [epcWarehouses, rawSubUsers, canonicalKits, companyWarehouses, kitActivations] = await Promise.all([
+      EpcWarehouse.find(whQuery).sort({ created_at: -1 }).lean(),
+      EpcAccount.find(userQuery).sort({ created_at: -1 }).lean(),
+      getCanonicalComboKits({ is_active: true, is_custom: false }),
+      CompanyWarehouse.find({ deleted_at: null, is_active: true }).select('_id warehouse_code level_1 level_2').lean().catch(() => []),
+      WarehouseKitActivation.find({ deleted_at: null, is_active: true, is_combokit_active: true }).select('warehouse_id combo_kit_id').lean().catch(() => []),
+    ]);
+
+    const staff = await attachDistrictsToUsers(rawSubUsers);
+
+    // Build state -> active kit list using CompanyWarehouse + WarehouseKitActivation
+    const kitMap = new Map(canonicalKits.map((k) => [String(k._id), k]));
+    const whByState = new Map();
+    companyWarehouses.forEach((cw) => {
+      const sid = cw.level_1 ? String(cw.level_1) : null;
+      if (!sid) return;
+      if (!whByState.has(sid)) whByState.set(sid, new Set());
+      whByState.get(sid).add(String(cw._id));
+    });
+
+    const kitsByState = new Map();
+    kitActivations.forEach((act) => {
+      const kit = kitMap.get(String(act.combo_kit_id));
+      if (!kit) return;
+      for (const [sid, whSet] of whByState.entries()) {
+        if (whSet.has(String(act.warehouse_id))) {
+          if (!kitsByState.has(sid)) kitsByState.set(sid, new Map());
+          kitsByState.get(sid).set(String(kit._id), {
+            id: String(kit._id),
+            name: kit.name,
+            capacity: kit.capacity || '',
+            category: kit.category || kit.system_type || 'Combo Kit',
+          });
+        }
+      }
+    });
+
+    const warehouseOverview = epcWarehouses.map((wh) => {
+      const whIdStr = String(wh._id);
+      const stateIdStr = wh.state_id ? String(wh.state_id) : '';
+      const distIdStr = wh.district_id ? String(wh.district_id) : '';
+
+      const assignedStaff = staff.filter((u) => {
+        const hasWh = (u.assigned_warehouses || []).some((w) => String(w.id) === whIdStr);
+        const hasDist = distIdStr && (u.assigned_districts || []).some((d) => String(d.id) === distIdStr);
+        return hasWh || hasDist;
+      });
+
+      const stateKitsMap = kitsByState.get(stateIdStr);
+      const availableKits = stateKitsMap ? Array.from(stateKitsMap.values()) : [];
+
+      return {
+        id: whIdStr,
+        warehouse_name: wh.warehouse_name,
+        state_id: stateIdStr,
+        state_name: wh.state_name,
+        district_id: distIdStr,
+        district_name: wh.district_name || wh.city || '',
+        city: wh.city || '',
+        pincode: wh.pincode || '',
+        status: wh.status || 'pending_approval',
+        gst_verification_status: wh.gst_verification_status || 'pending',
+        gstin: wh.gstin || '',
+        assigned_staff: assignedStaff,
+        staff_count: assignedStaff.length,
+        available_kits: availableKits,
+        kits_count: availableKits.length,
+      };
+    });
+
+    return res.status(200).json({
+      success: true,
+      totals: {
+        total_warehouses: warehouseOverview.length,
+        active_warehouses: warehouseOverview.filter((w) => w.status === 'active' && w.gst_verification_status === 'verified').length,
+        pending_warehouses: warehouseOverview.filter((w) => w.status !== 'active' || w.gst_verification_status !== 'verified').length,
+        total_staff: staff.length,
+        active_staff: staff.filter((s) => s.is_active).length,
+        total_kits: canonicalKits.length,
+      },
+      warehouses: warehouseOverview,
+      staff,
+    });
+  } catch (error) {
+    console.error('get_epc_admin_overview error:', error);
+    return res.status(500).json({ success: false, message: error.message || 'Failed to load EPC admin overview' });
+  }
+};
+
 module.exports = {
   get_epc_profile,
   onboard_state_gst,
@@ -1750,5 +1962,6 @@ module.exports = {
   get_epc_users,
   create_epc_user,
   update_epc_user,
-  delete_epc_user
+  delete_epc_user,
+  get_epc_admin_overview,
 };

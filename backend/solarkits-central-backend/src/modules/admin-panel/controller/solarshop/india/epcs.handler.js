@@ -491,7 +491,7 @@ const update_epc_request_status = async (req, res) => {
  * Helper to cleanly promote an EPC Account + Company from Registered EPC -> Verified EPC
  * without breaking any existing fields.
  */
-async function promoteToVerifiedEpc({ account, companyId, stateId, gstNumber, legalName, tradeName, reviewerId }) {
+async function promoteToVerifiedEpc({ account, companyId, stateId, gstNumber, legalName, tradeName, reviewerId, gstRegisteredAt }) {
     const verifiedTypeDoc = await EpcType.findOne({
         $or: [{ code: 'verified_epc' }, { name: /^Verified EPC$/i }],
         deleted_at: null
@@ -507,6 +507,11 @@ async function promoteToVerifiedEpc({ account, companyId, stateId, gstNumber, le
         account.status = 'approved';
         if (!account.gstin && gstNumber) account.gstin = gstNumber;
         if (!account.gstin_verified_at) account.gstin_verified_at = new Date();
+        const regDt = gstRegisteredAt || account.gstin_registered_at || account.gst_registration_date || null;
+        if (!account.verified_epc_subtype) {
+            account.verified_epc_subtype =
+                regDt && (Date.now() - new Date(regDt).getTime()) >= 365 * 86400 * 1000 ? 'experienced' : 'new';
+        }
         if (legalName && !account.gstin_legal_name) account.gstin_legal_name = legalName;
         if (tradeName && !account.gstin_trade_name) account.gstin_trade_name = tradeName;
         if (stateId && !account.states.some(s => String(s) === String(stateId))) {

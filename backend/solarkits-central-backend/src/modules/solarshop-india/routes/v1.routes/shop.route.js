@@ -134,6 +134,7 @@ router.patch("/epc/offices/:id/set-home", verify_auth, epcProfileHandler.set_hom
 router.delete("/epc/offices/:id", verify_auth, epcProfileHandler.delete_epc_office);
 
 router.get("/epc/users", verify_auth, epcProfileHandler.get_epc_users);
+router.get("/epc/admin-overview", verify_auth, epcProfileHandler.get_epc_admin_overview);
 router.post("/epc/users", verify_auth, epcProfileHandler.create_epc_user);
 router.put("/epc/users/:id", verify_auth, epcProfileHandler.update_epc_user);
 router.delete("/epc/users/:id", verify_auth, epcProfileHandler.delete_epc_user);

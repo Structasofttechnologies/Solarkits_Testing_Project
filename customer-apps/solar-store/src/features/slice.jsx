@@ -67,6 +67,34 @@ export const syncCartWithBackend = createAsyncThunk(
             source_page: 'store_cart',
             idempotency_key: `sync_${lastItem.cartItemId || lastItem.id}_${cart.length}`
           }).catch(() => { });
+
+          const cartValue = cart.reduce((sum, it) => {
+            const q = Number(it.qty || it.quantity || 1);
+            const p = Number(it.ourPrice || it.price || it.selling_price_inr || 0);
+            const d = Number(it.delivery_cost || 0);
+            return sum + q * p + d;
+          }, 0);
+          const mappedLeadItems = cart.map((it) => {
+            const q = Number(it.qty || it.quantity || 1);
+            const p = Number(it.ourPrice || it.price || it.selling_price_inr || 0);
+            return {
+              kit_id: it.kit_id || it.id || null,
+              variant_id: it.variant_id || null,
+              kit_name: it.kitName || it.title || it.name || "Solar Kit",
+              qty: q,
+              unit_price: p,
+              line_total: q * p,
+            };
+          });
+          axiosInstance.post("/india/v1/shop/cart/lead-event", {
+            event_type: "cart_updated",
+            state_id: slice.selectedState?.id || slice.selectedState?._id || null,
+            state_name: slice.selectedState?.name || slice.selectedState?.state_name || null,
+            district_id: slice.selectedDistrict?.id || slice.selectedDistrict?._id || null,
+            district_name: slice.selectedDistrict?.name || null,
+            cart_value: cartValue,
+            items: mappedLeadItems,
+          }).catch(() => { });
         }
       }
 

@@ -230,6 +230,16 @@ export default function Home() {
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6 gap-2.5">
           <select
+            value={filters.warehouse_id}
+            onChange={(e) => setFilters((p) => ({ ...p, warehouse_id: e.target.value, state_id: "", cluster_id: "", district_id: "" }))}
+            className="px-2.5 py-2 text-xs rounded-xl border border-border bg-surface-hover text-text-primary"
+          >
+            <option value="">All Warehouses ({data?.filter_options?.warehouses?.length || 0})</option>
+            {(data?.filter_options?.warehouses || []).map((w) => (
+              <option key={w._id} value={w._id}>{w.warehouse_code}</option>
+            ))}
+          </select>
+          <select
             value={filters.state_id}
             onChange={(e) => setFilters((p) => ({ ...p, state_id: e.target.value, cluster_id: "", district_id: "" }))}
             className="px-2.5 py-2 text-xs rounded-xl border border-border bg-surface-hover text-text-primary"
@@ -237,16 +247,6 @@ export default function Home() {
             <option value="">All States ({data?.filter_options?.states?.length || 0})</option>
             {(data?.filter_options?.states || []).map((s) => (
               <option key={s._id} value={s._id}>{s.name}</option>
-            ))}
-          </select>
-          <select
-            value={filters.cluster_id}
-            onChange={(e) => setFilters((p) => ({ ...p, cluster_id: e.target.value, district_id: "" }))}
-            className="px-2.5 py-2 text-xs rounded-xl border border-border bg-surface-hover text-text-primary"
-          >
-            <option value="">All Clusters ({data?.filter_options?.clusters?.length || 0})</option>
-            {(data?.filter_options?.clusters || []).map((c) => (
-              <option key={c._id} value={c._id}>{c.cluster_name}</option>
             ))}
           </select>
           <select
@@ -260,13 +260,13 @@ export default function Home() {
             ))}
           </select>
           <select
-            value={filters.warehouse_id}
-            onChange={(e) => setFilters((p) => ({ ...p, warehouse_id: e.target.value }))}
+            value={filters.cluster_id}
+            onChange={(e) => setFilters((p) => ({ ...p, cluster_id: e.target.value, district_id: "" }))}
             className="px-2.5 py-2 text-xs rounded-xl border border-border bg-surface-hover text-text-primary"
           >
-            <option value="">All Warehouses ({data?.filter_options?.warehouses?.length || 0})</option>
-            {(data?.filter_options?.warehouses || []).map((w) => (
-              <option key={w._id} value={w._id}>{w.warehouse_code}</option>
+            <option value="">All Clusters ({data?.filter_options?.clusters?.length || 0})</option>
+            {(data?.filter_options?.clusters || []).map((c) => (
+              <option key={c._id} value={c._id}>{c.cluster_name}</option>
             ))}
           </select>
           <select
@@ -470,6 +470,93 @@ export default function Home() {
           </table>
         </div>
       </div>
+
+      {/* 3B. Connected SolarShop Tabs Matrix + Warehouse Readiness */}
+      {(data?.tab_operations_matrix || []).length > 0 && (
+        <div className="bg-surface border border-border rounded-2xl p-5 shadow-xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-extrabold text-text-primary">
+                All SolarShop Tabs — Live Operations, Pending &amp; Incomplete Matrix
+              </h2>
+              <p className="text-xs text-text-secondary">
+                Direct review &amp; handling across every SolarShop module (100% live database counts).
+              </p>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+            {(data?.tab_operations_matrix || []).map((tab) => (
+              <div
+                key={tab.key}
+                className="p-3.5 rounded-xl border border-border bg-surface-hover/40 flex flex-col justify-between gap-2.5"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-extrabold text-text-primary">{tab.label}</div>
+                    <div className="text-[11px] text-text-secondary mt-0.5">{tab.detail}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/admin-panel/solar-shop/${activeCountry}/${tab.route}`)}
+                    className="text-[11px] font-bold text-primary hover:underline shrink-0 cursor-pointer"
+                  >
+                    Handle →
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-[10px] font-bold">
+                  <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
+                    Active: {tab.active_count}
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-amber-500/10 text-amber-600 border border-amber-500/20">
+                    Pending: {tab.pending_count}
+                  </span>
+                  {tab.incomplete_count > 0 && (
+                    <span className="px-2 py-0.5 rounded bg-red-500/10 text-red-600 border border-red-500/20">
+                      Incomplete: {tab.incomplete_count}
+                    </span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {(data?.warehouse_readiness || []).length > 0 && (
+            <div className="pt-3 border-t border-border space-y-2">
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-text-secondary">
+                Warehouse Activation &amp; Readiness Breakdown
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {(data?.warehouse_readiness || []).map((wh) => (
+                  <div key={wh._id} className="p-3 rounded-xl border border-border bg-surface text-xs space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-text-primary">{wh.warehouse_code}</span>
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                          wh.status === "Active & Ready"
+                            ? "bg-emerald-500/10 text-emerald-600"
+                            : wh.status === "Pending Activation"
+                              ? "bg-red-500/10 text-red-600"
+                              : "bg-amber-500/10 text-amber-600"
+                        }`}
+                      >
+                        {wh.status}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-text-secondary">
+                      Active Kits: <strong>{wh.active_kits}</strong> • Stock Qty: <strong>{wh.stock_qty}</strong>
+                    </div>
+                    {wh.missing_reasons.length > 0 && (
+                      <div className="text-[11px] text-red-600 font-semibold">
+                        Pending: {wh.missing_reasons.join(", ")}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 7. Inventory & Order Pipeline + 8. Location & EPC Performance */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

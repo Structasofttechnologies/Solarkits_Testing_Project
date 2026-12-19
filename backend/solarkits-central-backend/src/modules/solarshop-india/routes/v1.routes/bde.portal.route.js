@@ -153,5 +153,11 @@ router.get('/po-quotes', verify_bde_auth, bdePoQuotesHandler.list_po_quote_reque
 router.get('/po-quotes/:id', verify_bde_auth, bdePoQuotesHandler.get_po_quote_request);
 router.get('/po-quotes/:id/pdf', verify_bde_auth, bdePoQuotesHandler.download_po_quote_pdf);
 
+// ── 17. Add-to-Cart Sales Leads (Read-Only Offers + Follow-up, Respects Boss Setting #7) ──
+const cartLeadsHandler = require('../../../admin-panel/controller/solarshop/cart_leads.handler');
+router.get('/cart-leads', verify_bde_auth, cartLeadsHandler.get_cart_leads_dashboard);
+router.get('/cart-leads/:id', verify_bde_auth, cartLeadsHandler.get_cart_lead_detail);
+router.post('/cart-leads/:id/followup', verify_bde_auth, cartLeadsHandler.add_cart_lead_followup);
+
 module.exports = router;
 

@@ -5,6 +5,9 @@ const EpcAccount = require('../../models/india_solarshop_db/EpcAccount.schema');
 const EpcOrder = require('../../models/india_solarshop_db/epc_orders.schema');
 const EpcNotification = require('../../models/india_solarshop_db/epc_notifications.schema');
 const SolarShopSettings = require('../../models/india_solarshop_db/solarshop_settings.schema');
+const { BDEProfile, FranchiseeCluster } = require('../../models/india_solarshop_db');
+const { sendWhatsAppMessage } = require('../../../solarshop-india/utils/whatsapp');
+const { createSmtpTransporter, getOtpFromHeader } = require('../../../../utils/smtpTransporter');
 
 const DEFAULT_HIGH_VALUE_THRESHOLD = 200000; // ₹2,00,000 default configurable threshold
 
@@ -26,7 +29,8 @@ const record_cart_lead_event = async (req, res) => {
     const {
       event_type = 'cart_updated',
       cart_session_id = 'default',
-      items = [],
+      items: rawItems,
+      cart_items: rawCartItems,
       cart_value = 0,
       state_id = null,
       state_name = '',
@@ -36,6 +40,9 @@ const record_cart_lead_event = async (req, res) => {
       district_name = '',
       order_id = null
     } = req.body || {};
+    const items = Array.isArray(rawItems) && rawItems.length > 0
+      ? rawItems
+      : (Array.isArray(rawCartItems) ? rawCartItems : []);
 
     const epc = await EpcAccount.findById(epcId).lean();
     if (!epc) return res.status(404).json({ success: false, message: 'EPC account not found.' });
@@ -142,12 +149,46 @@ const get_cart_leads_dashboard = async (req, res) => {
     const isBdeRequester = userRole === 'bde' || userRole.includes('bde');
 
     let queryFilter = { deleted_at: null };
-    if (bdeVisibilityMode === 'admin_assign_only' && isBdeRequester) {
-      const requesterId = req.user?.id || req.user?._id;
-      queryFilter = {
-        deleted_at: null,
-        assigned_bde_id: requesterId || null
-      };
+    if (isBdeRequester) {
+      const requesterId = req.bde?._id || req.user?.id || req.user?._id;
+      const requesterName = String(req.bde?.full_name || req.user?.full_name || '').trim();
+      const assignedConds = [];
+      if (requesterId) assignedConds.push({ assigned_bde_id: requesterId });
+      if (requesterName) assignedConds.push({ assigned_bde_name: new RegExp(`^${requesterName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') });
+
+      if (bdeVisibilityMode === 'admin_assign_only') {
+        queryFilter = {
+          deleted_at: null,
+          ...(assignedConds.length > 0 ? { $or: assignedConds } : { assigned_bde_id: null })
+        };
+      } else {
+        // auto_visible_to_bde: assigned leads + territory state/district/cluster leads
+        const bdeClusters = await FranchiseeCluster.find({
+          deleted_at: null,
+          is_active: true,
+          $or: [{ bde_id: requesterId }, { assigned_bde_id: requesterId }]
+        }).select('state_id district_ids').lean().catch(() => []);
+
+        const bdeStates = [req.bde?.state_id, ...(req.bde?.assigned_states || []), ...bdeClusters.map((c) => c.state_id)].filter(Boolean);
+        const bdeDistricts = [req.bde?.district_id, ...(req.bde?.assigned_districts || []), ...bdeClusters.flatMap((c) => c.district_ids || [])].filter(Boolean);
+        const bdeStateNames = String(req.bde?.state_name || '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const territoryConds = [...assignedConds];
+        if (bdeDistricts.length > 0) territoryConds.push({ district_id: { $in: bdeDistricts } });
+        if (bdeStates.length > 0) territoryConds.push({ state_id: { $in: bdeStates } });
+        if (bdeStateNames.length > 0) {
+          territoryConds.push({
+            state_name: { $in: bdeStateNames.map((n) => new RegExp(`^${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i')) }
+          });
+        }
+
+        queryFilter = {
+          deleted_at: null,
+          ...(territoryConds.length > 0 ? { $or: territoryConds } : {})
+        };
+      }
     }
 
     const allLeads = await StoreCartLead.find(queryFilter).sort({ last_activity_at: -1 }).lean();
@@ -207,12 +248,61 @@ const get_cart_lead_detail = async (req, res) => {
     const lead = await StoreCartLead.findOne({ _id: req.params.id, deleted_at: null }).lean();
     if (!lead) return res.status(404).json({ success: false, message: 'Lead not found.' });
 
-    const [epc, recentOrders] = await Promise.all([
-      EpcAccount.findById(lead.epc_id).select('name company_name epc_type email whatsapp status profile_completion_percent').lean().catch(() => null),
-      EpcOrder.find({ epc_id: lead.epc_id, deleted_at: null }).sort({ created_at: -1 }).limit(5).select('order_number total_amount order_status created_at').lean().catch(() => [])
+    const [epc, recentOrders, linkedOffers, allBdes, matchingClusters] = await Promise.all([
+      EpcAccount.findById(lead.epc_id).select('name company_name epc_type email whatsapp status profile_completion_percent states districts').lean().catch(() => null),
+      EpcOrder.find({ epc_id: lead.epc_id, deleted_at: null }).sort({ created_at: -1 }).limit(5).select('order_number total_amount order_status created_at').lean().catch(() => []),
+      OfferMaster.find({ is_personal_epc_offer: true, target_epc_ids: lead.epc_id, deleted_at: null }).sort({ created_at: -1 }).select('offer_name coupon_code discount_type discount_value start_date end_date status is_active created_at').lean().catch(() => []),
+      BDEProfile.find({ deleted_at: null }).sort({ full_name: 1 }).select('_id bde_id employee_id full_name name mobile_number mobile email state_id district_id state_name district_name assigned_states assigned_districts').lean().catch(() => []),
+      FranchiseeCluster.find({
+        deleted_at: null,
+        is_active: true,
+        ...(lead.state_id ? { state_id: lead.state_id } : {})
+      }).select('_id bde_id assigned_bde_id district_ids state_id').lean().catch(() => [])
     ]);
 
-    return res.status(200).json({ success: true, lead, epc, recent_orders: recentOrders });
+    const clusterBdeIds = new Set();
+    matchingClusters.forEach((c) => {
+      const distMatch = !lead.district_id || (c.district_ids || []).map(String).includes(String(lead.district_id));
+      if (distMatch) {
+        if (c.bde_id) clusterBdeIds.add(String(c.bde_id));
+        if (c.assigned_bde_id) clusterBdeIds.add(String(c.assigned_bde_id));
+      }
+    });
+
+    const leadStateStr = lead.state_id ? String(lead.state_id) : '';
+    const leadDistStr = lead.district_id ? String(lead.district_id) : '';
+    const leadStateName = String(lead.state_name || '').trim().toLowerCase();
+    const leadDistName = String(lead.district_name || '').trim().toLowerCase();
+    const eligibleBdes = allBdes.map((b) => {
+      const bStates = [b.state_id, ...(b.assigned_states || [])].filter(Boolean).map(String);
+      const bDists = [b.district_id, ...(b.assigned_districts || [])].filter(Boolean).map(String);
+      const bStateTokens = String(b.state_name || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+      const bDistTokens = String(b.district_name || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+      const isAreaMatch =
+        clusterBdeIds.has(String(b._id)) ||
+        (leadDistStr && bDists.includes(leadDistStr)) ||
+        (leadStateStr && bStates.includes(leadStateStr)) ||
+        (leadDistName && bDistTokens.includes(leadDistName)) ||
+        (leadStateName && bStateTokens.includes(leadStateName));
+      return {
+        _id: b._id,
+        full_name: b.full_name || b.name || 'BDE',
+        bde_code: b.bde_id || b.employee_id || '',
+        mobile: b.mobile_number || b.mobile || '',
+        state_name: b.state_name || '',
+        district_name: b.district_name || '',
+        is_area_match: Boolean(isAreaMatch)
+      };
+    }).sort((a, b) => Number(b.is_area_match) - Number(a.is_area_match));
+
+    return res.status(200).json({
+      success: true,
+      lead,
+      epc,
+      recent_orders: recentOrders,
+      linked_offers: linkedOffers,
+      eligible_bdes: eligibleBdes
+    });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }
@@ -274,12 +364,21 @@ const create_quick_offer_from_lead = async (req, res) => {
     if (!lead) return res.status(404).json({ success: false, message: 'Lead not found.' });
 
     const {
+      offer_name = '',
+      coupon_code = '',
       discount_type = 'flat',
       discount_value,
       min_order_value = 0,
+      min_order_qty = 1,
       max_discount_cap = null,
       validity_days = 7,
-      order_tier = 'loose',
+      order_tier = 'all',
+      single_use_scope = 'per_offer_global',
+      display_in_coupon_listing = true,
+      display_as_banner = false,
+      cta_label = '',
+      cta_destination = '',
+      selected_kit_ids = null,
       send_channels = ['email', 'whatsapp']
     } = req.body;
 
@@ -287,20 +386,28 @@ const create_quick_offer_from_lead = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Valid discount value is required.' });
     }
 
-    const code = `SK${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
+    const code = coupon_code && String(coupon_code).trim()
+      ? String(coupon_code).trim().toUpperCase()
+      : `SK${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
     const startDate = new Date();
     const endDate = new Date(Date.now() + (Number(validity_days) || 7) * 86400000);
 
-    const kitIds = (lead.items || []).map((i) => i.kit_id).filter((id) => id && mongoose.Types.ObjectId.isValid(String(id)));
+    const leadKitIds = (lead.items || []).map((i) => i.kit_id).filter((id) => id && mongoose.Types.ObjectId.isValid(String(id)));
+    const kitIds = Array.isArray(selected_kit_ids)
+      ? selected_kit_ids.filter((id) => id && mongoose.Types.ObjectId.isValid(String(id)))
+      : leadKitIds;
     const variantIds = (lead.items || []).map((i) => i.variant_id).filter((id) => id && mongoose.Types.ObjectId.isValid(String(id)));
 
     const offer = await OfferMaster.create({
-      offer_name: `Personal Offer for ${lead.epc_company || lead.contact_person} (${lead.lead_code})`,
+      offer_name: offer_name && String(offer_name).trim()
+        ? String(offer_name).trim()
+        : `Personal Offer for ${lead.epc_company || lead.contact_person} (${lead.lead_code})`,
       offer_type: 'coupon',
       coupon_code: code,
       discount_type,
       discount_value: Number(discount_value),
       min_order_value: Number(min_order_value || 0),
+      min_order_qty: Number(min_order_qty || 1),
       max_discount_cap: max_discount_cap ? Number(max_discount_cap) : null,
       start_date: startDate,
       end_date: endDate,
@@ -309,8 +416,8 @@ const create_quick_offer_from_lead = async (req, res) => {
       applicable_variants: variantIds,
       applicable_states: lead.state_id ? [lead.state_id] : [],
       order_tier,
-      single_use_per_epc: true,
-      single_use_scope: 'per_offer_global',
+      single_use_per_epc: single_use_scope !== 'multiple_allowed',
+      single_use_scope,
       per_user_limit: 1,
       is_personal_epc_offer: true,
       target_epc_ids: [lead.epc_id],
@@ -320,8 +427,10 @@ const create_quick_offer_from_lead = async (req, res) => {
       display_settings: {
         display_outside_login: false,
         display_inside_epc_login: true,
-        display_as_banner: false,
-        display_in_coupon_listing: true
+        display_as_banner: Boolean(display_as_banner),
+        display_in_coupon_listing: display_in_coupon_listing !== false,
+        cta_label: cta_label || '',
+        cta_destination: cta_destination || ''
       }
     });
 
@@ -357,12 +466,67 @@ const create_quick_offer_from_lead = async (req, res) => {
       metadata: { lead_id: lead._id, offer_id: offer._id, coupon_code: code }
     });
 
+    // Dispatch actual WhatsApp & Email when selected
+    const epcContact = (!lead.mobile || !lead.email)
+      ? await EpcAccount.findById(lead.epc_id).select('whatsapp mobile email name company_name').lean().catch(() => null)
+      : null;
+    const targetPhone = lead.mobile || epcContact?.whatsapp || epcContact?.mobile || '';
+    const targetEmail = lead.email || epcContact?.email || '';
+    const deliveryStatus = { whatsapp: { sent: false, reason: 'not_selected' }, email: { sent: false, reason: 'not_selected' } };
+
+    if (send_channels.includes('whatsapp')) {
+      if (targetPhone) {
+        deliveryStatus.whatsapp = await sendWhatsAppMessage(targetPhone, whatsappText).catch((e) => ({ sent: false, reason: e.message }));
+      } else {
+        deliveryStatus.whatsapp = { sent: false, reason: 'no_phone_on_lead' };
+      }
+    }
+
+    if (send_channels.includes('email')) {
+      if (targetEmail) {
+        try {
+          const transporter = createSmtpTransporter();
+          const discLabel = discount_type === 'percent' ? `${discount_value}% OFF` : `₹${Number(discount_value).toLocaleString('en-IN')} OFF`;
+          await transporter.sendMail({
+            from: getOtpFromHeader('SolarKits Offers'),
+            to: targetEmail,
+            subject: `Special Personal Solar Offer Unlocked: ${code} (${discLabel})`,
+            text: whatsappText,
+            html: `
+              <div style="font-family: 'Segoe UI', sans-serif; background:#f8fafc; padding:24px; color:#0f172a;">
+                <div style="max-width:540px; margin:0 auto; background:#fff; border-radius:14px; border:1px solid #e2e8f0; overflow:hidden;">
+                  <div style="background:#1e3a8a; color:#fff; padding:20px 24px;">
+                    <h2 style="margin:0; font-size:20px;">SolarKits — Exclusive EPC Offer</h2>
+                    <p style="margin:4px 0 0; font-size:12px; color:#cbd5e1;">Personalized discount for ${lead.epc_company || lead.contact_person || 'your account'}</p>
+                  </div>
+                  <div style="padding:24px;">
+                    <p style="font-size:14px; line-height:1.6;">${whatsappText}</p>
+                    <div style="margin:18px 0; padding:14px; border-radius:10px; background:#eff6ff; border:1px dashed #3b82f6; text-align:center;">
+                      <div style="font-size:11px; color:#475569; text-transform:uppercase; font-weight:700;">Your Personal Coupon Code</div>
+                      <div style="font-size:26px; font-weight:900; color:#1d4ed8; letter-spacing:3px; margin-top:4px;">${code}</div>
+                      <div style="font-size:12px; color:#059669; font-weight:700; margin-top:4px;">${discLabel} • Valid till ${endDate.toLocaleDateString('en-IN')}</div>
+                    </div>
+                  </div>
+                </div>
+              </div>`
+          });
+          deliveryStatus.email = { sent: true, email: targetEmail };
+        } catch (mailErr) {
+          console.error('Quick offer email error:', mailErr.message);
+          deliveryStatus.email = { sent: false, reason: mailErr.message || 'smtp_failed' };
+        }
+      } else {
+        deliveryStatus.email = { sent: false, reason: 'no_email_on_lead' };
+      }
+    }
+
     return res.status(201).json({
       success: true,
       message: `Personalized coupon ${code} created and dispatched.`,
       offer,
       lead,
-      whatsapp_preview: whatsappText
+      whatsapp_preview: whatsappText,
+      delivery_status: deliveryStatus
     });
   } catch (err) {
     console.error('create_quick_offer_from_lead error:', err);

@@ -22,6 +22,7 @@ const BdeEpcQuoteDetail = lazy(() => import('./pages/BdeEpcQuoteDetail'));
 const BdeEpcQuoteFollowupList = lazy(() => import('./pages/BdeEpcQuoteFollowupList'));
 const BdePoOrders = lazy(() => import('./pages/BdePoOrders'));
 const BdeEpcAnalytics = lazy(() => import('./pages/BdeEpcAnalytics'));
+const BdeCartLeads = lazy(() => import('./pages/BdeCartLeads'));
 const BdeTrialKitFunnel = lazy(() => import('./pages/BdeTrialKitFunnel'));
 
 const RouteFallback = () => (
@@ -48,6 +49,7 @@ export default function App() {
                 <Route path="/purchase-orders" element={<BdePoOrders />} />
                 <Route path="/po-orders" element={<BdePoOrders />} />
                 <Route path="/epc-analytics" element={<BdeEpcAnalytics />} />
+                <Route path="/cart-leads" element={<BdeCartLeads />} />
                 <Route path="/epc-quotes" element={<BdeEpcQuotes />} />
                 <Route path="/epc-quotes/create" element={<BdeCreateEpcQuote />} />
                 <Route path="/trial-kit-quotes/create" element={<BdeCreateTrialKitQuote />} />

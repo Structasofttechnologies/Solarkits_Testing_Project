@@ -26,6 +26,7 @@ import {
 import Dropdown from "@/Components/Dropdown";
 import KitComparisonDrawer from "@/Components/storefront/KitComparisonDrawer";
 import OurBestSellerSection from "@/Components/storefront/OurBestSellerSection";
+import CouponBannerStrip from "@/Components/storefront/CouponBannerStrip";
 import PincodeLocationModal from "@/Components/PincodeLocationModal";
 import { FiMapPin, FiNavigation } from "react-icons/fi";
 import { fetchShopHierarchy } from "../../features/slice";
@@ -1397,6 +1398,9 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo=
           path="/preconfigured-combo-kit"
         />
       )}
+      {/* Promotional Coupon Banners */}
+      <CouponBannerStrip />
+
       {/* Header */}
       <div className="bg-gradient-to-r from-primary to-primary-end rounded-xl shadow-md mb-6">
         <div className="mx-auto px-4 py-6">

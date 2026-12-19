@@ -29,6 +29,34 @@ async function resolveEpcContext(req) {
   return { account, company, isSubUser, rootAccountId, isEpcAdmin };
 }
 
+async function findVerifiedStateGstForEpc({ rootAccountId, companyId, account, stateDoc }) {
+  const effectiveAccount = account && String(account._id) === String(rootAccountId)
+    ? account
+    : await EpcAccount.findById(rootAccountId).lean().catch(() => null);
+
+  if (companyId) {
+    const cg = await EpcCompanyGst.findOne({
+      company_id: companyId,
+      state_id: stateDoc._id,
+      deleted_at: null,
+      verification_status: { $in: ['verified_automatic', 'verified_admin'] },
+      gst_number: { $nin: [null, ''] }
+    }).select('gst_number').lean();
+    if (cg?.gst_number) return String(cg.gst_number).trim().toUpperCase();
+  }
+
+  if (
+    effectiveAccount?.gstin &&
+    (effectiveAccount.is_gstin_active || ['verified_automatic', 'verified_admin'].includes(effectiveAccount.gst_verification_status))
+  ) {
+    const check = validateGstStateMatch(stateDoc.name, effectiveAccount.gstin);
+    if (check?.isValid) {
+      return String(effectiveAccount.gstin).trim().toUpperCase();
+    }
+  }
+  return null;
+}
+
 async function findExistingStateGstForEpc({ rootAccountId, companyId, account, stateId, excludeWarehouseId = null }) {
   if (companyId) {
     const cg = await EpcCompanyGst.findOne({
@@ -158,13 +186,28 @@ const add_epc_warehouse = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Invalid state selected.' });
     }
 
+    // Enforce verified State GSTIN prerequisite before allowing warehouse creation
+    const verifiedStateGst = await findVerifiedStateGstForEpc({
+      rootAccountId,
+      companyId: company?._id || account.company_id || null,
+      account,
+      stateDoc
+    });
+    if (!verifiedStateGst) {
+      return res.status(400).json({
+        success: false,
+        code: 'STATE_GST_VERIFICATION_REQUIRED',
+        message: `To add a warehouse in ${stateDoc.name}, please add and verify your GSTIN for this state first.`
+      });
+    }
+
     let districtDoc = null;
     if (district_id && mongoose.Types.ObjectId.isValid(district_id)) {
       districtDoc = await GeoLevel2.findById(district_id).lean();
     }
 
-    const cleanGstin = String(gstin || '').trim().toUpperCase();
-    let gstRegisteredState = '';
+    const cleanGstin = String(gstin || verifiedStateGst || '').trim().toUpperCase();
+    let gstRegisteredState = stateDoc.name;
     if (cleanGstin) {
       if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(cleanGstin)) {
         return res.status(400).json({
@@ -181,17 +224,10 @@ const add_epc_warehouse = async (req, res) => {
       }
       gstRegisteredState = check?.actualStateName || stateDoc.name;
 
-      // Enforce 1 GSTIN per state per EPC
-      const existingStateGst = await findExistingStateGstForEpc({
-        rootAccountId,
-        companyId: company?._id || account.company_id || null,
-        account,
-        stateId: stateDoc._id
-      });
-      if (existingStateGst && existingStateGst !== cleanGstin) {
+      if (cleanGstin !== verifiedStateGst) {
         return res.status(400).json({
           success: false,
-          message: `Only one GSTIN is allowed per state. ${stateDoc.name} already has GSTIN ${existingStateGst}.`
+          message: `Only one verified GSTIN is allowed per state. ${stateDoc.name} uses verified GSTIN ${verifiedStateGst}.`
         });
       }
     }
@@ -219,14 +255,13 @@ const add_epc_warehouse = async (req, res) => {
       pincode: String(pincode).trim(),
       full_address: full_address.trim(),
       gstin: cleanGstin,
-      // Important rule: address alone is never treated as GST verification
-      gst_verification_status: 'pending',
+      gst_verification_status: 'verified',
       gst_registered_state: gstRegisteredState,
       gst_verification_history: [{
-        status: 'pending',
+        status: 'verified',
         gstin_snapshot: cleanGstin,
         registered_state: gstRegisteredState,
-        remarks: 'Submitted by EPC Admin for GST & warehouse verification.',
+        remarks: 'Auto-linked to already verified State GSTIN.',
         verified_by: account.name || account.email || 'EPC Admin',
         verified_at: new Date()
       }],
@@ -234,7 +269,7 @@ const add_epc_warehouse = async (req, res) => {
       mobile: String(mobile).trim(),
       email: String(email || '').trim().toLowerCase(),
       is_default: Boolean(is_default),
-      status: 'pending_approval',
+      status: 'active',
       created_by: account._id
     });
 
@@ -242,7 +277,7 @@ const add_epc_warehouse = async (req, res) => {
 
     return res.status(201).json({
       success: true,
-      message: 'Warehouse added and submitted for GST verification.',
+      message: 'Warehouse added and activated using your verified State GSTIN.',
       warehouse: created
     });
   } catch (err) {

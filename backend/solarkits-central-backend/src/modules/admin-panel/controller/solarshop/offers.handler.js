@@ -507,6 +507,15 @@ async function findOverlappingCouponConflict(offerData, excludeId = null) {
       if (!kitOverlap && !varOverlap) continue;
     }
 
+    const fmtDate = (d) => new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    const overlapReasons = [
+      `Dates (${fmtDate(start)}–${fmtDate(end)} vs ${fmtDate(ex.start_date)}–${fmtDate(ex.end_date)})`,
+      `Order Tier (${newOrderTier === exOrderTier ? newOrderTier : `${newOrderTier} / ${exOrderTier}`})`,
+      `Customer (${newCustType === exCustType ? newCustType : `${newCustType} / ${exCustType}`})`,
+      `Region (${!(offerData.applicable_states?.length) && !(offerData.applicable_warehouses?.length) ? 'All India' : !(ex.applicable_states?.length) && !(ex.applicable_warehouses?.length) ? 'Existing Offer is All India' : 'Same State/Warehouse/Cluster'})`,
+      `Kit (${newScope === 'all_kits' || exScope === 'all_kits' ? 'All Kits' : 'Same Kit/Variant'})`
+    ];
+
     return {
       _id: ex._id,
       offer_name: ex.offer_name,
@@ -516,10 +525,53 @@ async function findOverlappingCouponConflict(offerData, excludeId = null) {
       customer_type: exCustType,
       start_date: ex.start_date,
       end_date: ex.end_date,
-      status: ex.status
+      status: ex.status,
+      overlap_reasons: overlapReasons
     };
   }
   return null;
+}
+
+async function resolveCouponConflictOrOverride(offerData, req, excludeId = null) {
+  const conflict = await findOverlappingCouponConflict(offerData, excludeId);
+  if (!conflict) return { blocked: false };
+
+  const shopSettings = SolarShopSettings
+    ? await SolarShopSettings.findOne().select('duplicate_coupon_override_mode').lean().catch(() => null)
+    : null;
+  const overrideMode = shopSettings?.duplicate_coupon_override_mode || 'super_admin_with_reason';
+
+  if (
+    overrideMode === 'super_admin_with_reason' &&
+    offerData.override_conflict === true &&
+    String(offerData.override_reason || '').trim()
+  ) {
+    offerData.conflict_override = {
+      overridden: true,
+      reason: String(offerData.override_reason).trim(),
+      overridden_by: req.user?.name || req.user?.email || 'Admin',
+      overridden_at: new Date()
+    };
+    return { blocked: false };
+  }
+
+  const reasonText = Array.isArray(conflict.overlap_reasons) && conflict.overlap_reasons.length
+    ? ` | Overlap in: ${conflict.overlap_reasons.join(', ')}`
+    : '';
+  return {
+    blocked: true,
+    payload: {
+      status: 'error',
+      code: 'COUPON_CONFLICT',
+      message:
+        overrideMode === 'strict_block'
+          ? `Strict block enabled: Overlapping coupon "${conflict.offer_name}" (${conflict.coupon_code || conflict.offer_type}).${reasonText}`
+          : `Overlapping coupon detected: "${conflict.offer_name}" (${conflict.coupon_code || conflict.offer_type}).${reasonText}`,
+      conflicting_offer: conflict,
+      overlap_reasons: conflict.overlap_reasons || [],
+      override_allowed: overrideMode === 'super_admin_with_reason'
+    }
+  };
 }
 
 const create_offer = async (req, res) => {
@@ -584,39 +636,42 @@ const create_offer = async (req, res) => {
     offerData.is_active = offerData.status !== 'disabled' && offerData.status !== 'draft';
 
     // Server-side duplicate / overlapping coupon conflict check
-    const conflict = await findOverlappingCouponConflict(offerData);
-    if (conflict) {
-      const shopSettings = SolarShopSettings
-        ? await SolarShopSettings.findOne().select('duplicate_coupon_override_mode').lean().catch(() => null)
-        : null;
-      const overrideMode = shopSettings?.duplicate_coupon_override_mode || 'super_admin_with_reason';
-
-      if (
-        overrideMode === 'super_admin_with_reason' &&
-        offerData.override_conflict === true &&
-        String(offerData.override_reason || '').trim()
-      ) {
-        offerData.conflict_override = {
-          overridden: true,
-          reason: String(offerData.override_reason).trim(),
-          overridden_by: req.user?.name || req.user?.email || 'Admin',
-          overridden_at: new Date()
-        };
-      } else {
-        return res.status(409).json({
-          status: 'error',
-          code: 'COUPON_CONFLICT',
-          message:
-            overrideMode === 'strict_block'
-              ? `Strict block enabled: Overlapping coupon "${conflict.offer_name}" (${conflict.coupon_code || conflict.offer_type}) already covers this scope.`
-              : `Overlapping coupon detected: "${conflict.offer_name}" (${conflict.coupon_code || conflict.offer_type}) already covers this region, kit, order type, and validity period.`,
-          conflicting_offer: conflict,
-          override_allowed: overrideMode === 'super_admin_with_reason'
-        });
-      }
+    const conflictCheck = await resolveCouponConflictOrOverride(offerData, req, null);
+    if (conflictCheck.blocked) {
+      return res.status(409).json(conflictCheck.payload);
     }
 
     const newOffer = await OfferMaster.create(offerData);
+    if (newOffer.is_personal_epc_offer && Array.isArray(newOffer.target_epc_ids) && newOffer.target_epc_ids.length > 0) {
+      const StoreCartLead = require('../../models/india_solarshop_db/store_cart_leads.schema');
+      await StoreCartLead.updateMany(
+        {
+          epc_id: { $in: newOffer.target_epc_ids },
+          deleted_at: null,
+          status: { $nin: ['order_converted', 'lost'] }
+        },
+        {
+          $set: { status: 'offer_sent', last_activity_at: new Date() },
+          $push: {
+            linked_coupons: {
+              offer_id: newOffer._id,
+              coupon_code: newOffer.coupon_code,
+              discount_type: newOffer.discount_type,
+              discount_value: newOffer.discount_value,
+              sent_channels: ['offers_management'],
+              sent_at: new Date()
+            },
+            activity_history: {
+              event_type: 'offer_sent',
+              summary: `Personal coupon ${newOffer.coupon_code} created & linked from Offers Management`,
+              actor: req.user?.name || req.user?.email || 'Admin',
+              timestamp: new Date()
+            }
+          }
+        }
+      ).catch(() => {});
+      syncVersion.bump('cart_leads');
+    }
     syncVersion.bump('coupons');
     return res.status(201).json({ status: 'success', data: newOffer });
   } catch (error) {
@@ -651,23 +706,9 @@ const update_offer = async (req, res) => {
     }
 
     if (offerData.start_date && offerData.end_date) {
-      const conflict = await findOverlappingCouponConflict(offerData, id);
-      if (conflict) {
-        if (offerData.override_conflict === true && String(offerData.override_reason || '').trim()) {
-          offerData.conflict_override = {
-            overridden: true,
-            reason: String(offerData.override_reason).trim(),
-            overridden_by: req.user?.name || req.user?.email || 'Admin',
-            overridden_at: new Date()
-          };
-        } else {
-          return res.status(409).json({
-            status: 'error',
-            code: 'COUPON_CONFLICT',
-            message: `Overlapping coupon detected: "${conflict.offer_name}" (${conflict.coupon_code || conflict.offer_type}).`,
-            conflicting_offer: conflict
-          });
-        }
+      const conflictCheck = await resolveCouponConflictOrOverride(offerData, req, id);
+      if (conflictCheck.blocked) {
+        return res.status(409).json(conflictCheck.payload);
       }
     }
     if (offerData.notification_settings !== undefined) {

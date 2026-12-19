@@ -62,6 +62,7 @@ const get_sidebar_counts = async (req, res) => {
       newWebsiteEpcLeadsCount,
       pendingGstAccounts,
       pendingCompanyGsts,
+      pendingWarehouseGsts,
     ] = await Promise.all([
       EpcSignupRequest.countDocuments({ deleted_at: null, status: 'pending' }).catch(() => 0),
       EpcSignupRequest.countDocuments({ deleted_at: null, status: 'pending', created_at: { $gte: todayStart } }).catch(() => 0),

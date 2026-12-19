@@ -1,6 +1,8 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
+import { useNavigate } from "react-router-dom";
 import axios from "axios";
 import { authHeaderObj } from "@/app/authHeader";
+import useSmartAutoRefresh from "../../../../../hooks/useSmartAutoRefresh";
 import { FiShoppingCart, FiSend, FiUserCheck, FiPhoneCall, FiTag, FiRefreshCw } from "react-icons/fi";
 
 const API_URL = import.meta.env.VITE_API_URL || "/admin-api";
@@ -14,12 +16,29 @@ export default function AddToCartLeads() {
   const [search, setSearch] = useState("");
   const [selectedLead, setSelectedLead] = useState(null);
   const [detailData, setDetailData] = useState(null);
-  const [followupForm, setFollowupForm] = useState({ channel: "call", remarks: "" });
+  const [followupForm, setFollowupForm] = useState({ channel: "call", remarks: "", next_followup_at: "", new_status: "" });
+  const [bdeId, setBdeId] = useState("");
   const [bdeName, setBdeName] = useState("");
-  const [offerForm, setOfferForm] = useState({ discount_type: "flat", discount_value: "", validity_days: 7, order_tier: "loose", send_channels: ["email", "whatsapp"] });
+  const navigate = useNavigate();
+  const [offerForm, setOfferForm] = useState({
+    offer_name: "",
+    coupon_code: "",
+    discount_type: "flat",
+    discount_value: "",
+    max_discount_cap: "",
+    min_order_value: "",
+    min_order_qty: "1",
+    validity_days: 7,
+    order_tier: "all",
+    single_use_scope: "per_epc_per_kit",
+    display_in_coupon_listing: true,
+    display_as_banner: false,
+    selected_kit_ids: [],
+    send_channels: ["email", "whatsapp", "platform_profile"]
+  });
   const [offerResult, setOfferResult] = useState(null);
 
-  const fetchLeads = async () => {
+  const fetchLeads = useCallback(async () => {
     setLoading(true);
     try {
       const params = new URLSearchParams();
@@ -36,16 +55,37 @@ export default function AddToCartLeads() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [statusFilter, search]);
 
   useEffect(() => {
     fetchLeads();
-  }, [statusFilter]);
+  }, [fetchLeads]);
+
+  useSmartAutoRefresh(["cart_leads", "orders", "epcs", "coupons"], fetchLeads);
 
   const openLead = async (lead) => {
     setSelectedLead(lead);
     setOfferResult(null);
+    setBdeId(lead.assigned_bde_id ? String(lead.assigned_bde_id) : "");
     setBdeName(lead.assigned_bde_name || "");
+    const leadQty = (lead.items || []).reduce((s, it) => s + Number(it.qty || 1), 0) || 1;
+    const leadKitIds = (lead.items || []).map((it) => String(it.kit_id || "")).filter(Boolean);
+    setOfferForm({
+      offer_name: `Personal Offer - ${lead.epc_company || lead.contact_person || lead.lead_code}`,
+      coupon_code: "",
+      discount_type: "flat",
+      discount_value: "",
+      max_discount_cap: "",
+      min_order_value: "",
+      min_order_qty: String(leadQty),
+      validity_days: 7,
+      order_tier: "all",
+      single_use_scope: "per_epc_per_kit",
+      display_in_coupon_listing: true,
+      display_as_banner: false,
+      selected_kit_ids: leadKitIds,
+      send_channels: ["email", "whatsapp", "platform_profile"]
+    });
     try {
       const res = await axios.get(`${API_URL}/solarshop/cart-leads/${lead._id}`, { headers: authHeaderObj() });
       if (res.data?.success) setDetailData(res.data);
@@ -55,8 +95,12 @@ export default function AddToCartLeads() {
   };
 
   const handleAssignBde = async () => {
-    if (!selectedLead || !bdeName.trim()) return;
-    await axios.post(`${API_URL}/solarshop/cart-leads/${selectedLead._id}/assign`, { bde_name: bdeName.trim() }, { headers: authHeaderObj() });
+    if (!selectedLead || (!bdeId && !bdeName.trim())) return;
+    await axios.post(
+      `${API_URL}/solarshop/cart-leads/${selectedLead._id}/assign`,
+      { bde_id: bdeId || null, bde_name: bdeName.trim() },
+      { headers: authHeaderObj() }
+    );
     await openLead(selectedLead);
     await fetchLeads();
   };
@@ -64,8 +108,17 @@ export default function AddToCartLeads() {
   const handleAddFollowup = async (e) => {
     e.preventDefault();
     if (!selectedLead || !followupForm.remarks.trim()) return;
-    await axios.post(`${API_URL}/solarshop/cart-leads/${selectedLead._id}/followup`, followupForm, { headers: authHeaderObj() });
-    setFollowupForm({ channel: "call", remarks: "" });
+    await axios.post(
+      `${API_URL}/solarshop/cart-leads/${selectedLead._id}/followup`,
+      {
+        channel: followupForm.channel,
+        remarks: followupForm.remarks.trim(),
+        next_followup_at: followupForm.next_followup_at || null,
+        new_status: followupForm.new_status || null,
+      },
+      { headers: authHeaderObj() }
+    );
+    setFollowupForm({ channel: "call", remarks: "", next_followup_at: "", new_status: "" });
     await openLead(selectedLead);
     await fetchLeads();
   };
@@ -203,7 +256,7 @@ export default function AddToCartLeads() {
                     <div className="text-[11px] text-text-secondary">{(l.items || []).length} item(s)</div>
                   </td>
                   <td className="p-3">{l.assigned_bde_name || "Unassigned"}</td>
-                  <td className="p-3"><span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 font-bold uppercase text-[10px]">{l.status.replace(/_/g, " ")}</span></td>
+                  <td className="p-3"><span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 font-bold uppercase text-[10px]">{String(l.status || "new_cart_lead").replace(/_/g, " ")}</span></td>
                   <td className="p-3 text-right">
                     <button type="button" onClick={() => openLead(l)} className="px-3 py-1 rounded-lg bg-primary text-white text-[11px] font-bold cursor-pointer">
                       Open &amp; Quick Offer
@@ -218,54 +271,294 @@ export default function AddToCartLeads() {
 
       {selectedLead && (
         <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-end">
-          <div className="bg-surface w-full max-w-xl h-full overflow-y-auto p-5 space-y-4 border-l border-border">
+          <div className="bg-surface w-full max-w-xl h-full overflow-y-auto px-5 pb-5 pt-14 space-y-4 border-l border-border">
             <div className="flex justify-between items-center border-b border-border pb-3">
               <div>
                 <h2 className="text-base font-black">{selectedLead.lead_code} — {selectedLead.epc_company}</h2>
                 <p className="text-xs text-text-secondary">{selectedLead.contact_person} &bull; {selectedLead.mobile} &bull; {selectedLead.email}</p>
               </div>
-              <button type="button" onClick={() => setSelectedLead(null)} className="text-xs font-bold text-text-secondary cursor-pointer">Close</button>
+              <button type="button" onClick={() => setSelectedLead(null)} className="px-2.5 py-1 rounded-lg border border-border text-xs font-bold text-text-secondary hover:bg-surface-hover cursor-pointer">Close</button>
             </div>
 
             <div className="p-3 rounded-xl bg-background border border-border space-y-2">
-              <div className="text-xs font-bold flex items-center gap-1.5"><FiUserCheck /> Assign BDE</div>
-              <div className="flex gap-2">
-                <input value={bdeName} onChange={(e) => setBdeName(e.target.value)} placeholder="BDE Name" className="flex-1 px-3 py-1.5 rounded-lg border border-border bg-surface text-xs" />
-                <button type="button" onClick={handleAssignBde} className="px-3 py-1.5 rounded-lg bg-primary text-white text-xs font-bold cursor-pointer">Assign</button>
+              <div className="text-xs font-bold flex items-center justify-between gap-1.5">
+                <span className="flex items-center gap-1.5"><FiUserCheck /> Assign Area BDE</span>
+                {selectedLead.state_name && (
+                  <span className="text-[11px] font-normal text-text-secondary">
+                    Area: {selectedLead.state_name}{selectedLead.district_name ? ` / ${selectedLead.district_name}` : ""}
+                  </span>
+                )}
+              </div>
+              <div className="flex gap-2 items-center">
+                <select
+                  value={bdeId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setBdeId(id);
+                    const found = (detailData?.eligible_bdes || []).find((b) => String(b._id) === String(id));
+                    setBdeName(found ? found.full_name : "");
+                  }}
+                  className="flex-1 min-w-0 px-3 py-1.5 rounded-lg border border-border bg-surface text-xs truncate"
+                >
+                  <option value="">-- Select BDE ({(detailData?.eligible_bdes || []).filter((b) => b.is_area_match).length} in EPC Area) --</option>
+                  {(detailData?.eligible_bdes || []).map((b) => {
+                    const stParts = String(b.state_name || "").split(",").map((s) => s.trim()).filter(Boolean);
+                    const stateTag = stParts.length > 2 ? `Pan India (${stParts.length} states)` : stParts.join(", ");
+                    return (
+                      <option key={b._id} value={b._id}>
+                        {b.is_area_match ? "★ [Area Match] " : ""}
+                        {b.full_name}
+                        {b.bde_code ? ` (${b.bde_code})` : ""}
+                        {stateTag ? ` — ${stateTag}` : ""}
+                      </option>
+                    );
+                  })}
+                </select>
+                <button type="button" onClick={handleAssignBde} className="px-3.5 py-1.5 rounded-lg bg-primary text-white text-xs font-bold shrink-0 cursor-pointer">
+                  {selectedLead.assigned_bde_name ? "Update BDE" : "Assign"}
+                </button>
               </div>
             </div>
 
-            <form onSubmit={handleQuickOffer} className="p-3.5 rounded-xl bg-blue-50/50 border border-blue-200 space-y-2.5">
-              <div className="text-xs font-black text-blue-900 flex items-center gap-1.5"><FiTag /> Quick Offer (Auto-Populated from Cart)</div>
-              <div className="grid grid-cols-3 gap-2">
-                <select value={offerForm.discount_type} onChange={(e) => setOfferForm({ ...offerForm, discount_type: e.target.value })} className="px-2.5 py-1.5 rounded-lg border border-border bg-surface text-xs">
-                  <option value="flat">Flat &#8377;</option>
-                  <option value="percent">Percent %</option>
-                </select>
-                <input required type="number" placeholder="Discount Value" value={offerForm.discount_value} onChange={(e) => setOfferForm({ ...offerForm, discount_value: e.target.value })} className="px-2.5 py-1.5 rounded-lg border border-border bg-surface text-xs" />
-                <input type="number" placeholder="Validity (days)" value={offerForm.validity_days} onChange={(e) => setOfferForm({ ...offerForm, validity_days: e.target.value })} className="px-2.5 py-1.5 rounded-lg border border-border bg-surface text-xs" />
+            {/* Linked Personal Offers (Synced with Offers Management -> Particular EPC Coupons) */}
+            {((detailData?.linked_offers || []).length > 0 || (selectedLead.linked_coupons || []).length > 0) && (
+              <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800 space-y-2">
+                <div className="flex items-center justify-between text-xs font-bold text-emerald-800 dark:text-emerald-300">
+                  <span>Personal Coupons Already Sent / Linked</span>
+                  <button
+                    type="button"
+                    onClick={() => navigate("/admin-panel/solar-shop/india/order-management-settings/offers?tab=particular_epc")}
+                    className="text-[11px] underline cursor-pointer"
+                  >
+                    Open in Offers Management →
+                  </button>
+                </div>
+                <div className="space-y-1.5">
+                  {(detailData?.linked_offers || []).map((o) => (
+                    <div key={o._id} className="flex items-center justify-between text-[11px] bg-surface px-2.5 py-1.5 rounded-lg border border-emerald-200/70">
+                      <span className="font-mono font-bold text-primary">{o.coupon_code}</span>
+                      <span>{o.discount_type === "percent" ? `${o.discount_value}%` : `₹${o.discount_value}`} OFF</span>
+                      <span className="uppercase font-bold text-emerald-700">{o.status || "active"}</span>
+                    </div>
+                  ))}
+                </div>
               </div>
-              <button type="submit" className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold cursor-pointer">
-                <FiSend size={12} /> Generate &amp; Send Personal Coupon
-              </button>
+            )}
+
+            <form onSubmit={handleQuickOffer} className="p-4 rounded-xl bg-blue-50/50 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-800 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="text-xs font-black text-blue-900 dark:text-blue-200 flex items-center gap-1.5">
+                  <FiTag /> Personal EPC Offer Form (Auto-Populated from Cart)
+                </div>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-600/10 text-blue-700">
+                  Synced with Offers Management
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                <div>
+                  <label className="block text-[10px] font-bold text-text-secondary mb-1">Offer Name *</label>
+                  <input
+                    required
+                    value={offerForm.offer_name}
+                    onChange={(e) => setOfferForm({ ...offerForm, offer_name: e.target.value })}
+                    placeholder="Personal Offer Name"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-border bg-surface text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-text-secondary mb-1">Coupon Code (Blank = Auto SK...)</label>
+                  <input
+                    value={offerForm.coupon_code}
+                    onChange={(e) => setOfferForm({ ...offerForm, coupon_code: e.target.value.toUpperCase() })}
+                    placeholder="Auto-generate SK..."
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-border bg-surface text-xs uppercase font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                <div>
+                  <label className="block text-[10px] font-bold text-text-secondary mb-1">Discount Type</label>
+                  <select value={offerForm.discount_type} onChange={(e) => setOfferForm({ ...offerForm, discount_type: e.target.value })} className="w-full px-2 py-1.5 rounded-lg border border-border bg-surface text-xs">
+                    <option value="flat">Flat &#8377;</option>
+                    <option value="percent">Percent %</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-text-secondary mb-1">Discount Value *</label>
+                  <input required type="number" min="1" placeholder="e.g. 5000" value={offerForm.discount_value} onChange={(e) => setOfferForm({ ...offerForm, discount_value: e.target.value })} className="w-full px-2 py-1.5 rounded-lg border border-border bg-surface text-xs" />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-text-secondary mb-1">Max Cap (&#8377;)</label>
+                  <input type="number" placeholder="Optional" value={offerForm.max_discount_cap} onChange={(e) => setOfferForm({ ...offerForm, max_discount_cap: e.target.value })} className="w-full px-2 py-1.5 rounded-lg border border-border bg-surface text-xs" />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-text-secondary mb-1">Validity (Days)</label>
+                  <input type="number" min="1" value={offerForm.validity_days} onChange={(e) => setOfferForm({ ...offerForm, validity_days: e.target.value })} className="w-full px-2 py-1.5 rounded-lg border border-border bg-surface text-xs" />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                <div>
+                  <label className="block text-[10px] font-bold text-text-secondary mb-1">Order Type / Tier</label>
+                  <select value={offerForm.order_tier} onChange={(e) => setOfferForm({ ...offerForm, order_tier: e.target.value })} className="w-full px-2 py-1.5 rounded-lg border border-border bg-surface text-xs">
+                    <option value="all">All Orders (Loose &amp; Bulk)</option>
+                    <option value="loose">Loose Orders Only</option>
+                    <option value="bulk_po">Bulk PO Orders Only</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-text-secondary mb-1">Min Order Qty (Kits)</label>
+                  <input type="number" min="1" value={offerForm.min_order_qty} onChange={(e) => setOfferForm({ ...offerForm, min_order_qty: e.target.value })} className="w-full px-2 py-1.5 rounded-lg border border-border bg-surface text-xs" />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-text-secondary mb-1">Single-Use Rule</label>
+                  <select value={offerForm.single_use_scope} onChange={(e) => setOfferForm({ ...offerForm, single_use_scope: e.target.value })} className="w-full px-2 py-1.5 rounded-lg border border-border bg-surface text-xs">
+                    <option value="per_epc_per_kit">One use per EPC per kit</option>
+                    <option value="per_offer_global">One use total (Global)</option>
+                    <option value="per_order">One use per order</option>
+                  </select>
+                </div>
+              </div>
+
+              {(selectedLead.items || []).length > 0 && (
+                <div className="space-y-1">
+                  <div className="text-[10px] font-bold text-text-secondary uppercase">Applicable Cart Kits (Target EPC):</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(selectedLead.items || []).map((it, i) => {
+                      const kid = String(it.kit_id || "");
+                      const checked = kid && (offerForm.selected_kit_ids || []).includes(kid);
+                      return (
+                        <label key={i} className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] cursor-pointer ${checked ? "bg-primary/10 border-primary text-primary font-bold" : "bg-surface border-border text-text-secondary"}`}>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(checked)}
+                            onChange={(e) => {
+                              if (!kid) return;
+                              setOfferForm((prev) => ({
+                                ...prev,
+                                selected_kit_ids: e.target.checked
+                                  ? [...new Set([...(prev.selected_kit_ids || []), kid])]
+                                  : (prev.selected_kit_ids || []).filter((x) => x !== kid),
+                              }));
+                            }}
+                          />
+                          <span>{it.kit_name || "Solar Kit"} ({it.qty || 1} kits)</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                  {[
+                    { key: "whatsapp", label: "WhatsApp" },
+                    { key: "email", label: "Email" },
+                    { key: "platform_profile", label: "EPC Profile" }
+                  ].map((ch) => (
+                    <label key={ch.key} className="inline-flex items-center gap-1 cursor-pointer font-medium">
+                      <input
+                        type="checkbox"
+                        checked={(offerForm.send_channels || []).includes(ch.key)}
+                        onChange={(e) =>
+                          setOfferForm((prev) => ({
+                            ...prev,
+                            send_channels: e.target.checked
+                              ? [...new Set([...(prev.send_channels || []), ch.key])]
+                              : (prev.send_channels || []).filter((c) => c !== ch.key),
+                          }))
+                        }
+                      />
+                      <span>{ch.label}</span>
+                    </label>
+                  ))}
+                  <label className="inline-flex items-center gap-1 cursor-pointer font-medium">
+                    <input
+                      type="checkbox"
+                      checked={offerForm.display_in_coupon_listing}
+                      onChange={(e) => setOfferForm({ ...offerForm, display_in_coupon_listing: e.target.checked })}
+                    />
+                    <span>Show in Listing</span>
+                  </label>
+                </div>
+                <button type="submit" className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer">
+                  <FiSend size={12} /> Generate &amp; Send Personal Coupon
+                </button>
+              </div>
               {offerResult?.offer && (
-                <div className="p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800">
-                  Created Code: <strong>{offerResult.offer.coupon_code}</strong> &bull; {offerResult.whatsapp_preview}
+                <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 space-y-1">
+                  <div>Created Code: <strong>{offerResult.offer.coupon_code}</strong> &bull; {offerResult.whatsapp_preview}</div>
+                  {offerResult.delivery_status && (
+                    <div className="flex flex-wrap gap-2 pt-1 text-[11px] font-semibold">
+                      <span className={offerResult.delivery_status.whatsapp?.sent ? "text-emerald-700" : "text-amber-700"}>
+                        WhatsApp: {offerResult.delivery_status.whatsapp?.sent ? "Sent ✓" : `Skipped (${offerResult.delivery_status.whatsapp?.reason || "failed"})`}
+                      </span>
+                      <span className={offerResult.delivery_status.email?.sent ? "text-emerald-700" : "text-amber-700"}>
+                        Email: {offerResult.delivery_status.email?.sent ? "Sent ✓" : `Skipped (${offerResult.delivery_status.email?.reason || "failed"})`}
+                      </span>
+                    </div>
+                  )}
                 </div>
               )}
             </form>
 
-            <form onSubmit={handleAddFollowup} className="p-3 rounded-xl bg-background border border-border space-y-2">
-              <div className="text-xs font-bold flex items-center gap-1.5"><FiPhoneCall /> Log Sales Follow-up</div>
+            <form onSubmit={handleAddFollowup} className="p-3.5 rounded-xl bg-background border border-border space-y-2.5">
+              <div className="text-xs font-bold flex items-center gap-1.5"><FiPhoneCall /> Log Sales Follow-up &amp; Update Status</div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                <div>
+                  <label className="block text-[10px] font-bold text-text-secondary mb-1">Channel</label>
+                  <select value={followupForm.channel} onChange={(e) => setFollowupForm({ ...followupForm, channel: e.target.value })} className="w-full px-2.5 py-1.5 rounded-lg border border-border bg-surface text-xs">
+                    <option value="call">Call</option>
+                    <option value="whatsapp">WhatsApp</option>
+                    <option value="email">Email</option>
+                    <option value="remark">Remark</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-text-secondary mb-1">Update Lead Status</label>
+                  <select value={followupForm.new_status} onChange={(e) => setFollowupForm({ ...followupForm, new_status: e.target.value })} className="w-full px-2.5 py-1.5 rounded-lg border border-border bg-surface text-xs">
+                    <option value="">Auto (Contacted)</option>
+                    <option value="contact_pending">Contact Pending</option>
+                    <option value="contacted">Contacted</option>
+                    <option value="offer_sent">Offer Sent</option>
+                    <option value="checkout_initiated">Checkout Initiated</option>
+                    <option value="lost">Lost</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-text-secondary mb-1">Next Follow-up Date &amp; Time</label>
+                  <input
+                    type="datetime-local"
+                    value={followupForm.next_followup_at}
+                    onChange={(e) => setFollowupForm({ ...followupForm, next_followup_at: e.target.value })}
+                    className="w-full px-2 py-1.5 rounded-lg border border-border bg-surface text-xs"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  "Interested — Requested Discount",
+                  "Callback Scheduled",
+                  "Call Not Answered",
+                  "Will Place Order Soon",
+                  "Not Interested"
+                ].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setFollowupForm((prev) => ({ ...prev, remarks: preset }))}
+                    className="px-2 py-0.5 rounded-full border border-border bg-surface hover:border-primary text-[10px] font-medium cursor-pointer"
+                  >
+                    + {preset}
+                  </button>
+                ))}
+              </div>
               <div className="flex gap-2">
-                <select value={followupForm.channel} onChange={(e) => setFollowupForm({ ...followupForm, channel: e.target.value })} className="px-2.5 py-1.5 rounded-lg border border-border bg-surface text-xs">
-                  <option value="call">Call</option>
-                  <option value="whatsapp">WhatsApp</option>
-                  <option value="email">Email</option>
-                  <option value="remark">Remark</option>
-                </select>
-                <input required placeholder="Follow-up remarks..." value={followupForm.remarks} onChange={(e) => setFollowupForm({ ...followupForm, remarks: e.target.value })} className="flex-1 px-2.5 py-1.5 rounded-lg border border-border bg-surface text-xs" />
-                <button type="submit" className="px-3 py-1.5 rounded-lg bg-primary text-white text-xs font-bold cursor-pointer">Save</button>
+                <input required placeholder="Enter follow-up remarks or pick a quick preset above..." value={followupForm.remarks} onChange={(e) => setFollowupForm({ ...followupForm, remarks: e.target.value })} className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-border bg-surface text-xs" />
+                <button type="submit" className="px-3.5 py-1.5 rounded-lg bg-primary text-white text-xs font-bold shrink-0 cursor-pointer">Save &amp; Update</button>
               </div>
             </form>
 

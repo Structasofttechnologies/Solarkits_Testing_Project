@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { useSelector } from "react-redux";
+import { useNavigate } from "react-router-dom";
 import axiosInstance from "@/utils/axiosInstance";
 import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 import {
@@ -33,6 +34,7 @@ const EMPTY_FORM = {
 };
 
 export default function EpcWarehouseManagementTab({ statesList = [] }) {
+  const navigate = useNavigate();
   const { user } = useSelector((state) => state.auth_slice);
   const isEpcAdmin = Boolean(user && (!user.parent_account_id || user.role === "admin" || user.role === "owner"));
   const [warehouses, setWarehouses] = useState([]);
@@ -147,26 +149,20 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
   const selectedStateObj = localStates.find((s) => String(s._id || s.id) === String(form.state_id));
   const selectedStateName = selectedStateObj?.name || "";
 
-  const existingStateGstin = (() => {
+  // Verified GSTIN check for the selected state (required before adding a warehouse)
+  const verifiedStateGstin = (() => {
     if (!form.state_id) return "";
     const expectedCodes = getGstStateCodesForState(selectedStateName);
     const verifiedGsts = Array.isArray(user?.gstNumbers) ? user.gstNumbers : [];
     const fromUser = verifiedGsts.find((g) => {
       if (!g?.gstin) return false;
+      const isVerified = !g.verification_status || ["verified_automatic", "verified_admin", "verified"].includes(g.verification_status);
+      if (!isVerified) return false;
       if (g.state_id && String(g.state_id) === String(form.state_id)) return true;
       if (g.state_name && selectedStateName && g.state_name.trim().toLowerCase() === selectedStateName.trim().toLowerCase()) return true;
       return expectedCodes.includes(String(g.gstin).trim().slice(0, 2));
     });
     if (fromUser?.gstin) return String(fromUser.gstin).trim().toUpperCase();
-
-    const fromWh = warehouses.find(
-      (w) =>
-        w._id !== editingId &&
-        String(w.state_id) === String(form.state_id) &&
-        w.gst_verification_status !== "rejected" &&
-        w.gstin
-    );
-    if (fromWh?.gstin) return String(fromWh.gstin).trim().toUpperCase();
 
     if (
       user?.gstin &&
@@ -177,6 +173,22 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
     }
     return "";
   })();
+
+  const existingStateGstin = (() => {
+    if (verifiedStateGstin) return verifiedStateGstin;
+    if (!form.state_id) return "";
+    const fromWh = warehouses.find(
+      (w) =>
+        w._id !== editingId &&
+        String(w.state_id) === String(form.state_id) &&
+        w.gst_verification_status !== "rejected" &&
+        w.gstin
+    );
+    if (fromWh?.gstin) return String(fromWh.gstin).trim().toUpperCase();
+    return "";
+  })();
+
+  const isStateMissingVerifiedGst = Boolean(!editingId && form.state_id && !verifiedStateGstin);
 
   const gstValidation = (() => {
     const clean = String(form.gstin || "").trim().toUpperCase();
@@ -215,6 +227,13 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setFeedback(null);
+    if (isStateMissingVerifiedGst) {
+      setFeedback({
+        type: "error",
+        text: `To add a warehouse in ${selectedStateName || "the selected state"}, please add and verify your GSTIN for this state first.`,
+      });
+      return;
+    }
     const cleanGstin = String(form.gstin || "").trim().toUpperCase();
     if (!cleanGstin || !GSTIN_REGEX.test(cleanGstin)) {
       setFeedback({ type: "error", text: "Please enter a valid 15-character GSTIN (e.g. 24AANCR4219C1ZL)." });
@@ -331,6 +350,28 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
 
       {showForm && (
         <form onSubmit={handleSubmit} className="bg-surface p-5 rounded-2xl border border-border grid grid-cols-1 md:grid-cols-3 gap-3">
+          {isStateMissingVerifiedGst && (
+            <div className="md:col-span-3 p-3.5 rounded-xl border border-amber-300 bg-amber-50 text-amber-900 text-xs flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-start gap-2">
+                <FiAlertCircle className="text-amber-600 shrink-0 mt-0.5" size={16} />
+                <div>
+                  <p className="font-bold">
+                    Verified GSTIN Required for {selectedStateName}
+                  </p>
+                  <p className="mt-0.5">
+                    To add a warehouse in this district/state, please add and verify your GSTIN for <strong>{selectedStateName}</strong> first.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate("/profile?tab=gst")}
+                className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs cursor-pointer shrink-0"
+              >
+                Add &amp; Verify State GSTIN →
+              </button>
+            </div>
+          )}
           <input required placeholder="Warehouse Name *" value={form.warehouse_name} onChange={(e) => setForm({ ...form, warehouse_name: e.target.value })} className="px-3 py-2 rounded-xl border border-border text-xs bg-background" />
           <input placeholder="Country" value={form.country} onChange={(e) => setForm({ ...form, country: e.target.value })} className="px-3 py-2 rounded-xl border border-border text-xs bg-background" />
           <select
