@@ -5,7 +5,7 @@ import { Autoplay, Pagination, EffectFade } from "swiper/modules";
 import "swiper/css";
 import "swiper/css/pagination";
 import "swiper/css/effect-fade";
-import { useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { FiArrowRight, FiSun, FiZap } from "react-icons/fi";
 import heroImg from "../../assets/images/hero_solar_house.png";
 
@@ -40,7 +40,6 @@ const SLIDES = [
 ];
 
 export default function HeroSection({ heroConfig }) {
-  const navigate = useNavigate();
   if (heroConfig && heroConfig.enabled === false) return null;
 
   const slides = heroConfig?.slides && heroConfig.slides.length > 0 ? heroConfig.slides : SLIDES;
@@ -50,8 +49,7 @@ export default function HeroSection({ heroConfig }) {
     { val: "50 MW+", label: "Installed Capacity" },
   ];
 
-  const handleCtaClick = (e, href, label) => {
-    e.preventDefault();
+  const resolveCtaTarget = (href, label) => {
     if (
       !href ||
       href === "#products" ||
@@ -59,18 +57,23 @@ export default function HeroSection({ heroConfig }) {
       href.includes("shop") ||
       /shop|subsidy|kits|buy/i.test(label || "")
     ) {
-      navigate("/shop");
-    } else if (href.startsWith("/")) {
-      navigate(href);
-    } else if (href.startsWith("#")) {
-      const el = document.querySelector(href);
-      if (el) {
-        el.scrollIntoView({ behavior: "smooth" });
-      } else {
-        navigate("/shop");
-      }
-    } else {
-      window.open(href, "_blank", "noopener,noreferrer");
+      return { type: "internal", to: "/shop" };
+    }
+    if (href.startsWith("/")) {
+      return { type: "internal", to: href };
+    }
+    if (href.startsWith("#")) {
+      return { type: "hash", href };
+    }
+    return { type: "external", href };
+  };
+
+  const handleHashClick = (e, href) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+    const el = document.querySelector(href);
+    if (el) {
+      e.preventDefault();
+      el.scrollIntoView({ behavior: "smooth" });
     }
   };
 
@@ -140,14 +143,14 @@ export default function HeroSection({ heroConfig }) {
                   )}
 
                   {/* Title */}
-                  <motion.h1
+                  <motion.h2
                     initial={{ opacity: 0, y: 20 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ delay: 0.25 }}
                     className="font-heading text-2xl sm:text-4xl md:text-5xl lg:text-6xl font-extrabold text-white leading-tight mb-3 sm:mb-4 whitespace-pre-line"
                   >
                     {slide.title}
-                  </motion.h1>
+                  </motion.h2>
 
                   {/* Subtitle */}
                   <motion.p
@@ -166,25 +169,43 @@ export default function HeroSection({ heroConfig }) {
                     transition={{ delay: 0.45 }}
                     className="flex flex-wrap gap-3 sm:gap-4"
                   >
-                    {slide.cta1 && slide.cta1.label && (
-                      <a
-                        href={slide.cta1.href || "/shop"}
-                        onClick={(e) => handleCtaClick(e, slide.cta1.href, slide.cta1.label)}
-                        className="flex items-center gap-2 px-5 sm:px-6 py-3 sm:py-3.5 bg-accent hover:bg-accent-600 text-white font-bold text-sm sm:text-base rounded-xl shadow-lg hover:shadow-glow transition-all duration-300 group cursor-pointer"
-                      >
-                        {slide.cta1.label}
-                        <FiArrowRight className="group-hover:translate-x-1 transition-transform" />
-                      </a>
-                    )}
-                    {slide.cta2 && slide.cta2.label && !/buy\s*now|calculate\s*savings/i.test(slide.cta2.label) && (
-                      <a
-                        href={slide.cta2.href || "/shop"}
-                        onClick={(e) => handleCtaClick(e, slide.cta2.href || "/shop", slide.cta2.label)}
-                        className="flex items-center gap-2 px-5 sm:px-6 py-3 sm:py-3.5 bg-white/15 hover:bg-white/25 backdrop-blur-sm text-white font-semibold text-sm sm:text-base rounded-xl border border-white/30 transition-all duration-300"
-                      >
-                        {slide.cta2.label}
-                      </a>
-                    )}
+                    {slide.cta1 && slide.cta1.label && (() => {
+                      const target = resolveCtaTarget(slide.cta1.href, slide.cta1.label);
+                      const cls = "flex items-center gap-2 px-5 sm:px-6 py-3 sm:py-3.5 bg-accent hover:bg-accent-600 text-white font-bold text-sm sm:text-base rounded-xl shadow-lg hover:shadow-glow transition-all duration-300 group cursor-pointer";
+                      if (target.type === "internal") {
+                        return (
+                          <Link to={target.to} className={cls}>
+                            {slide.cta1.label}
+                            <FiArrowRight className="group-hover:translate-x-1 transition-transform" />
+                          </Link>
+                        );
+                      }
+                      if (target.type === "hash") {
+                        return (
+                          <a href={target.href} onClick={(e) => handleHashClick(e, target.href)} className={cls}>
+                            {slide.cta1.label}
+                            <FiArrowRight className="group-hover:translate-x-1 transition-transform" />
+                          </a>
+                        );
+                      }
+                      return (
+                        <a href={target.href} target="_blank" rel="noopener noreferrer" className={cls}>
+                          {slide.cta1.label}
+                          <FiArrowRight className="group-hover:translate-x-1 transition-transform" />
+                        </a>
+                      );
+                    })()}
+                    {slide.cta2 && slide.cta2.label && !/buy\s*now|calculate\s*savings/i.test(slide.cta2.label) && (() => {
+                      const target = resolveCtaTarget(slide.cta2.href || "/shop", slide.cta2.label);
+                      const cls = "flex items-center gap-2 px-5 sm:px-6 py-3 sm:py-3.5 bg-white/15 hover:bg-white/25 backdrop-blur-sm text-white font-semibold text-sm sm:text-base rounded-xl border border-white/30 transition-all duration-300";
+                      if (target.type === "internal") {
+                        return <Link to={target.to} className={cls}>{slide.cta2.label}</Link>;
+                      }
+                      if (target.type === "hash") {
+                        return <a href={target.href} onClick={(e) => handleHashClick(e, target.href)} className={cls}>{slide.cta2.label}</a>;
+                      }
+                      return <a href={target.href} target="_blank" rel="noopener noreferrer" className={cls}>{slide.cta2.label}</a>;
+                    })()}
                   </motion.div>
 
                   {/* Trust badges */}

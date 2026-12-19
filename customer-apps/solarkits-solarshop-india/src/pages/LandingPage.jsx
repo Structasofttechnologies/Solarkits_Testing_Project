@@ -9,6 +9,7 @@ import TestimonialsSection from "./landing/TestimonialsSection";
 import CtaBanner from "./landing/CtaBanner";
 import FooterSection from "./landing/FooterSection";
 import { getWebsiteLandingContent } from "../services/websiteContentService";
+import Seo from "../components/Seo";
 
 // Ticker / Marquee bar — trusted brands
 const DEFAULT_TICKER = [
@@ -85,8 +86,6 @@ export default function LandingPage() {
   const [dynamicContent, setDynamicContent] = useState(null);
 
   useEffect(() => {
-    document.title = "SolarKits India — Buy Certified Solar Kits Online";
-
     getWebsiteLandingContent()
       .then((data) => {
         if (data) {
@@ -98,11 +97,24 @@ export default function LandingPage() {
 
   return (
     <div style={{ fontFamily: "'Inter', 'Outfit', system-ui, sans-serif", background: "#fff", color: "#0f172a" }}>
+      <Seo
+        title="SolarKits India — Buy Certified Solar Kits Online"
+        description="India's premier platform for certified, pre-engineered On-Grid, Off-Grid, and Hybrid solar kits ready for homes, businesses, and EPCs across India."
+        path="/"
+      />
       {/* Fixed Navigation */}
       <Navbar />
 
       {/* Hero — Full viewport */}
       <HeroSection heroConfig={dynamicContent?.hero} />
+
+      <div style={{ textAlign: "center", padding: "28px 16px 8px", background: "#ffffff" }}>
+        <h1 style={{ margin: 0, fontSize: "clamp(1.5rem, 4vw, 2.2rem)", fontWeight: 800, color: "#0f172a" }}
+
+        >
+          Solar Combo Kits, Inverters & BOS Hardware in India
+        </h1>
+      </div>
 
       {/* Scrolling ticker below hero */}
       <TickerBar tickerItems={dynamicContent?.ticker?.items} />

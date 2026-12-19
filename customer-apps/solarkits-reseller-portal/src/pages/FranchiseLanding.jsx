@@ -16,6 +16,7 @@ import KitCompareDrawer from "../components/storefront/KitCompareDrawer";
 import MobileStickyBar from "../components/storefront/MobileStickyBar";
 
 import { SOLARKITS_DATA } from "../data/solarkitsData";
+import Seo from "../components/Seo";
 
 export default function FranchiseLanding() {
   // Dynamic Landing Content State
@@ -102,12 +103,24 @@ export default function FranchiseLanding() {
 
   return (
     <div className="min-h-screen bg-white font-sans text-slate-900 selection:bg-[#F49222] selection:text-white">
+      <Seo
+        title="SolarKits Franchise — B2B Ready-to-Sell Solar Kits & Territory Partner Program"
+        description="Become a SolarKits Franchise Partner in India. Source complete, ready-to-sell On-Grid, Off-Grid, and Hybrid solar kits with PM Surya Ghar DCR compliance, B2B wholesale margins, and exclusive territory rights."
+        path="/"
+      />
 
       {/* Fixed Navigation Header */}
       <Navbar onOpenLeadModal={handleOpenLeadModal} />
 
       {/* 1. Hero Section */}
       <HeroSection onOpenLeadModal={handleOpenLeadModal} videoConfig={dynamicContent?.video} />
+
+      {/* Primary Page H1 */}
+      <section className="bg-white px-4 pt-2 pb-4 text-center">
+        <h1 className="mx-auto max-w-4xl text-xl sm:text-3xl font-black tracking-tight text-slate-900">
+          B2B Ready-to-Sell Solar Kits &amp; Franchise Partner Network in India
+        </h1>
+      </section>
 
       {/* 11. Store Availability Checker */}
       <StoreAvailabilityChecker

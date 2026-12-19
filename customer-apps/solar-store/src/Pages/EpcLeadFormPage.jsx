@@ -1,10 +1,16 @@
 import Navbar from "./landingPage/Navbar";
 import EpcBulkLeadForm from "../Components/EpcBulkLeadForm";
+import Seo from "../Components/Seo";
 import { FiLayers, FiShield, FiTruck, FiPhoneCall } from "react-icons/fi";
 
 export default function EpcLeadFormPage() {
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col">
+      <Seo
+        title="EPC Onboarding & Bulk Solar Kit Inquiry | SolarKits"
+        description="Submit your EPC company details and bulk solar kit requirement for B2B wholesale pricing and pan-India dispatch."
+        path="/epc-lead-form"
+      />
       <Navbar />
       <main className="flex-1 py-10 px-4 sm:px-6 lg:px-8 flex items-center justify-center">
         <div className="w-full max-w-5xl rounded-3xl bg-gradient-to-r from-primary-600 via-primary-500 to-navy-800 px-6 py-8 md:p-10 shadow-2xl text-white">
