@@ -1333,6 +1333,7 @@ exports.inward_material = async (req, res) => {
         console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
       }
     }
+    try { require('../../../utils/syncVersion.util').bump(['orders', 'notifications']); } catch {}
 
     return res.status(200).json({
       status: 'success',
@@ -1833,6 +1834,7 @@ exports.send_customer_otp = async (req, res) => {
         console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
       }
     }
+    try { require('../../../utils/syncVersion.util').bump(['orders', 'notifications']); } catch {}
 
     return res.status(200).json({
       status: 'success',
@@ -2210,6 +2212,7 @@ exports.send_for_delivery = async (req, res) => {
         console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
       }
     }
+    try { require('../../../utils/syncVersion.util').bump(['orders', 'notifications']); } catch {}
 
     return res.status(200).json({
       status: 'success',
@@ -2251,6 +2254,7 @@ exports.toggle_ungroup = async (req, res) => {
         console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
       }
     }
+    try { require('../../../utils/syncVersion.util').bump(['orders', 'notifications']); } catch {}
 
     return res.status(200).json({
       status: 'success',
@@ -2309,6 +2313,7 @@ exports.account_remove_epc = async (req, res) => {
         console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
       }
     }
+    try { require('../../../utils/syncVersion.util').bump(['orders', 'notifications']); } catch {}
 
     return res.status(200).json({
       status: 'success',
@@ -2377,6 +2382,7 @@ exports.verify_epc_payment = async (req, res) => {
         console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
       }
     }
+    try { require('../../../utils/syncVersion.util').bump(['orders', 'notifications']); } catch {}
 
     return res.status(200).json({
       status: 'success',
@@ -2511,6 +2517,7 @@ exports.dispatch_for_delivery = async (req, res) => {
         console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
       }
     }
+    try { require('../../../utils/syncVersion.util').bump(['orders', 'notifications']); } catch {}
 
     return res.status(200).json({
       status: 'success',
@@ -2616,6 +2623,7 @@ exports.record_inward_discrepancy = async (req, res) => {
         console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
       }
     }
+    try { require('../../../utils/syncVersion.util').bump(['orders', 'notifications']); } catch {}
 
     return res.status(200).json({
       status: 'success',
@@ -2681,6 +2689,7 @@ exports.update_supply_status = async (req, res) => {
         console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
       }
     }
+    try { require('../../../utils/syncVersion.util').bump(['orders', 'notifications']); } catch {}
 
     return res.status(200).json({
       status: 'success',
@@ -2799,6 +2808,7 @@ exports.update_kit_assembly = async (req, res) => {
         console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
       }
     }
+    try { require('../../../utils/syncVersion.util').bump(['orders', 'notifications']); } catch {}
 
     return res.status(200).json({
       status: 'success',
@@ -2910,6 +2920,7 @@ exports.allocate_preassembled_kit = async (req, res) => {
         console.warn('[Send for Delivery] EpcOrder status sync warning:', epcSyncErr.message);
       }
     }
+    try { require('../../../utils/syncVersion.util').bump(['orders', 'notifications']); } catch {}
 
     return res.status(200).json({
       status: 'success',

@@ -334,13 +334,36 @@ export default function AddToCartLeads() {
                   </button>
                 </div>
                 <div className="space-y-1.5">
-                  {(detailData?.linked_offers || []).map((o) => (
-                    <div key={o._id} className="flex items-center justify-between text-[11px] bg-surface px-2.5 py-1.5 rounded-lg border border-emerald-200/70">
-                      <span className="font-mono font-bold text-primary">{o.coupon_code}</span>
-                      <span>{o.discount_type === "percent" ? `${o.discount_value}%` : `₹${o.discount_value}`} OFF</span>
-                      <span className="uppercase font-bold text-emerald-700">{o.status || "active"}</span>
-                    </div>
-                  ))}
+                  {(detailData?.linked_offers || []).map((o) => {
+                    const cs = o.claim_status || "sent";
+                    const badgeClass =
+                      cs === "claimed"
+                        ? "bg-emerald-100 text-emerald-700"
+                        : cs === "accepted"
+                        ? "bg-purple-100 text-purple-700"
+                        : cs === "expired"
+                        ? "bg-amber-100 text-amber-700"
+                        : cs === "disabled"
+                        ? "bg-slate-100 text-slate-600"
+                        : "bg-blue-100 text-blue-700";
+                    const badgeLabel =
+                      cs === "claimed"
+                        ? "Order Placed / Claimed"
+                        : cs === "accepted"
+                        ? "Accepted by EPC (In Cart)"
+                        : cs === "expired"
+                        ? "Expired"
+                        : cs === "disabled"
+                        ? "Disabled"
+                        : "Sent (Waiting for Accept)";
+                    return (
+                      <div key={o._id} className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-surface px-2.5 py-1.5 rounded-lg border border-emerald-200/70">
+                        <span className="font-mono font-bold text-primary">{o.coupon_code}</span>
+                        <span>{o.discount_type === "percent" ? `${o.discount_value}%` : `₹${o.discount_value}`} OFF</span>
+                        <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${badgeClass}`}>{badgeLabel}</span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -499,6 +522,11 @@ export default function AddToCartLeads() {
                       <span className={offerResult.delivery_status.email?.sent ? "text-emerald-700" : "text-amber-700"}>
                         Email: {offerResult.delivery_status.email?.sent ? "Sent ✓" : `Skipped (${offerResult.delivery_status.email?.reason || "failed"})`}
                       </span>
+                      {offerResult.delivery_status.platform_profile && (
+                        <span className={offerResult.delivery_status.platform_profile?.sent ? "text-emerald-700" : "text-amber-700"}>
+                          EPC Profile: {offerResult.delivery_status.platform_profile?.sent ? "Sent ✓" : `Skipped (${offerResult.delivery_status.platform_profile?.reason || "failed"})`}
+                        </span>
+                      )}
                     </div>
                   )}
                 </div>

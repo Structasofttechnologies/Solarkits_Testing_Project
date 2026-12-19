@@ -1297,6 +1297,7 @@ const createDeliveryTrip = async (payload, adminUser = null) => {
     }
   }
 
+  try { require('../../../utils/syncVersion.util').bump(['orders', 'notifications']); } catch {}
   return deliveryOrder;
 };
 
@@ -1465,6 +1466,7 @@ const updateStopPod = async (deliveryId, stopNumber, podData, adminUser = null) 
     verificationPatch,
     markDelivered: stop.order_model === 'epc_orders',
   });
+  try { require('../../../utils/syncVersion.util').bump(['orders', 'notifications']); } catch {}
 
   // Check if ALL stops have been confirmed
   const allStopsConfirmed = delivery.stops.every(s => s.stop_status === 'pod_confirmed');

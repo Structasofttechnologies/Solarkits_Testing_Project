@@ -24,6 +24,7 @@ import {
   FiCreditCard
 } from "react-icons/fi";
 import { useNavigate } from "react-router-dom";
+import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 import { setAlert } from "@/features/alert.slice";
 import Button from "@/Components/Button";
 import Dialog from "@/Components/Dialog";
@@ -108,9 +109,9 @@ export default function EpcTeamUsers() {
   });
 
   // Fetch team users, activated districts & EPC Admin Overview
-  const fetchData = async () => {
+  const fetchData = async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       const [usersRes, profileRes, overviewRes] = await Promise.all([
         axiosInstance.get(`${API_URL}/india/v1/shop/epc/users`, {
           withCredentials: true,
@@ -138,21 +139,27 @@ export default function EpcTeamUsers() {
       }
     } catch (err) {
       console.error("Failed to fetch team users:", err);
-      dispatch(
-        setAlert({
-          type: "error",
-          message:
-            err.response?.data?.message || "Failed to load team users.",
-        })
-      );
+      if (!silent) {
+        dispatch(
+          setAlert({
+            type: "error",
+            message:
+              err.response?.data?.message || "Failed to load team users.",
+          })
+        );
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
     fetchData();
   }, []);
+
+  useSmartAutoRefresh(["epcs", "warehouses", "kyc", "accounts", "kits"], () => {
+    fetchData(true);
+  });
 
   // Warehouse checkbox toggle (auto-assigns warehouse's district & state)
   const handleWarehouseToggle = (wh) => {

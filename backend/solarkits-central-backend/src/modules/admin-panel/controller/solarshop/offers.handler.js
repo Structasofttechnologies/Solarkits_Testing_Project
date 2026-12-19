@@ -65,6 +65,146 @@ const computeEffectiveStatus = (offer) => {
   return 'active';
 };
 
+const computeClaimStatus = (offer, epcId = null) => {
+  const eff = computeEffectiveStatus(offer);
+  const epcIdStr = epcId ? String(epcId) : null;
+  const claims = Array.isArray(offer?.claim_history) ? offer.claim_history : [];
+  const accepts = Array.isArray(offer?.accepted_history) ? offer.accepted_history : [];
+  const redeemedIds = Array.isArray(offer?.redeemed_epc_ids) ? offer.redeemed_epc_ids.map(String) : [];
+
+  const matchingClaims = epcIdStr ? claims.filter((ch) => String(ch.epc_id) === epcIdStr) : claims;
+  const latestClaim = matchingClaims.length > 0 ? matchingClaims[matchingClaims.length - 1] : null;
+  const matchingAccepts = epcIdStr ? accepts.filter((ah) => String(ah.epc_id) === epcIdStr) : accepts;
+  const latestAccept = matchingAccepts.length > 0 ? matchingAccepts[matchingAccepts.length - 1] : null;
+
+  const isClaimed = epcIdStr
+    ? (Boolean(latestClaim) || redeemedIds.includes(epcIdStr))
+    : (Boolean(latestClaim) || Number(offer?.total_used_count || 0) > 0 || redeemedIds.length > 0);
+
+  const claimStatus = isClaimed
+    ? 'claimed'
+    : eff === 'expired'
+    ? 'expired'
+    : eff === 'disabled'
+    ? 'disabled'
+    : latestAccept
+    ? 'accepted'
+    : 'sent';
+
+  return {
+    effective_status: eff,
+    claim_status: claimStatus,
+    is_claimed: isClaimed,
+    is_accepted: Boolean(latestAccept),
+    accepted_at: latestAccept?.accepted_at || null,
+    claimed_at: latestClaim?.claimed_at || null,
+    claimed_order_number: latestClaim?.order_number || null
+  };
+};
+
+const DEFAULT_PERSONAL_OFFER_CHANNELS = ['email', 'whatsapp', 'platform_profile'];
+
+const normalizePersonalOfferChannels = (rawChannels) => {
+  if (!Array.isArray(rawChannels)) return [...DEFAULT_PERSONAL_OFFER_CHANNELS];
+  const valid = new Set(['email', 'whatsapp', 'platform_profile']);
+  return Array.from(new Set(rawChannels.filter((c) => valid.has(c))));
+};
+
+const dispatchPersonalOfferNotifications = async ({
+  offer,
+  epcId,
+  leadId = null,
+  targetPhone = '',
+  targetEmail = '',
+  recipientName = '',
+  send_channels
+}) => {
+  const channels = normalizePersonalOfferChannels(send_channels);
+  const code = offer.coupon_code;
+  const endDate = offer.end_date ? new Date(offer.end_date) : new Date(Date.now() + 7 * 86400000);
+  const discLabel = offer.discount_type === 'percent'
+    ? `${offer.discount_value}% OFF`
+    : `₹${Number(offer.discount_value || 0).toLocaleString('en-IN')} OFF`;
+  const whatsappText = `Your selected SOLARKITS products are waiting in your cart. We have a special offer available for your selected kit. Use coupon code ${code} before ${endDate.toLocaleDateString('en-IN')} to avail the eligible discount. Visit your SOLARKITS Store to complete your order.`;
+
+  const deliveryStatus = {
+    whatsapp: { sent: false, reason: 'not_selected' },
+    email: { sent: false, reason: 'not_selected' },
+    platform_profile: { sent: false, reason: 'not_selected' }
+  };
+
+  if (channels.includes('platform_profile') && epcId) {
+    try {
+      const EpcNotification = require('../../models/india_solarshop_db/epc_notifications.schema');
+      await EpcNotification.create({
+        epc_id: epcId,
+        title: `Special Offer Unlocked: ${code}`,
+        message: whatsappText,
+        type: 'personal_cart_offer',
+        category: 'general',
+        priority: 'high',
+        action_label: 'Apply & Checkout',
+        action_path: `/checkout?coupon=${code}`,
+        metadata: { lead_id: leadId || offer.source_lead_id || null, offer_id: offer._id, coupon_code: code }
+      });
+      deliveryStatus.platform_profile = { sent: true };
+    } catch (notifErr) {
+      console.error('Personal offer in-app notification error:', notifErr.message);
+      deliveryStatus.platform_profile = { sent: false, reason: notifErr.message || 'notification_failed' };
+    }
+  }
+
+  if (channels.includes('whatsapp')) {
+    if (targetPhone) {
+      const { sendWhatsAppMessage } = require('../../../solarshop-india/utils/whatsapp');
+      deliveryStatus.whatsapp = await sendWhatsAppMessage(targetPhone, whatsappText)
+        .catch((e) => ({ sent: false, reason: e.message }));
+    } else {
+      deliveryStatus.whatsapp = { sent: false, reason: 'no_phone_on_lead' };
+    }
+  }
+
+  if (channels.includes('email')) {
+    if (targetEmail) {
+      try {
+        const { createSmtpTransporter, getOtpFromHeader } = require('../../../../utils/smtpTransporter');
+        const transporter = createSmtpTransporter();
+        await transporter.sendMail({
+          from: getOtpFromHeader('SolarKits Offers'),
+          to: targetEmail,
+          subject: `Special Personal Solar Offer Unlocked: ${code} (${discLabel})`,
+          text: whatsappText,
+          html: `
+            <div style="font-family: 'Segoe UI', sans-serif; background:#f8fafc; padding:24px; color:#0f172a;">
+              <div style="max-width:540px; margin:0 auto; background:#fff; border-radius:14px; border:1px solid #e2e8f0; overflow:hidden;">
+                <div style="background:#1e3a8a; color:#fff; padding:20px 24px;">
+                  <h2 style="margin:0; font-size:20px;">SolarKits — Exclusive EPC Offer</h2>
+                  <p style="margin:4px 0 0; font-size:12px; color:#cbd5e1;">Personalized discount for ${recipientName || 'your account'}</p>
+                </div>
+                <div style="padding:24px;">
+                  <p style="font-size:14px; line-height:1.6;">${whatsappText}</p>
+                  <div style="margin:18px 0; padding:14px; border-radius:10px; background:#eff6ff; border:1px dashed #3b82f6; text-align:center;">
+                    <div style="font-size:11px; color:#475569; text-transform:uppercase; font-weight:700;">Your Personal Coupon Code</div>
+                    <div style="font-size:26px; font-weight:900; color:#1d4ed8; letter-spacing:3px; margin-top:4px;">${code}</div>
+                    <div style="font-size:12px; color:#059669; font-weight:700; margin-top:4px;">${discLabel} • Valid till ${endDate.toLocaleDateString('en-IN')}</div>
+                  </div>
+                </div>
+              </div>
+            </div>`
+        });
+        deliveryStatus.email = { sent: true, email: targetEmail };
+      } catch (mailErr) {
+        console.error('Personal offer email error:', mailErr.message);
+        deliveryStatus.email = { sent: false, reason: mailErr.message || 'smtp_failed' };
+      }
+    } else {
+      deliveryStatus.email = { sent: false, reason: 'no_email_on_lead' };
+    }
+  }
+
+  return { whatsappText, deliveryStatus, channels };
+};
+
 const evaluateCouponEligibility = async ({
   coupon_code,
   epc_id = null,
@@ -364,6 +504,7 @@ const evaluateCouponEligibility = async ({
     coupon_code: normalizedCode,
     offer_id: offer._id,
     offer_type: offer.offer_type,
+    is_personal_epc_offer: Boolean(offer.is_personal_epc_offer),
     campaign_id: offer.campaign_id || null,
     offer_name: offer.offer_name,
     discount_type: offer.discount_type,
@@ -577,6 +718,8 @@ async function resolveCouponConflictOrOverride(offerData, req, excludeId = null)
 const create_offer = async (req, res) => {
   try {
     const offerData = { ...req.body };
+    const requestedSendChannels = offerData.send_channels;
+    delete offerData.send_channels;
     if (!offerData.offer_name || !offerData.offer_type || offerData.discount_value === undefined || !offerData.start_date || !offerData.end_date) {
       return res.status(400).json({ status: 'error', message: 'Name, type, discount value, start date, and end date are required.' });
     }
@@ -642,8 +785,52 @@ const create_offer = async (req, res) => {
     }
 
     const newOffer = await OfferMaster.create(offerData);
+    let deliveryStatus = null;
+    let whatsappPreview = null;
     if (newOffer.is_personal_epc_offer && Array.isArray(newOffer.target_epc_ids) && newOffer.target_epc_ids.length > 0) {
+      const dispatchChannels = normalizePersonalOfferChannels(requestedSendChannels);
       const StoreCartLead = require('../../models/india_solarshop_db/store_cart_leads.schema');
+      const matchingLeads = await StoreCartLead.find({
+        epc_id: { $in: newOffer.target_epc_ids },
+        deleted_at: null,
+        status: { $nin: ['order_converted', 'lost'] }
+      }).sort({ created_at: -1 }).lean().catch(() => []);
+
+      const leadByEpc = new Map();
+      matchingLeads.forEach((l) => {
+        const key = String(l.epc_id);
+        if (!leadByEpc.has(key)) leadByEpc.set(key, l);
+      });
+
+      if (!newOffer.source_lead_id && matchingLeads.length > 0) {
+        newOffer.source_lead_id = matchingLeads[0]._id;
+        await OfferMaster.updateOne({ _id: newOffer._id }, { $set: { source_lead_id: matchingLeads[0]._id } }).catch(() => {});
+      }
+
+      const targetEpcDocs = await SolarShopEpcAccount.find({ _id: { $in: newOffer.target_epc_ids } })
+        .select('name company_name whatsapp mobile email')
+        .lean()
+        .catch(() => []);
+      const targetEpcMap = new Map(targetEpcDocs.map((e) => [String(e._id), e]));
+
+      for (const targetEpcId of newOffer.target_epc_ids) {
+        const epcDoc = targetEpcMap.get(String(targetEpcId)) || null;
+        const leadDoc = leadByEpc.get(String(targetEpcId)) || null;
+        const dispatched = await dispatchPersonalOfferNotifications({
+          offer: newOffer,
+          epcId: targetEpcId,
+          leadId: leadDoc?._id || newOffer.source_lead_id || null,
+          targetPhone: epcDoc?.whatsapp || epcDoc?.mobile || leadDoc?.mobile || '',
+          targetEmail: epcDoc?.email || leadDoc?.email || '',
+          recipientName: epcDoc?.company_name || epcDoc?.name || leadDoc?.epc_company || leadDoc?.contact_person || '',
+          send_channels: dispatchChannels
+        });
+        if (!deliveryStatus) deliveryStatus = dispatched.deliveryStatus;
+        if (!whatsappPreview) whatsappPreview = dispatched.whatsappText;
+      }
+
+      const followUpChannel = dispatchChannels.includes('whatsapp') ? 'whatsapp' : (dispatchChannels.includes('email') ? 'email' : 'remark');
+      const discText = newOffer.discount_type === 'percent' ? `${newOffer.discount_value}%` : `₹${newOffer.discount_value}`;
       await StoreCartLead.updateMany(
         {
           epc_id: { $in: newOffer.target_epc_ids },
@@ -651,18 +838,27 @@ const create_offer = async (req, res) => {
           status: { $nin: ['order_converted', 'lost'] }
         },
         {
-          $set: { status: 'offer_sent', last_activity_at: new Date() },
+          $set: {
+            status: dispatchChannels.length > 0 ? 'offer_sent' : 'offer_created',
+            last_activity_at: new Date()
+          },
           $push: {
             linked_coupons: {
               offer_id: newOffer._id,
               coupon_code: newOffer.coupon_code,
               discount_type: newOffer.discount_type,
               discount_value: newOffer.discount_value,
-              sent_channels: ['offers_management'],
+              sent_via: dispatchChannels.length > 0 ? dispatchChannels : ['offers_management'],
               sent_at: new Date()
             },
+            followups: {
+              channel: followUpChannel,
+              remarks: `Sent personalized coupon ${newOffer.coupon_code} (${discText}) from Offers Management.${whatsappPreview ? ` Msg: ${whatsappPreview}` : ''}`,
+              created_by: req.user?.name || req.user?.email || 'Admin',
+              created_at: new Date()
+            },
             activity_history: {
-              event_type: 'offer_sent',
+              event_type: dispatchChannels.length > 0 ? 'offer_sent' : 'offer_created',
               summary: `Personal coupon ${newOffer.coupon_code} created & linked from Offers Management`,
               actor: req.user?.name || req.user?.email || 'Admin',
               timestamp: new Date()
@@ -673,7 +869,11 @@ const create_offer = async (req, res) => {
       syncVersion.bump('cart_leads');
     }
     syncVersion.bump('coupons');
-    return res.status(201).json({ status: 'success', data: newOffer });
+    return res.status(201).json({
+      status: 'success',
+      data: newOffer,
+      ...(deliveryStatus ? { delivery_status: deliveryStatus, whatsapp_preview: whatsappPreview } : {})
+    });
   } catch (error) {
     console.error("create_offer error:", error);
     return res.status(500).json({ status: 'error', message: error.message });
@@ -824,6 +1024,28 @@ const validate_coupon = async (req, res) => {
           { _id: result.offer_id },
           { $push: { accepted_history: { epc_id, accepted_at: new Date() } } }
         ).catch(() => {});
+        if (result.is_personal_epc_offer) {
+          try {
+            const epcInfo = await SolarShopEpcAccount.findById(epc_id).select('name email whatsapp').lean().catch(() => null);
+            const { sendAdminNotification } = require('../../services/admin.notification.service');
+            sendAdminNotification({
+              title: `EPC Accepted Coupon: ${result.coupon_code}`,
+              message: `${epcInfo?.name || 'An EPC'} applied coupon ${result.coupon_code} in their cart!`,
+              category: 'epc',
+              priority: 'high',
+              action_url: '/admin-panel/solar-shop/india/order-management-settings/offers?tab=particular_epc',
+              metadata: {
+                alert_type: 'EPC_COUPON_ACCEPTED',
+                epc_id: String(epc_id),
+                epc_name: epcInfo?.name || '',
+                coupon_code: result.coupon_code
+              }
+            }).catch(() => {});
+          } catch {}
+        }
+      }
+      if (result.is_personal_epc_offer) {
+        syncVersion.bump('cart_leads');
       }
       syncVersion.bump('coupons');
     }
@@ -1128,10 +1350,7 @@ const get_live_epc_carts = async (req, res) => {
           return true;
         })
         .map((o) => {
-          const eff = computeEffectiveStatus(o);
-          const epcClaims = (o.claim_history || []).filter((ch) => String(ch.epc_id) === String(epc._id));
-          const isClaimed = epcClaims.length > 0 || (o.redeemed_epc_ids || []).map(String).includes(String(epc._id));
-          const epcAccept = (o.accepted_history || []).find((ah) => String(ah.epc_id) === String(epc._id));
+          const st = computeClaimStatus(o, epc._id);
           return {
             _id: o._id,
             offer_name: o.offer_name,
@@ -1140,15 +1359,17 @@ const get_live_epc_carts = async (req, res) => {
             discount_value: o.discount_value,
             start_date: o.start_date,
             end_date: o.end_date,
-            effective_status: eff,
-            is_accepted: Boolean(epcAccept),
-            accepted_at: epcAccept?.accepted_at || null,
-            is_claimed: isClaimed,
-            claimed_at: epcClaims[0]?.claimed_at || null,
-            order_number: epcClaims[0]?.order_number || null
+            effective_status: st.effective_status,
+            claim_status: st.claim_status,
+            is_accepted: st.is_accepted,
+            accepted_at: st.accepted_at,
+            is_claimed: st.is_claimed,
+            claimed_at: st.claimed_at,
+            order_number: st.claimed_order_number
           };
         });
 
+      const hasActivePersonalOffer = epcPersonalOffers.some((o) => ['sent', 'accepted'].includes(o.claim_status));
       const cartSubtotal = cartItems.reduce((sum, it) => sum + Number(it.line_total || 0), 0);
 
       rows.push({
@@ -1166,6 +1387,7 @@ const get_live_epc_carts = async (req, res) => {
         total_qty: cartItems.reduce((sum, it) => sum + Number(it.qty || 0), 0),
         order_count: epcOrderCount,
         is_rule_eligible: matchesParticularEpcRule(epcOrderCount, activeRule),
+        has_active_personal_offer: hasActivePersonalOffer,
         updated_at: c.updated_at || c.created_at,
         sent_coupons: epcPersonalOffers
       });
@@ -1199,29 +1421,17 @@ const get_particular_epc_coupons = async (req, res) => {
     const kitMap = new Map(kits.map((k) => [String(k._id), k]));
 
     const rows = offers.map((o) => {
-      const eff = computeEffectiveStatus(o);
+      const st = computeClaimStatus(o);
       const targetEpcs = (o.target_epc_ids || []).map((id) => epcMap.get(String(id))).filter(Boolean);
       const targetKits = (o.products_applicable || []).map((id) => kitMap.get(String(id))).filter(Boolean);
-      const latestClaim = (o.claim_history || [])[o.claim_history.length - 1] || null;
-      const latestAccept = (o.accepted_history || [])[o.accepted_history.length - 1] || null;
-      const isClaimed = Boolean(latestClaim) || Number(o.total_used_count || 0) > 0;
-      const claimStatus = isClaimed
-        ? 'claimed'
-        : eff === 'expired'
-        ? 'expired'
-        : eff === 'disabled'
-        ? 'disabled'
-        : latestAccept
-        ? 'accepted'
-        : 'sent';
 
       return {
         ...o,
-        effective_status: eff,
-        claim_status: claimStatus,
-        accepted_at: latestAccept?.accepted_at || null,
-        claimed_at: latestClaim?.claimed_at || null,
-        claimed_order_number: latestClaim?.order_number || null,
+        effective_status: st.effective_status,
+        claim_status: st.claim_status,
+        accepted_at: st.accepted_at,
+        claimed_at: st.claimed_at,
+        claimed_order_number: st.claimed_order_number,
         target_epcs: targetEpcs,
         target_kits: targetKits
       };
@@ -1437,7 +1647,7 @@ const get_offer_tab_counts = async (req, res) => {
       OfferMaster.find({
         deleted_at: null,
         is_personal_epc_offer: true
-      }).select('target_epc_ids products_applicable claim_history redeemed_epc_ids').lean(),
+      }).select('target_epc_ids products_applicable status is_active start_date end_date accepted_history claim_history redeemed_epc_ids total_used_count').lean(),
       getActiveParticularEpcRule()
     ]);
 
@@ -1477,10 +1687,9 @@ const get_offer_tab_counts = async (req, res) => {
       const hasMatchingOffer = personalOffers.some((po) => {
         if (!(po.target_epc_ids || []).map(String).includes(uid)) return false;
         const offerKits = (po.products_applicable || []).map(String);
-        if (offerKits.length > 0 && cartKitIds.size > 0) {
-          return offerKits.some((kid) => cartKitIds.has(kid));
-        }
-        return true;
+        const kitMatches = offerKits.length === 0 || cartKitIds.size === 0 || offerKits.some((kid) => cartKitIds.has(kid));
+        if (!kitMatches) return false;
+        return ['sent', 'accepted'].includes(computeClaimStatus(po, uid).claim_status);
       });
       return !hasMatchingOffer;
     }).length;
@@ -1671,6 +1880,10 @@ module.exports = {
   get_particular_epc_coupons,
   get_particular_epc_rule,
   update_particular_epc_rule,
+  getActiveParticularEpcRule,
+  matchesParticularEpcRule,
+  computeClaimStatus,
+  dispatchPersonalOfferNotifications,
   get_profile_steps,
   update_profile_steps,
   add_profile_question,

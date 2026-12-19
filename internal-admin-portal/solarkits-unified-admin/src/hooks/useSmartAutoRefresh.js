@@ -1,17 +1,24 @@
 import { useEffect, useRef } from "react";
 import axios from "axios";
 
-// Shared per-tab SSE connection manager (zero polling, instant push updates)
+// Shared per-tab SSE connection manager (instant push updates + fallback poll only when SSE is disconnected)
 const subscribers = new Set();
 let eventSource = null;
 let latestVersions = null;
 let reconnectTimer = null;
+let fallbackPollTimer = null;
+let notifyFlushTimer = null;
+const pendingChangedScopes = new Set();
 
 function getBackendApiBase() {
   return (import.meta.env.VITE_BACKEND_URL || "http://localhost:5000") + "/api";
 }
 
-function notifySubscribers(changedScopes, versions) {
+function flushNotifySubscribers() {
+  notifyFlushTimer = null;
+  if (pendingChangedScopes.size === 0) return;
+  const changedScopes = Array.from(pendingChangedScopes);
+  pendingChangedScopes.clear();
   subscribers.forEach((sub) => {
     const matches = sub.scopes.some((s) => changedScopes.includes(s));
     if (matches) {
@@ -20,9 +27,35 @@ function notifySubscribers(changedScopes, versions) {
   });
 }
 
+function notifySubscribers(changedScopes) {
+  (changedScopes || []).forEach((s) => {
+    if (s) pendingChangedScopes.add(s);
+  });
+  if (!notifyFlushTimer && pendingChangedScopes.size > 0) {
+    notifyFlushTimer = setTimeout(flushNotifySubscribers, 120);
+  }
+}
+
+function startFallbackPoll() {
+  if (fallbackPollTimer || subscribers.size === 0) return;
+  fallbackPollTimer = setInterval(() => {
+    if (subscribers.size === 0) {
+      clearInterval(fallbackPollTimer);
+      fallbackPollTimer = null;
+      return;
+    }
+    if (eventSource && eventSource.readyState === EventSource.OPEN) return;
+    catchUpOnVisible();
+  }, 15000);
+}
+
 function ensureConnection() {
-  if (typeof window === "undefined" || typeof EventSource === "undefined") return;
+  if (typeof window === "undefined" || typeof EventSource === "undefined") {
+    startFallbackPoll();
+    return;
+  }
   if (subscribers.size === 0) return;
+  startFallbackPoll();
   if (eventSource && eventSource.readyState !== EventSource.CLOSED) return;
 
   const baseApi = getBackendApiBase();
@@ -140,6 +173,15 @@ export default function useSmartAutoRefresh(scopes = [], onChanged) {
           clearTimeout(reconnectTimer);
           reconnectTimer = null;
         }
+        if (fallbackPollTimer) {
+          clearInterval(fallbackPollTimer);
+          fallbackPollTimer = null;
+        }
+        if (notifyFlushTimer) {
+          clearTimeout(notifyFlushTimer);
+          notifyFlushTimer = null;
+        }
+        pendingChangedScopes.clear();
         if (eventSource) {
           eventSource.close();
           eventSource = null;

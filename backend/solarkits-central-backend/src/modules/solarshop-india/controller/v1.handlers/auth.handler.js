@@ -1517,6 +1517,16 @@ const get_me = async (req, res) => {
             }
         }
 
+        let pendingGstCount = 0;
+        if (user.company_id) {
+            pendingGstCount = await EpcCompanyGst.countDocuments({
+                company_id: user.company_id,
+                verification_status: 'pending_admin',
+                deleted_at: null
+            }).catch(() => 0);
+        }
+        const hasPendingGst = pendingGstCount > 0 || user.gst_verification_status === 'pending_admin';
+
         // ✅ SUCCESS
         return res.json({
             success: true,
@@ -1536,6 +1546,8 @@ const get_me = async (req, res) => {
                 gstin: resolvedGstin,
                 is_gstin_active: Boolean(user.is_gstin_active),
                 gst_verification_status: user.gst_verification_status || 'unverified',
+                pending_gst_count: pendingGstCount,
+                has_pending_gst: hasPendingGst,
                 gstNumbers,
                 gstCount,
                 state_name: stateDoc ? stateDoc.name : user.state_name,

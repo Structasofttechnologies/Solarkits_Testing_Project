@@ -237,19 +237,81 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
       );
 
       if (!stateMatches || (!hasValidDistrictForState && epcRegisteredDistrict)) {
+        const targetDist = hasValidDistrictForState ? selectedDistrict : epcRegisteredDistrict;
+        const targetDistId = (targetDist?.id || targetDist?._id || "").toString();
+        const primaryDistId = (user?.primaryLocation?.district?.id || user?.primaryLocation?.district?._id || "").toString();
+        const defaultPin = targetDistId && targetDistId === primaryDistId
+          ? (user?.primaryLocation?.pincode || null)
+          : null;
         dispatch(setSelectedLocation({
           selectedState: epcRegisteredState,
-          selectedDistrict: hasValidDistrictForState ? selectedDistrict : epcRegisteredDistrict,
+          selectedDistrict: targetDist,
+          selectedPincode: defaultPin,
           source: "account"
         }));
       }
     } else if (user && user.primaryLocation && locationSource !== "account" && locationSource !== "manual") {
-      const { state, district } = user.primaryLocation;
+      const { state, district, pincode } = user.primaryLocation;
       if (state && district) {
-        dispatch(setSelectedLocation({ selectedState: state, selectedDistrict: district, source: "account" }));
+        dispatch(setSelectedLocation({ selectedState: state, selectedDistrict: district, selectedPincode: pincode || null, source: "account" }));
       }
     }
   }, [isEpcUser, epcRegisteredState, epcRegisteredDistrict, user, selectedState, selectedDistrict, locationSource, dispatch]);
+
+  // Keep account pincode synced: clear stale pincode from another state/district and auto-fill assigned district/warehouse pincode
+  useEffect(() => {
+    if (!isEpcUser && locationSource !== "account") return;
+    if (!activeSelDistId) return;
+    const primaryDistId = (user?.primaryLocation?.district?.id || user?.primaryLocation?.district?._id || "").toString();
+    const accountPin = activeSelDistId === primaryDistId ? (user?.primaryLocation?.pincode || null) : null;
+
+    if (!selectedPincode && accountPin) {
+      dispatch(setSelectedLocation({
+        selectedState,
+        selectedDistrict,
+        selectedPincode: accountPin,
+        source: locationSource || "account",
+      }));
+      return;
+    }
+
+    if (selectedPincode && accountPin && String(selectedPincode) === String(accountPin)) {
+      return;
+    }
+
+    let cancelled = false;
+    axios
+      .get(`${apiBase}/india/v1/geo/district-pincodes`, {
+        params: { district_id: activeSelDistId },
+        withCredentials: true,
+      })
+      .then((res) => {
+        if (cancelled) return;
+        const pins = (res.data?.pincodes || [])
+          .map((p) => (typeof p === "string" ? p : p?.pincode))
+          .filter(Boolean)
+          .map(String);
+        if (!selectedPincode && pins.length > 0) {
+          dispatch(setSelectedLocation({
+            selectedState,
+            selectedDistrict,
+            selectedPincode: accountPin && pins.includes(String(accountPin)) ? String(accountPin) : pins[0],
+            source: locationSource || "account",
+          }));
+        } else if (selectedPincode && pins.length > 0 && !pins.includes(String(selectedPincode))) {
+          dispatch(setSelectedLocation({
+            selectedState,
+            selectedDistrict,
+            selectedPincode: accountPin && pins.includes(String(accountPin)) ? String(accountPin) : pins[0],
+            source: locationSource || "account",
+          }));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isEpcUser, locationSource, activeSelDistId, selectedPincode, apiBase, selectedState, selectedDistrict, user?.primaryLocation?.district?.id, user?.primaryLocation?.district?._id, user?.primaryLocation?.pincode, dispatch]);
 
   // Auto-open region/pincode selector up to 2 times until user manually sets or logs in
   const hasPromptedRef = useRef(false);
@@ -314,7 +376,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
             const preferredDist = (isEpcUser && epcRegisteredDistrict)
               ? (response.data.districts.find(d => (d.id || d._id) === (epcRegisteredDistrict.id || epcRegisteredDistrict._id)) || response.data.districts[0])
               : response.data.districts[0];
-            dispatch(setSelectedLocation({ selectedState, selectedDistrict: preferredDist }));
+            dispatch(setSelectedLocation({ selectedState, selectedDistrict: preferredDist, selectedPincode: null }));
           }
         }
       } catch (error) {
@@ -468,9 +530,10 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
     };
   }, [isAuthenticated, user, apiBase, isEpcAdminOrOwner]);
 
-  useSmartAutoRefresh(["epcs", "notifications", "orders"], () => {
+  useSmartAutoRefresh(["epcs", "kyc", "warehouses", "notifications", "orders", "coupons", "accounts"], () => {
     if (isAuthenticated && user) {
       window.dispatchEvent(new Event("epc-notifications-refresh"));
+      window.dispatchEvent(new Event("epc-profile-updated"));
     }
   });
 
@@ -615,7 +678,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
               );
             }
 
-            const isPendingAdmin = user?.gst_verification_status === "pending_admin" || isValidGstStr(user?.gstin);
+            const isPendingAdmin = Boolean(user?.has_pending_gst) || user?.gst_verification_status === "pending_admin" || isValidGstStr(user?.gstin);
             return (
               <button
                 type="button"

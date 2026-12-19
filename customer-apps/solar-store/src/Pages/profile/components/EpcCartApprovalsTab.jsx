@@ -24,7 +24,7 @@ export default function EpcCartApprovalsTab() {
     }
   };
 
-  useSmartAutoRefresh(["epcs", "orders"], () => {
+  useSmartAutoRefresh(["epcs", "orders", "notifications", "warehouses", "accounts"], () => {
     loadApprovals(true);
   });
 
@@ -44,7 +44,7 @@ export default function EpcCartApprovalsTab() {
         remarks: trimmedRemarks || "Approved by EPC Admin",
         validity_hours: validityHours,
       });
-      await loadApprovals();
+      await loadApprovals(true);
     } catch (err) {
       alert(err.response?.data?.message || "Failed to review request");
     }
@@ -98,12 +98,13 @@ export default function EpcCartApprovalsTab() {
                     <FiEye size={13} /> View Cart &amp; Rates
                   </button>
                   <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold uppercase ${
+                    req.status === "converted" ? "bg-indigo-100 text-indigo-700" :
                     req.status === "approved" ? "bg-emerald-100 text-emerald-700" :
                     req.status === "rejected" || req.status === "expired" ? "bg-red-100 text-red-700" :
                     "bg-amber-100 text-amber-700"
                   }`}>
-                    {req.status === "approved" ? <FiCheckCircle size={12} /> : req.status === "rejected" ? <FiXCircle size={12} /> : <FiClock size={12} />}
-                    {req.status}
+                    {req.status === "converted" || req.status === "approved" ? <FiCheckCircle size={12} /> : req.status === "rejected" ? <FiXCircle size={12} /> : <FiClock size={12} />}
+                    {req.status === "converted" ? "Payment Done" : req.status}
                   </span>
                 </div>
               </div>
@@ -125,20 +126,65 @@ export default function EpcCartApprovalsTab() {
                 </div>
               )}
 
-              {req.status === "approved" && (
-                <div className="flex items-center justify-between pt-2 border-t border-border text-xs">
-                  <span className="text-text-secondary">
-                    Valid until: {req.expires_at ? new Date(req.expires_at).toLocaleString() : "—"}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/checkout?approval_id=${req._id}`)}
-                    className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl bg-primary text-white text-xs font-bold cursor-pointer"
-                  >
-                    Proceed to Payment <FiArrowRight size={12} />
-                  </button>
-                </div>
-              )}
+              {req.status === "converted" && (() => {
+                const paidByAdmin = req.converted_by_role === "epc_admin";
+                const actorLabel = paidByAdmin ? "EPC Admin" : "Staff";
+                const actorName = req.converted_by_name ? ` (${req.converted_by_name})` : "";
+                return (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border text-xs">
+                    <div className="space-y-0.5">
+                      <span className="inline-flex items-center gap-1.5 font-bold text-indigo-700 dark:text-indigo-300">
+                        <FiCheckCircle size={13} />
+                        Checkout &amp; payment completed by {actorLabel}{actorName}
+                        {req.converted_order_number ? ` • Order #${req.converted_order_number}` : ""}
+                      </span>
+                      {req.converted_at && (
+                        <div className="text-[11px] text-text-muted">
+                          Completed on: {new Date(req.converted_at).toLocaleString("en-IN")}
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      disabled
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-300 text-xs font-bold cursor-not-allowed opacity-80"
+                    >
+                      <FiCheckCircle size={12} />
+                      {paidByAdmin ? "Payment Done by EPC Admin" : "Payment Done by Staff"}
+                    </button>
+                  </div>
+                );
+              })()}
+
+              {req.status === "approved" && (() => {
+                const isExpired = req.expires_at && new Date(req.expires_at) < new Date();
+                return (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border text-xs">
+                    <span className={isExpired ? "text-red-600 font-semibold" : "text-text-secondary"}>
+                      {isExpired
+                        ? `Expired on: ${new Date(req.expires_at).toLocaleString()}`
+                        : `Valid until: ${req.expires_at ? new Date(req.expires_at).toLocaleString() : "—"}`}
+                    </span>
+                    {isExpired ? (
+                      <button
+                        type="button"
+                        disabled
+                        className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-300 text-xs font-bold cursor-not-allowed opacity-80"
+                      >
+                        Approval Expired
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/checkout?approval_id=${req._id}`)}
+                        className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl bg-primary text-white text-xs font-bold cursor-pointer"
+                      >
+                        Proceed to Payment <FiArrowRight size={12} />
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           ))}
         </div>
@@ -281,6 +327,21 @@ export default function EpcCartApprovalsTab() {
               </div>
 
               {/* Modal Footer Actions */}
+              {inspectReq.status === "converted" && (
+                <div className="px-5 py-3.5 border-t border-border bg-indigo-50/70 dark:bg-indigo-950/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-bold text-indigo-700 dark:text-indigo-300">
+                    <FiCheckCircle size={14} />
+                    Checkout &amp; payment completed by{" "}
+                    {inspectReq.converted_by_role === "epc_admin" ? "EPC Admin" : "Staff"}
+                    {inspectReq.converted_by_name ? ` (${inspectReq.converted_by_name})` : ""}
+                    {inspectReq.converted_order_number ? ` • Order #${inspectReq.converted_order_number}` : ""}
+                  </span>
+                  <span className="text-[11px] text-text-muted">
+                    {inspectReq.converted_at ? new Date(inspectReq.converted_at).toLocaleString("en-IN") : ""}
+                  </span>
+                </div>
+              )}
+
               {inspectReq.status === "pending" && (
                 <div className="px-5 py-3.5 border-t border-border bg-surface-hover/50 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                   <input

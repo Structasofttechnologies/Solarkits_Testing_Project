@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useSelector } from "react-redux";
 import { useLocation, useNavigate } from "react-router-dom";
 import axiosInstance from "@/utils/axiosInstance";
@@ -79,7 +79,7 @@ export default function ProjectOrderStatus() {
         setFeedbackSuccess("Field quality feedback submitted successfully! Thank you.");
         setTimeout(() => {
           setFeedbackModalOrder(null);
-          fetchOrders();
+          fetchOrders(true);
         }, 1500);
       } else {
         setFeedbackError(res.data?.message || "Failed to submit feedback.");
@@ -143,22 +143,26 @@ export default function ProjectOrderStatus() {
   });
   const [iciciVanDetails, setIciciVanDetails] = useState(null);
 
-  useEffect(() => {
-    const rawApiUrl = import.meta.env.VITE_API_URL || "http://localhost:5000";
-    const apiBase = rawApiUrl.replace(/\/api\/?$/, "");
-    fetch(`${apiBase}/api/payment-config/bank-account`)
-      .then((r) => r.json())
-      .then((d) => {
-        if (d?.status === "success" && d?.data?.account_number) {
-          setCompanyBankDetails({
-            account_name: d.data.account_holder_name || "SUNNOVATIVE SOLAR ENERGY SOLUTION PRIVATE LIMITED",
-            bank_name: d.data.bank_name || "ICICI Bank",
-            account_number: d.data.account_number,
-            ifsc_code: d.data.ifsc_code || "ICICI0006248",
-          });
-        }
-      })
-      .catch(() => {});
+  const bankDetailsLoadedRef = useRef(false);
+  const fetchCompanyBankDetails = useCallback(async () => {
+    if (bankDetailsLoadedRef.current) return;
+    bankDetailsLoadedRef.current = true;
+    try {
+      const rawApiUrl = import.meta.env.VITE_API_URL || "http://localhost:5000";
+      const apiBase = rawApiUrl.replace(/\/api\/?$/, "");
+      const r = await fetch(`${apiBase}/api/payment-config/bank-account`);
+      const d = await r.json();
+      if (d?.status === "success" && d?.data?.account_number) {
+        setCompanyBankDetails({
+          account_name: d.data.account_holder_name || "SUNNOVATIVE SOLAR ENERGY SOLUTION PRIVATE LIMITED",
+          bank_name: d.data.bank_name || "ICICI Bank",
+          account_number: d.data.account_number,
+          ifsc_code: d.data.ifsc_code || "ICICI0006248",
+        });
+      }
+    } catch {
+      bankDetailsLoadedRef.current = false;
+    }
   }, []);
   const [vanLoading, setVanLoading] = useState(false);
   const [copiedModalField, setCopiedModalField] = useState(null);
@@ -280,7 +284,7 @@ export default function ProjectOrderStatus() {
         setBuyerPodFile(null);
         setBuyerPodNotes("");
         await handleOpenDeliveryDocs(docModalOrder);
-        fetchOrders();
+        fetchOrders(true);
       } else {
         setDocError(res.data?.message || "Failed to upload POD proof.");
       }
@@ -313,7 +317,7 @@ export default function ProjectOrderStatus() {
       if (res.data?.success) {
         setBuyerDamageFile(null);
         await handleOpenDeliveryDocs(docModalOrder);
-        fetchOrders();
+        fetchOrders(true);
       } else {
         setDocError(res.data?.message || "Failed to save inspection checklist.");
       }
@@ -378,52 +382,79 @@ export default function ProjectOrderStatus() {
 
   // PO Allocations state
   const [poAllocations, setPoAllocations] = useState([]);
-  const [poLoading, setPoLoading] = useState(false);
+  const [poLoading, setPoLoading] = useState(true);
+  const [isRefreshingOrders, setIsRefreshingOrders] = useState(false);
+  const [isRefreshingPos, setIsRefreshingPos] = useState(false);
+  const ordersReqSeqRef = useRef(0);
+  const poReqSeqRef = useRef(0);
+  const hasLoadedOrdersRef = useRef(false);
+  const hasLoadedPosRef = useRef(false);
   const [mainTab, setMainTab] = useState("direct"); // "direct" | "po_allocations"
   const [selectedPoForUpload, setSelectedPoForUpload] = useState(null);
   const [poReceiptFile, setPoReceiptFile] = useState(null);
   const [poUploading, setPoUploading] = useState(false);
   const [poUploadMsg, setPoUploadMsg] = useState("");
 
-  // Fetch orders
-  const fetchOrders = async () => {
-    setLoading(true);
+  // Fetch orders (supports silent background refresh so UI never blanks out)
+  const fetchOrders = useCallback(async (silent = false) => {
+    const reqSeq = ++ordersReqSeqRef.current;
+    const isSilent = silent || hasLoadedOrdersRef.current;
+    if (isSilent) setIsRefreshingOrders(true);
+    else setLoading(true);
     try {
       const res = await axiosInstance.get("/india/v1/shop/orders");
+      if (reqSeq !== ordersReqSeqRef.current) return [];
       if (res.data?.success) {
         const fetched = res.data.data || [];
         setOrders(fetched);
+        setErrorMsg("");
+        hasLoadedOrdersRef.current = true;
         return fetched;
       } else {
-        setErrorMsg("Failed to load orders.");
+        if (!isSilent) setErrorMsg("Failed to load orders.");
         return [];
       }
     } catch (err) {
+      if (reqSeq !== ordersReqSeqRef.current) return [];
       console.error("Failed to load orders:", err);
-      setErrorMsg(err.response?.data?.message || "Error fetching order list. Please try again.");
+      if (!isSilent) {
+        setErrorMsg(err.response?.data?.message || "Error fetching order list. Please try again.");
+      }
       return [];
     } finally {
-      setLoading(false);
+      if (reqSeq === ordersReqSeqRef.current) {
+        setLoading(false);
+        setIsRefreshingOrders(false);
+      }
     }
-  };
+  }, []);
 
-  const fetchPoAllocations = async () => {
-    setPoLoading(true);
+  const fetchPoAllocations = useCallback(async (silent = false) => {
+    const reqSeq = ++poReqSeqRef.current;
+    const isSilent = silent || hasLoadedPosRef.current;
+    if (isSilent) setIsRefreshingPos(true);
+    else setPoLoading(true);
     try {
       const res = await axiosInstance.get("/india/v1/shop/po-allocations");
+      if (reqSeq !== poReqSeqRef.current) return [];
       if (res.data?.success || res.data?.status === "success") {
         const fetched = res.data.data || [];
         setPoAllocations(fetched);
+        hasLoadedPosRef.current = true;
         return fetched;
       }
       return [];
     } catch (err) {
+      if (reqSeq !== poReqSeqRef.current) return [];
       console.error("Failed to load PO allocations:", err);
       return [];
     } finally {
-      setPoLoading(false);
+      if (reqSeq === poReqSeqRef.current) {
+        setPoLoading(false);
+        setIsRefreshingPos(false);
+      }
     }
-  };
+  }, []);
 
   const handlePoReceiptUpload = async (poId) => {
     if (!poReceiptFile) {
@@ -441,7 +472,7 @@ export default function ProjectOrderStatus() {
       if (res.data?.success || res.data?.status === "success") {
         setSelectedPoForUpload(null);
         setPoReceiptFile(null);
-        fetchPoAllocations();
+        fetchPoAllocations(true);
       } else {
         setPoUploadMsg(res.data?.message || "Failed to upload receipt.");
       }
@@ -453,7 +484,7 @@ export default function ProjectOrderStatus() {
   };
 
   useEffect(() => {
-    Promise.all([fetchOrders(), fetchPoAllocations()]).then(([directList, poList]) => {
+    Promise.all([fetchOrders(false), fetchPoAllocations(false)]).then(([directList, poList]) => {
       const params = new URLSearchParams(location.search);
       if (!params.get("tab")) {
         if ((!directList || directList.length === 0) && (poList && poList.length > 0)) {
@@ -461,45 +492,52 @@ export default function ProjectOrderStatus() {
         }
       }
     });
-    fetchStates();
+  }, [fetchOrders, fetchPoAllocations]);
 
-    // Listen for ICICI real-time payment credits to auto-refresh order statuses
+  // Listen for ICICI real-time payment credits scoped to the logged-in EPC buyer
+  const currentEpcId = String(user?.id || user?._id || user?.account_id || "");
+  useEffect(() => {
+    if (!currentEpcId) return;
     const rawApiUrl = import.meta.env.VITE_API_URL || "http://localhost:5000";
     const baseUrl = rawApiUrl.replace(/\/api\/?$/, "").replace(/\/+$/, "");
-    const streamUrl = `${baseUrl}/api/v1/payments/icici/stream?role=epc`;
+    const streamUrl = `${baseUrl}/api/v1/payments/icici/stream?role=epc&epcId=${encodeURIComponent(currentEpcId)}`;
     const es = new EventSource(streamUrl);
 
     es.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data);
         if (data.type === "ICICI_PAYMENT_CREDITED") {
-          console.log("⚡ Auto-refreshing orders due to ICICI payment credit:", data);
-          fetchOrders();
-          fetchPoAllocations();
+          fetchOrders(true);
+          fetchPoAllocations(true);
         }
-      } catch (err) {
-        console.error(err);
+      } catch {
+        // ignore malformed SSE packet
       }
     };
 
     return () => es.close();
-  }, []);
+  }, [currentEpcId, fetchOrders, fetchPoAllocations]);
 
-  useSmartAutoRefresh(["orders"], () => {
-    fetchOrders();
-    fetchPoAllocations();
-  }, 10000);
+  // Live silent auto-refresh whenever orders, POs, payments, delivery, warehouses, or account status change
+  useSmartAutoRefresh(["orders", "epcs", "warehouses", "accounts", "notifications"], () => {
+    fetchOrders(true);
+    fetchPoAllocations(true);
+  });
 
-  const fetchStates = async () => {
+  const statesLoadedRef = useRef(false);
+  const fetchStates = useCallback(async () => {
+    if (statesLoadedRef.current) return;
+    statesLoadedRef.current = true;
     try {
       const response = await axiosInstance.get(`/india/v1/geo/states`);
       if (response.data?.states) {
         setStatesList(response.data.states);
       }
     } catch (error) {
+      statesLoadedRef.current = false;
       console.error("Error fetching states:", error);
     }
-  };
+  }, []);
 
   // Open Re-submit Payment Modal
   const handleOpenResubmit = (order) => {
@@ -558,7 +596,7 @@ export default function ProjectOrderStatus() {
 
       if (res.data?.success) {
         setResubmittingOrder(null);
-        fetchOrders();
+        fetchOrders(true);
       } else {
         setResubmitError(res.data?.message || "Failed to re-submit payment proof.");
       }
@@ -606,6 +644,7 @@ export default function ProjectOrderStatus() {
     const remPct = order.payment_milestones?.remaining_percentage ?? (order.payment_milestones?.milestones?.find(m => m.milestone_number === 2)?.percentage || (100 - (order.payment_milestones?.advance_percentage || 30)));
     const remaining = order.payment_milestones?.remaining_amount || Math.round((totalOrderAmt || 0) * (remPct / 100));
     setMilestonePaymentModalOrder(order);
+    fetchCompanyBankDetails();
     setMilestoneUtr("");
     setMilestoneAmount(String(remaining));
     setMilestoneDate(new Date().toISOString().slice(0, 10));
@@ -752,8 +791,8 @@ export default function ProjectOrderStatus() {
 
       if (res.data?.success) {
         setMilestonePaymentModalOrder(null);
-        fetchOrders();
-        fetchPoAllocations();
+        fetchOrders(true);
+        fetchPoAllocations(true);
       } else {
         setMilestoneError(res.data?.message || "Failed to submit milestone payment.");
       }
@@ -838,12 +877,12 @@ export default function ProjectOrderStatus() {
 
         <button
           onClick={() => {
-            fetchOrders();
-            fetchPoAllocations();
+            fetchOrders(true);
+            fetchPoAllocations(true);
           }}
           className="inline-flex items-center gap-2 px-3.5 py-2 bg-surface hover:bg-surface-hover border border-border rounded-xl text-xs font-bold text-text-primary transition-colors shadow-sm self-start cursor-pointer"
         >
-          <BsArrowRepeat className={(loading || poLoading) ? "animate-spin text-primary" : ""} /> Refresh
+          <BsArrowRepeat className={(loading || poLoading || isRefreshingOrders || isRefreshingPos) ? "animate-spin text-primary" : ""} /> Refresh
         </button>
       </div>
 

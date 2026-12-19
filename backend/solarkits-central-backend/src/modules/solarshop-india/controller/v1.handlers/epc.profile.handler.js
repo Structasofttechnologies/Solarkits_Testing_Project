@@ -513,6 +513,7 @@ const onboard_state_gst = async (req, res) => {
         companyId = company._id;
       }
       account.company_id = companyId;
+      await account.save();
     } else {
       const company = await EpcCompany.findById(companyId);
       if (company) {
@@ -525,14 +526,8 @@ const onboard_state_gst = async (req, res) => {
       }
     }
 
-    // Do NOT auto-verify: submit as pending_admin for Admin review
-    if (!account.gstin) {
-      account.gstin = formattedGst;
-      account.is_gstin_active = false;
-      account.gst_verification_status = 'pending_admin';
-      account.gst_verification_context = 'multi_state_profile';
-      await account.save();
-    }
+    // Keep multi-state GST submissions strictly in EpcCompanyGst (avoid duplicating onto EpcAccount as a second signup/pending row)
+    // promoteToVerifiedEpc will populate account.gstin & mark verified_admin once Admin approves.
 
     // Upsert GST record as pending_admin
     const gstRecord = await EpcCompanyGst.findOneAndUpdate(
@@ -568,6 +563,7 @@ const onboard_state_gst = async (req, res) => {
       console.warn('[onboard_state_gst] Admin notification notice:', notifErr.message);
     }
 
+    syncVersion.bump(['epcs', 'kyc', 'notifications', 'accounts']);
     return res.status(200).json({
       success: true,
       pending_admin: true,
@@ -759,6 +755,7 @@ const add_epc_office = async (req, res) => {
       });
     }
 
+    syncVersion.bump(['epcs', 'accounts']);
     return res.status(201).json({
       success: true,
       message: `Office for ${districtDoc.name} added successfully${markAsHomeOffice ? ' (Tagged as State Home Office)' : ''}!`,
@@ -891,6 +888,7 @@ const update_epc_office = async (req, res) => {
       });
     }
 
+    syncVersion.bump(['epcs', 'accounts']);
     return res.status(200).json({
       success: true,
       message: 'Office updated successfully',
@@ -973,6 +971,7 @@ const set_home_office = async (req, res) => {
       });
     }
 
+    syncVersion.bump(['epcs', 'accounts']);
     return res.status(200).json({
       success: true,
       message: `${office.office_name} (${office.district_name}) tagged as Primary Home Office for ${office.state_name}!`,
@@ -1059,6 +1058,7 @@ const delete_epc_office = async (req, res) => {
       }
     }
 
+    syncVersion.bump(['epcs', 'accounts']);
     return res.status(200).json({
       success: true,
       message: 'Office deleted successfully'
@@ -1333,7 +1333,7 @@ const create_epc_user = async (req, res) => {
     });
 
     const formattedUser = await attachDistrictsToUsers(newUser.toObject());
-    syncVersion.bump('epcs');
+    syncVersion.bump(['epcs', 'accounts']);
 
     return res.status(201).json({
       success: true,
@@ -1435,7 +1435,7 @@ const update_epc_user = async (req, res) => {
     await userToUpdate.save();
 
     const formattedUser = await attachDistrictsToUsers(userToUpdate.toObject());
-    syncVersion.bump('epcs');
+    syncVersion.bump(['epcs', 'accounts']);
 
     return res.status(200).json({
       success: true,
@@ -1481,6 +1481,7 @@ const delete_epc_user = async (req, res) => {
     userToDelete.deleted_at = new Date();
     await userToDelete.save();
 
+    syncVersion.bump(['epcs', 'accounts']);
     return res.status(200).json({
       success: true,
       message: 'User removed successfully'
@@ -1825,6 +1826,7 @@ const mark_epc_notifications_read = async (req, res) => {
       filter._id = notification_id;
     }
     await EpcNotification.updateMany(filter, { $set: { is_read: true, read_at: new Date() } });
+    syncVersion.bump('notifications');
     return res.status(200).json({ success: true, message: 'Notifications marked as read' });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message || 'Failed to mark notifications read' });
