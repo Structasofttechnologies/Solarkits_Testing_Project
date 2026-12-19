@@ -20,6 +20,7 @@ const {
   InventoryReservation,
   TrialKitOrder,
   TrialKitInventory,
+  EpcQuote,
 } = require('../../models/india_solarshop_db');
 const { getCanonicalComboKits } = require('../../services/kit.lifecycle.service');
 const EpcCompanyGst = require('../../../solarshop-india/models/india_core_db/epc_company_gst.schema');
@@ -102,6 +103,7 @@ const get_operational_dashboard = async (req, res) => {
       franchiseLeads,
       trialOrders,
       trialStocks,
+      directEpcQuotes,
     ] = await Promise.all([
       GeoLevel1.find({ is_active: true, $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }] }).select('_id name').lean().catch(() => []),
       FranchiseeCluster.find({ deleted_at: null }).select('_id cluster_name state_id district_ids warehouse_id is_active').lean().catch(() => []),
@@ -123,13 +125,14 @@ const get_operational_dashboard = async (req, res) => {
       EpcCompanyGst ? EpcCompanyGst.countDocuments({ deleted_at: null, verification_status: 'pending_admin' }).catch(() => 0) : Promise.resolve(0),
       EpcWarehouse ? EpcWarehouse.countDocuments({ deleted_at: null, gst_verification_status: 'pending', gstin: { $nin: [null, ''] } }).catch(() => 0) : Promise.resolve(0),
       WebsiteEpcLead ? WebsiteEpcLead.countDocuments({ deleted_at: null, status: { $nin: ['onboarded', 'converted'] } }).catch(() => 0) : Promise.resolve(0),
-      FpoOrder ? FpoOrder.find({ status: { $nin: ['COMPLETED', 'DELIVERED', 'CANCELLED', 'REJECTED', 'REFUNDED'] } }).select('is_loose status').lean().catch(() => []) : Promise.resolve([]),
+      FpoOrder ? FpoOrder.find({ status: { $nin: ['COMPLETED', 'DELIVERED', 'CANCELLED', 'REJECTED', 'REFUNDED'] } }).select('is_loose status created_at expires_at updated_at').lean().catch(() => []) : Promise.resolve([]),
       PoRefundRequest ? PoRefundRequest.countDocuments({ status: 'pending' }).catch(() => 0) : Promise.resolve(0),
       DeliveryOrder ? DeliveryOrder.countDocuments({ status: { $nin: ['delivered', 'completed', 'cancelled'] } }).catch(() => 0) : Promise.resolve(0),
       ResellerPayoutRequest ? ResellerPayoutRequest.countDocuments({ status: 'pending' }).catch(() => 0) : Promise.resolve(0),
       FranchiseLead ? FranchiseLead.countDocuments({ deleted_at: null, status: { $nin: ['converted', 'rejected', 'closed'] } }).catch(() => 0) : Promise.resolve(0),
       TrialKitOrder ? TrialKitOrder.countDocuments({ deleted_at: null, status: { $nin: ['delivered', 'completed', 'cancelled'] } }).catch(() => 0) : Promise.resolve(0),
       TrialKitInventory ? TrialKitInventory.find({ deleted_at: null }).select('available_qty qty').lean().catch(() => []) : Promise.resolve([]),
+      EpcQuote ? EpcQuote.find({ deleted_at: null }).select('_id quote_number status valid_until created_at updated_at').lean().catch(() => []) : Promise.resolve([]),
     ]);
 
     // Filter datasets by global operational filters (Warehouse -> State -> District)
@@ -470,8 +473,46 @@ const get_operational_dashboard = async (req, res) => {
     });
 
     // Connected Tab-by-Tab Operations Matrix (all SolarShop sidebar tabs, 100% dynamic)
-    const pendingPoFpoCount = fpoOrders.filter((o) => !o.is_loose).length;
-    const pendingLooseFpoCount = fpoOrders.filter((o) => o.is_loose).length;
+    const nowMs = Date.now();
+    const cutoff48hMs = nowMs - 48 * 60 * 60 * 1000;
+    const cutoff7dMs = nowMs - 7 * 24 * 60 * 60 * 1000;
+    const summarizeAging = (rows = [], getExpiryDate) => {
+      let newCount = 0;
+      let oldCount = 0;
+      let overdueCount = 0;
+      rows.forEach((row) => {
+        const createdMs = row?.created_at ? new Date(row.created_at).getTime() : 0;
+        const expVal = getExpiryDate ? getExpiryDate(row) : null;
+        const expMs = expVal ? new Date(expVal).getTime() : 0;
+        if ((expMs > 0 && expMs < nowMs) || (!expMs && createdMs > 0 && createdMs < cutoff7dMs)) {
+          overdueCount += 1;
+        } else if (createdMs >= cutoff48hMs) {
+          newCount += 1;
+        } else {
+          oldCount += 1;
+        }
+      });
+      return {
+        total: rows.length,
+        new_count: newCount,
+        old_count: oldCount,
+        overdue_count: overdueCount,
+      };
+    };
+
+    const poFpoRows = fpoOrders.filter((o) => !o.is_loose);
+    const looseFpoRows = fpoOrders.filter((o) => o.is_loose);
+    const pendingPoFpoCount = poFpoRows.length;
+    const pendingLooseFpoCount = looseFpoRows.length;
+    const poAging = summarizeAging(poFpoRows, (o) => o.expires_at);
+    const looseAging = summarizeAging(looseFpoRows, (o) => o.expires_at);
+    const pendingDirectQuotes = (directEpcQuotes || []).filter(
+      (q) => !['converted', 'expired', 'lost', 'revised'].includes(String(q.status || '').toLowerCase())
+    );
+    const convertedDirectQuotesCount = (directEpcQuotes || []).filter(
+      (q) => String(q.status || '').toLowerCase() === 'converted'
+    ).length;
+    const quoteAging = summarizeAging(pendingDirectQuotes, (q) => q.valid_until);
     const incompleteKitsCount = kitShowcase.filter((k) => k.readiness_status !== 'Ready to Showcase').length;
     const pendingWhCount = warehouseReadiness.filter((w) => w.status !== 'Active & Ready').length;
     const tabOperationsMatrix = [
@@ -508,7 +549,10 @@ const get_operational_dashboard = async (req, res) => {
         active_count: pendingPoFpoCount,
         pending_count: pendingPoFpoCount + poRefunds + kpis.pending_quotations,
         incomplete_count: poRefunds,
-        detail: `${pendingPoFpoCount} POs • ${poRefunds} Refunds • ${kpis.pending_quotations} Quotes`,
+        new_count: poAging.new_count,
+        old_count: poAging.old_count,
+        overdue_count: poAging.overdue_count,
+        detail: `${pendingPoFpoCount} POs (${poAging.new_count} New • ${poAging.old_count} Old • ${poAging.overdue_count} Overdue) • ${poRefunds} Refunds • ${kpis.pending_quotations} Quotes`,
         route: 'po-orders'
       },
       {
@@ -517,7 +561,10 @@ const get_operational_dashboard = async (req, res) => {
         active_count: pendingLooseFpoCount,
         pending_count: pendingLooseFpoCount + pendingPaymentOrders.length,
         incomplete_count: pendingPaymentOrders.length,
-        detail: `${pendingLooseFpoCount} Loose • ${pendingPaymentOrders.length} Payment Pending`,
+        new_count: looseAging.new_count,
+        old_count: looseAging.old_count,
+        overdue_count: looseAging.overdue_count,
+        detail: `${pendingLooseFpoCount} Loose (${looseAging.new_count} New • ${looseAging.old_count} Old • ${looseAging.overdue_count} Overdue) • ${pendingPaymentOrders.length} Payment Pending`,
         route: 'loose-orders'
       },
       {
@@ -528,6 +575,18 @@ const get_operational_dashboard = async (req, res) => {
         incomplete_count: pendingPaymentOrders.length,
         detail: `${kpis.pending_orders} Pending Orders • ${filteredOrders.length} Total`,
         route: 'epc-orders'
+      },
+      {
+        key: 'epc_quotes',
+        label: 'EPC Quote Management',
+        active_count: convertedDirectQuotesCount,
+        pending_count: pendingDirectQuotes.length,
+        incomplete_count: quoteAging.overdue_count,
+        new_count: quoteAging.new_count,
+        old_count: quoteAging.old_count,
+        overdue_count: quoteAging.overdue_count,
+        detail: `${pendingDirectQuotes.length} Open Quotes (${quoteAging.new_count} New • ${quoteAging.old_count} Old • ${quoteAging.overdue_count} Overdue) • ${convertedDirectQuotesCount} Converted`,
+        route: 'quote-settings/po-quotes'
       },
       {
         key: 'delivery_management',

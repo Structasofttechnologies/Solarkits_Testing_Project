@@ -262,7 +262,11 @@ const buildWaTrackingVars = ({
         isTest
       });
       const qIdx = fullSigned.indexOf('?');
-      waButtonQueries[idx] = qIdx >= 0 ? fullSigned.slice(qIdx + 1) : '';
+      const metaBaseUrl = String(btn.meta_url || btn.url || '');
+      const hasQmarkInMeta = metaBaseUrl.includes('?{{1}}');
+      waButtonQueries[idx] = qIdx >= 0
+        ? (hasQmarkInMeta ? fullSigned.slice(qIdx + 1) : fullSigned.slice(qIdx))
+        : '';
     });
   }
 
@@ -1100,6 +1104,7 @@ const recordCtaClick = async (query = {}, req = {}) => {
   const isTest = t === '1' || String(cid || '') === 'test';
   const ctaLabel = String(cta || slot || 'Action Button').trim().slice(0, 140);
   const ctaSlot = String(slot || 'link').trim().slice(0, 80);
+  const clickChannel = /^wa_/i.test(ctaSlot) ? 'whatsapp' : 'email';
 
   if (!isTest && cid && mongoose.Types.ObjectId.isValid(String(cid))) {
     const validRid = rid && mongoose.Types.ObjectId.isValid(String(rid)) ? rid : null;
@@ -1123,7 +1128,7 @@ const recordCtaClick = async (query = {}, req = {}) => {
         recipient_name: recipient?.name || null,
         recipient_email: recipient?.email || null,
         recipient_phone: recipient?.phone || null,
-        channel: 'email',
+        channel: clickChannel,
         cta_label: ctaLabel,
         cta_slot: ctaSlot,
         target_url: safeDest,
