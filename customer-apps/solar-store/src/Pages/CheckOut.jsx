@@ -118,13 +118,14 @@ useEffect(() => {
     .catch((err) => {
       if (cancelled) return;
       setApprovedCheckout(false);
+      const isAlreadyPaid = err.response?.data?.code === "APPROVAL_ALREADY_PAID";
       dispatch(
         setAlert({
-          type: "error",
+          type: isAlreadyPaid ? "info" : "error",
           message: err.response?.data?.message || "Cart approval is invalid or expired. Please re-submit for EPC Admin approval.",
         })
       );
-      navigate("/cart");
+      navigate(isAlreadyPaid ? "/profile?tab=cart_approvals" : "/cart");
     });
   return () => {
     cancelled = true;

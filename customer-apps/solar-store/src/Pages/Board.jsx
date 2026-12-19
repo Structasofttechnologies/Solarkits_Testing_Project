@@ -62,8 +62,8 @@ export default function Board() {
   const [showNewKitModal, setShowNewKitModal] = useState(false);
   const [newKitsList, setNewKitsList] = useState([]);
 
-  // Silent SSE auth refresh when EPC permissions, sub-user state, or warehouses change
-  useSmartAutoRefresh(["epcs", "warehouses"], () => {
+  // Silent SSE auth refresh when EPC permissions, KYC/GST, sub-user state, accounts, or warehouses change
+  useSmartAutoRefresh(["epcs", "kyc", "warehouses", "accounts"], () => {
     if (isAuthenticated) {
       dispatch(checkAuth());
     }
@@ -161,7 +161,7 @@ export default function Board() {
     };
   }, [isAuthenticated]);
 
-  useSmartAutoRefresh(["orders", "epcs", "warehouses", "quotes"], () => {
+  useSmartAutoRefresh(["orders", "epcs", "kyc", "warehouses", "quotes", "accounts"], () => {
     if (isAuthenticated) {
       window.dispatchEvent(new Event("epc-sidebar-counts-refresh"));
     }

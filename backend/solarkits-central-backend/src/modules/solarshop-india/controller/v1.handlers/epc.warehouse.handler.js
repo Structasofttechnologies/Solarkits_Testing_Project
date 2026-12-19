@@ -255,13 +255,13 @@ const add_epc_warehouse = async (req, res) => {
       pincode: String(pincode).trim(),
       full_address: full_address.trim(),
       gstin: cleanGstin,
-      gst_verification_status: 'verified',
+      gst_verification_status: 'pending',
       gst_registered_state: gstRegisteredState,
       gst_verification_history: [{
-        status: 'verified',
+        status: 'pending',
         gstin_snapshot: cleanGstin,
         registered_state: gstRegisteredState,
-        remarks: 'Auto-linked to already verified State GSTIN.',
+        remarks: 'New warehouse submitted with verified State GSTIN — pending Admin approval.',
         verified_by: account.name || account.email || 'EPC Admin',
         verified_at: new Date()
       }],
@@ -269,15 +269,34 @@ const add_epc_warehouse = async (req, res) => {
       mobile: String(mobile).trim(),
       email: String(email || '').trim().toLowerCase(),
       is_default: Boolean(is_default),
-      status: 'active',
+      status: 'pending_approval',
       created_by: account._id
     });
 
-    syncVersion.bump('warehouses');
+    try {
+      const { sendAdminNotification } = require('../../../admin-panel/services/admin.notification.service');
+      await sendAdminNotification({
+        title: `New Warehouse Verification: ${created.warehouse_name}`,
+        message: `${account.name || 'EPC Partner'} added warehouse "${created.warehouse_name}" (${cleanGstin}) in ${stateDoc.name}. Please verify and approve.`,
+        type: 'epc_warehouse_verification',
+        priority: 'normal',
+        meta: {
+          warehouse_id: String(created._id),
+          account_id: String(rootAccountId),
+          state_id: String(stateDoc._id),
+          gst_number: cleanGstin
+        }
+      });
+    } catch (notifErr) {
+      console.warn('[add_epc_warehouse] Admin notification notice:', notifErr.message);
+    }
+
+    syncVersion.bump(['warehouses', 'epcs', 'kyc', 'notifications', 'accounts']);
 
     return res.status(201).json({
       success: true,
-      message: 'Warehouse added and activated using your verified State GSTIN.',
+      pending_approval: true,
+      message: 'Warehouse submitted for Admin verification. It will become active once approved.',
       warehouse: created
     });
   } catch (err) {
@@ -304,11 +323,20 @@ const update_epc_warehouse = async (req, res) => {
     }
 
     const updates = req.body || {};
-    const sensitiveChanged =
-      (updates.gstin !== undefined && String(updates.gstin).trim().toUpperCase() !== wh.gstin) ||
-      (updates.full_address !== undefined && updates.full_address.trim() !== wh.full_address) ||
-      (updates.state_id !== undefined && String(updates.state_id) !== String(wh.state_id)) ||
-      (updates.pincode !== undefined && String(updates.pincode).trim() !== wh.pincode);
+    const detailsChanged =
+      (updates.gstin !== undefined && String(updates.gstin).trim().toUpperCase() !== String(wh.gstin || '').trim().toUpperCase()) ||
+      (updates.full_address !== undefined && String(updates.full_address).trim() !== String(wh.full_address || '').trim()) ||
+      (updates.state_id !== undefined && String(updates.state_id) !== String(wh.state_id || '')) ||
+      (updates.district_id !== undefined && String(updates.district_id || '') !== String(wh.district_id || '')) ||
+      (updates.pincode !== undefined && String(updates.pincode).trim() !== String(wh.pincode || '').trim()) ||
+      (updates.warehouse_name !== undefined && String(updates.warehouse_name).trim() !== String(wh.warehouse_name || '').trim()) ||
+      (updates.country !== undefined && String(updates.country).trim() !== String(wh.country || '').trim()) ||
+      (updates.city !== undefined && String(updates.city).trim() !== String(wh.city || '').trim()) ||
+      (updates.contact_person !== undefined && String(updates.contact_person).trim() !== String(wh.contact_person || '').trim()) ||
+      (updates.mobile !== undefined && String(updates.mobile).trim() !== String(wh.mobile || '').trim()) ||
+      (updates.email !== undefined && String(updates.email).trim().toLowerCase() !== String(wh.email || '').trim().toLowerCase());
+    const needsReverification =
+      detailsChanged || ['rejected', 'correction_requested'].includes(wh.gst_verification_status);
 
     if (updates.state_id && String(updates.state_id) !== String(wh.state_id)) {
       const stateDoc = await GeoLevel1.findById(updates.state_id).lean();
@@ -382,14 +410,14 @@ const update_epc_warehouse = async (req, res) => {
       wh.is_default = false;
     }
 
-    if (sensitiveChanged) {
+    if (needsReverification) {
       wh.gst_verification_status = 'pending';
       wh.status = 'pending_approval';
       wh.gst_verification_history.push({
         status: 'pending',
         gstin_snapshot: wh.gstin,
         registered_state: wh.gst_registered_state,
-        remarks: 'Warehouse details updated — submitted for re-verification.',
+        remarks: 'Warehouse details updated — submitted for Admin re-verification.',
         verified_by: account.name || account.email || 'EPC Admin',
         verified_at: new Date()
       });
@@ -398,11 +426,31 @@ const update_epc_warehouse = async (req, res) => {
     }
 
     await wh.save();
-    syncVersion.bump('warehouses');
+    if (needsReverification) {
+      try {
+        const { sendAdminNotification } = require('../../../admin-panel/services/admin.notification.service');
+        await sendAdminNotification({
+          title: `Warehouse Re-Verification: ${wh.warehouse_name}`,
+          message: `${account.name || 'EPC Partner'} updated warehouse "${wh.warehouse_name}" (${wh.gstin}) in ${wh.state_name}. Please review and approve again.`,
+          type: 'epc_warehouse_verification',
+          priority: 'normal',
+          meta: {
+            warehouse_id: String(wh._id),
+            account_id: String(rootAccountId),
+            state_id: String(wh.state_id),
+            gst_number: wh.gstin
+          }
+        });
+      } catch (notifErr) {
+        console.warn('[update_epc_warehouse] Admin notification notice:', notifErr.message);
+      }
+    }
+    syncVersion.bump(needsReverification ? ['warehouses', 'epcs', 'kyc', 'notifications', 'accounts'] : ['warehouses', 'epcs']);
     return res.status(200).json({
       success: true,
-      message: sensitiveChanged
-        ? 'Warehouse updated and sent for GST re-verification.'
+      pending_approval: needsReverification,
+      message: needsReverification
+        ? 'Warehouse updated and sent for Admin verification.'
         : 'Warehouse updated successfully.',
       warehouse: wh
     });
@@ -430,6 +478,7 @@ const set_default_epc_warehouse = async (req, res) => {
       { new: true }
     );
     if (!wh) return res.status(404).json({ success: false, message: 'Warehouse not found.' });
+    syncVersion.bump(['warehouses', 'epcs']);
     return res.status(200).json({ success: true, warehouse: wh });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
@@ -453,6 +502,7 @@ const delete_epc_warehouse = async (req, res) => {
       { new: true }
     );
     if (!wh) return res.status(404).json({ success: false, message: 'Warehouse not found.' });
+    syncVersion.bump(['warehouses', 'epcs']);
     return res.status(200).json({ success: true, message: 'Warehouse removed.' });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
@@ -625,7 +675,13 @@ const submit_cart_for_approval = async (req, res) => {
     // Prevent duplicate pending approval requests for the same user, state, warehouse & cart items
     const buildCartSignature = (items = []) =>
       (Array.isArray(items) ? items : [])
-        .map((it) => `${it.id || it._id || it.kitName || ''}:${Number(it.qty || it.quantity || 1)}`)
+        .map((it) => {
+          const id = String(it.id || it._id || it.kitName || '').trim();
+          const qty = Number(it.qty || it.quantity || 1);
+          const variant = String(it.variant_id ?? it.variantIndex ?? '').trim();
+          const tier = String(it.productTier || it.orderTier || '').trim().toLowerCase();
+          return `${id}:${qty}:${variant}:${tier}`;
+        })
         .sort()
         .join('|');
     const incomingSig = buildCartSignature(cart_snapshot);
@@ -746,6 +802,13 @@ const review_cart_approval = async (req, res) => {
       deleted_at: null
     });
     if (!approval) return res.status(404).json({ success: false, message: 'Approval request not found.' });
+    if (approval.status === 'converted' || approval.converted_order_id) {
+      return res.status(409).json({
+        success: false,
+        code: 'APPROVAL_ALREADY_PAID',
+        message: formatApprovalPaidMessage(approval)
+      });
+    }
 
     const shopSettings = await SolarShopSettings.findOne().select('epc_cart_approval_validity_hours').lean().catch(() => null);
     const defaultValidityHours = Number(shopSettings?.epc_cart_approval_validity_hours || 48);
@@ -804,6 +867,17 @@ const revalidate_approval_for_payment = async (req, res) => {
     });
     if (!approval) return res.status(404).json({ success: false, message: 'Approval not found.' });
 
+    if (approval.status === 'converted' || approval.converted_order_id) {
+      return res.status(409).json({
+        success: false,
+        code: 'APPROVAL_ALREADY_PAID',
+        converted_by_role: approval.converted_by_role || '',
+        converted_by_name: approval.converted_by_name || '',
+        converted_order_number: approval.converted_order_number || '',
+        converted_at: approval.converted_at || null,
+        message: formatApprovalPaidMessage(approval)
+      });
+    }
     if (approval.status !== 'approved') {
       return res.status(400).json({ success: false, message: `Approval is ${approval.status}, cannot proceed to payment.` });
     }
@@ -868,12 +942,103 @@ const admin_verify_epc_warehouse = async (req, res) => {
       verified_at: new Date()
     });
     await wh.save();
+    syncVersion.bump(['warehouses', 'epcs', 'kyc', 'notifications', 'accounts']);
 
     return res.status(200).json({ success: true, warehouse: wh });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }
 };
+
+function formatApprovalPaidMessage(approval) {
+  const actorLabel = approval?.converted_by_role === 'epc_admin' ? 'EPC Admin' : 'Staff';
+  const actorName = approval?.converted_by_name ? ` (${approval.converted_by_name})` : '';
+  const orderText = approval?.converted_order_number ? ` • Order #${approval.converted_order_number}` : '';
+  return `Checkout & payment already completed by ${actorLabel}${actorName}${orderText}.`;
+}
+
+async function markCartApprovalConverted({ approvalId, callerAccount, orderId = null, orderNumber = '' }) {
+  if (!approvalId || !mongoose.Types.ObjectId.isValid(String(approvalId)) || !callerAccount) return null;
+
+  const isSubUser = Boolean(callerAccount.parent_account_id);
+  const rootAccountId = isSubUser ? callerAccount.parent_account_id : callerAccount._id;
+  const isEpcAdmin = !isSubUser || callerAccount.role === 'admin' || callerAccount.role === 'owner';
+  const actorRole = isEpcAdmin ? 'epc_admin' : 'staff';
+  const actorName = callerAccount.name || callerAccount.email || (isEpcAdmin ? 'EPC Admin' : 'Staff');
+  const orderNo = String(orderNumber || '').trim();
+  const now = new Date();
+
+  const updated = await EpcCartApproval.findOneAndUpdate(
+    {
+      _id: approvalId,
+      parent_epc_id: rootAccountId,
+      status: 'approved',
+      deleted_at: null
+    },
+    {
+      $set: {
+        status: 'converted',
+        converted_order_id: orderId || null,
+        converted_order_number: orderNo,
+        converted_by_id: callerAccount._id,
+        converted_by_name: actorName,
+        converted_by_role: actorRole,
+        converted_at: now
+      },
+      $push: {
+        approval_history: {
+          action: 'converted',
+          actor_id: callerAccount._id,
+          actor_name: actorName,
+          remarks: `Checkout & payment completed by ${isEpcAdmin ? 'EPC Admin' : 'Staff'} (${actorName})${orderNo ? ` — Order #${orderNo}` : ''}`,
+          timestamp: now
+        }
+      }
+    },
+    { new: true }
+  );
+
+  if (!updated) return null;
+
+  try {
+    if (isEpcAdmin) {
+      if (updated.requested_by_id && String(updated.requested_by_id) !== String(callerAccount._id)) {
+        await EpcNotification.create({
+          epc_id: updated.requested_by_id,
+          title: `Payment Completed by EPC Admin`,
+          message: `EPC Admin (${actorName}) completed checkout & payment for your approved cart (${updated.warehouse_name}, ${updated.state_name})${orderNo ? ` • Order #${orderNo}` : ''}.`,
+          type: 'cart_approval_paid',
+          category: 'order',
+          priority: 'high',
+          action_label: 'View Approvals',
+          action_path: '/profile?tab=cart_approvals',
+          metadata: { approval_id: updated._id, order_id: orderId || null, order_number: orderNo, paid_by_role: 'epc_admin' }
+        });
+      }
+    } else {
+      await EpcNotification.create({
+        epc_id: rootAccountId,
+        title: `Staff Completed Checkout & Payment`,
+        message: `${actorName} completed checkout & payment for ${updated.warehouse_name} (${updated.state_name})${orderNo ? ` • Order #${orderNo}` : ''}.`,
+        type: 'cart_approval_paid',
+        category: 'order',
+        priority: 'high',
+        action_label: 'View Approvals',
+        action_path: '/profile?tab=cart_approvals',
+        metadata: { approval_id: updated._id, order_id: orderId || null, order_number: orderNo, paid_by_role: 'staff' }
+      });
+    }
+  } catch (notifErr) {
+    console.warn('markCartApprovalConverted notification warning:', notifErr.message);
+  }
+
+  syncVersion.bump('epcs');
+  syncVersion.bump('orders');
+  syncVersion.bump('notifications');
+  syncVersion.bump('warehouses');
+
+  return updated;
+}
 
 module.exports = {
   get_epc_warehouses,
@@ -887,6 +1052,8 @@ module.exports = {
   get_cart_approvals,
   review_cart_approval,
   revalidate_approval_for_payment,
+  formatApprovalPaidMessage,
+  markCartApprovalConverted,
   admin_list_epc_warehouses,
   admin_verify_epc_warehouse
 };

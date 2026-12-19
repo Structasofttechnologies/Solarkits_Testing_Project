@@ -15,6 +15,7 @@ import {
 } from "react-icons/fa";
 import { setAlert } from "@/features/alert.slice";
 import { authHeaderObj } from "@/app/authHeader";
+import useSmartAutoRefresh from "../../../../../hooks/useSmartAutoRefresh";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
@@ -58,8 +59,8 @@ export default function PendingGstVerifications({
   const [loading, setLoading] = useState(true);
   const [processingKey, setProcessingKey] = useState(null);
 
-  const fetchPending = useCallback(async () => {
-    setLoading(true);
+  const fetchPending = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await axios.get(
         `${API_URL}/solarshop/india/epcs/gst-verifications?unique_id=${moduleUniqueId}&req_for=view&context=${contextFilter}`,
@@ -78,22 +79,28 @@ export default function PendingGstVerifications({
         if (onSummaryChange) onSummaryChange(sum);
       }
     } catch (err) {
-      dispatch(
-        setAlert({
-          type: "error",
-          message:
-            err.response?.data?.message ||
-            "Failed to load pending GST verifications.",
-        })
-      );
+      if (!silent) {
+        dispatch(
+          setAlert({
+            type: "error",
+            message:
+              err.response?.data?.message ||
+              "Failed to load pending GST verifications.",
+          })
+        );
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [moduleUniqueId, contextFilter, dispatch, onSummaryChange]);
 
   useEffect(() => {
-    fetchPending();
+    fetchPending(false);
   }, [fetchPending]);
+
+  useSmartAutoRefresh(["epcs", "kyc", "warehouses", "accounts"], () => {
+    fetchPending(true);
+  });
 
   const handleAction = async (item, action) => {
     const key = `${item.target_type}_${item.target_id}`;
@@ -115,7 +122,8 @@ export default function PendingGstVerifications({
             message: res.data.message || `GSTIN ${action}d successfully.`,
           })
         );
-        fetchPending();
+        fetchPending(true);
+        window.dispatchEvent(new Event("sidebar-counts-refresh"));
       }
     } catch (err) {
       dispatch(
@@ -197,7 +205,7 @@ export default function PendingGstVerifications({
 
         <button
           type="button"
-          onClick={fetchPending}
+          onClick={() => fetchPending(false)}
           disabled={loading}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-border text-xs font-bold text-text-secondary hover:text-primary cursor-pointer"
         >

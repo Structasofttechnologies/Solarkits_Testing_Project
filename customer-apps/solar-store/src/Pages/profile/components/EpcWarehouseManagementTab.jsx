@@ -68,8 +68,19 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
     }
   };
 
-  useSmartAutoRefresh(["warehouses", "epcs"], () => {
+  const loadTeamUsers = () => {
+    axiosInstance
+      .get("/india/v1/shop/epc/users")
+      .then((res) => {
+        const list = res.data?.users || res.data?.data || [];
+        setTeamUsers(Array.isArray(list) ? list : []);
+      })
+      .catch(() => setTeamUsers([]));
+  };
+
+  useSmartAutoRefresh(["warehouses", "epcs", "kyc", "accounts", "notifications"], () => {
     loadWarehouses(true);
+    loadTeamUsers();
   });
 
   useEffect(() => {
@@ -85,13 +96,7 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
 
   useEffect(() => {
     loadWarehouses();
-    axiosInstance
-      .get("/india/v1/shop/epc/users")
-      .then((res) => {
-        const list = res.data?.users || res.data?.data || [];
-        setTeamUsers(Array.isArray(list) ? list : []);
-      })
-      .catch(() => setTeamUsers([]));
+    loadTeamUsers();
   }, []);
 
   useEffect(() => {
@@ -263,7 +268,7 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
       setShowForm(false);
       setEditingId(null);
       setForm(EMPTY_FORM);
-      await loadWarehouses();
+      await loadWarehouses(true);
     } catch (err) {
       setFeedback({ type: "error", text: err.response?.data?.message || "Failed to save warehouse." });
     } finally {
@@ -293,7 +298,7 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
   const handleSetDefault = async (id) => {
     try {
       await axiosInstance.patch(`/india/v1/shop/epc/warehouses/${id}/set-default`);
-      await loadWarehouses();
+      await loadWarehouses(true);
     } catch (err) {
       setFeedback({ type: "error", text: err.response?.data?.message || "Failed to set default." });
     }
@@ -302,7 +307,7 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
   const handleDelete = async (id) => {
     try {
       await axiosInstance.delete(`/india/v1/shop/epc/warehouses/${id}`);
-      await loadWarehouses();
+      await loadWarehouses(true);
     } catch (err) {
       setFeedback({ type: "error", text: err.response?.data?.message || "Failed to remove warehouse." });
     }
@@ -365,7 +370,7 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
               </div>
               <button
                 type="button"
-                onClick={() => navigate("/profile?tab=gst")}
+                onClick={() => navigate("/profile?tab=states")}
                 className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs cursor-pointer shrink-0"
               >
                 Add &amp; Verify State GSTIN →
@@ -579,7 +584,7 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
           </label>
           <div className="flex justify-end gap-2">
             <button type="submit" disabled={saving} className="px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold cursor-pointer">
-              {saving ? "Saving..." : editingId ? "Update & Re-verify" : "Save Warehouse"}
+              {saving ? "Saving..." : editingId ? "Update & Re-verify" : "Submit for Approval"}
             </button>
           </div>
         </form>

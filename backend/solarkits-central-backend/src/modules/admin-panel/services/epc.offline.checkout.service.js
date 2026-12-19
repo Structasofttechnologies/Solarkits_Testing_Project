@@ -11,6 +11,7 @@
  */
 
 const mongoose = require('mongoose');
+const syncVersion = require('../../../utils/syncVersion.util');
 const {
   EpcAccount,
   Reseller,
@@ -1208,6 +1209,7 @@ async function resubmitEpcPaymentProof({
   };
 
   await order.save();
+  syncVersion.bump(['orders', 'notifications']);
 
   await logAudit({
     actor_type: 'epc_buyer',
@@ -1295,6 +1297,7 @@ async function reviewEpcOfflinePayment({
       }
 
       await order.save();
+      syncVersion.bump(['orders', 'notifications']);
 
       await logAudit({
         actor_type: 'cms_user',
@@ -1346,6 +1349,7 @@ async function reviewEpcOfflinePayment({
       }
 
       await order.save();
+      syncVersion.bump(['orders', 'notifications']);
 
       // Sync DeliveryOrder.epcs[].payment_second_half.status = 'done' so Warehouse Dispatch unlocks immediately
       try {
@@ -1448,6 +1452,7 @@ async function reviewEpcOfflinePayment({
       order.payment_milestones.milestone_verification_status = 'awaiting_final_payment';
       order.markModified('payment_milestones');
       await order.save();
+      syncVersion.bump(['orders', 'notifications']);
 
       await logAudit({
         actor_type: 'cms_user',
@@ -1480,6 +1485,7 @@ async function reviewEpcOfflinePayment({
       }
 
       await order.save();
+      syncVersion.bump(['orders', 'notifications']);
 
       await logAudit({
         actor_type: 'cms_user',
@@ -1624,6 +1630,7 @@ async function submitEpcMilestonePayment({
   }
 
   await order.save();
+  syncVersion.bump(['orders', 'notifications']);
 
   await logAudit({
     actor_type: 'epc_buyer',
@@ -1677,6 +1684,7 @@ async function updateEpcOrderDispatch({
   };
 
   await order.save();
+  syncVersion.bump(['orders', 'notifications']);
 
   await logAudit({
     actor_type: 'cms_user',
@@ -1705,6 +1713,7 @@ async function markEpcOrderDelivered(order_id, admin_user_id, req = null) {
   order.order_status = 'delivered';
   order.delivered_at = new Date();
   await order.save();
+  syncVersion.bump(['orders', 'notifications']);
 
   await logAudit({
     actor_type: 'cms_user',
@@ -1929,6 +1938,7 @@ async function assignVehicleToOrder({ order_id, vehicle, driver, is_recommended,
   };
 
   await order.save();
+  syncVersion.bump(['orders', 'notifications']);
 
   await logAudit({
     actor_type: 'cms_user',
@@ -2052,6 +2062,7 @@ async function updateOrderStage({ order_id, new_status, admin_user_id, dispatch_
 
   order.order_status = new_status;
   await order.save();
+  syncVersion.bump(['orders', 'notifications']);
 
   // Notify Account Manager when order becomes Ready for Dispatch and 2nd payment is still pending
   if (

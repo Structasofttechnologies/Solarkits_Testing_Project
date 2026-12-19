@@ -83,7 +83,7 @@ async function resolveEpcRegisteredGeoAndGst(accountDoc) {
         ...(companyId ? [{ company_id: companyId }] : []),
       ],
     })
-      .select("state_id district_id state_name district_name gstin warehouse_name")
+      .select("state_id district_id state_name district_name gstin warehouse_name pincode is_default")
       .lean(),
   ]);
 
@@ -359,11 +359,50 @@ async function resolveEpcRegisteredGeoAndGst(accountDoc) {
     }
   }
 
+  const resolveDefaultPincodeForLocation = async (stDoc, dtDoc, allowAccountPin = true) => {
+    const cleanSixDigit = (val) => {
+      const s = String(val || "").trim();
+      return /^\d{6}$/.test(s) ? s : null;
+    };
+    const dtIdStr = dtDoc?._id ? dtDoc._id.toString() : "";
+    const stIdStr = stDoc?._id ? stDoc._id.toString() : "";
+
+    // 1. Prefer verified warehouse pincode in the target district (default warehouse first)
+    const sortedWhs = [...verifiedWarehouses].sort((a, b) => Number(Boolean(b.is_default)) - Number(Boolean(a.is_default)));
+    if (dtIdStr) {
+      const distWh = sortedWhs.find((w) => w.district_id && String(w.district_id) === dtIdStr && cleanSixDigit(w.pincode));
+      if (distWh) return cleanSixDigit(distWh.pincode);
+    }
+
+    // 2. Fallback to account pincode when allowed and district wasn't overridden
+    if (allowAccountPin) {
+      const accPin = cleanSixDigit(accountDoc.pincode);
+      if (accPin) return accPin;
+    }
+
+    // 3. Fallback to first active pincode of the target district from GeoLevel2
+    if (dtIdStr) {
+      const dtWithPins = await GeoLevel2.findById(dtIdStr).select("pincodes").lean().catch(() => null);
+      const firstActivePin = (dtWithPins?.pincodes || []).find((p) => p && p.is_active !== false && cleanSixDigit(p.pincode));
+      if (firstActivePin) return cleanSixDigit(firstActivePin.pincode);
+    }
+
+    // 4. Last fallback: verified warehouse pincode in the same state
+    if (stIdStr) {
+      const stWh = sortedWhs.find((w) => w.state_id && String(w.state_id) === stIdStr && cleanSixDigit(w.pincode));
+      if (stWh) return cleanSixDigit(stWh.pincode);
+    }
+    return null;
+  };
+
+  const originalPrimaryStateId = primaryStateDoc?._id ? primaryStateDoc._id.toString() : "";
+  const originalPrimaryDistrictId = primaryDistrictDoc?._id ? primaryDistrictDoc._id.toString() : "";
   const primaryLocation =
     primaryStateDoc && primaryDistrictDoc
       ? {
           state: { id: primaryStateDoc._id.toString(), name: primaryStateDoc.name },
           district: { id: primaryDistrictDoc._id.toString(), name: primaryDistrictDoc.name },
+          pincode: null,
         }
       : null;
 
@@ -400,11 +439,20 @@ async function resolveEpcRegisteredGeoAndGst(accountDoc) {
     }
   }
 
+  const wasOverridden =
+    (primaryStateDoc?._id ? primaryStateDoc._id.toString() : "") !== originalPrimaryStateId ||
+    (primaryDistrictDoc?._id ? primaryDistrictDoc._id.toString() : "") !== originalPrimaryDistrictId;
+  const defaultPincode =
+    primaryStateDoc && primaryDistrictDoc
+      ? await resolveDefaultPincodeForLocation(primaryStateDoc, primaryDistrictDoc, !isRestrictedSubUser && !wasOverridden)
+      : null;
+
   const scopedPrimaryLocation =
     primaryStateDoc && primaryDistrictDoc
       ? {
           state: { id: primaryStateDoc._id.toString(), name: primaryStateDoc.name },
           district: { id: primaryDistrictDoc._id.toString(), name: primaryDistrictDoc.name },
+          pincode: defaultPincode,
         }
       : primaryLocation;
 

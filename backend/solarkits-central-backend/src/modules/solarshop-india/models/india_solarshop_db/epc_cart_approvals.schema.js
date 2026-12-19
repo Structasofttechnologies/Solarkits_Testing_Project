@@ -51,6 +51,11 @@ const schema = new mongoose.Schema({
   reviewed_at: { type: Date, default: null },
   approval_history: { type: [approvalHistorySchema], default: [] },
   converted_order_id: { type: mongoose.Schema.Types.ObjectId, default: null },
+  converted_order_number: { type: String, default: '' },
+  converted_by_id: { type: mongoose.Schema.Types.ObjectId, ref: 'epc_accounts', default: null },
+  converted_by_name: { type: String, default: '' },
+  converted_by_role: { type: String, enum: ['', 'epc_admin', 'staff'], default: '' },
+  converted_at: { type: Date, default: null },
   deleted_at: { type: Date, default: null }
 }, {
   collection: 'epc_cart_approvals',

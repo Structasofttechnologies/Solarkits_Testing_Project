@@ -438,6 +438,8 @@ export default function OffersManagement() {
   };
 
   const handleOpenPersonalOffer = (epcCartRow) => {
+    setConflictState(null);
+    setOverrideReason("");
     setEditingId(null);
     setPersonalOfferContext(epcCartRow);
     const cartItems = epcCartRow.cart_items || [];
@@ -476,7 +478,8 @@ export default function OffersManagement() {
       total_usage_limit: "1",
       per_user_limit: "1",
       applicable_scope: cartKitIds.length > 0 ? "selected_kits" : "all_kits",
-      products_applicable: cartKitIds
+      products_applicable: cartKitIds,
+      send_channels: ["email", "whatsapp", "platform_profile"]
     });
     setShowModal(true);
   };
@@ -619,6 +622,13 @@ export default function OffersManagement() {
           : [],
         is_personal_epc_offer: Boolean(personalOfferContext),
         target_epc_ids: personalOfferContext ? [personalOfferContext.epc_id] : [],
+        ...(personalOfferContext
+          ? {
+              send_channels: Array.isArray(formData.send_channels)
+                ? formData.send_channels
+                : ["email", "whatsapp", "platform_profile"]
+            }
+          : {}),
         requires_profile_completion: ['profile_completion_coupon', 'welcome_coupon'].includes(formData.offer_type),
         source_cart_snapshot: personalOfferContext
           ? {
@@ -654,14 +664,23 @@ export default function OffersManagement() {
         await axios.put(`${API_URL}/solarshop/offers/${editingId}?req_for=edit&unique_id=ADM_ORDER_SETTINGS`, payload, { headers: authHeaderObj() });
         dispatch(setAlert({ type: "success", message: "Offer updated successfully!" }));
       } else {
-        await axios.post(`${API_URL}/solarshop/offers?req_for=add&unique_id=ADM_ORDER_SETTINGS`, payload, { headers: authHeaderObj() });
-        dispatch(setAlert({ type: "success", message: "Offer created successfully!" }));
+        const res = await axios.post(`${API_URL}/solarshop/offers?req_for=add&unique_id=ADM_ORDER_SETTINGS`, payload, { headers: authHeaderObj() });
+        const ds = res.data?.delivery_status;
+        if (personalOfferContext && ds) {
+          const wa = ds.whatsapp?.sent ? "WhatsApp ✓" : `WhatsApp (${ds.whatsapp?.reason || "skipped"})`;
+          const em = ds.email?.sent ? "Email ✓" : `Email (${ds.email?.reason || "skipped"})`;
+          const pp = ds.platform_profile?.sent ? "Profile ✓" : `Profile (${ds.platform_profile?.reason || "skipped"})`;
+          dispatch(setAlert({ type: "success", message: `Personal offer sent! ${wa} • ${em} • ${pp}` }));
+        } else {
+          dispatch(setAlert({ type: "success", message: "Offer created successfully!" }));
+        }
       }
       setConflictState(null);
       setOverrideReason("");
       setShowModal(false);
       setPersonalOfferContext(null);
       fetchOffers();
+      fetchTabCounts();
       setSubtabRefreshTrigger((n) => n + 1);
     } catch (error) {
       console.error("Error saving offer:", error);
@@ -1195,6 +1214,30 @@ export default function OffersManagement() {
                   </div>
                   <div className="text-text-secondary">
                     Cart: {(personalOfferContext.cart_items || []).map((i) => `${i.kit_name} (Qty: ${i.qty})`).join(", ")} • Total: ₹{Number(personalOfferContext.cart_subtotal || 0).toLocaleString("en-IN")}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-4 pt-2 border-t border-primary/20 mt-2">
+                    <span className="font-semibold text-text-primary">Send Offer Via:</span>
+                    {[
+                      { key: "whatsapp", label: "WhatsApp" },
+                      { key: "email", label: "Email" },
+                      { key: "platform_profile", label: "EPC Profile (In-App)" }
+                    ].map((ch) => (
+                      <label key={ch.key} className="inline-flex items-center gap-1.5 cursor-pointer font-medium text-text-primary">
+                        <input
+                          type="checkbox"
+                          checked={(formData.send_channels || []).includes(ch.key)}
+                          onChange={(e) =>
+                            setFormData((prev) => ({
+                              ...prev,
+                              send_channels: e.target.checked
+                                ? [...new Set([...(prev.send_channels || []), ch.key])]
+                                : (prev.send_channels || []).filter((c) => c !== ch.key)
+                            }))
+                          }
+                        />
+                        <span>{ch.label}</span>
+                      </label>
+                    ))}
                   </div>
                 </div>
               )}

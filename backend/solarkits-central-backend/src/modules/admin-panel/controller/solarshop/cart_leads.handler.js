@@ -3,11 +3,15 @@ const StoreCartLead = require('../../models/india_solarshop_db/store_cart_leads.
 const OfferMaster = require('../../models/india_solarshop_db/offer_masters.schema');
 const EpcAccount = require('../../models/india_solarshop_db/EpcAccount.schema');
 const EpcOrder = require('../../models/india_solarshop_db/epc_orders.schema');
-const EpcNotification = require('../../models/india_solarshop_db/epc_notifications.schema');
 const SolarShopSettings = require('../../models/india_solarshop_db/solarshop_settings.schema');
 const { BDEProfile, FranchiseeCluster } = require('../../models/india_solarshop_db');
-const { sendWhatsAppMessage } = require('../../../solarshop-india/utils/whatsapp');
-const { createSmtpTransporter, getOtpFromHeader } = require('../../../../utils/smtpTransporter');
+const syncVersion = require('../../../../utils/syncVersion.util');
+const {
+  getActiveParticularEpcRule,
+  matchesParticularEpcRule,
+  computeClaimStatus,
+  dispatchPersonalOfferNotifications
+} = require('./offers.handler');
 
 const DEFAULT_HIGH_VALUE_THRESHOLD = 200000; // ₹2,00,000 default configurable threshold
 
@@ -251,7 +255,11 @@ const get_cart_lead_detail = async (req, res) => {
     const [epc, recentOrders, linkedOffers, allBdes, matchingClusters] = await Promise.all([
       EpcAccount.findById(lead.epc_id).select('name company_name epc_type email whatsapp status profile_completion_percent states districts').lean().catch(() => null),
       EpcOrder.find({ epc_id: lead.epc_id, deleted_at: null }).sort({ created_at: -1 }).limit(5).select('order_number total_amount order_status created_at').lean().catch(() => []),
-      OfferMaster.find({ is_personal_epc_offer: true, target_epc_ids: lead.epc_id, deleted_at: null }).sort({ created_at: -1 }).select('offer_name coupon_code discount_type discount_value start_date end_date status is_active created_at').lean().catch(() => []),
+      OfferMaster.find({ is_personal_epc_offer: true, target_epc_ids: lead.epc_id, deleted_at: null })
+        .sort({ created_at: -1 })
+        .select('offer_name coupon_code discount_type discount_value start_date end_date status is_active created_at claim_history accepted_history redeemed_epc_ids total_used_count')
+        .lean()
+        .catch(() => []),
       BDEProfile.find({ deleted_at: null }).sort({ full_name: 1 }).select('_id bde_id employee_id full_name name mobile_number mobile email state_id district_id state_name district_name assigned_states assigned_districts').lean().catch(() => []),
       FranchiseeCluster.find({
         deleted_at: null,
@@ -295,12 +303,24 @@ const get_cart_lead_detail = async (req, res) => {
       };
     }).sort((a, b) => Number(b.is_area_match) - Number(a.is_area_match));
 
+    const enrichedLinkedOffers = linkedOffers.map((o) => {
+      const st = computeClaimStatus(o, lead.epc_id);
+      return {
+        ...o,
+        effective_status: st.effective_status,
+        claim_status: st.claim_status,
+        accepted_at: st.accepted_at,
+        claimed_at: st.claimed_at,
+        claimed_order_number: st.claimed_order_number
+      };
+    });
+
     return res.status(200).json({
       success: true,
       lead,
       epc,
       recent_orders: recentOrders,
-      linked_offers: linkedOffers,
+      linked_offers: enrichedLinkedOffers,
       eligible_bdes: eligibleBdes
     });
   } catch (err) {
@@ -379,16 +399,48 @@ const create_quick_offer_from_lead = async (req, res) => {
       cta_label = '',
       cta_destination = '',
       selected_kit_ids = null,
-      send_channels = ['email', 'whatsapp']
+      send_channels
     } = req.body;
 
     if (!discount_value || Number(discount_value) <= 0) {
       return res.status(400).json({ success: false, message: 'Valid discount value is required.' });
     }
 
-    const code = coupon_code && String(coupon_code).trim()
+    const activeRule = await getActiveParticularEpcRule();
+    if (activeRule.mode !== 'all' && EpcOrder) {
+      const actualCount = await EpcOrder.countDocuments({
+        epc_id: lead.epc_id,
+        deleted_at: null,
+        order_status: { $ne: 'cancelled' }
+      }).catch(() => 0);
+      if (!matchesParticularEpcRule(actualCount, activeRule)) {
+        const ruleLabel = activeRule.mode === 'up_to'
+          ? `up to ${activeRule.order_count} order(s)`
+          : `exactly ${activeRule.order_count} order(s)`;
+        return res.status(400).json({
+          success: false,
+          message: `This EPC has ${actualCount} order(s), which does not match the active Personal Offer eligibility rule (${ruleLabel}).`
+        });
+      }
+    }
+
+    const hasCustomCode = Boolean(coupon_code && String(coupon_code).trim());
+    let code = hasCustomCode
       ? String(coupon_code).trim().toUpperCase()
       : `SK${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
+    if (hasCustomCode) {
+      const dup = await OfferMaster.findOne({ coupon_code: code, deleted_at: null }).select('_id').lean();
+      if (dup) {
+        return res.status(409).json({ success: false, message: `Coupon code "${code}" already exists.` });
+      }
+    } else {
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const dup = await OfferMaster.findOne({ coupon_code: code, deleted_at: null }).select('_id').lean();
+        if (!dup) break;
+        code = `SK${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
+      }
+    }
+
     const startDate = new Date();
     const endDate = new Date(Date.now() + (Number(validity_days) || 7) * 86400000);
 
@@ -415,13 +467,21 @@ const create_quick_offer_from_lead = async (req, res) => {
       products_applicable: kitIds,
       applicable_variants: variantIds,
       applicable_states: lead.state_id ? [lead.state_id] : [],
+      customer_type: 'epc',
       order_tier,
+      total_usage_limit: 1,
       single_use_per_epc: single_use_scope !== 'multiple_allowed',
       single_use_scope,
       per_user_limit: 1,
       is_personal_epc_offer: true,
       target_epc_ids: [lead.epc_id],
       source_lead_id: lead._id,
+      source_cart_snapshot: {
+        kit_ids: leadKitIds,
+        variant_ids: variantIds,
+        captured_at: new Date(),
+        cart_subtotal: Number(lead.cart_value || 0)
+      },
       status: 'active',
       is_active: true,
       display_settings: {
@@ -434,91 +494,51 @@ const create_quick_offer_from_lead = async (req, res) => {
       }
     });
 
+    // Dispatch actual in-app, WhatsApp & Email via unified helper
+    const epcContact = (!lead.mobile || !lead.email)
+      ? await EpcAccount.findById(lead.epc_id).select('whatsapp mobile email name company_name').lean().catch(() => null)
+      : null;
+    const targetPhone = lead.mobile || epcContact?.whatsapp || epcContact?.mobile || '';
+    const targetEmail = lead.email || epcContact?.email || '';
+
+    const { whatsappText, deliveryStatus, channels: dispatchChannels } = await dispatchPersonalOfferNotifications({
+      offer,
+      epcId: lead.epc_id,
+      leadId: lead._id,
+      targetPhone,
+      targetEmail,
+      recipientName: lead.epc_company || lead.contact_person || epcContact?.company_name || epcContact?.name || '',
+      send_channels
+    });
+
     lead.linked_coupons.push({
       offer_id: offer._id,
       coupon_code: code,
       discount_type,
       discount_value: Number(discount_value),
-      sent_via: send_channels,
+      sent_via: dispatchChannels,
       sent_at: new Date()
     });
-    lead.status = send_channels.length > 0 ? 'offer_sent' : 'offer_created';
-
-    const whatsappText = `Your selected SOLARKITS products are waiting in your cart. We have a special offer available for your selected kit. Use coupon code ${code} before ${endDate.toLocaleDateString('en-IN')} to avail the eligible discount. Visit your SOLARKITS Store to complete your order.`;
+    lead.status = dispatchChannels.length > 0 ? 'offer_sent' : 'offer_created';
+    lead.last_activity_at = new Date();
+    lead.activity_history.push({
+      event_type: dispatchChannels.length > 0 ? 'offer_sent' : 'offer_created',
+      summary: `Personal coupon ${code} created & linked from Add-to-Cart Leads`,
+      cart_value: lead.cart_value,
+      actor: req.user?.name || req.user?.email || 'Admin',
+      timestamp: new Date()
+    });
 
     lead.followups.push({
-      channel: send_channels.includes('whatsapp') ? 'whatsapp' : 'email',
+      channel: dispatchChannels.includes('whatsapp') ? 'whatsapp' : (dispatchChannels.includes('email') ? 'email' : 'remark'),
       remarks: `Sent personalized coupon ${code} (${discount_type === 'percent' ? `${discount_value}%` : `₹${discount_value}`}). Msg: ${whatsappText}`,
       created_by: req.user?.name || 'Admin',
       created_at: new Date()
     });
     await lead.save();
 
-    await EpcNotification.create({
-      epc_id: lead.epc_id,
-      title: `Special Offer Unlocked: ${code}`,
-      message: whatsappText,
-      type: 'personal_cart_offer',
-      category: 'general',
-      priority: 'high',
-      action_label: 'Apply & Checkout',
-      action_path: `/checkout?coupon=${code}`,
-      metadata: { lead_id: lead._id, offer_id: offer._id, coupon_code: code }
-    });
-
-    // Dispatch actual WhatsApp & Email when selected
-    const epcContact = (!lead.mobile || !lead.email)
-      ? await EpcAccount.findById(lead.epc_id).select('whatsapp mobile email name company_name').lean().catch(() => null)
-      : null;
-    const targetPhone = lead.mobile || epcContact?.whatsapp || epcContact?.mobile || '';
-    const targetEmail = lead.email || epcContact?.email || '';
-    const deliveryStatus = { whatsapp: { sent: false, reason: 'not_selected' }, email: { sent: false, reason: 'not_selected' } };
-
-    if (send_channels.includes('whatsapp')) {
-      if (targetPhone) {
-        deliveryStatus.whatsapp = await sendWhatsAppMessage(targetPhone, whatsappText).catch((e) => ({ sent: false, reason: e.message }));
-      } else {
-        deliveryStatus.whatsapp = { sent: false, reason: 'no_phone_on_lead' };
-      }
-    }
-
-    if (send_channels.includes('email')) {
-      if (targetEmail) {
-        try {
-          const transporter = createSmtpTransporter();
-          const discLabel = discount_type === 'percent' ? `${discount_value}% OFF` : `₹${Number(discount_value).toLocaleString('en-IN')} OFF`;
-          await transporter.sendMail({
-            from: getOtpFromHeader('SolarKits Offers'),
-            to: targetEmail,
-            subject: `Special Personal Solar Offer Unlocked: ${code} (${discLabel})`,
-            text: whatsappText,
-            html: `
-              <div style="font-family: 'Segoe UI', sans-serif; background:#f8fafc; padding:24px; color:#0f172a;">
-                <div style="max-width:540px; margin:0 auto; background:#fff; border-radius:14px; border:1px solid #e2e8f0; overflow:hidden;">
-                  <div style="background:#1e3a8a; color:#fff; padding:20px 24px;">
-                    <h2 style="margin:0; font-size:20px;">SolarKits — Exclusive EPC Offer</h2>
-                    <p style="margin:4px 0 0; font-size:12px; color:#cbd5e1;">Personalized discount for ${lead.epc_company || lead.contact_person || 'your account'}</p>
-                  </div>
-                  <div style="padding:24px;">
-                    <p style="font-size:14px; line-height:1.6;">${whatsappText}</p>
-                    <div style="margin:18px 0; padding:14px; border-radius:10px; background:#eff6ff; border:1px dashed #3b82f6; text-align:center;">
-                      <div style="font-size:11px; color:#475569; text-transform:uppercase; font-weight:700;">Your Personal Coupon Code</div>
-                      <div style="font-size:26px; font-weight:900; color:#1d4ed8; letter-spacing:3px; margin-top:4px;">${code}</div>
-                      <div style="font-size:12px; color:#059669; font-weight:700; margin-top:4px;">${discLabel} • Valid till ${endDate.toLocaleDateString('en-IN')}</div>
-                    </div>
-                  </div>
-                </div>
-              </div>`
-          });
-          deliveryStatus.email = { sent: true, email: targetEmail };
-        } catch (mailErr) {
-          console.error('Quick offer email error:', mailErr.message);
-          deliveryStatus.email = { sent: false, reason: mailErr.message || 'smtp_failed' };
-        }
-      } else {
-        deliveryStatus.email = { sent: false, reason: 'no_email_on_lead' };
-      }
-    }
+    syncVersion.bump('coupons');
+    syncVersion.bump('cart_leads');
 
     return res.status(201).json({
       success: true,

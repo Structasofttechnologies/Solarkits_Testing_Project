@@ -475,6 +475,7 @@ const update_epc_request_status = async (req, res) => {
             return res.status(400).json({ status: "error", message: "Invalid action" });
         }
 
+        syncVersion.bump(['epcs', 'kyc', 'warehouses', 'notifications', 'accounts']);
         return res.json({ status: "success", message: `Request ${resolvedAction}d successfully` });
     } catch (error) {
         if (req.files) delete_uploaded_files(req.files);
@@ -627,14 +628,24 @@ const get_pending_gst_verifications = async (req, res) => {
         const reqAcctMap = new Map(reqAccounts.map(a => [String(a._id), a]));
 
         const items = [];
-        const seenKeys = new Set();
+        const seenCompanyGstKeys = new Set();
+        const seenAccountGstKeys = new Set();
+        const seenGstNumbers = new Set();
 
         for (const g of pendingCompanyGsts) {
             const comp = companyMap.get(String(g.company_id));
             const acct = reqAcctMap.get(String(g.requested_by_account_id));
+            const cleanGst = String(g.gst_number || '').trim().toUpperCase();
+            if (!cleanGst) continue;
+            const companyGstKey = `${String(g.company_id || '')}_${cleanGst}`;
+            if (seenCompanyGstKeys.has(companyGstKey)) continue;
+            seenCompanyGstKeys.add(companyGstKey);
+            if (g.requested_by_account_id) {
+                seenAccountGstKeys.add(`${String(g.requested_by_account_id)}_${cleanGst}`);
+            }
+            seenGstNumbers.add(cleanGst);
+
             const ctx = g.verification_context || 'multi_state_profile';
-            const dedupKey = `${String(g.company_id)}_${String(g.state_id)}_${g.gst_number}`;
-            seenKeys.add(dedupKey);
 
             items.push({
                 target_type: 'company_gst',
@@ -648,7 +659,7 @@ const get_pending_gst_verifications = async (req, res) => {
                 epc_type: acct?.epc_type || comp?.epc_type || 'Registered EPC',
                 state_id: String(g.state_id),
                 state_name: stateMap.get(String(g.state_id)) || 'Unknown State',
-                gst_number: g.gst_number,
+                gst_number: cleanGst,
                 legal_name: g.legal_name || comp?.legal_name || null,
                 trade_name: g.trade_name || comp?.brand_name || null,
                 context: ctx,
@@ -659,8 +670,21 @@ const get_pending_gst_verifications = async (req, res) => {
 
         for (const a of pendingAccounts) {
             const firstStateId = a.states?.[0] ? String(a.states[0]) : '';
-            const dedupKey = `${String(a.company_id || a._id)}_${firstStateId}_${a.gstin}`;
-            if (seenKeys.has(dedupKey)) continue;
+            const cleanGst = String(a.gstin || '').trim().toUpperCase();
+            if (!cleanGst) continue;
+            const companyGstKey = a.company_id ? `${String(a.company_id)}_${cleanGst}` : '';
+            const accountGstKey = `${String(a._id)}_${cleanGst}`;
+            // Deduplicate even if account.states[0] differs from EpcCompanyGst.state_id (e.g. legacy multi-state dual-writes)
+            if (
+                (companyGstKey && seenCompanyGstKeys.has(companyGstKey)) ||
+                seenAccountGstKeys.has(accountGstKey) ||
+                seenGstNumbers.has(cleanGst)
+            ) {
+                continue;
+            }
+            seenAccountGstKeys.add(accountGstKey);
+            if (companyGstKey) seenCompanyGstKeys.add(companyGstKey);
+            seenGstNumbers.add(cleanGst);
 
             const ctx = a.gst_verification_context || 'signup';
             items.push({
@@ -675,7 +699,7 @@ const get_pending_gst_verifications = async (req, res) => {
                 epc_type: a.epc_type || 'Registered EPC',
                 state_id: firstStateId || null,
                 state_name: a.state_name || (firstStateId ? stateMap.get(firstStateId) : null) || 'India',
-                gst_number: a.gstin,
+                gst_number: cleanGst,
                 legal_name: a.gstin_legal_name || null,
                 trade_name: a.gstin_trade_name || null,
                 context: ctx,
@@ -783,8 +807,6 @@ const verify_or_reject_gst = async (req, res) => {
                     verified_at: new Date()
                 });
                 await wh.save();
-                syncVersion.bump('warehouses');
-                syncVersion.bump('epcs');
 
                 // Sync verified warehouse GSTIN & state into EpcCompanyGst + EpcCompany + EpcAccount so Multi-State Onboarding card shows automatically
                 const resolvedCompanyId = wh.company_id || (wh.account_id ? (await EpcAccount.findById(wh.account_id).select('company_id').lean())?.company_id : null);
@@ -837,6 +859,7 @@ const verify_or_reject_gst = async (req, res) => {
                     }).catch(() => {});
                 }
 
+                syncVersion.bump(['warehouses', 'epcs', 'kyc', 'notifications', 'accounts']);
                 return res.json({
                     status: 'success',
                     message: `Warehouse "${wh.warehouse_name}" (${wh.gstin}) approved & activated.`,
@@ -855,45 +878,6 @@ const verify_or_reject_gst = async (req, res) => {
                     verified_at: new Date()
                 });
                 await wh.save();
-                syncVersion.bump('warehouses');
-                syncVersion.bump('epcs');
-
-                // Sync verified warehouse GSTIN & state into EpcCompanyGst + EpcCompany + EpcAccount so Multi-State Onboarding card shows automatically
-                const resolvedCompanyId = wh.company_id || (wh.account_id ? (await EpcAccount.findById(wh.account_id).select('company_id').lean())?.company_id : null);
-                if (resolvedCompanyId && wh.state_id && wh.gstin) {
-                    const existingStateGst = await EpcCompanyGst.findOne({
-                        company_id: resolvedCompanyId,
-                        state_id: wh.state_id,
-                        deleted_at: null,
-                        verification_status: { $in: ['verified_automatic', 'verified_admin'] }
-                    }).lean();
-                    if (!existingStateGst) {
-                        await EpcCompanyGst.findOneAndUpdate(
-                            { company_id: resolvedCompanyId, state_id: wh.state_id, deleted_at: null },
-                            {
-                                $set: {
-                                    gst_number: wh.gstin,
-                                    verification_status: 'verified_admin',
-                                    verification_context: 'multi_state_warehouse',
-                                    requested_by_account_id: wh.account_id || null,
-                                    verified_at: new Date(),
-                                    verified_by: reviewerId
-                                }
-                            },
-                            { upsert: true }
-                        ).catch(() => {});
-                    }
-                    await EpcCompany.updateOne(
-                        { _id: resolvedCompanyId },
-                        { $addToSet: { working_states: wh.state_id } }
-                    ).catch(() => {});
-                }
-                if (wh.account_id && wh.state_id) {
-                    await EpcAccount.updateOne(
-                        { _id: wh.account_id },
-                        { $addToSet: { states: wh.state_id } }
-                    ).catch(() => {});
-                }
 
                 if (EpcNotification && wh.account_id) {
                     await EpcNotification.create({
@@ -909,6 +893,7 @@ const verify_or_reject_gst = async (req, res) => {
                     }).catch(() => {});
                 }
 
+                syncVersion.bump(['warehouses', 'epcs', 'kyc', 'notifications', 'accounts']);
                 return res.json({
                     status: 'success',
                     message: `Warehouse "${wh.warehouse_name}" (${wh.gstin}) rejected.`,
@@ -975,6 +960,20 @@ const verify_or_reject_gst = async (req, res) => {
                 });
 
                 if (account) {
+                    if (EpcNotification) {
+                        const stateDoc = gstDoc.state_id ? await GeoLevel1.findById(gstDoc.state_id).select('name').lean().catch(() => null) : null;
+                        await EpcNotification.create({
+                            epc_id: account._id,
+                            title: `GSTIN Verified${stateDoc?.name ? ` (${stateDoc.name})` : ''}`,
+                            message: `Your GSTIN ${gstDoc.gst_number}${stateDoc?.name ? ` for ${stateDoc.name}` : ''} has been verified and activated by Admin.`,
+                            type: 'state_gst_verified',
+                            category: 'profile',
+                            priority: 'high',
+                            action_label: 'View States & GST',
+                            action_path: '/profile?tab=states',
+                            metadata: { company_gst_id: gstDoc._id, gst_number: gstDoc.gst_number, status: 'verified_admin' }
+                        }).catch(() => {});
+                    }
                     sendEpcApprovalCredentials({
                         email: account.email,
                         whatsapp: account.whatsapp,
@@ -986,21 +985,41 @@ const verify_or_reject_gst = async (req, res) => {
                     }).catch(() => {});
                 }
 
+                syncVersion.bump(['epcs', 'kyc', 'warehouses', 'notifications', 'accounts']);
                 return res.json({ status: 'success', message: `GSTIN ${gstDoc.gst_number} verified and activated!` });
             } else {
                 gstDoc.verification_status = 'rejected';
                 gstDoc.deleted_at = new Date();
                 await gstDoc.save();
 
+                const cleanGst = String(gstDoc.gst_number || '').trim().toUpperCase();
                 if (gstDoc.requested_by_account_id) {
                     const acct = await EpcAccount.findById(gstDoc.requested_by_account_id);
-                    if (acct && acct.gst_verification_status === 'pending_admin') {
+                    if (
+                        acct &&
+                        acct.gst_verification_status === 'pending_admin' &&
+                        String(acct.gstin || '').trim().toUpperCase() === cleanGst
+                    ) {
                         acct.gst_verification_status = 'unverified';
                         acct.gst_verification_context = null;
                         acct.is_gstin_active = false;
                         await acct.save();
                     }
+                    if (EpcNotification && acct) {
+                        await EpcNotification.create({
+                            epc_id: acct._id,
+                            title: `GSTIN Verification Rejected`,
+                            message: `Your GSTIN ${gstDoc.gst_number} was rejected by Admin. Please review and resubmit.`,
+                            type: 'state_gst_rejected',
+                            category: 'profile',
+                            priority: 'high',
+                            action_label: 'Update GSTIN',
+                            action_path: '/profile?tab=states',
+                            metadata: { company_gst_id: gstDoc._id, gst_number: gstDoc.gst_number, status: 'rejected' }
+                        }).catch(() => {});
+                    }
                 }
+                syncVersion.bump(['epcs', 'kyc', 'warehouses', 'notifications', 'accounts']);
                 return res.json({ status: 'success', message: `GSTIN ${gstDoc.gst_number} rejected.` });
             }
         } else if (target_type === 'account') {
@@ -1061,6 +1080,20 @@ const verify_or_reject_gst = async (req, res) => {
                     reviewerId
                 });
 
+                if (EpcNotification) {
+                    await EpcNotification.create({
+                        epc_id: account._id,
+                        title: `GSTIN Verified`,
+                        message: `Your GSTIN ${account.gstin} has been verified and your account is now upgraded to Verified EPC.`,
+                        type: 'gst_verified',
+                        category: 'profile',
+                        priority: 'high',
+                        action_label: 'View Profile',
+                        action_path: '/profile?tab=states',
+                        metadata: { gst_number: account.gstin, status: 'verified_admin' }
+                    }).catch(() => {});
+                }
+
                 sendEpcApprovalCredentials({
                     email: account.email,
                     whatsapp: account.whatsapp,
@@ -1071,6 +1104,7 @@ const verify_or_reject_gst = async (req, res) => {
                     gstin: account.gstin
                 }).catch(() => {});
 
+                syncVersion.bump(['epcs', 'kyc', 'warehouses', 'notifications', 'accounts']);
                 return res.json({ status: 'success', message: `EPC ${account.name} GSTIN verified and upgraded to Verified EPC!` });
             } else {
                 account.gst_verification_status = 'unverified';
@@ -1084,6 +1118,20 @@ const verify_or_reject_gst = async (req, res) => {
                         { $set: { verification_status: 'rejected', deleted_at: new Date() } }
                     );
                 }
+                if (EpcNotification) {
+                    await EpcNotification.create({
+                        epc_id: account._id,
+                        title: `GSTIN Verification Rejected`,
+                        message: `Your GSTIN ${account.gstin} verification was rejected by Admin. Please review and resubmit.`,
+                        type: 'gst_rejected',
+                        category: 'profile',
+                        priority: 'high',
+                        action_label: 'View Profile',
+                        action_path: '/profile?tab=states',
+                        metadata: { gst_number: account.gstin, status: 'rejected' }
+                    }).catch(() => {});
+                }
+                syncVersion.bump(['epcs', 'kyc', 'warehouses', 'notifications', 'accounts']);
                 return res.json({ status: 'success', message: `GSTIN verification rejected for ${account.name}.` });
             }
         }

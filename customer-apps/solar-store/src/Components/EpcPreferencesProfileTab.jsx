@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import axiosInstance from "@/utils/axiosInstance";
 import { useSelector, useDispatch } from "react-redux";
+import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 import {
   FiZap,
   FiCheck,
@@ -55,63 +56,74 @@ export default function EpcPreferencesProfileTab() {
   const [activeIndustryId, setActiveIndustryId] = useState(null);
 
   const epcId = user?._id || user?.account_id || user?.id;
+  const isDirtyRef = useRef(false);
 
   // Load Config and Saved Preferences
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        setLoading(true);
+  const fetchData = useCallback(async (silent = false) => {
+    if (!epcId) return;
+    try {
+      if (!silent) setLoading(true);
 
-        const [configRes, prefRes] = await Promise.all([
-          axiosInstance.get(`${API_URL}/india/v1/epc/preferences/config-options`, { withCredentials: true }),
-          axiosInstance.get(`${API_URL}/india/v1/epc/preferences/my-preferences?epc_id=${epcId}`, { withCredentials: true })
-        ]);
+      const [configRes, prefRes] = await Promise.all([
+        axiosInstance.get(`${API_URL}/india/v1/epc/preferences/config-options`, { withCredentials: true }),
+        axiosInstance.get(`${API_URL}/india/v1/epc/preferences/my-preferences?epc_id=${epcId}`, { withCredentials: true })
+      ]);
 
-        if (configRes.data?.status === "success" && Array.isArray(configRes.data.data?.industries)) {
-          const industries = configRes.data.data.industries;
-          setIndustriesData(industries);
-          if (industries.length > 0 && !activeIndustryId) {
-            setActiveIndustryId(industries[0].id);
-          }
+      if (configRes.data?.status === "success" && Array.isArray(configRes.data.data?.industries)) {
+        const industries = configRes.data.data.industries;
+        setIndustriesData(industries);
+        if (industries.length > 0) {
+          setActiveIndustryId((prev) => prev || industries[0].id);
         }
+      }
 
-        if (prefRes.data?.status === "success" && prefRes.data.data) {
-          const pref = prefRes.data.data?.preferences || prefRes.data.data;
+      if (prefRes.data?.status === "success" && prefRes.data.data) {
+        const pref = prefRes.data.data?.preferences || prefRes.data.data;
+        if (!silent || !isDirtyRef.current) {
           setSelectedIndustryIds(pref.selected_industry_ids || []);
           setSelectedCategoryIds(pref.selected_category_ids || []);
           setSelectedSubcategoryIds(pref.selected_subcategory_ids || []);
           setSelectedKitIds(pref.selected_kit_ids || []);
-          setHistoricalInactive(prefRes.data.data?.historical_inactive || { industries: [], categories: [], kits: [] });
-          // Marketing communication consents are captured strictly at login/signup and preserved in DB
-          if (pref.updated_at || pref.created_at) {
-            setLastUpdated(new Date(pref.updated_at || pref.created_at).toLocaleDateString("en-IN", {
-              day: "numeric",
-              month: "short",
-              year: "numeric",
-              hour: "2-digit",
-              minute: "2-digit"
-            }));
-          }
         }
-      } catch (err) {
-        console.error("Failed to load preferences:", err);
+        setHistoricalInactive(prefRes.data.data?.historical_inactive || { industries: [], categories: [], kits: [] });
+        // Marketing communication consents are captured strictly at login/signup and preserved in DB
+        if (pref.updated_at || pref.created_at) {
+          setLastUpdated(new Date(pref.updated_at || pref.created_at).toLocaleDateString("en-IN", {
+            day: "numeric",
+            month: "short",
+            year: "numeric",
+            hour: "2-digit",
+            minute: "2-digit"
+          }));
+        }
+      }
+    } catch (err) {
+      console.error("Failed to load preferences:", err);
+      if (!silent) {
         dispatch(
           setAlert({
             type: "error",
             message: "Failed to load solar business preferences."
           })
         );
-      } finally {
-        setLoading(false);
       }
-    };
-
-    if (epcId) {
-      fetchData();
+    } finally {
+      if (!silent) setLoading(false);
     }
   }, [epcId, API_URL, dispatch]);
 
+  useEffect(() => {
+    if (epcId) {
+      fetchData(false);
+    }
+  }, [epcId, fetchData]);
+
+  useSmartAutoRefresh(["kits", "variants", "epcs", "accounts", "feature_flags"], () => {
+    fetchData(true);
+  });
+
   const toggleKit = (kitId, catId, indId) => {
+    isDirtyRef.current = true;
     setSelectedKitIds((prev) => {
       const exists = prev.includes(kitId);
       const next = exists ? prev.filter((id) => id !== kitId) : [...prev, kitId];
@@ -124,6 +136,7 @@ export default function EpcPreferencesProfileTab() {
   };
 
   const toggleSubcategory = (subId, catId, indId) => {
+    isDirtyRef.current = true;
     setSelectedSubcategoryIds((prev) => {
       const exists = prev.includes(subId);
       const newSubIds = exists ? prev.filter((id) => id !== subId) : [...prev, subId];
@@ -137,6 +150,7 @@ export default function EpcPreferencesProfileTab() {
   };
 
   const toggleAllSubcategoriesInCategory = (category, indId) => {
+    isDirtyRef.current = true;
     const subIds = (category.subcategories || []).map((s) => s.id);
     if (subIds.length === 0) {
       setSelectedCategoryIds((prev) =>
@@ -157,6 +171,7 @@ export default function EpcPreferencesProfileTab() {
   };
 
   const toggleEntireIndustry = (ind) => {
+    isDirtyRef.current = true;
     const indId = ind.id;
     const isIndSelected = selectedIndustryIds.includes(indId);
     const allCatIds = (ind.categories || []).map((c) => c.id);
@@ -191,6 +206,7 @@ export default function EpcPreferencesProfileTab() {
       );
 
       if (res.data?.status === "success") {
+        isDirtyRef.current = false;
         dispatch(
           setAlert({
             type: "success",

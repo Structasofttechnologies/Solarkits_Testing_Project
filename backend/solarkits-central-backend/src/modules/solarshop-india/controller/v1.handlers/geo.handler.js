@@ -765,9 +765,17 @@ const get_ip_location = async (req, res) => {
 
         const zip = geo.zip ? String(geo.zip).trim() : "";
         if (/^\d{6}$/.test(zip)) {
+            const zipNum = parseInt(zip, 10);
             const distByPin = await GeoLevel2.findOne({
-                ...activeFilter,
-                "pincodes.pincode": zip
+                $and: [
+                    activeFilter,
+                    {
+                        $or: [
+                            { "pincodes.pincode": zip },
+                            ...(Number.isFinite(zipNum) ? [{ "pincodes.pincode": zipNum }] : [])
+                        ]
+                    }
+                ]
             })
                 .populate("level_1", "name is_active")
                 .select("_id name level_1 pincodes")
@@ -777,7 +785,7 @@ const get_ip_location = async (req, res) => {
                 matchedDistrict = distByPin;
                 matchedState = distByPin.level_1;
                 const pinEntry = (distByPin.pincodes || []).find(
-                    (p) => String(p.pincode) === zip && p.is_active !== false
+                    (p) => p && String(p.pincode).trim() === zip && p.is_active !== false
                 );
                 if (pinEntry) matchedPincode = zip;
             }

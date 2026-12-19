@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import axiosInstance from "@/utils/axiosInstance";
 import { useSelector, useDispatch } from "react-redux";
 import { useNavigate, useLocation } from "react-router-dom";
@@ -70,8 +70,34 @@ export default function EpcProfile() {
   const [stateDistricts, setStateDistricts] = useState([]);
   const [loadingDistricts, setLoadingDistricts] = useState(false);
 
-  // Active Tab: 'states' | 'offices' | 'epc_warehouses'
+  // Active Tab: 'states' | 'offices' | 'preferences' | 'verification_form' | 'epc_warehouses' | 'cart_approvals'
+  const resolveValidProfileTab = (rawTab) => {
+    const normalized = String(rawTab || "").trim().toLowerCase();
+    const aliasMap = {
+      gst: "states",
+      state_gst: "states",
+      multi_state: "states",
+      states: "states",
+      offices: "offices",
+      preferences: "preferences",
+      verification_form: "verification_form",
+      warehouses: "epc_warehouses",
+      epc_warehouses: "epc_warehouses",
+      approvals: "cart_approvals",
+      cart_approvals: "cart_approvals",
+    };
+    const candidate = aliasMap[normalized] || (canManageOffices ? "states" : "epc_warehouses");
+    if ((candidate === "states" || candidate === "offices") && !canManageOffices) {
+      return "epc_warehouses";
+    }
+    if ((candidate === "preferences" || candidate === "verification_form" || candidate === "cart_approvals") && !isEpcAdminOrOwner) {
+      return canManageOffices ? "states" : "epc_warehouses";
+    }
+    return candidate;
+  };
   const [activeTab, setActiveTab] = useState(canManageOffices ? "states" : "epc_warehouses");
+  const fetchSeqRef = useRef(0);
+  const handledFocusSearchRef = useRef("");
   const [selectedStateFilter, setSelectedStateFilter] = useState("all");
 
   // Modals
@@ -115,6 +141,7 @@ export default function EpcProfile() {
 
   // Fetch full EPC Profile
   const fetchProfile = async (silent = false) => {
+    const reqSeq = ++fetchSeqRef.current;
     try {
       if (!silent) setLoading(true);
       const [res, compRes, notifRes, whRes, apprRes] = await Promise.all([
@@ -124,6 +151,7 @@ export default function EpcProfile() {
         axiosInstance.get(`${API_URL}/india/v1/shop/epc/warehouses`, { withCredentials: true }).catch(() => null),
         axiosInstance.get(`${API_URL}/india/v1/shop/epc/cart-approvals`, { withCredentials: true }).catch(() => null)
       ]);
+      if (reqSeq !== fetchSeqRef.current) return;
       if (whRes?.data?.success && Array.isArray(whRes.data.warehouses)) {
         setWarehousesCount(whRes.data.warehouses.length);
       }
@@ -251,40 +279,56 @@ export default function EpcProfile() {
     fetchAllStates();
   }, []);
 
-  // Event-driven SSE auto-refresh: refreshes when EPC profile/KYC/coupons/flags/warehouses/clusters change
-  useSmartAutoRefresh(["epcs", "kyc", "coupons", "feature_flags", "warehouses", "clusters"], () => {
-    fetchProfile(true);
-  });
+  // Event-driven SSE auto-refresh: refreshes profile, auth badges, and notifications whenever Admin updates/approves anything
+  useSmartAutoRefresh(
+    ["epcs", "kyc", "coupons", "feature_flags", "warehouses", "clusters", "notifications", "accounts", "orders"],
+    () => {
+      fetchProfile(true);
+      dispatch(checkAuth());
+      window.dispatchEvent(new Event("epc-notifications-refresh"));
+    }
+  );
 
-  // Auto-open Onboard State modal if navigated with ?onboardState=1, switch tab via ?tab=, or focus Profile Completion section if ?focus=completion
+  // Sync URL query params (?tab=, ?onboardState=1) cleanly without letting background refreshes yank the active tab
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const tabParam = params.get("tab");
     if (tabParam) {
-      setActiveTab(tabParam === "approvals" ? "cart_approvals" : tabParam);
+      setActiveTab(resolveValidProfileTab(tabParam));
     }
     if (params.get("onboardState") === "1") {
       setStateOtpStep(1);
       setShowAddStateModal(true);
     }
-    if (params.get("focus") === "completion") {
-      if (profileCompletion?.missing_steps?.length > 0) {
-        const firstMissing = profileCompletion.missing_steps[0].step_key;
-        if (["home_office_address", "office_geo_photo", "authorized_contacts"].includes(firstMissing)) {
-          setActiveTab("offices");
-        } else if (firstMissing === "business_preferences") {
-          setActiveTab("preferences");
-        } else {
-          setActiveTab("states");
-        }
-      }
-      setTimeout(() => {
-        const el = document.getElementById("epc-profile-completion-section");
-        if (el) {
-          el.scrollIntoView({ behavior: "smooth", block: "start" });
-        }
-      }, 150);
+    if (params.get("focus") !== "completion") {
+      handledFocusSearchRef.current = "";
     }
+  }, [location.search, canManageOffices, isEpcAdminOrOwner]);
+
+  // One-time jump & scroll for ?focus=completion per navigation (never re-runs on silent auto-refreshes)
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    if (params.get("focus") !== "completion") return;
+    if (!profileCompletion) return;
+    if (handledFocusSearchRef.current === location.search) return;
+    handledFocusSearchRef.current = location.search;
+
+    if (profileCompletion?.missing_steps?.length > 0) {
+      const firstMissing = profileCompletion.missing_steps[0].step_key;
+      if (["home_office_address", "office_geo_photo", "authorized_contacts"].includes(firstMissing)) {
+        setActiveTab("offices");
+      } else if (firstMissing === "business_preferences") {
+        setActiveTab("preferences");
+      } else {
+        setActiveTab("states");
+      }
+    }
+    setTimeout(() => {
+      const el = document.getElementById("epc-profile-completion-section");
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    }, 150);
   }, [location.search, profileCompletion]);
 
   // Filtered offices by state tab
@@ -554,7 +598,7 @@ export default function EpcProfile() {
         setGstFetchSuccess(null);
         setGstFetchError(null);
         setStateOtpStep(1);
-        fetchProfile();
+        fetchProfile(true);
         dispatch(checkAuth());
         window.dispatchEvent(new Event("epc-notifications-refresh"));
       }
@@ -639,7 +683,7 @@ export default function EpcProfile() {
           photo_file: null,
           photo_preview: null,
         });
-        fetchProfile();
+        fetchProfile(true);
         dispatch(checkAuth());
       }
     } catch (err) {
@@ -670,7 +714,7 @@ export default function EpcProfile() {
             message: `${officeName} is now tagged as the State Home Office!`,
           })
         );
-        fetchProfile();
+        fetchProfile(true);
         dispatch(checkAuth());
       }
     } catch (err) {
@@ -702,7 +746,7 @@ export default function EpcProfile() {
             message: "Office removed successfully",
           })
         );
-        fetchProfile();
+        fetchProfile(true);
         dispatch(checkAuth());
       }
     } catch (err) {

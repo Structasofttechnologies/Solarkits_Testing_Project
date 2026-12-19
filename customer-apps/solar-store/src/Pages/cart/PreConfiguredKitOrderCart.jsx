@@ -49,29 +49,55 @@ export default function PreConfiguredKitOrderCart() {
     // Sub-account permissions check
     const canCheckout = hasPermission(user, 'can_checkout');
     const [submittingApproval, setSubmittingApproval] = useState(false);
-    const [approvalSubmitted, setApprovalSubmitted] = useState(false);
     const [latestApproval, setLatestApproval] = useState(null);
+    const approvalFetchSeqRef = useRef(0);
 
     const buildCartSig = (items = []) =>
         (Array.isArray(items) ? items : [])
-            .map((it) => `${it.id || it._id || it.kitName || ""}:${Number(it.qty || it.quantity || 1)}`)
+            .map((it) => {
+                const id = String(it.id || it._id || it.kitName || "").trim();
+                const qty = Number(it.qty || it.quantity || 1);
+                const variant = String(it.variant_id ?? it.variantIndex ?? "").trim();
+                const tier = String(it.productTier || it.orderTier || "").trim().toLowerCase();
+                return `${id}:${qty}:${variant}:${tier}`;
+            })
             .sort()
             .join("|");
 
+    const activeApprovalStateId = String(
+        selectedState?.id || selectedState?._id || user?.registeredStates?.[0]?.id || user?.registeredStates?.[0]?._id || ""
+    );
+    const currentCartSig = useMemo(() => buildCartSig(cart), [cart]);
+    const currentUserId = String(user?.id || user?._id || "");
+
+    const matchedApproval = useMemo(() => {
+        if (!latestApproval || !currentCartSig) return null;
+        if (buildCartSig(latestApproval.cart_snapshot) !== currentCartSig) return null;
+        if (activeApprovalStateId && latestApproval.state_id && String(latestApproval.state_id) !== activeApprovalStateId) {
+            return null;
+        }
+        return latestApproval;
+    }, [latestApproval, currentCartSig, activeApprovalStateId]);
+
     const fetchCartApprovalStatus = async () => {
-        if (canCheckout || !user) return;
+        const reqSeq = ++approvalFetchSeqRef.current;
+        if (canCheckout || !user || !currentCartSig) {
+            setLatestApproval(null);
+            return;
+        }
         try {
             const res = await axiosInstance.get("/india/v1/shop/epc/cart-approvals");
+            if (reqSeq !== approvalFetchSeqRef.current) return;
             if (res.data?.success) {
                 const list = res.data.approvals || [];
-                const currentSig = buildCartSig(cart);
-                const matching = list.find((a) => buildCartSig(a.cart_snapshot) === currentSig) || list[0] || null;
+                const matching = list.find((a) => {
+                    if (buildCartSig(a.cart_snapshot) !== currentCartSig) return false;
+                    if (activeApprovalStateId && a.state_id && String(a.state_id) !== activeApprovalStateId) {
+                        return false;
+                    }
+                    return true;
+                }) || null;
                 setLatestApproval(matching);
-                if (matching?.status === "pending") {
-                    setApprovalSubmitted(true);
-                } else {
-                    setApprovalSubmitted(false);
-                }
             }
         } catch {
             // silent fail
@@ -80,14 +106,14 @@ export default function PreConfiguredKitOrderCart() {
 
     useEffect(() => {
         fetchCartApprovalStatus();
-    }, [canCheckout, user?._id, cart.length]);
+    }, [canCheckout, currentUserId, currentCartSig, activeApprovalStateId]);
 
     useSmartAutoRefresh(["epcs", "orders", "notifications", "warehouses"], () => {
         fetchCartApprovalStatus();
     });
 
     const handleSubmitCartForApproval = async () => {
-        const stateId = selectedState?.id || selectedState?._id || user?.registeredStates?.[0]?.id || user?.registeredStates?.[0]?._id;
+        const stateId = activeApprovalStateId;
         if (!stateId) {
             dispatch(setAlert({ type: "error", message: "Please select your delivery state first." }));
             return;
@@ -125,13 +151,11 @@ export default function PreConfiguredKitOrderCart() {
                 },
             });
             if (res.data?.success) {
-                setApprovalSubmitted(true);
                 setLatestApproval(res.data.approval || null);
                 dispatch(setAlert({ type: "success", message: "Cart submitted to EPC Admin for approval!" }));
             }
         } catch (err) {
             if (err.response?.status === 409 && err.response?.data?.existing_approval) {
-                setApprovalSubmitted(true);
                 setLatestApproval(err.response.data.existing_approval);
             }
             dispatch(setAlert({ type: "error", message: err.response?.data?.message || "Failed to submit cart for approval." }));
@@ -1006,10 +1030,19 @@ export default function PreConfiguredKitOrderCart() {
                                                 {canCheckout ? `Proceed to Checkout Card ${gIndex + 1}` : "Checkout Restricted"}
                                             </Button>
                                             {!canCheckout && (
-                                                latestApproval?.status === "approved" && (!latestApproval.expires_at || new Date(latestApproval.expires_at) > new Date()) ? (
+                                                matchedApproval?.status === "converted" ? (
                                                     <button
                                                         type="button"
-                                                        onClick={() => navigate(`/checkout?approval_id=${latestApproval._id}`)}
+                                                        disabled
+                                                        className="px-4 py-2 rounded-xl text-xs font-extrabold bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 cursor-not-allowed"
+                                                    >
+                                                        ✓ Payment Done by {matchedApproval.converted_by_role === "epc_admin" ? "EPC Admin" : "Staff"}
+                                                        {matchedApproval.converted_by_name ? ` (${matchedApproval.converted_by_name})` : ""}
+                                                    </button>
+                                                ) : matchedApproval?.status === "approved" && (!matchedApproval.expires_at || new Date(matchedApproval.expires_at) > new Date()) ? (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => navigate(`/checkout?approval_id=${matchedApproval._id}`)}
                                                         className="px-4 py-2 rounded-xl text-xs font-extrabold shadow-md bg-emerald-600 hover:bg-emerald-700 text-white transition cursor-pointer"
                                                     >
                                                         ✓ Approved — Proceed to Payment →
@@ -1017,19 +1050,19 @@ export default function PreConfiguredKitOrderCart() {
                                                 ) : (
                                                     <button
                                                         type="button"
-                                                        disabled={submittingApproval || approvalSubmitted || latestApproval?.status === "pending"}
+                                                        disabled={submittingApproval || matchedApproval?.status === "pending"}
                                                         onClick={handleSubmitCartForApproval}
                                                         className={`px-4 py-2 rounded-xl text-xs font-extrabold shadow-md transition ${
-                                                            approvalSubmitted || latestApproval?.status === "pending"
+                                                            matchedApproval?.status === "pending"
                                                                 ? "bg-amber-600/80 text-white cursor-not-allowed"
                                                                 : "bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white cursor-pointer"
                                                         }`}
                                                     >
                                                         {submittingApproval
                                                             ? "Submitting..."
-                                                            : approvalSubmitted || latestApproval?.status === "pending"
+                                                            : matchedApproval?.status === "pending"
                                                             ? "⏳ Pending EPC Admin Approval"
-                                                            : latestApproval?.status === "rejected"
+                                                            : matchedApproval?.status === "rejected"
                                                             ? "Re-Submit Cart for Approval →"
                                                             : "Submit Cart for EPC Admin Approval →"}
                                                     </button>
@@ -1351,46 +1384,62 @@ export default function PreConfiguredKitOrderCart() {
                                     </Button>
                                     {!canCheckout && (
                                         <div className="flex flex-col items-center sm:items-end gap-1.5 mt-1">
-                                            {latestApproval?.status === "approved" && (!latestApproval.expires_at || new Date(latestApproval.expires_at) > new Date()) ? (
+                                            {matchedApproval?.status === "converted" ? (
                                                 <>
                                                     <button
                                                         type="button"
-                                                        onClick={() => navigate(`/checkout?approval_id=${latestApproval._id}`)}
+                                                        disabled
+                                                        className="px-5 py-2.5 rounded-xl text-xs font-extrabold bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 cursor-not-allowed"
+                                                    >
+                                                        ✓ Payment Done by {matchedApproval.converted_by_role === "epc_admin" ? "EPC Admin" : "Staff"}
+                                                        {matchedApproval.converted_by_name ? ` (${matchedApproval.converted_by_name})` : ""}
+                                                    </button>
+                                                    {matchedApproval.converted_order_number && (
+                                                        <span className="text-[11px] text-indigo-600 dark:text-indigo-300 font-bold">
+                                                            Order #{matchedApproval.converted_order_number}
+                                                        </span>
+                                                    )}
+                                                </>
+                                            ) : matchedApproval?.status === "approved" && (!matchedApproval.expires_at || new Date(matchedApproval.expires_at) > new Date()) ? (
+                                                <>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => navigate(`/checkout?approval_id=${matchedApproval._id}`)}
                                                         className="px-5 py-2.5 rounded-xl text-xs font-extrabold shadow-md bg-emerald-600 hover:bg-emerald-700 text-white transition cursor-pointer"
                                                     >
                                                         ✓ Approved by EPC Admin — Proceed to Payment →
                                                     </button>
                                                     <span className="text-[11px] text-emerald-500 font-bold">
-                                                        Valid until {latestApproval.expires_at ? new Date(latestApproval.expires_at).toLocaleString("en-IN") : "48 hrs"}
+                                                        Valid until {matchedApproval.expires_at ? new Date(matchedApproval.expires_at).toLocaleString("en-IN") : "48 hrs"}
                                                     </span>
                                                 </>
                                             ) : (
                                                 <>
                                                     <button
                                                         type="button"
-                                                        disabled={submittingApproval || approvalSubmitted || latestApproval?.status === "pending"}
+                                                        disabled={submittingApproval || matchedApproval?.status === "pending"}
                                                         onClick={handleSubmitCartForApproval}
                                                         className={`px-5 py-2.5 rounded-xl text-xs font-extrabold shadow-md transition ${
-                                                            approvalSubmitted || latestApproval?.status === "pending"
+                                                            matchedApproval?.status === "pending"
                                                                 ? "bg-amber-600/80 text-white cursor-not-allowed"
                                                                 : "bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white cursor-pointer"
                                                         }`}
                                                     >
                                                         {submittingApproval
                                                             ? "Submitting..."
-                                                            : approvalSubmitted || latestApproval?.status === "pending"
+                                                            : matchedApproval?.status === "pending"
                                                             ? "⏳ Pending EPC Admin Approval"
-                                                            : latestApproval?.status === "rejected"
+                                                            : matchedApproval?.status === "rejected"
                                                             ? "Re-Submit Cart for EPC Admin Approval →"
                                                             : "Submit Cart for EPC Admin Approval →"}
                                                     </button>
-                                                    {latestApproval?.status === "rejected" ? (
+                                                    {matchedApproval?.status === "rejected" ? (
                                                         <span className="text-[11px] text-red-500 font-bold">
-                                                            Rejected: {latestApproval.admin_remarks || "Please review cart & resubmit"}
+                                                            Rejected: {matchedApproval.admin_remarks || "Please review cart & resubmit"}
                                                         </span>
                                                     ) : (
                                                         <span className="text-[11px] text-amber-500 font-bold">
-                                                            {approvalSubmitted || latestApproval?.status === "pending"
+                                                            {matchedApproval?.status === "pending"
                                                                 ? "Waiting for EPC Admin to review & approve"
                                                                 : "Admin authorization required to place orders"}
                                                         </span>

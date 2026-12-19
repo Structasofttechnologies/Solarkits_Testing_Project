@@ -982,6 +982,12 @@ const slice = createSlice({
 
     setSelectedLocation: (state, action) => {
       const { selectedState, selectedDistrict, selectedPincode, source = "manual" } = action.payload;
+      const prevStateId = (state.selectedState?.id || state.selectedState?._id || "").toString();
+      const nextStateId = (selectedState?.id || selectedState?._id || "").toString();
+      const prevDistId = (state.selectedDistrict?.id || state.selectedDistrict?._id || "").toString();
+      const nextDistId = (selectedDistrict?.id || selectedDistrict?._id || "").toString();
+      const locationChanged = prevStateId !== nextStateId || prevDistId !== nextDistId;
+
       state.selectedState = selectedState;
       state.selectedDistrict = selectedDistrict;
       if (selectedPincode !== undefined) {
@@ -991,6 +997,9 @@ const slice = createSlice({
         } else {
           localStorage.removeItem("selectedPincode");
         }
+      } else if (locationChanged) {
+        state.selectedPincode = null;
+        localStorage.removeItem("selectedPincode");
       }
       if (selectedState) {
         localStorage.setItem("selectedState", JSON.stringify(selectedState));

@@ -81,11 +81,11 @@ const get_sidebar_counts = async (req, res) => {
         deleted_at: null,
         gst_verification_status: 'pending_admin',
         gstin: { $nin: [null, ''] },
-      }).select('_id gstin updated_at created_at').lean().catch(() => []),
+      }).select('_id company_id gstin updated_at created_at').lean().catch(() => []),
       EpcCompanyGst.find({
         deleted_at: null,
         verification_status: 'pending_admin',
-      }).select('_id gst_number requested_by_account_id created_at').lean().catch(() => []),
+      }).select('_id company_id gst_number requested_by_account_id created_at').lean().catch(() => []),
       EpcWarehouse.find({
         deleted_at: null,
         gst_verification_status: 'pending',
@@ -94,30 +94,40 @@ const get_sidebar_counts = async (req, res) => {
     ]);
 
     // Deduplicate pending GST verifications (same logic as get_pending_gst_verifications)
-    const seenGstKeys = new Set();
+    const seenCompanyGstKeys = new Set();
+    const seenAccountGstKeys = new Set();
+    const seenGstNumbers = new Set();
     let pendingGstCount = 0;
     let newGstCount = 0;
     for (const g of pendingCompanyGsts) {
-      const key = `${g.requested_by_account_id || ''}:${g.gst_number || ''}`;
-      if (!seenGstKeys.has(key)) {
-        seenGstKeys.add(key);
-        pendingGstCount += 1;
-        if (g.created_at && new Date(g.created_at) >= todayStart) newGstCount += 1;
-      }
+      const cleanGst = String(g.gst_number || '').trim().toUpperCase();
+      if (!cleanGst) continue;
+      const compKey = `${g.company_id || ''}:${cleanGst}`;
+      if (seenCompanyGstKeys.has(compKey)) continue;
+      seenCompanyGstKeys.add(compKey);
+      if (g.requested_by_account_id) seenAccountGstKeys.add(`${g.requested_by_account_id}:${cleanGst}`);
+      seenGstNumbers.add(cleanGst);
+      pendingGstCount += 1;
+      if (g.created_at && new Date(g.created_at) >= todayStart) newGstCount += 1;
     }
     for (const acc of pendingGstAccounts) {
-      const key = `${acc._id}:${acc.gstin || ''}`;
-      if (!seenGstKeys.has(key)) {
-        seenGstKeys.add(key);
-        pendingGstCount += 1;
-        const dt = acc.updated_at || acc.created_at;
-        if (dt && new Date(dt) >= todayStart) newGstCount += 1;
-      }
+      const cleanGst = String(acc.gstin || '').trim().toUpperCase();
+      if (!cleanGst) continue;
+      const compKey = acc.company_id ? `${acc.company_id}:${cleanGst}` : '';
+      const accKey = `${acc._id}:${cleanGst}`;
+      if ((compKey && seenCompanyGstKeys.has(compKey)) || seenAccountGstKeys.has(accKey) || seenGstNumbers.has(cleanGst)) continue;
+      seenAccountGstKeys.add(accKey);
+      if (compKey) seenCompanyGstKeys.add(compKey);
+      seenGstNumbers.add(cleanGst);
+      pendingGstCount += 1;
+      const dt = acc.updated_at || acc.created_at;
+      if (dt && new Date(dt) >= todayStart) newGstCount += 1;
     }
     for (const wh of pendingWarehouseGsts) {
-      const key = `wh:${wh._id}:${wh.gstin || ''}`;
-      if (!seenGstKeys.has(key)) {
-        seenGstKeys.add(key);
+      const cleanGst = String(wh.gstin || '').trim().toUpperCase();
+      const key = `wh:${wh._id}:${cleanGst}`;
+      if (!seenAccountGstKeys.has(key)) {
+        seenAccountGstKeys.add(key);
         pendingGstCount += 1;
         if (wh.created_at && new Date(wh.created_at) >= todayStart) newGstCount += 1;
       }
