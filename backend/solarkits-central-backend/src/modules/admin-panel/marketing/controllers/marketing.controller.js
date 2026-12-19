@@ -4129,6 +4129,46 @@ const deleteTrackingLink = async (req, res) => {
 };
 
 // ── 8. Reports Generation ──────────────────────────────────────────────────
+const getAutomationStepEpcs = async (req, res) => {
+  try {
+    const { campaignId, stepOrder } = req.params;
+    const stageNum = Number(stepOrder || 1);
+    const camp = await MarketingCampaign.findById(campaignId)
+      .select('campaign_name campaign_code recipients')
+      .lean();
+    if (!camp) {
+      return res.status(404).json({ success: false, message: 'Campaign not found.' });
+    }
+    const recs = Array.isArray(camp.recipients) ? camp.recipients : [];
+    const matched = recs.filter((r) => {
+      if (stageNum <= 1) return true;
+      const curr = Number(r.current_step || 1);
+      if (curr >= stageNum) return true;
+      const evs = Array.isArray(r.completed_events) ? r.completed_events : [];
+      return evs.some((ev) => Number(ev?.step_order) === stageNum);
+    });
+    const list = matched.map((r) => ({
+      _id: r._id,
+      epc_id: r.epc_id || r.account_id || null,
+      name: r.name || r.epc_name || r.company_name || 'EPC Partner',
+      company_name: r.company_name || r.epc_name || '',
+      email: r.email || '',
+      phone: r.phone || r.whatsapp || '',
+      status: r.status || 'pending',
+      current_step: Number(r.current_step || 1),
+      sent_at: r.sent_at || null,
+      opened_at: r.opened_at || null,
+      clicked_at: r.clicked_at || null,
+      converted_at: r.converted_at || null,
+      goal_completed_at: r.goal_completed_at || null
+    }));
+    return res.json({ success: true, count: list.length, data: list });
+  } catch (err) {
+    console.error('getAutomationStepEpcs error:', err);
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
 const getAutomationPipelines = async (req, res) => {
   try {
     const { status, goal_event, channel, search } = req.query;
@@ -6603,6 +6643,7 @@ module.exports = {
   },
   getReports,
   getAutomationPipelines,
+  getAutomationStepEpcs,
   getAudienceList,
   importDynamicCsvLeads,
   getAudienceSegments,

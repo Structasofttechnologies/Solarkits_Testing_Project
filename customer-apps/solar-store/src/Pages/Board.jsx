@@ -12,6 +12,8 @@ import axiosInstance from "@/utils/axiosInstance";
 import Dashboard from "./dashboard/Dashboard";
 import PreconfiguredComboKit from "./dashboard/PreconfiguredComboKit";
 import { useDispatch, useSelector } from "react-redux";
+import { checkAuth } from "@/features/auth.slice";
+import { hasPermission } from "@/utils/permissions";
 import { getAvailableKitData, fetchLiveInventory, getBulkKitBuyData, fetchShopHierarchy } from "../features/slice";
 
 const CustomComboKit = lazy(() => import("./dashboard/CustomComboKit"));
@@ -31,6 +33,9 @@ const EpcQuotations = lazy(() => import("./dashboard/EpcQuotations"));
 const EpcQuoteDetail = lazy(() => import("./dashboard/EpcQuoteDetail"));
 const KnowledgeCenter = lazy(() => import("./dashboard/KnowledgeCenter"));
 const CompareKitsPage = lazy(() => import("./dashboard/CompareKitsPage"));
+
+const MyOffers = lazy(() => import("./offers/MyOffers"));
+
 const NotFoundPage = lazy(() => import("./NotFoundPage"));
 import { FaGraduationCap } from "react-icons/fa";
 import {
@@ -39,7 +44,7 @@ import {
   MdListAlt,
   MdSettings,
 } from "react-icons/md";
-import { FaBoxes, FaSolarPanel, FaShoppingBag, FaMapMarkerAlt, FaFileInvoiceDollar } from "react-icons/fa";
+import { FaBoxes, FaSolarPanel, FaShoppingBag, FaMapMarkerAlt, FaFileInvoiceDollar, FaGift } from "react-icons/fa";
 import { FiTrendingUp } from "react-icons/fi";
 
 const INVENTORY_POLL_INTERVAL_MS = 30000; // 30 seconds
@@ -57,9 +62,21 @@ export default function Board() {
   const [showNewKitModal, setShowNewKitModal] = useState(false);
   const [newKitsList, setNewKitsList] = useState([]);
 
-  // Check EPC Industry & Kit Preferences and New Kit Launch notifications
+  // Silent SSE auth refresh when EPC permissions, sub-user state, or warehouses change
+  useSmartAutoRefresh(["epcs", "warehouses"], () => {
+    if (isAuthenticated) {
+      dispatch(checkAuth());
+    }
+  });
+
+  // Check EPC Industry & Kit Preferences and New Kit Launch notifications (Owner / Co-Admin only)
   useEffect(() => {
     if (!isAuthenticated || !user) return;
+    const isEpcAdminOrOwner = !user.parent_account_id || user.role === "admin" || user.role === "owner";
+    if (!isEpcAdminOrOwner) {
+      setShowPreferenceModal(false);
+      return;
+    }
     const epcId = user._id || user.account_id || user.id;
     if (!epcId) return;
 
@@ -133,13 +150,22 @@ export default function Board() {
         })
         .catch(() => {});
     };
+    const onSidebarRefresh = () => fetchCounts(true);
+    window.addEventListener("epc-sidebar-counts-refresh", onSidebarRefresh);
     const idleId = setTimeout(() => fetchCounts(true), 800);
     const timer = setInterval(() => fetchCounts(true), 30000);
     return () => {
+      window.removeEventListener("epc-sidebar-counts-refresh", onSidebarRefresh);
       clearTimeout(idleId);
       clearInterval(timer);
     };
   }, [isAuthenticated]);
+
+  useSmartAutoRefresh(["orders", "epcs", "warehouses", "quotes"], () => {
+    if (isAuthenticated) {
+      window.dispatchEvent(new Event("epc-sidebar-counts-refresh"));
+    }
+  });
 
   useEffect(() => {
     if (!isAuthenticated) return;
@@ -201,48 +227,61 @@ export default function Board() {
   }, [refreshFeatureFlags]);
 
   const menuItems = useMemo(() => {
+    const canViewCatalog = !isAuthenticated || hasPermission(user, "can_view_catalog");
+    const canCartOrCheckout = !isAuthenticated || hasPermission(user, "can_add_to_cart") || hasPermission(user, "can_checkout");
+    const canViewOrders = !isAuthenticated || hasPermission(user, "can_view_orders");
+
     const defaultGroup = [
-      { name: "Combo Kit", icon: <FaSolarPanel />, path: "/preconfigured-combo-kit" },
-      // { name: "Custom Combo Kit", icon: <MdSettings />, path: "/custom-combo-kit", requiresAuth: true },
-      ...(enableKnowMyMargin ? [{ name: "Know My Margin", icon: <FiTrendingUp />, path: "/know-my-margin" }] : []),
-      // { name: "Bulk Buy", icon: <FaBoxes />, path: "/bulk-buy", requiresAuth: true },
-      // { name: "Request Order", icon: <MdListAlt />, path: "/request-order", requiresAuth: true },
-      { name: "Cart", icon: <MdShoppingCart />, path: "/cart", requiresAuth: true, ...getBadgeMeta("/cart", cartCount) },
+      ...(canViewCatalog ? [{ name: "Combo Kit", icon: <FaSolarPanel />, path: "/preconfigured-combo-kit" }] : []),
+      ...(enableKnowMyMargin && canViewCatalog ? [{ name: "Know My Margin", icon: <FiTrendingUp />, path: "/know-my-margin" }] : []),
+      ...(canCartOrCheckout ? [{ name: "Cart", icon: <MdShoppingCart />, path: "/cart", requiresAuth: true, ...getBadgeMeta("/cart", cartCount) }] : []),
     ];
 
     if (isAuthenticated) {
-      defaultGroup.push({
-        name: "Quotations",
-        icon: <FaFileInvoiceDollar />,
-        path: "/my-quotes",
-        requiresAuth: true,
-        ...getBadgeMeta("/my-quotes", sidebarCounts.quotations_count),
-      });
-      defaultGroup.push({
-        name: "PO Orders",
-        icon: <FaShoppingBag />,
-        path: "/po-orders",
-        requiresAuth: true,
-        ...getBadgeMeta("/po-orders", sidebarCounts.po_orders_count),
-      });
+      if (canCartOrCheckout) {
+        defaultGroup.push({
+          name: "My Offers",
+          icon: <FaGift />,
+          path: "/my-offers",
+          requiresAuth: true,
+        });
+      }
+      if (canViewOrders || hasPermission(user, "can_checkout")) {
+        defaultGroup.push({
+          name: "Quotations",
+          icon: <FaFileInvoiceDollar />,
+          path: "/my-quotes",
+          requiresAuth: true,
+          ...getBadgeMeta("/my-quotes", sidebarCounts.quotations_count),
+        });
+      }
+      if (canViewOrders) {
+        defaultGroup.push({
+          name: "PO Orders",
+          icon: <FaShoppingBag />,
+          path: "/po-orders",
+          requiresAuth: true,
+          ...getBadgeMeta("/po-orders", sidebarCounts.po_orders_count),
+        });
+      }
     }
 
     return [
       defaultGroup,
       [
         { name: "Knowledge Center", icon: <FaGraduationCap />, path: "/knowledge-center", requiresAuth: true },
-        // { name: "Find Nearby Store", icon: <FaMapMarkerAlt />, path: "/store-locator" },
-        {
-          name: "Track Order Status",
-          icon: <MdListAlt />,
-          path: "/track-status",
-          requiresAuth: true,
-          ...getBadgeMeta("/track-status", sidebarCounts.track_status_count),
-        },
+        ...(!isAuthenticated || canViewOrders
+          ? [{
+              name: "Track Order Status",
+              icon: <MdListAlt />,
+              path: "/track-status",
+              requiresAuth: true,
+              ...getBadgeMeta("/track-status", sidebarCounts.track_status_count),
+            }]
+          : []),
       ],
-      // [{ name: "Settings", icon: <MdSettings />, path: "/settings", requiresAuth: true }]
     ];
-  }, [isAuthenticated, cartCount, sidebarCounts, seenCounts, enableKnowMyMargin]);
+  }, [isAuthenticated, user, cartCount, sidebarCounts, seenCounts, enableKnowMyMargin]);
 
   useEffect(() => {
     const handleResize = () => {
@@ -386,6 +425,7 @@ export default function Board() {
             {/* EPC Profile: Multi-State GST & Home Office Tagging */}
             <Route path="/profile" element={<ProtectedRoute><EpcProfile /></ProtectedRoute>} />
             <Route path="/my-profile" element={<ProtectedRoute><EpcProfile /></ProtectedRoute>} />
+            <Route path="/my-offers" element={<ProtectedRoute><MyOffers /></ProtectedRoute>} />
 
             {/* EPC Team: Create Users with Activated District Scoping */}
             <Route path="/users/create" element={<ProtectedRoute><EpcTeamUsers /></ProtectedRoute>} />

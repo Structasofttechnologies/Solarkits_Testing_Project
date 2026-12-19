@@ -4,6 +4,7 @@ const { CompanyWarehouse } = require('../../models/company_warehouse_db');
 const { GeoLevel0, GeoLevel2 } = require('../../models/geolocation_db');
 const { BulkKitSetting: IndiaBulkKitSetting, CompanyMargin: CompanyMarginIndia } = require('../../models/india_solarshop_db');
 const { buildMarginGstConfig } = require('./warehouse_kit_activation.helpers');
+const { findCanonicalComboKit, getCanonicalComboKits } = require('../../services/kit.lifecycle.service');
 
 const isValidObjectId = (id) => mongoose.Types.ObjectId.isValid(id);
 
@@ -30,9 +31,8 @@ const getKitSkuIds = (kit) => {
  * Returns { kit, isIndia, exists } — exists is true if found in either DB.
  */
 const findComboKitAnywhere = async (comboKitId) => {
-    const objectId = new mongoose.Types.ObjectId(comboKitId);
-    const kit = await WarehouseComboKit.findOne({ _id: objectId, deleted_at: null }).lean();
-    if (kit) return { kit, isIndia: false, exists: true };
+    const kit = await findCanonicalComboKit(comboKitId);
+    if (kit) return { kit, isIndia: true, exists: true };
     return { kit: null, isIndia: false, exists: false };
 };
 
@@ -184,7 +184,7 @@ const getCompanyMarginGstConfig = async (comboKitId, warehouseId) => {
  */
 const get_warehouse_kit_activations = async (req, res) => {
     try {
-        const { warehouse_id, country_id, kit_type, lite } = req.query;
+        const { warehouse_id, state_id, district_id, country_id, kit_type, lite } = req.query;
         const isLite = lite === 'true' || lite === '1';
         const query = { deleted_at: null };
 
@@ -193,6 +193,12 @@ const get_warehouse_kit_activations = async (req, res) => {
                 return res.status(400).json({ status: 'error', message: 'Invalid warehouse_id.' });
             }
             query.warehouse_id = warehouse_id;
+        } else if (state_id || district_id) {
+            const whQuery = { deleted_at: null };
+            if (state_id && isValidObjectId(state_id)) whQuery.level_1 = state_id;
+            if (district_id && isValidObjectId(district_id)) whQuery.level_2 = district_id;
+            const matchingWhs = await CompanyWarehouse.find(whQuery).select('_id').lean();
+            query.warehouse_id = { $in: matchingWhs.map(w => w._id) };
         }
 
         let activations = await WarehouseKitActivation.find(query).lean();
@@ -217,10 +223,10 @@ const get_warehouse_kit_activations = async (req, res) => {
             warehouse_id: warehouseMap[a.warehouse_id?.toString()] || a.warehouse_id,
         }));
 
-        // Bulk-populate combo_kit_id and solar_kit_id in 2 queries instead of N+1 sequential queries
+        // Bulk-populate combo_kit_id and solar_kit_id from canonical kit collection (excludes deleted kits)
         const comboKitIds = [...new Set(activations.map(a => a.combo_kit_id?.toString()).filter(id => id && isValidObjectId(id)))];
         const comboKits = comboKitIds.length > 0
-            ? await WarehouseComboKit.find({ _id: { $in: comboKitIds }, deleted_at: null }).lean()
+            ? await getCanonicalComboKits({ _id: { $in: comboKitIds } })
             : [];
 
         const solarKitIds = [...new Set(comboKits.map(k => k.solar_kit_id?.toString()).filter(id => id && isValidObjectId(id)))];

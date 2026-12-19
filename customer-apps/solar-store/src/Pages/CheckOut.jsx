@@ -14,6 +14,7 @@ import Loader from "@/Components/Loader";
 import CustomInput from "@/Components/CustomInput";
 import DistrictPincodeSelect from "@/Components/DistrictPincodeSelect";
 import GstVerificationDialog from "@/Components/GstVerificationDialog";
+import EpcStateWarehouseSelector from "@/Components/checkout/EpcStateWarehouseSelector";
 import { hasPermission } from "@/utils/permissions";
 import useSmartAutoRefresh from "../hooks/useSmartAutoRefresh";
 
@@ -67,10 +68,68 @@ export default function CheckOut() {
   const [searchParams] = useSearchParams();
   const milestoneGroupParam = searchParams.get("milestone_group");
   const quoteIdParam = searchParams.get("quote_id");
-  const cart = useSelector((state) => state.slice.cart);
-  const selectedDistrict = useSelector((state) => state.slice.selectedDistrict);
-  const selectedPincode = useSelector((state) => state.slice.selectedPincode);
-  const { user } = useSelector((state) => state.auth_slice);
+const approvalIdParam = searchParams.get("approval_id");
+const [approvedCheckout, setApprovedCheckout] = useState(false);
+const [epcDeliveryStateId, setEpcDeliveryStateId] = useState("");
+const [epcStatesList, setEpcStatesList] = useState([]);
+const [epcWarehouseValidation, setEpcWarehouseValidation] = useState(null);
+const cart = useSelector((state) => state.slice.cart);
+const selectedDistrict = useSelector((state) => state.slice.selectedDistrict);
+const selectedPincode = useSelector((state) => state.slice.selectedPincode);
+const { user } = useSelector((state) => state.auth_slice);
+
+useEffect(() => {
+  axios
+    .get(`${API_URL}/india/v1/geo/states`, { withCredentials: true })
+    .then((r) => {
+      const allStates = r.data?.states || r.data?.data || [];
+      if (user && (user.parent_account_id || user.is_owner === false) && Array.isArray(user.registeredStates) && user.registeredStates.length > 0) {
+        const allowedIds = new Set(user.registeredStates.map((s) => String(s._id || s.id || s)));
+        const filtered = allStates.filter((s) => allowedIds.has(String(s._id || s.id)));
+        setEpcStatesList(filtered.length > 0 ? filtered : user.registeredStates);
+      } else {
+        setEpcStatesList(allStates);
+      }
+    })
+    .catch(() => {
+      if (Array.isArray(user?.registeredStates) && user.registeredStates.length > 0) {
+        setEpcStatesList(user.registeredStates);
+      }
+    });
+}, [user]);
+
+useEffect(() => {
+  if (!approvalIdParam) {
+    setApprovedCheckout(false);
+    return;
+  }
+  let cancelled = false;
+  axios
+    .post(`${API_URL}/india/v1/shop/epc/cart-approvals/${approvalIdParam}/revalidate`, {}, { withCredentials: true })
+    .then((res) => {
+      if (cancelled) return;
+      if (res.data?.success) {
+        setApprovedCheckout(true);
+        if (res.data.approval?.state_id) {
+          setEpcDeliveryStateId((prev) => prev || res.data.approval.state_id);
+        }
+      }
+    })
+    .catch((err) => {
+      if (cancelled) return;
+      setApprovedCheckout(false);
+      dispatch(
+        setAlert({
+          type: "error",
+          message: err.response?.data?.message || "Cart approval is invalid or expired. Please re-submit for EPC Admin approval.",
+        })
+      );
+      navigate("/cart");
+    });
+  return () => {
+    cancelled = true;
+  };
+}, [approvalIdParam, dispatch, navigate]);
 
   // Official Quotation State
   const [quoteData, setQuoteData] = useState(null);
@@ -360,6 +419,28 @@ export default function CheckOut() {
   const [fulfillmentMode, setFulfillmentMode] = useState("direct_site"); // 'direct_site' | 'epc_warehouse'
   const [capacityChecking, setCapacityChecking] = useState(false);
   const [capacityResult, setCapacityResult] = useState(null);
+  const [servingWarehouses, setServingWarehouses] = useState([]);
+  const [selectedWarehouseId, setSelectedWarehouseId] = useState("");
+  const [scratchCongrats, setScratchCongrats] = useState(null);
+
+  useEffect(() => {
+    const distId = selectedDistrict?._id || selectedDistrict?.id || "";
+    const stateId = selectedDistrict?.state_id || selectedDistrict?.state || "";
+    axios
+      .get(`${API_URL}/india/v1/shop/epc/assigned-warehouses?district_id=${distId}&state_id=${stateId}`, { withCredentials: true })
+      .then((res) => {
+        const selected = Array.isArray(res.data?.selected) ? res.data.selected : [];
+        const available = Array.isArray(res.data?.available) ? res.data.available : [];
+        const list = selected.length > 0 ? selected : (res.data?.data || available);
+        if (Array.isArray(list)) {
+          setServingWarehouses(list);
+          if (list.length > 0 && !selectedWarehouseId) {
+            setSelectedWarehouseId(String(list[0].warehouse_id || list[0]._id || list[0].id || list[0].warehouse_code || ""));
+          }
+        }
+      })
+      .catch(() => {});
+  }, [selectedDistrict]);
 
   // Compute Order Load Metrics — must use item.qty (Redux cart field), NOT item.quantity (undefined for EPC catalogue items)
   const orderLoadMetrics = useMemo(() => {
@@ -835,7 +916,7 @@ export default function CheckOut() {
 
   useEffect(() => {
     if (orderConfirmed) return;
-    if (user && !hasPermission(user, "can_checkout")) {
+    if (user && !hasPermission(user, "can_checkout") && !approvalIdParam) {
       dispatch(
         setAlert({
           type: "error",
@@ -1166,15 +1247,31 @@ export default function CheckOut() {
           order_subtotal: orderSubtotal,
           total_qty: totalKitsQuantity,
           kit_ids: checkoutItems.map((it) => it.kit_id || it.id).filter(Boolean),
-          variant_ids: checkoutItems.map((it) => it.variant_id).filter(Boolean)
+          variant_ids: checkoutItems.map((it) => it.variant_id).filter(Boolean),
+          kit_types: checkoutItems.map((it) => it.kit_type || it.system_type || it.systemType).filter(Boolean),
+          capacities: checkoutItems.map((it) => it.capacity || it.kw).filter(Boolean)
         },
         { withCredentials: true }
       );
       if (res.data?.valid) {
+        const isSpecialOffer = ["welcome_offer", "profile_completion_coupon", "welcome_coupon"].includes(res.data.offer_type);
+        if (isSpecialOffer && res.data.offer_id) {
+          axios
+            .post(`${API_URL}/india/v1/shop/epc/my-offers/${res.data.offer_id}/scratch`, {}, { withCredentials: true })
+            .catch(() => {});
+          setScratchCongrats({
+            coupon_code: res.data.coupon_code,
+            offer_name: res.data.offer_name,
+            discount_amount: res.data.discount_amount
+          });
+        } else {
+          setScratchCongrats(null);
+        }
         setAppliedCoupon({
           _id: res.data.offer_id,
           coupon_code: res.data.coupon_code,
           offer_name: res.data.offer_name,
+          offer_type: res.data.offer_type,
           discount_type: res.data.discount_type,
           discount_value: res.data.discount_value,
           campaign_id: res.data.campaign_id,
@@ -1191,6 +1288,7 @@ export default function CheckOut() {
 
   const handleRemoveCoupon = () => {
     setAppliedCoupon(null);
+    setScratchCongrats(null);
   };
 
   // Submit Offline Bank Transfer Checkout
@@ -1256,7 +1354,7 @@ export default function CheckOut() {
         fulfillment_source: item.fulfillment_source || null,
       }));
 
-      if (user && !hasPermission(user, "can_checkout")) {
+      if (user && !hasPermission(user, "can_checkout") && !approvedCheckout) {
         dispatch(
           setAlert({
             type: "error",
@@ -1303,6 +1401,11 @@ export default function CheckOut() {
       formData.append("items", JSON.stringify(itemsPayload));
       formData.append("delivery_address", JSON.stringify(addressData));
       formData.append("fulfillment_mode", fulfillmentMode);
+      if (selectedWarehouseId) {
+        formData.append("warehouse_id", selectedWarehouseId);
+        const matchedWh = servingWarehouses.find((w) => String(w._id || w.id || w.warehouse_code) === String(selectedWarehouseId));
+        if (matchedWh?.warehouse_code) formData.append("warehouse_code", matchedWh.warehouse_code);
+      }
       formData.append("order_load_metrics", JSON.stringify(orderLoadMetrics));
       formData.append(
         "offline_payment_data",
@@ -1319,6 +1422,9 @@ export default function CheckOut() {
       formData.append("payment_method", selectedPaymentMethod === "online" ? "icici_ecollection" : "offline_bank_transfer");
       formData.append("payment_gateway_used", selectedPaymentMethod === "online" ? "icici_ecollection" : "bank_transfer");
       formData.append("payment_receipt", receiptFile);
+      if (approvalIdParam) {
+        formData.append("approval_id", approvalIdParam);
+      }
       if (quoteData) {
         formData.append("quote_id", quoteData._id);
         formData.append("quote_number", quoteData.quote_number || "");
@@ -1958,8 +2064,53 @@ export default function CheckOut() {
                     {/* ── Module 1.1: Fulfillment Modes Selection ── */}
                     <div className="space-y-3 pb-3 border-b border-border">
                       <label className="block text-xs font-black uppercase tracking-wider text-text-secondary">
-                        Select Delivery Fulfillment Mode <span className="text-red-500">*</span>
+                        Select Delivery Fulfillment Mode &amp; Serving Warehouse <span className="text-red-500">*</span>
                       </label>
+                      {servingWarehouses.length > 0 && (() => {
+                        const activeWh = servingWarehouses.find((w) => String(w.warehouse_id || w._id || w.id || w.warehouse_code) === String(selectedWarehouseId));
+                        return (
+                          <div className="p-3 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 space-y-1.5">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                              <div className="text-xs">
+                                <span className="font-bold text-blue-900 dark:text-blue-200 block">
+                                  Delivery / Pickup Warehouse (From Your Profile)
+                                </span>
+                                <span className="text-[11px] text-blue-700 dark:text-blue-300">
+                                  Select warehouse for delivery or self-pickup
+                                </span>
+                              </div>
+                              <select
+                                value={selectedWarehouseId}
+                                onChange={(e) => setSelectedWarehouseId(e.target.value)}
+                                className="px-3 py-1.5 rounded-lg border border-blue-300 dark:border-blue-700 bg-white dark:bg-slate-800 text-xs font-bold text-slate-800 dark:text-white"
+                              >
+                                {servingWarehouses.map((wh) => {
+                                  const wid = String(wh.warehouse_id || wh._id || wh.id || wh.warehouse_code);
+                                  return (
+                                    <option key={wid} value={wid}>
+                                      {wh.warehouse_code || wh.warehouse_name} {wh.state_name ? `(${wh.state_name})` : ""}
+                                    </option>
+                                  );
+                                })}
+                              </select>
+                            </div>
+                            {activeWh && (activeWh.manager_name || activeWh.manager_phone) && (
+                              <div className="text-[11px] text-blue-800 dark:text-blue-200 pt-1 border-t border-blue-200/60 dark:border-blue-800/60">
+                                <strong>Warehouse Manager:</strong> {activeWh.manager_name || "—"} {activeWh.manager_phone ? `• ${activeWh.manager_phone}` : ""} {activeWh.address ? `• ${activeWh.address}` : ""}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
+                      <EpcStateWarehouseSelector
+                        statesList={epcStatesList}
+                        selectedStateId={epcDeliveryStateId || selectedState?.id || selectedState?._id || ""}
+                        onStateChange={(sid) => setEpcDeliveryStateId(sid)}
+                        cartItems={checkoutItems || cart || []}
+                        pricingSnapshot={{ grand_total: calculatedDiscounts?.finalTotal || 0 }}
+                        approvalId={approvalIdParam}
+                        onValidationResult={(res) => setEpcWarehouseValidation(res)}
+                      />
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                         {/* Mode 1: Direct Site Address / Pincode Delivery */}
                         <div
@@ -2502,22 +2653,49 @@ export default function CheckOut() {
           </div>
 
           {/* Prominent Coupon Code & Live Available Coupons Card */}
-          <div className="bg-surface px-5 py-4 rounded-2xl border-2 border-dashed border-primary/40 bg-primary/[0.03] shadow-sm">
+          <div className="bg-surface px-5 py-4 rounded-2xl border-2 border-dashed border-primary/40 bg-primary/[0.03] shadow-sm space-y-2.5">
+            <div className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-lg px-2.5 py-1.5">
+              Note: You can apply only one coupon per kit type &amp; capacity per purchase.
+            </div>
             {appliedCoupon ? (
-              /* Applied state — always visible when active */
-              <div className="flex items-center justify-between gap-3">
+              /* Applied state — always visible when active with Change & Revert options */
+              <div className="space-y-2.5">
+                {scratchCongrats && (
+                  <div className="p-3 rounded-xl bg-gradient-to-r from-blue-900 via-indigo-900 to-orange-600 text-white text-xs shadow-sm flex items-center justify-between gap-2">
+                    <div>
+                      <div className="font-black text-sm">
+                        🎉 Congrats! You got ₹{Number(scratchCongrats.discount_amount || 0).toLocaleString("en-IN")} OFF!
+                      </div>
+                      <div className="text-blue-100 text-[11px]">
+                        {scratchCongrats.offer_name} ({scratchCongrats.coupon_code}) has been scratched &amp; applied to your order.
+                      </div>
+                    </div>
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-sm">
                   <FiTag className="text-emerald-600" />
                   <span className="font-bold text-emerald-700 dark:text-emerald-400 font-mono">{appliedCoupon.coupon_code}</span>
                   <span className="text-emerald-600 text-xs font-semibold">applied!</span>
                 </div>
-                <button
-                  onClick={() => { handleRemoveCoupon(); }}
-                  className="text-text-secondary hover:text-red-500 font-bold text-lg leading-none cursor-pointer"
-                  title="Remove coupon"
-                >
-                  &times;
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => { handleRemoveCoupon(); }}
+                    className="px-2.5 py-1 rounded-lg border border-blue-300 bg-blue-50 text-blue-700 hover:bg-blue-100 text-xs font-bold cursor-pointer"
+                  >
+                    Change Coupon
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { handleRemoveCoupon(); }}
+                    className="px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 text-red-600 hover:bg-red-100 text-xs font-bold cursor-pointer"
+                    title="Revert / Remove coupon"
+                  >
+                    Revert
+                  </button>
+                </div>
+                </div>
               </div>
             ) : (
               <>

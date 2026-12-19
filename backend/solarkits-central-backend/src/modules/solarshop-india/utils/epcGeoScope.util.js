@@ -4,10 +4,19 @@ const EpcCompany = require("../models/india_core_db/epc_companies.schema");
 const EpcCompanyGst = require("../models/india_core_db/epc_company_gst.schema");
 const EpcAccountLocation = require("../models/india_solarshop_db/epc_account_locations.schema");
 const EpcOffice = require("../models/india_solarshop_db/epc_offices.schema");
+const EpcWarehouse = require("../models/india_solarshop_db/epc_warehouses.schema");
 const { getStateNameFromGstCode } = require("../../../utils/gstStateCodes");
 const { normalizeGeoName, normalizeGeoKey } = require("../../../utils/geoNormalize.util");
 
 const escapeRegex = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const INVALID_GST_PLACEHOLDERS = new Set(["PENDING", "UNREGISTERED", "N/A", "NA", "NONE", "NULL", "UNDEFINED"]);
+function isValidGstinValue(gstin) {
+  if (!gstin) return false;
+  const cleaned = String(gstin).trim().toUpperCase();
+  if (!cleaned || INVALID_GST_PLACEHOLDERS.has(cleaned)) return false;
+  return /^[0-9]{2}[A-Z0-9]{13}$/.test(cleaned);
+}
 
 async function findGeoStateByName(name) {
   if (!name) return null;
@@ -39,7 +48,7 @@ async function resolveEpcRegisteredGeoAndGst(accountDoc) {
 
   const companyId = accountDoc.company_id || null;
 
-  const [accountLocations, companyGsts, companyDoc, offices] = await Promise.all([
+  const [accountLocations, companyGsts, companyDoc, offices, verifiedWarehouses] = await Promise.all([
     EpcAccountLocation.find({ account_id: accountDoc._id, deleted_at: null })
       .sort({ is_primary: -1, created_at: 1 })
       .lean(),
@@ -65,6 +74,17 @@ async function resolveEpcRegisteredGeoAndGst(accountDoc) {
     })
       .select("state_id district_id state_name district_name office_name is_home_office")
       .lean(),
+    EpcWarehouse.find({
+      deleted_at: null,
+      gst_verification_status: "verified",
+      status: "active",
+      $or: [
+        { account_id: accountDoc._id },
+        ...(companyId ? [{ company_id: companyId }] : []),
+      ],
+    })
+      .select("state_id district_id state_name district_name gstin warehouse_name")
+      .lean(),
   ]);
 
   const stateCache = new Map();
@@ -81,6 +101,10 @@ async function resolveEpcRegisteredGeoAndGst(accountDoc) {
   for (const off of offices) {
     if (off.state_id) allStateIds.add(String(off.state_id));
     if (off.district_id) allDistrictIds.add(String(off.district_id));
+  }
+  for (const wh of verifiedWarehouses) {
+    if (wh.state_id) allStateIds.add(String(wh.state_id));
+    if (wh.district_id) allDistrictIds.add(String(wh.district_id));
   }
   if (Array.isArray(accountDoc.states)) accountDoc.states.forEach(id => id && allStateIds.add(String(id)));
   if (Array.isArray(companyDoc?.working_states)) companyDoc.working_states.forEach(id => id && allStateIds.add(String(id)));
@@ -146,8 +170,15 @@ async function resolveEpcRegisteredGeoAndGst(accountDoc) {
     }
   };
 
-  // 1. Resolve all GSTINs from EpcCompanyGst + primary account.gstin
+  // 1. Resolve all GSTINs from EpcCompanyGst + primary account.gstin (1 verified GSTIN per state)
   const gstMap = new Map();
+  const verifiedGstStateIds = new Set();
+  const verifiedGstStateNames = new Set();
+  const markVerifiedGstState = (stDoc, fallbackStateName) => {
+    if (stDoc?._id) verifiedGstStateIds.add(stDoc._id.toString());
+    const nm = normalizeGeoKey(stDoc?.name || fallbackStateName || "");
+    if (nm) verifiedGstStateNames.add(nm);
+  };
   const resolveStateForGstRecord = async (stateId, gstNumber) => {
     let stDoc = await getStateDocById(stateId);
     if (!stDoc && gstNumber && gstNumber.length >= 2) {
@@ -161,9 +192,10 @@ async function resolveEpcRegisteredGeoAndGst(accountDoc) {
 
   for (const gstRec of companyGsts) {
     const cleanGst = String(gstRec.gst_number || "").trim().toUpperCase();
-    if (!cleanGst) continue;
+    if (!isValidGstinValue(cleanGst)) continue;
     const stDoc = await resolveStateForGstRecord(gstRec.state_id, cleanGst);
     if (stDoc) addRegisteredState(stDoc);
+    markVerifiedGstState(stDoc, getStateNameFromGstCode(cleanGst.slice(0, 2)));
     if (!gstMap.has(cleanGst)) {
       gstMap.set(cleanGst, {
         gstin: cleanGst,
@@ -180,11 +212,12 @@ async function resolveEpcRegisteredGeoAndGst(accountDoc) {
     Boolean(accountDoc.gstin_verified_at) ||
     ["verified_automatic", "verified_admin"].includes(accountDoc.gst_verification_status);
 
-  if (accountDoc.gstin && isAccountGstVerified) {
+  if (isValidGstinValue(accountDoc.gstin) && isAccountGstVerified) {
     const accGst = String(accountDoc.gstin).trim().toUpperCase();
     if (accGst) {
       const stDoc = await resolveStateForGstRecord(null, accGst);
       if (stDoc) addRegisteredState(stDoc);
+      markVerifiedGstState(stDoc, getStateNameFromGstCode(accGst.slice(0, 2)));
       if (!gstMap.has(accGst)) {
         gstMap.set(accGst, {
           gstin: accGst,
@@ -223,6 +256,35 @@ async function resolveEpcRegisteredGeoAndGst(accountDoc) {
     ]);
     if (stDoc) addRegisteredState(stDoc);
     if (dtDoc) addRegisteredDistrict(dtDoc, stDoc?._id);
+  }
+
+  // 3B. Collect states, districts & GSTINs from verified & active EPC Warehouses
+  for (const wh of verifiedWarehouses) {
+    const [stDoc, dtDoc] = await Promise.all([
+      getStateDocById(wh.state_id),
+      getDistrictDocById(wh.district_id),
+    ]);
+    if (stDoc) addRegisteredState(stDoc);
+    if (dtDoc) addRegisteredDistrict(dtDoc, stDoc?._id);
+
+    const whGst = String(wh.gstin || "").trim().toUpperCase();
+    const whStateId = stDoc ? stDoc._id.toString() : wh.state_id ? wh.state_id.toString() : null;
+    const whStateName = stDoc ? stDoc.name : wh.state_name || getStateNameFromGstCode(whGst.slice(0, 2)) || null;
+    const whStateKey = normalizeGeoKey(whStateName || "");
+    const alreadyHasStateGst =
+      (whStateId && verifiedGstStateIds.has(whStateId)) ||
+      (whStateKey && verifiedGstStateNames.has(whStateKey));
+
+    if (isValidGstinValue(whGst) && !alreadyHasStateGst && !gstMap.has(whGst)) {
+      markVerifiedGstState(stDoc, whStateName);
+      gstMap.set(whGst, {
+        gstin: whGst,
+        state_id: whStateId,
+        state_name: whStateName,
+        is_verified: true,
+        source: "warehouse",
+      });
+    }
   }
 
   // 4. Collect account.states, company.working_states, account.state_name fallbacks
@@ -305,15 +367,54 @@ async function resolveEpcRegisteredGeoAndGst(accountDoc) {
         }
       : null;
 
-  const gstNumbers = Array.from(gstMap.values());
+  const isRestrictedSubUser = Boolean(
+    accountDoc.parent_account_id &&
+    accountDoc.role !== "admin" &&
+    accountDoc.role !== "owner"
+  );
+  const allowedStateIds = isRestrictedSubUser && Array.isArray(accountDoc.states) && accountDoc.states.length > 0
+    ? new Set(accountDoc.states.map(String))
+    : null;
+  const rawSubDistricts = accountDoc.assigned_districts?.length ? accountDoc.assigned_districts : accountDoc.districts;
+  const allowedDistrictIds = isRestrictedSubUser && Array.isArray(rawSubDistricts) && rawSubDistricts.length > 0
+    ? new Set(rawSubDistricts.map(String))
+    : null;
+
+  let registeredStates = Array.from(registeredStatesMap.values());
+  let registeredDistricts = Array.from(registeredDistrictsMap.values());
+  let gstNumbers = Array.from(gstMap.values());
+
+  if (allowedStateIds) {
+    registeredStates = registeredStates.filter((s) => allowedStateIds.has(String(s.id || s._id)));
+    gstNumbers = gstNumbers.filter((g) => !g.state_id || allowedStateIds.has(String(g.state_id)));
+    if (primaryStateDoc && !allowedStateIds.has(String(primaryStateDoc._id))) {
+      const firstAllowedState = registeredStates[0] || null;
+      primaryStateDoc = firstAllowedState ? { _id: firstAllowedState._id, name: firstAllowedState.name } : null;
+    }
+  }
+  if (allowedDistrictIds) {
+    registeredDistricts = registeredDistricts.filter((d) => allowedDistrictIds.has(String(d.id || d._id)));
+    if (primaryDistrictDoc && !allowedDistrictIds.has(String(primaryDistrictDoc._id))) {
+      const firstAllowedDist = registeredDistricts[0] || null;
+      primaryDistrictDoc = firstAllowedDist ? { _id: firstAllowedDist._id, name: firstAllowedDist.name } : null;
+    }
+  }
+
+  const scopedPrimaryLocation =
+    primaryStateDoc && primaryDistrictDoc
+      ? {
+          state: { id: primaryStateDoc._id.toString(), name: primaryStateDoc.name },
+          district: { id: primaryDistrictDoc._id.toString(), name: primaryDistrictDoc.name },
+        }
+      : primaryLocation;
 
   return {
-    primaryLocation,
-    registeredStates: Array.from(registeredStatesMap.values()),
-    registeredDistricts: Array.from(registeredDistrictsMap.values()),
+    primaryLocation: scopedPrimaryLocation,
+    registeredStates,
+    registeredDistricts,
     gstNumbers,
     gstCount: gstNumbers.length,
-    gstin: accountDoc.gstin || gstNumbers[0]?.gstin || null,
+    gstin: isValidGstinValue(accountDoc.gstin) ? String(accountDoc.gstin).trim().toUpperCase() : (gstNumbers[0]?.gstin || null),
     stateDoc: primaryStateDoc,
     districtDoc: primaryDistrictDoc,
   };

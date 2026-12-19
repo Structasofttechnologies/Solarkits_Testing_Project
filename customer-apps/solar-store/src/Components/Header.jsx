@@ -4,8 +4,8 @@ import { MdMenu, MdSettings, MdLogin, MdLogout } from "react-icons/md";
 import { FaWarehouse, FaLock, FaExclamationTriangle } from "react-icons/fa";
 import { motion, AnimatePresence } from "framer-motion";
 import { HiUser, HiUserAdd } from "react-icons/hi";
-import { FiSun, FiMoon, FiShoppingCart, FiTrash2, FiChevronRight, FiMapPin, FiUsers, FiBriefcase, FiExternalLink, FiBell, FiCheckCircle, FiAlertCircle } from "react-icons/fi";
-import { useNavigate } from "react-router-dom";
+import { FiSun, FiMoon, FiShoppingCart, FiTrash2, FiChevronRight, FiMapPin, FiUsers, FiBriefcase, FiExternalLink, FiBell, FiCheckCircle, FiAlertCircle, FiX, FiArrowUpRight } from "react-icons/fi";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { logout } from "@/features/auth.slice";
 import { setAlert } from "@/features/alert.slice";
@@ -23,6 +23,7 @@ import IconButton from "./IconButton";
 import DropdownWithSearchInput from "./DropdownWithSearchInput";
 import PincodeLocationModal from "./PincodeLocationModal";
 import useNotificationReminder from "../hooks/useNotificationReminder";
+import useSmartAutoRefresh from "../hooks/useSmartAutoRefresh";
 import axios from "axios";
 
 export default function Header({ isOpen, setIsOpen, isMobile }) {
@@ -48,16 +49,22 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
   const [showLocationWarning, setShowLocationWarning] = useState(false);
   const [profileComp, setProfileComp] = useState(null);
   const [showProfileOfferPopup, setShowProfileOfferPopup] = useState(false);
+  const [showWarehouseGuidePopup, setShowWarehouseGuidePopup] = useState(false);
+  const [pendingCartApprovalsCount, setPendingCartApprovalsCount] = useState(0);
+  const [profileAnchorRect, setProfileAnchorRect] = useState(null);
   const popupRef = useRef(null);
   const cartDropdownRef = useRef(null);
   const bellDropdownRef = useRef(null);
   const navigate = useNavigate();
+  const location = useLocation();
   const dispatch = useDispatch();
 
   const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
+  const isEpcAdminOrOwner = Boolean(user && (!user.parent_account_id || user.role === "admin" || user.role === "owner"));
+
   useEffect(() => {
-    if (!isAuthenticated) {
+    if (!isAuthenticated || !isEpcAdminOrOwner) {
       setProfileComp(null);
       setShowProfileOfferPopup(false);
       return;
@@ -107,7 +114,82 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
       window.removeEventListener("epc:preferences-submitted", handlePrefsSubmitted);
       window.removeEventListener("epc-profile-updated", handlePrefsSubmitted);
     };
-  }, [isAuthenticated, user?._id, user?.id]);
+  }, [isAuthenticated, isEpcAdminOrOwner, user?._id, user?.id]);
+
+  // 2-minute post-login reminder: prompt EPC Owner/Admin to add state-wise warehouses & assign staff in Profile
+  useEffect(() => {
+    if (!isAuthenticated || !user || !isEpcAdminOrOwner) {
+      setShowWarehouseGuidePopup(false);
+      return;
+    }
+    const uid = user?._id || user?.id || "epc";
+    const shownKey = `epc_warehouse_guide_shown_${uid}`;
+    const loginTsKey = `epc_login_ts_${uid}`;
+
+    try {
+      if (sessionStorage.getItem(shownKey) === "1") return;
+      if (!sessionStorage.getItem(loginTsKey)) {
+        sessionStorage.setItem(loginTsKey, String(Date.now()));
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    const TWO_MINUTES_MS = 2 * 60 * 1000;
+    let loginTs = Date.now();
+    try {
+      loginTs = Number(sessionStorage.getItem(loginTsKey) || Date.now());
+    } catch {
+      // ignore
+    }
+    const remainingMs = Math.max(0, TWO_MINUTES_MS - (Date.now() - loginTs));
+    let cancelled = false;
+
+    const timerId = setTimeout(async () => {
+      if (cancelled) return;
+      if (location.pathname.startsWith("/profile")) return;
+      try {
+        const res = await axios.get(`${apiBase}/india/v1/shop/epc/warehouses`, { withCredentials: true });
+        if (cancelled) return;
+        const warehouses = res.data?.warehouses || [];
+        if (warehouses.length === 0) {
+          try {
+            sessionStorage.setItem(shownKey, "1");
+          } catch {
+            // ignore
+          }
+          setShowWarehouseGuidePopup(true);
+        }
+      } catch {
+        // silent fail
+      }
+    }, remainingMs);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timerId);
+    };
+  }, [isAuthenticated, user?._id, user?.id, apiBase, location.pathname]);
+
+  // Track Profile button coordinates so the guide arrow points directly at it
+  useEffect(() => {
+    if (!showWarehouseGuidePopup) {
+      setProfileAnchorRect(null);
+      return;
+    }
+    const updateRect = () => {
+      if (popupRef.current) {
+        setProfileAnchorRect(popupRef.current.getBoundingClientRect());
+      }
+    };
+    updateRect();
+    window.addEventListener("resize", updateRect);
+    window.addEventListener("scroll", updateRect, true);
+    return () => {
+      window.removeEventListener("resize", updateRect);
+      window.removeEventListener("scroll", updateRect, true);
+    };
+  }, [showWarehouseGuidePopup]);
 
 
   const isEpcUser = Boolean(user && (user.gstin || user.primaryLocation || (user.registeredStates && user.registeredStates.length > 0) || (user.gstNumbers && user.gstNumbers.length > 0)));
@@ -288,6 +370,13 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
       sessionStorage.removeItem("refresh_token");
       sessionStorage.removeItem("token");
       sessionStorage.removeItem("epc_token");
+      try {
+        const uid = user?._id || user?.id || "epc";
+        sessionStorage.removeItem(`epc_warehouse_guide_shown_${uid}`);
+        sessionStorage.removeItem(`epc_login_ts_${uid}`);
+      } catch {
+        // ignore
+      }
       dispatch(setSelectedLocation({ selectedState: null, selectedDistrict: null, selectedPincode: null }));
       dispatch(setAlert({ type: "success", message: "Logged out successfully" }));
       navigate("/auth/login");
@@ -329,12 +418,19 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
           withCredentials: true,
         });
         if (mounted && res.data?.success) {
+          const rawSuggestions = res.data.suggestions || [];
+          const filteredSuggestions = isEpcAdminOrOwner ? rawSuggestions : [];
+          const filteredNotifications = isEpcAdminOrOwner
+            ? (res.data.notifications || [])
+            : (res.data.notifications || []).filter((n) => n.type !== "profile_completion" && n.category !== "setup");
           setEpcNotifications({
-            suggestions: res.data.suggestions || [],
-            notifications: res.data.notifications || [],
-            unread_count: res.data.unread_count || 0,
+            suggestions: filteredSuggestions,
+            notifications: filteredNotifications,
+            unread_count: isEpcAdminOrOwner
+              ? (res.data.unread_count || 0)
+              : filteredNotifications.filter((n) => !n.is_read).length,
             is_multi_state_registered: Boolean(res.data.is_multi_state_registered),
-            pending_registered_states: res.data.pending_registered_states || [],
+            pending_registered_states: isEpcAdminOrOwner ? (res.data.pending_registered_states || []) : [],
           });
         }
       } catch (err) {
@@ -342,13 +438,41 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
       }
     };
     fetchEpcNotifications();
-    const onRefresh = () => fetchEpcNotifications();
+    const fetchPendingApprovals = async () => {
+      if (!isEpcAdminOrOwner) {
+        setPendingCartApprovalsCount(0);
+        return;
+      }
+      try {
+        const apprRes = await axios.get(`${apiBase}/india/v1/shop/epc/cart-approvals?status=pending`, {
+          withCredentials: true,
+        });
+        if (mounted && apprRes.data?.success) {
+          const pending = (apprRes.data.approvals || []).filter((a) => a.status === "pending");
+          setPendingCartApprovalsCount(pending.length);
+        }
+      } catch {
+        // silent fail
+      }
+    };
+    fetchPendingApprovals();
+
+    const onRefresh = () => {
+      fetchEpcNotifications();
+      fetchPendingApprovals();
+    };
     window.addEventListener("epc-notifications-refresh", onRefresh);
     return () => {
       mounted = false;
       window.removeEventListener("epc-notifications-refresh", onRefresh);
     };
-  }, [isAuthenticated, user, apiBase]);
+  }, [isAuthenticated, user, apiBase, isEpcAdminOrOwner]);
+
+  useSmartAutoRefresh(["epcs", "notifications", "orders"], () => {
+    if (isAuthenticated && user) {
+      window.dispatchEvent(new Event("epc-notifications-refresh"));
+    }
+  });
 
   useNotificationReminder(
     isAuthenticated ? (epcNotifications.unread_count || 0) : 0,
@@ -420,7 +544,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
               disabled={isEpcUser && stateOptions.length <= 1}
               placeholder="Select State"
               searchPlaceholder="Search State..."
-              className="w-40 text-xs text-text-primary dark:text-info !"
+              className="w-28 xl:w-36 text-xs text-text-primary dark:text-info !"
               forceDown={true}
             />
 
@@ -441,7 +565,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
               disabled={!selectedState}
               placeholder="Select District"
               searchPlaceholder="Search District..."
-              className="w-40 text-xs text-text-primary dark:text-info !"
+              className="w-28 xl:w-36 text-xs text-text-primary dark:text-info !"
               forceDown={true}
             />
           </div>
@@ -455,15 +579,21 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
           </button>
 
           {isEpcUser && (() => {
+            const isValidGstStr = (g) => {
+              const s = String(g || "").trim().toUpperCase();
+              return Boolean(s) && !["PENDING", "UNREGISTERED", "N/A", "NA", "NONE", "NULL"].includes(s) && /^[0-9]{2}[A-Z0-9]{13}$/.test(s);
+            };
             const isAccountVerified =
               Boolean(user?.is_gstin_active) ||
               ["verified_automatic", "verified_admin"].includes(user?.gst_verification_status);
-            const gstList = (Array.isArray(user?.gstNumbers) && user.gstNumbers.length > 0)
-              ? user.gstNumbers
-              : (user?.gstin && isAccountVerified
-                  ? [{ gstin: user.gstin, state_name: user?.state_name || epcRegisteredState?.name || "", is_verified: true }]
+            const rawGstList = Array.isArray(user?.gstNumbers) ? user.gstNumbers : [];
+            const validGstList = rawGstList.filter((g) => isValidGstStr(g?.gstin));
+            const gstList = validGstList.length > 0
+              ? validGstList
+              : (isValidGstStr(user?.gstin) && isAccountVerified
+                  ? [{ gstin: String(user.gstin).trim().toUpperCase(), state_name: user?.state_name || epcRegisteredState?.name || "", is_verified: true }]
                   : []);
-            const gstCount = Number.isFinite(user?.gstCount) ? user.gstCount : gstList.length;
+            const gstCount = gstList.length;
 
             if (gstCount > 0) {
               const gstSummaryTitle = gstList.length > 0
@@ -485,7 +615,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
               );
             }
 
-            const isPendingAdmin = user?.gst_verification_status === "pending_admin" || Boolean(user?.gstin);
+            const isPendingAdmin = user?.gst_verification_status === "pending_admin" || isValidGstStr(user?.gstin);
             return (
               <button
                 type="button"
@@ -503,41 +633,16 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
         {/* Franchisee Partner Badge */}
         {user?.reseller?.business_name && (
           <div
-            className="hidden lg:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 text-xs font-semibold shadow-xs"
+            className="hidden 2xl:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 text-[11px] font-semibold shadow-xs max-w-[210px] shrink-0"
             title={`Attributed Franchisee Partner: ${user.reseller.business_name} (${user.reseller.commercial_mode || 'Partner'} Mode)`}
           >
-            <FiUsers className="text-emerald-500" size={13} />
-            <span>Partner Network: <strong className="text-emerald-700 dark:text-emerald-300">{user.reseller.business_name}</strong></span>
+            <FiUsers className="text-emerald-500 shrink-0" size={12} />
+            <span className="truncate">Partner: <strong className="text-emerald-700 dark:text-emerald-300">{user.reseller.business_name}</strong></span>
           </div>
         )}
 
         {/* Right side - Actions */}
-        <div className="flex items-center space-x-2 sm:space-x-2.5">
-
-          {/* Live Profile Completion % Pill */}
-          {isAuthenticated && profileComp && (
-            <button
-              type="button"
-              onClick={() => navigate("/profile")}
-              className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border transition cursor-pointer whitespace-nowrap ${
-                profileComp.is_profile_complete
-                  ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
-                  : "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40 animate-pulse"
-              }`}
-              title={
-                profileComp.is_profile_complete
-                  ? "Profile 100% Complete"
-                  : `Profile ${profileComp.completion_percent}% complete (${100 - (profileComp.completion_percent || 0)}% left) — Click to complete & unlock coupon`
-              }
-            >
-              <span>Profile {profileComp.completion_percent}%</span>
-              {!profileComp.is_profile_complete && (
-                <span className="text-[10px] opacity-80">
-                  ({100 - (profileComp.completion_percent || 0)}% left)
-                </span>
-              )}
-            </button>
-          )}
+        <div className="flex items-center space-x-2 shrink-0">
 
           {/* Find Nearby Store */}
           {/* <button
@@ -867,8 +972,17 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
           {/* User Info or Sign In Button */}
           {isAuthenticated && user ? (
             <div
-              className="flex items-center space-x-3 cursor-pointer group relative"
-              onClick={() => setShowPopup(!showPopup)}
+              className={`flex items-center space-x-3 cursor-pointer group relative ${
+                showWarehouseGuidePopup
+                  ? "z-[10002] ring-2 ring-amber-400 bg-surface px-2.5 py-1 rounded-xl shadow-2xl"
+                  : ""
+              }`}
+              onClick={() => {
+                if (showWarehouseGuidePopup) {
+                  setShowWarehouseGuidePopup(false);
+                }
+                setShowPopup(!showPopup);
+              }}
               ref={popupRef}
             >
               <img
@@ -876,9 +990,51 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                 alt={user?.name}
                 className="w-9 h-9 rounded-full border-2 border-border group-hover:border-primary/55 transition-all"
               />
-              <div className="hidden sm:block">
+              <div className="hidden sm:block max-w-[185px]">
+                {isEpcAdminOrOwner && (profileComp || pendingCartApprovalsCount > 0) && (
+                  <div className="flex items-center gap-1.5 mb-0.5 flex-wrap">
+                    {profileComp && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          navigate("/profile");
+                        }}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border transition cursor-pointer ${
+                          profileComp.is_profile_complete
+                            ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
+                            : "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40 hover:bg-amber-500/25"
+                        }`}
+                        title={
+                          profileComp.is_profile_complete
+                            ? "Profile 100% Complete — View Profile"
+                            : `Profile ${profileComp.completion_percent}% complete (${100 - (profileComp.completion_percent || 0)}% left) — Click to complete`
+                        }
+                      >
+                        <span>Profile {profileComp.completion_percent}%</span>
+                        {!profileComp.is_profile_complete && (
+                          <span className="opacity-80">({100 - (profileComp.completion_percent || 0)}% left)</span>
+                        )}
+                      </button>
+                    )}
+                    {pendingCartApprovalsCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          navigate("/profile?tab=cart_approvals");
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-red-600 text-white shadow-sm animate-pulse cursor-pointer"
+                        title={`${pendingCartApprovalsCount} pending cart approval request(s) — Click to review`}
+                      >
+                        <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
+                        <span>{pendingCartApprovalsCount} Approval</span>
+                      </button>
+                    )}
+                  </div>
+                )}
                 <div className="flex items-center gap-1.5">
-                  <p className="text-sm font-semibold text-text-primary dark:text-info">{user?.name}</p>
+                  <p className="text-sm font-semibold text-text-primary dark:text-info truncate max-w-[125px]">{user?.name}</p>
                   <span className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full border ${user?.is_owner !== false && !user?.parent_account_id
                     ? "bg-purple-500/10 text-purple-600 border-purple-500/20"
                     : user?.role === "admin"
@@ -896,7 +1052,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                           : "Shopper"}
                   </span>
                 </div>
-                <p className="text-xs text-text-secondary">{user?.email}</p>
+                <p className="text-xs text-text-secondary truncate">{user?.email}</p>
                 {user?.reseller?.business_name && (
                   <p className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1 mt-0.5">
                     <FiUsers size={10} /> Partner: {user.reseller.business_name}
@@ -1034,6 +1190,136 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
         </div>,
         document.body
       )}
+
+      {/* 2-Minute Post-Login Warehouse & Staff Setup Guide Popup with Profile Pointer Arrow */}
+      {showWarehouseGuidePopup &&
+        createPortal(
+          <div className="fixed inset-0 z-[9999] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+            {/* Animated Arrow & Callout pointing directly to Header Profile button */}
+            {profileAnchorRect && (
+              <div
+                style={{
+                  position: "fixed",
+                  top: `${Math.min(window.innerHeight - 140, profileAnchorRect.bottom + 12)}px`,
+                  right: `${Math.max(12, window.innerWidth - profileAnchorRect.right)}px`,
+                }}
+                className="z-[10003] flex flex-col items-end pointer-events-none"
+              >
+                <div className="animate-bounce flex items-center gap-1.5 text-amber-400 drop-shadow-[0_2px_8px_rgba(0,0,0,0.65)] mb-1 mr-3">
+                  <svg
+                    width="34"
+                    height="34"
+                    viewBox="0 0 36 36"
+                    fill="none"
+                    xmlns="http://www.w3.org/2000/svg"
+                  >
+                    <path
+                      d="M8 30C12 18 18 12 28 6"
+                      stroke="currentColor"
+                      strokeWidth="3.2"
+                      strokeLinecap="round"
+                    />
+                    <path
+                      d="M19 5L29 5.5L26.5 15"
+                      stroke="currentColor"
+                      strokeWidth="3.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </div>
+                <div className="bg-amber-400 text-slate-950 px-3.5 py-2 rounded-xl shadow-2xl border-2 border-white text-xs font-extrabold flex items-center gap-2 max-w-[260px]">
+                  <FiArrowUpRight className="shrink-0 text-base" />
+                  <span>Yahan Profile par click karne se aapka Profile khulega!</span>
+                </div>
+              </div>
+            )}
+
+            {/* Center Instruction Modal */}
+            <div className="relative z-[10001] bg-surface border-2 border-amber-400 shadow-2xl rounded-2xl max-w-lg w-full p-6 space-y-4">
+              <button
+                type="button"
+                onClick={() => setShowWarehouseGuidePopup(false)}
+                className="absolute top-3.5 right-3.5 p-1.5 rounded-lg text-text-secondary hover:bg-surface-hover cursor-pointer"
+                aria-label="Close"
+              >
+                <FiX size={18} />
+              </button>
+
+              <div className="flex items-center gap-2">
+                <span className="px-2.5 py-1 rounded-full bg-amber-500 text-white text-[10px] font-extrabold uppercase tracking-wider">
+                  Important Setup
+                </span>
+                <span className="text-xs font-bold text-amber-600 dark:text-amber-300">
+                  Multi-State Warehouse &amp; Staff
+                </span>
+              </div>
+
+              <h3 className="text-lg font-extrabold text-text-primary leading-snug">
+                Add Warehouses for Different States &amp; Assign Staff
+              </h3>
+
+              <p className="text-xs sm:text-sm text-text-secondary leading-relaxed">
+                Apne different states ke orders aur dispatch smoothly manage karne ke liye{" "}
+                <strong className="text-text-primary">Profile → 5. Warehouse Management</strong>{" "}
+                mein jaakar apne state-wise warehouses (GSTIN ke saath) add karein aur{" "}
+                <strong className="text-text-primary">Staff / Team Members</strong> assign karein.
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-2.5">
+                  <FaWarehouse className="text-amber-500 mt-0.5 shrink-0" size={16} />
+                  <div>
+                    <p className="text-xs font-bold text-text-primary">1. State-wise Warehouses</p>
+                    <p className="text-[11px] text-text-secondary mt-0.5">
+                      Har state ke liye alag warehouse aur GSTIN add karein.
+                    </p>
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-primary/10 border border-primary/25 flex items-start gap-2.5">
+                  <FiUsers className="text-primary mt-0.5 shrink-0" size={16} />
+                  <div>
+                    <p className="text-xs font-bold text-text-primary">2. Assign Staff</p>
+                    <p className="text-[11px] text-text-secondary mt-0.5">
+                      Orders aur warehouse handling ke liye staff assign karein.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowWarehouseGuidePopup(false)}
+                  className="px-3.5 py-2 rounded-xl border border-border text-xs font-bold text-text-secondary hover:bg-surface-hover cursor-pointer"
+                >
+                  Remind Later
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowWarehouseGuidePopup(false);
+                    navigate("/users");
+                  }}
+                  className="px-3.5 py-2 rounded-xl border border-primary/30 bg-primary/10 text-primary text-xs font-bold hover:bg-primary/20 cursor-pointer"
+                >
+                  Assign Staff
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowWarehouseGuidePopup(false);
+                    navigate("/profile?tab=epc_warehouses");
+                  }}
+                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-white text-xs font-extrabold shadow-md hover:shadow-lg cursor-pointer"
+                >
+                  Open Profile &amp; Add Warehouse →
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </>
   );
 }

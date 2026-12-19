@@ -4,12 +4,14 @@ const EpcAccount = require('../../models/india_solarshop_db/epc_accounts.schema'
 const EpcCompany = require('../../models/india_core_db/epc_companies.schema');
 const EpcCompanyGst = require('../../models/india_core_db/epc_company_gst.schema');
 const EpcOffice = require('../../models/india_solarshop_db/epc_offices.schema');
+const EpcWarehouse = require('../../models/india_solarshop_db/epc_warehouses.schema');
 const { resolveLocationCategory, syncEpcLocationCategory } = require('../../../admin-panel/services/location.classification.service');
 const { validateCheckoutDistrictPincode } = require('../../../admin-panel/services/epc.offline.checkout.service');
 const GeoLevel1 = require('../../models/geolocation_db/geo_level_1.schema');
 const GeoLevel2 = require('../../models/geolocation_db/geo_level_2.schema');
 const EpcType = require('../../../admin-panel/models/india_solarshop_db/epc_types.schema');
 const { validateGstStateMatch } = require('../../../../utils/gstStateCodes');
+const syncVersion = require('../../../../utils/syncVersion.util');
 const { buildPhoneVariants, normalizePhone10, handleDuplicateKeyError } = require('../../../../utils/identity.util');
 const { promoteMatchingSegmentLeads } = require('../../../admin-panel/marketing/services/segmentPromotion.service');
 
@@ -138,6 +140,38 @@ const get_epc_profile = async (req, res) => {
       }
     }
 
+    // Also include states & districts verified via Approved EPC Warehouses
+    const verifiedWarehouses = await EpcWarehouse.find({
+      deleted_at: null,
+      gst_verification_status: 'verified',
+      status: 'active',
+      $or: [
+        { account_id: account._id },
+        ...(company?._id ? [{ company_id: company._id }] : [])
+      ]
+    })
+      .select('state_id state_name district_id district_name gstin updated_at created_at')
+      .lean();
+
+    for (const wh of verifiedWarehouses) {
+      const wSid = wh.state_id ? String(wh.state_id) : '';
+      const cleanWhGst = String(wh.gstin || '').trim().toUpperCase();
+      if (!wSid || stateIdsFound.has(wSid) || !cleanWhGst) continue;
+      stateIdsFound.add(wSid);
+      verifiedGstNumbers.add(cleanWhGst);
+      const stDoc = geoMap.get(wSid);
+      onboardedStates.push({
+        id: `wh_${wSid}`,
+        state_id: wSid,
+        state_name: stDoc?.name || wh.state_name || 'State',
+        gst_number: cleanWhGst,
+        verification_status: 'verified_admin',
+        created_at: wh.updated_at || wh.created_at || new Date(),
+        is_verified: true,
+        source: 'warehouse',
+      });
+    }
+
     // Never show a state or GSTIN as Pending Admin if it is already Active/Verified
     const filteredPendingVerificationStates = pendingVerificationStates.filter((p) => {
       const pStateId = p.state_id ? String(p.state_id) : '';
@@ -186,6 +220,17 @@ const get_epc_profile = async (req, res) => {
           district_name: off.district_name,
           state_id: off.state_id?.toString(),
           state_name: off.state_name
+        });
+      }
+    }
+
+    for (const wh of verifiedWarehouses) {
+      if (wh.district_id && wh.district_name) {
+        activatedDistrictsMap.set(wh.district_id.toString(), {
+          district_id: wh.district_id.toString(),
+          district_name: wh.district_name,
+          state_id: wh.state_id?.toString(),
+          state_name: wh.state_name || ''
         });
       }
     }
@@ -409,6 +454,19 @@ const onboard_state_gst = async (req, res) => {
     }
 
     if (account.company_id) {
+      // Enforce 1 GSTIN per state per EPC company
+      const existingStateGst = await EpcCompanyGst.findOne({
+        company_id: account.company_id,
+        state_id: stateDoc._id,
+        deleted_at: null
+      }).lean();
+      if (existingStateGst) {
+        return res.status(409).json({
+          success: false,
+          message: `Only one GSTIN can be registered per state. A GSTIN (${existingStateGst.gst_number}) is already registered for ${stateDoc.name}.`
+        });
+      }
+
       // Check that GSTIN is DIFFERENT from GSTINs already registered in other states for THIS company
       const ownExistingGst = await EpcCompanyGst.findOne({
         company_id: account.company_id,
@@ -1012,25 +1070,83 @@ const delete_epc_office = async (req, res) => {
   }
 };
 
-// Helper to populate district names without cross-database populate errors
+// Helper to derive state_ids and district_ids automatically from assigned EPC warehouses
+async function deriveGeoFromWarehouses(warehouseIds = []) {
+  const validWhIds = (Array.isArray(warehouseIds) ? warehouseIds : [])
+    .map((w) => (typeof w === 'object' ? (w?.id || w?._id) : w))
+    .filter((id) => id && mongoose.Types.ObjectId.isValid(id))
+    .map((id) => new mongoose.Types.ObjectId(id));
+
+  if (validWhIds.length === 0) {
+    return { warehouseIds: [], stateIds: [], districtIds: [], warehouses: [] };
+  }
+
+  const whDocs = await EpcWarehouse.find({ _id: { $in: validWhIds }, deleted_at: null })
+    .select('_id warehouse_name state_id state_name district_id district_name city status gst_verification_status')
+    .lean();
+
+  const stateIdSet = new Set();
+  const districtIdSet = new Set();
+
+  for (const wh of whDocs) {
+    if (wh.state_id) stateIdSet.add(String(wh.state_id));
+    if (wh.district_id) {
+      districtIdSet.add(String(wh.district_id));
+    } else if (wh.state_id && wh.city) {
+      // Fallback: match GeoLevel2 by city/district name within the warehouse's state
+      const matchedDist = await GeoLevel2.findOne({
+        level_1: wh.state_id,
+        name: new RegExp(`^${String(wh.city).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'),
+        $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }]
+      }).select('_id').lean();
+      if (matchedDist?._id) districtIdSet.add(String(matchedDist._id));
+    }
+  }
+
+  return {
+    warehouseIds: whDocs.map((w) => w._id),
+    stateIds: Array.from(stateIdSet).map((id) => new mongoose.Types.ObjectId(id)),
+    districtIds: Array.from(districtIdSet).map((id) => new mongoose.Types.ObjectId(id)),
+    warehouses: whDocs,
+  };
+}
+
+// Helper to populate district names & warehouse details without cross-database populate errors
 async function attachDistrictsToUsers(users) {
   const isArray = Array.isArray(users);
   const list = isArray ? users : [users];
 
   const allDistrictIds = new Set();
+  const allWarehouseIds = new Set();
   list.forEach(u => {
     const arr = u.assigned_districts || u.districts || [];
     arr.forEach(d => {
       const idStr = (d?._id || d)?.toString();
       if (idStr && mongoose.Types.ObjectId.isValid(idStr)) allDistrictIds.add(idStr);
     });
+    const whArr = u.assigned_warehouses || [];
+    whArr.forEach(w => {
+      const idStr = (w?._id || w)?.toString();
+      if (idStr && mongoose.Types.ObjectId.isValid(idStr)) allWarehouseIds.add(idStr);
+    });
   });
 
-  const districtDocs = await GeoLevel2.find({ _id: { $in: Array.from(allDistrictIds) } }).select('_id name').lean();
+  const [districtDocs, warehouseDocs] = await Promise.all([
+    allDistrictIds.size > 0
+      ? GeoLevel2.find({ _id: { $in: Array.from(allDistrictIds) } }).select('_id name').lean()
+      : Promise.resolve([]),
+    allWarehouseIds.size > 0
+      ? EpcWarehouse.find({ _id: { $in: Array.from(allWarehouseIds) }, deleted_at: null })
+          .select('_id warehouse_name state_id state_name district_id district_name city status gst_verification_status')
+          .lean()
+      : Promise.resolve([]),
+  ]);
   const districtMap = new Map(districtDocs.map(d => [d._id.toString(), d.name]));
+  const warehouseMap = new Map(warehouseDocs.map(w => [w._id.toString(), w]));
 
   const formatted = list.map(u => {
     const rawDistricts = u.assigned_districts || u.districts || [];
+    const rawWarehouses = u.assigned_warehouses || [];
     const effectiveRole = u.role || 'shopper';
     const effectivePermissions = u.permissions && u.permissions.length > 0
       ? u.permissions
@@ -1044,6 +1160,20 @@ async function attachDistrictsToUsers(users) {
       role: effectiveRole,
       permissions: effectivePermissions,
       is_active: u.is_active !== false,
+      assigned_warehouses: rawWarehouses.map(w => {
+        const wIdStr = (w?._id || w).toString();
+        const wh = warehouseMap.get(wIdStr);
+        return {
+          id: wIdStr,
+          warehouse_name: wh?.warehouse_name || 'Warehouse',
+          state_id: wh?.state_id ? String(wh.state_id) : null,
+          state_name: wh?.state_name || '',
+          district_id: wh?.district_id ? String(wh.district_id) : null,
+          district_name: wh?.district_name || wh?.city || '',
+          status: wh?.status || 'active',
+          gst_verification_status: wh?.gst_verification_status || 'pending',
+        };
+      }),
       assigned_districts: rawDistricts.map(d => {
         const dIdStr = (d?._id || d).toString();
         return {
@@ -1102,7 +1232,7 @@ const create_epc_user = async (req, res) => {
       });
     }
 
-    const { name, email, whatsapp, password, role, permissions, assigned_districts } = req.body;
+    const { name, email, whatsapp, password, role, permissions, assigned_districts, authorized_states, assigned_warehouses } = req.body;
 
     if (!name || !email || !password || !whatsapp) {
       return res.status(400).json({
@@ -1146,12 +1276,42 @@ const create_epc_user = async (req, res) => {
 
     const password_hash = await bcrypt.hash(password.trim(), 10);
 
-    const sanitizedDistricts = Array.isArray(assigned_districts)
+    const whGeo = await deriveGeoFromWarehouses(assigned_warehouses);
+    const sanitizedWarehouses = whGeo.warehouseIds;
+
+    const manualDistricts = Array.isArray(assigned_districts)
       ? assigned_districts
           .map((d) => (typeof d === 'object' ? (d?.id || d?._id) : d))
           .filter((id) => id && mongoose.Types.ObjectId.isValid(id))
           .map((id) => new mongoose.Types.ObjectId(id))
       : [];
+
+    // Warehouse-first auto-assignment: merge warehouse districts with any explicit districts
+    const distMap = new Map();
+    [...whGeo.districtIds, ...manualDistricts].forEach((id) => distMap.set(String(id), id));
+    const sanitizedDistricts = Array.from(distMap.values());
+
+    let sanitizedStates = Array.isArray(authorized_states) && authorized_states.length > 0
+      ? authorized_states
+          .map((s) => (typeof s === 'object' ? (s?.id || s?._id) : s))
+          .filter((id) => id && mongoose.Types.ObjectId.isValid(id))
+          .map((id) => new mongoose.Types.ObjectId(id))
+      : [];
+
+    if (whGeo.stateIds.length > 0) {
+      const stateMap = new Map();
+      [...sanitizedStates, ...whGeo.stateIds].forEach((id) => stateMap.set(String(id), id));
+      sanitizedStates = Array.from(stateMap.values());
+    }
+
+    if (sanitizedStates.length === 0 && sanitizedDistricts.length > 0) {
+      const distRows = await GeoLevel2.find({ _id: { $in: sanitizedDistricts } }).select('level_1').lean();
+      const derivedStateIds = Array.from(new Set(distRows.map((d) => d.level_1?.toString()).filter(Boolean)));
+      sanitizedStates = derivedStateIds.map((id) => new mongoose.Types.ObjectId(id));
+    }
+    if (sanitizedStates.length === 0) {
+      sanitizedStates = account.states || [];
+    }
 
     const newUser = await EpcAccount.create({
       name: name.trim(),
@@ -1163,7 +1323,8 @@ const create_epc_user = async (req, res) => {
       parent_account_id: account._id,
       company_id: company?._id || account.company_id || null,
       assigned_districts: sanitizedDistricts,
-      states: account.states || [],
+      assigned_warehouses: sanitizedWarehouses,
+      states: sanitizedStates,
       districts: sanitizedDistricts.length > 0 ? sanitizedDistricts : (account.districts || []),
       is_email_verified: true,
       is_whatsapp_verified: true,
@@ -1172,6 +1333,7 @@ const create_epc_user = async (req, res) => {
     });
 
     const formattedUser = await attachDistrictsToUsers(newUser.toObject());
+    syncVersion.bump('epcs');
 
     return res.status(201).json({
       success: true,
@@ -1201,14 +1363,15 @@ const update_epc_user = async (req, res) => {
       });
     }
 
-    const { name, whatsapp, password, role, permissions, assigned_districts, is_active } = req.body;
+    const { name, whatsapp, password, role, permissions, assigned_districts, assigned_warehouses, is_active } = req.body;
 
+    const effectiveCompanyId = company?._id || account.company_id || null;
     const userToUpdate = await EpcAccount.findOne({
       _id: id,
       deleted_at: null,
       $or: [
         { parent_account_id: account._id },
-        ...(company?._id ? [{ company_id: company._id, _id: { $ne: account._id } }] : [])
+        ...(effectiveCompanyId ? [{ company_id: effectiveCompanyId, _id: { $ne: account._id } }] : [])
       ]
     });
 
@@ -1234,9 +1397,36 @@ const update_epc_user = async (req, res) => {
     if (role !== undefined) userToUpdate.role = role;
     if (Array.isArray(permissions)) userToUpdate.permissions = permissions;
     if (is_active !== undefined) userToUpdate.is_active = is_active;
-    if (Array.isArray(assigned_districts)) {
+    if (Array.isArray(assigned_warehouses)) {
+      const whGeo = await deriveGeoFromWarehouses(assigned_warehouses);
+      userToUpdate.assigned_warehouses = whGeo.warehouseIds;
+      const manualDistricts = Array.isArray(assigned_districts)
+        ? assigned_districts
+            .map((d) => (typeof d === 'object' ? (d?.id || d?._id) : d))
+            .filter((did) => did && mongoose.Types.ObjectId.isValid(did))
+            .map((did) => new mongoose.Types.ObjectId(did))
+        : [];
+      const distMap = new Map();
+      [...whGeo.districtIds, ...manualDistricts].forEach((did) => distMap.set(String(did), did));
+      const mergedDistricts = Array.from(distMap.values());
+      userToUpdate.assigned_districts = mergedDistricts;
+      userToUpdate.districts = mergedDistricts;
+      if (whGeo.stateIds.length > 0) {
+        userToUpdate.states = whGeo.stateIds;
+      }
+    } else if (Array.isArray(assigned_districts)) {
       userToUpdate.assigned_districts = assigned_districts;
       userToUpdate.districts = assigned_districts;
+      const validDistIds = assigned_districts
+        .map((d) => (typeof d === 'object' ? (d?.id || d?._id) : d))
+        .filter((id) => id && mongoose.Types.ObjectId.isValid(id));
+      if (validDistIds.length > 0) {
+        const distRows = await GeoLevel2.find({ _id: { $in: validDistIds } }).select('level_1').lean();
+        const derivedStateIds = Array.from(new Set(distRows.map((d) => d.level_1?.toString()).filter(Boolean)));
+        if (derivedStateIds.length > 0) {
+          userToUpdate.states = derivedStateIds.map((sid) => new mongoose.Types.ObjectId(sid));
+        }
+      }
     }
     if (password && password.trim().length >= 6) {
       userToUpdate.password_hash = await bcrypt.hash(password.trim(), 10);
@@ -1245,6 +1435,7 @@ const update_epc_user = async (req, res) => {
     await userToUpdate.save();
 
     const formattedUser = await attachDistrictsToUsers(userToUpdate.toObject());
+    syncVersion.bump('epcs');
 
     return res.status(200).json({
       success: true,
@@ -1273,12 +1464,13 @@ const delete_epc_user = async (req, res) => {
       });
     }
 
+    const effectiveCompanyId = company?._id || account.company_id || null;
     const userToDelete = await EpcAccount.findOne({
       _id: id,
       deleted_at: null,
       $or: [
         { parent_account_id: account._id },
-        ...(company?._id ? [{ company_id: company._id, _id: { $ne: account._id } }] : [])
+        ...(effectiveCompanyId ? [{ company_id: effectiveCompanyId, _id: { $ne: account._id } }] : [])
       ]
     });
 
@@ -1404,8 +1596,12 @@ const get_epc_notifications = async (req, res) => {
       });
     }
 
-    // 2. Multi-State Registered EPC Suggestion & Guided Steps
-    if (workingStateIds.length > 1 && pendingRegisteredStates.length > 0) {
+    const isOwnerOrAdmin = !account.parent_account_id || account.role === 'admin' || account.role === 'owner';
+    const userPerms = Array.isArray(account.permissions) ? account.permissions : [];
+    const canViewOrdersPerm = isOwnerOrAdmin || userPerms.includes('all') || userPerms.includes('can_view_orders');
+
+    // 2. Multi-State Registered EPC Suggestion & Guided Steps (Owner/Admin only)
+    if (isOwnerOrAdmin && workingStateIds.length > 1 && pendingRegisteredStates.length > 0) {
       const stateNamesStr = pendingRegisteredStates.map(s => s.state_name).join(', ');
       suggestions.push({
         id: `multi_state_suggestion_${account._id}`,
@@ -1426,23 +1622,25 @@ const get_epc_notifications = async (req, res) => {
       });
     }
 
-    // 3. Pending Admin Approval for Additional States
-    for (const pg of pendingAdminGstList) {
-      const stName = geoMap.get(pg.state_id?.toString()) || 'Selected State';
-      notifications.push({
-        id: `state_gst_pending_${pg._id}`,
-        type: 'state_gst_pending',
-        priority: 'medium',
-        title: `${stName} GSTIN Pending Admin Review`,
-        message: `Your GSTIN ${pg.gst_number} for ${stName} is awaiting Admin verification.`,
-        action_label: 'View Profile',
-        action_path: '/profile',
-        created_at: pg.created_at
-      });
+    // 3. Pending Admin Approval for Additional States (Owner/Admin only)
+    if (isOwnerOrAdmin) {
+      for (const pg of pendingAdminGstList) {
+        const stName = geoMap.get(pg.state_id?.toString()) || 'Selected State';
+        notifications.push({
+          id: `state_gst_pending_${pg._id}`,
+          type: 'state_gst_pending',
+          priority: 'medium',
+          title: `${stName} GSTIN Pending Admin Review`,
+          message: `Your GSTIN ${pg.gst_number} for ${stName} is awaiting Admin verification.`,
+          action_label: 'View Profile',
+          action_path: '/profile',
+          created_at: pg.created_at
+        });
+      }
     }
 
-    // 4. Office setup reminder
-    if (isPrimaryVerified && offices.length === 0) {
+    // 4. Office setup reminder (Owner/Admin only)
+    if (isOwnerOrAdmin && isPrimaryVerified && offices.length === 0) {
       notifications.push({
         id: `office_reminder_${account._id}`,
         type: 'office_setup',
@@ -1455,19 +1653,21 @@ const get_epc_notifications = async (req, res) => {
       });
     }
 
-    // 5. Recent Orders & Quotes
-    for (const ord of recentOrders) {
-      const orderStatus = ord.order_status || ord.status;
-      notifications.push({
-        id: `order_${ord._id}`,
-        type: 'order_update',
-        priority: 'normal',
-        title: `Order ${ord.order_number || ''} — ${String(orderStatus || 'updated').replace(/_/g, ' ')}`,
-        message: `Order status is currently "${String(orderStatus || 'pending').replace(/_/g, ' ')}".`,
-        action_label: 'View Orders',
-        action_path: '/po-orders',
-        created_at: ord.updated_at
-      });
+    // 5. Recent Orders & Quotes (only if user has order permission)
+    if (canViewOrdersPerm) {
+      for (const ord of recentOrders) {
+        const orderStatus = ord.order_status || ord.status;
+        notifications.push({
+          id: `order_${ord._id}`,
+          type: 'order_update',
+          priority: 'normal',
+          title: `Order ${ord.order_number || ''} — ${String(orderStatus || 'updated').replace(/_/g, ' ')}`,
+          message: `Order status is currently "${String(orderStatus || 'pending').replace(/_/g, ' ')}".`,
+          action_label: 'View Orders',
+          action_path: '/po-orders',
+          created_at: ord.updated_at
+        });
+      }
     }
 
     for (const qt of recentQuotes) {
@@ -1547,14 +1747,26 @@ const get_epc_sidebar_counts = async (req, res) => {
   try {
     const { account } = await resolveAccountAndCompany(req);
     const {
+      EpcAccount,
       EpcOrder,
       EpcQuote,
       EpcPoQuoteRequest,
       FpoOrder,
     } = require('../../../admin-panel/models/india_solarshop_db');
 
+    let epcIds = [account._id];
+    if (!account.parent_account_id || account.role === 'admin') {
+      const rootId = account.parent_account_id || account._id;
+      const teamAccounts = await EpcAccount.find({
+        $or: [{ _id: rootId }, { parent_account_id: rootId }],
+      }).select('_id').lean().catch(() => []);
+      if (teamAccounts.length > 0) {
+        epcIds = teamAccounts.map((a) => a._id);
+      }
+    }
+
     const convertedQuotes = await EpcPoQuoteRequest.find({
-      epc_id: account._id,
+      epc_id: { $in: epcIds },
       converted_fpo_order_id: { $ne: null },
       deleted_at: null,
     }).select('converted_fpo_order_id').lean().catch(() => []);
@@ -1562,20 +1774,20 @@ const get_epc_sidebar_counts = async (req, res) => {
 
     const [activeQuotes, activePoQuotes, activePoOrders, activeTrackOrders] = await Promise.all([
       EpcQuote.countDocuments({
-        epc_id: account._id,
+        epc_id: { $in: epcIds },
         deleted_at: null,
         quote_source: { $ne: 'epc_self_service' },
         status: { $nin: ['converted', 'expired', 'lost'] },
       }).catch(() => 0),
       EpcPoQuoteRequest.countDocuments({
-        epc_id: account._id,
+        epc_id: { $in: epcIds },
         deleted_at: null,
         status: { $nin: ['PO_INITIATED', 'REJECTED', 'EXPIRED'] },
       }).catch(() => 0),
       FpoOrder.countDocuments({
         $or: [
-          { epc_id: account._id },
-          { 'items.epc_allocations.epc_buyer_id': account._id },
+          { epc_id: { $in: epcIds } },
+          { 'items.epc_allocations.epc_buyer_id': { $in: epcIds } },
           ...(convertedFpoIds.length > 0 ? [{ _id: { $in: convertedFpoIds } }] : []),
         ],
         parent_po_id: null,
@@ -1583,7 +1795,7 @@ const get_epc_sidebar_counts = async (req, res) => {
         status: { $nin: ['COMPLETED', 'CANCELLED', 'EXPIRED', 'REJECTED'] },
       }).catch(() => 0),
       EpcOrder.countDocuments({
-        epc_id: account._id,
+        epc_id: { $in: epcIds },
         deleted_at: null,
         order_status: { $nin: ['delivered', 'completed', 'cancelled'] },
       }).catch(() => 0),
@@ -1619,6 +1831,122 @@ const mark_epc_notifications_read = async (req, res) => {
   }
 };
 
+// ─── GET /api/india/v1/shop/epc/admin-overview ──────────────────────────────
+// Returns EPC Admin overview: warehouses, assigned staff per warehouse, and related active kits.
+const get_epc_admin_overview = async (req, res) => {
+  try {
+    const { account, company } = await resolveAccountAndCompany(req);
+    const effectiveCompanyId = company?._id || account.company_id || null;
+
+    const whQuery = {
+      deleted_at: null,
+      $or: [
+        { account_id: account._id },
+        ...(effectiveCompanyId ? [{ company_id: effectiveCompanyId }] : [])
+      ]
+    };
+
+    const userQuery = {
+      deleted_at: null,
+      $or: [
+        { parent_account_id: account._id },
+        ...(effectiveCompanyId ? [{ company_id: effectiveCompanyId, _id: { $ne: account._id } }] : [])
+      ]
+    };
+
+    const { getCanonicalComboKits } = require('../../../admin-panel/services/kit.lifecycle.service');
+    const { CompanyWarehouse } = require('../../../admin-panel/models/company_warehouse_db');
+    const WarehouseKitActivation = require('../../models/india_core_db/warehouse_kit_activations.schema');
+
+    const [epcWarehouses, rawSubUsers, canonicalKits, companyWarehouses, kitActivations] = await Promise.all([
+      EpcWarehouse.find(whQuery).sort({ created_at: -1 }).lean(),
+      EpcAccount.find(userQuery).sort({ created_at: -1 }).lean(),
+      getCanonicalComboKits({ is_active: true, is_custom: false }),
+      CompanyWarehouse.find({ deleted_at: null, is_active: true }).select('_id warehouse_code level_1 level_2').lean().catch(() => []),
+      WarehouseKitActivation.find({ deleted_at: null, is_active: true, is_combokit_active: true }).select('warehouse_id combo_kit_id').lean().catch(() => []),
+    ]);
+
+    const staff = await attachDistrictsToUsers(rawSubUsers);
+
+    // Build state -> active kit list using CompanyWarehouse + WarehouseKitActivation
+    const kitMap = new Map(canonicalKits.map((k) => [String(k._id), k]));
+    const whByState = new Map();
+    companyWarehouses.forEach((cw) => {
+      const sid = cw.level_1 ? String(cw.level_1) : null;
+      if (!sid) return;
+      if (!whByState.has(sid)) whByState.set(sid, new Set());
+      whByState.get(sid).add(String(cw._id));
+    });
+
+    const kitsByState = new Map();
+    kitActivations.forEach((act) => {
+      const kit = kitMap.get(String(act.combo_kit_id));
+      if (!kit) return;
+      for (const [sid, whSet] of whByState.entries()) {
+        if (whSet.has(String(act.warehouse_id))) {
+          if (!kitsByState.has(sid)) kitsByState.set(sid, new Map());
+          kitsByState.get(sid).set(String(kit._id), {
+            id: String(kit._id),
+            name: kit.name,
+            capacity: kit.capacity || '',
+            category: kit.category || kit.system_type || 'Combo Kit',
+          });
+        }
+      }
+    });
+
+    const warehouseOverview = epcWarehouses.map((wh) => {
+      const whIdStr = String(wh._id);
+      const stateIdStr = wh.state_id ? String(wh.state_id) : '';
+      const distIdStr = wh.district_id ? String(wh.district_id) : '';
+
+      const assignedStaff = staff.filter((u) => {
+        const hasWh = (u.assigned_warehouses || []).some((w) => String(w.id) === whIdStr);
+        const hasDist = distIdStr && (u.assigned_districts || []).some((d) => String(d.id) === distIdStr);
+        return hasWh || hasDist;
+      });
+
+      const stateKitsMap = kitsByState.get(stateIdStr);
+      const availableKits = stateKitsMap ? Array.from(stateKitsMap.values()) : [];
+
+      return {
+        id: whIdStr,
+        warehouse_name: wh.warehouse_name,
+        state_id: stateIdStr,
+        state_name: wh.state_name,
+        district_id: distIdStr,
+        district_name: wh.district_name || wh.city || '',
+        city: wh.city || '',
+        pincode: wh.pincode || '',
+        status: wh.status || 'pending_approval',
+        gst_verification_status: wh.gst_verification_status || 'pending',
+        gstin: wh.gstin || '',
+        assigned_staff: assignedStaff,
+        staff_count: assignedStaff.length,
+        available_kits: availableKits,
+        kits_count: availableKits.length,
+      };
+    });
+
+    return res.status(200).json({
+      success: true,
+      totals: {
+        total_warehouses: warehouseOverview.length,
+        active_warehouses: warehouseOverview.filter((w) => w.status === 'active' && w.gst_verification_status === 'verified').length,
+        pending_warehouses: warehouseOverview.filter((w) => w.status !== 'active' || w.gst_verification_status !== 'verified').length,
+        total_staff: staff.length,
+        active_staff: staff.filter((s) => s.is_active).length,
+        total_kits: canonicalKits.length,
+      },
+      warehouses: warehouseOverview,
+      staff,
+    });
+  } catch (error) {
+    console.error('get_epc_admin_overview error:', error);
+    return res.status(500).json({ success: false, message: error.message || 'Failed to load EPC admin overview' });
+  }
+};
+
 module.exports = {
   get_epc_profile,
   onboard_state_gst,
@@ -1634,5 +1962,6 @@ module.exports = {
   get_epc_users,
   create_epc_user,
   update_epc_user,
-  delete_epc_user
+  delete_epc_user,
+  get_epc_admin_overview,
 };

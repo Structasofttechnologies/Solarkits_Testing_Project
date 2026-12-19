@@ -618,6 +618,9 @@ async function submitTokenPayment({ id, payload, actor }) {
   if (!['TOKEN_PENDING', 'QUOTE_SHARED', 'QUOTE_ACCEPTED'].includes(doc.status)) {
     throw Object.assign(new Error(`Token payment cannot be submitted when quote status is ${doc.status}`), { statusCode: 400 });
   }
+  if (!doc.accepted_at && doc.status !== 'QUOTE_ACCEPTED') {
+    throw Object.assign(new Error('Please accept the quote first before submitting token payment.'), { statusCode: 400 });
+  }
   const utr = String(payload.utr_number || '').trim();
   if (!utr) {
     throw Object.assign(new Error('UTR / Transaction reference number is required'), { statusCode: 400 });

@@ -94,6 +94,27 @@ export default function KnowledgeCenter() {
     });
   }, [videos, selectedCategory, selectedKitType, search]);
 
+  const getThumbnailUrl = (video) => {
+    const explicit = String(video?.thumbnail_url || "").trim();
+    if (explicit) return explicit;
+    const url = String(video?.video_url || "").trim();
+    if (!url) return "";
+
+    const ytMatch = url.match(
+      /(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{6,})/
+    );
+    if (ytMatch && ytMatch[1]) {
+      return `https://i.ytimg.com/vi/${ytMatch[1]}/hqdefault.jpg`;
+    }
+
+    const gdriveMatch = url.match(/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]+)/);
+    if (gdriveMatch && gdriveMatch[1]) {
+      return `https://drive.google.com/thumbnail?id=${gdriveMatch[1]}&sz=w800`;
+    }
+
+    return "";
+  };
+
   const getVideoMedia = (rawUrl) => {
     const url = String(rawUrl || "").trim();
     if (!url) return { type: "iframe", src: "", isPortrait: false };
@@ -244,15 +265,18 @@ export default function KnowledgeCenter() {
               className="bg-white rounded-2xl border border-slate-200/90 shadow-sm hover:shadow-md transition-all overflow-hidden flex flex-col group"
             >
               {/* Video Thumbnail / Preview Area */}
+              {(() => {
+                const thumbSrc = getThumbnailUrl(video);
+                return (
               <div 
                 onClick={() => setActiveVideo(video)}
                 className="relative aspect-video bg-gradient-to-tr from-slate-900 via-blue-950 to-slate-800 cursor-pointer overflow-hidden flex items-center justify-center"
               >
-                {video.thumbnail_url && (
+                {thumbSrc && (
                   <img
-                    src={video.thumbnail_url}
+                    src={thumbSrc}
                     alt={video.title || video.headline || "Tutorial"}
-                    className="absolute inset-0 w-full h-full object-cover opacity-80 group-hover:scale-105 transition-transform duration-300"
+                    className="absolute inset-0 w-full h-full object-cover opacity-85 group-hover:scale-105 transition-transform duration-300"
                     onError={(e) => {
                       e.currentTarget.style.display = "none";
                     }}
@@ -271,6 +295,8 @@ export default function KnowledgeCenter() {
                   {video.category_name || video.category || "Tutorial"}
                 </div>
               </div>
+                );
+              })()}
 
               {/* Card Body */}
               <div className="p-4 flex-1 flex flex-col justify-between space-y-3">

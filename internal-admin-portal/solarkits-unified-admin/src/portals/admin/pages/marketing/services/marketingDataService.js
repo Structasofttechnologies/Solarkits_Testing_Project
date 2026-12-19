@@ -274,12 +274,32 @@ export async function fetchLiveComboKits(forceRefresh = false) {
   }
 }
 
-export function fetchAreaKits(warehouseIds = [], catalog = []) {
+export function fetchAreaKits(warehouseIds = [], catalog = [], warehousesList = []) {
   const list = Array.isArray(catalog) ? catalog : [];
   if (!Array.isArray(warehouseIds) || warehouseIds.length === 0) {
     return list;
   }
-  const matching = list.filter((k) => k.warehouse_id && warehouseIds.includes(String(k.warehouse_id)));
+  const normalizedTargets = new Set(warehouseIds.map((id) => String(id).trim().toLowerCase()));
+  if (Array.isArray(warehousesList)) {
+    warehousesList.forEach((w) => {
+      const code = String(w.warehouse_code || w.code || '').trim().toLowerCase();
+      const wid = String(w.id || w._id || '').trim().toLowerCase();
+      if (normalizedTargets.has(code) || normalizedTargets.has(wid)) {
+        if (code) normalizedTargets.add(code);
+        if (wid) normalizedTargets.add(wid);
+      }
+    });
+  }
+  const matching = list.filter((k) => {
+    const kwid = k.warehouse_id ? String(k.warehouse_id).trim().toLowerCase() : '';
+    const kwcode = k.warehouse_code ? String(k.warehouse_code).trim().toLowerCase() : '';
+    const kwlist = Array.isArray(k.warehouse_ids) ? k.warehouse_ids.map((x) => String(x).trim().toLowerCase()) : [];
+    return (
+      (kwid && normalizedTargets.has(kwid)) ||
+      (kwcode && normalizedTargets.has(kwcode)) ||
+      kwlist.some((x) => normalizedTargets.has(x))
+    );
+  });
   return matching.length > 0 ? matching : list;
 }
 

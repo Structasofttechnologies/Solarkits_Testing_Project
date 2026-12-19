@@ -811,8 +811,8 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
 
   // Dynamically fetched Area Kits according to serving warehouses and live catalog
   const dynamicAreaKits = useMemo(() => {
-    return fetchAreaKits(formData.servingWarehouses, liveKitsCatalog);
-  }, [formData.servingWarehouses, liveKitsCatalog]);
+    return fetchAreaKits(formData.servingWarehouses, liveKitsCatalog, warehousesList);
+  }, [formData.servingWarehouses, liveKitsCatalog, warehousesList]);
 
   // Detect if any EPC tier checkbox is selected
   const hasAnyEpcGroup = useMemo(() => {
@@ -2407,6 +2407,29 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
+                    {(() => {
+                      const allKeys = ['urban', 'rural', 'mixed', 'unclassified'];
+                      const curr = formData.locationCategories || [];
+                      const isAll = allKeys.every((k) => curr.includes(k));
+                      return (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFormData((p) => ({
+                              ...p,
+                              locationCategories: isAll ? [] : allKeys
+                            }))
+                          }
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition ${
+                            isAll
+                              ? 'bg-indigo-600 text-white border-indigo-600'
+                              : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          All
+                        </button>
+                      );
+                    })()}
                     {[
                       { k: 'urban', label: 'Urban EPCs' },
                       { k: 'rural', label: 'Rural EPCs' },
