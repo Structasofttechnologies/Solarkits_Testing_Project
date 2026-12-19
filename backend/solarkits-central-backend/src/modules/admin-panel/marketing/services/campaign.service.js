@@ -262,7 +262,11 @@ const buildWaTrackingVars = ({
         isTest
       });
       const qIdx = fullSigned.indexOf('?');
-      waButtonQueries[idx] = qIdx >= 0 ? fullSigned.slice(qIdx + 1) : '';
+      const metaBaseUrl = String(btn.meta_url || btn.url || '');
+      const hasQmarkInMeta = metaBaseUrl.includes('?{{1}}');
+      waButtonQueries[idx] = qIdx >= 0
+        ? (hasQmarkInMeta ? fullSigned.slice(qIdx + 1) : fullSigned.slice(qIdx))
+        : '';
     });
   }
 
