@@ -16,6 +16,7 @@ import {
   FiSmartphone,
 } from "react-icons/fi";
 import logoImg from "@/assets/images/logo.png";
+import Seo from "../components/Seo";
 
 // 🔒 Only show demo credentials on localhost — never on live domains
 const isLocalhost =
@@ -224,6 +225,12 @@ export default function Login() {
         background: "linear-gradient(135deg, #f8fafc 0%, #eef2f7 100%)",
       }}
     >
+      <Seo
+        title="Partner Login | SolarKits Franchise"
+        description="Sign in to your SolarKits Franchisee & Partner Portal account."
+        path="/login"
+        noindex
+      />
       {/* Background decorative blobs */}
       <div
         className="absolute top-[-10%] left-[-5%] w-96 h-96 rounded-full blur-3xl opacity-30 pointer-events-none"
