@@ -36,6 +36,7 @@ function KitsSelectorWidget({
     widget.data_source === 'govt_tender_configs' ||
     widget.config?.kit_source === 'govt_tender_configs' ||
     widget.widget_key === 'govt_tender_kits';
+  const maxSelect = Number(widget?.config?.max_select || widget?.max_select || 0);
 
   const [kitSearch, setKitSearch] = useState('');
   const [industryFilter, setIndustryFilter] = useState('all');

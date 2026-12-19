@@ -327,7 +327,7 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
           setEpcTypesCatalogList(loadedCatalogEpcTypes);
         });
 
-        const resourcesRaw = await fetchMarketingMasterResources(true).catch((err) => {
+        const resourcesRaw = await fetchMarketingMasterResources(false).catch((err) => {
           console.warn('[CreateCampaignWizard] Master resources unavailable:', err?.message || err);
           return null;
         });
@@ -1183,7 +1183,6 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
   });
 
   useEffect(() => {
-    if (loadingData) return undefined;
     let active = true;
     const controller = new AbortController();
     const timer = setTimeout(async () => {
@@ -1202,13 +1201,13 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
       } finally {
         if (active) setPreviewLoading(false);
       }
-    }, 250);
+    }, 120);
     return () => {
       active = false;
       controller.abort();
       clearTimeout(timer);
     };
-  }, [loadingData, resolvedTargeting, previewRefreshNonce]);
+  }, [resolvedTargeting, previewRefreshNonce]);
 
   const audienceCalculation = useMemo(() => {
     const eligible = Number(audiencePreview?.total_eligible ?? audiencePreview?.deduplicatedTotal ?? 0);

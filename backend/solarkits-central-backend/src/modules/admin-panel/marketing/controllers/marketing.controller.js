@@ -4250,8 +4250,8 @@ const getAutomationPipelines = async (req, res) => {
           (trig !== 'none' && Array.isArray(r.completed_events) && r.completed_events.includes(trig))
         ).length;
         const atStageNow = recs.filter((r) => Number(r.current_step || 1) === ord && !r.goal_completed_at).length;
-        const waiting = recs.filter((r) => Number(r.current_step || 1) === ord && !r.goal_completed_at && r.next_step_due_at).length;
-        const dispatched = recs.filter((r) => (Number(r.current_step || 1) === ord && !r.next_step_due_at) || Number(r.current_step || 1) > ord).length;
+        const waiting = recs.filter((r) => Number(r.current_step || 1) === ord && !r.goal_completed_at && r.next_step_due_at && r.status !== 'sent').length;
+        const dispatched = recs.filter((r) => Number(r.current_step || 1) > ord || (Number(r.current_step || 1) === ord && (r.status === 'sent' || !r.next_step_due_at))).length;
         const goalHere = recs.filter((r) => Number(r.current_step || 1) === ord && r.goal_completed_at).length;
         const prevEntered = funnelStages[funnelStages.length - 1]?.entered || 0;
 

@@ -515,6 +515,21 @@ export default function Home() {
                       Incomplete: {tab.incomplete_count}
                     </span>
                   )}
+                  {tab.new_count !== undefined && (
+                    <>
+                      <span className="px-2 py-0.5 rounded bg-blue-500/10 text-blue-600 border border-blue-500/20">
+                        New: {tab.new_count}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-slate-500/10 text-slate-600 dark:text-slate-300 border border-slate-500/20">
+                        Old: {tab.old_count}
+                      </span>
+                      {tab.overdue_count > 0 && (
+                        <span className="px-2 py-0.5 rounded bg-rose-600/15 text-rose-700 dark:text-rose-300 border border-rose-500/30">
+                          Overdue: {tab.overdue_count}
+                        </span>
+                      )}
+                    </>
+                  )}
                 </div>
               </div>
             ))}

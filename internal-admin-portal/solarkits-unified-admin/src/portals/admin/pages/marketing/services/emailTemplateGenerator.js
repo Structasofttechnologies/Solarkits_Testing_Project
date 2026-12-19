@@ -873,24 +873,27 @@ export function generateResponsiveEmailHtml(formData = {}) {
         `;
       }
 
-      case 'custom_ctas':
-        if (!ctaButtons || ctaButtons.length <= 1) return '';
+      case 'custom_ctas': {
+        const extraCtaButtons = (ctaButtons || [])
+          .slice(1)
+          .filter((btn) => String(btn?.text || btn?.label || btn?.title || '').trim().length > 0);
+        if (extraCtaButtons.length === 0) return '';
         return `
           <!-- ADDITIONAL CUSTOM CTAS -->
           <tr>
             <td class="pad-mob" align="center" style="padding: 6px 36px 14px; background-color: #ffffff; text-align: center;">
               <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 420px; margin: 0 auto;">
-                ${ctaButtons
-            .slice(1)
+                ${extraCtaButtons
             .map(
               (btn, bIdx) => {
+                const btnLabel = String(btn?.text || btn?.label || btn?.title || '').trim();
                 const btnHref = normalizeActionUrl(btn.url, destUrl);
                 const btnDlAttr = btn.isPdf || isPdfDownloadUrl(btnHref) ? ' data-cta-dl="1"' : '';
                 return `
                   <tr>
                     <td align="center" style="padding: 5px 0;">
-                      <a href="${btnHref}" data-cta-slot="custom_cta_${bIdx + 2}" data-cta-label="${escapeHtmlAttr(btn.text)}"${btnDlAttr} target="_blank" style="display: block; width: 100%; box-sizing: border-box; padding: 10px 18px; background-color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; font-weight: 700; color: #334155; text-decoration: none; text-align: center; font-family: Arial, Helvetica, sans-serif;">
-                        ${btn.text}
+                      <a href="${btnHref}" data-cta-slot="custom_cta_${bIdx + 2}" data-cta-label="${escapeHtmlAttr(btnLabel)}"${btnDlAttr} target="_blank" style="display: block; width: 100%; box-sizing: border-box; padding: 10px 18px; background-color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; font-weight: 700; color: #334155; text-decoration: none; text-align: center; font-family: Arial, Helvetica, sans-serif;">
+                        ${btnLabel}
                       </a>
                     </td>
                   </tr>
@@ -902,6 +905,7 @@ export function generateResponsiveEmailHtml(formData = {}) {
             </td>
           </tr>
         `;
+      }
 
       default:
         return '';
