@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useSelector } from "react-redux";
 import axiosInstance from "@/utils/axiosInstance";
+import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 import {
   FiMapPin,
   FiPlus,
@@ -33,6 +34,7 @@ const EMPTY_FORM = {
 
 export default function EpcWarehouseManagementTab({ statesList = [] }) {
   const { user } = useSelector((state) => state.auth_slice);
+  const isEpcAdmin = Boolean(user && (!user.parent_account_id || user.role === "admin" || user.role === "owner"));
   const [warehouses, setWarehouses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
@@ -48,19 +50,25 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
   const [feedback, setFeedback] = useState(null);
   const [historyModal, setHistoryModal] = useState(null);
 
-  const loadWarehouses = async () => {
-    setLoading(true);
+  const loadWarehouses = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await axiosInstance.get("/india/v1/shop/epc/warehouses");
       if (res.data?.success) {
         setWarehouses(res.data.warehouses || []);
       }
     } catch (err) {
-      setFeedback({ type: "error", text: err.response?.data?.message || "Failed to load warehouses." });
+      if (!silent) {
+        setFeedback({ type: "error", text: err.response?.data?.message || "Failed to load warehouses." });
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
+
+  useSmartAutoRefresh(["warehouses", "epcs"], () => {
+    loadWarehouses(true);
+  });
 
   useEffect(() => {
     if (Array.isArray(statesList) && statesList.length > 0) {
@@ -139,6 +147,37 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
   const selectedStateObj = localStates.find((s) => String(s._id || s.id) === String(form.state_id));
   const selectedStateName = selectedStateObj?.name || "";
 
+  const existingStateGstin = (() => {
+    if (!form.state_id) return "";
+    const expectedCodes = getGstStateCodesForState(selectedStateName);
+    const verifiedGsts = Array.isArray(user?.gstNumbers) ? user.gstNumbers : [];
+    const fromUser = verifiedGsts.find((g) => {
+      if (!g?.gstin) return false;
+      if (g.state_id && String(g.state_id) === String(form.state_id)) return true;
+      if (g.state_name && selectedStateName && g.state_name.trim().toLowerCase() === selectedStateName.trim().toLowerCase()) return true;
+      return expectedCodes.includes(String(g.gstin).trim().slice(0, 2));
+    });
+    if (fromUser?.gstin) return String(fromUser.gstin).trim().toUpperCase();
+
+    const fromWh = warehouses.find(
+      (w) =>
+        w._id !== editingId &&
+        String(w.state_id) === String(form.state_id) &&
+        w.gst_verification_status !== "rejected" &&
+        w.gstin
+    );
+    if (fromWh?.gstin) return String(fromWh.gstin).trim().toUpperCase();
+
+    if (
+      user?.gstin &&
+      (user?.is_gstin_active || ["verified_automatic", "verified_admin"].includes(user?.gst_verification_status)) &&
+      expectedCodes.includes(String(user.gstin).trim().slice(0, 2))
+    ) {
+      return String(user.gstin).trim().toUpperCase();
+    }
+    return "";
+  })();
+
   const gstValidation = (() => {
     const clean = String(form.gstin || "").trim().toUpperCase();
     if (!clean) return { state: "empty", message: "" };
@@ -147,6 +186,12 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
       if (!stateCheck.isValid) {
         return { state: "error", message: stateCheck.message };
       }
+    }
+    if (existingStateGstin && clean.length === 15 && clean !== existingStateGstin) {
+      return {
+        state: "error",
+        message: `Only 1 GSTIN is allowed per state. ${selectedStateName || "This state"} already uses ${existingStateGstin}.`,
+      };
     }
     if (clean.length === 15 && !GSTIN_REGEX.test(clean)) {
       return { state: "error", message: "Invalid 15-character GSTIN format (e.g. 24AANCR4219C1ZL)." };
@@ -181,6 +226,13 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
         setFeedback({ type: "error", text: stateCheck.message });
         return;
       }
+    }
+    if (existingStateGstin && cleanGstin !== existingStateGstin) {
+      setFeedback({
+        type: "error",
+        text: `Only 1 GSTIN is allowed per state. ${selectedStateName || "This state"} already uses GSTIN ${existingStateGstin}.`,
+      });
+      return;
     }
     setSaving(true);
     try {
@@ -256,17 +308,19 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
             Register warehouses across states with GST verification. Only verified &amp; active warehouses appear during state-wise checkout.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setEditingId(null);
-            setForm(EMPTY_FORM);
-            setShowForm(!showForm);
-          }}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold cursor-pointer"
-        >
-          <FiPlus size={14} /> {showForm ? "Close Form" : "Add Warehouse"}
-        </button>
+        {isEpcAdmin && (
+          <button
+            type="button"
+            onClick={() => {
+              setEditingId(null);
+              setForm(EMPTY_FORM);
+              setShowForm(!showForm);
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold cursor-pointer"
+          >
+            <FiPlus size={14} /> {showForm ? "Close Form" : "Add Warehouse"}
+          </button>
+        )}
       </div>
 
       {feedback && (
@@ -524,20 +578,24 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
                 <p className="text-[11px] text-amber-700 bg-amber-50 px-2.5 py-1 rounded-lg">Note: {wh.gst_verification_remarks}</p>
               )}
               <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-border">
-                {!wh.is_default && (
+                {isEpcAdmin && !wh.is_default && (
                   <button type="button" onClick={() => handleSetDefault(wh._id)} className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-surface-hover text-text-primary cursor-pointer">
                     Set Default
                   </button>
                 )}
-                <button type="button" onClick={() => handleEdit(wh)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-surface-hover text-text-primary cursor-pointer">
-                  <FiEdit2 size={11} /> Edit
-                </button>
+                {isEpcAdmin && (
+                  <button type="button" onClick={() => handleEdit(wh)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-surface-hover text-text-primary cursor-pointer">
+                    <FiEdit2 size={11} /> Edit
+                  </button>
+                )}
                 <button type="button" onClick={() => setHistoryModal(wh)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-surface-hover text-primary cursor-pointer">
                   <FiShield size={11} /> GST History
                 </button>
-                <button type="button" onClick={() => handleDelete(wh._id)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-red-600 hover:bg-red-50 cursor-pointer ml-auto">
-                  <FiTrash2 size={11} /> Remove
-                </button>
+                {isEpcAdmin && (
+                  <button type="button" onClick={() => handleDelete(wh._id)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-red-600 hover:bg-red-50 cursor-pointer ml-auto">
+                    <FiTrash2 size={11} /> Remove
+                  </button>
+                )}
               </div>
             </div>
           ))}

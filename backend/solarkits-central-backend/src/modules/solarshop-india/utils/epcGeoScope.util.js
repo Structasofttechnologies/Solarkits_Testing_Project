@@ -367,12 +367,51 @@ async function resolveEpcRegisteredGeoAndGst(accountDoc) {
         }
       : null;
 
-  const gstNumbers = Array.from(gstMap.values());
+  const isRestrictedSubUser = Boolean(
+    accountDoc.parent_account_id &&
+    accountDoc.role !== "admin" &&
+    accountDoc.role !== "owner"
+  );
+  const allowedStateIds = isRestrictedSubUser && Array.isArray(accountDoc.states) && accountDoc.states.length > 0
+    ? new Set(accountDoc.states.map(String))
+    : null;
+  const rawSubDistricts = accountDoc.assigned_districts?.length ? accountDoc.assigned_districts : accountDoc.districts;
+  const allowedDistrictIds = isRestrictedSubUser && Array.isArray(rawSubDistricts) && rawSubDistricts.length > 0
+    ? new Set(rawSubDistricts.map(String))
+    : null;
+
+  let registeredStates = Array.from(registeredStatesMap.values());
+  let registeredDistricts = Array.from(registeredDistrictsMap.values());
+  let gstNumbers = Array.from(gstMap.values());
+
+  if (allowedStateIds) {
+    registeredStates = registeredStates.filter((s) => allowedStateIds.has(String(s.id || s._id)));
+    gstNumbers = gstNumbers.filter((g) => !g.state_id || allowedStateIds.has(String(g.state_id)));
+    if (primaryStateDoc && !allowedStateIds.has(String(primaryStateDoc._id))) {
+      const firstAllowedState = registeredStates[0] || null;
+      primaryStateDoc = firstAllowedState ? { _id: firstAllowedState._id, name: firstAllowedState.name } : null;
+    }
+  }
+  if (allowedDistrictIds) {
+    registeredDistricts = registeredDistricts.filter((d) => allowedDistrictIds.has(String(d.id || d._id)));
+    if (primaryDistrictDoc && !allowedDistrictIds.has(String(primaryDistrictDoc._id))) {
+      const firstAllowedDist = registeredDistricts[0] || null;
+      primaryDistrictDoc = firstAllowedDist ? { _id: firstAllowedDist._id, name: firstAllowedDist.name } : null;
+    }
+  }
+
+  const scopedPrimaryLocation =
+    primaryStateDoc && primaryDistrictDoc
+      ? {
+          state: { id: primaryStateDoc._id.toString(), name: primaryStateDoc.name },
+          district: { id: primaryDistrictDoc._id.toString(), name: primaryDistrictDoc.name },
+        }
+      : primaryLocation;
 
   return {
-    primaryLocation,
-    registeredStates: Array.from(registeredStatesMap.values()),
-    registeredDistricts: Array.from(registeredDistrictsMap.values()),
+    primaryLocation: scopedPrimaryLocation,
+    registeredStates,
+    registeredDistricts,
     gstNumbers,
     gstCount: gstNumbers.length,
     gstin: isValidGstinValue(accountDoc.gstin) ? String(accountDoc.gstin).trim().toUpperCase() : (gstNumbers[0]?.gstin || null),

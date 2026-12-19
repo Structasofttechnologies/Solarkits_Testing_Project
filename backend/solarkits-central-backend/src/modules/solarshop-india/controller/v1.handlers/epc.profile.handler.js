@@ -11,6 +11,7 @@ const GeoLevel1 = require('../../models/geolocation_db/geo_level_1.schema');
 const GeoLevel2 = require('../../models/geolocation_db/geo_level_2.schema');
 const EpcType = require('../../../admin-panel/models/india_solarshop_db/epc_types.schema');
 const { validateGstStateMatch } = require('../../../../utils/gstStateCodes');
+const syncVersion = require('../../../../utils/syncVersion.util');
 const { buildPhoneVariants, normalizePhone10, handleDuplicateKeyError } = require('../../../../utils/identity.util');
 const { promoteMatchingSegmentLeads } = require('../../../admin-panel/marketing/services/segmentPromotion.service');
 
@@ -139,7 +140,7 @@ const get_epc_profile = async (req, res) => {
       }
     }
 
-    // Also include states verified via Approved EPC Warehouses so Multi-State Onboarding cards appear automatically
+    // Also include states & districts verified via Approved EPC Warehouses
     const verifiedWarehouses = await EpcWarehouse.find({
       deleted_at: null,
       gst_verification_status: 'verified',
@@ -149,7 +150,7 @@ const get_epc_profile = async (req, res) => {
         ...(company?._id ? [{ company_id: company._id }] : [])
       ]
     })
-      .select('state_id state_name gstin updated_at created_at')
+      .select('state_id state_name district_id district_name gstin updated_at created_at')
       .lean();
 
     for (const wh of verifiedWarehouses) {
@@ -219,6 +220,17 @@ const get_epc_profile = async (req, res) => {
           district_name: off.district_name,
           state_id: off.state_id?.toString(),
           state_name: off.state_name
+        });
+      }
+    }
+
+    for (const wh of verifiedWarehouses) {
+      if (wh.district_id && wh.district_name) {
+        activatedDistrictsMap.set(wh.district_id.toString(), {
+          district_id: wh.district_id.toString(),
+          district_name: wh.district_name,
+          state_id: wh.state_id?.toString(),
+          state_name: wh.state_name || ''
         });
       }
     }
@@ -1199,12 +1211,21 @@ const create_epc_user = async (req, res) => {
           .map((id) => new mongoose.Types.ObjectId(id))
       : [];
 
-    const sanitizedStates = Array.isArray(authorized_states) && authorized_states.length > 0
+    let sanitizedStates = Array.isArray(authorized_states) && authorized_states.length > 0
       ? authorized_states
           .map((s) => (typeof s === 'object' ? (s?.id || s?._id) : s))
           .filter((id) => id && mongoose.Types.ObjectId.isValid(id))
           .map((id) => new mongoose.Types.ObjectId(id))
-      : (account.states || []);
+      : [];
+
+    if (sanitizedStates.length === 0 && sanitizedDistricts.length > 0) {
+      const distRows = await GeoLevel2.find({ _id: { $in: sanitizedDistricts } }).select('level_1').lean();
+      const derivedStateIds = Array.from(new Set(distRows.map((d) => d.level_1?.toString()).filter(Boolean)));
+      sanitizedStates = derivedStateIds.map((id) => new mongoose.Types.ObjectId(id));
+    }
+    if (sanitizedStates.length === 0) {
+      sanitizedStates = account.states || [];
+    }
 
     const sanitizedWarehouses = Array.isArray(assigned_warehouses)
       ? assigned_warehouses
@@ -1233,6 +1254,7 @@ const create_epc_user = async (req, res) => {
     });
 
     const formattedUser = await attachDistrictsToUsers(newUser.toObject());
+    syncVersion.bump('epcs');
 
     return res.status(201).json({
       success: true,
@@ -1264,12 +1286,13 @@ const update_epc_user = async (req, res) => {
 
     const { name, whatsapp, password, role, permissions, assigned_districts, is_active } = req.body;
 
+    const effectiveCompanyId = company?._id || account.company_id || null;
     const userToUpdate = await EpcAccount.findOne({
       _id: id,
       deleted_at: null,
       $or: [
         { parent_account_id: account._id },
-        ...(company?._id ? [{ company_id: company._id, _id: { $ne: account._id } }] : [])
+        ...(effectiveCompanyId ? [{ company_id: effectiveCompanyId, _id: { $ne: account._id } }] : [])
       ]
     });
 
@@ -1298,6 +1321,16 @@ const update_epc_user = async (req, res) => {
     if (Array.isArray(assigned_districts)) {
       userToUpdate.assigned_districts = assigned_districts;
       userToUpdate.districts = assigned_districts;
+      const validDistIds = assigned_districts
+        .map((d) => (typeof d === 'object' ? (d?.id || d?._id) : d))
+        .filter((id) => id && mongoose.Types.ObjectId.isValid(id));
+      if (validDistIds.length > 0) {
+        const distRows = await GeoLevel2.find({ _id: { $in: validDistIds } }).select('level_1').lean();
+        const derivedStateIds = Array.from(new Set(distRows.map((d) => d.level_1?.toString()).filter(Boolean)));
+        if (derivedStateIds.length > 0) {
+          userToUpdate.states = derivedStateIds.map((sid) => new mongoose.Types.ObjectId(sid));
+        }
+      }
     }
     if (password && password.trim().length >= 6) {
       userToUpdate.password_hash = await bcrypt.hash(password.trim(), 10);
@@ -1306,6 +1339,7 @@ const update_epc_user = async (req, res) => {
     await userToUpdate.save();
 
     const formattedUser = await attachDistrictsToUsers(userToUpdate.toObject());
+    syncVersion.bump('epcs');
 
     return res.status(200).json({
       success: true,
@@ -1334,12 +1368,13 @@ const delete_epc_user = async (req, res) => {
       });
     }
 
+    const effectiveCompanyId = company?._id || account.company_id || null;
     const userToDelete = await EpcAccount.findOne({
       _id: id,
       deleted_at: null,
       $or: [
         { parent_account_id: account._id },
-        ...(company?._id ? [{ company_id: company._id, _id: { $ne: account._id } }] : [])
+        ...(effectiveCompanyId ? [{ company_id: effectiveCompanyId, _id: { $ne: account._id } }] : [])
       ]
     });
 
@@ -1465,8 +1500,12 @@ const get_epc_notifications = async (req, res) => {
       });
     }
 
-    // 2. Multi-State Registered EPC Suggestion & Guided Steps
-    if (workingStateIds.length > 1 && pendingRegisteredStates.length > 0) {
+    const isOwnerOrAdmin = !account.parent_account_id || account.role === 'admin' || account.role === 'owner';
+    const userPerms = Array.isArray(account.permissions) ? account.permissions : [];
+    const canViewOrdersPerm = isOwnerOrAdmin || userPerms.includes('all') || userPerms.includes('can_view_orders');
+
+    // 2. Multi-State Registered EPC Suggestion & Guided Steps (Owner/Admin only)
+    if (isOwnerOrAdmin && workingStateIds.length > 1 && pendingRegisteredStates.length > 0) {
       const stateNamesStr = pendingRegisteredStates.map(s => s.state_name).join(', ');
       suggestions.push({
         id: `multi_state_suggestion_${account._id}`,
@@ -1487,23 +1526,25 @@ const get_epc_notifications = async (req, res) => {
       });
     }
 
-    // 3. Pending Admin Approval for Additional States
-    for (const pg of pendingAdminGstList) {
-      const stName = geoMap.get(pg.state_id?.toString()) || 'Selected State';
-      notifications.push({
-        id: `state_gst_pending_${pg._id}`,
-        type: 'state_gst_pending',
-        priority: 'medium',
-        title: `${stName} GSTIN Pending Admin Review`,
-        message: `Your GSTIN ${pg.gst_number} for ${stName} is awaiting Admin verification.`,
-        action_label: 'View Profile',
-        action_path: '/profile',
-        created_at: pg.created_at
-      });
+    // 3. Pending Admin Approval for Additional States (Owner/Admin only)
+    if (isOwnerOrAdmin) {
+      for (const pg of pendingAdminGstList) {
+        const stName = geoMap.get(pg.state_id?.toString()) || 'Selected State';
+        notifications.push({
+          id: `state_gst_pending_${pg._id}`,
+          type: 'state_gst_pending',
+          priority: 'medium',
+          title: `${stName} GSTIN Pending Admin Review`,
+          message: `Your GSTIN ${pg.gst_number} for ${stName} is awaiting Admin verification.`,
+          action_label: 'View Profile',
+          action_path: '/profile',
+          created_at: pg.created_at
+        });
+      }
     }
 
-    // 4. Office setup reminder
-    if (isPrimaryVerified && offices.length === 0) {
+    // 4. Office setup reminder (Owner/Admin only)
+    if (isOwnerOrAdmin && isPrimaryVerified && offices.length === 0) {
       notifications.push({
         id: `office_reminder_${account._id}`,
         type: 'office_setup',
@@ -1516,19 +1557,21 @@ const get_epc_notifications = async (req, res) => {
       });
     }
 
-    // 5. Recent Orders & Quotes
-    for (const ord of recentOrders) {
-      const orderStatus = ord.order_status || ord.status;
-      notifications.push({
-        id: `order_${ord._id}`,
-        type: 'order_update',
-        priority: 'normal',
-        title: `Order ${ord.order_number || ''} — ${String(orderStatus || 'updated').replace(/_/g, ' ')}`,
-        message: `Order status is currently "${String(orderStatus || 'pending').replace(/_/g, ' ')}".`,
-        action_label: 'View Orders',
-        action_path: '/po-orders',
-        created_at: ord.updated_at
-      });
+    // 5. Recent Orders & Quotes (only if user has order permission)
+    if (canViewOrdersPerm) {
+      for (const ord of recentOrders) {
+        const orderStatus = ord.order_status || ord.status;
+        notifications.push({
+          id: `order_${ord._id}`,
+          type: 'order_update',
+          priority: 'normal',
+          title: `Order ${ord.order_number || ''} — ${String(orderStatus || 'updated').replace(/_/g, ' ')}`,
+          message: `Order status is currently "${String(orderStatus || 'pending').replace(/_/g, ' ')}".`,
+          action_label: 'View Orders',
+          action_path: '/po-orders',
+          created_at: ord.updated_at
+        });
+      }
     }
 
     for (const qt of recentQuotes) {
@@ -1608,14 +1651,26 @@ const get_epc_sidebar_counts = async (req, res) => {
   try {
     const { account } = await resolveAccountAndCompany(req);
     const {
+      EpcAccount,
       EpcOrder,
       EpcQuote,
       EpcPoQuoteRequest,
       FpoOrder,
     } = require('../../../admin-panel/models/india_solarshop_db');
 
+    let epcIds = [account._id];
+    if (!account.parent_account_id || account.role === 'admin') {
+      const rootId = account.parent_account_id || account._id;
+      const teamAccounts = await EpcAccount.find({
+        $or: [{ _id: rootId }, { parent_account_id: rootId }],
+      }).select('_id').lean().catch(() => []);
+      if (teamAccounts.length > 0) {
+        epcIds = teamAccounts.map((a) => a._id);
+      }
+    }
+
     const convertedQuotes = await EpcPoQuoteRequest.find({
-      epc_id: account._id,
+      epc_id: { $in: epcIds },
       converted_fpo_order_id: { $ne: null },
       deleted_at: null,
     }).select('converted_fpo_order_id').lean().catch(() => []);
@@ -1623,20 +1678,20 @@ const get_epc_sidebar_counts = async (req, res) => {
 
     const [activeQuotes, activePoQuotes, activePoOrders, activeTrackOrders] = await Promise.all([
       EpcQuote.countDocuments({
-        epc_id: account._id,
+        epc_id: { $in: epcIds },
         deleted_at: null,
         quote_source: { $ne: 'epc_self_service' },
         status: { $nin: ['converted', 'expired', 'lost'] },
       }).catch(() => 0),
       EpcPoQuoteRequest.countDocuments({
-        epc_id: account._id,
+        epc_id: { $in: epcIds },
         deleted_at: null,
         status: { $nin: ['PO_INITIATED', 'REJECTED', 'EXPIRED'] },
       }).catch(() => 0),
       FpoOrder.countDocuments({
         $or: [
-          { epc_id: account._id },
-          { 'items.epc_allocations.epc_buyer_id': account._id },
+          { epc_id: { $in: epcIds } },
+          { 'items.epc_allocations.epc_buyer_id': { $in: epcIds } },
           ...(convertedFpoIds.length > 0 ? [{ _id: { $in: convertedFpoIds } }] : []),
         ],
         parent_po_id: null,
@@ -1644,7 +1699,7 @@ const get_epc_sidebar_counts = async (req, res) => {
         status: { $nin: ['COMPLETED', 'CANCELLED', 'EXPIRED', 'REJECTED'] },
       }).catch(() => 0),
       EpcOrder.countDocuments({
-        epc_id: account._id,
+        epc_id: { $in: epcIds },
         deleted_at: null,
         order_status: { $nin: ['delivered', 'completed', 'cancelled'] },
       }).catch(() => 0),

@@ -69,17 +69,67 @@ export default function CheckOut() {
   const milestoneGroupParam = searchParams.get("milestone_group");
   const quoteIdParam = searchParams.get("quote_id");
 const approvalIdParam = searchParams.get("approval_id");
+const [approvedCheckout, setApprovedCheckout] = useState(false);
 const [epcDeliveryStateId, setEpcDeliveryStateId] = useState("");
 const [epcStatesList, setEpcStatesList] = useState([]);
 const [epcWarehouseValidation, setEpcWarehouseValidation] = useState(null);
+const cart = useSelector((state) => state.slice.cart);
+const selectedDistrict = useSelector((state) => state.slice.selectedDistrict);
+const selectedPincode = useSelector((state) => state.slice.selectedPincode);
+const { user } = useSelector((state) => state.auth_slice);
 
 useEffect(() => {
-  axios.get("/india/v1/shop/states").then((r) => setEpcStatesList(r.data?.states || r.data?.data || [])).catch(() => {});
-}, []);
-  const cart = useSelector((state) => state.slice.cart);
-  const selectedDistrict = useSelector((state) => state.slice.selectedDistrict);
-  const selectedPincode = useSelector((state) => state.slice.selectedPincode);
-  const { user } = useSelector((state) => state.auth_slice);
+  axios
+    .get(`${API_URL}/india/v1/geo/states`, { withCredentials: true })
+    .then((r) => {
+      const allStates = r.data?.states || r.data?.data || [];
+      if (user && (user.parent_account_id || user.is_owner === false) && Array.isArray(user.registeredStates) && user.registeredStates.length > 0) {
+        const allowedIds = new Set(user.registeredStates.map((s) => String(s._id || s.id || s)));
+        const filtered = allStates.filter((s) => allowedIds.has(String(s._id || s.id)));
+        setEpcStatesList(filtered.length > 0 ? filtered : user.registeredStates);
+      } else {
+        setEpcStatesList(allStates);
+      }
+    })
+    .catch(() => {
+      if (Array.isArray(user?.registeredStates) && user.registeredStates.length > 0) {
+        setEpcStatesList(user.registeredStates);
+      }
+    });
+}, [user]);
+
+useEffect(() => {
+  if (!approvalIdParam) {
+    setApprovedCheckout(false);
+    return;
+  }
+  let cancelled = false;
+  axios
+    .post(`${API_URL}/india/v1/shop/epc/cart-approvals/${approvalIdParam}/revalidate`, {}, { withCredentials: true })
+    .then((res) => {
+      if (cancelled) return;
+      if (res.data?.success) {
+        setApprovedCheckout(true);
+        if (res.data.approval?.state_id) {
+          setEpcDeliveryStateId((prev) => prev || res.data.approval.state_id);
+        }
+      }
+    })
+    .catch((err) => {
+      if (cancelled) return;
+      setApprovedCheckout(false);
+      dispatch(
+        setAlert({
+          type: "error",
+          message: err.response?.data?.message || "Cart approval is invalid or expired. Please re-submit for EPC Admin approval.",
+        })
+      );
+      navigate("/cart");
+    });
+  return () => {
+    cancelled = true;
+  };
+}, [approvalIdParam, dispatch, navigate]);
 
   // Official Quotation State
   const [quoteData, setQuoteData] = useState(null);
@@ -866,7 +916,7 @@ useEffect(() => {
 
   useEffect(() => {
     if (orderConfirmed) return;
-    if (user && !hasPermission(user, "can_checkout")) {
+    if (user && !hasPermission(user, "can_checkout") && !approvalIdParam) {
       dispatch(
         setAlert({
           type: "error",
@@ -1304,7 +1354,7 @@ useEffect(() => {
         fulfillment_source: item.fulfillment_source || null,
       }));
 
-      if (user && !hasPermission(user, "can_checkout")) {
+      if (user && !hasPermission(user, "can_checkout") && !approvedCheckout) {
         dispatch(
           setAlert({
             type: "error",
@@ -1372,6 +1422,9 @@ useEffect(() => {
       formData.append("payment_method", selectedPaymentMethod === "online" ? "icici_ecollection" : "offline_bank_transfer");
       formData.append("payment_gateway_used", selectedPaymentMethod === "online" ? "icici_ecollection" : "bank_transfer");
       formData.append("payment_receipt", receiptFile);
+      if (approvalIdParam) {
+        formData.append("approval_id", approvalIdParam);
+      }
       if (quoteData) {
         formData.append("quote_id", quoteData._id);
         formData.append("quote_number", quoteData.quote_number || "");

@@ -82,7 +82,9 @@ const authSlice = createSlice({
   extraReducers: (builder) => {
     builder
       .addCase(checkAuth.pending, (state) => {
-        state.loading = true;
+        if (!state.authChecked) {
+          state.loading = true;
+        }
       })
       .addCase(checkAuth.fulfilled, (state, action) => {
         state.user = action.payload;

@@ -11,6 +11,7 @@ const { delete_uploaded_files } = require("../../../utils/upload.files");
 const { promoteMatchingSegmentLeads } = require("../../../marketing/services/segmentPromotion.service");
 const { send_mail } = require("../../../../solarshop-india/utils/nodemailer");
 const { sendWhatsAppOTP } = require("../../../../solarshop-india/utils/whatsapp");
+const syncVersion = require("../../../../../utils/syncVersion.util");
 
 const isSystemPlaceholderEmail = (val) => {
     if (!val) return true;
@@ -777,6 +778,8 @@ const verify_or_reject_gst = async (req, res) => {
                     verified_at: new Date()
                 });
                 await wh.save();
+                syncVersion.bump('warehouses');
+                syncVersion.bump('epcs');
 
                 // Sync verified warehouse GSTIN & state into EpcCompanyGst + EpcCompany + EpcAccount so Multi-State Onboarding card shows automatically
                 const resolvedCompanyId = wh.company_id || (wh.account_id ? (await EpcAccount.findById(wh.account_id).select('company_id').lean())?.company_id : null);
@@ -847,6 +850,8 @@ const verify_or_reject_gst = async (req, res) => {
                     verified_at: new Date()
                 });
                 await wh.save();
+                syncVersion.bump('warehouses');
+                syncVersion.bump('epcs');
 
                 // Sync verified warehouse GSTIN & state into EpcCompanyGst + EpcCompany + EpcAccount so Multi-State Onboarding card shows automatically
                 const resolvedCompanyId = wh.company_id || (wh.account_id ? (await EpcAccount.findById(wh.account_id).select('company_id').lean())?.company_id : null);

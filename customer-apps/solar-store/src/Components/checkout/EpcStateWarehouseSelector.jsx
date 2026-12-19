@@ -18,6 +18,34 @@ export default function EpcStateWarehouseSelector({
   const [errorMsg, setErrorMsg] = useState("");
   const [submittingApproval, setSubmittingApproval] = useState(false);
   const [approvalSubmitted, setApprovalSubmitted] = useState(null);
+  const [approvalStatusInfo, setApprovalStatusInfo] = useState(null);
+
+  useEffect(() => {
+    if (!approvalId) {
+      setApprovalStatusInfo(null);
+      return;
+    }
+    axiosInstance
+      .post(`/india/v1/shop/epc/cart-approvals/${approvalId}/revalidate`)
+      .then((res) => {
+        if (res.data?.success && res.data?.approval) {
+          setApprovalStatusInfo({ valid: true, approval: res.data.approval });
+          if (res.data.approval.state_id && String(res.data.approval.state_id) !== String(selectedStateId)) {
+            onStateChange?.(String(res.data.approval.state_id));
+          }
+          if (res.data.approval.warehouse_id) {
+            setSelectedWarehouseId(String(res.data.approval.warehouse_id));
+          }
+        }
+      })
+      .catch((err) => {
+        setApprovalStatusInfo({
+          valid: false,
+          message: err.response?.data?.message || "Cart approval is invalid or expired.",
+        });
+        setErrorMsg(err.response?.data?.message || "Cart approval is invalid or expired.");
+      });
+  }, [approvalId]);
 
   useEffect(() => {
     if (!selectedStateId) {
@@ -128,6 +156,18 @@ export default function EpcStateWarehouseSelector({
           </select>
         </div>
       </div>
+
+      {approvalStatusInfo?.valid && (
+        <div className="flex items-center gap-2 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-semibold">
+          <FiCheckCircle size={14} />
+          <span>
+            EPC Admin Approval Active — Valid until{" "}
+            {approvalStatusInfo.approval?.expires_at
+              ? new Date(approvalStatusInfo.approval.expires_at).toLocaleString()
+              : "N/A"}
+          </span>
+        </div>
+      )}
 
       {errorMsg && (
         <div className="flex items-start gap-2 p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-semibold">

@@ -31,6 +31,7 @@ import {
 // Note: EPC Buying Behavior & Analytics moved to Unified Admin Portal EpcProfileDrawer
 import { setAlert } from "@/features/alert.slice";
 import { checkAuth } from "@/features/auth.slice";
+import { hasPermission } from "@/utils/permissions";
 import Button from "@/Components/Button";
 import Dialog from "@/Components/Dialog";
 import DropdownWithSearchInput from "@/Components/DropdownWithSearchInput";
@@ -51,12 +52,16 @@ export default function EpcProfile() {
   const navigate = useNavigate();
   const location = useLocation();
   const { user } = useSelector((state) => state.auth_slice);
+  const isEpcAdminOrOwner = Boolean(user && (!user.parent_account_id || user.role === "admin" || user.role === "owner"));
+  const canManageOffices = isEpcAdminOrOwner || hasPermission(user, "can_manage_offices");
 
   const [loading, setLoading] = useState(true);
   const [profileData, setProfileData] = useState(null);
   const [profileCompletion, setProfileCompletion] = useState(null);
   const [availableWarehouses, setAvailableWarehouses] = useState([]);
   const [selectedWarehouses, setSelectedWarehouses] = useState([]);
+  const [warehousesCount, setWarehousesCount] = useState(0);
+  const [cartApprovalsCount, setCartApprovalsCount] = useState(0);
   const [warehousePickerId, setWarehousePickerId] = useState("");
   const [savingWarehouse, setSavingWarehouse] = useState(false);
   const [allStates, setAllStates] = useState([]);
@@ -65,8 +70,8 @@ export default function EpcProfile() {
   const [stateDistricts, setStateDistricts] = useState([]);
   const [loadingDistricts, setLoadingDistricts] = useState(false);
 
-  // Active Tab: 'states' | 'offices'
-  const [activeTab, setActiveTab] = useState("states");
+  // Active Tab: 'states' | 'offices' | 'epc_warehouses'
+  const [activeTab, setActiveTab] = useState(canManageOffices ? "states" : "epc_warehouses");
   const [selectedStateFilter, setSelectedStateFilter] = useState("all");
 
   // Modals
@@ -112,11 +117,19 @@ export default function EpcProfile() {
   const fetchProfile = async (silent = false) => {
     try {
       if (!silent) setLoading(true);
-      const [res, compRes, notifRes] = await Promise.all([
+      const [res, compRes, notifRes, whRes, apprRes] = await Promise.all([
         axiosInstance.get(`${API_URL}/india/v1/shop/epc/profile`, { withCredentials: true }),
         axiosInstance.get(`${API_URL}/india/v1/shop/epc/profile-completion`, { withCredentials: true }).catch(() => null),
-        axiosInstance.get(`${API_URL}/india/v1/shop/epc/offer-notifications`, { withCredentials: true }).catch(() => null)
+        axiosInstance.get(`${API_URL}/india/v1/shop/epc/offer-notifications`, { withCredentials: true }).catch(() => null),
+        axiosInstance.get(`${API_URL}/india/v1/shop/epc/warehouses`, { withCredentials: true }).catch(() => null),
+        axiosInstance.get(`${API_URL}/india/v1/shop/epc/cart-approvals`, { withCredentials: true }).catch(() => null)
       ]);
+      if (whRes?.data?.success && Array.isArray(whRes.data.warehouses)) {
+        setWarehousesCount(whRes.data.warehouses.length);
+      }
+      if (apprRes?.data?.success && Array.isArray(apprRes.data.approvals)) {
+        setCartApprovalsCount(apprRes.data.approvals.length);
+      }
       if (res.data?.success) {
         setProfileData(res.data);
         const firstStateId = res.data?.onboarded_states?.[0]?.state_id || "";
@@ -248,7 +261,7 @@ export default function EpcProfile() {
     const params = new URLSearchParams(location.search);
     const tabParam = params.get("tab");
     if (tabParam) {
-      setActiveTab(tabParam);
+      setActiveTab(tabParam === "approvals" ? "cart_approvals" : tabParam);
     }
     if (params.get("onboardState") === "1") {
       setStateOtpStep(1);
@@ -785,36 +798,38 @@ export default function EpcProfile() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setStateOtpStep(1);
-                setShowAddStateModal(true);
-              }}
-              className="bg-gradient-to-r from-accent to-amber-500 hover:from-amber-500 hover:to-accent text-white font-extrabold px-4 py-2.5 rounded-xl shadow-lg shadow-accent/25 hover:shadow-accent/40 hover:-translate-y-0.5 transition-all duration-200 border-0 flex items-center justify-center gap-2 cursor-pointer text-xs sm:text-sm whitespace-nowrap"
-            >
-              <FiPlus size={16} />
-              <span>Onboard In New State</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (profileData?.onboarded_states?.length > 0) {
-                  setNewOfficeForm((prev) => ({
-                    ...prev,
-                    state_id: profileData.onboarded_states[0].state_id,
-                  }));
-                  fetchDistrictsForState(profileData.onboarded_states[0].state_id);
-                }
-                setShowAddOfficeModal(true);
-              }}
-              className="border border-white/30 text-white hover:bg-white/15 backdrop-blur-sm font-bold px-4 py-2.5 rounded-xl hover:-translate-y-0.5 transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer text-xs sm:text-sm whitespace-nowrap"
-            >
-              <FiHome size={16} />
-              <span>Add District Office</span>
-            </button>
-          </div>
+          {canManageOffices && (
+            <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setStateOtpStep(1);
+                  setShowAddStateModal(true);
+                }}
+                className="bg-gradient-to-r from-accent to-amber-500 hover:from-amber-500 hover:to-accent text-white font-extrabold px-4 py-2.5 rounded-xl shadow-lg shadow-accent/25 hover:shadow-accent/40 hover:-translate-y-0.5 transition-all duration-200 border-0 flex items-center justify-center gap-2 cursor-pointer text-xs sm:text-sm whitespace-nowrap"
+              >
+                <FiPlus size={16} />
+                <span>Onboard In New State</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (profileData?.onboarded_states?.length > 0) {
+                    setNewOfficeForm((prev) => ({
+                      ...prev,
+                      state_id: profileData.onboarded_states[0].state_id,
+                    }));
+                    fetchDistrictsForState(profileData.onboarded_states[0].state_id);
+                  }
+                  setShowAddOfficeModal(true);
+                }}
+                className="border border-white/30 text-white hover:bg-white/15 backdrop-blur-sm font-bold px-4 py-2.5 rounded-xl hover:-translate-y-0.5 transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer text-xs sm:text-sm whitespace-nowrap"
+              >
+                <FiHome size={16} />
+                <span>Add District Office</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* ── Metric Badges (Frosted Glass Solar Store Style) ─────────────── */}
@@ -864,30 +879,32 @@ export default function EpcProfile() {
             </p>
           </div>
 
-          <div
-            onClick={() => navigate("/users/create")}
-            className="bg-white/10 hover:bg-white/20 hover:border-white/30 cursor-pointer backdrop-blur-md rounded-2xl p-4 border border-white/15 transition-all duration-200 text-white group"
-            title="Manage EPC Team & Sub-Users"
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-white/80 uppercase tracking-wider group-hover:text-emerald-300 transition-colors">
-                Sub-User Logins
-              </span>
-              <FiUsers className="text-emerald-300 text-lg" />
+          {isEpcAdminOrOwner && (
+            <div
+              onClick={() => navigate("/users/create")}
+              className="bg-white/10 hover:bg-white/20 hover:border-white/30 cursor-pointer backdrop-blur-md rounded-2xl p-4 border border-white/15 transition-all duration-200 text-white group"
+              title="Manage EPC Team & Sub-Users"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-white/80 uppercase tracking-wider group-hover:text-emerald-300 transition-colors">
+                  Sub-User Logins
+                </span>
+                <FiUsers className="text-emerald-300 text-lg" />
+              </div>
+              <div className="text-2xl font-black text-white mt-1">
+                {stats.total_team_users}
+              </div>
+              <p className="text-[11px] text-white/70 mt-0.5 flex items-center justify-between">
+                <span>Assigned staff</span>
+                <span className="text-emerald-300 font-bold group-hover:underline">Manage Team →</span>
+              </p>
             </div>
-            <div className="text-2xl font-black text-white mt-1">
-              {stats.total_team_users}
-            </div>
-            <p className="text-[11px] text-white/70 mt-0.5 flex items-center justify-between">
-              <span>Assigned staff</span>
-              <span className="text-emerald-300 font-bold group-hover:underline">Manage Team →</span>
-            </p>
-          </div>
+          )}
         </div>
       </div>
 
       {/* ── PROFILE COMPLETION & WELCOME OFFER BANNER ───────────────────── */}
-      {profileCompletion && (
+      {isEpcAdminOrOwner && profileCompletion && (
         <div
           id="epc-profile-completion-section"
           className={`rounded-2xl border p-4 sm:p-5 transition-all ${
@@ -1139,73 +1156,81 @@ export default function EpcProfile() {
 
       {/* ── TAB SELECTOR (Solar Store Pill Container - Single Row) ───────── */}
       <div className="flex items-center gap-1.5 p-1.5 bg-surface border border-border rounded-2xl shadow-xs w-full overflow-x-auto">
-        <button
-          onClick={() => setActiveTab("states")}
-          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all duration-200 cursor-pointer ${activeTab === "states"
-            ? "bg-gradient-to-r from-primary to-primary-end text-white shadow-md shadow-primary/25"
-            : "text-text-secondary hover:text-text-primary hover:bg-surface-hover"
-            }`}
-        >
-          <FiShield size={14} />
-          <span>1. Multi-State GST Onboarding</span>
-          <span
-            className={`text-[11px] px-1.5 py-0.5 rounded-full font-bold ${activeTab === "states"
-              ? "bg-white/20 text-white"
-              : "bg-surface-hover text-text-muted border border-border"
+        {canManageOffices && (
+          <button
+            onClick={() => setActiveTab("states")}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all duration-200 cursor-pointer ${activeTab === "states"
+              ? "bg-gradient-to-r from-primary to-primary-end text-white shadow-md shadow-primary/25"
+              : "text-text-secondary hover:text-text-primary hover:bg-surface-hover"
               }`}
           >
-            {profileData?.onboarded_states?.length || 0}
-          </span>
-        </button>
+            <FiShield size={14} />
+            <span>1. Multi-State GST Onboarding</span>
+            <span
+              className={`text-[11px] px-1.5 py-0.5 rounded-full font-bold ${activeTab === "states"
+                ? "bg-white/20 text-white"
+                : "bg-surface-hover text-text-muted border border-border"
+                }`}
+            >
+              {profileData?.onboarded_states?.length || 0}
+            </span>
+          </button>
+        )}
 
-        <button
-          onClick={() => setActiveTab("offices")}
-          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all duration-200 cursor-pointer ${activeTab === "offices"
-            ? "bg-gradient-to-r from-primary to-primary-end text-white shadow-md shadow-primary/25"
-            : "text-text-secondary hover:text-text-primary hover:bg-surface-hover"
-            }`}
-        >
-          <FiHome size={14} />
-          <span>2. Multi-District Offices &amp; HQ</span>
-          <span
-            className={`text-[11px] px-1.5 py-0.5 rounded-full font-bold ${activeTab === "offices"
-              ? "bg-white/20 text-white"
-              : "bg-surface-hover text-text-muted border border-border"
+        {canManageOffices && (
+          <button
+            onClick={() => setActiveTab("offices")}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all duration-200 cursor-pointer ${activeTab === "offices"
+              ? "bg-gradient-to-r from-primary to-primary-end text-white shadow-md shadow-primary/25"
+              : "text-text-secondary hover:text-text-primary hover:bg-surface-hover"
               }`}
           >
-            {profileData?.offices?.length || 0}
-          </span>
-        </button>
+            <FiHome size={14} />
+            <span>2. Multi-District Offices &amp; HQ</span>
+            <span
+              className={`text-[11px] px-1.5 py-0.5 rounded-full font-bold ${activeTab === "offices"
+                ? "bg-white/20 text-white"
+                : "bg-surface-hover text-text-muted border border-border"
+                }`}
+            >
+              {profileData?.offices?.length || 0}
+            </span>
+          </button>
+        )}
 
-        <button
-          onClick={() => setActiveTab("preferences")}
-          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all duration-200 cursor-pointer ${activeTab === "preferences"
-            ? "bg-gradient-to-r from-primary to-primary-end text-white shadow-md shadow-primary/25"
-            : "text-text-secondary hover:text-text-primary hover:bg-surface-hover"
-            }`}
-        >
-          <FiZap size={14} />
-          <span>3. Business &amp; Kit Preferences</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("verification_form")}
-          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all duration-200 cursor-pointer ${activeTab === "verification_form"
-            ? "bg-gradient-to-r from-primary to-primary-end text-white shadow-md shadow-primary/25"
-            : "text-text-secondary hover:text-text-primary hover:bg-surface-hover"
-            }`}
-        >
-          <FiCheckCircle size={14} />
-          <span>4. Verification Form</span>
-          <span
-            className={`text-[11px] px-1.5 py-0.5 rounded-full font-bold ${activeTab === "verification_form"
-              ? "bg-white/20 text-white"
-              : "bg-surface-hover text-text-muted border border-border"
+        {isEpcAdminOrOwner && (
+          <button
+            onClick={() => setActiveTab("preferences")}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all duration-200 cursor-pointer ${activeTab === "preferences"
+              ? "bg-gradient-to-r from-primary to-primary-end text-white shadow-md shadow-primary/25"
+              : "text-text-secondary hover:text-text-primary hover:bg-surface-hover"
               }`}
           >
-            {(profileCompletion?.steps_status || []).filter((s) => s.is_custom_question).length}
-          </span>
-        </button>
+            <FiZap size={14} />
+            <span>3. Business &amp; Kit Preferences</span>
+          </button>
+        )}
+
+        {isEpcAdminOrOwner && (
+          <button
+            onClick={() => setActiveTab("verification_form")}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all duration-200 cursor-pointer ${activeTab === "verification_form"
+              ? "bg-gradient-to-r from-primary to-primary-end text-white shadow-md shadow-primary/25"
+              : "text-text-secondary hover:text-text-primary hover:bg-surface-hover"
+              }`}
+          >
+            <FiCheckCircle size={14} />
+            <span>4. Verification Form</span>
+            <span
+              className={`text-[11px] px-1.5 py-0.5 rounded-full font-bold ${activeTab === "verification_form"
+                ? "bg-white/20 text-white"
+                : "bg-surface-hover text-text-muted border border-border"
+                }`}
+            >
+              {(profileCompletion?.steps_status || []).filter((s) => s.is_custom_question).length}
+            </span>
+          </button>
+        )}
 
         <button
           onClick={() => setActiveTab("epc_warehouses")}
@@ -1216,18 +1241,36 @@ export default function EpcProfile() {
         >
           <FiMapPin size={14} />
           <span>5. Warehouse Management</span>
+          <span
+            className={`text-[11px] px-1.5 py-0.5 rounded-full font-bold ${activeTab === "epc_warehouses"
+              ? "bg-white/20 text-white"
+              : "bg-surface-hover text-text-muted border border-border"
+              }`}
+          >
+            {warehousesCount}
+          </span>
         </button>
 
-        <button
-          onClick={() => setActiveTab("cart_approvals")}
-          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all duration-200 cursor-pointer ${activeTab === "cart_approvals"
-            ? "bg-gradient-to-r from-primary to-primary-end text-white shadow-md shadow-primary/25"
-            : "text-text-secondary hover:text-text-primary hover:bg-surface-hover"
-            }`}
-        >
-          <FiCheckCircle size={14} />
-          <span>6. Cart Approvals</span>
-        </button>
+        {isEpcAdminOrOwner && (
+          <button
+            onClick={() => setActiveTab("cart_approvals")}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all duration-200 cursor-pointer ${activeTab === "cart_approvals"
+              ? "bg-gradient-to-r from-primary to-primary-end text-white shadow-md shadow-primary/25"
+              : "text-text-secondary hover:text-text-primary hover:bg-surface-hover"
+              }`}
+          >
+            <FiCheckCircle size={14} />
+            <span>6. Cart Approvals</span>
+            <span
+              className={`text-[11px] px-1.5 py-0.5 rounded-full font-bold ${activeTab === "cart_approvals"
+                ? "bg-white/20 text-white"
+                : "bg-surface-hover text-text-muted border border-border"
+                }`}
+            >
+              {cartApprovalsCount}
+            </span>
+          </button>
+        )}
       </div>
 
       {/* ═══════════════════════════════════════════════════════════════════ */}

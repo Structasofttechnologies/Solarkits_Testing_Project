@@ -86,7 +86,26 @@ if (!india_solarshop_db.models['company_warehouses']) {
 const EpcAccount = require("../../models/india_solarshop_db/epc_accounts.schema");
 const EpcCompany = require("../../models/india_core_db/epc_companies.schema");
 const EpcCompanyGst = require("../../models/india_core_db/epc_company_gst.schema");
+const EpcCartApproval = require("../../models/india_solarshop_db/epc_cart_approvals.schema");
 const Otp = require("../../models/india_solarshop_db/otps.schema");
+
+async function verifySubUserCheckoutPermission(callerAccount, approvalId) {
+  if (!callerAccount || !callerAccount.parent_account_id) return true;
+  const perms = callerAccount.permissions || [];
+  if (perms.includes('all') || perms.includes('can_checkout')) return true;
+  if (approvalId && mongoose.Types.ObjectId.isValid(String(approvalId))) {
+    const approval = await EpcCartApproval.findOne({
+      _id: approvalId,
+      parent_epc_id: callerAccount.parent_account_id,
+      status: 'approved',
+      deleted_at: null,
+    }).lean();
+    if (approval && (!approval.expires_at || new Date(approval.expires_at) > new Date())) {
+      return true;
+    }
+  }
+  return false;
+}
 const bcrypt = require("bcrypt");
 
 // ─── Reuse the existing WhatsApp OTP utility (same as signup / forgot-password flow) ─
@@ -3258,17 +3277,14 @@ const confirm_order = async (req, res) => {
     const customer_id = req.user.account_id;
     const { items, discount_applied } = req.body;
 
-    // Sub-user authorization check for checkout
+    // Sub-user authorization check for checkout (allow if EPC Admin approved via approval_id)
     const callerAccount = await EpcAccount.findById(customer_id).lean();
-    if (callerAccount && callerAccount.parent_account_id) {
-      const perms = callerAccount.permissions || [];
-      const hasCheckout = perms.includes('all') || perms.includes('can_checkout');
-      if (!hasCheckout) {
-        return res.status(403).json({
-          success: false,
-          message: 'Your account does not have authorization to checkout orders. Please contact your EPC Admin.'
-        });
-      }
+    const canProceed = await verifySubUserCheckoutPermission(callerAccount, req.body?.approval_id);
+    if (!canProceed) {
+      return res.status(403).json({
+        success: false,
+        message: 'Your account does not have authorization to checkout orders. Please contact your EPC Admin.'
+      });
     }
 
     if (!items || !Array.isArray(items) || items.length === 0) {
@@ -4252,11 +4268,27 @@ const get_orders = async (req, res) => {
       return res.status(401).json({ success: false, message: "Authentication required." });
     }
 
-    // 1. Fetch modern EpcOrder records for this EPC Account
+    // 1. Fetch modern EpcOrder records for this EPC Account (and its sub-users if Owner/Admin)
     const { EpcOrder, Reseller } = require("../../../admin-panel/models/india_solarshop_db");
-    const epcQuery = mongoose.Types.ObjectId.isValid(customer_id)
-      ? { $or: [{ epc_id: customer_id }, { epc_id: new mongoose.Types.ObjectId(customer_id) }] }
-      : { epc_id: customer_id };
+    const callerAcc = await EpcAccount.findById(customer_id).select('_id parent_account_id role').lean().catch(() => null);
+    let epcIdsToMatch = [customer_id];
+    if (callerAcc && (!callerAcc.parent_account_id || callerAcc.role === 'admin')) {
+      const rootId = callerAcc.parent_account_id || callerAcc._id;
+      const teamAccounts = await EpcAccount.find({
+        $or: [{ _id: rootId }, { parent_account_id: rootId }]
+      }).select('_id').lean().catch(() => []);
+      if (teamAccounts.length > 0) {
+        epcIdsToMatch = teamAccounts.map(a => a._id);
+      }
+    }
+    const expandedEpcIds = [];
+    epcIdsToMatch.forEach(id => {
+      expandedEpcIds.push(String(id));
+      if (mongoose.Types.ObjectId.isValid(id)) {
+        expandedEpcIds.push(new mongoose.Types.ObjectId(id));
+      }
+    });
+    const epcQuery = { epc_id: { $in: expandedEpcIds } };
 
     let epcOrders = [];
     try {
@@ -5036,17 +5068,14 @@ const create_epc_offline_checkout = async (req, res) => {
       return res.status(401).json({ success: false, message: "Authentication required for checkout." });
     }
 
-    // Sub-user authorization check for checkout
+    // Sub-user authorization check for checkout (allow if EPC Admin approved via approval_id)
     const callerAccount = await EpcAccount.findById(epc_id).lean();
-    if (callerAccount && callerAccount.parent_account_id) {
-      const perms = callerAccount.permissions || [];
-      const hasCheckout = perms.includes('all') || perms.includes('can_checkout');
-      if (!hasCheckout) {
-        return res.status(403).json({
-          success: false,
-          message: 'Your account does not have authorization to checkout orders. Please contact your EPC Admin.'
-        });
-      }
+    const canProceed = await verifySubUserCheckoutPermission(callerAccount, req.body?.approval_id);
+    if (!canProceed) {
+      return res.status(403).json({
+        success: false,
+        message: 'Your account does not have authorization to checkout orders. Please contact your EPC Admin.'
+      });
     }
 
     // Parse body data (handles both JSON and multipart form data)

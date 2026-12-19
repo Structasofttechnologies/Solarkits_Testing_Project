@@ -2,12 +2,14 @@ const mongoose = require('mongoose');
 const EpcAccount = require('../../models/india_solarshop_db/epc_accounts.schema');
 const EpcCompany = require('../../models/india_core_db/epc_companies.schema');
 const EpcWarehouse = require('../../models/india_solarshop_db/epc_warehouses.schema');
+const EpcCompanyGst = require('../../models/india_core_db/epc_company_gst.schema');
 const EpcCartApproval = require('../../models/india_solarshop_db/epc_cart_approvals.schema');
 const GeoLevel1 = require('../../models/geolocation_db/geo_level_1.schema');
 const GeoLevel2 = require('../../models/geolocation_db/geo_level_2.schema');
 const EpcNotification = require('../../../admin-panel/models/india_solarshop_db/epc_notifications.schema');
 const SolarShopSettings = require('../../../admin-panel/models/india_solarshop_db/solarshop_settings.schema');
 const { validateGstStateMatch } = require('../../../../utils/gstStateCodes');
+const syncVersion = require('../../../../utils/syncVersion.util');
 
 async function resolveEpcContext(req) {
   const accountId = req.user?.account_id || req.user?.id || req.user?._id;
@@ -25,6 +27,33 @@ async function resolveEpcContext(req) {
   const isEpcAdmin = !isSubUser || account.role === 'admin' || account.role === 'owner';
 
   return { account, company, isSubUser, rootAccountId, isEpcAdmin };
+}
+
+async function findExistingStateGstForEpc({ rootAccountId, companyId, account, stateId, excludeWarehouseId = null }) {
+  if (companyId) {
+    const cg = await EpcCompanyGst.findOne({
+      company_id: companyId,
+      state_id: stateId,
+      deleted_at: null,
+      verification_status: { $ne: 'rejected' },
+      gst_number: { $nin: [null, ''] }
+    }).select('gst_number').lean();
+    if (cg?.gst_number) return String(cg.gst_number).trim().toUpperCase();
+  }
+  const existingWh = await EpcWarehouse.findOne({
+    deleted_at: null,
+    state_id: stateId,
+    gst_verification_status: { $ne: 'rejected' },
+    gstin: { $nin: [null, ''] },
+    ...(excludeWarehouseId ? { _id: { $ne: excludeWarehouseId } } : {}),
+    $or: [{ account_id: rootAccountId }, ...(companyId ? [{ company_id: companyId }] : [])]
+  }).select('gstin').lean();
+  if (existingWh?.gstin) return String(existingWh.gstin).trim().toUpperCase();
+
+  if (account?.gstin && account?.states?.[0] && String(account.states[0]) === String(stateId) && account.gst_verification_status !== 'unverified') {
+    return String(account.gstin).trim().toUpperCase();
+  }
+  return null;
 }
 
 function getUserAuthorizedStateIds(account) {
@@ -60,6 +89,21 @@ const get_epc_warehouses = async (req, res) => {
       filter.state_id = new mongoose.Types.ObjectId(state_id);
     } else if (allowedStates) {
       filter.state_id = { $in: [...allowedStates].filter(mongoose.Types.ObjectId.isValid).map((id) => new mongoose.Types.ObjectId(id)) };
+    }
+
+    // Scope sub-user to their assigned districts / warehouses if configured
+    if (allowedStates) {
+      const subDistricts = account.assigned_districts?.length ? account.assigned_districts : account.districts;
+      if (Array.isArray(subDistricts) && subDistricts.length > 0) {
+        const validDistIds = subDistricts.map(String).filter(mongoose.Types.ObjectId.isValid).map((id) => new mongoose.Types.ObjectId(id));
+        if (validDistIds.length > 0) {
+          filter.$and = filter.$and || [];
+          filter.$and.push({ $or: [{ district_id: { $in: validDistIds } }, { district_id: null }] });
+        }
+      }
+      if (Array.isArray(account.assigned_warehouses) && account.assigned_warehouses.length > 0) {
+        filter._id = { $in: account.assigned_warehouses };
+      }
     }
 
     if (status) filter.status = status;
@@ -136,6 +180,20 @@ const add_epc_warehouse = async (req, res) => {
         });
       }
       gstRegisteredState = check?.actualStateName || stateDoc.name;
+
+      // Enforce 1 GSTIN per state per EPC
+      const existingStateGst = await findExistingStateGstForEpc({
+        rootAccountId,
+        companyId: company?._id || account.company_id || null,
+        account,
+        stateId: stateDoc._id
+      });
+      if (existingStateGst && existingStateGst !== cleanGstin) {
+        return res.status(400).json({
+          success: false,
+          message: `Only one GSTIN is allowed per state. ${stateDoc.name} already has GSTIN ${existingStateGst}.`
+        });
+      }
     }
 
     if (is_default) {
@@ -179,6 +237,8 @@ const add_epc_warehouse = async (req, res) => {
       status: 'pending_approval',
       created_by: account._id
     });
+
+    syncVersion.bump('warehouses');
 
     return res.status(201).json({
       success: true,
@@ -254,6 +314,21 @@ const update_epc_warehouse = async (req, res) => {
           });
         }
         wh.gst_registered_state = check?.actualStateName || wh.state_name;
+
+        // Enforce 1 GSTIN per state per EPC
+        const existingStateGst = await findExistingStateGstForEpc({
+          rootAccountId,
+          companyId: company?._id || account.company_id || null,
+          account,
+          stateId: wh.state_id,
+          excludeWarehouseId: wh._id
+        });
+        if (existingStateGst && existingStateGst !== cleanGstin) {
+          return res.status(400).json({
+            success: false,
+            message: `Only one GSTIN is allowed per state. ${wh.state_name} already has GSTIN ${existingStateGst}.`
+          });
+        }
       }
       wh.gstin = cleanGstin;
     }
@@ -288,6 +363,7 @@ const update_epc_warehouse = async (req, res) => {
     }
 
     await wh.save();
+    syncVersion.bump('warehouses');
     return res.status(200).json({
       success: true,
       message: sensitiveChanged
@@ -511,6 +587,33 @@ const submit_cart_for_approval = async (req, res) => {
       });
     }
 
+    // Prevent duplicate pending approval requests for the same user, state, warehouse & cart items
+    const buildCartSignature = (items = []) =>
+      (Array.isArray(items) ? items : [])
+        .map((it) => `${it.id || it._id || it.kitName || ''}:${Number(it.qty || it.quantity || 1)}`)
+        .sort()
+        .join('|');
+    const incomingSig = buildCartSignature(cart_snapshot);
+    const existingPendingList = await EpcCartApproval.find({
+      parent_epc_id: rootAccountId,
+      requested_by_id: account._id,
+      state_id: wh.state_id,
+      warehouse_id: wh._id,
+      status: 'pending',
+      deleted_at: null
+    }).lean();
+    const duplicatePending = existingPendingList.find(
+      (doc) => buildCartSignature(doc.cart_snapshot) === incomingSig
+    );
+    if (duplicatePending) {
+      return res.status(409).json({
+        success: false,
+        code: 'DUPLICATE_PENDING_APPROVAL',
+        message: 'A pending approval request for this exact cart already exists. Waiting for EPC Admin review.',
+        existing_approval: duplicatePending
+      });
+    }
+
     const approval = await EpcCartApproval.create({
       company_id: company?._id || account.company_id || null,
       parent_epc_id: rootAccountId,
@@ -547,9 +650,13 @@ const submit_cart_for_approval = async (req, res) => {
       category: 'order',
       priority: 'high',
       action_label: 'Review Cart',
-      action_path: '/profile?tab=approvals',
+      action_path: '/profile?tab=cart_approvals',
       metadata: { approval_id: approval._id, state_id: wh.state_id, warehouse_id: wh._id }
     });
+
+    syncVersion.bump('warehouses');
+    syncVersion.bump('epcs');
+    syncVersion.bump('notifications');
 
     return res.status(201).json({
       success: true,
@@ -639,6 +746,11 @@ const review_cart_approval = async (req, res) => {
       action_path: decision === 'approved' ? `/checkout?approval_id=${approval._id}` : '/cart',
       metadata: { approval_id: approval._id, decision }
     });
+
+    syncVersion.bump('epcs');
+    syncVersion.bump('orders');
+    syncVersion.bump('notifications');
+    syncVersion.bump('warehouses');
 
     return res.status(200).json({ success: true, approval });
   } catch (err) {

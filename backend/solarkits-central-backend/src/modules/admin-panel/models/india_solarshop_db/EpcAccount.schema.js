@@ -64,6 +64,13 @@ const schema = new mongoose.Schema({
   is_marketing_unsubscribed:{ type: Boolean, default: false },
   marketing_unsubscribed_at:{ type: Date, default: null },
 
+  // --- Sub-User & Role Management ---
+  role:                     { type: String, enum: ['owner', 'admin', 'account', 'shopper', 'staff', 'engineer', 'manager'], default: 'owner' },
+  permissions:              [{ type: String, default: 'all' }],
+  parent_account_id:        { type: mongoose.Schema.Types.ObjectId, ref: 'epc_accounts', default: null },
+  assigned_districts:       [{ type: mongoose.Schema.Types.ObjectId, ref: 'geolocation_level_2' }],
+  assigned_warehouses:      [{ type: mongoose.Schema.Types.ObjectId, ref: 'epc_warehouses' }],
+
   is_active:                 { type: Boolean, default: true },
   is_archived:               { type: Boolean, default: false, index: true },
   archived_at:               { type: Date, default: null },

@@ -23,6 +23,7 @@ import IconButton from "./IconButton";
 import DropdownWithSearchInput from "./DropdownWithSearchInput";
 import PincodeLocationModal from "./PincodeLocationModal";
 import useNotificationReminder from "../hooks/useNotificationReminder";
+import useSmartAutoRefresh from "../hooks/useSmartAutoRefresh";
 import axios from "axios";
 
 export default function Header({ isOpen, setIsOpen, isMobile }) {
@@ -49,6 +50,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
   const [profileComp, setProfileComp] = useState(null);
   const [showProfileOfferPopup, setShowProfileOfferPopup] = useState(false);
   const [showWarehouseGuidePopup, setShowWarehouseGuidePopup] = useState(false);
+  const [pendingCartApprovalsCount, setPendingCartApprovalsCount] = useState(0);
   const [profileAnchorRect, setProfileAnchorRect] = useState(null);
   const popupRef = useRef(null);
   const cartDropdownRef = useRef(null);
@@ -59,8 +61,10 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
 
   const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
+  const isEpcAdminOrOwner = Boolean(user && (!user.parent_account_id || user.role === "admin" || user.role === "owner"));
+
   useEffect(() => {
-    if (!isAuthenticated) {
+    if (!isAuthenticated || !isEpcAdminOrOwner) {
       setProfileComp(null);
       setShowProfileOfferPopup(false);
       return;
@@ -110,11 +114,11 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
       window.removeEventListener("epc:preferences-submitted", handlePrefsSubmitted);
       window.removeEventListener("epc-profile-updated", handlePrefsSubmitted);
     };
-  }, [isAuthenticated, user?._id, user?.id]);
+  }, [isAuthenticated, isEpcAdminOrOwner, user?._id, user?.id]);
 
-  // 2-minute post-login reminder: prompt EPC user to add state-wise warehouses & assign staff in Profile
+  // 2-minute post-login reminder: prompt EPC Owner/Admin to add state-wise warehouses & assign staff in Profile
   useEffect(() => {
-    if (!isAuthenticated || !user) {
+    if (!isAuthenticated || !user || !isEpcAdminOrOwner) {
       setShowWarehouseGuidePopup(false);
       return;
     }
@@ -414,12 +418,19 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
           withCredentials: true,
         });
         if (mounted && res.data?.success) {
+          const rawSuggestions = res.data.suggestions || [];
+          const filteredSuggestions = isEpcAdminOrOwner ? rawSuggestions : [];
+          const filteredNotifications = isEpcAdminOrOwner
+            ? (res.data.notifications || [])
+            : (res.data.notifications || []).filter((n) => n.type !== "profile_completion" && n.category !== "setup");
           setEpcNotifications({
-            suggestions: res.data.suggestions || [],
-            notifications: res.data.notifications || [],
-            unread_count: res.data.unread_count || 0,
+            suggestions: filteredSuggestions,
+            notifications: filteredNotifications,
+            unread_count: isEpcAdminOrOwner
+              ? (res.data.unread_count || 0)
+              : filteredNotifications.filter((n) => !n.is_read).length,
             is_multi_state_registered: Boolean(res.data.is_multi_state_registered),
-            pending_registered_states: res.data.pending_registered_states || [],
+            pending_registered_states: isEpcAdminOrOwner ? (res.data.pending_registered_states || []) : [],
           });
         }
       } catch (err) {
@@ -427,13 +438,41 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
       }
     };
     fetchEpcNotifications();
-    const onRefresh = () => fetchEpcNotifications();
+    const fetchPendingApprovals = async () => {
+      if (!isEpcAdminOrOwner) {
+        setPendingCartApprovalsCount(0);
+        return;
+      }
+      try {
+        const apprRes = await axios.get(`${apiBase}/india/v1/shop/epc/cart-approvals?status=pending`, {
+          withCredentials: true,
+        });
+        if (mounted && apprRes.data?.success) {
+          const pending = (apprRes.data.approvals || []).filter((a) => a.status === "pending");
+          setPendingCartApprovalsCount(pending.length);
+        }
+      } catch {
+        // silent fail
+      }
+    };
+    fetchPendingApprovals();
+
+    const onRefresh = () => {
+      fetchEpcNotifications();
+      fetchPendingApprovals();
+    };
     window.addEventListener("epc-notifications-refresh", onRefresh);
     return () => {
       mounted = false;
       window.removeEventListener("epc-notifications-refresh", onRefresh);
     };
-  }, [isAuthenticated, user, apiBase]);
+  }, [isAuthenticated, user, apiBase, isEpcAdminOrOwner]);
+
+  useSmartAutoRefresh(["epcs", "notifications", "orders"], () => {
+    if (isAuthenticated && user) {
+      window.dispatchEvent(new Event("epc-notifications-refresh"));
+    }
+  });
 
   useNotificationReminder(
     isAuthenticated ? (epcNotifications.unread_count || 0) : 0,
@@ -952,29 +991,47 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                 className="w-9 h-9 rounded-full border-2 border-border group-hover:border-primary/55 transition-all"
               />
               <div className="hidden sm:block max-w-[185px]">
-                {profileComp && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      navigate("/profile");
-                    }}
-                    className={`mb-0.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border transition cursor-pointer ${
-                      profileComp.is_profile_complete
-                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
-                        : "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40 hover:bg-amber-500/25"
-                    }`}
-                    title={
-                      profileComp.is_profile_complete
-                        ? "Profile 100% Complete — View Profile"
-                        : `Profile ${profileComp.completion_percent}% complete (${100 - (profileComp.completion_percent || 0)}% left) — Click to complete`
-                    }
-                  >
-                    <span>Profile {profileComp.completion_percent}%</span>
-                    {!profileComp.is_profile_complete && (
-                      <span className="opacity-80">({100 - (profileComp.completion_percent || 0)}% left)</span>
+                {isEpcAdminOrOwner && (profileComp || pendingCartApprovalsCount > 0) && (
+                  <div className="flex items-center gap-1.5 mb-0.5 flex-wrap">
+                    {profileComp && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          navigate("/profile");
+                        }}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border transition cursor-pointer ${
+                          profileComp.is_profile_complete
+                            ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
+                            : "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40 hover:bg-amber-500/25"
+                        }`}
+                        title={
+                          profileComp.is_profile_complete
+                            ? "Profile 100% Complete — View Profile"
+                            : `Profile ${profileComp.completion_percent}% complete (${100 - (profileComp.completion_percent || 0)}% left) — Click to complete`
+                        }
+                      >
+                        <span>Profile {profileComp.completion_percent}%</span>
+                        {!profileComp.is_profile_complete && (
+                          <span className="opacity-80">({100 - (profileComp.completion_percent || 0)}% left)</span>
+                        )}
+                      </button>
                     )}
-                  </button>
+                    {pendingCartApprovalsCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          navigate("/profile?tab=cart_approvals");
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-red-600 text-white shadow-sm animate-pulse cursor-pointer"
+                        title={`${pendingCartApprovalsCount} pending cart approval request(s) — Click to review`}
+                      >
+                        <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
+                        <span>{pendingCartApprovalsCount} Approval</span>
+                      </button>
+                    )}
+                  </div>
                 )}
                 <div className="flex items-center gap-1.5">
                   <p className="text-sm font-semibold text-text-primary dark:text-info truncate max-w-[125px]">{user?.name}</p>

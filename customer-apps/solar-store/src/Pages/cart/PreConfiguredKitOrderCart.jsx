@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import axiosInstance from "@/utils/axiosInstance";
+import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 import CartCouponsPanel from "./CartCouponsPanel";
 import {
     FiGrid, FiList, FiSearch, FiX, FiShoppingCart,
@@ -47,6 +48,97 @@ export default function PreConfiguredKitOrderCart() {
 
     // Sub-account permissions check
     const canCheckout = hasPermission(user, 'can_checkout');
+    const [submittingApproval, setSubmittingApproval] = useState(false);
+    const [approvalSubmitted, setApprovalSubmitted] = useState(false);
+    const [latestApproval, setLatestApproval] = useState(null);
+
+    const buildCartSig = (items = []) =>
+        (Array.isArray(items) ? items : [])
+            .map((it) => `${it.id || it._id || it.kitName || ""}:${Number(it.qty || it.quantity || 1)}`)
+            .sort()
+            .join("|");
+
+    const fetchCartApprovalStatus = async () => {
+        if (canCheckout || !user) return;
+        try {
+            const res = await axiosInstance.get("/india/v1/shop/epc/cart-approvals");
+            if (res.data?.success) {
+                const list = res.data.approvals || [];
+                const currentSig = buildCartSig(cart);
+                const matching = list.find((a) => buildCartSig(a.cart_snapshot) === currentSig) || list[0] || null;
+                setLatestApproval(matching);
+                if (matching?.status === "pending") {
+                    setApprovalSubmitted(true);
+                } else {
+                    setApprovalSubmitted(false);
+                }
+            }
+        } catch {
+            // silent fail
+        }
+    };
+
+    useEffect(() => {
+        fetchCartApprovalStatus();
+    }, [canCheckout, user?._id, cart.length]);
+
+    useSmartAutoRefresh(["epcs", "orders", "notifications", "warehouses"], () => {
+        fetchCartApprovalStatus();
+    });
+
+    const handleSubmitCartForApproval = async () => {
+        const stateId = selectedState?.id || selectedState?._id || user?.registeredStates?.[0]?.id || user?.registeredStates?.[0]?._id;
+        if (!stateId) {
+            dispatch(setAlert({ type: "error", message: "Please select your delivery state first." }));
+            return;
+        }
+        setSubmittingApproval(true);
+        try {
+            const eligRes = await axiosInstance.get(`/india/v1/shop/checkout/eligible-warehouses?state_id=${stateId}`);
+            const whList = eligRes.data?.warehouses || [];
+            const targetWh = whList.find((w) => w.is_default) || whList[0];
+            if (!targetWh?._id) {
+                dispatch(setAlert({ type: "error", message: "No verified & active warehouse found in your assigned state." }));
+                return;
+            }
+            const grandTotal = Number(cartTotals?.total || 0) || cart.reduce((acc, item) => {
+                const qty = Number(item.qty || item.quantity || 1);
+                const price = Number(item.ourPrice || item.finalPrice || item.price || item.unitPrice || item.selling_price_inr || 0);
+                const delivery = Number(item.delivery_cost || 0);
+                return acc + price * qty + delivery;
+            }, 0);
+            const res = await axiosInstance.post("/india/v1/shop/epc/cart-approvals", {
+                state_id: stateId,
+                warehouse_id: targetWh._id,
+                cart_snapshot: cart,
+                pricing_snapshot: {
+                    grand_total: grandTotal,
+                    subtotal_excl_gst: Number(cartTotals?.subtotalExcludingGst || 0),
+                    gst_rate: Number(cartTotals?.gstRate || 5),
+                    gst_amount: Number(cartTotals?.gstAmount || 0),
+                    delivery_freight: Number(cartTotals?.totalDeliveryFreight || 0),
+                    total_market_price: Number(cartTotals?.totalMarketPrice || 0),
+                    total_savings: Number(cartTotals?.totalSavings || 0),
+                    avg_discount: Number(cartTotals?.avgDiscount || 0),
+                    total_kits: Number(cartTotals?.totalKits || cart.length),
+                    total_items: Number(cartTotals?.totalItems || 0),
+                },
+            });
+            if (res.data?.success) {
+                setApprovalSubmitted(true);
+                setLatestApproval(res.data.approval || null);
+                dispatch(setAlert({ type: "success", message: "Cart submitted to EPC Admin for approval!" }));
+            }
+        } catch (err) {
+            if (err.response?.status === 409 && err.response?.data?.existing_approval) {
+                setApprovalSubmitted(true);
+                setLatestApproval(err.response.data.existing_approval);
+            }
+            dispatch(setAlert({ type: "error", message: err.response?.data?.message || "Failed to submit cart for approval." }));
+        } finally {
+            setSubmittingApproval(false);
+        }
+    };
 
     // Grouped milestone policies
     const milestoneGroups = useSelector(selectCartGroupedByMilestones);
@@ -902,16 +994,48 @@ export default function PreConfiguredKitOrderCart() {
                                             </div>
                                         </div>
 
-                                        <Button
-                                            onClick={() => handleProceedToCheckout(grp.groupKey)}
-                                            variant="primary"
-                                            size="lg"
-                                            disabled={!canCheckout}
-                                            rightIcon={<FiChevronRight size={20} />}
-                                            className="shadow-lg px-8 py-3.5 shrink-0 text-sm font-bold"
-                                        >
-                                            {canCheckout ? `Proceed to Checkout Card ${gIndex + 1}` : "Checkout Restricted"}
-                                        </Button>
+                                        <div className="flex flex-col items-center lg:items-end gap-1.5 shrink-0">
+                                            <Button
+                                                onClick={() => handleProceedToCheckout(grp.groupKey)}
+                                                variant="primary"
+                                                size="lg"
+                                                disabled={!canCheckout}
+                                                rightIcon={<FiChevronRight size={20} />}
+                                                className="shadow-lg px-8 py-3.5 shrink-0 text-sm font-bold"
+                                            >
+                                                {canCheckout ? `Proceed to Checkout Card ${gIndex + 1}` : "Checkout Restricted"}
+                                            </Button>
+                                            {!canCheckout && (
+                                                latestApproval?.status === "approved" && (!latestApproval.expires_at || new Date(latestApproval.expires_at) > new Date()) ? (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => navigate(`/checkout?approval_id=${latestApproval._id}`)}
+                                                        className="px-4 py-2 rounded-xl text-xs font-extrabold shadow-md bg-emerald-600 hover:bg-emerald-700 text-white transition cursor-pointer"
+                                                    >
+                                                        ✓ Approved — Proceed to Payment →
+                                                    </button>
+                                                ) : (
+                                                    <button
+                                                        type="button"
+                                                        disabled={submittingApproval || approvalSubmitted || latestApproval?.status === "pending"}
+                                                        onClick={handleSubmitCartForApproval}
+                                                        className={`px-4 py-2 rounded-xl text-xs font-extrabold shadow-md transition ${
+                                                            approvalSubmitted || latestApproval?.status === "pending"
+                                                                ? "bg-amber-600/80 text-white cursor-not-allowed"
+                                                                : "bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white cursor-pointer"
+                                                        }`}
+                                                    >
+                                                        {submittingApproval
+                                                            ? "Submitting..."
+                                                            : approvalSubmitted || latestApproval?.status === "pending"
+                                                            ? "⏳ Pending EPC Admin Approval"
+                                                            : latestApproval?.status === "rejected"
+                                                            ? "Re-Submit Cart for Approval →"
+                                                            : "Submit Cart for EPC Admin Approval →"}
+                                                    </button>
+                                                )
+                                            )}
+                                        </div>
                                     </div>
                                 </div>
                             );
@@ -1226,9 +1350,54 @@ export default function PreConfiguredKitOrderCart() {
                                             : "Checkout Restricted"}
                                     </Button>
                                     {!canCheckout && (
-                                        <span className="text-[11px] text-amber-500 font-bold">
-                                            Admin authorization required to place orders
-                                        </span>
+                                        <div className="flex flex-col items-center sm:items-end gap-1.5 mt-1">
+                                            {latestApproval?.status === "approved" && (!latestApproval.expires_at || new Date(latestApproval.expires_at) > new Date()) ? (
+                                                <>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => navigate(`/checkout?approval_id=${latestApproval._id}`)}
+                                                        className="px-5 py-2.5 rounded-xl text-xs font-extrabold shadow-md bg-emerald-600 hover:bg-emerald-700 text-white transition cursor-pointer"
+                                                    >
+                                                        ✓ Approved by EPC Admin — Proceed to Payment →
+                                                    </button>
+                                                    <span className="text-[11px] text-emerald-500 font-bold">
+                                                        Valid until {latestApproval.expires_at ? new Date(latestApproval.expires_at).toLocaleString("en-IN") : "48 hrs"}
+                                                    </span>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <button
+                                                        type="button"
+                                                        disabled={submittingApproval || approvalSubmitted || latestApproval?.status === "pending"}
+                                                        onClick={handleSubmitCartForApproval}
+                                                        className={`px-5 py-2.5 rounded-xl text-xs font-extrabold shadow-md transition ${
+                                                            approvalSubmitted || latestApproval?.status === "pending"
+                                                                ? "bg-amber-600/80 text-white cursor-not-allowed"
+                                                                : "bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white cursor-pointer"
+                                                        }`}
+                                                    >
+                                                        {submittingApproval
+                                                            ? "Submitting..."
+                                                            : approvalSubmitted || latestApproval?.status === "pending"
+                                                            ? "⏳ Pending EPC Admin Approval"
+                                                            : latestApproval?.status === "rejected"
+                                                            ? "Re-Submit Cart for EPC Admin Approval →"
+                                                            : "Submit Cart for EPC Admin Approval →"}
+                                                    </button>
+                                                    {latestApproval?.status === "rejected" ? (
+                                                        <span className="text-[11px] text-red-500 font-bold">
+                                                            Rejected: {latestApproval.admin_remarks || "Please review cart & resubmit"}
+                                                        </span>
+                                                    ) : (
+                                                        <span className="text-[11px] text-amber-500 font-bold">
+                                                            {approvalSubmitted || latestApproval?.status === "pending"
+                                                                ? "Waiting for EPC Admin to review & approve"
+                                                                : "Admin authorization required to place orders"}
+                                                        </span>
+                                                    )}
+                                                </>
+                                            )}
+                                        </div>
                                     )}
                                 </div>
                             </div>
