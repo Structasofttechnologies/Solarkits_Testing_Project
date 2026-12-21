@@ -86,7 +86,26 @@ if (!india_solarshop_db.models['company_warehouses']) {
 const EpcAccount = require("../../models/india_solarshop_db/epc_accounts.schema");
 const EpcCompany = require("../../models/india_core_db/epc_companies.schema");
 const EpcCompanyGst = require("../../models/india_core_db/epc_company_gst.schema");
+const EpcCartApproval = require("../../models/india_solarshop_db/epc_cart_approvals.schema");
 const Otp = require("../../models/india_solarshop_db/otps.schema");
+
+async function verifySubUserCheckoutPermission(callerAccount, approvalId) {
+  if (!callerAccount || !callerAccount.parent_account_id) return true;
+  const perms = callerAccount.permissions || [];
+  if (perms.includes('all') || perms.includes('can_checkout')) return true;
+  if (approvalId && mongoose.Types.ObjectId.isValid(String(approvalId))) {
+    const approval = await EpcCartApproval.findOne({
+      _id: approvalId,
+      parent_epc_id: callerAccount.parent_account_id,
+      status: 'approved',
+      deleted_at: null,
+    }).lean();
+    if (approval && (!approval.expires_at || new Date(approval.expires_at) > new Date())) {
+      return true;
+    }
+  }
+  return false;
+}
 const bcrypt = require("bcrypt");
 
 // ─── Reuse the existing WhatsApp OTP utility (same as signup / forgot-password flow) ─
@@ -359,22 +378,25 @@ const computeKitAvailableStock = async (kit, warehouseId, otherCartDepletion = {
  * Priority 3: Master warehouse in cluster.
  * Fallback: Active warehouses.
  */
-const resolveWarehousesForLocation = async ({ targetDistrictId, clusterId, stateId }) => {
-  // 1. Resolve State Name
+const resolveWarehousesForLocation = async ({ targetDistrictId, clusterId, stateId, districtDoc: passedDistrictDoc = null }) => {
+  // 1. Resolve State Name & District Doc
   let stateName = null;
+  let districtDoc = passedDistrictDoc;
+  if (!districtDoc && targetDistrictId && mongoose.Types.ObjectId.isValid(targetDistrictId)) {
+    try {
+      districtDoc = await GeoLevel2.findById(targetDistrictId).lean();
+    } catch (e) { }
+  }
   if (stateId) {
     try {
       const sDoc = await GeoLevel1.findById(stateId).lean();
       if (sDoc) stateName = sDoc.name;
     } catch (e) { }
   }
-  if (!stateName && targetDistrictId) {
+  if (!stateName && districtDoc?.level_1) {
     try {
-      const dDoc = await GeoLevel2.findById(targetDistrictId).lean();
-      if (dDoc?.level_1) {
-        const sDoc = await GeoLevel1.findById(dDoc.level_1).lean();
-        if (sDoc) stateName = sDoc.name;
-      }
+      const sDoc = await GeoLevel1.findById(districtDoc.level_1).lean();
+      if (sDoc) stateName = sDoc.name;
     } catch (e) { }
   }
 
@@ -651,11 +673,25 @@ const get_combo_kits_by_district = async (req, res) => {
     }
 
     // Resolve fulfillment warehouses (Priority 1: Cluster Routing, Priority 2: District sub, Priority 3: Master)
-    const { warehouses, stateName: resolvedStateName, matchedFranchiseClusterIds } = await resolveWarehousesForLocation({
-      targetDistrictId,
-      clusterId,
-      stateId
-    });
+    const isGuestNoLocation = !req.user && !req.query.district_id && !req.query.state_id && !req.query.cluster_id && !req.query.pincode;
+
+    let warehouses = [];
+    let resolvedStateName = null;
+    let matchedFranchiseClusterIds = [];
+
+    if (isGuestNoLocation) {
+      warehouses = await CompanyWarehouse.find({ is_active: true, deleted_at: null }).lean();
+    } else {
+      const resolved = await resolveWarehousesForLocation({
+        targetDistrictId,
+        clusterId,
+        stateId,
+        districtDoc
+      });
+      warehouses = resolved.warehouses || [];
+      resolvedStateName = resolved.stateName || null;
+      matchedFranchiseClusterIds = resolved.matchedFranchiseClusterIds || [];
+    }
 
     if (!warehouses || warehouses.length === 0) {
       return res.status(200).json({
@@ -3026,10 +3062,29 @@ const get_active_offers = async (req, res) => {
     const activeOffers = await OfferMaster.find(filter).lean();
     const viewerEpcId = req.user?.account_id || req.user?.id || req.query?.epc_id || null;
 
+    // Pre-login (Guest): ONLY show welcome_offer banner (dynamic title/desc/range), hide all normal/personal coupons
+    if (!viewerEpcId) {
+      const guestWelcomeOffers = activeOffers
+        .filter((o) => o.offer_type === 'welcome_offer')
+        .map((o) => ({
+          _id: o._id,
+          offer_name: o.offer_name,
+          banner_title: o.banner_title || o.offer_name,
+          banner_description: o.banner_description || '',
+          reward_range_min: o.reward_range_min ?? null,
+          reward_range_max: o.reward_range_max ?? null,
+          offer_type: o.offer_type,
+          discount_type: o.discount_type,
+          discount_value: o.discount_value,
+          end_date: o.end_date,
+          is_guest_banner: true
+        }));
+      return res.status(200).json({ success: true, data: guestWelcomeOffers });
+    }
+
     // Personal EPC isolation: only show target_epc_ids offers to the targeted EPC(s)
     let visibleOffers = activeOffers.filter((o) => {
       if (Array.isArray(o.target_epc_ids) && o.target_epc_ids.length > 0) {
-        if (!viewerEpcId) return false;
         return o.target_epc_ids.map(String).includes(String(viewerEpcId));
       }
       return true;
@@ -3072,29 +3127,42 @@ const get_active_offers = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      data: visibleOffers.map(o => ({
-        _id: o._id,
-        offer_name: o.offer_name,
-        offer_type: o.offer_type,
-        is_personal_epc_offer: Boolean(o.is_personal_epc_offer),
-        discount_type: o.discount_type,
-        discount_value: o.discount_value,
-        min_cart_value: o.min_cart_value,
-        max_discount: o.max_discount,
-        end_date: o.end_date,
-        products_applicable: o.products_applicable,
-        priority: o.priority,
-        stackable: o.stackable,
-        coupon_code: o.coupon_code,
-        max_qty: o.max_qty,
-        min_order_qty: o.min_order_qty || 1,
-        single_use_per_epc: Boolean(o.single_use_per_epc),
-        already_used_by_me: Boolean(
-          viewerEpcId &&
-          Array.isArray(o.redeemed_epc_ids) &&
-          o.redeemed_epc_ids.some((id) => String(id) === String(viewerEpcId))
-        )
-      }))
+      data: visibleOffers.map(o => {
+        const scratchedEntry = Array.isArray(o.scratched_epcs)
+          ? o.scratched_epcs.find((s) => String(s.epc_id) === String(viewerEpcId))
+          : null;
+        return {
+          _id: o._id,
+          offer_name: o.offer_name,
+          banner_title: o.banner_title || o.offer_name,
+          banner_description: o.banner_description || '',
+          reward_range_min: o.reward_range_min ?? null,
+          reward_range_max: o.reward_range_max ?? null,
+          offer_type: o.offer_type,
+          is_personal_epc_offer: Boolean(o.is_personal_epc_offer),
+          discount_type: o.discount_type,
+          discount_value: o.discount_value,
+          min_cart_value: o.min_cart_value,
+          max_discount: o.max_discount,
+          end_date: o.end_date,
+          products_applicable: o.products_applicable,
+          applicable_kit_types: o.applicable_kit_types || [],
+          applicable_capacities: o.applicable_capacities || [],
+          priority: o.priority,
+          stackable: false,
+          coupon_code: o.coupon_code,
+          max_qty: o.max_qty,
+          min_order_qty: o.min_order_qty || 1,
+          single_use_per_epc: Boolean(o.single_use_per_epc),
+          is_scratched: Boolean(scratchedEntry),
+          revealed_amount: scratchedEntry ? scratchedEntry.revealed_amount : null,
+          already_used_by_me: Boolean(
+            viewerEpcId &&
+            Array.isArray(o.redeemed_epc_ids) &&
+            o.redeemed_epc_ids.some((id) => String(id) === String(viewerEpcId))
+          )
+        };
+      })
     });
   } catch (error) {
     console.error("get_active_offers error:", error);
@@ -3209,17 +3277,31 @@ const confirm_order = async (req, res) => {
     const customer_id = req.user.account_id;
     const { items, discount_applied } = req.body;
 
-    // Sub-user authorization check for checkout
+    // Sub-user authorization check for checkout (allow if EPC Admin approved via approval_id)
     const callerAccount = await EpcAccount.findById(customer_id).lean();
-    if (callerAccount && callerAccount.parent_account_id) {
-      const perms = callerAccount.permissions || [];
-      const hasCheckout = perms.includes('all') || perms.includes('can_checkout');
-      if (!hasCheckout) {
-        return res.status(403).json({
+    const approvalIdForConfirm = req.body?.approval_id || null;
+    if (approvalIdForConfirm && mongoose.Types.ObjectId.isValid(String(approvalIdForConfirm))) {
+      const rootAccId = callerAccount?.parent_account_id || callerAccount?._id;
+      const approvalDoc = await EpcCartApproval.findOne({
+        _id: approvalIdForConfirm,
+        parent_epc_id: rootAccId,
+        deleted_at: null
+      }).lean();
+      if (approvalDoc && (approvalDoc.status === 'converted' || approvalDoc.converted_order_id)) {
+        const { formatApprovalPaidMessage } = require('./epc.warehouse.handler');
+        return res.status(409).json({
           success: false,
-          message: 'Your account does not have authorization to checkout orders. Please contact your EPC Admin.'
+          code: 'APPROVAL_ALREADY_PAID',
+          message: formatApprovalPaidMessage(approvalDoc)
         });
       }
+    }
+    const canProceed = await verifySubUserCheckoutPermission(callerAccount, approvalIdForConfirm);
+    if (!canProceed) {
+      return res.status(403).json({
+        success: false,
+        message: 'Your account does not have authorization to checkout orders. Please contact your EPC Admin.'
+      });
     }
 
     if (!items || !Array.isArray(items) || items.length === 0) {
@@ -3433,6 +3515,16 @@ const confirm_order = async (req, res) => {
           purchase_order_id: firstPo._id
         });
       }
+    }
+
+    if (approvalIdForConfirm && mongoose.Types.ObjectId.isValid(String(approvalIdForConfirm))) {
+      const { markCartApprovalConverted } = require('./epc.warehouse.handler');
+      await markCartApprovalConverted({
+        approvalId: approvalIdForConfirm,
+        callerAccount,
+        orderId: null,
+        orderNumber: ''
+      }).catch((e) => console.warn('[Cart Approval Convert Warning]:', e.message));
     }
 
     return res.status(200).json({
@@ -4177,6 +4269,7 @@ const gst_verify_otp = async (req, res) => {
       console.warn('[gst_verify_otp] Admin notification notice:', notifErr.message);
     }
 
+    syncVersion.bump(['epcs', 'kyc', 'notifications', 'accounts']);
     return res.status(200).json({
       success: true,
       verified: false,
@@ -4203,115 +4296,176 @@ const get_orders = async (req, res) => {
       return res.status(401).json({ success: false, message: "Authentication required." });
     }
 
-    // 1. Fetch modern EpcOrder records for this EPC Account
+    // 1. Fetch modern EpcOrder records for this EPC Account (and its sub-users if Owner/Admin)
     const { EpcOrder, Reseller } = require("../../../admin-panel/models/india_solarshop_db");
-    const epcQuery = mongoose.Types.ObjectId.isValid(customer_id)
-      ? { $or: [{ epc_id: customer_id }, { epc_id: new mongoose.Types.ObjectId(customer_id) }] }
-      : { epc_id: customer_id };
+    const callerAcc = await EpcAccount.findById(customer_id).select('_id parent_account_id role').lean().catch(() => null);
+    let epcIdsToMatch = [customer_id];
+    if (callerAcc && (!callerAcc.parent_account_id || callerAcc.role === 'admin')) {
+      const rootId = callerAcc.parent_account_id || callerAcc._id;
+      const teamAccounts = await EpcAccount.find({
+        $or: [{ _id: rootId }, { parent_account_id: rootId }]
+      }).select('_id').lean().catch(() => []);
+      if (teamAccounts.length > 0) {
+        epcIdsToMatch = teamAccounts.map(a => a._id);
+      }
+    }
+    const expandedEpcIds = [];
+    epcIdsToMatch.forEach(id => {
+      expandedEpcIds.push(String(id));
+      if (mongoose.Types.ObjectId.isValid(id)) {
+        expandedEpcIds.push(new mongoose.Types.ObjectId(id));
+      }
+    });
+    const epcQuery = { epc_id: { $in: expandedEpcIds } };
+    const poQuery = mongoose.Types.ObjectId.isValid(customer_id)
+      ? { $or: [{ customer_id }, { customer_id: new mongoose.Types.ObjectId(customer_id) }] }
+      : { customer_id };
 
-    let epcOrders = [];
-    try {
-      epcOrders = await EpcOrder.find(epcQuery)
+    // Fetch modern EpcOrder records and legacy PurchaseOrder records in parallel
+    const [epcOrdersResult, legacyOrdersResult] = await Promise.all([
+      EpcOrder.find(epcQuery)
         .populate('reseller_id', 'business_name mobile email')
         .sort({ created_at: -1 })
-        .lean();
-    } catch (err) {
-      console.error("Error with populated EpcOrder, falling back to unpopulated:", err);
-      epcOrders = await EpcOrder.find(epcQuery).sort({ created_at: -1 }).lean();
-    }
+        .lean()
+        .catch(async (err) => {
+          console.error("Error with populated EpcOrder, falling back to unpopulated:", err);
+          return EpcOrder.find(epcQuery).sort({ created_at: -1 }).lean().catch(() => []);
+        }),
+      PurchaseOrder.find(poQuery).lean().catch((poErr) => {
+        console.error("Error fetching legacy purchase orders:", poErr);
+        return [];
+      }),
+    ]);
+    const epcOrders = epcOrdersResult || [];
+    const legacyOrders = legacyOrdersResult || [];
 
-    // Collect assigned warehouse IDs to show exact fulfilling warehouse name & code on EPC tracking
+    // Collect deduplicated warehouse, kit, product, and milestone IDs
     const whIdsToLoad = Array.from(new Set(
-      (epcOrders || [])
+      epcOrders
         .map(o => o.fulfillment_bifurcation?.assigned_warehouse_id || o.assigned_warehouse_id || o.warehouse_id)
         .filter(id => id && mongoose.Types.ObjectId.isValid(id))
         .map(String)
     ));
-    const warehouseLookup = {};
-    if (whIdsToLoad.length > 0) {
-      const whDocs = await CompanyWarehouse.find({ _id: { $in: whIdsToLoad } })
-        .select('warehouse_name name warehouse_code city state_name')
-        .lean()
-        .catch(() => []);
-      whDocs.forEach(w => {
-        warehouseLookup[String(w._id)] = {
-          id: w._id,
-          warehouse_name: w.warehouse_name || w.name,
-          warehouse_code: w.warehouse_code,
-          city: w.city || null,
-          state_name: w.state_name || null,
-        };
-      });
-    }
+    const epcKitIdSet = new Set();
+    const epcProductIdSet = new Set();
+    const legacyKitIdSet = new Set();
+    const legacyDistrictIdSet = new Set();
+    const legacyStateIdSet = new Set();
 
-    // Collect all kit and product IDs to resolve images and accurate names
-    const epcKitIds = [];
-    const epcProductIds = [];
-    (epcOrders || []).forEach(o => {
+    epcOrders.forEach(o => {
       (o.items || []).forEach(i => {
-        if (i.kit_id && mongoose.Types.ObjectId.isValid(i.kit_id)) epcKitIds.push(new mongoose.Types.ObjectId(i.kit_id));
-        if (i.product_id && mongoose.Types.ObjectId.isValid(i.product_id)) epcProductIds.push(new mongoose.Types.ObjectId(i.product_id));
+        if (i.kit_id && mongoose.Types.ObjectId.isValid(i.kit_id)) epcKitIdSet.add(String(i.kit_id));
+        if (i.product_id && mongoose.Types.ObjectId.isValid(i.product_id)) epcProductIdSet.add(String(i.product_id));
       });
     });
+    legacyOrders.forEach(o => {
+      if (o.combo_kit_id && mongoose.Types.ObjectId.isValid(o.combo_kit_id)) legacyKitIdSet.add(String(o.combo_kit_id));
+      if (o.district_id && mongoose.Types.ObjectId.isValid(o.district_id)) legacyDistrictIdSet.add(String(o.district_id));
+      if (o.state_id && mongoose.Types.ObjectId.isValid(o.state_id)) legacyStateIdSet.add(String(o.state_id));
+    });
 
+    const epcKitIds = Array.from(epcKitIdSet).map(id => new mongoose.Types.ObjectId(id));
+    const epcProductIds = Array.from(epcProductIdSet).map(id => new mongoose.Types.ObjectId(id));
+    const configuredMilestoneIds = Array.from(new Set(
+      epcOrders
+        .map(o => o.payment_milestones?.configured_milestone_id)
+        .filter(id => id && mongoose.Types.ObjectId.isValid(id))
+        .map(String)
+    )).map(id => new mongoose.Types.ObjectId(id));
+
+    const warehouseLookup = {};
     const kitLookup = {};
     const productLookup = {};
     let milestoneRules = [];
     let defaultRule = null;
 
-    try {
-      const ProductPaymentMilestone = require('../../../admin-panel/models/india_solarshop_db/product_payment_milestones.schema');
-      const configuredMilestoneIds = (epcOrders || [])
-        .map(o => o.payment_milestones?.configured_milestone_id)
-        .filter(id => id && mongoose.Types.ObjectId.isValid(id))
-        .map(id => new mongoose.Types.ObjectId(id));
+    const ProductPaymentMilestone = require('../../../admin-panel/models/india_solarshop_db/product_payment_milestones.schema');
+    const kitProj = { name: 1, kitName: 1, kit_image: 1, image: 1, images: 1, capacity: 1, description: 1 };
+    const prodProj = { name: 1, title: 1, image: 1, image_url: 1, images: 1, sku_code: 1, description: 1 };
 
-      const [matchedKits, matchedKitsAlt, matchedProducts, fetchedRules, fetchedDefault] = await Promise.all([
-        epcKitIds.length > 0 ? mongoose.connection.db.collection('pc_comobo_kit').find({ _id: { $in: epcKitIds } }).toArray() : [],
-        epcKitIds.length > 0 ? mongoose.connection.db.collection('pc_combo_kits').find({ _id: { $in: epcKitIds } }).toArray() : [],
-        epcProductIds.length > 0 ? mongoose.connection.db.collection('products').find({ _id: { $in: epcProductIds } }).toArray() : [],
-        ProductPaymentMilestone.find({
-          $or: [
-            ...(configuredMilestoneIds.length > 0 ? [{ _id: { $in: configuredMilestoneIds } }] : []),
-            ...(epcKitIds.length > 0 ? [{ kit_id: { $in: epcKitIds } }] : []),
-          ],
-          is_active: true
-        }).lean().catch(() => []),
-        ProductPaymentMilestone.findOne({ is_default: true, is_active: true }).lean().catch(() => null)
-      ]);
+    const [
+      whDocs,
+      matchedKits,
+      matchedKitsAlt,
+      matchedProducts,
+      fetchedRules,
+      fetchedDefault,
+      legacyKits,
+      legacyDistricts,
+    ] = await Promise.all([
+      whIdsToLoad.length > 0
+        ? CompanyWarehouse.find({ _id: { $in: whIdsToLoad } })
+            .select('warehouse_name name warehouse_code city state_name')
+            .lean()
+            .catch(() => [])
+        : Promise.resolve([]),
+      epcKitIds.length > 0
+        ? mongoose.connection.db.collection('pc_comobo_kit').find({ _id: { $in: epcKitIds } }, { projection: kitProj }).toArray().catch(() => [])
+        : Promise.resolve([]),
+      epcKitIds.length > 0
+        ? mongoose.connection.db.collection('pc_combo_kits').find({ _id: { $in: epcKitIds } }, { projection: kitProj }).toArray().catch(() => [])
+        : Promise.resolve([]),
+      epcProductIds.length > 0
+        ? mongoose.connection.db.collection('products').find({ _id: { $in: epcProductIds } }, { projection: prodProj }).toArray().catch(() => [])
+        : Promise.resolve([]),
+      (configuredMilestoneIds.length > 0 || epcKitIds.length > 0)
+        ? ProductPaymentMilestone.find({
+            $or: [
+              ...(configuredMilestoneIds.length > 0 ? [{ _id: { $in: configuredMilestoneIds } }] : []),
+              ...(epcKitIds.length > 0 ? [{ kit_id: { $in: epcKitIds } }] : []),
+            ],
+            is_active: true
+          }).lean().catch(() => [])
+        : Promise.resolve([]),
+      epcOrders.length > 0
+        ? ProductPaymentMilestone.findOne({ is_default: true, is_active: true }).lean().catch(() => null)
+        : Promise.resolve(null),
+      legacyKitIdSet.size > 0
+        ? ComboKit.find({ _id: { $in: Array.from(legacyKitIdSet).map(id => new mongoose.Types.ObjectId(id)) } }).lean().catch(() => [])
+        : Promise.resolve([]),
+      legacyDistrictIdSet.size > 0
+        ? GeoLevel2.find({ _id: { $in: Array.from(legacyDistrictIdSet).map(id => new mongoose.Types.ObjectId(id)) } }).select('name level_1').lean().catch(() => [])
+        : Promise.resolve([]),
+    ]);
 
-      milestoneRules = fetchedRules || [];
-      defaultRule = fetchedDefault || null;
+    (whDocs || []).forEach(w => {
+      warehouseLookup[String(w._id)] = {
+        id: w._id,
+        warehouse_name: w.warehouse_name || w.name,
+        warehouse_code: w.warehouse_code,
+        city: w.city || null,
+        state_name: w.state_name || null,
+      };
+    });
+    milestoneRules = fetchedRules || [];
+    defaultRule = fetchedDefault || null;
 
-      (matchedKits || []).forEach(k => {
+    (matchedKits || []).forEach(k => {
+      kitLookup[k._id.toString()] = {
+        name: k.name || k.kitName,
+        image: k.kit_image || k.image || (k.images && k.images[0]),
+        capacity: k.capacity ? `${k.capacity} kW` : null,
+        description: k.description,
+      };
+    });
+    (matchedKitsAlt || []).forEach(k => {
+      if (!kitLookup[k._id.toString()]) {
         kitLookup[k._id.toString()] = {
           name: k.name || k.kitName,
           image: k.kit_image || k.image || (k.images && k.images[0]),
           capacity: k.capacity ? `${k.capacity} kW` : null,
           description: k.description,
         };
-      });
-      (matchedKitsAlt || []).forEach(k => {
-        if (!kitLookup[k._id.toString()]) {
-          kitLookup[k._id.toString()] = {
-            name: k.name || k.kitName,
-            image: k.kit_image || k.image || (k.images && k.images[0]),
-            capacity: k.capacity ? `${k.capacity} kW` : null,
-            description: k.description,
-          };
-        }
-      });
-      (matchedProducts || []).forEach(p => {
-        productLookup[p._id.toString()] = {
-          name: p.name || p.title,
-          image: p.image || p.image_url || (p.images && p.images[0]),
-          sku: p.sku_code,
-          description: p.description,
-        };
-      });
-    } catch (lookupErr) {
-      console.error("Error populating kit/product details for orders:", lookupErr);
-    }
+      }
+    });
+    (matchedProducts || []).forEach(p => {
+      productLookup[p._id.toString()] = {
+        name: p.name || p.title,
+        image: p.image || p.image_url || (p.images && p.images[0]),
+        sku: p.sku_code,
+        description: p.description,
+      };
+    });
 
     const { DEFAULT_STAGES } = require('../../../admin-panel/controller/product.payment.milestones.handler');
     const fallbackDefaultStages = (defaultRule?.order_stages_config && defaultRule.order_stages_config.length > 0)
@@ -4465,40 +4619,26 @@ const get_orders = async (req, res) => {
       };
     });
 
-    // 2. Fetch legacy purchase orders for this customer (if any)
+    // 2. Populate legacy purchase orders fetched in parallel above
     let populatedOrders = [];
-    try {
-      const poQuery = mongoose.Types.ObjectId.isValid(customer_id)
-        ? { $or: [{ customer_id }, { customer_id: new mongoose.Types.ObjectId(customer_id) }] }
-        : { customer_id };
-      const orders = await PurchaseOrder.find(poQuery).lean();
-
-      if (orders && orders.length > 0) {
-        // Collect kit and district IDs
-        const kitIds = [...new Set(orders.map(o => o.combo_kit_id?.toString()).filter(Boolean))].map(id => new mongoose.Types.ObjectId(id));
-        const districtIds = [...new Set(orders.map(o => o.district_id?.toString()).filter(Boolean))].map(id => new mongoose.Types.ObjectId(id));
-
-        const [kits, districts] = await Promise.all([
-          ComboKit.find({ _id: { $in: kitIds } }).lean(),
-          GeoLevel2.find({ _id: { $in: districtIds } }).lean()
-        ]);
-
-        const stateIdsSet = new Set(orders.map(o => o.state_id?.toString()).filter(Boolean));
-        districts.forEach(d => {
-          if (d.level_1) stateIdsSet.add(d.level_1.toString());
+    if (legacyOrders.length > 0) {
+      try {
+        (legacyDistricts || []).forEach(d => {
+          if (d.level_1 && mongoose.Types.ObjectId.isValid(d.level_1)) legacyStateIdSet.add(String(d.level_1));
         });
-        const stateIds = [...stateIdsSet].map(id => new mongoose.Types.ObjectId(id));
-
-        const states = await GeoLevel1.find({ _id: { $in: stateIds } }).lean();
+        const stateIds = Array.from(legacyStateIdSet).map(id => new mongoose.Types.ObjectId(id));
+        const states = stateIds.length > 0
+          ? await GeoLevel1.find({ _id: { $in: stateIds } }).select('name is_active').lean().catch(() => [])
+          : [];
 
         const kitMap = {};
-        kits.forEach(k => { kitMap[k._id.toString()] = k; });
+        (legacyKits || []).forEach(k => { kitMap[k._id.toString()] = k; });
         const stateMap = {};
         states.forEach(s => { stateMap[s._id.toString()] = s; });
         const districtMap = {};
-        districts.forEach(d => { districtMap[d._id.toString()] = d; });
+        (legacyDistricts || []).forEach(d => { districtMap[d._id.toString()] = d; });
 
-        populatedOrders = orders.map(order => {
+        populatedOrders = legacyOrders.map(order => {
           const populated = { ...order };
           if (order.combo_kit_id) {
             const matchedKit = kitMap[order.combo_kit_id.toString()];
@@ -4522,9 +4662,9 @@ const get_orders = async (req, res) => {
 
           return populated;
         });
+      } catch (poErr) {
+        console.error("Error populating legacy purchase orders:", poErr);
       }
-    } catch (poErr) {
-      console.error("Error fetching legacy purchase orders:", poErr);
     }
 
     const combined = [...formattedEpcOrders, ...populatedOrders];
@@ -4987,17 +5127,44 @@ const create_epc_offline_checkout = async (req, res) => {
       return res.status(401).json({ success: false, message: "Authentication required for checkout." });
     }
 
-    // Sub-user authorization check for checkout
+    // Sub-user authorization check for checkout (allow if EPC Admin approved via approval_id)
     const callerAccount = await EpcAccount.findById(epc_id).lean();
-    if (callerAccount && callerAccount.parent_account_id) {
-      const perms = callerAccount.permissions || [];
-      const hasCheckout = perms.includes('all') || perms.includes('can_checkout');
-      if (!hasCheckout) {
-        return res.status(403).json({
+    const approvalIdForOffline = req.body?.approval_id || null;
+    if (approvalIdForOffline && mongoose.Types.ObjectId.isValid(String(approvalIdForOffline))) {
+      const rootAccId = callerAccount?.parent_account_id || callerAccount?._id;
+      const approvalDoc = await EpcCartApproval.findOne({
+        _id: approvalIdForOffline,
+        parent_epc_id: rootAccId,
+        deleted_at: null
+      }).lean();
+      if (approvalDoc && (approvalDoc.status === 'converted' || approvalDoc.converted_order_id)) {
+        const { formatApprovalPaidMessage } = require('./epc.warehouse.handler');
+        return res.status(409).json({
           success: false,
-          message: 'Your account does not have authorization to checkout orders. Please contact your EPC Admin.'
+          code: 'APPROVAL_ALREADY_PAID',
+          message: formatApprovalPaidMessage(approvalDoc)
         });
       }
+      if (approvalDoc && approvalDoc.status !== 'approved') {
+        return res.status(400).json({
+          success: false,
+          message: `Cart approval is ${approvalDoc.status}, cannot proceed to payment.`
+        });
+      }
+      if (approvalDoc && approvalDoc.expires_at && new Date(approvalDoc.expires_at) < new Date()) {
+        return res.status(400).json({
+          success: false,
+          code: 'APPROVAL_EXPIRED',
+          message: 'Cart approval validity has expired. Please re-submit for approval.'
+        });
+      }
+    }
+    const canProceed = await verifySubUserCheckoutPermission(callerAccount, approvalIdForOffline);
+    if (!canProceed) {
+      return res.status(403).json({
+        success: false,
+        message: 'Your account does not have authorization to checkout orders. Please contact your EPC Admin.'
+      });
     }
 
     // Parse body data (handles both JSON and multipart form data)
@@ -5093,6 +5260,16 @@ const create_epc_offline_checkout = async (req, res) => {
       fulfillment_mode,
       order_load_metrics,
     });
+
+    if (approvalIdForOffline && mongoose.Types.ObjectId.isValid(String(approvalIdForOffline))) {
+      const { markCartApprovalConverted } = require('./epc.warehouse.handler');
+      await markCartApprovalConverted({
+        approvalId: approvalIdForOffline,
+        callerAccount,
+        orderId: result?._id || result?.order?._id || null,
+        orderNumber: result?.order_code || result?.order_number || result?.order?.order_number || ''
+      }).catch((e) => console.warn('[Cart Approval Convert Warning]:', e.message));
+    }
 
     // Remove checked-out items from persisted cart, preserving any other milestone cards
     try {
@@ -6093,6 +6270,219 @@ const get_nearby_stores = async (req, res) => {
   }
 };
 
+const get_epc_assigned_warehouses = async (req, res) => {
+  try {
+    const epcId = req.user?.account_id || req.user?.id || req.user?._id;
+    if (!epcId) {
+      return res.status(401).json({ success: false, message: 'Authentication required.' });
+    }
+
+    const { state_id, district_id } = req.query;
+    const epc = await EpcAccount.findOne({ _id: epcId, deleted_at: null })
+      .select('onboarded_states offices state_id state_name district_id')
+      .lean();
+
+    const stateIds = new Set();
+    const stateNames = new Set();
+    const districtIds = new Set();
+    const clusterIds = new Set();
+
+    if (state_id && mongoose.Types.ObjectId.isValid(String(state_id))) stateIds.add(String(state_id));
+    if (district_id && mongoose.Types.ObjectId.isValid(String(district_id))) districtIds.add(String(district_id));
+
+    (epc?.onboarded_states || []).forEach((st) => {
+      if (st?.state_id) stateIds.add(String(st.state_id));
+      if (st?.state_name) stateNames.add(String(st.state_name).trim().toLowerCase());
+    });
+    if (epc?.state_id) stateIds.add(String(epc.state_id));
+    if (epc?.state_name) stateNames.add(String(epc.state_name).trim().toLowerCase());
+
+    (epc?.offices || []).forEach((off) => {
+      if (off?.state_id) stateIds.add(String(off.state_id));
+      if (off?.district_id) districtIds.add(String(off.district_id));
+      if (off?.cluster_id) clusterIds.add(String(off.cluster_id));
+    });
+    if (epc?.district_id) districtIds.add(String(epc.district_id));
+
+    // Resolve matching active FranchiseeClusters for EPC's states/districts
+    const fcOr = [];
+    if (clusterIds.size > 0) fcOr.push({ _id: { $in: Array.from(clusterIds) } });
+    if (districtIds.size > 0) fcOr.push({ district_ids: { $in: Array.from(districtIds) } });
+    if (stateIds.size > 0) fcOr.push({ state_id: { $in: Array.from(stateIds) } });
+
+    const matchedClusters = fcOr.length > 0
+      ? await FranchiseeCluster.find({ deleted_at: null, is_active: true, $or: fcOr })
+          .select('_id cluster_name warehouse_id')
+          .lean()
+          .catch(() => [])
+      : [];
+
+    const clusterNames = new Set(matchedClusters.map((c) => String(c.cluster_name || '').trim()).filter(Boolean));
+    const directWhIds = new Set(matchedClusters.map((c) => c.warehouse_id).filter(Boolean).map(String));
+
+    // Strict cluster-first matching: assign ONLY warehouses linked to the EPC's cluster(s)
+    let warehouses = [];
+    if (directWhIds.size > 0) {
+      warehouses = await CompanyWarehouse.find({
+        deleted_at: null,
+        is_active: true,
+        _id: { $in: Array.from(directWhIds) }
+      })
+        .select('_id warehouse_code address pincode warehouse_type level_1 level_2 is_active')
+        .lean()
+        .catch(() => []);
+    }
+
+    // Fallback to state/district active warehouse (level_1 = State ID, level_2 = District ID)
+    if (warehouses.length === 0 && (districtIds.size > 0 || stateIds.size > 0)) {
+      const geoOr = [];
+      if (districtIds.size > 0) geoOr.push({ level_2: { $in: Array.from(districtIds) } });
+      if (stateIds.size > 0) geoOr.push({ level_1: { $in: Array.from(stateIds) } });
+      warehouses = await CompanyWarehouse.find({
+        deleted_at: null,
+        is_active: true,
+        $or: geoOr
+      })
+        .select('_id warehouse_code address pincode warehouse_type level_1 level_2 is_active')
+        .lean()
+        .catch(() => []);
+    }
+
+    // Populate state names from GeoLevel1 & Warehouse Managers from WarehouseUser
+    const whIds = warehouses.map((w) => w._id);
+    const whStateIds = [...new Set(warehouses.map((w) => w.level_1).filter(Boolean).map(String))];
+    const { WarehouseUser } = require('../../../admin-panel/models/company_warehouse_db');
+    const [stateDocs, managerDocs] = await Promise.all([
+      whStateIds.length > 0
+        ? GeoLevel1.find({ _id: { $in: whStateIds } }).select('_id name').lean().catch(() => [])
+        : Promise.resolve([]),
+      whIds.length > 0
+        ? WarehouseUser.find({ warehouse_id: { $in: whIds }, is_active: true })
+            .select('warehouse_id name phone phone_code email')
+            .lean()
+            .catch(() => [])
+        : Promise.resolve([])
+    ]);
+    const stateNameMap = new Map(stateDocs.map((s) => [String(s._id), s.name]));
+    const managerMap = new Map();
+    managerDocs.forEach((m) => {
+      const k = String(m.warehouse_id);
+      if (!managerMap.has(k)) managerMap.set(k, m);
+    });
+
+    const availableList = warehouses.map((w) => {
+      const mgr = managerMap.get(String(w._id));
+      return {
+        _id: w._id,
+        id: w._id,
+        warehouse_id: w._id,
+        warehouse_name: w.warehouse_code || 'Warehouse',
+        warehouse_code: w.warehouse_code || '',
+        warehouse_type: w.warehouse_type || '',
+        pincode: w.pincode || '',
+        state_name: stateNameMap.get(String(w.level_1)) || '',
+        address: w.address || '',
+        clusters: matchedClusters.filter((c) => String(c.warehouse_id) === String(w._id)).map((c) => c.cluster_name),
+        manager_name: mgr?.name || '',
+        manager_phone: mgr ? `${mgr.phone_code || ''} ${mgr.phone || ''}`.trim() : '',
+        manager_email: mgr?.email || ''
+      };
+    });
+
+    const epcWithSelected = await EpcAccount.findOne({ _id: epcId, deleted_at: null })
+      .select('selected_warehouses')
+      .lean();
+    const selectedList = Array.isArray(epcWithSelected?.selected_warehouses)
+      ? epcWithSelected.selected_warehouses
+      : [];
+
+    return res.status(200).json({
+      success: true,
+      count: selectedList.length > 0 ? selectedList.length : availableList.length,
+      available: availableList,
+      selected: selectedList,
+      data: selectedList.length > 0 ? selectedList : availableList
+    });
+  } catch (error) {
+    console.error('get_epc_assigned_warehouses error:', error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+const add_epc_selected_warehouse = async (req, res) => {
+  try {
+    const epcId = req.user?.account_id || req.user?.id || req.user?._id;
+    const { warehouse_id } = req.body;
+    if (!epcId) return res.status(401).json({ success: false, message: 'Authentication required.' });
+    if (!warehouse_id || !mongoose.Types.ObjectId.isValid(String(warehouse_id))) {
+      return res.status(400).json({ success: false, message: 'Valid warehouse_id is required.' });
+    }
+
+    const wh = await CompanyWarehouse.findOne({ _id: warehouse_id, deleted_at: null, is_active: true }).lean();
+    if (!wh) {
+      return res.status(404).json({ success: false, message: 'Active warehouse not found.' });
+    }
+
+    const { WarehouseUser } = require('../../../admin-panel/models/company_warehouse_db');
+    const [stateDoc, mgr] = await Promise.all([
+      wh.level_1 ? GeoLevel1.findById(wh.level_1).select('name').lean().catch(() => null) : Promise.resolve(null),
+      WarehouseUser.findOne({ warehouse_id: wh._id, is_active: true }).select('name phone phone_code email').lean().catch(() => null)
+    ]);
+
+    const entry = {
+      warehouse_id: wh._id,
+      warehouse_code: wh.warehouse_code || '',
+      warehouse_name: wh.warehouse_code || 'Warehouse',
+      warehouse_type: wh.warehouse_type || '',
+      state_name: stateDoc?.name || '',
+      address: wh.address || '',
+      pincode: wh.pincode || '',
+      manager_name: mgr?.name || '',
+      manager_phone: mgr ? `${mgr.phone_code || ''} ${mgr.phone || ''}`.trim() : '',
+      manager_email: mgr?.email || '',
+      added_at: new Date()
+    };
+
+    const account = await EpcAccount.findOne({ _id: epcId, deleted_at: null });
+    if (!account) return res.status(404).json({ success: false, message: 'EPC account not found.' });
+
+    const exists = (account.selected_warehouses || []).some((w) => String(w.warehouse_id) === String(wh._id));
+    if (!exists) {
+      account.selected_warehouses = account.selected_warehouses || [];
+      account.selected_warehouses.push(entry);
+      await account.save();
+      syncVersion.bump('epcs');
+    }
+
+    return res.status(200).json({ success: true, data: account.selected_warehouses });
+  } catch (error) {
+    console.error('add_epc_selected_warehouse error:', error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+const remove_epc_selected_warehouse = async (req, res) => {
+  try {
+    const epcId = req.user?.account_id || req.user?.id || req.user?._id;
+    const { warehouseId } = req.params;
+    if (!epcId) return res.status(401).json({ success: false, message: 'Authentication required.' });
+
+    const account = await EpcAccount.findOne({ _id: epcId, deleted_at: null });
+    if (!account) return res.status(404).json({ success: false, message: 'EPC account not found.' });
+
+    account.selected_warehouses = (account.selected_warehouses || []).filter(
+      (w) => String(w.warehouse_id) !== String(warehouseId) && String(w._id) !== String(warehouseId)
+    );
+    await account.save();
+    syncVersion.bump('epcs');
+
+    return res.status(200).json({ success: true, data: account.selected_warehouses });
+  } catch (error) {
+    console.error('remove_epc_selected_warehouse error:', error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
 const get_shop_hierarchy = async (req, res) => {
   try {
     res.set('Cache-Control', 'public, max-age=300');
@@ -6218,21 +6608,24 @@ const get_epc_po_allocations = async (req, res) => {
       });
     }
 
-    // Collect kit IDs to enrich BOTH parent orders and child repeat orders
-    const kitIds = [];
+    // Collect deduplicated kit IDs to enrich BOTH parent orders and child repeat orders
+    const kitIdSet = new Set();
     orders.forEach(o => {
       (o.items || []).forEach(item => {
-        if (item.kit_id) kitIds.push(item.kit_id);
+        if (item.kit_id && mongoose.Types.ObjectId.isValid(item.kit_id)) kitIdSet.add(String(item.kit_id));
       });
     });
     childOrders.forEach(co => {
       (co.items || []).forEach(item => {
-        if (item.kit_id) kitIds.push(item.kit_id);
+        if (item.kit_id && mongoose.Types.ObjectId.isValid(item.kit_id)) kitIdSet.add(String(item.kit_id));
       });
     });
 
-    if (kitIds.length > 0) {
-      const kits = await ComboKit.find({ _id: { $in: kitIds } }).lean();
+    if (kitIdSet.size > 0) {
+      const kitIds = Array.from(kitIdSet).map(id => new mongoose.Types.ObjectId(id));
+      const kits = await ComboKit.find({ _id: { $in: kitIds } })
+        .select('kit_image images capacity capacity_kw description brand_name inverter_mode loose_order_quantities')
+        .lean();
       const kitMap = new Map();
       kits.forEach(k => kitMap.set(k._id.toString(), k));
 
@@ -6352,6 +6745,7 @@ const submit_epc_po_receipt = async (req, res) => {
     }
 
     await order.save();
+    syncVersion.bump(['orders', 'notifications']);
 
     return res.json({
       status: "success",
@@ -7422,6 +7816,172 @@ const accept_epc_coupon = async (req, res) => {
   }
 };
 
+const get_my_offers = async (req, res) => {
+  try {
+    const epcId = req.user?.account_id || req.user?.id || req.user?._id;
+    if (!epcId) {
+      return res.status(401).json({ success: false, message: 'Authentication required.' });
+    }
+    const { evaluateEpcProfileCompletion } = require('../../../admin-panel/services/epc.profile.completion.service');
+    const { EpcOrder } = require('../../../admin-panel/models/india_solarshop_db');
+    const now = new Date();
+
+    const [offers, comp, priorOrders] = await Promise.all([
+      OfferMaster.find({
+        deleted_at: null,
+        is_active: true,
+        start_date: { $lte: now },
+        end_date: { $gte: now },
+        $or: [
+          { target_epc_ids: { $size: 0 } },
+          { target_epc_ids: { $exists: false } },
+          { target_epc_ids: epcId }
+        ]
+      })
+        .populate('products_applicable', 'name kit_type system_type capacity')
+        .sort({ created_at: -1 })
+        .lean(),
+      evaluateEpcProfileCompletion(epcId).catch(() => ({ is_profile_complete: false, completion_percent: 0 })),
+      EpcOrder ? EpcOrder.countDocuments({ epc_id: epcId, deleted_at: null, order_status: { $ne: 'cancelled' } }).catch(() => 0) : Promise.resolve(0)
+    ]);
+
+    const isProfileComplete = Boolean(comp?.is_profile_complete);
+    const completionPercent = Number(comp?.completion_percent || 0);
+
+    const SPECIAL_TYPES = ['welcome_offer', 'profile_completion_coupon', 'welcome_coupon'];
+
+    const mapOffer = (o) => {
+      const scratchedEntry = Array.isArray(o.scratched_epcs)
+        ? o.scratched_epcs.find((s) => String(s.epc_id) === String(epcId))
+        : null;
+      const alreadyUsed = Array.isArray(o.redeemed_epc_ids)
+        && o.redeemed_epc_ids.some((id) => String(id) === String(epcId));
+      const issuedEntry = Array.isArray(o.issued_epc_coupons)
+        ? o.issued_epc_coupons.find((c) => String(c.epc_id) === String(epcId))
+        : null;
+      const isProfileOffer = ['profile_completion_coupon', 'welcome_coupon'].includes(o.offer_type) || Boolean(o.requires_profile_completion);
+      const isWelcomeOffer = o.offer_type === 'welcome_offer';
+      const isUnlocked = isProfileOffer ? isProfileComplete : true;
+      const isEligible = isWelcomeOffer ? (priorOrders === 0 && !alreadyUsed) : !alreadyUsed;
+
+      // Derive kit types from applicable_kit_types or populated products_applicable
+      const derivedKitTypes = new Set(Array.isArray(o.applicable_kit_types) ? o.applicable_kit_types.filter(Boolean) : []);
+      const applicableKits = Array.isArray(o.products_applicable)
+        ? o.products_applicable.map((k) => {
+            if (k && typeof k === 'object') {
+              const kt = k.kit_type || k.system_type;
+              if (kt) derivedKitTypes.add(kt);
+              return { _id: k._id, name: k.name, kit_type: kt || '', capacity: k.capacity || '' };
+            }
+            return { _id: k, name: '', kit_type: '', capacity: '' };
+          })
+        : [];
+
+      return {
+        _id: o._id,
+        offer_name: o.offer_name,
+        banner_title: o.banner_title || o.offer_name,
+        banner_description: o.banner_description || '',
+        offer_type: o.offer_type,
+        discount_type: o.discount_type,
+        discount_value: scratchedEntry || !o.reward_range_min ? o.discount_value : null,
+        reward_range_min: o.reward_range_min ?? null,
+        reward_range_max: o.reward_range_max ?? null,
+        min_order_value: o.min_order_value || 0,
+        min_order_qty: o.min_order_qty || 1,
+        max_discount_cap: o.max_discount_cap || null,
+        coupon_code: isUnlocked ? (issuedEntry?.coupon_code || o.coupon_code) : null,
+        end_date: o.end_date,
+        applicable_scope: o.applicable_scope || 'all_kits',
+        applicable_kit_types: Array.from(derivedKitTypes),
+        applicable_capacities: Array.isArray(o.applicable_capacities) ? o.applicable_capacities : [],
+        applicable_kits: applicableKits,
+        is_special_one_time: SPECIAL_TYPES.includes(o.offer_type),
+        is_profile_offer: isProfileOffer,
+        is_welcome_offer: isWelcomeOffer,
+        is_unlocked: isUnlocked,
+        is_eligible: isEligible,
+        is_scratched: Boolean(scratchedEntry),
+        revealed_amount: scratchedEntry ? scratchedEntry.revealed_amount : null,
+        already_used_by_me: alreadyUsed,
+        is_personal_epc_offer: Boolean(o.is_personal_epc_offer)
+      };
+    };
+
+    const mapped = offers.map(mapOffer);
+    return res.status(200).json({
+      success: true,
+      data: {
+        is_profile_complete: isProfileComplete,
+        completion_percent: completionPercent,
+        prior_orders: priorOrders,
+        special_one_time: mapped.filter((o) => o.is_special_one_time),
+        company_coupons: mapped.filter((o) => !o.is_special_one_time)
+      }
+    });
+  } catch (error) {
+    console.error('get_my_offers error:', error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+const scratch_my_offer = async (req, res) => {
+  try {
+    const epcId = req.user?.account_id || req.user?.id || req.user?._id;
+    const { offerId } = req.params;
+    if (!epcId) {
+      return res.status(401).json({ success: false, message: 'Authentication required.' });
+    }
+    if (!mongoose.Types.ObjectId.isValid(String(offerId))) {
+      return res.status(400).json({ success: false, message: 'Invalid offer ID.' });
+    }
+
+    const offer = await OfferMaster.findOne({ _id: offerId, deleted_at: null, is_active: true });
+    if (!offer) {
+      return res.status(404).json({ success: false, message: 'Offer not found or inactive.' });
+    }
+
+    const isProfileOffer = ['profile_completion_coupon', 'welcome_coupon'].includes(offer.offer_type) || Boolean(offer.requires_profile_completion);
+    if (isProfileOffer) {
+      const { evaluateEpcProfileCompletion } = require('../../../admin-panel/services/epc.profile.completion.service');
+      const comp = await evaluateEpcProfileCompletion(epcId).catch(() => ({ is_profile_complete: false }));
+      if (!comp?.is_profile_complete) {
+        return res.status(403).json({ success: false, message: 'Complete your profile 100% to scratch and unlock this offer.' });
+      }
+    }
+
+    const existing = Array.isArray(offer.scratched_epcs)
+      ? offer.scratched_epcs.find((s) => String(s.epc_id) === String(epcId))
+      : null;
+
+    const revealedAmount = existing ? existing.revealed_amount : offer.discount_value;
+    if (!existing) {
+      offer.scratched_epcs = offer.scratched_epcs || [];
+      offer.scratched_epcs.push({ epc_id: epcId, revealed_amount: revealedAmount, scratched_at: new Date() });
+      await offer.save();
+    }
+
+    const issuedEntry = Array.isArray(offer.issued_epc_coupons)
+      ? offer.issued_epc_coupons.find((c) => String(c.epc_id) === String(epcId))
+      : null;
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        offer_id: offer._id,
+        coupon_code: issuedEntry?.coupon_code || offer.coupon_code,
+        discount_type: offer.discount_type,
+        discount_value: offer.discount_value,
+        revealed_amount: revealedAmount,
+        is_scratched: true
+      }
+    });
+  } catch (error) {
+    console.error('scratch_my_offer error:', error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
 const get_my_profile_completion = async (req, res) => {
   try {
     const epc_id = req.user?.account_id || req.user?.id || req.user?._id;
@@ -7638,6 +8198,9 @@ module.exports = {
   get_bos_custom_catalog,
   save_bos_custom_catalog,
   get_nearby_stores,
+  get_epc_assigned_warehouses,
+  add_epc_selected_warehouse,
+  remove_epc_selected_warehouse,
   get_shop_hierarchy,
   get_company_bank_details,
   check_warehouse_stock,
@@ -7665,6 +8228,8 @@ module.exports = {
   submit_epc_milestone_payment,
   resolve_payment_milestones,
   accept_epc_coupon,
+  get_my_offers,
+  scratch_my_offer,
   get_my_profile_completion,
   save_my_profile_question_answers,
   get_my_offer_notifications,

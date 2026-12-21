@@ -65,6 +65,146 @@ const computeEffectiveStatus = (offer) => {
   return 'active';
 };
 
+const computeClaimStatus = (offer, epcId = null) => {
+  const eff = computeEffectiveStatus(offer);
+  const epcIdStr = epcId ? String(epcId) : null;
+  const claims = Array.isArray(offer?.claim_history) ? offer.claim_history : [];
+  const accepts = Array.isArray(offer?.accepted_history) ? offer.accepted_history : [];
+  const redeemedIds = Array.isArray(offer?.redeemed_epc_ids) ? offer.redeemed_epc_ids.map(String) : [];
+
+  const matchingClaims = epcIdStr ? claims.filter((ch) => String(ch.epc_id) === epcIdStr) : claims;
+  const latestClaim = matchingClaims.length > 0 ? matchingClaims[matchingClaims.length - 1] : null;
+  const matchingAccepts = epcIdStr ? accepts.filter((ah) => String(ah.epc_id) === epcIdStr) : accepts;
+  const latestAccept = matchingAccepts.length > 0 ? matchingAccepts[matchingAccepts.length - 1] : null;
+
+  const isClaimed = epcIdStr
+    ? (Boolean(latestClaim) || redeemedIds.includes(epcIdStr))
+    : (Boolean(latestClaim) || Number(offer?.total_used_count || 0) > 0 || redeemedIds.length > 0);
+
+  const claimStatus = isClaimed
+    ? 'claimed'
+    : eff === 'expired'
+    ? 'expired'
+    : eff === 'disabled'
+    ? 'disabled'
+    : latestAccept
+    ? 'accepted'
+    : 'sent';
+
+  return {
+    effective_status: eff,
+    claim_status: claimStatus,
+    is_claimed: isClaimed,
+    is_accepted: Boolean(latestAccept),
+    accepted_at: latestAccept?.accepted_at || null,
+    claimed_at: latestClaim?.claimed_at || null,
+    claimed_order_number: latestClaim?.order_number || null
+  };
+};
+
+const DEFAULT_PERSONAL_OFFER_CHANNELS = ['email', 'whatsapp', 'platform_profile'];
+
+const normalizePersonalOfferChannels = (rawChannels) => {
+  if (!Array.isArray(rawChannels)) return [...DEFAULT_PERSONAL_OFFER_CHANNELS];
+  const valid = new Set(['email', 'whatsapp', 'platform_profile']);
+  return Array.from(new Set(rawChannels.filter((c) => valid.has(c))));
+};
+
+const dispatchPersonalOfferNotifications = async ({
+  offer,
+  epcId,
+  leadId = null,
+  targetPhone = '',
+  targetEmail = '',
+  recipientName = '',
+  send_channels
+}) => {
+  const channels = normalizePersonalOfferChannels(send_channels);
+  const code = offer.coupon_code;
+  const endDate = offer.end_date ? new Date(offer.end_date) : new Date(Date.now() + 7 * 86400000);
+  const discLabel = offer.discount_type === 'percent'
+    ? `${offer.discount_value}% OFF`
+    : `₹${Number(offer.discount_value || 0).toLocaleString('en-IN')} OFF`;
+  const whatsappText = `Your selected SOLARKITS products are waiting in your cart. We have a special offer available for your selected kit. Use coupon code ${code} before ${endDate.toLocaleDateString('en-IN')} to avail the eligible discount. Visit your SOLARKITS Store to complete your order.`;
+
+  const deliveryStatus = {
+    whatsapp: { sent: false, reason: 'not_selected' },
+    email: { sent: false, reason: 'not_selected' },
+    platform_profile: { sent: false, reason: 'not_selected' }
+  };
+
+  if (channels.includes('platform_profile') && epcId) {
+    try {
+      const EpcNotification = require('../../models/india_solarshop_db/epc_notifications.schema');
+      await EpcNotification.create({
+        epc_id: epcId,
+        title: `Special Offer Unlocked: ${code}`,
+        message: whatsappText,
+        type: 'personal_cart_offer',
+        category: 'general',
+        priority: 'high',
+        action_label: 'Apply & Checkout',
+        action_path: `/checkout?coupon=${code}`,
+        metadata: { lead_id: leadId || offer.source_lead_id || null, offer_id: offer._id, coupon_code: code }
+      });
+      deliveryStatus.platform_profile = { sent: true };
+    } catch (notifErr) {
+      console.error('Personal offer in-app notification error:', notifErr.message);
+      deliveryStatus.platform_profile = { sent: false, reason: notifErr.message || 'notification_failed' };
+    }
+  }
+
+  if (channels.includes('whatsapp')) {
+    if (targetPhone) {
+      const { sendWhatsAppMessage } = require('../../../solarshop-india/utils/whatsapp');
+      deliveryStatus.whatsapp = await sendWhatsAppMessage(targetPhone, whatsappText)
+        .catch((e) => ({ sent: false, reason: e.message }));
+    } else {
+      deliveryStatus.whatsapp = { sent: false, reason: 'no_phone_on_lead' };
+    }
+  }
+
+  if (channels.includes('email')) {
+    if (targetEmail) {
+      try {
+        const { createSmtpTransporter, getOtpFromHeader } = require('../../../../utils/smtpTransporter');
+        const transporter = createSmtpTransporter();
+        await transporter.sendMail({
+          from: getOtpFromHeader('SolarKits Offers'),
+          to: targetEmail,
+          subject: `Special Personal Solar Offer Unlocked: ${code} (${discLabel})`,
+          text: whatsappText,
+          html: `
+            <div style="font-family: 'Segoe UI', sans-serif; background:#f8fafc; padding:24px; color:#0f172a;">
+              <div style="max-width:540px; margin:0 auto; background:#fff; border-radius:14px; border:1px solid #e2e8f0; overflow:hidden;">
+                <div style="background:#1e3a8a; color:#fff; padding:20px 24px;">
+                  <h2 style="margin:0; font-size:20px;">SolarKits — Exclusive EPC Offer</h2>
+                  <p style="margin:4px 0 0; font-size:12px; color:#cbd5e1;">Personalized discount for ${recipientName || 'your account'}</p>
+                </div>
+                <div style="padding:24px;">
+                  <p style="font-size:14px; line-height:1.6;">${whatsappText}</p>
+                  <div style="margin:18px 0; padding:14px; border-radius:10px; background:#eff6ff; border:1px dashed #3b82f6; text-align:center;">
+                    <div style="font-size:11px; color:#475569; text-transform:uppercase; font-weight:700;">Your Personal Coupon Code</div>
+                    <div style="font-size:26px; font-weight:900; color:#1d4ed8; letter-spacing:3px; margin-top:4px;">${code}</div>
+                    <div style="font-size:12px; color:#059669; font-weight:700; margin-top:4px;">${discLabel} • Valid till ${endDate.toLocaleDateString('en-IN')}</div>
+                  </div>
+                </div>
+              </div>
+            </div>`
+        });
+        deliveryStatus.email = { sent: true, email: targetEmail };
+      } catch (mailErr) {
+        console.error('Personal offer email error:', mailErr.message);
+        deliveryStatus.email = { sent: false, reason: mailErr.message || 'smtp_failed' };
+      }
+    } else {
+      deliveryStatus.email = { sent: false, reason: 'no_email_on_lead' };
+    }
+  }
+
+  return { whatsappText, deliveryStatus, channels };
+};
+
 const evaluateCouponEligibility = async ({
   coupon_code,
   epc_id = null,
@@ -75,7 +215,9 @@ const evaluateCouponEligibility = async ({
   order_subtotal = 0,
   total_qty = 1,
   kit_ids = [],
-  variant_ids = []
+  variant_ids = [],
+  kit_types = [],
+  capacities = []
 }) => {
   const normalizedCode = String(coupon_code || '').trim().toUpperCase();
   if (!normalizedCode) {
@@ -152,6 +294,27 @@ const evaluateCouponEligibility = async ({
         statusCode: 400,
         message: `You have already used coupon "${normalizedCode}" the maximum allowed (${perUserLimit}) time(s).`
       };
+    }
+
+    // Kit-wise & Variant-wise Single-Use Restriction
+    const singleUseScope = offer.single_use_scope || 'per_order';
+    const kitHist = Array.isArray(offer.kit_redemption_history) ? offer.kit_redemption_history : [];
+    if (uidStr && singleUseScope === 'per_epc_per_kit' && Array.isArray(kit_ids) && kit_ids.length > 0) {
+      const kitSet = new Set(kit_ids.map(String));
+      const alreadyUsedKit = kitHist.find((h) => String(h.epc_id) === uidStr && h.kit_id && kitSet.has(String(h.kit_id)));
+      if (alreadyUsedKit) {
+        return { valid: false, statusCode: 400, message: 'Already used for this kit.' };
+      }
+    }
+    if (uidStr && singleUseScope === 'per_epc_per_variant' && Array.isArray(variant_ids) && variant_ids.length > 0) {
+      const varSet = new Set(variant_ids.map(String));
+      const alreadyUsedVar = kitHist.find((h) => String(h.epc_id) === uidStr && h.variant_id && varSet.has(String(h.variant_id)));
+      if (alreadyUsedVar) {
+        return { valid: false, statusCode: 400, message: 'Already used for this kit variant.' };
+      }
+    }
+    if (uidStr && singleUseScope === 'per_offer_global' && usedByThisUser >= 1) {
+      return { valid: false, statusCode: 400, message: 'This offer can only be redeemed once per EPC.' };
     }
   }
 
@@ -280,6 +443,23 @@ const evaluateCouponEligibility = async ({
     }
   }
 
+  // Kit Type & Capacity eligibility check (1 coupon per kit type & capacity)
+  if (Array.isArray(offer.applicable_kit_types) && offer.applicable_kit_types.length > 0 && Array.isArray(kit_types) && kit_types.length > 0) {
+    const allowedTypes = new Set(offer.applicable_kit_types.map((t) => String(t).trim().toLowerCase()));
+    const hasTypeMatch = kit_types.some((t) => allowedTypes.has(String(t || '').trim().toLowerCase()));
+    if (!hasTypeMatch) {
+      return { valid: false, statusCode: 400, message: `Coupon "${normalizedCode}" is not applicable to the selected kit type(s).` };
+    }
+  }
+  if (Array.isArray(offer.applicable_capacities) && offer.applicable_capacities.length > 0 && Array.isArray(capacities) && capacities.length > 0) {
+    const normCap = (c) => String(c || '').replace(/kw/gi, '').trim().toLowerCase();
+    const allowedCaps = new Set(offer.applicable_capacities.map(normCap));
+    const hasCapMatch = capacities.some((c) => allowedCaps.has(normCap(c)));
+    if (!hasCapMatch) {
+      return { valid: false, statusCode: 400, message: `Coupon "${normalizedCode}" is not applicable to the selected kit capacity.` };
+    }
+  }
+
   // Minimum order quantity check
   const minQtyReq = Number(offer.min_order_qty || 1);
   if (minQtyReq > 1 && Number(total_qty || 0) < minQtyReq) {
@@ -324,6 +504,7 @@ const evaluateCouponEligibility = async ({
     coupon_code: normalizedCode,
     offer_id: offer._id,
     offer_type: offer.offer_type,
+    is_personal_epc_offer: Boolean(offer.is_personal_epc_offer),
     campaign_id: offer.campaign_id || null,
     offer_name: offer.offer_name,
     discount_type: offer.discount_type,
@@ -413,9 +594,132 @@ const get_offers = async (req, res) => {
   }
 };
 
+function arraysOverlap(arrA = [], arrB = []) {
+  if (!arrA.length || !arrB.length) return true; // empty = global scope, overlaps with any
+  const setA = new Set(arrA.map(String));
+  return arrB.some((x) => setA.has(String(x)));
+}
+
+async function findOverlappingCouponConflict(offerData, excludeId = null) {
+  if (offerData.is_personal_epc_offer) return null;
+  if (['expired', 'disabled', 'draft'].includes(offerData.status)) return null;
+
+  const start = new Date(offerData.start_date);
+  const end = new Date(offerData.end_date);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return null;
+
+  const query = {
+    deleted_at: null,
+    is_personal_epc_offer: { $ne: true },
+    status: { $in: ['active', 'scheduled'] },
+    is_active: true,
+    start_date: { $lte: end },
+    end_date: { $gte: start }
+  };
+  if (excludeId && mongoose.Types.ObjectId.isValid(String(excludeId))) {
+    query._id = { $ne: excludeId };
+  }
+
+  const candidates = await OfferMaster.find(query).lean();
+  const newOrderTier = offerData.order_tier || 'all';
+  const newCustType = offerData.customer_type || 'all';
+  const newScope = offerData.applicable_scope || 'all_kits';
+
+  for (const ex of candidates) {
+    // 1. Order type overlap
+    const exOrderTier = ex.order_tier || 'all';
+    if (newOrderTier !== 'all' && exOrderTier !== 'all' && newOrderTier !== exOrderTier) continue;
+
+    // 2. Customer/EPC segment overlap
+    const exCustType = ex.customer_type || 'all';
+    if (newCustType !== 'all' && exCustType !== 'all' && newCustType !== exCustType) continue;
+
+    // 3. Region overlap (states, clusters, warehouses)
+    const stateOverlap = arraysOverlap(offerData.applicable_states || [], ex.applicable_states || []);
+    const clusterOverlap = arraysOverlap(offerData.applicable_clusters || [], ex.applicable_clusters || []);
+    const whOverlap = arraysOverlap(offerData.applicable_warehouses || [], ex.applicable_warehouses || []);
+    if (!stateOverlap || !clusterOverlap || !whOverlap) continue;
+
+    // 4. Kit / Variant overlap
+    const exScope = ex.applicable_scope || 'all_kits';
+    if (newScope !== 'all_kits' && exScope !== 'all_kits') {
+      const kitOverlap = arraysOverlap(offerData.products_applicable || [], ex.products_applicable || []);
+      const varOverlap = arraysOverlap(offerData.applicable_variants || [], ex.applicable_variants || []);
+      if (!kitOverlap && !varOverlap) continue;
+    }
+
+    const fmtDate = (d) => new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    const overlapReasons = [
+      `Dates (${fmtDate(start)}–${fmtDate(end)} vs ${fmtDate(ex.start_date)}–${fmtDate(ex.end_date)})`,
+      `Order Tier (${newOrderTier === exOrderTier ? newOrderTier : `${newOrderTier} / ${exOrderTier}`})`,
+      `Customer (${newCustType === exCustType ? newCustType : `${newCustType} / ${exCustType}`})`,
+      `Region (${!(offerData.applicable_states?.length) && !(offerData.applicable_warehouses?.length) ? 'All India' : !(ex.applicable_states?.length) && !(ex.applicable_warehouses?.length) ? 'Existing Offer is All India' : 'Same State/Warehouse/Cluster'})`,
+      `Kit (${newScope === 'all_kits' || exScope === 'all_kits' ? 'All Kits' : 'Same Kit/Variant'})`
+    ];
+
+    return {
+      _id: ex._id,
+      offer_name: ex.offer_name,
+      coupon_code: ex.coupon_code,
+      offer_type: ex.offer_type,
+      order_tier: exOrderTier,
+      customer_type: exCustType,
+      start_date: ex.start_date,
+      end_date: ex.end_date,
+      status: ex.status,
+      overlap_reasons: overlapReasons
+    };
+  }
+  return null;
+}
+
+async function resolveCouponConflictOrOverride(offerData, req, excludeId = null) {
+  const conflict = await findOverlappingCouponConflict(offerData, excludeId);
+  if (!conflict) return { blocked: false };
+
+  const shopSettings = SolarShopSettings
+    ? await SolarShopSettings.findOne().select('duplicate_coupon_override_mode').lean().catch(() => null)
+    : null;
+  const overrideMode = shopSettings?.duplicate_coupon_override_mode || 'super_admin_with_reason';
+
+  if (
+    overrideMode === 'super_admin_with_reason' &&
+    offerData.override_conflict === true &&
+    String(offerData.override_reason || '').trim()
+  ) {
+    offerData.conflict_override = {
+      overridden: true,
+      reason: String(offerData.override_reason).trim(),
+      overridden_by: req.user?.name || req.user?.email || 'Admin',
+      overridden_at: new Date()
+    };
+    return { blocked: false };
+  }
+
+  const reasonText = Array.isArray(conflict.overlap_reasons) && conflict.overlap_reasons.length
+    ? ` | Overlap in: ${conflict.overlap_reasons.join(', ')}`
+    : '';
+  return {
+    blocked: true,
+    payload: {
+      status: 'error',
+      code: 'COUPON_CONFLICT',
+      message:
+        overrideMode === 'strict_block'
+          ? `Strict block enabled: Overlapping coupon "${conflict.offer_name}" (${conflict.coupon_code || conflict.offer_type}).${reasonText}`
+          : `Overlapping coupon detected: "${conflict.offer_name}" (${conflict.coupon_code || conflict.offer_type}).${reasonText}`,
+      conflicting_offer: conflict,
+      overlap_reasons: conflict.overlap_reasons || [],
+      override_allowed: overrideMode === 'super_admin_with_reason'
+    }
+  };
+}
+
 const create_offer = async (req, res) => {
   try {
     const offerData = { ...req.body };
+    const requestedSendChannels = offerData.send_channels;
+    delete offerData.send_channels;
     if (!offerData.offer_name || !offerData.offer_type || offerData.discount_value === undefined || !offerData.start_date || !offerData.end_date) {
       return res.status(400).json({ status: 'error', message: 'Name, type, discount value, start date, and end date are required.' });
     }
@@ -474,9 +778,102 @@ const create_offer = async (req, res) => {
     }
     offerData.is_active = offerData.status !== 'disabled' && offerData.status !== 'draft';
 
+    // Server-side duplicate / overlapping coupon conflict check
+    const conflictCheck = await resolveCouponConflictOrOverride(offerData, req, null);
+    if (conflictCheck.blocked) {
+      return res.status(409).json(conflictCheck.payload);
+    }
+
     const newOffer = await OfferMaster.create(offerData);
+    let deliveryStatus = null;
+    let whatsappPreview = null;
+    if (newOffer.is_personal_epc_offer && Array.isArray(newOffer.target_epc_ids) && newOffer.target_epc_ids.length > 0) {
+      const dispatchChannels = normalizePersonalOfferChannels(requestedSendChannels);
+      const StoreCartLead = require('../../models/india_solarshop_db/store_cart_leads.schema');
+      const matchingLeads = await StoreCartLead.find({
+        epc_id: { $in: newOffer.target_epc_ids },
+        deleted_at: null,
+        status: { $nin: ['order_converted', 'lost'] }
+      }).sort({ created_at: -1 }).lean().catch(() => []);
+
+      const leadByEpc = new Map();
+      matchingLeads.forEach((l) => {
+        const key = String(l.epc_id);
+        if (!leadByEpc.has(key)) leadByEpc.set(key, l);
+      });
+
+      if (!newOffer.source_lead_id && matchingLeads.length > 0) {
+        newOffer.source_lead_id = matchingLeads[0]._id;
+        await OfferMaster.updateOne({ _id: newOffer._id }, { $set: { source_lead_id: matchingLeads[0]._id } }).catch(() => {});
+      }
+
+      const targetEpcDocs = await SolarShopEpcAccount.find({ _id: { $in: newOffer.target_epc_ids } })
+        .select('name company_name whatsapp mobile email')
+        .lean()
+        .catch(() => []);
+      const targetEpcMap = new Map(targetEpcDocs.map((e) => [String(e._id), e]));
+
+      for (const targetEpcId of newOffer.target_epc_ids) {
+        const epcDoc = targetEpcMap.get(String(targetEpcId)) || null;
+        const leadDoc = leadByEpc.get(String(targetEpcId)) || null;
+        const dispatched = await dispatchPersonalOfferNotifications({
+          offer: newOffer,
+          epcId: targetEpcId,
+          leadId: leadDoc?._id || newOffer.source_lead_id || null,
+          targetPhone: epcDoc?.whatsapp || epcDoc?.mobile || leadDoc?.mobile || '',
+          targetEmail: epcDoc?.email || leadDoc?.email || '',
+          recipientName: epcDoc?.company_name || epcDoc?.name || leadDoc?.epc_company || leadDoc?.contact_person || '',
+          send_channels: dispatchChannels
+        });
+        if (!deliveryStatus) deliveryStatus = dispatched.deliveryStatus;
+        if (!whatsappPreview) whatsappPreview = dispatched.whatsappText;
+      }
+
+      const followUpChannel = dispatchChannels.includes('whatsapp') ? 'whatsapp' : (dispatchChannels.includes('email') ? 'email' : 'remark');
+      const discText = newOffer.discount_type === 'percent' ? `${newOffer.discount_value}%` : `₹${newOffer.discount_value}`;
+      await StoreCartLead.updateMany(
+        {
+          epc_id: { $in: newOffer.target_epc_ids },
+          deleted_at: null,
+          status: { $nin: ['order_converted', 'lost'] }
+        },
+        {
+          $set: {
+            status: dispatchChannels.length > 0 ? 'offer_sent' : 'offer_created',
+            last_activity_at: new Date()
+          },
+          $push: {
+            linked_coupons: {
+              offer_id: newOffer._id,
+              coupon_code: newOffer.coupon_code,
+              discount_type: newOffer.discount_type,
+              discount_value: newOffer.discount_value,
+              sent_via: dispatchChannels.length > 0 ? dispatchChannels : ['offers_management'],
+              sent_at: new Date()
+            },
+            followups: {
+              channel: followUpChannel,
+              remarks: `Sent personalized coupon ${newOffer.coupon_code} (${discText}) from Offers Management.${whatsappPreview ? ` Msg: ${whatsappPreview}` : ''}`,
+              created_by: req.user?.name || req.user?.email || 'Admin',
+              created_at: new Date()
+            },
+            activity_history: {
+              event_type: dispatchChannels.length > 0 ? 'offer_sent' : 'offer_created',
+              summary: `Personal coupon ${newOffer.coupon_code} created & linked from Offers Management`,
+              actor: req.user?.name || req.user?.email || 'Admin',
+              timestamp: new Date()
+            }
+          }
+        }
+      ).catch(() => {});
+      syncVersion.bump('cart_leads');
+    }
     syncVersion.bump('coupons');
-    return res.status(201).json({ status: 'success', data: newOffer });
+    return res.status(201).json({
+      status: 'success',
+      data: newOffer,
+      ...(deliveryStatus ? { delivery_status: deliveryStatus, whatsapp_preview: whatsappPreview } : {})
+    });
   } catch (error) {
     console.error("create_offer error:", error);
     return res.status(500).json({ status: 'error', message: error.message });
@@ -506,6 +903,13 @@ const update_offer = async (req, res) => {
 
     if (offerData.status) {
       offerData.is_active = !['disabled', 'draft'].includes(offerData.status);
+    }
+
+    if (offerData.start_date && offerData.end_date) {
+      const conflictCheck = await resolveCouponConflictOrOverride(offerData, req, id);
+      if (conflictCheck.blocked) {
+        return res.status(409).json(conflictCheck.payload);
+      }
     }
     if (offerData.notification_settings !== undefined) {
       const cleanNotif = sanitizeNotificationSettings(offerData.notification_settings);
@@ -605,7 +1009,9 @@ const validate_coupon = async (req, res) => {
       order_subtotal,
       total_qty,
       kit_ids,
-      variant_ids
+      variant_ids,
+      kit_types: req.body?.kit_types || [],
+      capacities: req.body?.capacities || []
     });
 
     if (result.valid && epc_id && mongoose.Types.ObjectId.isValid(String(epc_id)) && result.offer_id) {
@@ -618,6 +1024,28 @@ const validate_coupon = async (req, res) => {
           { _id: result.offer_id },
           { $push: { accepted_history: { epc_id, accepted_at: new Date() } } }
         ).catch(() => {});
+        if (result.is_personal_epc_offer) {
+          try {
+            const epcInfo = await SolarShopEpcAccount.findById(epc_id).select('name email whatsapp').lean().catch(() => null);
+            const { sendAdminNotification } = require('../../services/admin.notification.service');
+            sendAdminNotification({
+              title: `EPC Accepted Coupon: ${result.coupon_code}`,
+              message: `${epcInfo?.name || 'An EPC'} applied coupon ${result.coupon_code} in their cart!`,
+              category: 'epc',
+              priority: 'high',
+              action_url: '/admin-panel/solar-shop/india/order-management-settings/offers?tab=particular_epc',
+              metadata: {
+                alert_type: 'EPC_COUPON_ACCEPTED',
+                epc_id: String(epc_id),
+                epc_name: epcInfo?.name || '',
+                coupon_code: result.coupon_code
+              }
+            }).catch(() => {});
+          } catch {}
+        }
+      }
+      if (result.is_personal_epc_offer) {
+        syncVersion.bump('cart_leads');
       }
       syncVersion.bump('coupons');
     }
@@ -922,10 +1350,7 @@ const get_live_epc_carts = async (req, res) => {
           return true;
         })
         .map((o) => {
-          const eff = computeEffectiveStatus(o);
-          const epcClaims = (o.claim_history || []).filter((ch) => String(ch.epc_id) === String(epc._id));
-          const isClaimed = epcClaims.length > 0 || (o.redeemed_epc_ids || []).map(String).includes(String(epc._id));
-          const epcAccept = (o.accepted_history || []).find((ah) => String(ah.epc_id) === String(epc._id));
+          const st = computeClaimStatus(o, epc._id);
           return {
             _id: o._id,
             offer_name: o.offer_name,
@@ -934,15 +1359,17 @@ const get_live_epc_carts = async (req, res) => {
             discount_value: o.discount_value,
             start_date: o.start_date,
             end_date: o.end_date,
-            effective_status: eff,
-            is_accepted: Boolean(epcAccept),
-            accepted_at: epcAccept?.accepted_at || null,
-            is_claimed: isClaimed,
-            claimed_at: epcClaims[0]?.claimed_at || null,
-            order_number: epcClaims[0]?.order_number || null
+            effective_status: st.effective_status,
+            claim_status: st.claim_status,
+            is_accepted: st.is_accepted,
+            accepted_at: st.accepted_at,
+            is_claimed: st.is_claimed,
+            claimed_at: st.claimed_at,
+            order_number: st.claimed_order_number
           };
         });
 
+      const hasActivePersonalOffer = epcPersonalOffers.some((o) => ['sent', 'accepted'].includes(o.claim_status));
       const cartSubtotal = cartItems.reduce((sum, it) => sum + Number(it.line_total || 0), 0);
 
       rows.push({
@@ -960,6 +1387,7 @@ const get_live_epc_carts = async (req, res) => {
         total_qty: cartItems.reduce((sum, it) => sum + Number(it.qty || 0), 0),
         order_count: epcOrderCount,
         is_rule_eligible: matchesParticularEpcRule(epcOrderCount, activeRule),
+        has_active_personal_offer: hasActivePersonalOffer,
         updated_at: c.updated_at || c.created_at,
         sent_coupons: epcPersonalOffers
       });
@@ -993,29 +1421,17 @@ const get_particular_epc_coupons = async (req, res) => {
     const kitMap = new Map(kits.map((k) => [String(k._id), k]));
 
     const rows = offers.map((o) => {
-      const eff = computeEffectiveStatus(o);
+      const st = computeClaimStatus(o);
       const targetEpcs = (o.target_epc_ids || []).map((id) => epcMap.get(String(id))).filter(Boolean);
       const targetKits = (o.products_applicable || []).map((id) => kitMap.get(String(id))).filter(Boolean);
-      const latestClaim = (o.claim_history || [])[o.claim_history.length - 1] || null;
-      const latestAccept = (o.accepted_history || [])[o.accepted_history.length - 1] || null;
-      const isClaimed = Boolean(latestClaim) || Number(o.total_used_count || 0) > 0;
-      const claimStatus = isClaimed
-        ? 'claimed'
-        : eff === 'expired'
-        ? 'expired'
-        : eff === 'disabled'
-        ? 'disabled'
-        : latestAccept
-        ? 'accepted'
-        : 'sent';
 
       return {
         ...o,
-        effective_status: eff,
-        claim_status: claimStatus,
-        accepted_at: latestAccept?.accepted_at || null,
-        claimed_at: latestClaim?.claimed_at || null,
-        claimed_order_number: latestClaim?.order_number || null,
+        effective_status: st.effective_status,
+        claim_status: st.claim_status,
+        accepted_at: st.accepted_at,
+        claimed_at: st.claimed_at,
+        claimed_order_number: st.claimed_order_number,
         target_epcs: targetEpcs,
         target_kits: targetKits
       };
@@ -1231,7 +1647,7 @@ const get_offer_tab_counts = async (req, res) => {
       OfferMaster.find({
         deleted_at: null,
         is_personal_epc_offer: true
-      }).select('target_epc_ids products_applicable claim_history redeemed_epc_ids').lean(),
+      }).select('target_epc_ids products_applicable status is_active start_date end_date accepted_history claim_history redeemed_epc_ids total_used_count').lean(),
       getActiveParticularEpcRule()
     ]);
 
@@ -1271,10 +1687,9 @@ const get_offer_tab_counts = async (req, res) => {
       const hasMatchingOffer = personalOffers.some((po) => {
         if (!(po.target_epc_ids || []).map(String).includes(uid)) return false;
         const offerKits = (po.products_applicable || []).map(String);
-        if (offerKits.length > 0 && cartKitIds.size > 0) {
-          return offerKits.some((kid) => cartKitIds.has(kid));
-        }
-        return true;
+        const kitMatches = offerKits.length === 0 || cartKitIds.size === 0 || offerKits.some((kid) => cartKitIds.has(kid));
+        if (!kitMatches) return false;
+        return ['sent', 'accepted'].includes(computeClaimStatus(po, uid).claim_status);
       });
       return !hasMatchingOffer;
     }).length;
@@ -1415,6 +1830,41 @@ const delete_profile_question = async (req, res) => {
   }
 };
 
+const check_coupon_conflict = async (req, res) => {
+  try {
+    const conflict = await findOverlappingCouponConflict(req.body || {}, req.body?.exclude_id || null);
+    return res.status(200).json({ success: true, has_conflict: Boolean(conflict), conflicting_offer: conflict });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+const get_coupon_banners = async (req, res) => {
+  try {
+    const isLoggedIn = Boolean(req.user?.account_id || req.user?.id || req.user?._id);
+    const now = new Date();
+    const filter = {
+      deleted_at: null,
+      is_active: true,
+      status: 'active',
+      start_date: { $lte: now },
+      end_date: { $gte: now },
+      'display_settings.display_as_banner': true
+    };
+    if (isLoggedIn) {
+      filter['display_settings.display_inside_epc_login'] = true;
+    } else {
+      filter['display_settings.display_outside_login'] = true;
+    }
+    const banners = await OfferMaster.find(filter)
+      .sort({ 'display_settings.display_priority': 1, priority: 1, created_at: -1 })
+      .lean();
+    return res.status(200).json({ success: true, is_logged_in: isLoggedIn, banners });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
 module.exports = {
   get_offers,
   get_offer_tab_counts,
@@ -1422,12 +1872,18 @@ module.exports = {
   update_offer,
   delete_offer,
   validate_coupon,
+  check_coupon_conflict,
+  get_coupon_banners,
   get_coupon_dashboard_stats,
   evaluateCouponEligibility,
   get_live_epc_carts,
   get_particular_epc_coupons,
   get_particular_epc_rule,
   update_particular_epc_rule,
+  getActiveParticularEpcRule,
+  matchesParticularEpcRule,
+  computeClaimStatus,
+  dispatchPersonalOfferNotifications,
   get_profile_steps,
   update_profile_steps,
   add_profile_question,

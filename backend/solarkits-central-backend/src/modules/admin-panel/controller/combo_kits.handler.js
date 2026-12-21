@@ -6,6 +6,7 @@ const { CompanyWarehouse } = require('../models/company_warehouse_db');
 const { delete_uploaded_files } = require('../utils/upload.files');
 const { sendAdminNotification } = require('../services/admin.notification.service');
 const { getCombinedKitDatasheetData, generateCombinedDatasheetPdf } = require('../utils/datasheet.generator');
+const { cascadeKitLifecycle, getCanonicalComboKits } = require('../services/kit.lifecycle.service');
 
 const parseJSON = (val, defaultVal = []) => {
     if (!val) return defaultVal;
@@ -577,6 +578,10 @@ const update_combo_kit = async (req, res) => {
 
         await existingKit.save();
 
+        if (req.body.is_active === false || req.body.is_active === 'false') {
+            await cascadeKitLifecycle(existingKit._id, { mode: 'deactivate' });
+        }
+
         res.status(200).json({ status: 'success', message: 'Combo Kit updated successfully.', data: existingKit });
     } catch (error) {
         console.error("Error in update_combo_kit:", error);
@@ -603,24 +608,7 @@ const delete_combo_kit = async (req, res) => {
         kit.deleted_at = new Date();
         await kit.save();
 
-        try {
-            const rawDb = mongoose.connection.db;
-            if (rawDb) {
-                await rawDb.collection('pc_combo_kits').updateOne(
-                    { _id: kit._id },
-                    { $set: { deleted_at: kit.deleted_at } }
-                );
-            }
-            const { WarehouseKitActivation } = require('../models/core_db');
-            const { KitDeliveryCostRule, ComboKitWeightMaster } = require('../models/india_solarshop_db');
-            await Promise.allSettled([
-                WarehouseKitActivation.updateMany({ combo_kit_id: kit._id }, { $set: { deleted_at: kit.deleted_at, is_active: false, is_combokit_active: false } }),
-                KitDeliveryCostRule.updateMany({ kit_id: kit._id }, { $set: { deleted_at: kit.deleted_at, is_active: false } }),
-                ComboKitWeightMaster.updateMany({ kit_id: kit._id }, { $set: { deleted_at: kit.deleted_at } }),
-            ]);
-        } catch (e) {
-            console.warn('[delete_combo_kit] Cascade delete warning:', e.message);
-        }
+        await cascadeKitLifecycle(kit._id, { mode: 'delete' });
 
         res.status(200).json({ status: 'success', message: 'Combo Kit deleted successfully.' });
     } catch (error) {
@@ -794,12 +782,7 @@ const get_combo_kits_india = async (req, res) => {
             const activeKitIds = activations.map(a => a.combo_kit_id).filter(Boolean);
             query._id = { $in: activeKitIds };
         }
-        const { WarehouseComboKit: IndiaComboKit } = require('../models/india_solarshop_db');
-        const kitsCore = await ComboKit.find(query).lean();
-        const kitsIndia = await IndiaComboKit.find(query).lean();
-        const kitsMap = new Map();
-        [...kitsCore, ...kitsIndia].forEach(k => kitsMap.set(k._id.toString(), k));
-        const kits = Array.from(kitsMap.values());
+        const kits = await getCanonicalComboKits(query);
 
         // Fetch cross-database references from solarkits_core_db
         const solarKitIds = normalizeObjectIds(kits.map(k => k.solar_kit_id));
@@ -1147,6 +1130,10 @@ const update_combo_kit_india = async (req, res) => {
 
         await existingKit.save();
 
+        if (req.body.is_active === false || req.body.is_active === 'false') {
+            await cascadeKitLifecycle(existingKit._id, { mode: 'deactivate' });
+        }
+
         if (req.body.order_quantities !== undefined || req.body.loose_order_quantities !== undefined || req.body.allow_trial_kit !== undefined || req.body.trial_kit_quantity !== undefined || req.body.trial_kit_max_orders_per_buyer !== undefined) {
             try {
                 const otherModel = existingKit.constructor.modelName === 'pc_combo_kits' ? ComboKitIndia : IndiaComboKit;
@@ -1191,24 +1178,7 @@ const delete_combo_kit_india = async (req, res) => {
         kit.deleted_at = new Date();
         await kit.save();
 
-        try {
-            const rawDb = mongoose.connection.db;
-            if (rawDb) {
-                await rawDb.collection('pc_combo_kits').updateOne(
-                    { _id: kit._id },
-                    { $set: { deleted_at: kit.deleted_at } }
-                );
-            }
-            const { WarehouseKitActivation } = require('../models/core_db');
-            const { KitDeliveryCostRule, ComboKitWeightMaster } = require('../models/india_solarshop_db');
-            await Promise.allSettled([
-                WarehouseKitActivation.updateMany({ combo_kit_id: kit._id }, { $set: { deleted_at: kit.deleted_at, is_active: false, is_combokit_active: false } }),
-                KitDeliveryCostRule.updateMany({ kit_id: kit._id }, { $set: { deleted_at: kit.deleted_at, is_active: false } }),
-                ComboKitWeightMaster.updateMany({ kit_id: kit._id }, { $set: { deleted_at: kit.deleted_at } }),
-            ]);
-        } catch (e) {
-            console.warn('[delete_combo_kit_india] Cascade delete warning:', e.message);
-        }
+        await cascadeKitLifecycle(kit._id, { mode: 'delete' });
 
         res.status(200).json({ status: 'success', message: 'Combo Kit deleted successfully.' });
     } catch (error) {

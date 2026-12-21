@@ -44,6 +44,24 @@ export default function AutomationsPage() {
   const [editingRule, setEditingRule] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [selectedStageInfo, setSelectedStageInfo] = useState(null); // { campaignId, stage }
+  const [stageEpcs, setStageEpcs] = useState([]);
+  const [loadingEpcs, setLoadingEpcs] = useState(false);
+
+  const handleSelectFunnelStage = async (campaignId, stage) => {
+    setSelectedStageInfo({ campaignId, stage });
+    setLoadingEpcs(true);
+    try {
+      const stepOrd = stage.stage_order || 1;
+      const res = await marketingHttp.get(`/automations/pipelines/${campaignId}/step/${stepOrd}/epcs`);
+      setStageEpcs(res?.data?.data || []);
+    } catch (err) {
+      console.error('Failed to fetch stage EPCs:', err);
+      setStageEpcs([]);
+    } finally {
+      setLoadingEpcs(false);
+    }
+  };
 
   const loadAll = async () => {
     try {
@@ -319,7 +337,7 @@ export default function AutomationsPage() {
                     </div>
                   </div>
 
-                  {/* Visual Stage-by-Stage Funnel Breakdown */}
+                  {/* Visual Stage-by-Stage Funnel Breakdown (Left: SVG Funnel, Right: Stage Metrics & Clicked EPC List) */}
                   {isExpanded && (
                     <div className="border-t border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/80 p-5 space-y-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -332,48 +350,146 @@ export default function AutomationsPage() {
                         </span>
                       </div>
 
-                      <div className="space-y-3">
-                        {stages.map((st, sIdx) => {
-                          const widthPct = Math.max(24, Math.round(((st.entered || 0) / maxEntered) * 100));
-                          const isGoalStage = st.channel === 'goal';
-                          const barColor = isGoalStage
-                            ? 'from-emerald-500 to-teal-600'
-                            : sIdx === 0
-                            ? 'from-blue-600 to-indigo-600'
-                            : 'from-amber-500 to-orange-500';
+                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                        {/* Left Column: Interactive SVG Funnel */}
+                        <div className="lg:col-span-5 bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 rounded-2xl p-4">
+                          <div className="text-[11px] font-bold text-slate-500 mb-3">
+                            Click any funnel stage to view EPCs at that step
+                          </div>
+                          <div className="space-y-1.5">
+                            {stages.map((st, sIdx) => {
+                              const totalCount = Math.max(1, stages.length);
+                              const topW = Math.max(38, 100 - sIdx * (52 / totalCount));
+                              const botW = Math.max(28, 100 - (sIdx + 1) * (52 / totalCount));
+                              const isGoalStage = st.channel === 'goal';
+                              const palette = ['#ea580c', '#1e293b', '#2563eb', '#16a34a', '#7c3aed'];
+                              const fill = isGoalStage ? '#16a34a' : palette[sIdx % palette.length];
+                              const isSelected =
+                                selectedStageInfo?.campaignId === camp._id &&
+                                (selectedStageInfo?.stage?.stage_order || sIdx + 1) === (st.stage_order || sIdx + 1);
 
-                          return (
-                            <div key={sIdx} className="space-y-1.5">
-                              <div className="flex flex-col items-center">
-                                <div
-                                  style={{ width: `${widthPct}%` }}
-                                  className={`bg-gradient-to-r ${barColor} text-white rounded-xl px-4 py-2.5 shadow-xs transition-all`}
+                              return (
+                                <button
+                                  key={sIdx}
+                                  type="button"
+                                  onClick={() => handleSelectFunnelStage(camp._id, { ...st, stage_order: st.stage_order || sIdx + 1 })}
+                                  className={`w-full flex items-center gap-3 p-1.5 rounded-xl transition cursor-pointer text-left ${
+                                    isSelected
+                                      ? 'ring-2 ring-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40'
+                                      : 'hover:bg-slate-100 dark:hover:bg-slate-800/60'
+                                  }`}
                                 >
-                                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                                    <div className="font-bold flex items-center gap-2">
-                                      <span>{st.stage_name}</span>
-                                      <span className="px-2 py-0.5 rounded bg-white/20 text-[10px] uppercase">
-                                        {st.channel} • {st.delay_label}
-                                      </span>
+                                  <div className="w-40 shrink-0">
+                                    <svg viewBox="0 0 200 44" className="w-full h-10 drop-shadow-xs">
+                                      <polygon
+                                        points={`${100 - topW},2 ${100 + topW},2 ${100 + botW},42 ${100 - botW},42`}
+                                        fill={fill}
+                                        rx="4"
+                                      />
+                                      <text x="100" y="21" textAnchor="middle" fill="#ffffff" fontSize="12" fontWeight="800">
+                                        {st.conversion_pct ?? 0}%
+                                      </text>
+                                      <text x="100" y="35" textAnchor="middle" fill="#e2e8f0" fontSize="9.5" fontWeight="600">
+                                        {st.entered || 0} EPCs
+                                      </text>
+                                    </svg>
+                                  </div>
+                                  <div className="min-w-0 flex-1">
+                                    <div className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                                      {st.stage_name}
                                     </div>
-                                    <div className="font-black text-sm">
-                                      {st.entered} Leads ({st.conversion_pct}% conv | {st.drop_off_pct}% drop)
+                                    <div className="text-[10px] text-slate-500 flex flex-wrap gap-2 mt-0.5">
+                                      <span>Sent: <strong>{st.sent || 0}</strong></span>
+                                      <span>Clicked: <strong>{st.clicked || 0}</strong></span>
+                                      <span className="text-emerald-600">Goal: <strong>{st.goal_completed_here || 0}</strong></span>
                                     </div>
                                   </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Right Column: Stage Metrics & Live EPC List on Click */}
+                        <div className="lg:col-span-7 space-y-3">
+                          {selectedStageInfo?.campaignId === camp._id ? (
+                            <div className="bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 rounded-2xl p-4 space-y-3">
+                              <div className="flex items-center justify-between gap-2">
+                                <div>
+                                  <div className="text-xs font-extrabold text-slate-800 dark:text-white">
+                                    EPCs at: {selectedStageInfo.stage.stage_name}
+                                  </div>
+                                  <div className="text-[11px] text-slate-500">
+                                    Showing {stageEpcs.length} EPC(s) • Entered: {selectedStageInfo.stage.entered || 0} • Conv: {selectedStageInfo.stage.conversion_pct ?? 0}%
+                                  </div>
                                 </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedStageInfo(null)}
+                                  className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
+                                >
+                                  Show All Stage Metrics
+                                </button>
                               </div>
 
-                              <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 text-[11px] bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700/60 rounded-xl px-3 py-2">
-                                <div><span className="text-slate-400">Entered:</span> <strong>{st.entered}</strong></div>
-                                <div><span className="text-slate-400">At Stage Now:</span> <strong className="text-indigo-600">{st.at_stage_now}</strong></div>
-                                <div><span className="text-slate-400">Waiting Queue:</span> <strong className="text-amber-600">{st.waiting}</strong></div>
-                                <div><span className="text-slate-400">Sent/Dispatched:</span> <strong className="text-blue-600">{st.sent}</strong></div>
-                                <div><span className="text-slate-400">Clicked:</span> <strong>{st.clicked}</strong></div>
-                                <div><span className="text-slate-400">Goal Met Here:</span> <strong className="text-emerald-600">{st.goal_completed_here}</strong></div>
-                              </div>
+                              {loadingEpcs ? (
+                                <div className="py-6 text-center text-xs text-slate-500">Loading EPC list...</div>
+                              ) : stageEpcs.length === 0 ? (
+                                <div className="py-6 text-center text-xs text-slate-500">No EPCs recorded at this stage yet.</div>
+                              ) : (
+                                <div className="max-h-72 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-700 bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700">
+                                  {stageEpcs.map((epc, eIdx) => (
+                                    <div key={epc._id || eIdx} className="px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                                      <div>
+                                        <div className="font-bold text-slate-900 dark:text-white">{epc.name}</div>
+                                        <div className="text-[11px] text-slate-500">
+                                          {epc.email || '—'} {epc.phone ? `• ${epc.phone}` : ''}
+                                        </div>
+                                      </div>
+                                      <div className="flex items-center gap-2 text-[10px]">
+                                        <span className="px-2 py-0.5 rounded-full font-bold bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
+                                          Step {epc.current_step}
+                                        </span>
+                                        <span className={`px-2 py-0.5 rounded-full font-bold uppercase ${
+                                          epc.goal_completed_at || epc.converted_at
+                                            ? 'bg-emerald-100 text-emerald-700'
+                                            : epc.clicked_at
+                                            ? 'bg-blue-100 text-blue-700'
+                                            : 'bg-amber-100 text-amber-700'
+                                        }`}>
+                                          {epc.goal_completed_at || epc.converted_at ? 'Converted' : epc.clicked_at ? 'Clicked' : epc.opened_at ? 'Opened' : epc.status}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
                             </div>
-                          );
-                        })}
+                          ) : (
+                            <div className="space-y-2.5">
+                              {stages.map((st, sIdx) => (
+                                <div
+                                  key={sIdx}
+                                  onClick={() => handleSelectFunnelStage(camp._id, { ...st, stage_order: st.stage_order || sIdx + 1 })}
+                                  className="cursor-pointer bg-slate-50 dark:bg-slate-900/50 hover:bg-slate-100 dark:hover:bg-slate-900 border border-slate-200 dark:border-slate-700/60 rounded-xl px-3.5 py-2.5 transition"
+                                >
+                                  <div className="flex items-center justify-between text-xs font-bold text-slate-800 dark:text-slate-100 mb-1.5">
+                                    <span>{st.stage_name}</span>
+                                    <span className="text-indigo-600 text-[11px]">{st.conversion_pct}% conv • Click for EPCs →</span>
+                                  </div>
+                                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 text-[11px]">
+                                    <div><span className="text-slate-400">Entered:</span> <strong>{st.entered}</strong></div>
+                                    <div><span className="text-slate-400">At Stage:</span> <strong className="text-indigo-600">{st.at_stage_now}</strong></div>
+                                    <div><span className="text-slate-400">Waiting:</span> <strong className="text-amber-600">{st.waiting}</strong></div>
+                                    <div><span className="text-slate-400">Sent:</span> <strong className="text-blue-600">{st.sent}</strong></div>
+                                    <div><span className="text-slate-400">Clicked:</span> <strong>{st.clicked}</strong></div>
+                                    <div><span className="text-slate-400">Goal:</span> <strong className="text-emerald-600">{st.goal_completed_here}</strong></div>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                       </div>
                     </div>
                   )}

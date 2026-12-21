@@ -60,6 +60,7 @@ const WarehouseLooseOrders = lazy(() => import("../pages/solar-shop/loose-orders
 const AdminEpcOrders = lazy(() => import("../pages/solar-shop/epc-orders/AdminEpcOrders"));
 const OrderManagementSettings = lazy(() => import("../pages/solar-shop/order-management-settings/OrderManagementSettings"));
 const OffersManagement = lazy(() => import("../pages/solar-shop/order-management-settings/OffersManagement"));
+const AddToCartLeads = lazy(() => import("../pages/solar-shop/sales-leads/AddToCartLeads"));
 const CheckoutCartSettings = lazy(() => import("../pages/solar-shop/order-management-settings/CheckoutCartSettings"));
 
 const CompanyMargin = lazy(() => import("../pages/solar-shop/company-margin/CompanyMargin"));
@@ -405,6 +406,12 @@ const menus = [
                     name: "Offers Management",
                     icon: <HiCube />,
                     path: "/admin-panel/solar-shop/order-management-settings/offers",
+                    unique_id: "ADM_ORDER_SETTINGS"
+                },
+                {
+                    name: "Add-to-Cart Leads",
+                    icon: <HiCube />,
+                    path: "/admin-panel/solar-shop/sales-leads/add-to-cart",
                     unique_id: "ADM_ORDER_SETTINGS"
                 },
                 {
@@ -1404,6 +1411,26 @@ export default function SolarShopDashboard() {
                                             <PermissionGuard requiredUniqueId="ADM_ORDER_SETTINGS">
                                                 <Suspense fallback={<Loader text="Loading Offers..." />}>
                                                     <OffersManagement />
+                                                </Suspense>
+                                            </PermissionGuard>
+                                        }
+                                    />
+                                    <Route
+                                        path="/:countryName/sales-leads/add-to-cart"
+                                        element={
+                                            <PermissionGuard requiredUniqueId="ADM_ORDER_SETTINGS">
+                                                <Suspense fallback={<Loader text="Loading Cart Leads..." />}>
+                                                    <AddToCartLeads />
+                                                </Suspense>
+                                            </PermissionGuard>
+                                        }
+                                    />
+                                    <Route
+                                        path="/sales-leads/add-to-cart"
+                                        element={
+                                            <PermissionGuard requiredUniqueId="ADM_ORDER_SETTINGS">
+                                                <Suspense fallback={<Loader text="Loading Cart Leads..." />}>
+                                                    <AddToCartLeads />
                                                 </Suspense>
                                             </PermissionGuard>
                                         }

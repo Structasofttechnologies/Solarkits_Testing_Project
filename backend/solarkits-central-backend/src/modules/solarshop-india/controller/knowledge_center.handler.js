@@ -1,5 +1,26 @@
 const KnowledgeCenterVideo = require('../models/india_solarshop_db/knowledge_center_videos.schema');
 
+const deriveThumbnailUrl = (videoUrl, explicitThumb) => {
+  const thumb = String(explicitThumb || '').trim();
+  if (thumb) return thumb;
+  const url = String(videoUrl || '').trim();
+  if (!url) return null;
+
+  const ytMatch = url.match(
+    /(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{6,})/
+  );
+  if (ytMatch && ytMatch[1]) {
+    return `https://i.ytimg.com/vi/${ytMatch[1]}/hqdefault.jpg`;
+  }
+
+  const gdriveMatch = url.match(/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]+)/);
+  if (gdriveMatch && gdriveMatch[1]) {
+    return `https://drive.google.com/thumbnail?id=${gdriveMatch[1]}&sz=w800`;
+  }
+
+  return null;
+};
+
 /**
  * GET /admin-api/knowledge-center/list or /api/india/v1/knowledge-center/list
  */
@@ -64,6 +85,7 @@ exports.list_videos = async (req, res) => {
       ...v,
       id: v._id,
       headline: v.title,
+      thumbnail_url: deriveThumbnailUrl(v.video_url, v.thumbnail_url),
       duration: v.duration_label || "3 mins",
       category_display: v.category_name || v.category || "General",
     }));

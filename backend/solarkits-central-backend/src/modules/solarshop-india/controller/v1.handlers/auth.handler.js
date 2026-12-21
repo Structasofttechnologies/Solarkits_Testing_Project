@@ -958,6 +958,11 @@ const issueEpcLoginSession = async (req, res, account, { includeAliases = false,
             epc_type: account.epc_type || "New EPC",
             status: account.status || "approved",
             company_id: account.company_id,
+            role: account.role || (account.parent_account_id ? "shopper" : "owner"),
+            is_owner: !account.parent_account_id,
+            parent_account_id: account.parent_account_id || null,
+            permissions: Array.isArray(account.permissions) ? account.permissions : [],
+            assigned_districts: Array.isArray(account.assigned_districts) ? account.assigned_districts : [],
             gstin: resolvedGstin,
             is_gstin_active: Boolean(account.is_gstin_active),
             gst_verification_status: account.gst_verification_status || "unverified",
@@ -1512,6 +1517,16 @@ const get_me = async (req, res) => {
             }
         }
 
+        let pendingGstCount = 0;
+        if (user.company_id) {
+            pendingGstCount = await EpcCompanyGst.countDocuments({
+                company_id: user.company_id,
+                verification_status: 'pending_admin',
+                deleted_at: null
+            }).catch(() => 0);
+        }
+        const hasPendingGst = pendingGstCount > 0 || user.gst_verification_status === 'pending_admin';
+
         // ✅ SUCCESS
         return res.json({
             success: true,
@@ -1523,9 +1538,16 @@ const get_me = async (req, res) => {
                 status: user.status || 'approved',
                 whatsapp: user.whatsapp,
                 company_id: user.company_id,
+                role: user.role || (user.parent_account_id ? 'shopper' : 'owner'),
+                is_owner: !user.parent_account_id,
+                parent_account_id: user.parent_account_id || null,
+                permissions: Array.isArray(user.permissions) ? user.permissions : [],
+                assigned_districts: Array.isArray(user.assigned_districts) ? user.assigned_districts : [],
                 gstin: resolvedGstin,
                 is_gstin_active: Boolean(user.is_gstin_active),
                 gst_verification_status: user.gst_verification_status || 'unverified',
+                pending_gst_count: pendingGstCount,
+                has_pending_gst: hasPendingGst,
                 gstNumbers,
                 gstCount,
                 state_name: stateDoc ? stateDoc.name : user.state_name,

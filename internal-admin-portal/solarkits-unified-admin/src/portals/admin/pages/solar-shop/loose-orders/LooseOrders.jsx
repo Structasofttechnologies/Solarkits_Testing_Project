@@ -1369,8 +1369,9 @@ export default function LooseOrders({ moduleUniqueId = "ADM_LOOSE_ORDERS" }) {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2.5">
-                    {/* Confirm Payment Action (if not yet verified/paid) */}
-                    {selectedOrder.payment_status !== "PAID" && (
+                    {/* Confirm Payment Action (only if payment not yet verified/captured and order not delivered/completed/cancelled) */}
+                    {!["PAID", "CAPTURED", "VERIFIED"].includes(String(selectedOrder.payment_status || "").toUpperCase()) &&
+                      !["DELIVERED", "COMPLETED", "CANCELLED"].includes(String(selectedOrder.order_status || selectedOrder.status || "").toUpperCase()) && (
                       <Button
                         variant="primary"
                         size="sm"

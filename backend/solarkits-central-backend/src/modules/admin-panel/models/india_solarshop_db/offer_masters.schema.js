@@ -3,6 +3,10 @@ const { india_solarshop_db: db } = require('../../config/databases');
 
 const schema = new mongoose.Schema({
   offer_name:          { type: String, required: true, trim: true },
+  banner_title:        { type: String, default: '', trim: true },
+  banner_description:  { type: String, default: '', trim: true },
+  reward_range_min:    { type: Number, default: null },
+  reward_range_max:    { type: Number, default: null },
   offer_type:          { type: String, enum: ['discount', 'sales_day', 'bundle', 'coupon', 'welcome_offer', 'profile_completion_coupon', 'welcome_coupon'], required: true },
   discount_type:       { type: String, enum: ['flat', 'percent', 'per_kit'], default: 'flat' },
   discount_value:      { type: Number, required: true },
@@ -13,6 +17,8 @@ const schema = new mongoose.Schema({
   applicable_scope:    { type: String, enum: ['all_kits', 'selected_kits', 'selected_variants'], default: 'all_kits' },
   products_applicable: [{ type: mongoose.Schema.Types.ObjectId, ref: 'pc_combo_kits' }],
   applicable_variants: [{ type: mongoose.Schema.Types.ObjectId, ref: 'combo_kit_variants' }],
+  applicable_kit_types: [{ type: String, trim: true }],
+  applicable_capacities: [{ type: String, trim: true }],
   applicable_bos_offers: [{ type: mongoose.Schema.Types.ObjectId, ref: 'bos_kit_groups' }],
   applicable_clusters: [{ type: mongoose.Schema.Types.ObjectId, ref: 'franchisee_clusters' }],
   applicable_warehouses: [{ type: mongoose.Schema.Types.ObjectId, ref: 'company_warehouses' }],
@@ -32,6 +38,37 @@ const schema = new mongoose.Schema({
   total_used_count:    { type: Number, default: 0 },
   per_user_limit:      { type: Number, default: 1 },
   single_use_per_epc:  { type: Boolean, default: false },
+  single_use_scope:    { type: String, enum: ['none', 'per_epc_per_kit', 'per_epc_per_variant', 'per_order', 'per_offer_global', 'multiple_allowed'], default: 'per_order' },
+  kit_redemption_history: [{
+    epc_id:      { type: mongoose.Schema.Types.ObjectId, ref: 'epc_accounts' },
+    kit_id:      { type: mongoose.Schema.Types.ObjectId, default: null },
+    variant_id:  { type: mongoose.Schema.Types.ObjectId, default: null },
+    order_type:  { type: String, default: 'all' },
+    state_id:    { type: mongoose.Schema.Types.ObjectId, default: null },
+    campaign_id: { type: mongoose.Schema.Types.ObjectId, default: null },
+    order_id:    { type: mongoose.Schema.Types.ObjectId, default: null },
+    redeemed_at: { type: Date, default: Date.now }
+  }],
+  display_settings: {
+    display_outside_login:    { type: Boolean, default: false },
+    display_inside_epc_login: { type: Boolean, default: true },
+    display_as_banner:        { type: Boolean, default: false },
+    display_in_coupon_listing:{ type: Boolean, default: true },
+    banner_desktop_image:     { type: String, default: '' },
+    banner_mobile_image:      { type: String, default: '' },
+    cta_label:                { type: String, default: 'Apply Coupon' },
+    cta_destination:          { type: String, default: '/shop' },
+    display_priority:         { type: Number, default: 10 },
+    display_start_at:         { type: Date, default: null },
+    display_end_at:           { type: Date, default: null }
+  },
+  conflict_override: {
+    overridden:    { type: Boolean, default: false },
+    reason:        { type: String, default: '' },
+    overridden_by: { type: String, default: '' },
+    overridden_at: { type: Date, default: null }
+  },
+  source_lead_id:      { type: mongoose.Schema.Types.ObjectId, ref: 'store_cart_leads', default: null },
   redeemed_epc_ids:    [{ type: mongoose.Schema.Types.ObjectId }],
   user_redemptions:    [{
     user_id:      { type: mongoose.Schema.Types.ObjectId, default: null },
@@ -77,6 +114,11 @@ const schema = new mongoose.Schema({
   accepted_history: [{
     epc_id:      { type: mongoose.Schema.Types.ObjectId, ref: 'epc_accounts' },
     accepted_at: { type: Date, default: Date.now }
+  }],
+  scratched_epcs: [{
+    epc_id:          { type: mongoose.Schema.Types.ObjectId, ref: 'epc_accounts', required: true },
+    revealed_amount: { type: Number, default: 0 },
+    scratched_at:    { type: Date, default: Date.now }
   }],
   deleted_at:          { type: Date, default: null },
   created_at:          { type: Date, default: Date.now }

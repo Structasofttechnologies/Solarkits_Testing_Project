@@ -113,6 +113,9 @@ export default function CartCouponsPanel({
             </div>
             <div>
               <h3 className="font-bold text-sm text-text-primary">Available Offers &amp; Coupons</h3>
+              <p className="text-[10px] text-amber-600 dark:text-amber-400 font-semibold mt-0.5">
+                Only 1 coupon applies per kit type &amp; capacity per purchase.
+              </p>
               <p className="text-[11px] text-text-muted">
                 {personalCoupons.length > 0
                   ? `${personalCoupons.length} special coupon sent for your cart!`

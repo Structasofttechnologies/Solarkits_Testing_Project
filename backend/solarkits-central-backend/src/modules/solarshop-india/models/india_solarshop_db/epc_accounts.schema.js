@@ -55,6 +55,7 @@ const schema = new mongoose.Schema({
   permissions:              [{ type: String, default: 'all' }],
   parent_account_id:        { type: mongoose.Schema.Types.ObjectId, ref: 'epc_accounts', default: null },
   assigned_districts:       [{ type: mongoose.Schema.Types.ObjectId, ref: 'geolocation_level_2' }],
+  assigned_warehouses:      [{ type: mongoose.Schema.Types.ObjectId, ref: 'epc_warehouses' }],
   is_active:                { type: Boolean, default: true },
   last_activity_at:         { type: Date, default: null },
   last_login_at:            { type: Date, default: null },
@@ -83,6 +84,19 @@ const schema = new mongoose.Schema({
     updated_by: { type: String, default: 'EPC' },
     updated_at: { type: Date, default: Date.now },
     summary:    { type: String, default: '' }
+  }],
+  selected_warehouses: [{
+    warehouse_id:   { type: mongoose.Schema.Types.ObjectId, required: true },
+    warehouse_code: { type: String, default: '' },
+    warehouse_name: { type: String, default: '' },
+    warehouse_type: { type: String, default: '' },
+    state_name:     { type: String, default: '' },
+    address:        { type: String, default: '' },
+    pincode:        { type: String, default: '' },
+    manager_name:   { type: String, default: '' },
+    manager_phone:  { type: String, default: '' },
+    manager_email:  { type: String, default: '' },
+    added_at:       { type: Date, default: Date.now }
   }],
 
   deleted_at: { type: Date, default: null },

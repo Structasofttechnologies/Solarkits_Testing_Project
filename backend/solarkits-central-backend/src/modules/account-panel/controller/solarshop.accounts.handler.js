@@ -1508,6 +1508,7 @@ const update_commission_status = async (req, res) => {
         order.cancellation_reason = notes || 'Commission payout failed';
       }
       await order.save();
+      try { require('../../../utils/syncVersion.util').bump(['orders', 'notifications']); } catch {}
 
       // Check or update ResellerWalletLedger
       if (order.reseller_id && commission_status === 'Paid') {

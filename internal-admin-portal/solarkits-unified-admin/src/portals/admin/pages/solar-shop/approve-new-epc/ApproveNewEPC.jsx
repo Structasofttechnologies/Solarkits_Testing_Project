@@ -1,8 +1,9 @@
 // components/ApproveNewEPC.jsx
-import React, { useState, useEffect, lazy, Suspense } from "react";
+import React, { useState, useEffect, useCallback, lazy, Suspense } from "react";
 import axios from "axios";
 import { FaUserCheck, FaGlobe, FaSpinner, FaShieldAlt, FaExclamationTriangle } from "react-icons/fa";
 import { authHeaderObj } from "@/app/authHeader";
+import useSmartAutoRefresh from "../../../../../hooks/useSmartAutoRefresh";
 
 // Lazy load heavy sub-modules on demand to eliminate initial bundle & execution lag
 const ApproveNewEPCIndia = lazy(() => import("./ApproveNewEPCIndia"));
@@ -29,27 +30,30 @@ export default function ApproveNewEPC({ moduleUniqueId = "ADM_APPROVE_EPC", init
     setActiveTab(initialTab);
   }, [initialTab]);
 
-  useEffect(() => {
-    let mounted = true;
-    const checkUrgentGst = async () => {
-      try {
-        const res = await axios.get(
-          `${API_URL}/solarshop/india/epcs/gst-verifications?unique_id=${moduleUniqueId}&req_for=view`,
-          { headers: { ...authHeaderObj() } }
-        );
-        if (mounted && res.data?.status === "success" && res.data?.summary) {
-          setGstSummary(res.data.summary);
-          if (res.data.summary.checkout_urgent_count > 0) {
-            setShowCheckoutPopup(true);
-          }
+  const checkUrgentGst = useCallback(async () => {
+    try {
+      const res = await axios.get(
+        `${API_URL}/solarshop/india/epcs/gst-verifications?unique_id=${moduleUniqueId}&req_for=view`,
+        { headers: { ...authHeaderObj() } }
+      );
+      if (res.data?.status === "success" && res.data?.summary) {
+        setGstSummary(res.data.summary);
+        if (res.data.summary.checkout_urgent_count > 0) {
+          setShowCheckoutPopup(true);
         }
-      } catch (err) {
-        // Silent fallback
       }
-    };
-    checkUrgentGst();
-    return () => { mounted = false; };
+    } catch {
+      // Silent fallback
+    }
   }, [moduleUniqueId]);
+
+  useEffect(() => {
+    checkUrgentGst();
+  }, [checkUrgentGst]);
+
+  useSmartAutoRefresh(["epcs", "kyc", "warehouses", "accounts"], () => {
+    checkUrgentGst();
+  });
 
   return (
     <div className="space-y-6">

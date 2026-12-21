@@ -24,6 +24,7 @@ import {
   FiCreditCard
 } from "react-icons/fi";
 import { useNavigate } from "react-router-dom";
+import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 import { setAlert } from "@/features/alert.slice";
 import Button from "@/Components/Button";
 import Dialog from "@/Components/Dialog";
@@ -82,6 +83,10 @@ export default function EpcTeamUsers() {
   const [loading, setLoading] = useState(true);
   const [users, setUsers] = useState([]);
   const [activatedDistricts, setActivatedDistricts] = useState([]);
+  const [epcOverview, setEpcOverview] = useState({ totals: {}, warehouses: [], staff: [] });
+  const [filterWhId, setFilterWhId] = useState("");
+  const [filterStateId, setFilterStateId] = useState("");
+  const [filterDistrictId, setFilterDistrictId] = useState("");
   const [showAddModal, setShowAddModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
@@ -98,21 +103,25 @@ export default function EpcTeamUsers() {
     role: "shopper",
     permission_preset: "checkout_and_buy",
     permissions: ["can_view_catalog", "can_add_to_cart", "can_checkout", "can_view_orders"],
+    assigned_warehouses: [],
     assigned_districts: [],
     is_active: true,
   });
 
-  // Fetch team users & activated districts
-  const fetchData = async () => {
+  // Fetch team users, activated districts & EPC Admin Overview
+  const fetchData = async (silent = false) => {
     try {
-      setLoading(true);
-      const [usersRes, profileRes] = await Promise.all([
+      if (!silent) setLoading(true);
+      const [usersRes, profileRes, overviewRes] = await Promise.all([
         axiosInstance.get(`${API_URL}/india/v1/shop/epc/users`, {
           withCredentials: true,
         }),
         axiosInstance.get(`${API_URL}/india/v1/shop/epc/profile`, {
           withCredentials: true,
         }),
+        axiosInstance.get(`${API_URL}/india/v1/shop/epc/admin-overview`, {
+          withCredentials: true,
+        }).catch(() => ({ data: null })),
       ]);
 
       if (usersRes.data?.success) {
@@ -121,23 +130,58 @@ export default function EpcTeamUsers() {
       if (profileRes.data?.success) {
         setActivatedDistricts(profileRes.data.activated_districts || []);
       }
+      if (overviewRes?.data?.success) {
+        setEpcOverview({
+          totals: overviewRes.data.totals || {},
+          warehouses: overviewRes.data.warehouses || [],
+          staff: overviewRes.data.staff || [],
+        });
+      }
     } catch (err) {
       console.error("Failed to fetch team users:", err);
-      dispatch(
-        setAlert({
-          type: "error",
-          message:
-            err.response?.data?.message || "Failed to load team users.",
-        })
-      );
+      if (!silent) {
+        dispatch(
+          setAlert({
+            type: "error",
+            message:
+              err.response?.data?.message || "Failed to load team users.",
+          })
+        );
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
     fetchData();
   }, []);
+
+  useSmartAutoRefresh(["epcs", "warehouses", "kyc", "accounts", "kits"], () => {
+    fetchData(true);
+  });
+
+  // Warehouse checkbox toggle (auto-assigns warehouse's district & state)
+  const handleWarehouseToggle = (wh) => {
+    setForm((prev) => {
+      const exists = prev.assigned_warehouses.includes(wh.id);
+      const nextWhs = exists
+        ? prev.assigned_warehouses.filter((id) => id !== wh.id)
+        : [...prev.assigned_warehouses, wh.id];
+      const nextDistricts = Array.from(
+        new Set(
+          (epcOverview.warehouses || [])
+            .filter((w) => nextWhs.includes(w.id) && w.district_id)
+            .map((w) => w.district_id)
+        )
+      );
+      return {
+        ...prev,
+        assigned_warehouses: nextWhs,
+        assigned_districts: nextDistricts.length > 0 ? nextDistricts : prev.assigned_districts,
+      };
+    });
+  };
 
   // District checkbox toggle
   const handleDistrictToggle = (districtId) => {
@@ -212,6 +256,7 @@ export default function EpcTeamUsers() {
       role: "shopper",
       permission_preset: "checkout_and_buy",
       permissions: ["can_view_catalog", "can_add_to_cart", "can_checkout", "can_view_orders"],
+      assigned_warehouses: [],
       assigned_districts: [],
       is_active: true,
     });
@@ -247,6 +292,7 @@ export default function EpcTeamUsers() {
           password: form.password,
           role: form.role,
           permissions: form.permissions,
+          assigned_warehouses: form.assigned_warehouses,
           assigned_districts: form.assigned_districts,
         },
         { withCredentials: true }
@@ -313,6 +359,7 @@ export default function EpcTeamUsers() {
       role: userRole,
       permission_preset: matchedPreset,
       permissions: userPerms,
+      assigned_warehouses: (user.assigned_warehouses || []).map((w) => w.id),
       assigned_districts: (user.assigned_districts || []).map((d) => d.id),
       is_active: user.is_active !== false,
     });
@@ -331,6 +378,7 @@ export default function EpcTeamUsers() {
         whatsapp: form.whatsapp,
         role: form.role,
         permissions: form.permissions,
+        assigned_warehouses: form.assigned_warehouses,
         assigned_districts: form.assigned_districts,
         is_active: form.is_active,
       };
@@ -527,6 +575,127 @@ export default function EpcTeamUsers() {
         </div>
       )}
 
+      {/* ── EPC ADMIN OVERVIEW (WAREHOUSES, STAFF & KITS) ─────────────────── */}
+      {(epcOverview.warehouses || []).length > 0 && (
+        <div className="bg-surface rounded-2xl border border-border p-5 shadow-xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-black text-text-primary uppercase tracking-wider">
+                EPC Admin Overview — Warehouses, Staff &amp; Kits
+              </h2>
+              <p className="text-xs text-text-secondary mt-0.5">
+                Warehouse-wise staff assignments, auto-scoped states/districts, and active kits available per region.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2 text-xs">
+              <select
+                value={filterWhId}
+                onChange={(e) => {
+                  setFilterWhId(e.target.value);
+                  setFilterStateId("");
+                  setFilterDistrictId("");
+                }}
+                className="px-2.5 py-1.5 rounded-xl border border-border bg-surface-hover text-text-primary"
+              >
+                <option value="">All Warehouses ({epcOverview.warehouses.length})</option>
+                {epcOverview.warehouses.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.warehouse_name} ({w.state_name})
+                  </option>
+                ))}
+              </select>
+              <select
+                value={filterStateId}
+                onChange={(e) => {
+                  setFilterStateId(e.target.value);
+                  setFilterDistrictId("");
+                }}
+                className="px-2.5 py-1.5 rounded-xl border border-border bg-surface-hover text-text-primary"
+              >
+                <option value="">All States</option>
+                {Array.from(
+                  new Map(
+                    epcOverview.warehouses
+                      .filter((w) => (!filterWhId || w.id === filterWhId) && w.state_id)
+                      .map((w) => [w.state_id, w.state_name])
+                  ).entries()
+                ).map(([sid, sname]) => (
+                  <option key={sid} value={sid}>{sname}</option>
+                ))}
+              </select>
+              <select
+                value={filterDistrictId}
+                onChange={(e) => setFilterDistrictId(e.target.value)}
+                className="px-2.5 py-1.5 rounded-xl border border-border bg-surface-hover text-text-primary"
+              >
+                <option value="">All Districts</option>
+                {Array.from(
+                  new Map(
+                    epcOverview.warehouses
+                      .filter((w) => (!filterWhId || w.id === filterWhId) && (!filterStateId || w.state_id === filterStateId) && w.district_id)
+                      .map((w) => [w.district_id, w.district_name || w.city])
+                  ).entries()
+                ).map(([did, dname]) => (
+                  <option key={did} value={did}>{dname}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {epcOverview.warehouses
+              .filter((w) => {
+                if (filterWhId && w.id !== filterWhId) return false;
+                if (filterStateId && w.state_id !== filterStateId) return false;
+                if (filterDistrictId && w.district_id !== filterDistrictId) return false;
+                return true;
+              })
+              .map((w) => (
+                <div key={w.id} className="rounded-xl border border-border bg-surface-hover/50 p-4 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-bold text-text-primary">{w.warehouse_name}</h3>
+                      <p className="text-[11px] text-text-secondary">
+                        {w.district_name || w.city}, {w.state_name} {w.pincode ? `• ${w.pincode}` : ""}
+                      </p>
+                    </div>
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                        w.status === "active" && w.gst_verification_status === "verified"
+                          ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/20"
+                          : "bg-amber-500/10 text-amber-600 border-amber-500/20"
+                      }`}
+                    >
+                      {w.status === "active" && w.gst_verification_status === "verified" ? "Active" : "Pending"}
+                    </span>
+                  </div>
+                  <div className="text-xs text-text-secondary flex items-center justify-between border-t border-border/60 pt-2">
+                    <span>Assigned Staff: <strong className="text-text-primary">{w.staff_count}</strong></span>
+                    <span>Active Kits: <strong className="text-primary">{w.kits_count}</strong></span>
+                  </div>
+                  {w.assigned_staff.length > 0 ? (
+                    <div className="flex flex-wrap gap-1">
+                      {w.assigned_staff.map((st) => (
+                        <span key={st.id} className="text-[10px] font-semibold bg-primary/10 text-primary px-2 py-0.5 rounded-md">
+                          {st.name} ({st.role})
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-amber-600 italic">No staff assigned to this warehouse yet</p>
+                  )}
+                  {w.available_kits.length > 0 && (
+                    <div className="text-[10px] text-text-muted truncate">
+                      Kits: {w.available_kits.slice(0, 3).map((k) => k.name).join(", ")}
+                      {w.available_kits.length > 3 ? ` +${w.available_kits.length - 3} more` : ""}
+                    </div>
+                  )}
+                </div>
+              ))}
+          </div>
+        </div>
+      )}
+
       {/* ── TEAM USERS LIST ──────────────────────────────────────────────── */}
       {users.length === 0 ? (
         <div className="bg-surface rounded-2xl border border-dashed border-border p-12 text-center shadow-xs">
@@ -606,6 +775,25 @@ export default function EpcTeamUsers() {
                       <span>+91 {u.whatsapp}</span>
                     </div>
                   </div>
+
+                  {/* Assigned Warehouses */}
+                  {u.assigned_warehouses && u.assigned_warehouses.length > 0 && (
+                    <div>
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-text-muted block mb-1.5">
+                        Assigned Warehouses:
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {u.assigned_warehouses.map((wh) => (
+                          <span
+                            key={wh.id}
+                            className="inline-flex items-center gap-1 text-[11px] font-bold bg-indigo-500/10 text-indigo-600 px-2.5 py-0.5 rounded-lg border border-indigo-500/20"
+                          >
+                            {wh.warehouse_name} ({wh.district_name || wh.state_name})
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Assigned Districts */}
                   <div>
@@ -904,6 +1092,46 @@ export default function EpcTeamUsers() {
             </div>
           </div>
 
+          {/* ── WAREHOUSE-WISE STAFF ASSIGNMENT (AUTO-SCOPES STATE & DISTRICT) ── */}
+          {(epcOverview.warehouses || []).length > 0 && (
+            <div className="pt-2 border-t border-border">
+              <label className="text-xs font-black text-text-primary uppercase tracking-wider block">
+                Assign Warehouses (Auto-Assigns State &amp; District)
+              </label>
+              <p className="text-[11px] text-text-muted mt-0.5 mb-2">
+                Selecting a warehouse automatically grants the staff member access to that warehouse&apos;s state and district.
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-40 overflow-y-auto p-1 border border-border rounded-xl bg-surface-hover/40">
+                {epcOverview.warehouses.map((wh) => {
+                  const isChecked = form.assigned_warehouses.includes(wh.id);
+                  return (
+                    <label
+                      key={wh.id}
+                      className={`flex items-center gap-2.5 p-2.5 rounded-lg border cursor-pointer transition-colors ${
+                        isChecked
+                          ? "bg-indigo-500/10 border-indigo-500/30 text-indigo-700 font-bold"
+                          : "bg-surface border-border text-text-secondary hover:bg-surface-hover"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={() => handleWarehouseToggle(wh)}
+                        className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500"
+                      />
+                      <div className="text-xs truncate">
+                        <span className="font-bold block truncate">{wh.warehouse_name}</span>
+                        <span className="text-[10px] text-text-muted block">
+                          {wh.district_name || wh.city}, {wh.state_name}
+                        </span>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* ── DISTRICT ACTIVATION / ASSIGNMENT SECTION ────────────────── */}
           <div className="pt-2 border-t border-border">
             <div className="flex items-center justify-between mb-2">
@@ -1185,6 +1413,39 @@ export default function EpcTeamUsers() {
           </div>
 
           {/* Districts Checkbox */}
+          {(epcOverview.warehouses || []).length > 0 && (
+            <div className="pt-2 border-t border-border">
+              <label className="text-xs font-black text-text-primary uppercase tracking-wider block mb-1.5">
+                Assigned Warehouses (Auto-Assigns State &amp; District)
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-36 overflow-y-auto p-1 border border-border rounded-xl bg-surface-hover/40">
+                {epcOverview.warehouses.map((wh) => {
+                  const isChecked = form.assigned_warehouses.includes(wh.id);
+                  return (
+                    <label
+                      key={wh.id}
+                      className={`flex items-center gap-2.5 p-2 rounded-lg border cursor-pointer transition-colors ${
+                        isChecked
+                          ? "bg-indigo-500/10 border-indigo-500/30 text-indigo-700 font-bold"
+                          : "bg-surface border-border text-text-secondary hover:bg-surface-hover"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={() => handleWarehouseToggle(wh)}
+                        className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500"
+                      />
+                      <span className="text-xs truncate">
+                        {wh.warehouse_name} ({wh.district_name || wh.state_name})
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="pt-2 border-t border-border">
             <div className="flex items-center justify-between mb-2">
               <label className="text-xs font-black text-text-primary uppercase tracking-wider block">

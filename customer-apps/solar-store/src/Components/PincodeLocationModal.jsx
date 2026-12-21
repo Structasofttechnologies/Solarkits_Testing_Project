@@ -62,6 +62,127 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
   const [districtsList, setDistrictsList] = useState([]);
   const [manualState, setManualState] = useState(selectedState?.id || selectedState?._id || "");
   const [manualDistrict, setManualDistrict] = useState(selectedDistrict?.id || selectedDistrict?._id || "");
+  const [districtPincodes, setDistrictPincodes] = useState([]);
+  const [loadingDistrictPincodes, setLoadingDistrictPincodes] = useState(false);
+  const [detectingIp, setDetectingIp] = useState(false);
+
+  // Keep modal inputs synced with Redux location (especially after IP auto-detect)
+  useEffect(() => {
+    if (!isOpen) return;
+    const stId = selectedState?.id || selectedState?._id || "";
+    const dtId = selectedDistrict?.id || selectedDistrict?._id || "";
+    if (stId) setManualState(stId);
+    if (dtId) setManualDistrict(dtId);
+    if (selectedPincode) {
+      setPincodeInput(selectedPincode);
+      handleCheckPincode(selectedPincode, { silentIfMissing: true });
+    }
+  }, [isOpen, selectedState?.id, selectedState?._id, selectedDistrict?.id, selectedDistrict?._id, selectedPincode]);
+
+  // Fetch pincodes scoped strictly to the active/selected district (e.g., only Rajkot pincodes for Rajkot)
+  const activeDistrictIdForPins =
+    (activeTab === "state_district" ? manualDistrict : "") ||
+    pincodeResult?.district?.id ||
+    pincodeResult?.district?._id ||
+    selectedDistrict?.id ||
+    selectedDistrict?._id ||
+    "";
+  const activeDistrictNameForPins =
+    (activeTab === "state_district"
+      ? districtsList.find((d) => (d.id || d._id) === manualDistrict)?.name
+      : "") ||
+    pincodeResult?.district?.name ||
+    selectedDistrict?.name ||
+    "";
+
+  useEffect(() => {
+    if (!isOpen || !activeDistrictIdForPins) {
+      setDistrictPincodes([]);
+      return;
+    }
+    let cancelled = false;
+    setLoadingDistrictPincodes(true);
+    axios
+      .get(`${apiBase}/india/v1/geo/district-pincodes`, {
+        params: { district_id: activeDistrictIdForPins },
+        withCredentials: true,
+      })
+      .then((res) => {
+        if (cancelled) return;
+        const pins = (res.data?.pincodes || [])
+          .map((p) => (typeof p === "string" ? p : p?.pincode))
+          .filter(Boolean);
+        setDistrictPincodes(Array.from(new Set(pins)));
+      })
+      .catch(() => {
+        if (!cancelled) setDistrictPincodes([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingDistrictPincodes(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, activeDistrictIdForPins, apiBase]);
+
+  // Explicit Auto-Fetch Location from IP Address
+  const handleAutoDetectIp = async () => {
+    setDetectingIp(true);
+    setPincodeError("");
+    try {
+      const res = await axios.get(`${apiBase}/india/v1/geo/ip-location`, { withCredentials: true });
+      const data = res.data;
+      if (data?.success && data?.state && data?.district) {
+        const stObj = {
+          id: data.state.id || data.state._id,
+          _id: data.state.id || data.state._id,
+          name: data.state.name,
+        };
+        const dtObj = {
+          id: data.district.id || data.district._id,
+          _id: data.district.id || data.district._id,
+          name: data.district.name,
+          state_id: stObj.id,
+        };
+        const pin = data.pincode || "";
+        setManualState(stObj.id);
+        setManualDistrict(dtObj.id);
+        if (pin) {
+          setPincodeInput(pin);
+          setPincodeResult({
+            success: true,
+            pincode: pin,
+            state: stObj,
+            district: dtObj,
+          });
+        }
+        dispatch(
+          setSelectedLocation({
+            selectedState: stObj,
+            selectedDistrict: dtObj,
+            selectedPincode: pin || null,
+            source: "ip",
+          })
+        );
+        if (dtObj.id) {
+          dispatch(getAvailableKitData({ districtId: dtObj.id, stateId: stObj.id }));
+          dispatch(fetchLiveInventory({ districtId: dtObj.id }));
+        }
+        dispatch(
+          setAlert({
+            type: "success",
+            message: `IP Location detected: ${pin ? `${pin} - ` : ""}${dtObj.name}, ${stObj.name}`,
+          })
+        );
+      } else {
+        setPincodeError("Could not auto-detect location from IP. Please enter Pincode or select State & District.");
+      }
+    } catch {
+      setPincodeError("IP location detection failed. Please enter Pincode or select State & District.");
+    } finally {
+      setDetectingIp(false);
+    }
+  };
 
   // Load States for manual tab (scoped to GST-registered states for EPC users)
   useEffect(() => {
@@ -108,16 +229,18 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
   }, [manualState, apiBase]);
 
   // Fast Pincode Lookup Handler
-  const handleCheckPincode = async (pinToTest) => {
+  const handleCheckPincode = async (pinToTest, opts = {}) => {
     const pin = (pinToTest || pincodeInput || "").trim();
     if (!pin || pin.length < 3) {
-      setPincodeError("Please enter at least 3 digits of your pincode.");
+      if (!opts.silentIfMissing) {
+        setPincodeError("Please enter at least 3 digits of your pincode.");
+      }
       return;
     }
 
     setCheckingPin(true);
     setPincodeError("");
-    setPincodeResult(null);
+    if (!opts.silentIfMissing) setPincodeResult(null);
 
     try {
       const res = await axios.get(`${apiBase}/india/v1/geo/pincode-lookup`, {
@@ -141,14 +264,21 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
           }
         }
         setPincodeResult(res.data);
-      } else {
+        // Auto-sync State & District dropdowns to the matched pincode's State & District
+        const stId = res.data.state?.id || res.data.state?._id;
+        const dtId = res.data.district?.id || res.data.district?._id;
+        if (stId) setManualState(stId);
+        if (dtId) setManualDistrict(dtId);
+      } else if (!opts.silentIfMissing) {
         setPincodeError(res.data?.message || `Pincode ${pin} not found in database.`);
       }
     } catch (err) {
       console.warn("Pincode lookup failed:", err);
-      setPincodeError(
-        err.response?.data?.message || `Pincode ${pin} is not in our direct database. Please pick your State & District manually.`
-      );
+      if (!opts.silentIfMissing) {
+        setPincodeError(
+          err.response?.data?.message || `Pincode ${pin} is not in our direct database. Please pick your State & District manually.`
+        );
+      }
     } finally {
       setCheckingPin(false);
     }
@@ -223,12 +353,17 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
       return;
     }
 
+    const matchedPinForDistrict =
+      pincodeInput && districtPincodes.includes(pincodeInput)
+        ? pincodeInput
+        : districtPincodes[0] || null;
+
     localStorage.setItem("userLocationConfigured", "true");
     dispatch(
       setSelectedLocation({
         selectedState: foundState,
         selectedDistrict: foundDist,
-        selectedPincode: null,
+        selectedPincode: matchedPinForDistrict,
         source: "manual",
       })
     );
@@ -266,12 +401,23 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
       size="md"
     >
       <div className="space-y-5">
-        {/* Notice Info */}
-        <div className="p-3 bg-primary-50 dark:bg-primary-950/40 border border-primary-200 dark:border-primary-800 rounded-xl flex items-start gap-2.5">
-          <FiMapPin className="text-primary-600 dark:text-primary-400 mt-0.5 shrink-0 text-base" />
-          <p className="text-xs text-text-secondary leading-relaxed">
-            Enter your <strong>6-digit Pincode</strong> to view available solar combo kits and <strong>top-ranked Best Seller kits</strong> for your area.
-          </p>
+        {/* Notice Info + Auto-Detect IP Button */}
+        <div className="p-3 bg-primary-50 dark:bg-primary-950/40 border border-primary-200 dark:border-primary-800 rounded-xl flex items-center justify-between gap-2.5">
+          <div className="flex items-start gap-2.5">
+            <FiMapPin className="text-primary-600 dark:text-primary-400 mt-0.5 shrink-0 text-base" />
+            <p className="text-xs text-text-secondary leading-relaxed">
+              Enter your <strong>6-digit Pincode</strong> or auto-detect from IP to auto-select your <strong>District &amp; State</strong>.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleAutoDetectIp}
+            disabled={detectingIp}
+            className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-primary text-white text-[11px] font-bold hover:bg-primary-600 disabled:opacity-60 cursor-pointer"
+          >
+            <FiNavigation size={12} />
+            {detectingIp ? "Detecting..." : "Auto-Fetch IP"}
+          </button>
         </div>
 
         {/* Tab Toggle */}
@@ -389,6 +535,39 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
               </div>
             )}
 
+            {/* District-Scoped Pincodes (e.g., only Rajkot pincodes when Rajkot is detected/selected) */}
+            {activeDistrictNameForPins && (loadingDistrictPincodes || districtPincodes.length > 0) && (
+              <div className="p-3 rounded-xl bg-surface-hover/60 border border-border space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-text-primary">
+                    Pincodes in {activeDistrictNameForPins} ({districtPincodes.length})
+                  </span>
+                  {loadingDistrictPincodes && (
+                    <span className="text-[10px] text-text-muted">Loading...</span>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                  {districtPincodes.slice(0, 20).map((pin) => (
+                    <button
+                      key={pin}
+                      type="button"
+                      onClick={() => {
+                        setPincodeInput(pin);
+                        handleCheckPincode(pin);
+                      }}
+                      className={`px-2 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                        pincodeInput === pin
+                          ? "bg-primary text-white border-primary"
+                          : "bg-surface text-text-secondary border-border hover:border-primary/50 hover:text-text-primary"
+                      }`}
+                    >
+                      {pin} — {activeDistrictNameForPins}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
           </div>
         )}
 
@@ -451,6 +630,39 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
             >
               Set Location & Filter Kits
             </Button>
+            {/* District-Scoped Pincodes (e.g., only Rajkot pincodes when Rajkot is detected/selected) */}
+            {activeDistrictNameForPins && (loadingDistrictPincodes || districtPincodes.length > 0) && (
+              <div className="p-3 rounded-xl bg-surface-hover/60 border border-border space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-text-primary">
+                    Pincodes in {activeDistrictNameForPins} ({districtPincodes.length})
+                  </span>
+                  {loadingDistrictPincodes && (
+                    <span className="text-[10px] text-text-muted">Loading...</span>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                  {districtPincodes.slice(0, 20).map((pin) => (
+                    <button
+                      key={pin}
+                      type="button"
+                      onClick={() => {
+                        setPincodeInput(pin);
+                        handleCheckPincode(pin);
+                      }}
+                      className={`px-2 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                        pincodeInput === pin
+                          ? "bg-primary text-white border-primary"
+                          : "bg-surface text-text-secondary border-border hover:border-primary/50 hover:text-text-primary"
+                      }`}
+                    >
+                      {pin} — {activeDistrictNameForPins}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
           </div>
         )}
 

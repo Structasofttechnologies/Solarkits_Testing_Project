@@ -625,6 +625,9 @@ const schema = new mongoose.Schema(
 );
 
 schema.index({ franchisee_id: 1, status: 1, created_at: -1 });
+schema.index({ epc_id: 1, parent_po_id: 1, deleted_at: 1, created_at: -1 });
+schema.index({ 'items.epc_allocations.epc_buyer_id': 1, parent_po_id: 1, deleted_at: 1 });
+schema.index({ parent_po_id: 1, deleted_at: 1, created_at: -1 });
 schema.index({ plan_id: 1, status: 1 });
 schema.index({ state_id: 1, status: 1 });
 schema.index({ district_id: 1, status: 1 });

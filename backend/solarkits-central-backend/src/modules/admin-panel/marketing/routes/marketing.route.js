@@ -120,6 +120,7 @@ router.put('/platform-config', controller.updatePlatformConfig);
 router.get('/automations', controller.getAutomations);
 router.put('/automations', controller.updateAutomations);
 router.get('/automations/pipelines', controller.getAutomationPipelines);
+router.get('/automations/pipelines/:campaignId/step/:stepOrder/epcs', controller.getAutomationStepEpcs);
 
 router.get('/notifications-config', controller.getNotificationsConfig);
 router.put('/notifications-config', controller.updateNotificationsConfig);

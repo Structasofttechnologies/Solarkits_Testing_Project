@@ -101,9 +101,16 @@ export default function ParticularEpcCouponsTab({
         ? `Range: 0 to ${rule.order_count} Order${rule.order_count === 1 ? "" : "s"}`
         : `Exact: ${rule.order_count} Order${rule.order_count === 1 ? "" : "s"} only`;
 
+  const awaitingCarts = liveCarts.filter((r) => {
+    if (typeof r.has_active_personal_offer === "boolean") {
+      return !r.has_active_personal_offer;
+    }
+    return !(r.sent_coupons || []).some((o) => ["sent", "accepted"].includes(o.claim_status));
+  });
+
   const kpis = {
     inCart: liveCarts.length,
-    awaitingOffer: liveCarts.filter((r) => !(r.sent_coupons || []).length).length,
+    awaitingOffer: awaitingCarts.length,
     sentPending: issuedCoupons.filter((c) => c.claim_status === "sent").length,
     appliedAccepted: issuedCoupons.filter((c) => c.claim_status === "accepted").length,
     orderedClaimed: issuedCoupons.filter((c) => c.claim_status === "claimed").length
@@ -133,10 +140,10 @@ export default function ParticularEpcCouponsTab({
           <div>
             <h3 className="font-bold text-text-primary flex items-center gap-2">
               <FaShoppingCart className="text-primary" />
-              Live EPCs with Kits in Cart ({liveCarts.length})
+              Live EPCs with Kits in Cart ({awaitingCarts.length})
             </h3>
             <p className="text-xs text-text-secondary mt-0.5">
-              EPCs matching the active order-count rule ({ruleSummaryText}) appear here automatically.
+              EPCs awaiting a personal offer ({ruleSummaryText}) appear here. Once an offer is sent, they move to the Issued list below until expired or claimed.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -250,14 +257,16 @@ export default function ParticularEpcCouponsTab({
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {liveCarts.length === 0 ? (
+                {awaitingCarts.length === 0 ? (
                   <tr>
                     <td colSpan="7" className="text-center py-8 text-text-secondary">
-                      No EPCs currently have items in their cart matching the selected filters and eligibility rule.
+                      {liveCarts.length > 0
+                        ? "All eligible EPC carts already have an active offer sent (see Issued Particular EPC Coupons below)."
+                        : "No EPCs currently have items in their cart matching the selected filters and eligibility rule."}
                     </td>
                   </tr>
                 ) : (
-                  liveCarts.map((row) => {
+                  awaitingCarts.map((row) => {
                     const latestOffer = row.sent_coupons?.[0] || null;
                     return (
                       <tr key={row.epc_id} className="hover:bg-surface-hover/50 transition-colors">
@@ -305,34 +314,29 @@ export default function ParticularEpcCouponsTab({
                             <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">
                               Awaiting Offer
                             </span>
-                          ) : latestOffer.is_claimed ? (
+                          ) : latestOffer.claim_status === "claimed" || latestOffer.is_claimed ? (
                             <div className="space-y-0.5">
                               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700">
-                                <FaCheckCircle size={10} /> Order Placed / Claimed ({latestOffer.coupon_code})
+                                <FaCheckCircle size={10} /> Previous Claimed ({latestOffer.coupon_code})
                               </span>
                               <div className="text-[11px] text-text-muted">
                                 {latestOffer.claimed_at ? new Date(latestOffer.claimed_at).toLocaleString() : ""}
                                 {latestOffer.order_number ? ` • #${latestOffer.order_number}` : ""}
                               </div>
                             </div>
-                          ) : latestOffer.is_accepted ? (
+                          ) : latestOffer.claim_status === "expired" || latestOffer.claim_status === "disabled" ? (
                             <div className="space-y-0.5">
-                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-purple-100 text-purple-700">
-                                <FaCheckCircle size={10} /> Accepted by EPC ({latestOffer.coupon_code})
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-700">
+                                <FaTimesCircle size={10} /> Previous {latestOffer.claim_status === "disabled" ? "Disabled" : "Expired"} ({latestOffer.coupon_code})
                               </span>
                               <div className="text-[11px] text-text-muted">
-                                Accepted: {latestOffer.accepted_at ? new Date(latestOffer.accepted_at).toLocaleString() : "In Cart"}
+                                Ready for a new offer
                               </div>
                             </div>
                           ) : (
-                            <div className="space-y-0.5">
-                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-700">
-                                <FaClock size={10} /> Sent ({latestOffer.coupon_code})
-                              </span>
-                              <div className="text-[11px] text-text-muted">
-                                Valid till {latestOffer.end_date ? new Date(latestOffer.end_date).toLocaleDateString() : "—"}
-                              </div>
-                            </div>
+                            <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">
+                              Awaiting Offer
+                            </span>
                           )}
                         </td>
                         <td className="px-5 py-3.5 text-right">
@@ -439,10 +443,19 @@ export default function ParticularEpcCouponsTab({
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-700">
                           <FaTimesCircle size={10} /> Expired
                         </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-700">
-                          <FaClock size={10} /> Sent (Pending Claim)
+                      ) : c.claim_status === "disabled" ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600">
+                          <FaTimesCircle size={10} /> Disabled
                         </span>
+                      ) : (
+                        <div>
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-700">
+                            <FaClock size={10} /> Sent (Waiting for EPC Accept)
+                          </span>
+                          <div className="text-[11px] text-text-muted mt-0.5">
+                            Pending claim in cart / checkout
+                          </div>
+                        </div>
                       )}
                     </td>
                   </tr>

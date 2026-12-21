@@ -11,9 +11,11 @@ import {
   FaMapMarkedAlt,
   FaSyncAlt,
   FaExclamationTriangle,
+  FaWarehouse,
 } from "react-icons/fa";
 import { setAlert } from "@/features/alert.slice";
 import { authHeaderObj } from "@/app/authHeader";
+import useSmartAutoRefresh from "../../../../../hooks/useSmartAutoRefresh";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
@@ -33,6 +35,11 @@ const CONTEXT_BADGE = {
     icon: FaMapMarkedAlt,
     cls: "bg-indigo-100 text-indigo-800 border-indigo-300",
   },
+  multi_state_warehouse: {
+    label: "Multi-State Warehouse",
+    icon: FaWarehouse,
+    cls: "bg-amber-100 text-amber-800 border-amber-300",
+  },
 };
 
 export default function PendingGstVerifications({
@@ -46,13 +53,14 @@ export default function PendingGstVerifications({
     checkout_urgent_count: 0,
     signup_count: 0,
     multi_state_count: 0,
+    multi_state_warehouse_count: 0,
   });
   const [contextFilter, setContextFilter] = useState("all");
   const [loading, setLoading] = useState(true);
   const [processingKey, setProcessingKey] = useState(null);
 
-  const fetchPending = useCallback(async () => {
-    setLoading(true);
+  const fetchPending = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await axios.get(
         `${API_URL}/solarshop/india/epcs/gst-verifications?unique_id=${moduleUniqueId}&req_for=view&context=${contextFilter}`,
@@ -65,27 +73,34 @@ export default function PendingGstVerifications({
           checkout_urgent_count: 0,
           signup_count: 0,
           multi_state_count: 0,
+          multi_state_warehouse_count: 0,
         };
         setSummary(sum);
         if (onSummaryChange) onSummaryChange(sum);
       }
     } catch (err) {
-      dispatch(
-        setAlert({
-          type: "error",
-          message:
-            err.response?.data?.message ||
-            "Failed to load pending GST verifications.",
-        })
-      );
+      if (!silent) {
+        dispatch(
+          setAlert({
+            type: "error",
+            message:
+              err.response?.data?.message ||
+              "Failed to load pending GST verifications.",
+          })
+        );
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [moduleUniqueId, contextFilter, dispatch, onSummaryChange]);
 
   useEffect(() => {
-    fetchPending();
+    fetchPending(false);
   }, [fetchPending]);
+
+  useSmartAutoRefresh(["epcs", "kyc", "warehouses", "accounts"], () => {
+    fetchPending(true);
+  });
 
   const handleAction = async (item, action) => {
     const key = `${item.target_type}_${item.target_id}`;
@@ -107,7 +122,8 @@ export default function PendingGstVerifications({
             message: res.data.message || `GSTIN ${action}d successfully.`,
           })
         );
-        fetchPending();
+        fetchPending(true);
+        window.dispatchEvent(new Event("sidebar-counts-refresh"));
       }
     } catch (err) {
       dispatch(
@@ -165,6 +181,10 @@ export default function PendingGstVerifications({
               id: "multi_state_profile",
               label: `Multi-State (${summary.multi_state_count})`,
             },
+            {
+              id: "multi_state_warehouse",
+              label: `Warehouses (${summary.multi_state_warehouse_count || 0})`,
+            },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -185,7 +205,7 @@ export default function PendingGstVerifications({
 
         <button
           type="button"
-          onClick={fetchPending}
+          onClick={() => fetchPending(false)}
           disabled={loading}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-border text-xs font-bold text-text-secondary hover:text-primary cursor-pointer"
         >
@@ -242,17 +262,33 @@ export default function PendingGstVerifications({
                       }`}
                     >
                       <td className="py-3 px-4">
-                        <span
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border ${ctxMeta.cls}`}
-                        >
-                          <CtxIcon className="text-[11px]" />
-                          {ctxMeta.label}
-                        </span>
+                        <div className="flex flex-col items-start gap-1">
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border ${ctxMeta.cls}`}
+                          >
+                            <CtxIcon className="text-[11px]" />
+                            {ctxMeta.label}
+                          </span>
+                          {(item.is_multi_state_epc || item.target_type === "warehouse_gst") && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-purple-100 text-purple-800 border border-purple-200">
+                              {item.is_multi_state_epc ? "Multi-State EPC" : "Warehouse GST"}
+                              {item.primary_state_name && item.primary_state_name !== item.state_name
+                                ? ` • 1st: ${item.primary_state_name} → ${item.state_name}`
+                                : ""}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3 px-4">
                         <div className="font-bold text-text-primary">
                           {item.epc_name}
                         </div>
+                        {item.warehouse_name && (
+                          <div className="text-xs font-semibold text-amber-700">
+                            Warehouse: {item.warehouse_name}
+                            {item.district_name ? ` (${item.district_name})` : ""}
+                          </div>
+                        )}
                         {item.legal_name && (
                           <div className="text-xs text-text-secondary">
                             Legal: {item.legal_name}

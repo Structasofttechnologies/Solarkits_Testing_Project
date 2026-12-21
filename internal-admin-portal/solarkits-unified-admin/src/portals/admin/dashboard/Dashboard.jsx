@@ -362,6 +362,12 @@ const menus = [
           icon: <FaBullhorn />,
           path: "/admin-panel/settings/marketing-purposes",
           unique_id: "00000000"
+        },
+        {
+          name: "Profile Completion Settings",
+          icon: <FaUserShield />,
+          path: "/admin-panel/settings/profile-completion",
+          unique_id: "00000000"
         }
       ],
     },
