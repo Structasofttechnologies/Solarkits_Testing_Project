@@ -130,3 +130,9 @@ export const getSeoSyncLogs = async (params = {}) => {
   const res = await axios.get(seoUrl("/integrations/logs"), { ...config(), params });
   return res.data;
 };
+
+// PageSpeed / Core Web Vitals
+export const getSeoPageSpeed = async (params = {}) => {
+  const res = await axios.get(seoUrl("/pagespeed"), { ...config(), params });
+  return res.data;
+};
