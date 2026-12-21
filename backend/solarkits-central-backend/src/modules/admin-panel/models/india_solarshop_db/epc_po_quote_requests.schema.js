@@ -111,6 +111,10 @@ const schema = new mongoose.Schema(
     converted_fpo_order_id: { type: mongoose.Schema.Types.ObjectId, ref: 'fpo_orders', default: null },
     converted_po_number: { type: String, default: null },
 
+    wants_trial_kit: { type: Boolean, default: false },
+    linked_trial_order_id: { type: mongoose.Schema.Types.ObjectId, ref: 'trial_kit_orders', default: null },
+    linked_trial_order_number: { type: String, default: null },
+
     revision_count: { type: Number, default: 0 },
     revisions: [revisionSchema],
 

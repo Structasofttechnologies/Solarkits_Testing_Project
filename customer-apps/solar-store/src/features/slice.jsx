@@ -505,6 +505,9 @@ const slice = createSlice({
           qty: requestedQty,
           is_trial_kit: isTrialKit,
           trial_kit_quantity: isTrialKit ? (payload?.trial_kit_quantity || requestedQty) : null,
+          trial_source_order_type: isTrialKit ? (payload?.trial_source_order_type || null) : null,
+          linked_po_quote_request_id: isTrialKit ? (payload?.linked_po_quote_request_id || null) : null,
+          order_type: isTrialKit ? 'trial_order' : (payload?.order_type || null),
           future_intent: isTrialKit ? (payload?.future_intent || null) : null,
           delivery_cost: deliveryCost,
           delivery_pincode: deliveryPincode,
@@ -552,6 +555,15 @@ const slice = createSlice({
         if (exists) {
           if (payload?.future_intent) {
             exists.future_intent = payload.future_intent;
+          }
+          if (payload?.trial_source_order_type) {
+            exists.trial_source_order_type = payload.trial_source_order_type;
+          }
+          if (payload?.linked_po_quote_request_id) {
+            exists.linked_po_quote_request_id = payload.linked_po_quote_request_id;
+          }
+          if (payload?.order_type && !exists.is_trial_kit) {
+            exists.order_type = payload.order_type;
           }
           if (replaceQty) {
             exists.qty = requestedQty;
@@ -740,6 +752,15 @@ const slice = createSlice({
         if (exists) {
           if (payload?.future_intent) {
             exists.future_intent = payload.future_intent;
+          }
+          if (payload?.trial_source_order_type) {
+            exists.trial_source_order_type = payload.trial_source_order_type;
+          }
+          if (payload?.linked_po_quote_request_id) {
+            exists.linked_po_quote_request_id = payload.linked_po_quote_request_id;
+          }
+          if (payload?.order_type && !exists.is_trial_kit) {
+            exists.order_type = payload.order_type;
           }
           if (replaceQty) {
             // Directly set the qty (used when switching between order quantity tiers)

@@ -133,24 +133,28 @@ export default function ProtectedRoutes({ basePath } = {}) {
       return;
     }
 
-    // Resolve the active portal base path so marketing routes are not forced back to /admin-panel
+    // Resolve the active portal base path so marketing and SEO routes are not forced back to /admin-panel
     const resolvedBasePath =
       basePath ||
       (location.pathname.startsWith('/lead-marketing-panel')
         ? '/lead-marketing-panel'
         : location.pathname.startsWith('/marketing-panel')
           ? '/marketing-panel'
-          : location.pathname.startsWith('/boskit-admin')
-            ? '/boskit-admin'
-            : '/admin-panel');
+          : location.pathname.startsWith('/seo-panel')
+            ? '/seo-panel'
+            : location.pathname.startsWith('/boskit-admin')
+              ? '/boskit-admin'
+              : '/admin-panel');
     const defaultHomePath =
       resolvedBasePath === '/lead-marketing-panel'
         ? '/lead-marketing-panel/dashboard'
         : resolvedBasePath === '/marketing-panel'
           ? '/marketing-panel/dashboard'
-          : resolvedBasePath === '/boskit-admin'
-            ? '/boskit-admin/dashboard'
-            : `${resolvedBasePath}/home`;
+          : resolvedBasePath === '/seo-panel'
+            ? '/seo-panel/dashboard'
+            : resolvedBasePath === '/boskit-admin'
+              ? '/boskit-admin/dashboard'
+              : `${resolvedBasePath}/home`;
 
     // Check for a saved intended redirect (e.g. deep-link opened in new tab)
     const intendedRedirect = sessionStorage.getItem('intended_redirect');

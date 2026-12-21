@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useSelector, useDispatch } from "react-redux";
 import axiosInstance from "@/utils/axiosInstance";
+import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 import { addToCart, syncCartWithBackend } from "@/features/slice";
 import { setAlert } from "@/features/alert.slice";
 import { hasPermission } from "@/utils/permissions";
@@ -511,6 +512,13 @@ export default function EpcCatalogue() {
     searchTimer.current = setTimeout(triggerFetch, search ? 350 : 0);
     return () => clearTimeout(searchTimer.current);
   }, [triggerFetch, search]);
+
+  useSmartAutoRefresh(
+    ["kits", "variants", "bos", "cluster_pricing", "warehouses", "feature_flags", "epcs"],
+    () => {
+      triggerFetch();
+    }
+  );
 
   const clearFilters = () => {
     setSearch("");

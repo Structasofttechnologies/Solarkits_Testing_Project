@@ -32,9 +32,11 @@ router.post('/submit', handler.submit_website_lead);
 router.get('/active-states', handler.get_active_states);
 router.get('/kit-options', handler.get_kit_options);
 
-// Admin endpoints (used by Admin Portal "Website EPC Leads" tab)
+// Admin endpoints (used by Admin Portal "Website EPC Leads" & "Sign Up Leads" tabs)
 router.get('/bdes', admin_lead_auth, handler.get_active_bdes);
 router.get('/list', admin_lead_auth, handler.list_website_leads);
+router.get('/signup-leads', admin_lead_auth, handler.list_signup_leads);
+router.patch('/signup-leads/:id', admin_lead_auth, handler.update_signup_lead);
 router.post('/bulk-assign', admin_lead_auth, handler.bulk_assign_leads);
 router.patch('/:id', admin_lead_auth, handler.update_lead);
 router.post('/import', admin_lead_auth, handler.import_leads);

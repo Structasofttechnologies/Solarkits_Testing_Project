@@ -1,11 +1,19 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { FiLock, FiCheckCircle, FiX, FiArrowRight, FiArrowLeft, FiShield } from "react-icons/fi";
 import toast from "react-hot-toast";
 import axiosInstance from "@/utils/axiosInstance";
+import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 
-export default function PoQuoteRequestModal({ isOpen, onClose, kit, initialQuantity = 100 }) {
+export default function PoQuoteRequestModal({
+  isOpen,
+  onClose,
+  kit,
+  initialQuantity = 100,
+  trialKitInfo = null,
+  onOrderTrialKit = null,
+}) {
   const navigate = useNavigate();
   const { user } = useSelector((state) => state.auth_slice);
   const selectedState = useSelector((state) => state.slice.selectedState);
@@ -15,6 +23,7 @@ export default function PoQuoteRequestModal({ isOpen, onClose, kit, initialQuant
   const [terms, setTerms] = useState(null);
   const [termsLoading, setTermsLoading] = useState(false);
   const [govtTenders, setGovtTenders] = useState([]);
+  const [tendersLoading, setTendersLoading] = useState(false);
   const [selectedTenderOption, setSelectedTenderOption] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [createdRequest, setCreatedRequest] = useState(null);
@@ -25,7 +34,15 @@ export default function PoQuoteRequestModal({ isOpen, onClose, kit, initialQuant
     tender_reference: "",
     required_delivery_timeline: "",
     additional_requirements: "",
+    wants_trial_kit: false,
   });
+
+  const trialQty = Math.max(1, Number(trialKitInfo?.trialKitQty || kit?.trial_kit_quantity || 1));
+  const trialUnitLabel = `${trialQty} ${trialQty === 1 ? "Kit" : "Kits"}`;
+  const trialEnabledForPo = Boolean(trialKitInfo?.enabledForPo);
+  const canOrderTrialNow = Boolean(trialEnabledForPo && trialKitInfo?.canOrder);
+  const isTrialOutOfStock = Boolean(trialEnabledForPo && trialKitInfo?.outOfStock);
+  const isTrialAlreadyOrdered = Boolean(trialEnabledForPo && trialKitInfo?.alreadyOrdered);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -38,15 +55,22 @@ export default function PoQuoteRequestModal({ isOpen, onClose, kit, initialQuant
       tender_reference: "",
       required_delivery_timeline: "",
       additional_requirements: "",
+      wants_trial_kit: false,
     });
   }, [isOpen, initialQuantity]);
 
-  useEffect(() => {
+  const fetchModalReferenceData = useCallback((silent = false) => {
     if (!isOpen || !kit) return;
     const kitId = kit.id || kit._id;
     if (!kitId) return;
     const stateId = selectedState?.id || selectedState?._id || user?.state_id || undefined;
-    setTermsLoading(true);
+    const rawName = kit.kit_name || kit.kitName || kit.name || "";
+    const parsedKwFromName = (() => {
+      const m = String(rawName).match(/(\d+(?:\.\d+)?)\s*k\s*\.?\s*w/i);
+      return m ? Number(m[1]) : 0;
+    })();
+    const resolvedKw = Number(kit.capacity_kw || kit.total_kw || kit.capacityKW || kit.capacity || parsedKwFromName || 0);
+    if (!silent) setTermsLoading(true);
     axiosInstance
       .get("/india/v1/shop/po-quotes/preview-terms", {
         params: {
@@ -56,28 +80,57 @@ export default function PoQuoteRequestModal({ isOpen, onClose, kit, initialQuant
         },
       })
       .then((res) => setTerms(res.data?.data || null))
-      .catch(() => setTerms(null))
-      .finally(() => setTermsLoading(false));
+      .catch(() => {
+        if (!silent) setTerms(null);
+      })
+      .finally(() => {
+        if (!silent) setTermsLoading(false);
+      });
 
+    if (!silent) {
+      setGovtTenders([]);
+      setTendersLoading(true);
+    }
     axiosInstance
       .get("/india/v1/shop/po-quotes/govt-tenders", {
         params: {
           combo_kit_id: kitId,
           state_id: stateId,
+          capacity_kw: resolvedKw > 0 ? resolvedKw : undefined,
         },
       })
       .then((res) => {
         const list = res.data?.data || [];
         setGovtTenders(Array.isArray(list) ? list : []);
       })
-      .catch(() => setGovtTenders([]));
-  }, [isOpen, kit, initialQuantity, selectedState]);
+      .catch(() => {
+        if (!silent) setGovtTenders([]);
+      })
+      .finally(() => {
+        if (!silent) setTendersLoading(false);
+      });
+  }, [isOpen, kit, initialQuantity, selectedState, user?.state_id]);
+
+  useEffect(() => {
+    fetchModalReferenceData(false);
+  }, [fetchModalReferenceData]);
+
+  useSmartAutoRefresh(["kits", "quotes", "feature_flags", "warehouses"], () => {
+    if (isOpen) fetchModalReferenceData(true);
+  });
 
   if (!isOpen || !kit) return null;
 
   const kitId = kit.id || kit._id;
-  const kitName = kit.kit_name || kit.name || "Solar Combo Kit";
-  const kitKw = Number(kit.capacity_kw || kit.total_kw || 0);
+  const kitName = kit.kit_name || kit.kitName || kit.name || "Solar Combo Kit";
+  const kitKw = (() => {
+    const direct = Number(kit.capacity_kw || kit.total_kw || kit.capacityKW || kit.capacity || 0);
+    if (direct > 0) return direct;
+    const m = String(kitName).match(/(\d+(?:\.\d+)?)\s*k\s*\.?\s*w/i);
+    return m ? Number(m[1]) : 0;
+  })();
+  const selectedKitCategoryLabel =
+    kit.industry_name || kit.industryName || kit.usageType || kit.usage_type || kit.category_name || "Selected Kit";
 
   const handleTenderSelectChange = (val) => {
     setSelectedTenderOption(val);
@@ -110,6 +163,7 @@ export default function PoQuoteRequestModal({ isOpen, onClose, kit, initialQuant
         tender_reference: form.tender_reference.trim() || null,
         required_delivery_timeline: form.required_delivery_timeline.trim() || null,
         additional_requirements: form.additional_requirements.trim() || null,
+        wants_trial_kit: Boolean(canOrderTrialNow && form.wants_trial_kit),
       });
       setCreatedRequest(res.data?.data || null);
       setStep(3);
@@ -191,6 +245,55 @@ export default function PoQuoteRequestModal({ isOpen, onClose, kit, initialQuant
                 </ul>
               </div>
 
+              {/* Nested Trial Kit Option Inside 3-Month Bulk PO Quote Flow */}
+              {trialEnabledForPo && (
+                <div className="pt-1">
+                  {canOrderTrialNow && onOrderTrialKit && (
+                    <div className="p-4 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="text-xs text-amber-900 dark:text-amber-200">
+                        <span className="font-black block">
+                          Not ready for a Quote yet? Test quality first
+                        </span>
+                        <span className="text-[11px] opacity-90">
+                          Order a Trial Kit ({trialUnitLabel}) first — tagged <strong>For PO Order</strong> ({form.expected_quantity} Kits pre-selected). Request your quote later from Track Order Status after testing.
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onOrderTrialKit({ linkedPoQuoteRequestId: null })}
+                        className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-black whitespace-nowrap cursor-pointer shadow-xs transition shrink-0"
+                      >
+                        Order Trial Kit ({trialUnitLabel}) First
+                      </button>
+                    </div>
+                  )}
+
+                  {isTrialOutOfStock && (
+                    <div className="p-3 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-500">
+                      Trial Kit ({trialUnitLabel}) is currently out of stock in warehouse buffer.
+                    </div>
+                  )}
+
+                  {isTrialAlreadyOrdered && (
+                    <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2">
+                      <span className="font-bold">
+                        ✓ Trial Kit Already Ordered ({trialKitInfo?.purchasedCount || 1}/{trialKitInfo?.trialLimit || 1})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          navigate("/track-status?tab=direct");
+                        }}
+                        className="font-black underline cursor-pointer"
+                      >
+                        Track Status →
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="flex justify-end gap-3 pt-2">
                 <button
                   type="button"
@@ -232,14 +335,30 @@ export default function PoQuoteRequestModal({ isOpen, onClose, kit, initialQuant
                   onChange={(e) => handleTenderSelectChange(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
                 >
-                  <option value="">Select Govt Tender / Scheme...</option>
+                  <option value="">
+                    {tendersLoading
+                      ? "Loading matching tenders..."
+                      : govtTenders.length > 0
+                        ? "Select Govt Tender / Selected Kit..."
+                        : "Select Project / Selected Kit..."}
+                  </option>
                   {govtTenders.map((t) => (
                     <option key={t.id} value={t.name}>
                       {t.name}{t.state_name ? ` (${t.state_name})` : ""}
                     </option>
                   ))}
-                  <option value="__OTHER__">Other (Not listed in Govt Tenders)</option>
+                  {!govtTenders.some((t) => String(t.name).toLowerCase() === String(kitName).toLowerCase()) && (
+                    <option value={kitName}>
+                      {kitName} ({selectedKitCategoryLabel})
+                    </option>
+                  )}
+                  <option value="__OTHER__">Other (Enter Custom Project / Tender Name)</option>
                 </select>
+                {!tendersLoading && govtTenders.length === 0 && (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    No active Govt Tender found for {kitKw > 0 ? `${kitKw} kW` : "this kit"} in {selectedState?.name || user?.state_name || "your state"} — choose your selected kit above or select Other.
+                  </p>
+                )}
                 {selectedTenderOption === "__OTHER__" && (
                   <input
                     required
@@ -288,6 +407,23 @@ export default function PoQuoteRequestModal({ isOpen, onClose, kit, initialQuant
                 />
               </div>
 
+              {canOrderTrialNow && (
+                <label className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(form.wants_trial_kit)}
+                    onChange={(e) => setForm((prev) => ({ ...prev, wants_trial_kit: e.target.checked }))}
+                    className="mt-0.5 w-4 h-4 accent-amber-600 cursor-pointer shrink-0"
+                  />
+                  <span className="text-xs text-amber-950 dark:text-amber-200 leading-snug">
+                    <strong>Also order a Trial Kit ({trialUnitLabel}) linked to this PO Quote</strong>
+                    <span className="block text-[11px] opacity-85 mt-0.5">
+                      Optional — leave unchecked if you only want the bulk rate quote. If checked, you can complete the linked Trial Kit order on the next screen.
+                    </span>
+                  </span>
+                </label>
+              )}
+
               <div className="flex justify-between pt-2">
                 <button
                   type="button"
@@ -321,12 +457,30 @@ export default function PoQuoteRequestModal({ isOpen, onClose, kit, initialQuant
                   Our team will review your bulk quantity and share a locked-price PO quotation shortly.
                 </p>
               </div>
+
+              {canOrderTrialNow && onOrderTrialKit && form.wants_trial_kit && (
+                <div className="max-w-md mx-auto p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 space-y-2 text-xs">
+                  <p className="font-bold text-amber-900 dark:text-amber-200">
+                    Complete your Trial Kit ({trialUnitLabel}) order linked to{" "}
+                    <span className="font-mono">{createdRequest?.request_id || "this PO Quote"}</span>:
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onOrderTrialKit({ linkedPoQuoteRequestId: createdRequest?.request_id || null })}
+                    className="w-full py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-black cursor-pointer shadow-xs transition"
+                  >
+                    Complete Trial Kit ({trialUnitLabel}) Order
+                    {createdRequest?.request_id ? ` for ${createdRequest.request_id}` : ""} →
+                  </button>
+                </div>
+              )}
+
               <div className="flex justify-center gap-3 pt-2">
                 <button
                   type="button"
                   onClick={() => {
                     onClose();
-                    navigate("/quotations");
+                    navigate("/my-quotes?tab=po_quotes");
                   }}
                   className="px-4 py-2 rounded-xl bg-orange-600 text-white text-xs font-bold hover:bg-orange-700 cursor-pointer"
                 >

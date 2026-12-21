@@ -1,4 +1,5 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
+import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 import { 
   FaPlay, 
   FaTimes, 
@@ -29,8 +30,8 @@ export default function KnowledgeCenter() {
 
   const kitTypes = ["All", "Residential", "Commercial", "Industrial", "Agricultural"];
 
-  const fetchVideos = async () => {
-    setLoading(true);
+  const fetchVideos = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await axios.get(`${API_URL}/knowledge-center/list`, {
         params: { audience: "epc" },
@@ -42,15 +43,19 @@ export default function KnowledgeCenter() {
         setVideos([]);
       }
     } catch {
-      setVideos([]);
+      if (!silent) setVideos([]);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchVideos();
-  }, []);
+  }, [fetchVideos]);
+
+  useSmartAutoRefresh(["feature_flags", "kits", "notifications"], () => {
+    fetchVideos(true);
+  });
 
   // Dynamically extract module/category pills from loaded videos
   const categories = useMemo(() => {

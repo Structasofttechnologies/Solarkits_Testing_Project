@@ -48,9 +48,11 @@ const yourbulksms = require("../../../admin-panel/utils/yourbulksms");
 const { sign_token, decode_token } = require("../../utils/jsonwebtoken");
 const { performGstVerification } = require("../../../admin-panel/services/gst.verification.service");
 const GstVerificationLog = require("../../../admin-panel/models/india_solarshop_db/gst_verification_logs.schema");
+const SignupLead = require("../../../admin-panel/models/india_solarshop_db/signup_leads.schema");
 const { promoteMatchingSegmentLeads } = require("../../../admin-panel/marketing/services/segmentPromotion.service");
 const { sendAdminNotification } = require("../../../admin-panel/services/admin.notification.service");
 const { resolveEpcRegisteredGeoAndGst } = require("../../utils/epcGeoScope.util");
+const syncVersion = require("../../../../utils/syncVersion.util");
 const bcrypt = require("bcrypt");
 const mongoose = require("mongoose");
 
@@ -120,6 +122,33 @@ const withDispatchTimeout = (promise, timeoutMs, label) => {
     ]).finally(() => clearTimeout(timer));
 };
 
+const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/i;
+
+const hasVerifiedDbGstin = async (companyId) => {
+    if (!companyId || !mongoose.Types.ObjectId.isValid(String(companyId))) return false;
+    try {
+        const rec = await EpcCompanyGst.findOne({
+            company_id: companyId,
+            deleted_at: null,
+            verification_status: { $in: ["verified_automatic", "verified_admin"] },
+        }).select("_id gst_number").lean();
+        return Boolean(rec && rec.gst_number);
+    } catch {
+        return false;
+    }
+};
+
+const generateSignupLeadId = async () => {
+    const year = new Date().getFullYear();
+    const prefix = `SUL-${year}-`;
+    try {
+        const count = await SignupLead.countDocuments({ lead_id: { $regex: `^${prefix}` } });
+        return `${prefix}${String(count + 1).padStart(4, "0")}${Math.floor(100 + Math.random() * 900)}`;
+    } catch {
+        return `${prefix}${Date.now().toString().slice(-6)}${Math.floor(100 + Math.random() * 900)}`;
+    }
+};
+
 const normalizeSignupOtpChannel = (channel) => {
     const val = String(channel || 'both').trim().toLowerCase();
     if (val === 'email') return 'email';
@@ -173,6 +202,38 @@ const findDuplicateEpcAccount = async ({ email, phones = [], gstin = null }) => 
     }).lean();
 
     if (!existing) {
+        // Also block duplicates sitting in pending EpcSignupRequest (even if orphaned from EpcAccount)
+        const reqDupOr = [];
+        if (cleanEmail) reqDupOr.push({ email: cleanEmail });
+        if (phoneList.length > 0) reqDupOr.push({ whatsapp: { $in: phoneList } });
+        if (cleanGstin) reqDupOr.push({ gstin: cleanGstin });
+        if (reqDupOr.length > 0) {
+            const pendingReq = await EpcSignupRequest.findOne({
+                $or: reqDupOr,
+                status: 'pending',
+                deleted_at: null,
+            }).lean();
+            if (pendingReq) {
+                const reqEmailMatched = Boolean(cleanEmail && pendingReq.email && pendingReq.email.toLowerCase() === cleanEmail);
+                const reqDigits = pendingReq.whatsapp ? String(pendingReq.whatsapp).replace(/\D/g, '').slice(-10) : '';
+                const reqPhoneMatched = Boolean(reqDigits && tenDigitPhones.has(reqDigits));
+                const reqGstMatched = Boolean(cleanGstin && pendingReq.gstin && pendingReq.gstin.toUpperCase() === cleanGstin);
+                if (reqEmailMatched && reqPhoneMatched) {
+                    return "A signup request with this email and mobile number is already pending Admin approval.";
+                }
+                if (reqEmailMatched) {
+                    return "A signup request with this email is already pending Admin approval.";
+                }
+                if (reqPhoneMatched) {
+                    return "A signup request with this mobile number is already pending Admin approval.";
+                }
+                if (reqGstMatched) {
+                    return "A signup request with this GSTIN is already pending Admin approval.";
+                }
+                return "A signup request with these details is already pending Admin approval.";
+            }
+        }
+
         if (cleanGstin) {
             const existingGst = await EpcCompanyGst.findOne({
                 gst_number: cleanGstin,
@@ -280,12 +341,36 @@ const dispatchSignupOtps = async (req, res, requestedChannel = 'both') => {
         const shouldSendEmail = normalizedChannel === 'both' || normalizedChannel === 'email';
         const shouldSendMobile = normalizedChannel === 'both' || normalizedChannel === 'mobile';
         const ip = req.ip;
+        const cleanGstinInput = req.body?.gstin ? String(req.body.gstin).trim().toUpperCase().replace(/\s+/g, '') : null;
+        const companyIdInput = req.body?.company_id || null;
 
-        // 🔥 Duplicate check across email, mobile/whatsapp, registered_whatsapp (and optional GSTIN)
+        // Enforce mandatory GSTIN on initial signup OTP dispatch (unless predefined company already has verified GSTIN on file)
+        if (normalizedChannel === 'both') {
+            const dbGstExists = await hasVerifiedDbGstin(companyIdInput);
+            if (!cleanGstinInput && !dbGstExists) {
+                return res.status(400).json({
+                    success: false,
+                    message: "GSTIN is required to sign up. Please enter a valid 15-character GSTIN."
+                });
+            }
+            if (cleanGstinInput && !GSTIN_REGEX.test(cleanGstinInput)) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Please enter a valid 15-character GSTIN (e.g. 24AAAAA0000A1Z5)."
+                });
+            }
+        } else if (cleanGstinInput && !GSTIN_REGEX.test(cleanGstinInput)) {
+            return res.status(400).json({
+                success: false,
+                message: "Please enter a valid 15-character GSTIN (e.g. 24AAAAA0000A1Z5)."
+            });
+        }
+
+        // 🔥 Duplicate check across email, mobile/whatsapp, registered_whatsapp (and GSTIN)
         const dupMessage = await findDuplicateEpcAccount({
             email,
             phones: [finalWhatsapp, registered_whatsapp, registered_number, whatsapp, mobile, phone],
-            gstin: req.body?.gstin || null,
+            gstin: cleanGstinInput || null,
         });
 
         if (dupMessage) {
@@ -416,6 +501,67 @@ const dispatchSignupOtps = async (req, res, requestedChannel = 'both') => {
         // 🔥 Store OTPs in DB
         await SignupVerification.create(recordsToCreate);
 
+        // Non-blocking incomplete Sign-Up Lead capture when Step 1 completes & OTP is sent
+        if (normalizedChannel === 'both') {
+            try {
+                const rawFwdIp = req.headers?.['x-forwarded-for'];
+                const cleanIp = String((rawFwdIp && typeof rawFwdIp === 'string' ? rawFwdIp.split(',')[0].trim() : (req.ip || req.connection?.remoteAddress || '')) || '').replace(/^::ffff:/, '').trim() || null;
+                const regPhoneDigits = String(registered_number || registered_whatsapp || cleanMobile).replace(/\D/g, '').slice(-10);
+                const stateIdVal = req.body?.state_id && mongoose.Types.ObjectId.isValid(String(req.body.state_id)) ? req.body.state_id : null;
+                const districtIdVal = req.body?.district_id && mongoose.Types.ObjectId.isValid(String(req.body.district_id)) ? req.body.district_id : null;
+                const rawGstStatus = String(req.body?.gst_verification_status || '').trim().toLowerCase();
+                const normalizedGstStatus = ['verified', 'failed', 'pending', 'on_file', 'unverified'].includes(rawGstStatus)
+                    ? rawGstStatus
+                    : (cleanGstinInput ? 'pending' : 'unverified');
+                const leadName = String(req.body?.company_name || req.body?.name || '').trim();
+                const existingLead = await SignupLead.findOne({
+                    deleted_at: null,
+                    is_converted: false,
+                    $or: [
+                        { email },
+                        ...(cleanMobile ? [{ phone: cleanMobile }] : []),
+                    ],
+                });
+
+                const leadFields = {
+                    name: leadName || email.split('@')[0],
+                    company_name: String(req.body?.company_name || leadName || '').trim(),
+                    email,
+                    phone: cleanMobile,
+                    registered_number: regPhoneDigits || cleanMobile,
+                    whatsapp: cleanMobile,
+                    user_type: ['predefined', 'manual'].includes(req.body?.user_type) ? req.body.user_type : null,
+                    state_id: stateIdVal,
+                    state_name: String(req.body?.state_name || '').trim(),
+                    district_id: districtIdVal,
+                    district_name: String(req.body?.district_name || '').trim(),
+                    gstin: cleanGstinInput || null,
+                    gst_verification_status: normalizedGstStatus,
+                    gst_trade_name: req.body?.gst_trade_name ? String(req.body.gst_trade_name).trim() : null,
+                    signup_status: 'otp_sent',
+                    last_step_reached: 1,
+                    is_converted: false,
+                    otp_sent_at: new Date(),
+                    submitted_ip: cleanIp,
+                };
+
+                if (existingLead) {
+                    await SignupLead.updateOne({ _id: existingLead._id }, { $set: leadFields });
+                } else {
+                    const leadId = await generateSignupLeadId();
+                    await SignupLead.create({
+                        lead_id: leadId,
+                        source: 'epc_signup_step1',
+                        status: 'new',
+                        ...leadFields,
+                    });
+                }
+                syncVersion.bump(['leads']);
+            } catch (leadErr) {
+                console.warn('[dispatchSignupOtps] SignupLead capture warning:', leadErr.message);
+            }
+        }
+
         const message = normalizedChannel === 'email'
             ? "Email OTP resent successfully"
             : normalizedChannel === 'mobile'
@@ -544,6 +690,30 @@ const verify_signup_otp = async (req, res) => {
             { verified_at: new Date() }
         );
 
+        // Non-blocking: advance incomplete signup lead to Step 2 (OTP verified, pending Step 3)
+        try {
+            await SignupLead.updateMany(
+                {
+                    deleted_at: null,
+                    is_converted: false,
+                    $or: [
+                        { email },
+                        ...(cleanMobile ? [{ phone: cleanMobile }] : []),
+                    ],
+                },
+                {
+                    $set: {
+                        signup_status: 'otp_verified',
+                        last_step_reached: 2,
+                        otp_verified_at: new Date(),
+                    },
+                }
+            );
+            syncVersion.bump(['leads']);
+        } catch (leadErr) {
+            console.warn('[verify_signup_otp] SignupLead update warning:', leadErr.message);
+        }
+
         return res.json({
             success: true,
             message: "OTP verified successfully"
@@ -667,7 +837,25 @@ const create_account = async (req, res) => {
 
         const password_hash = await bcrypt.hash(password, 10);
         const cleanPin = (req.body.pin || (/^\d{4}$/.test(String(password).trim()) ? String(password).trim() : null));
-        const cleanGstin = gstin ? String(gstin).trim().toUpperCase() : null;
+        const cleanGstin = gstin ? String(gstin).trim().toUpperCase().replace(/\s+/g, '') : null;
+
+        // Enforce mandatory GSTIN at account creation (unless predefined company already has verified GSTIN in DB)
+        const dbHasVerifiedGst = await hasVerifiedDbGstin(company_id);
+        if (!cleanGstin && !dbHasVerifiedGst) {
+            await session.abortTransaction();
+            return res.status(400).json({
+                success: false,
+                message: "GSTIN is required to complete signup."
+            });
+        }
+        if (cleanGstin && !GSTIN_REGEX.test(cleanGstin)) {
+            await session.abortTransaction();
+            return res.status(400).json({
+                success: false,
+                message: "Please enter a valid 15-character GSTIN (e.g. 24AAAAA0000A1Z5)."
+            });
+        }
+
         let onboarding_source = company_id ? "database" : "portal";
         let gst_verification_status = "unverified";
         let gst_verification_context = null;
@@ -810,9 +998,36 @@ const create_account = async (req, res) => {
         ], { session });
 
         await session.commitTransaction();
+        syncVersion.bump(['epcs', 'kyc', 'leads', 'accounts']);
 
         // Non-blocking post-commit side effects so signup response returns immediately
         setImmediate(async () => {
+            // Mark any matching incomplete Sign-Up Lead as converted so it no longer appears in Sign Up Leads tab
+            try {
+                await SignupLead.updateMany(
+                    {
+                        deleted_at: null,
+                        is_converted: false,
+                        $or: [
+                            { email },
+                            ...(cleanWhatsapp ? [{ phone: cleanWhatsapp }] : []),
+                        ],
+                    },
+                    {
+                        $set: {
+                            is_converted: true,
+                            signup_status: 'completed',
+                            last_step_reached: 3,
+                            completed_at: new Date(),
+                            completed_account_id: account._id,
+                        },
+                    }
+                );
+                syncVersion.bump(['leads']);
+            } catch (leadErr) {
+                console.warn("[create_account] SignupLead conversion warning:", leadErr.message);
+            }
+
             if (status === "pending") {
                 try {
                     await sendAdminNotification({

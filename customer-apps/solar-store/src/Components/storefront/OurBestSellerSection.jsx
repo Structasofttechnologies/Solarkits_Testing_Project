@@ -1,10 +1,11 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { useSelector, useDispatch } from "react-redux";
 import { FaAward } from "react-icons/fa";
 import Dialog from "../Dialog";
 import SelectedKitCard from "../../Pages/dashboard/components/SelectedKitCard";
 import KitCard from "../../Pages/dashboard/components/KitCard";
 import axiosInstance from "@/utils/axiosInstance";
+import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 
 export default function OurBestSellerSection() {
   const dispatch = useDispatch();
@@ -28,36 +29,41 @@ export default function OurBestSellerSection() {
   }, [selected, bestSellers]);
 
   // Fetch Best Sellers whenever district or state changes
-  useEffect(() => {
-    let isMounted = true;
-    const fetchBestSellers = async () => {
-      setLoading(true);
-      try {
-        const districtId = selectedDistrict?.id || selectedDistrict?._id || "";
-        const stateId = selectedState?.id || selectedState?._id || "";
-        const params = {};
-        if (districtId) params.district_id = districtId;
-        if (stateId) params.state_id = stateId;
+  const fetchBestSellers = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
+    try {
+      const districtId = selectedDistrict?.id || selectedDistrict?._id || "";
+      const stateId = selectedState?.id || selectedState?._id || "";
+      const params = {};
+      if (districtId) params.district_id = districtId;
+      if (stateId) params.state_id = stateId;
 
-        const res = await axiosInstance.get("/india/v1/shop/best-sellers", { params });
-        const json = res.data;
+      const res = await axiosInstance.get("/india/v1/shop/best-sellers", { params });
+      const json = res.data;
 
-        if (isMounted && json?.success) {
-          setBestSellers(json.data || []);
-          if (json.location) {
-            setLocationInfo(json.location);
-          }
+      if (json?.success) {
+        setBestSellers(json.data || []);
+        if (json.location) {
+          setLocationInfo(json.location);
         }
-      } catch (err) {
-        console.error("Failed to fetch best seller combo kits:", err);
-      } finally {
-        if (isMounted) setLoading(false);
       }
-    };
-
-    fetchBestSellers();
-    return () => { isMounted = false; };
+    } catch (err) {
+      console.error("Failed to fetch best seller combo kits:", err);
+    } finally {
+      if (!silent) setLoading(false);
+    }
   }, [selectedDistrict?.id, selectedDistrict?._id, selectedState?.id, selectedState?._id]);
+
+  useEffect(() => {
+    fetchBestSellers(false);
+  }, [fetchBestSellers]);
+
+  useSmartAutoRefresh(
+    ["kits", "variants", "cluster_pricing", "warehouses", "feature_flags"],
+    () => {
+      fetchBestSellers(true);
+    }
+  );
 
   // Current display location string
   const currentRegionText = useMemo(() => {

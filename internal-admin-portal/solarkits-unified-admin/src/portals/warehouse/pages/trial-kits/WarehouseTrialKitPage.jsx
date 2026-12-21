@@ -908,7 +908,19 @@ export default function WarehouseTrialKitPage() {
                         </td>
 
                         <td className="py-3 px-4">
-                          <div className="font-medium text-gray-900">{o.kit_type}</div>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-medium text-gray-900">{o.kit_type}</span>
+                            {o.trial_source_order_type === "po_order" && (
+                              <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-amber-500 text-white whitespace-nowrap">
+                                For PO Order
+                              </span>
+                            )}
+                            {o.trial_source_order_type === "loose_order" && (
+                              <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-blue-600 text-white whitespace-nowrap">
+                                For Loose Order
+                              </span>
+                            )}
+                          </div>
                           <div className="text-[10px] text-gray-400">Complete Ready Kit</div>
                         </td>
 

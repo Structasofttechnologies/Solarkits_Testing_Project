@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import axios from "axios";
+import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   FiGrid,
@@ -279,6 +280,13 @@ export default function BrowseByIndustry() {
   }, []);
 
   useEffect(() => { fetchContent(selectedIndustryId); }, [selectedIndustryId, fetchContent]);
+
+  useSmartAutoRefresh(
+    ["kits", "variants", "cluster_pricing", "warehouses", "feature_flags"],
+    () => {
+      fetchContent(selectedIndustryId);
+    }
+  );
 
   const displayedContent = content.filter((item) => {
     if (!searchQuery.trim()) return true;

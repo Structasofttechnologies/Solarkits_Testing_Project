@@ -63,8 +63,8 @@ const preview_po_terms = async (req, res) => {
 
 const list_govt_tenders = async (req, res) => {
   try {
-    const { state_id, combo_kit_id } = req.query;
-    const data = await service.listGovtTenderSchemes({ state_id, combo_kit_id });
+    const { state_id, combo_kit_id, capacity_kw } = req.query;
+    const data = await service.listGovtTenderSchemes({ state_id, combo_kit_id, capacity_kw });
     return res.json({ success: true, status: 'success', data });
   } catch (err) {
     return handleError(res, err);

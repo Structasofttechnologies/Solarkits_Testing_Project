@@ -260,7 +260,19 @@ export default function TrialKitOrdersPage() {
                         <div className="text-[11px] text-gray-500 font-mono">GSTIN: {o.gst_number}</div>
                       </td>
                       <td className="py-3.5 px-4">
-                        <div className="font-semibold text-gray-800">{o.kit_type}</div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-semibold text-gray-800">{o.kit_type}</span>
+                          {o.trial_source_order_type === "po_order" && (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-amber-500 text-white whitespace-nowrap">
+                              For PO Order
+                            </span>
+                          )}
+                          {o.trial_source_order_type === "loose_order" && (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-blue-600 text-white whitespace-nowrap">
+                              For Loose Order
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[11px] font-medium text-gray-600">
                           {o.warehouse_id?.warehouse_name || o.warehouse_name || "Ahmedabad Central Warehouse"}
                         </div>

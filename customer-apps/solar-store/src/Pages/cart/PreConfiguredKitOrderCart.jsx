@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import axiosInstance from "@/utils/axiosInstance";
 import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
@@ -219,20 +219,28 @@ export default function PreConfiguredKitOrderCart() {
         gst_rate: 12
     });
 
-    useEffect(() => {
-        const fetchSettings = async () => {
-            try {
-                const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
-                const res = await axios.get(`${apiBase}/india/v1/shop/checkout-settings`);
-                if (res.data?.success && res.data.data) {
-                    setCheckoutSettings(res.data.data);
-                }
-            } catch (err) {
-                console.error("Failed to load checkout settings", err);
+    const fetchSettings = useCallback(async () => {
+        try {
+            const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
+            const res = await axios.get(`${apiBase}/india/v1/shop/checkout-settings`);
+            if (res.data?.success && res.data.data) {
+                setCheckoutSettings(res.data.data);
             }
-        };
-        fetchSettings();
+        } catch (err) {
+            console.error("Failed to load checkout settings", err);
+        }
     }, []);
+
+    useEffect(() => {
+        fetchSettings();
+    }, [fetchSettings]);
+
+    useSmartAutoRefresh(
+        ["kits", "variants", "cluster_pricing", "coupons", "feature_flags", "warehouses", "orders"],
+        () => {
+            fetchSettings();
+        }
+    );
 
     useEffect(() => {
         const fetchActiveOffers = async () => {
@@ -941,6 +949,16 @@ export default function PreConfiguredKitOrderCart() {
                                                 <span className="text-xs font-bold text-emerald-700 bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-300 px-2.5 py-0.5 rounded-full border border-emerald-300 dark:border-emerald-700/60">
                                                     {grp.is_trial_order ? "100% Upfront Trial Order" : `${grp.advance_percentage}% Advance + ${grp.remaining_percentage}% Before Dispatch`}
                                                 </span>
+                                                {grp.is_trial_order && grp.items?.some(it => it.trial_source_order_type === "po_order") && (
+                                                    <span className="text-[10px] font-black uppercase bg-amber-500 text-white px-2.5 py-0.5 rounded-full">
+                                                        For PO Order
+                                                    </span>
+                                                )}
+                                                {grp.is_trial_order && grp.items?.some(it => it.trial_source_order_type === "loose_order") && (
+                                                    <span className="text-[10px] font-black uppercase bg-blue-600 text-white px-2.5 py-0.5 rounded-full">
+                                                        For Loose Order
+                                                    </span>
+                                                )}
                                             </div>
                                             <h3 className="text-lg sm:text-xl font-black text-text-primary tracking-tight">
                                                 {grp.policy_name}
@@ -1052,19 +1070,18 @@ export default function PreConfiguredKitOrderCart() {
                                                         type="button"
                                                         disabled={submittingApproval || matchedApproval?.status === "pending"}
                                                         onClick={handleSubmitCartForApproval}
-                                                        className={`px-4 py-2 rounded-xl text-xs font-extrabold shadow-md transition ${
-                                                            matchedApproval?.status === "pending"
-                                                                ? "bg-amber-600/80 text-white cursor-not-allowed"
-                                                                : "bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white cursor-pointer"
-                                                        }`}
+                                                        className={`px-4 py-2 rounded-xl text-xs font-extrabold shadow-md transition ${matchedApproval?.status === "pending"
+                                                            ? "bg-amber-600/80 text-white cursor-not-allowed"
+                                                            : "bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white cursor-pointer"
+                                                            }`}
                                                     >
                                                         {submittingApproval
                                                             ? "Submitting..."
                                                             : matchedApproval?.status === "pending"
-                                                            ? "⏳ Pending EPC Admin Approval"
-                                                            : matchedApproval?.status === "rejected"
-                                                            ? "Re-Submit Cart for Approval →"
-                                                            : "Submit Cart for EPC Admin Approval →"}
+                                                                ? "⏳ Pending EPC Admin Approval"
+                                                                : matchedApproval?.status === "rejected"
+                                                                    ? "Re-Submit Cart for Approval →"
+                                                                    : "Submit Cart for EPC Admin Approval →"}
                                                     </button>
                                                 )
                                             )}
@@ -1187,11 +1204,17 @@ export default function PreConfiguredKitOrderCart() {
                             )}
                         </div>
 
-                        {/* Offers & Personal Coupons Panel */}
-                        <CartCouponsPanel
-                            activeOffers={activeOffers}
-                            cart={cart}
-                        />
+                        {/* Offers & Personal Coupons Panel (disabled when cart contains only Trial Kits) */}
+                        {cart.length > 0 && cart.every((it) => Boolean(it?.is_trial_kit)) ? (
+                            <div className="mt-4 px-4 py-3 rounded-xl border border-amber-300/70 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 text-xs font-bold text-amber-800 dark:text-amber-300">
+                                Coupons are not applicable on Trial Kit orders.
+                            </div>
+                        ) : (
+                            <CartCouponsPanel
+                                activeOffers={activeOffers}
+                                cart={cart}
+                            />
+                        )}
                     </div>
                 )}
             </div>
@@ -1419,19 +1442,18 @@ export default function PreConfiguredKitOrderCart() {
                                                         type="button"
                                                         disabled={submittingApproval || matchedApproval?.status === "pending"}
                                                         onClick={handleSubmitCartForApproval}
-                                                        className={`px-5 py-2.5 rounded-xl text-xs font-extrabold shadow-md transition ${
-                                                            matchedApproval?.status === "pending"
-                                                                ? "bg-amber-600/80 text-white cursor-not-allowed"
-                                                                : "bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white cursor-pointer"
-                                                        }`}
+                                                        className={`px-5 py-2.5 rounded-xl text-xs font-extrabold shadow-md transition ${matchedApproval?.status === "pending"
+                                                            ? "bg-amber-600/80 text-white cursor-not-allowed"
+                                                            : "bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white cursor-pointer"
+                                                            }`}
                                                     >
                                                         {submittingApproval
                                                             ? "Submitting..."
                                                             : matchedApproval?.status === "pending"
-                                                            ? "⏳ Pending EPC Admin Approval"
-                                                            : matchedApproval?.status === "rejected"
-                                                            ? "Re-Submit Cart for EPC Admin Approval →"
-                                                            : "Submit Cart for EPC Admin Approval →"}
+                                                                ? "⏳ Pending EPC Admin Approval"
+                                                                : matchedApproval?.status === "rejected"
+                                                                    ? "Re-Submit Cart for EPC Admin Approval →"
+                                                                    : "Submit Cart for EPC Admin Approval →"}
                                                     </button>
                                                     {matchedApproval?.status === "rejected" ? (
                                                         <span className="text-[11px] text-red-500 font-bold">

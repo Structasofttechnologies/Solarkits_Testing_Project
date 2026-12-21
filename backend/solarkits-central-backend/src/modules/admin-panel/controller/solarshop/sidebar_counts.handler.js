@@ -27,6 +27,7 @@ const {
   DeliveryRouteSetting,
   FranchiseLead,
   WebsiteEpcLead,
+  SignupLead,
   GovtTenderKit,
   EpcAccount,
   BDEProfile,
@@ -60,6 +61,8 @@ const get_sidebar_counts = async (req, res) => {
       newEpcSignupsCount,
       pendingWebsiteEpcLeadsCount,
       newWebsiteEpcLeadsCount,
+      pendingSignupLeadsCount,
+      newSignupLeadsCount,
       pendingGstAccounts,
       pendingCompanyGsts,
       pendingWarehouseGsts,
@@ -76,6 +79,17 @@ const get_sidebar_counts = async (req, res) => {
         status: { $nin: ['onboarded', 'converted'] },
         lead_status: { $nin: ['Onboarded', 'Converted', 'Assigned to Franchisee'] },
         created_at: { $gte: todayStart },
+      }).catch(() => 0),
+      SignupLead.countDocuments({
+        deleted_at: null,
+        is_converted: false,
+        signup_status: { $in: ['otp_sent', 'otp_verified'] },
+      }).catch(() => 0),
+      SignupLead.countDocuments({
+        deleted_at: null,
+        is_converted: false,
+        signup_status: { $in: ['otp_sent', 'otp_verified'] },
+        $or: [{ otp_sent_at: { $gte: todayStart } }, { created_at: { $gte: todayStart } }],
       }).catch(() => 0),
       EpcAccount.find({
         deleted_at: null,
@@ -451,6 +465,7 @@ const get_sidebar_counts = async (req, res) => {
       "self-registered-epcs": { count: pendingEpcSignupsCount, new_count: newEpcSignupsCount, is_urgent: newEpcSignupsCount > 0, tooltip: `${pendingEpcSignupsCount} Self-Registered EPC(s) pending approval${newEpcSignupsCount > 0 ? ` (${newEpcSignupsCount} new today)` : ''}` },
       "gst-verifications": { count: pendingGstCount, new_count: newGstCount, is_urgent: pendingGstCount > 0, tooltip: `${pendingGstCount} GST verification(s) pending admin review${newGstCount > 0 ? ` (${newGstCount} new today)` : ''}` },
       "website-epc-leads": { count: pendingWebsiteEpcLeadsCount, new_count: newWebsiteEpcLeadsCount, is_urgent: newWebsiteEpcLeadsCount > 0, tooltip: `${pendingWebsiteEpcLeadsCount} Website EPC Lead(s) pending onboarding${newWebsiteEpcLeadsCount > 0 ? ` (${newWebsiteEpcLeadsCount} new today)` : ''}` },
+      "signup-leads": { count: pendingSignupLeadsCount, new_count: newSignupLeadsCount, is_urgent: newSignupLeadsCount > 0, tooltip: `${pendingSignupLeadsCount} incomplete Sign Up Lead(s)${newSignupLeadsCount > 0 ? ` (${newSignupLeadsCount} new today)` : ''}` },
       // ── Solar Kit Configurations ─────────────────────────────
       "combo-kits": { count: kitConfigs, is_urgent: false, tooltip: `${kitConfigs} standard combo kit(s) configured` },
       "ADM_COMBO_KITS": { count: kitConfigs, is_urgent: false, tooltip: `${kitConfigs} standard combo kit(s) configured` },
