@@ -1197,10 +1197,56 @@ export default function ComboKitFormDrawer({
                                     </div>
                                 </div>
 
+                                {/* Trial Kit Allowed Order Modes (PO vs Loose) */}
+                                <div className="pt-3 border-t border-border/60 space-y-2.5">
+                                    <div>
+                                        <label className="text-[10px] font-black uppercase tracking-wider text-text-secondary">
+                                            Show Trial Kit For Which Order Types?
+                                        </label>
+                                        <p className="text-[10px] text-text-muted mt-0.5">
+                                            Control whether EPC buyers see the Trial Kit option inside the 3-Month Bulk PO Quote flow, Loose Order popup, or both.
+                                        </p>
+                                    </div>
+
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                        <label className={`flex items-center justify-between gap-3 p-3 rounded-xl border cursor-pointer transition-all ${formData.trial_kit_for_po !== false ? 'bg-amber-500/10 border-amber-500/40' : 'bg-surface border-border'}`}>
+                                            <div>
+                                                <span className="text-xs font-black text-text-primary block">PO Orders (3-Month Quote)</span>
+                                                <span className="text-[10px] text-text-muted">Show inside Bulk PO Quote flow</span>
+                                            </div>
+                                            <input
+                                                type="checkbox"
+                                                checked={formData.trial_kit_for_po !== false}
+                                                onChange={(e) => handleFormChange("trial_kit_for_po", e.target.checked)}
+                                                className="w-4 h-4 accent-amber-600 cursor-pointer shrink-0"
+                                            />
+                                        </label>
+
+                                        <label className={`flex items-center justify-between gap-3 p-3 rounded-xl border cursor-pointer transition-all ${formData.trial_kit_for_loose ? 'bg-blue-500/10 border-blue-500/40' : 'bg-surface border-border'}`}>
+                                            <div>
+                                                <span className="text-xs font-black text-text-primary block">Loose Orders</span>
+                                                <span className="text-[10px] text-text-muted">Show popup on Loose Add to Cart</span>
+                                            </div>
+                                            <input
+                                                type="checkbox"
+                                                checked={Boolean(formData.trial_kit_for_loose)}
+                                                onChange={(e) => handleFormChange("trial_kit_for_loose", e.target.checked)}
+                                                className="w-4 h-4 accent-blue-600 cursor-pointer shrink-0"
+                                            />
+                                        </label>
+                                    </div>
+
+                                    {formData.trial_kit_for_po === false && !formData.trial_kit_for_loose && (
+                                        <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-[11px] font-semibold text-rose-700">
+                                            Both PO Orders and Loose Orders are OFF — this trial kit will not appear in the storefront until at least one mode is enabled.
+                                        </div>
+                                    )}
+                                </div>
+
                                 <div className="p-3 bg-emerald-500/5 border border-emerald-500/15 rounded-xl flex items-start gap-2 text-emerald-700">
                                     <FaInfoCircle className="mt-0.5 flex-shrink-0" size={13} />
                                     <p className="text-[11px] leading-relaxed">
-                                        An <strong>"Order Trial Kit ({formData.trial_kit_quantity || 10} Kits)"</strong> button will be displayed on this product in the EPC store. Each buyer can order this product's trial kit a maximum of <strong>{Number(formData.trial_kit_max_orders_per_buyer ?? 1) === 0 ? "unlimited times" : `${formData.trial_kit_max_orders_per_buyer ?? 1} time${Number(formData.trial_kit_max_orders_per_buyer ?? 1) === 1 ? "" : "s"}`}</strong>. Once the limit is reached, this button will be <strong>automatically hidden</strong> for that buyer.
+                                        Trial Kit (<strong>{formData.trial_kit_quantity || 1} {(Number(formData.trial_kit_quantity) || 1) === 1 ? "Kit" : "Kits"}</strong>) will appear inside the enabled order-mode flow (currently: <strong>{[formData.trial_kit_for_po !== false ? "PO Orders" : null, formData.trial_kit_for_loose ? "Loose Orders" : null].filter(Boolean).join(" & ") || "None"}</strong>). Each buyer can order up to <strong>{Number(formData.trial_kit_max_orders_per_buyer ?? 1) === 0 ? "unlimited times" : `${formData.trial_kit_max_orders_per_buyer ?? 1} time${Number(formData.trial_kit_max_orders_per_buyer ?? 1) === 1 ? "" : "s"}`}</strong>.
                                     </p>
                                 </div>
                             </div>

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import axios from "axios";
+import useSmartAutoRefresh from "../../../../hooks/useSmartAutoRefresh";
 import {
   FaFileInvoiceDollar,
   FaSearch,
@@ -199,6 +200,13 @@ export default function FranchiseePoOrdersAccounts() {
     window.addEventListener("ICICI_PAYMENT_RECEIVED", handlePaymentReceived);
     return () => window.removeEventListener("ICICI_PAYMENT_RECEIVED", handlePaymentReceived);
   }, [fetchOrders]);
+
+  useSmartAutoRefresh(["orders", "quotes", "accounts", "warehouses", "notifications"], () => {
+    fetchOrders();
+    if (selectedOrder?._id) {
+      fetchSingleOrder(selectedOrder._id);
+    }
+  });
 
   // Confirm Parent PO Token Deposit
   const handleConfirmPayment = async (e) => {

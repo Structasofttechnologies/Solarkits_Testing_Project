@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 import {
     FiGrid, FiList, FiSearch, FiX, FiShoppingCart,
     FiDollarSign, FiTag, FiPackage, FiPercent, FiTruck,
@@ -47,20 +48,28 @@ export default function BulkOrderCart() {
         gst_rate: 13.8
     });
 
-    useEffect(() => {
-        const fetchSettings = async () => {
-            try {
-                const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
-                const res = await axios.get(`${apiBase}/india/v1/shop/checkout-settings`);
-                if (res.data?.success && res.data.data) {
-                    setCheckoutSettings(res.data.data);
-                }
-            } catch (err) {
-                console.error("Failed to load checkout settings", err);
+    const fetchSettings = useCallback(async () => {
+        try {
+            const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
+            const res = await axios.get(`${apiBase}/india/v1/shop/checkout-settings`);
+            if (res.data?.success && res.data.data) {
+                setCheckoutSettings(res.data.data);
             }
-        };
-        fetchSettings();
+        } catch (err) {
+            console.error("Failed to load checkout settings", err);
+        }
     }, []);
+
+    useEffect(() => {
+        fetchSettings();
+    }, [fetchSettings]);
+
+    useSmartAutoRefresh(
+        ["kits", "variants", "cluster_pricing", "coupons", "feature_flags", "warehouses", "orders", "epcs", "kyc"],
+        () => {
+            fetchSettings();
+        }
+    );
 
     const handleSubmitRequestOrder = async () => {
         const stateId = selectedState?.id || selectedState?._id;

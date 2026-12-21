@@ -23,6 +23,9 @@ const epcOrderItemSchema = new mongoose.Schema({
   total_price_paise:         { type: Number, required: true, min: 0 },
   is_trial_kit:              { type: Boolean, default: false },
   trial_kit_quantity:        { type: Number, default: null },
+  trial_source_order_type:   { type: String, enum: ['po_order', 'loose_order', null], default: null },
+  linked_po_quote_request_id:{ type: String, default: null },
+  order_type:                { type: String, enum: ['po_order', 'loose_order', 'trial_order', null], default: null },
 }, { _id: false });
 
 /**

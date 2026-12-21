@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
+import useSmartAutoRefresh from "../../../../hooks/useSmartAutoRefresh";
 import {
   FiCheckCircle,
   FiXCircle,
@@ -48,8 +49,12 @@ export default function EpcOfflinePaymentVerification() {
     fetchOrders(1);
   }, [statusFilter, orderTypeFilter]);
 
-  const fetchOrders = async (page = 1) => {
-    setLoading(true);
+  useSmartAutoRefresh(["orders", "quotes", "accounts", "warehouses", "notifications"], () => {
+    fetchOrders(pagination.page || 1, true);
+  });
+
+  const fetchOrders = async (page = 1, silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const params = {
         page,
@@ -67,9 +72,9 @@ export default function EpcOfflinePaymentVerification() {
       }
     } catch (err) {
       console.error("Failed to load offline orders for verification:", err);
-      showAlert("error", "Failed to load offline payment records.");
+      if (!silent) showAlert("error", "Failed to load offline payment records.");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 

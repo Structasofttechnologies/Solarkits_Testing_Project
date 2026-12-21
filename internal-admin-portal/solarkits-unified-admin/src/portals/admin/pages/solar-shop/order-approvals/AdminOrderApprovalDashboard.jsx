@@ -3,6 +3,7 @@ import { useParams, useSearchParams } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import axios from "axios";
 import AdminEpcOrders from "../epc-orders/AdminEpcOrders";
+import useSmartAutoRefresh from "../../../../../hooks/useSmartAutoRefresh";
 import {
   FaCheck,
   FaTimes,
@@ -264,6 +265,15 @@ export default function AdminOrderApprovalDashboard() {
       }
     }
   }, [token, activeDeskView, activeTab, statusFilter, fetchSummary, fetchQueue]);
+
+  useSmartAutoRefresh(["orders", "quotes", "accounts", "warehouses", "notifications"], () => {
+    if (token) {
+      fetchSummary();
+      if (activeDeskView === "stages") {
+        fetchQueue(pagination.page || 1, true);
+      }
+    }
+  });
 
   // Handle Search submit
   const handleSearch = (e) => {

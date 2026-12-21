@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import axios from "axios";
+import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 import { motion, AnimatePresence } from "framer-motion";
 import { useNavigate } from "react-router-dom";
 import {
@@ -340,6 +341,13 @@ export default function BrowseByGovtTender() {
   useEffect(() => {
     fetchContent(selectedIndustryId, selectedState, selectedDistrict, searchQuery);
   }, [selectedIndustryId, selectedState, selectedDistrict, searchQuery, fetchContent]);
+
+  useSmartAutoRefresh(
+    ["kits", "variants", "cluster_pricing", "warehouses", "feature_flags"],
+    () => {
+      fetchContent(selectedIndustryId, selectedState, selectedDistrict, searchQuery);
+    }
+  );
 
   // 5. Client-side filter to guarantee instant responsive updates
   const displayedContent = useMemo(() => {

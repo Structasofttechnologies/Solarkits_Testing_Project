@@ -21,6 +21,7 @@ import {
   FiX,
 } from 'react-icons/fi';
 import { authHeaderObj } from '../../../app/authHeader';
+import useSmartAutoRefresh from '../../../../../hooks/useSmartAutoRefresh';
 import SendEpcWelcomeAccessModal from '../../../components/SendEpcWelcomeAccessModal';
 import DynamicBulkUploadModal from '../../../components/bulk-upload/DynamicBulkUploadModal';
 import { EPC_LEAD_FIELD_OPTIONS, EPC_LEAD_PRESETS } from '../../../components/bulk-upload/bulkUploadSchemas';
@@ -198,6 +199,10 @@ export default function WebsiteEpcLeads() {
   useEffect(() => {
     fetchLeads();
   }, [fetchLeads]);
+
+  useSmartAutoRefresh(['leads', 'epcs', 'kyc', 'accounts'], () => {
+    fetchLeads();
+  });
 
   useEffect(() => {
     fetchBulkUploadGroups().then(setGroupsList).catch(() => { });

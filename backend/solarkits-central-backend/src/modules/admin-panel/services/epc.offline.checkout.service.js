@@ -36,6 +36,7 @@ const { logAudit } = require('../utils/audit.service');
 const { creditResellerMargin, creditEpcMargin } = require('./wallet.settlement.service');
 const { resolveVariationCommission } = require('./franchisee.commission.service');
 const { resolveBankNameFromIfsc } = require('../utils/ifsc.bank.resolver');
+const { getStateNameFromGstCode } = require('../../../utils/gstStateCodes');
 
 // Company Escrow Bank Account Details (Default / Fallback)
 const COMPANY_BANK_DETAILS = {
@@ -145,6 +146,121 @@ async function validateCheckoutDistrictPincode(delivery_address = {}) {
 
   if (activePins.length > 0 && !activePins.includes(cleanPin)) {
     throw new Error(`PIN code ${cleanPin} is not in Admin's serviceable PIN list for ${distDoc.name}.`);
+  }
+}
+
+/**
+ * Backend enforcement: ensures the EPC account holds an active verified GSTIN
+ * for the target delivery state before creating an offline checkout order.
+ */
+async function validateCheckoutEpcGstState(epc_id, delivery_address = {}) {
+  if (!epc_id || !mongoose.Types.ObjectId.isValid(epc_id)) return;
+  const account = await EpcAccount.findById(epc_id).lean();
+  if (!account) {
+    throw new Error('EPC account not found for checkout.');
+  }
+
+  // Resolve target delivery stateId & stateName
+  let targetStateId = delivery_address?.state_id && mongoose.Types.ObjectId.isValid(delivery_address.state_id)
+    ? String(delivery_address.state_id)
+    : null;
+  let targetStateName = delivery_address?.state_name ? String(delivery_address.state_name).trim() : null;
+
+  if (!targetStateId && delivery_address?.district_id && mongoose.Types.ObjectId.isValid(delivery_address.district_id)) {
+    const distDoc = await GeoLevel2.findById(delivery_address.district_id).select('level_1').lean();
+    if (distDoc?.level_1) targetStateId = String(distDoc.level_1);
+  }
+  if (!targetStateId && targetStateName) {
+    const esc = (s) => String(s).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const stDoc = await GeoLevel1.findOne({
+      name: { $regex: new RegExp(`^${esc(targetStateName)}$`, 'i') },
+      $or: [{ deleted_at: null }, { deleted_at: { $exists: false } }],
+    }).select('_id name').lean();
+    if (stDoc) {
+      targetStateId = String(stDoc._id);
+      targetStateName = stDoc.name;
+    }
+  }
+  if (targetStateId && !targetStateName) {
+    const stDoc = await GeoLevel1.findById(targetStateId).select('name').lean();
+    if (stDoc?.name) targetStateName = stDoc.name;
+  }
+
+  if (!targetStateId) {
+    throw new Error('Delivery state is required for GST verification before placing an order.');
+  }
+
+  const isRestrictedSubUser = Boolean(
+    account.parent_account_id && !['admin', 'owner'].includes(String(account.role || '').toLowerCase())
+  );
+  if (isRestrictedSubUser && Array.isArray(account.states) && account.states.length > 0) {
+    if (!account.states.some((s) => String(s) === targetStateId)) {
+      throw new Error(`Your user account is not authorized to place orders in ${targetStateName || 'this state'}.`);
+    }
+  }
+
+  const isValidGstStr = (val) => /^[0-9]{2}[A-Z0-9]{13}$/.test(String(val || '').trim().toUpperCase());
+  const rawDb = mongoose.connection.db;
+
+  // 1. Verified EpcCompanyGst for this company & state
+  let hasVerifiedGstForState = false;
+  let hasPendingOrRejectedGstForState = false;
+  if (account.company_id && rawDb) {
+    const companyGsts = await rawDb.collection('epc_company_gst').find({
+      company_id: account.company_id,
+      state_id: new mongoose.Types.ObjectId(targetStateId),
+      deleted_at: null,
+    }).project({ gst_number: 1, verification_status: 1 }).toArray().catch(() => []);
+
+    hasVerifiedGstForState = companyGsts.some(
+      (g) => ['verified_automatic', 'verified_admin'].includes(g.verification_status) && isValidGstStr(g.gst_number)
+    );
+    hasPendingOrRejectedGstForState = !hasVerifiedGstForState && companyGsts.some(
+      (g) => ['pending_admin', 'rejected'].includes(g.verification_status)
+    );
+  }
+
+  // 2. Verified primary account.gstin matching target state (when not explicitly pending/rejected for this state)
+  if (!hasVerifiedGstForState && !hasPendingOrRejectedGstForState) {
+    const accGst = String(account.gstin || '').trim().toUpperCase();
+    const isAccGstVerified =
+      isValidGstStr(accGst) &&
+      Boolean(account.is_gstin_active) &&
+      ['verified_automatic', 'verified_admin'].includes(account.gst_verification_status);
+    if (isAccGstVerified) {
+      const gstStateName = getStateNameFromGstCode(accGst.slice(0, 2));
+      const stateCodeMatches = Boolean(
+        gstStateName && targetStateName && gstStateName.trim().toLowerCase() === targetStateName.trim().toLowerCase()
+      );
+      const accountStateMatches = Array.isArray(account.states) && account.states.some((s) => String(s) === targetStateId);
+      if (stateCodeMatches || accountStateMatches) {
+        hasVerifiedGstForState = true;
+      }
+    }
+  }
+
+  // 3. Verified active EpcWarehouse GSTIN in this state
+  if (!hasVerifiedGstForState && rawDb) {
+    const whOr = [{ account_id: account._id }];
+    if (account.company_id) whOr.push({ company_id: account.company_id });
+    const whDoc = await rawDb.collection('epc_warehouses').findOne({
+      deleted_at: null,
+      status: 'active',
+      gst_verification_status: 'verified',
+      state_id: new mongoose.Types.ObjectId(targetStateId),
+      gstin: { $regex: /^[0-9]{2}[A-Za-z0-9]{13}$/ },
+      $or: whOr,
+    }, { projection: { _id: 1 } }).catch(() => null);
+    if (whDoc) hasVerifiedGstForState = true;
+  }
+
+  if (!hasVerifiedGstForState) {
+    const stateLabel = targetStateName || 'this state';
+    throw new Error(
+      hasPendingOrRejectedGstForState
+        ? `GSTIN verification for ${stateLabel} is pending Admin approval. Orders cannot be placed until verified.`
+        : `GST verification is required for ${stateLabel} before placing an order. Please verify a GSTIN for ${stateLabel} first.`
+    );
   }
 }
 
@@ -282,6 +398,7 @@ async function createEpcOfflineOrder({
   }
 
   await validateCheckoutDistrictPincode(delivery_address);
+  await validateCheckoutEpcGstState(epc_id, delivery_address);
 
   // Look up quotation if this checkout is for an official quote
   let quoteDoc = null;
@@ -370,47 +487,42 @@ async function createEpcOfflineOrder({
               });
             }
 
+            const escKitName = kitDoc.name
+              ? String(kitDoc.name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+              : '';
+            const kitMatchOr = [{ kit_id: kitObjId, $or: [{ is_trial_kit: true }, { item_name: { $regex: /trial/i } }] }];
+            if (escKitName) {
+              kitMatchOr.push({ item_name: { $regex: new RegExp(escKitName, 'i') }, $or: [{ is_trial_kit: true }, { item_name: { $regex: /trial/i } }] });
+            }
+            const trialBuyerOr = [
+              ...(buyerGst ? [{ gst_number: { $regex: new RegExp(`^${buyerGst}$`, 'i') } }] : []),
+              { epc_id: { $in: epcIdsToCheck } },
+            ];
+            const trialKitOr = [
+              { combo_kit_id: kitObjId },
+              ...(escKitName ? [{ kit_type: { $regex: new RegExp(escKitName, 'i') } }] : []),
+            ];
+
             const [previousEpcOrderCount, previousTrialOrderCount] = await Promise.all([
               EpcOrder.countDocuments({
                 epc_id: { $in: epcIdsToCheck },
                 order_status: { $nin: ['cancelled'] },
                 payment_status: { $nin: ['rejected'] },
-                $or: [
-                  {
-                    items: {
-                      $elemMatch: {
-                        kit_id: kitObjId,
-                        $or: [{ is_trial_kit: true }, { item_name: { $regex: /trial/i } }]
-                      }
-                    }
-                  },
-                  {
-                    items: {
-                      $elemMatch: {
-                        item_name: { $regex: new RegExp(kitDoc.name, 'i') },
-                        $or: [{ is_trial_kit: true }, { item_name: { $regex: /trial/i } }]
-                      }
-                    }
-                  }
-                ]
+                $or: kitMatchOr.map((match) => ({ items: { $elemMatch: match } })),
               }),
               TrialKitOrder.countDocuments({
                 order_status: { $nin: ['cancelled'] },
-                $or: [
-                  ...(buyerGst ? [{ gst_number: { $regex: new RegExp(`^${buyerGst}$`, 'i') } }] : []),
-                  { epc_id: { $in: epcIdsToCheck } }
+                $and: [
+                  { $or: trialBuyerOr },
+                  { $or: trialKitOr },
                 ],
-                $or: [
-                  { combo_kit_id: kitObjId },
-                  { kit_type: { $regex: new RegExp(kitDoc.name, 'i') } }
-                ]
-              })
+              }),
             ]);
 
             const previousTrialCount = Math.max(previousEpcOrderCount, previousTrialOrderCount);
-            if (previousTrialCount >= 1) {
+            if (previousTrialCount >= maxLimit) {
               throw new Error(
-                `Only 1 trial kit per product is permitted per registered GST number. A trial kit for "${kitDoc.name}" has already been ordered under GST ${buyerGst || 'your account'}.`
+                `Only ${maxLimit} trial kit${maxLimit === 1 ? '' : 's'} per product ${maxLimit === 1 ? 'is' : 'are'} permitted per registered GST number. A trial kit for "${kitDoc.name}" has already been ordered under GST ${buyerGst || 'your account'}.`
               );
             }
           }
@@ -451,10 +563,21 @@ async function createEpcOfflineOrder({
 
   // 1.5 Resolve fulfillment warehouse & cluster BEFORE pricing so tier pricing matches storefront warehouse/cluster
   const { resolveFulfillmentWarehouse, normalizeOrderType } = require('./warehouse.bifurcation.service');
-  const preDetectedOrderType = normalizeOrderType(
-    (items || []).some(it => it.is_trial_kit) ? 'trial_order' : null,
-    items
-  );
+  const resolveRequestedOrderType = (itemList = []) => {
+    if (!Array.isArray(itemList) || itemList.length === 0) return 'po_order';
+    if (itemList.some(it => it && (it.is_trial_kit || it.isTrialKit || it.order_type === 'trial_order'))) {
+      return 'trial_order';
+    }
+    if (itemList.every(it => it && (it.order_type === 'loose_order' || it.order_type === 'loose' || it.is_loose_order))) {
+      return 'loose_order';
+    }
+    if (itemList.some(it => it && (it.order_type === 'loose_order' || it.order_type === 'loose' || it.is_loose_order)) &&
+        !itemList.some(it => it && (it.order_type === 'po_order' || it.order_type === 'po' || it.order_type === 'bulk_po'))) {
+      return 'loose_order';
+    }
+    return 'po_order';
+  };
+  const preDetectedOrderType = normalizeOrderType(resolveRequestedOrderType(items), items);
   const preBifurcation = await resolveFulfillmentWarehouse({
     district_id: delivery_address?.district_id,
     state_id: delivery_address?.state_id,
@@ -585,11 +708,12 @@ async function createEpcOfflineOrder({
 
     // Check if tiered variation commission is configured for this franchise & combo kit
     if (targetResellerId && item.kit_id) {
+      const commOrderType = preDetectedOrderType === 'po_order' ? 'po' : 'loose';
       const variationComm = await resolveVariationCommission({
         reseller_id: targetResellerId,
         combo_kit_id: item.kit_id,
         quantity: item.quantity,
-        order_type: 'loose',
+        order_type: commOrderType,
       });
       if (variationComm !== null && variationComm >= 0) {
         netMargin = variationComm;
@@ -635,6 +759,15 @@ async function createEpcOfflineOrder({
 
     const isTrialItem = Boolean(rawMatchingItem.is_trial_kit || rawMatchingItem.isTrialKit || item.is_trial_kit);
     const trialQty = rawMatchingItem.trial_kit_quantity || item.trial_kit_quantity || (isTrialItem ? item.quantity : null);
+    const rawTrialSource = rawMatchingItem.trial_source_order_type || item.trial_source_order_type || null;
+    const trialSourceOrderType = isTrialItem && ['po_order', 'loose_order'].includes(rawTrialSource) ? rawTrialSource : null;
+    const linkedPoQuoteReqId = rawMatchingItem.linked_po_quote_request_id || item.linked_po_quote_request_id || null;
+    const rawItemOrderType = rawMatchingItem.order_type || item.order_type || null;
+    const resolvedItemOrderType = isTrialItem
+      ? 'trial_order'
+      : ['po_order', 'loose_order', 'trial_order'].includes(rawItemOrderType)
+        ? rawItemOrderType
+        : (rawItemOrderType === 'loose' ? 'loose_order' : (rawItemOrderType === 'po' ? 'po_order' : null));
     const futureIntent = rawMatchingItem.future_intent || item.future_intent || null;
 
     processedItems.push({
@@ -655,6 +788,9 @@ async function createEpcOfflineOrder({
       total_price_paise: item.total_price_paise,
       is_trial_kit: isTrialItem,
       trial_kit_quantity: trialQty ? Number(trialQty) : null,
+      trial_source_order_type: trialSourceOrderType,
+      linked_po_quote_request_id: linkedPoQuoteReqId,
+      order_type: resolvedItemOrderType,
       future_intent: futureIntent,
     });
   }
@@ -683,7 +819,7 @@ async function createEpcOfflineOrder({
 
   // 3. Resolve warehouse matching Order Type and delivery address via Bifurcation Engine
   const detectedOrderType = normalizeOrderType(
-    processedItems.some(it => it.is_trial_kit) ? 'trial_order' : null,
+    resolveRequestedOrderType(processedItems),
     processedItems
   );
 
@@ -715,8 +851,9 @@ async function createEpcOfflineOrder({
     milestoneRule = await ProductPaymentMilestone.findOne({ is_default: true, is_active: true }).lean().catch(() => null);
   }
 
-  const couponDiscountRupees = Math.max(0, Number(offline_payment_data?.coupon_discount_amount || 0));
-  const couponDiscountPaise = Math.round(couponDiscountRupees * 100);
+  // Trial Kit orders are strictly excluded from coupons/promotional discounts
+  const couponDiscountRupees = isTrialOrder ? 0 : Math.max(0, Number(offline_payment_data?.coupon_discount_amount || 0));
+  const couponDiscountPaise = isTrialOrder ? 0 : Math.round(couponDiscountRupees * 100);
   if (couponDiscountPaise > 0) {
     totals.grand_total_paise = Math.max(0, Number(totals.grand_total_paise || 0) - couponDiscountPaise);
   }
@@ -854,9 +991,9 @@ async function createEpcOfflineOrder({
       tax_total_paise: totals.tax_total_paise,
       shipping_fee_paise: totals.shipping_fee_paise || 0,
       discount_paise: couponDiscountPaise,
-      coupon_code: offline_payment_data?.coupon_code || null,
-      coupon_offer_id: offline_payment_data?.coupon_offer_id || null,
-      campaign_id: offline_payment_data?.campaign_id || null,
+      coupon_code: isTrialOrder ? null : (offline_payment_data?.coupon_code || null),
+      coupon_offer_id: isTrialOrder ? null : (offline_payment_data?.coupon_offer_id || null),
+      campaign_id: isTrialOrder ? null : (offline_payment_data?.campaign_id || null),
       grand_total_paise: totals.grand_total_paise,
       reseller_total_margin_paise: totalResellerMarginPaise,
       platform_total_commission_paise: totalPlatformCommissionPaise,
@@ -998,7 +1135,7 @@ async function createEpcOfflineOrder({
           };
         }
 
-        await TrialKitOrder.create({
+        const createdTrialOrder = await TrialKitOrder.create({
           order_number: orderNumber,
           epc_id,
           epc_name: epcDoc?.name || '',
@@ -1006,6 +1143,10 @@ async function createEpcOfflineOrder({
           gst_number: gstin || 'UNSPECIFIED_GST',
           combo_kit_id: trialItem?.kit_id || null,
           kit_type: trialItem?.item_name || 'Trial Solar Kit',
+          trial_source_order_type: ['po_order', 'loose_order'].includes(trialItem?.trial_source_order_type)
+            ? trialItem.trial_source_order_type
+            : null,
+          linked_po_quote_request_id: trialItem?.linked_po_quote_request_id || null,
           warehouse_id: assignedWarehouseId || epcOrder.warehouse_id,
           warehouse_name: bifurcation.warehouse?.warehouse_name || bifurcation.warehouse?.name || epcOrder.fulfillment_bifurcation?.assigned_warehouse_name || 'Ahmedabad Central Warehouse',
           bde_id: bdeId || null,
@@ -1030,6 +1171,25 @@ async function createEpcOfflineOrder({
             }]
           }
         });
+
+        // If this trial order originated from a Bulk PO Quote request, link it back for Admin visibility
+        if (trialItem?.linked_po_quote_request_id) {
+          try {
+            const { EpcPoQuoteRequest } = require('../models/india_solarshop_db');
+            await EpcPoQuoteRequest.updateOne(
+              { request_id: String(trialItem.linked_po_quote_request_id).trim(), deleted_at: null },
+              {
+                $set: {
+                  wants_trial_kit: true,
+                  linked_trial_order_id: createdTrialOrder._id,
+                  linked_trial_order_number: orderNumber,
+                },
+              }
+            );
+          } catch (linkErr) {
+            console.warn('[checkout.service] Failed to link trial order to PO quote request:', linkErr.message);
+          }
+        }
 
         // Atomic Trial Kit buffer stock reservation & history logging
         const invQuery = {

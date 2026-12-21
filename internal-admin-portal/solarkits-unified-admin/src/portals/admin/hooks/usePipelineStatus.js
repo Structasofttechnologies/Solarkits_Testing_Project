@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { fetchPipelineStatus, fetchSidebarCounts } from '../api/pipelineApi';
+import useSmartAutoRefresh from '../../../hooks/useSmartAutoRefresh';
 
 export default function usePipelineStatus() {
   const [pipelineStatus, setPipelineStatus] = useState(null);
@@ -67,6 +68,8 @@ export default function usePipelineStatus() {
       clearInterval(timer);
     };
   }, [refresh]);
+
+  useSmartAutoRefresh(['epcs', 'kyc', 'leads', 'accounts', 'warehouses', 'orders', 'quotes'], refresh);
 
   return {
     pipelineStatus,

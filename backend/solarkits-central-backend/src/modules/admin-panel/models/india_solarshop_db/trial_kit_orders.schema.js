@@ -82,6 +82,20 @@ const schema = new mongoose.Schema({
     enum: ['offline', 'online'],
     default: 'offline'
   },
+  // Source flow where this trial kit was ordered from ('po_order' | 'loose_order')
+  trial_source_order_type: {
+    type: String,
+    enum: ['po_order', 'loose_order', null],
+    default: null,
+    index: true
+  },
+  // Optional link to a Bulk PO Quote Request ID (e.g. POQ-2026-...)
+  linked_po_quote_request_id: {
+    type: String,
+    default: null,
+    trim: true,
+    index: true
+  },
   order_origin: {
     type: String,
     enum: ['epc', 'franchisee', 'company'],

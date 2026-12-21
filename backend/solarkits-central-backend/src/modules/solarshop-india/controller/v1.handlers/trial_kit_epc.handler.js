@@ -324,6 +324,12 @@ exports.place_order = async (req, res) => {
       };
     }
 
+    const rawTrialSource = req.body?.trial_source_order_type || null;
+    const trialSourceOrderType = ['po_order', 'loose_order'].includes(rawTrialSource) ? rawTrialSource : null;
+    const linkedPoQuoteReqId = req.body?.linked_po_quote_request_id
+      ? String(req.body.linked_po_quote_request_id).trim()
+      : null;
+
     const newOrder = new TrialKitOrder({
       order_number: orderNumber,
       epc_id: epc._id,
@@ -332,6 +338,8 @@ exports.place_order = async (req, res) => {
       gst_number: gstin,
       combo_kit_id: combo_kit_id || null,
       kit_type: resolvedKitType,
+      trial_source_order_type: trialSourceOrderType,
+      linked_po_quote_request_id: linkedPoQuoteReqId,
       warehouse_id: targetInventory.warehouse_id,
       warehouse_name: targetInventory.warehouse_name,
       bde_id: assignedBdeId,

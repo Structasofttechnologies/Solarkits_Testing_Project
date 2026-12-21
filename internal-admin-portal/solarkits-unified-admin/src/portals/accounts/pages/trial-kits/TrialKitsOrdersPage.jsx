@@ -913,7 +913,19 @@ export default function TrialKitsOrdersPage() {
 
                       <td className="py-3 px-3">
                         <div className="font-semibold text-text-primary">{o.kit_type}</div>
-                        <div className="text-[10px] text-text-muted">1 Complete Kit</div>
+                        <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                          <span className="text-[10px] text-text-muted">1 Complete Kit</span>
+                          {o.trial_source_order_type === "po_order" && (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-amber-500 text-white whitespace-nowrap">
+                              For PO Order
+                            </span>
+                          )}
+                          {o.trial_source_order_type === "loose_order" && (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-blue-600 text-white whitespace-nowrap">
+                              For Loose Order
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       <td className="py-3 px-3">

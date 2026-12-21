@@ -1,13 +1,14 @@
 // components/ApproveNewEPC.jsx
 import React, { useState, useEffect, useCallback, lazy, Suspense } from "react";
 import axios from "axios";
-import { FaUserCheck, FaGlobe, FaSpinner, FaShieldAlt, FaExclamationTriangle } from "react-icons/fa";
+import { FaUserCheck, FaGlobe, FaSpinner, FaShieldAlt, FaExclamationTriangle, FaUserClock } from "react-icons/fa";
 import { authHeaderObj } from "@/app/authHeader";
 import useSmartAutoRefresh from "../../../../../hooks/useSmartAutoRefresh";
 
 // Lazy load heavy sub-modules on demand to eliminate initial bundle & execution lag
 const ApproveNewEPCIndia = lazy(() => import("./ApproveNewEPCIndia"));
 const WebsiteEpcLeads = lazy(() => import("../../dashboard/website-configuration/WebsiteEpcLeads"));
+const SignupLeads = lazy(() => import("../../dashboard/website-configuration/SignupLeads"));
 const PendingGstVerifications = lazy(() => import("./PendingGstVerifications"));
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
@@ -24,6 +25,7 @@ function TabLoader() {
 export default function ApproveNewEPC({ moduleUniqueId = "ADM_APPROVE_EPC", initialTab = "self_registered" }) {
   const [activeTab, setActiveTab] = useState(initialTab);
   const [gstSummary, setGstSummary] = useState({ total_pending: 0, checkout_urgent_count: 0 });
+  const [signupLeadsCount, setSignupLeadsCount] = useState(0);
   const [showCheckoutPopup, setShowCheckoutPopup] = useState(false);
 
   useEffect(() => {
@@ -47,12 +49,27 @@ export default function ApproveNewEPC({ moduleUniqueId = "ADM_APPROVE_EPC", init
     }
   }, [moduleUniqueId]);
 
+  const fetchSignupLeadsCount = useCallback(async () => {
+    try {
+      const res = await axios.get(`${API_URL}/website-leads/signup-leads?page=1&limit=1`, {
+        headers: { ...authHeaderObj() },
+      });
+      if (res.data?.success && res.data?.stats) {
+        setSignupLeadsCount(Number(res.data.stats.total_incomplete || 0));
+      }
+    } catch {
+      // Silent fallback
+    }
+  }, []);
+
   useEffect(() => {
     checkUrgentGst();
-  }, [checkUrgentGst]);
+    fetchSignupLeadsCount();
+  }, [checkUrgentGst, fetchSignupLeadsCount]);
 
-  useSmartAutoRefresh(["epcs", "kyc", "warehouses", "accounts"], () => {
+  useSmartAutoRefresh(["epcs", "kyc", "warehouses", "accounts", "leads"], () => {
     checkUrgentGst();
+    fetchSignupLeadsCount();
   });
 
   return (
@@ -101,6 +118,23 @@ export default function ApproveNewEPC({ moduleUniqueId = "ADM_APPROVE_EPC", init
           <FaGlobe className="text-sm" />
           <span>Website EPC Leads & Inquiries</span>
         </button>
+
+        <button
+          onClick={() => setActiveTab("signup_leads")}
+          className={`flex items-center gap-2.5 px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all duration-200 cursor-pointer ${
+            activeTab === "signup_leads"
+              ? "bg-primary text-white shadow-md shadow-primary/25"
+              : "text-text-muted hover:text-text-primary hover:bg-surface-hover"
+          }`}
+        >
+          <FaUserClock className="text-sm" />
+          <span>Sign Up Leads</span>
+          {signupLeadsCount > 0 && (
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-400 text-slate-900">
+              {signupLeadsCount}
+            </span>
+          )}
+        </button>
       </div>
 
       {/* Lazy Loaded Sub-module View */}
@@ -112,6 +146,8 @@ export default function ApproveNewEPC({ moduleUniqueId = "ADM_APPROVE_EPC", init
             moduleUniqueId={moduleUniqueId}
             onSummaryChange={setGstSummary}
           />
+        ) : activeTab === "signup_leads" ? (
+          <SignupLeads />
         ) : (
           <WebsiteEpcLeads />
         )}

@@ -1048,6 +1048,9 @@ const get_combo_kits_by_district = async (req, res) => {
           });
         }
 
+        // Deduplicate by order_number so EpcOrder + synced TrialKitOrder count once per order
+        const countedOrderNumbers = new Set();
+
         // 1. Query EpcOrder collection for trial orders placed by this GST or account
         const buyerTrialOrders = await EpcOrder.find({
           epc_id: { $in: allEpcIds },
@@ -1058,9 +1061,10 @@ const get_combo_kits_by_district = async (req, res) => {
             { 'items.is_trial_kit': true },
             { 'items.item_name': { $regex: /trial/i } }
           ]
-        }, { 'items.kit_id': 1, 'items.item_name': 1, 'items.is_trial_kit': 1 }).lean();
+        }, { order_number: 1, 'items.kit_id': 1, 'items.item_name': 1, 'items.is_trial_kit': 1 }).lean();
 
         (buyerTrialOrders || []).forEach(o => {
+          if (o.order_number) countedOrderNumbers.add(String(o.order_number));
           (o.items || []).forEach(it => {
             const isTrial = Boolean(it.is_trial_kit || (it.item_name && /trial/i.test(it.item_name)));
             if (isTrial) {
@@ -1076,7 +1080,7 @@ const get_combo_kits_by_district = async (req, res) => {
           });
         });
 
-        // 2. Query TrialKitOrder collection
+        // 2. Query TrialKitOrder collection (skip orders already counted via EpcOrder)
         const tkOrQueries = [{ epc_id: { $in: allEpcIds } }];
         if (buyerGstin) {
           tkOrQueries.push({ gst_number: { $regex: new RegExp(`^${buyerGstin}$`, 'i') } });
@@ -1084,9 +1088,10 @@ const get_combo_kits_by_district = async (req, res) => {
         const directTrialOrders = await TrialKitOrder.find({
           $or: tkOrQueries,
           order_status: { $nin: ['cancelled'] },
-        }, { combo_kit_id: 1, kit_type: 1 }).lean();
+        }, { order_number: 1, combo_kit_id: 1, kit_type: 1 }).lean();
 
         (directTrialOrders || []).forEach(o => {
+          if (o.order_number && countedOrderNumbers.has(String(o.order_number))) return;
           if (o.combo_kit_id) {
             const kId = o.combo_kit_id.toString();
             trialCountByKitId[kId] = (trialCountByKitId[kId] || 0) + 1;
@@ -2424,6 +2429,10 @@ const get_combo_kits_by_district = async (req, res) => {
         po_order_pricing: marginDoc?.po_order_pricing || [],
         allow_trial_kit: Boolean(kit.allow_trial_kit),
         allowTrialKit: Boolean(kit.allow_trial_kit),
+        trial_kit_for_po: kit.trial_kit_for_po !== undefined ? Boolean(kit.trial_kit_for_po) : true,
+        trialKitForPo: kit.trial_kit_for_po !== undefined ? Boolean(kit.trial_kit_for_po) : true,
+        trial_kit_for_loose: Boolean(kit.trial_kit_for_loose),
+        trialKitForLoose: Boolean(kit.trial_kit_for_loose),
         trial_kit_quantity: kit.trial_kit_quantity !== undefined && kit.trial_kit_quantity !== null ? Math.max(1, Number(kit.trial_kit_quantity)) : 1,
         trialKitQuantity: kit.trial_kit_quantity !== undefined && kit.trial_kit_quantity !== null ? Math.max(1, Number(kit.trial_kit_quantity)) : 1,
         trial_kit_max_orders_per_buyer: kit.trial_kit_max_orders_per_buyer !== undefined ? Number(kit.trial_kit_max_orders_per_buyer) : 1,
@@ -2579,7 +2588,7 @@ const get_combo_kits_by_district = async (req, res) => {
     }
 
     if (typeof res.set === 'function') {
-      res.set('Cache-Control', 'private, max-age=30, stale-while-revalidate=120');
+      res.set('Cache-Control', 'no-store');
     }
     return res.status(200).json({
       success: true,
@@ -4190,42 +4199,28 @@ const gst_verify_otp = async (req, res) => {
     }
 
     let companyId = account.company_id;
+    const alreadyHasVerifiedGst = Boolean(
+      account.gstin &&
+      (account.is_gstin_active || ['verified_automatic', 'verified_admin'].includes(account.gst_verification_status))
+    );
 
     if (!companyId) {
-      // Create new EpcCompany in database
+      // Create new EpcCompany in database — do NOT add state_id to working_states until Admin verifies GSTIN
       const company = await EpcCompany.create({
         name: tradeName || legalName,
         legal_name: legalName,
         brand_name: tradeName || null,
         email: account.email,
         source: 'verified',
-        working_states: [state_id]
+        working_states: []
       });
 
       companyId = company._id;
-
-      // Update EpcAccount
       account.company_id = companyId;
-      if (!account.states.includes(state_id)) {
-        account.states.push(state_id);
-      }
       await account.save();
-    } else {
-      // Existing company: update states
-      const company = await EpcCompany.findById(companyId);
-      if (company) {
-        if (!company.working_states.some(s => s.toString() === state_id.toString())) {
-          company.working_states.push(state_id);
-          await company.save();
-        }
-      }
-      if (!account.states.includes(state_id)) {
-        account.states.push(state_id);
-        await account.save();
-      }
     }
 
-    // Save GST details in epc_company_gst as pending_admin (NO auto-verify; Admin must verify)
+    // Save GST details in epc_company_gst as pending_admin (Admin approval via promoteToVerifiedEpc unlocks state_id)
     await EpcCompanyGst.findOneAndUpdate(
       { company_id: companyId, state_id: state_id },
       {
@@ -4240,14 +4235,16 @@ const gst_verify_otp = async (req, res) => {
       { upsert: true, new: true }
     );
 
-    // Update EpcAccount GSTIN as pending Admin review (checkout blocked until Admin verifies)
-    account.gstin = formattedGst;
-    account.is_gstin_active = false;
-    account.gstin_legal_name = legalName;
-    account.gstin_trade_name = tradeName;
-    account.gst_verification_status = 'pending_admin';
-    account.gst_verification_context = 'checkout';
-    await account.save();
+    // Only mark EpcAccount pending if the account does NOT already hold an active verified GSTIN for another state
+    if (!alreadyHasVerifiedGst) {
+      account.gstin = formattedGst;
+      account.is_gstin_active = false;
+      account.gstin_legal_name = legalName;
+      account.gstin_trade_name = tradeName;
+      account.gst_verification_status = 'pending_admin';
+      account.gst_verification_context = 'checkout';
+      await account.save();
+    }
 
     // Send urgent Checkout-priority notification to Admin
     try {
@@ -4297,7 +4294,7 @@ const get_orders = async (req, res) => {
     }
 
     // 1. Fetch modern EpcOrder records for this EPC Account (and its sub-users if Owner/Admin)
-    const { EpcOrder, Reseller } = require("../../../admin-panel/models/india_solarshop_db");
+    const { EpcOrder, Reseller, TrialKitOrder } = require("../../../admin-panel/models/india_solarshop_db");
     const callerAcc = await EpcAccount.findById(customer_id).select('_id parent_account_id role').lean().catch(() => null);
     let epcIdsToMatch = [customer_id];
     if (callerAcc && (!callerAcc.parent_account_id || callerAcc.role === 'admin')) {
@@ -4373,9 +4370,16 @@ const get_orders = async (req, res) => {
         .map(String)
     )).map(id => new mongoose.Types.ObjectId(id));
 
+    const trialOrderNumbers = Array.from(new Set(
+      epcOrders
+        .filter(o => (o.items || []).some(i => i.is_trial_kit) && o.order_number)
+        .map(o => o.order_number)
+    ));
+
     const warehouseLookup = {};
     const kitLookup = {};
     const productLookup = {};
+    const trialOrderLookup = {};
     let milestoneRules = [];
     let defaultRule = null;
 
@@ -4392,6 +4396,7 @@ const get_orders = async (req, res) => {
       fetchedDefault,
       legacyKits,
       legacyDistricts,
+      matchedTrialOrders,
     ] = await Promise.all([
       whIdsToLoad.length > 0
         ? CompanyWarehouse.find({ _id: { $in: whIdsToLoad } })
@@ -4426,7 +4431,17 @@ const get_orders = async (req, res) => {
       legacyDistrictIdSet.size > 0
         ? GeoLevel2.find({ _id: { $in: Array.from(legacyDistrictIdSet).map(id => new mongoose.Types.ObjectId(id)) } }).select('name level_1').lean().catch(() => [])
         : Promise.resolve([]),
+      trialOrderNumbers.length > 0
+        ? TrialKitOrder.find({ order_number: { $in: trialOrderNumbers } })
+            .select('order_number trial_source_order_type linked_po_quote_request_id future_intent feedback')
+            .lean()
+            .catch(() => [])
+        : Promise.resolve([]),
     ]);
+
+    (matchedTrialOrders || []).forEach(tk => {
+      if (tk?.order_number) trialOrderLookup[tk.order_number] = tk;
+    });
 
     (whDocs || []).forEach(w => {
       warehouseLookup[String(w._id)] = {
@@ -4548,6 +4563,8 @@ const get_orders = async (req, res) => {
       const assignedWhId = o.fulfillment_bifurcation?.assigned_warehouse_id || o.assigned_warehouse_id || o.warehouse_id;
       const assignedWh = assignedWhId ? warehouseLookup[String(assignedWhId)] : null;
       const assignedWhCode = assignedWh?.warehouse_code || o.fulfillment_bifurcation?.assigned_warehouse_code || null;
+      const trialItem = enrichedItems.find(it => it.is_trial_kit) || null;
+      const tkDoc = o.order_number ? trialOrderLookup[o.order_number] : null;
 
       return {
         _id: o._id,
@@ -4555,6 +4572,10 @@ const get_orders = async (req, res) => {
         order_number: o.order_number,
         is_epc_order: true,
         order_type: 'offline_epc_order',
+        trial_source_order_type: tkDoc?.trial_source_order_type || trialItem?.trial_source_order_type || null,
+        linked_po_quote_request_id: tkDoc?.linked_po_quote_request_id || trialItem?.linked_po_quote_request_id || null,
+        future_intent: tkDoc?.future_intent || null,
+        trial_feedback: o.trial_feedback || tkDoc?.feedback || null,
         customer_id: o.epc_id,
         created_at: o.created_at,
         status: displayStatus,
@@ -6605,6 +6626,12 @@ const get_epc_po_allocations = async (req, res) => {
 
       orders.forEach((o) => {
         o.linked_repeat_orders = childMap.get(o._id.toString()) || [];
+        const qMeta = quoteByFpoId.get(String(o._id));
+        if (qMeta) {
+          o.linked_quote_request_id = qMeta.request_id || null;
+          o.linked_trial_order_number = qMeta.linked_trial_order_number || null;
+          o.wants_trial_kit = Boolean(qMeta.wants_trial_kit);
+        }
       });
     }
 
@@ -7277,13 +7304,19 @@ const list_epc_po_orders = async (req, res) => {
       return res.status(401).json({ status: "error", message: "Unauthorized" });
     }
 
-    const { FpoOrder, EpcPoQuoteRequest } = require("../../../admin-panel/models/india_solarshop_db");
+    const { FpoOrder, EpcPoQuoteRequest, ProductPaymentMilestone } = require("../../../admin-panel/models/india_solarshop_db");
     const convertedQuotes = await EpcPoQuoteRequest.find({
       epc_id: accountId,
       converted_fpo_order_id: { $ne: null },
       deleted_at: null,
-    }).select("converted_fpo_order_id").lean().catch(() => []);
+    }).select("converted_fpo_order_id request_id linked_trial_order_number wants_trial_kit").lean().catch(() => []);
     const convertedFpoIds = convertedQuotes.map((q) => q.converted_fpo_order_id).filter(Boolean);
+    const quoteByFpoId = new Map();
+    convertedQuotes.forEach((q) => {
+      if (q.converted_fpo_order_id) {
+        quoteByFpoId.set(String(q.converted_fpo_order_id), q);
+      }
+    });
 
     const orders = await FpoOrder.find({
       $or: [
@@ -7317,6 +7350,12 @@ const list_epc_po_orders = async (req, res) => {
 
       orders.forEach((o) => {
         o.linked_repeat_orders = childMap.get(o._id.toString()) || [];
+        const qMeta = quoteByFpoId.get(String(o._id));
+        if (qMeta) {
+          o.linked_quote_request_id = qMeta.request_id || null;
+          o.linked_trial_order_number = qMeta.linked_trial_order_number || null;
+          o.wants_trial_kit = Boolean(qMeta.wants_trial_kit);
+        }
       });
 
       // Collect kit IDs to enrich with image, description, capacity & loose_order_quantities
@@ -7328,9 +7367,20 @@ const list_epc_po_orders = async (req, res) => {
       });
 
       if (kitIds.length > 0) {
-        const kits = await ComboKit.find({ _id: { $in: kitIds } }).lean();
+        const [kits, activeMilestones] = await Promise.all([
+          ComboKit.find({ _id: { $in: kitIds } }).lean(),
+          ProductPaymentMilestone
+            ? ProductPaymentMilestone.find({ is_active: true }).sort({ created_at: -1 }).lean().catch(() => [])
+            : Promise.resolve([]),
+        ]);
         const kitMap = new Map();
         kits.forEach(k => kitMap.set(k._id.toString(), k));
+        const defaultMilestone =
+          activeMilestones.find(m => m.is_default) || activeMilestones[0] || null;
+        const kitMilestoneMap = new Map();
+        activeMilestones.forEach(m => {
+          if (m.kit_id) kitMilestoneMap.set(m.kit_id.toString(), m);
+        });
 
         orders.forEach(o => {
           o.items?.forEach(item => {
@@ -7350,6 +7400,17 @@ const list_epc_po_orders = async (req, res) => {
           if (o.items?.[0]?.loose_order_quantities) {
             o.loose_order_quantities = o.items[0].loose_order_quantities;
           }
+          if (!o.system_capacity_kw && o.items?.[0]?.capacity) {
+            o.system_capacity_kw = o.items[0].capacity;
+          }
+          const firstKitIdStr = o.items?.[0]?.kit_id?.toString();
+          const mCfg = (firstKitIdStr && kitMilestoneMap.get(firstKitIdStr)) || defaultMilestone;
+          const advPct = Number(mCfg?.milestones?.[0]?.percentage || 30);
+          o.payment_milestone_config = {
+            advance_percentage: advPct,
+            remaining_percentage: Math.max(0, 100 - advPct),
+            policy_name: mCfg?.policy_name || null,
+          };
         });
       }
     }

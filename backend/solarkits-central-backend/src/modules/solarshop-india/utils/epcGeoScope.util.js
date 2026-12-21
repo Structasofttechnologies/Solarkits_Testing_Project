@@ -48,7 +48,7 @@ async function resolveEpcRegisteredGeoAndGst(accountDoc) {
 
   const companyId = accountDoc.company_id || null;
 
-  const [accountLocations, companyGsts, companyDoc, offices, verifiedWarehouses] = await Promise.all([
+  const [accountLocations, companyGsts, companyPendingGsts, companyDoc, offices, verifiedWarehouses] = await Promise.all([
     EpcAccountLocation.find({ account_id: accountDoc._id, deleted_at: null })
       .sort({ is_primary: -1, created_at: 1 })
       .lean(),
@@ -58,6 +58,13 @@ async function resolveEpcRegisteredGeoAndGst(accountDoc) {
           deleted_at: null,
           verification_status: { $in: ["verified_automatic", "verified_admin"] }
         }).lean()
+      : Promise.resolve([]),
+    companyId
+      ? EpcCompanyGst.find({
+          company_id: companyId,
+          deleted_at: null,
+          verification_status: { $in: ["pending_admin", "rejected"] }
+        }).select("state_id").lean()
       : Promise.resolve([]),
     companyId
       ? EpcCompany.findOne({ _id: companyId, deleted_at: null })
@@ -422,6 +429,37 @@ async function resolveEpcRegisteredGeoAndGst(accountDoc) {
   let registeredStates = Array.from(registeredStatesMap.values());
   let registeredDistricts = Array.from(registeredDistrictsMap.values());
   let gstNumbers = Array.from(gstMap.values());
+
+  // Prevent unverified/pending/rejected GST states from leaking into Header/Pincode dropdowns
+  // when the account already has at least one verified GST state.
+  if (verifiedGstStateIds.size > 0 && Array.isArray(companyPendingGsts) && companyPendingGsts.length > 0) {
+    const pendingOnlyStateIds = new Set(
+      companyPendingGsts
+        .map((g) => (g?.state_id ? String(g.state_id) : ""))
+        .filter((sid) => sid && !verifiedGstStateIds.has(sid))
+    );
+    if (pendingOnlyStateIds.size > 0) {
+      const filteredStates = registeredStates.filter((s) => !pendingOnlyStateIds.has(String(s.id || s._id)));
+      if (filteredStates.length > 0) {
+        registeredStates = filteredStates;
+        registeredDistricts = registeredDistricts.filter(
+          (d) => !d.state_id || !pendingOnlyStateIds.has(String(d.state_id))
+        );
+        if (primaryStateDoc && pendingOnlyStateIds.has(String(primaryStateDoc._id))) {
+          const firstVerified = registeredStates[0];
+          primaryStateDoc = { _id: firstVerified._id, name: firstVerified.name };
+          if (primaryDistrictDoc && (!primaryDistrictDoc.level_1 || pendingOnlyStateIds.has(String(primaryDistrictDoc.level_1)))) {
+            const firstDistInVerified = registeredDistricts.find(
+              (d) => !d.state_id || String(d.state_id) === String(firstVerified._id)
+            );
+            primaryDistrictDoc = firstDistInVerified
+              ? { _id: firstDistInVerified._id, name: firstDistInVerified.name }
+              : null;
+          }
+        }
+      }
+    }
+  }
 
   if (allowedStateIds) {
     registeredStates = registeredStates.filter((s) => allowedStateIds.has(String(s.id || s._id)));

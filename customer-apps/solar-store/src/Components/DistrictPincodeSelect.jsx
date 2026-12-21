@@ -318,11 +318,11 @@ export default function DistrictPincodeSelect({
                 No PIN code matching &ldquo;{searchQuery}&rdquo; in {resolvedDistrictName || cleanDistrictName}.
               </div>
             ) : (
-              visibleOptions.map((item) => {
+              visibleOptions.map((item, idx) => {
                 const isSelected = String(item.pincode) === String(value || "").trim();
                 return (
                   <button
-                    key={item.pincode}
+                    key={item.pincode || `pin-${idx}`}
                     type="button"
                     onClick={() => handleSelectPin(item)}
                     className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${

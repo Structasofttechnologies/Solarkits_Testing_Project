@@ -20,6 +20,7 @@ import {
 import { setShowAuthDialog } from "../../features/slice";
 import EstimateDetail from "./EstimateDetail";
 import axiosInstance from "@/utils/axiosInstance";
+import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 import { FiLock } from "react-icons/fi";
 
 export default function SavedEstimates({ onNewEstimateClick }) {
@@ -42,6 +43,15 @@ export default function SavedEstimates({ onNewEstimateClick }) {
       dispatch(fetchMyEstimates());
     }
   }, [dispatch, isAuthenticated]);
+
+  useSmartAutoRefresh(
+    ["quotes", "kits", "variants", "cluster_pricing", "orders", "feature_flags"],
+    () => {
+      if (isAuthenticated) {
+        dispatch(fetchMyEstimates());
+      }
+    }
+  );
 
   const filtered = savedEstimates.filter((est) => {
     if (statusFilter !== "all" && est.status !== statusFilter) return false;

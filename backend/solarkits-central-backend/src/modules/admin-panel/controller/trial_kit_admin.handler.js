@@ -705,6 +705,10 @@ exports.get_orders = async (req, res) => {
       filter['future_intent.future_purchase_mode'] = req.query.future_purchase_mode;
     }
 
+    if (req.query.trial_source_order_type && ['po_order', 'loose_order'].includes(req.query.trial_source_order_type)) {
+      filter.trial_source_order_type = req.query.trial_source_order_type;
+    }
+
     if (req.query.has_future_intent === 'true') {
       filter.$and = filter.$and || [];
       filter.$and.push({

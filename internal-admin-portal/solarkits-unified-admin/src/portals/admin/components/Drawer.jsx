@@ -202,7 +202,9 @@ function NavigationDrawer({
 
     // 3. Leaf item resolution (check sub_counts first, then top-level sidebarCounts)
     const isMarketingOrLeadPortal =
-      item.path?.startsWith("/lead-marketing-panel") || item.path?.startsWith("/marketing-panel");
+      item.path?.startsWith("/lead-marketing-panel") ||
+      item.path?.startsWith("/marketing-panel") ||
+      item.path?.startsWith("/seo-panel");
     if (sidebarCounts && !isMarketingOrLeadPortal) {
       let count = 0;
       let tooltip = "";

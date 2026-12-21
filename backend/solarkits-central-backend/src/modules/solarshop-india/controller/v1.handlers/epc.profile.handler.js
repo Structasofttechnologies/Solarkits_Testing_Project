@@ -508,7 +508,8 @@ const onboard_state_gst = async (req, res) => {
           brand_name: trade_name || null,
           email: account.email,
           source: 'verified',
-          working_states: [state_id]
+          // Do NOT add unverified state_id to working_states until Admin approves via promoteToVerifiedEpc
+          working_states: []
         });
         companyId = company._id;
       }
@@ -517,12 +518,16 @@ const onboard_state_gst = async (req, res) => {
     } else {
       const company = await EpcCompany.findById(companyId);
       if (company) {
-        if (!company.working_states.some(s => s.toString() === state_id.toString())) {
-          company.working_states.push(state_id);
+        let dirty = false;
+        if (legal_name && !company.legal_name) {
+          company.legal_name = legal_name;
+          dirty = true;
         }
-        if (legal_name && !company.legal_name) company.legal_name = legal_name;
-        if (trade_name && !company.brand_name) company.brand_name = trade_name;
-        await company.save();
+        if (trade_name && !company.brand_name) {
+          company.brand_name = trade_name;
+          dirty = true;
+        }
+        if (dirty) await company.save();
       }
     }
 

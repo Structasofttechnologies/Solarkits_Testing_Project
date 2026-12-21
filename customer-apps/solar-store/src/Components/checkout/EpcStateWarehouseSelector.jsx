@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import axiosInstance from "@/utils/axiosInstance";
+import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 import { FiMapPin, FiShield, FiAlertTriangle, FiCheckCircle, FiSend } from "react-icons/fi";
 
 export default function EpcStateWarehouseSelector({
@@ -47,7 +48,7 @@ export default function EpcStateWarehouseSelector({
       });
   }, [approvalId]);
 
-  useEffect(() => {
+  const loadEligibleWarehouses = useCallback(() => {
     if (!selectedStateId) {
       setWarehouses([]);
       setSelectedWarehouseId("");
@@ -61,7 +62,7 @@ export default function EpcStateWarehouseSelector({
         const list = res.data?.warehouses || [];
         setWarehouses(list);
         const def = list.find((w) => w.is_default) || list[0];
-        setSelectedWarehouseId(def ? def._id : "");
+        setSelectedWarehouseId((prev) => (list.some((w) => w._id === prev) ? prev : (def ? def._id : "")));
       })
       .catch((err) => {
         setWarehouses([]);
@@ -70,6 +71,14 @@ export default function EpcStateWarehouseSelector({
       })
       .finally(() => setLoading(false));
   }, [selectedStateId]);
+
+  useEffect(() => {
+    loadEligibleWarehouses();
+  }, [loadEligibleWarehouses]);
+
+  useSmartAutoRefresh(["warehouses", "epcs", "kyc", "accounts", "orders"], () => {
+    loadEligibleWarehouses();
+  });
 
   useEffect(() => {
     if (!selectedStateId || !selectedWarehouseId) {

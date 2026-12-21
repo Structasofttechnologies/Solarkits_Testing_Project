@@ -217,8 +217,19 @@ const evaluateCouponEligibility = async ({
   kit_ids = [],
   variant_ids = [],
   kit_types = [],
-  capacities = []
+  capacities = [],
+  is_trial_kit = false,
+  order_type = null,
+  items = []
 }) => {
+  const isTrialRequest =
+    Boolean(is_trial_kit) ||
+    String(order_type || '').toLowerCase().includes('trial') ||
+    (Array.isArray(items) && items.some((it) => Boolean(it?.is_trial_kit) || String(it?.order_type || '').toLowerCase().includes('trial')));
+  if (isTrialRequest) {
+    return { valid: false, statusCode: 400, message: 'Coupons are not applicable on Trial Kit orders.' };
+  }
+
   const normalizedCode = String(coupon_code || '').trim().toUpperCase();
   if (!normalizedCode) {
     return { valid: false, statusCode: 400, message: 'Please enter a coupon code.' };
@@ -1011,7 +1022,10 @@ const validate_coupon = async (req, res) => {
       kit_ids,
       variant_ids,
       kit_types: req.body?.kit_types || [],
-      capacities: req.body?.capacities || []
+      capacities: req.body?.capacities || [],
+      is_trial_kit: Boolean(req.body?.is_trial_kit),
+      order_type: req.body?.order_type || null,
+      items: Array.isArray(req.body?.items) ? req.body.items : []
     });
 
     if (result.valid && epc_id && mongoose.Types.ObjectId.isValid(String(epc_id)) && result.offer_id) {

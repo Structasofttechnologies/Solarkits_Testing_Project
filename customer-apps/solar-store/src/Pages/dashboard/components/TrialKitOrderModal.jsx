@@ -18,8 +18,10 @@ import {
   FaBoxes,
 } from "react-icons/fa";
 import { useDispatch, useSelector } from "react-redux";
+import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 import Dialog from "@/Components/Dialog";
 import Button from "@/Components/Button";
+import DistrictPincodeSelect from "@/Components/DistrictPincodeSelect";
 import axiosInstance from "@/utils/axiosInstance";
 import { addToCart, setAlert, setShowAuthDialog } from "@/features/slice";
 
@@ -29,10 +31,22 @@ export default function TrialKitOrderModal({
   kit,
   currentVariant,
   selectedVariantIndex = 0,
+  trialSourceOrderType = null,
+  initialSelectedQty = null,
+  trialKitForPo = null,
+  trialKitForLoose = null,
+  linkedPoQuoteRequestId = null,
 }) {
   const navigate = useNavigate();
   const dispatch = useDispatch();
   const { isAuthenticated, user } = useSelector((state) => state.auth_slice);
+  const { selectedState, selectedDistrict, selectedPincode } = useSelector((state) => state.slice || {});
+
+  const activeStateId = selectedState?.id || selectedState?._id || user?.primaryLocation?.state?.id || user?.primaryLocation?.state?._id || null;
+  const activeStateName = selectedState?.name || user?.primaryLocation?.state?.name || user?.state_name || "";
+  const activeDistrictId = selectedDistrict?.id || selectedDistrict?._id || user?.primaryLocation?.district?.id || user?.primaryLocation?.district?._id || null;
+  const activeDistrictName = selectedDistrict?.name || user?.primaryLocation?.district?.name || user?.district_name || "";
+  const defaultHeaderPin = selectedPincode || user?.primaryLocation?.pincode || user?.pincode || "";
 
   // Trial kit default quantity (typically 1 Kit)
   const defaultTrialQty = kit?.trial_kit_quantity !== undefined && kit?.trial_kit_quantity !== null
@@ -58,41 +72,93 @@ export default function TrialKitOrderModal({
       : (trialStock >= trialQty && trialStock > 0)
   );
 
-  // Pincode input & calculation state
-  const [pincode, setPincode] = useState(user?.pincode || "");
+  // Pincode input & calculation state (synced with Header's active State/District/PIN)
+  const [pincode, setPincode] = useState(defaultHeaderPin);
   const [loading, setLoading] = useState(false);
   const [deliveryData, setDeliveryData] = useState(null);
   const [errorMsg, setErrorMsg] = useState("");
-
-  // Admin-configured loose order quantities (e.g. 25, 50, 100 or 45, 75, 105 kits)
-  const looseOrderQuantities = useMemo(() => {
-    const rawLoose = kit?.looseOrderQuantities || kit?.loose_order_quantities || [];
-    const fromPricing = (kit?.loose_order_pricing || []).map((t) => Number(t.quantity)).filter((n) => !isNaN(n) && n > 0);
-    const combined = [...new Set([...(Array.isArray(rawLoose) ? rawLoose.map(Number) : []), ...fromPricing])]
-      .filter((n) => !isNaN(n) && n > 0)
-      .sort((a, b) => a - b);
-    return combined.length > 0 ? combined : [25, 50, 100];
-  }, [kit?.looseOrderQuantities, kit?.loose_order_quantities, kit?.loose_order_pricing]);
-
-  // Admin-configured Bulk PO quantities (e.g. 200, 500 or 500, 1000 kits)
-  const poOrderQuantities = useMemo(() => {
-    const rawPo = kit?.orderQuantities || kit?.order_quantities || [];
-    const fromPricing = (kit?.po_order_pricing || []).map((t) => Number(t.quantity)).filter((n) => !isNaN(n) && n > 0);
-    const combined = [...new Set([...(Array.isArray(rawPo) ? rawPo.map(Number) : []), ...fromPricing])]
-      .filter((n) => !isNaN(n) && n > 0)
-      .sort((a, b) => a - b);
-    return combined.length > 0 ? combined : [200, 500, 1000];
-  }, [kit?.orderQuantities, kit?.order_quantities, kit?.po_order_pricing]);
 
   // Regional Feedback Policy (Admin-configured state/district mode: 'loose_only' | 'po_only' | 'both')
   const [regionalConfig, setRegionalConfig] = useState(null);
   const [loadingConfig, setLoadingConfig] = useState(false);
 
+  // Effective kit-level allowed order modes (default: PO = ON, Loose = OFF)
+  const allowForPo =
+    trialKitForPo !== null
+      ? Boolean(trialKitForPo)
+      : kit?.trial_kit_for_po !== undefined
+        ? Boolean(kit.trial_kit_for_po)
+        : true;
+  const allowForLoose =
+    trialKitForLoose !== null
+      ? Boolean(trialKitForLoose)
+      : Boolean(kit?.trial_kit_for_loose);
+
+  // Strict locked mode: never show disabled mode or let regional feedback override kit/PO origin
+  const lockedMode = useMemo(() => {
+    if (trialSourceOrderType === "po_order" || (allowForPo && !allowForLoose)) {
+      return "bulk_po";
+    }
+    if (trialSourceOrderType === "loose_order" || (allowForLoose && !allowForPo)) {
+      return "loose";
+    }
+    if (regionalConfig?.feedback_mode === "po_only") return "bulk_po";
+    if (regionalConfig?.feedback_mode === "loose_only") return "loose";
+    return null;
+  }, [trialSourceOrderType, allowForPo, allowForLoose, regionalConfig?.feedback_mode]);
+
+  const parsedInitialQty =
+    initialSelectedQty !== null && initialSelectedQty !== undefined && Number(initialSelectedQty) > 0
+      ? Number(initialSelectedQty)
+      : null;
+
+  // Admin-configured loose order quantities (includes card's pre-selected qty if missing)
+  const looseOrderQuantities = useMemo(() => {
+    const rawLoose = kit?.looseOrderQuantities || kit?.loose_order_quantities || [];
+    const fromPricing = (kit?.loose_order_pricing || []).map((t) => Number(t.quantity)).filter((n) => !isNaN(n) && n > 0);
+    const extras = parsedInitialQty && (lockedMode === "loose" || trialSourceOrderType === "loose_order") ? [parsedInitialQty] : [];
+    const combined = [...new Set([...(Array.isArray(rawLoose) ? rawLoose.map(Number) : []), ...fromPricing, ...extras])]
+      .filter((n) => !isNaN(n) && n > 0)
+      .sort((a, b) => a - b);
+    return combined.length > 0 ? combined : [25, 50, 100];
+  }, [kit?.looseOrderQuantities, kit?.loose_order_quantities, kit?.loose_order_pricing, parsedInitialQty, lockedMode, trialSourceOrderType]);
+
+  // Admin-configured Bulk PO quantities (includes card's pre-selected qty e.g. 500 if missing)
+  const poOrderQuantities = useMemo(() => {
+    const rawPo = kit?.orderQuantities || kit?.order_quantities || [];
+    const fromPricing = (kit?.po_order_pricing || []).map((t) => Number(t.quantity)).filter((n) => !isNaN(n) && n > 0);
+    const extras = parsedInitialQty && (lockedMode === "bulk_po" || trialSourceOrderType === "po_order") ? [parsedInitialQty] : [];
+    const combined = [...new Set([...(Array.isArray(rawPo) ? rawPo.map(Number) : []), ...fromPricing, ...extras])]
+      .filter((n) => !isNaN(n) && n > 0)
+      .sort((a, b) => a - b);
+    return combined.length > 0 ? combined : [200, 500, 1000];
+  }, [kit?.orderQuantities, kit?.order_quantities, kit?.po_order_pricing, parsedInitialQty, lockedMode, trialSourceOrderType]);
+
   // Future Purchase Intent Questionnaire State (Trial Kit Special Form - 'loose' | 'bulk_po')
-  const [purchaseMode, setPurchaseMode] = useState("loose");
-  const [selectedQuantity, setSelectedQuantity] = useState(() => looseOrderQuantities[0] || 25);
+  const [purchaseMode, setPurchaseMode] = useState(() =>
+    lockedMode || (trialSourceOrderType === "po_order" || (allowForPo && !allowForLoose) ? "bulk_po" : "loose")
+  );
+  const [selectedQuantity, setSelectedQuantity] = useState(() => {
+    if (parsedInitialQty) return parsedInitialQty;
+    return lockedMode === "bulk_po" ? (poOrderQuantities[0] || 200) : (looseOrderQuantities[0] || 25);
+  });
   const [timeline, setTimeline] = useState("within_15_days");
   const [remarks, setRemarks] = useState("");
+
+  // Sync mode & pre-selected card quantity whenever modal opens
+  useEffect(() => {
+    if (!isOpen) return;
+    if (lockedMode) {
+      setPurchaseMode(lockedMode);
+    } else if (trialSourceOrderType === "po_order") {
+      setPurchaseMode("bulk_po");
+    } else if (trialSourceOrderType === "loose_order") {
+      setPurchaseMode("loose");
+    }
+    if (parsedInitialQty) {
+      setSelectedQuantity(parsedInitialQty);
+    }
+  }, [isOpen, lockedMode, trialSourceOrderType, parsedInitialQty]);
 
   // Fetch regional feedback policy
   const fetchRegionalFeedbackConfig = useCallback(async (stateName, districtName, pin) => {
@@ -117,55 +183,76 @@ export default function TrialKitOrderModal({
   // Trigger regional config fetch when modal opens or location updates
   useEffect(() => {
     if (isOpen) {
-      const sName = deliveryData?.state_name || user?.state_name || user?.state || "";
-      const dName = deliveryData?.district_name || user?.district_name || user?.district || "";
-      const pin = pincode || user?.pincode || "";
+      const sName = deliveryData?.state_name || activeStateName || user?.state || "";
+      const dName = deliveryData?.district_name || activeDistrictName || user?.district || "";
+      const pin = pincode || defaultHeaderPin || "";
       fetchRegionalFeedbackConfig(sName, dName, pin);
     }
   }, [
     isOpen,
     deliveryData?.state_name,
     deliveryData?.district_name,
-    user?.state_name,
-    user?.district_name,
-    user?.pincode,
+    activeStateName,
+    activeDistrictName,
+    user?.state,
+    user?.district,
+    defaultHeaderPin,
     pincode,
     fetchRegionalFeedbackConfig,
   ]);
 
-  // When regional configuration arrives, enforce feedback mode if region restricts it
+  useSmartAutoRefresh(["kits", "feature_flags", "warehouses", "orders"], () => {
+    if (isOpen) {
+      const sName = deliveryData?.state_name || activeStateName || user?.state || "";
+      const dName = deliveryData?.district_name || activeDistrictName || user?.district || "";
+      const pin = pincode || defaultHeaderPin || "";
+      fetchRegionalFeedbackConfig(sName, dName, pin);
+    }
+  });
+
+  // Enforce locked mode (kit toggle / order origin takes priority over regional default)
   useEffect(() => {
-    if (regionalConfig?.feedback_mode === "loose_only") {
+    if (lockedMode) {
+      setPurchaseMode(lockedMode);
+    } else if (regionalConfig?.feedback_mode === "loose_only") {
       setPurchaseMode("loose");
     } else if (regionalConfig?.feedback_mode === "po_only") {
       setPurchaseMode("bulk_po");
     }
-  }, [regionalConfig?.feedback_mode]);
+  }, [lockedMode, regionalConfig?.feedback_mode]);
 
   const handleSelectMode = (mode) => {
-    // If region enforces single mode, do not allow switching
+    if (lockedMode && mode !== lockedMode) return;
     if (regionalConfig?.feedback_mode === "loose_only" && mode !== "loose") return;
     if (regionalConfig?.feedback_mode === "po_only" && mode !== "bulk_po") return;
 
     setPurchaseMode(mode);
     if (mode === "loose") {
-      setSelectedQuantity(looseOrderQuantities[0] || 25);
+      setSelectedQuantity(parsedInitialQty && looseOrderQuantities.includes(parsedInitialQty) ? parsedInitialQty : (looseOrderQuantities[0] || 25));
     } else {
-      setSelectedQuantity(poOrderQuantities[0] || 200);
+      setSelectedQuantity(parsedInitialQty && poOrderQuantities.includes(parsedInitialQty) ? parsedInitialQty : (poOrderQuantities[0] || 200));
     }
   };
 
   useEffect(() => {
     if (purchaseMode === "loose") {
       if (!looseOrderQuantities.includes(selectedQuantity)) {
-        setSelectedQuantity(looseOrderQuantities[0] || 25);
+        setSelectedQuantity(
+          parsedInitialQty && looseOrderQuantities.includes(parsedInitialQty)
+            ? parsedInitialQty
+            : (looseOrderQuantities[0] || 25)
+        );
       }
     } else {
       if (!poOrderQuantities.includes(selectedQuantity)) {
-        setSelectedQuantity(poOrderQuantities[0] || 200);
+        setSelectedQuantity(
+          parsedInitialQty && poOrderQuantities.includes(parsedInitialQty)
+            ? parsedInitialQty
+            : (poOrderQuantities[0] || 200)
+        );
       }
     }
-  }, [purchaseMode, looseOrderQuantities, poOrderQuantities]);
+  }, [purchaseMode, looseOrderQuantities, poOrderQuantities, parsedInitialQty]);
 
   // Sync trial quantity when kit changes
   useEffect(() => {
@@ -201,6 +288,7 @@ export default function TrialKitOrderModal({
 
       setErrorMsg("");
       setLoading(true);
+      setDeliveryData(null);
       try {
         const res = await axiosInstance.get(
           `/india/v1/shop/delivery-cost/calculate`,
@@ -240,21 +328,24 @@ export default function TrialKitOrderModal({
     [pincode, kit, trialQty, unitPrice, currentVariant]
   );
 
-  // Auto-calculate freight if user has default pincode
+  // Sync default PIN from Header's selected location & auto-calculate freight when modal opens or PIN changes
   useEffect(() => {
-    if (user?.pincode && /^\d{6}$/.test(String(user.pincode).trim()) && isOpen && !deliveryData) {
-      handleCalculateFreight(user.pincode);
+    if (!isOpen) return;
+    const cleanDefault = String(defaultHeaderPin || "").trim();
+    if (/^\d{6}$/.test(cleanDefault)) {
+      setPincode(cleanDefault);
+      handleCalculateFreight(cleanDefault);
     }
-  }, [user?.pincode, isOpen, handleCalculateFreight, deliveryData]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [defaultHeaderPin, isOpen]);
 
-  const handlePincodeChange = (e) => {
-    const val = e.target.value.replace(/\D/g, "").slice(0, 6);
-    setPincode(val);
-    if (val.length === 6) {
-      handleCalculateFreight(val);
-    } else {
-      setDeliveryData(null);
-      setErrorMsg("");
+  const handleSelectPincode = (val) => {
+    const cleanPin = String(val || "").replace(/\D/g, "").slice(0, 6);
+    setPincode(cleanPin);
+    setDeliveryData(null);
+    setErrorMsg("");
+    if (cleanPin.length === 6) {
+      handleCalculateFreight(cleanPin);
     }
   };
 
@@ -328,8 +419,10 @@ export default function TrialKitOrderModal({
         variantIndex: selectedVariantIndex,
         qty: trialQty,
         is_trial_kit: true,
-        order_type: "trial",
+        order_type: "trial_order",
         trial_kit_quantity: trialQty,
+        trial_source_order_type: trialSourceOrderType || null,
+        linked_po_quote_request_id: linkedPoQuoteRequestId || null,
         future_intent: futureIntentPayload,
         delivery_cost: deliveryFreight,
         delivery_pincode: pincode,
@@ -361,7 +454,7 @@ export default function TrialKitOrderModal({
     <Dialog
       isOpen={isOpen}
       onClose={onClose}
-      title={`Trial Kit Order (${trialQty} Kits) • ${kit?.kitName || "Solar Kit"}`}
+      title={`Trial Kit Order (${trialQty} ${trialQty === 1 ? "Kit" : "Kits"}) • ${kit?.kitName || "Solar Kit"}`}
       size="lg"
     >
       <div className="p-6 space-y-5 text-text-primary">
@@ -372,10 +465,20 @@ export default function TrialKitOrderModal({
               <FaBoxOpen size={24} />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-black uppercase tracking-wider text-primary bg-primary/10 px-2.5 py-0.5 rounded-full">
                   Trial Kit Package
                 </span>
+                {trialSourceOrderType === "po_order" && (
+                  <span className="text-[10px] font-black uppercase tracking-wider bg-amber-500 text-white px-2.5 py-0.5 rounded-full shadow-xs">
+                    For PO Order
+                  </span>
+                )}
+                {trialSourceOrderType === "loose_order" && (
+                  <span className="text-[10px] font-black uppercase tracking-wider bg-blue-600 text-white px-2.5 py-0.5 rounded-full shadow-xs">
+                    For Loose Order
+                  </span>
+                )}
                 <span className="text-xs font-bold text-text-muted">
                   {currentVariant?.productTier || "Tier-1 Efficiency"}
                 </span>
@@ -466,7 +569,7 @@ export default function TrialKitOrderModal({
             <div className="flex items-center gap-3">
               <div className="flex-1 bg-surface border border-border rounded-xl px-4 py-2.5 flex items-center justify-between shadow-xs">
                 <span className="font-extrabold text-lg text-text-primary">
-                  {trialQty} Kits
+                  {trialQty} {trialQty === 1 ? "Kit" : "Kits"}
                 </span>
                 <span className="text-[11px] font-bold text-primary bg-primary/10 px-2 py-0.5 rounded-md">
                   Admin Preset
@@ -475,27 +578,26 @@ export default function TrialKitOrderModal({
             </div>
             <p className="text-[11px] text-text-muted mt-2">
               This kit is configured for trial orders of{" "}
-              <strong className="text-text-primary">{trialQty} kits</strong> to test quality and compatibility on field.
+              <strong className="text-text-primary">{trialQty} {trialQty === 1 ? "kit" : "kits"}</strong> to test quality and compatibility on field.
             </p>
           </div>
 
-          {/* Delivery Pincode Input */}
+          {/* Delivery Pincode Selector (Dynamic from Admin Location Setup — same as Checkout) */}
           <div className="bg-surface-hover/60 border border-border p-4 rounded-2xl">
             <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-2">
-              Delivery Pincode (District Wise Freight)
+              Delivery Pincode {activeDistrictName ? `(${activeDistrictName}${activeStateName ? `, ${activeStateName}` : ""})` : "(District Wise Freight)"}
             </label>
-            <div className="flex items-center gap-2">
-              <div className="relative flex-1">
-                <FaMapMarkerAlt
-                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-primary text-sm"
-                />
-                <input
-                  type="text"
+            <div className="flex flex-col sm:flex-row sm:items-start gap-2">
+              <div className="flex-1 min-w-0">
+                <DistrictPincodeSelect
                   value={pincode}
-                  onChange={handlePincodeChange}
-                  maxLength={6}
-                  placeholder="Enter 6-digit PIN code (e.g. 361320)"
-                  className="w-full pl-9 pr-3 py-2.5 bg-surface border border-border rounded-xl text-sm font-bold text-text-primary focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all"
+                  onChange={handleSelectPincode}
+                  districtId={activeDistrictId}
+                  districtName={activeDistrictName}
+                  stateId={activeStateId}
+                  stateName={activeStateName}
+                  compact
+                  placeholder="Select Delivery PIN"
                 />
               </div>
               <Button
@@ -507,208 +609,24 @@ export default function TrialKitOrderModal({
                 leftIcon={<FaTruck className={loading ? "animate-bounce" : ""} />}
                 className="shrink-0 font-bold px-4"
               >
-                {loading ? "Checking..." : "Check Delivery Cost"}
+                {loading ? "Checking..." : "Check Cost"}
               </Button>
             </div>
             <p className="text-[11px] text-text-muted mt-2">
-              Freight rate is calculated dynamically per State, District & PIN code.
+              PIN codes loaded live from Admin Location Setup for your selected State &amp; District.
             </p>
           </div>
         </div>
 
-        {/* ── Future Purchase Intent Questionnaire (Trial Kits Exclusive) ── */}
-        <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-4 sm:p-5 space-y-4">
-          <div className="flex items-center justify-between pb-3 border-b border-amber-500/20">
-            <div className="flex items-center gap-2.5">
-              <span className="p-2 rounded-xl bg-amber-500/20 text-amber-600 dark:text-amber-400">
-                <FaClipboardList size={18} />
-              </span>
-              <div>
-                <h4 className="text-xs sm:text-sm font-black text-text-primary flex items-center gap-2">
-                  <span>Pre-Order Future Purchase Intent</span>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500 text-white uppercase tracking-wider">
-                    Trial Kits Exclusive
-                  </span>
-                </h4>
-                <p className="text-[11px] text-text-muted mt-0.5">
-                  Which purchase model and quantities do you plan to buy once this trial kit is tested?
-                </p>
-              </div>
-            </div>
-            <div className="text-right hidden sm:block">
-              <span className="text-[10px] font-bold text-amber-800 dark:text-amber-300 uppercase block">
-                Planned Future Stock
-              </span>
-              <span className="text-sm font-black text-amber-600 dark:text-amber-400">
-                {selectedQuantity} Kits
-              </span>
-            </div>
+        {/* Loading feedback directly under Pincode row */}
+        {loading && (
+          <div className="bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800/50 p-3.5 rounded-xl flex items-center gap-2.5 text-blue-700 dark:text-blue-300 text-xs font-semibold">
+            <FaTruck className="animate-bounce shrink-0" size={14} />
+            <span>Calculating delivery cost for PIN {pincode}...</span>
           </div>
+        )}
 
-          {/* Question 1: Loose vs Bulk PO */}
-          <div>
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 mb-2">
-              <label className="text-xs font-black text-text-secondary uppercase tracking-wider flex items-center gap-1.5">
-                <FaLayerGroup className="text-amber-500" />
-                1. Which Purchase Option Will You Choose in the Future? *
-              </label>
-              {regionalConfig?.feedback_mode === "loose_only" && (
-                <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
-                  Regional Policy: Loose Kits Only ({regionalConfig.district_name || regionalConfig.state_name || "Your Region"})
-                </span>
-              )}
-              {regionalConfig?.feedback_mode === "po_only" && (
-                <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30">
-                  Regional Policy: Bulk PO Only ({regionalConfig.district_name || regionalConfig.state_name || "Your Region"})
-                </span>
-              )}
-            </div>
-
-            {regionalConfig?.feedback_mode === "loose_only" ? (
-              /* Enforced Loose Only Card */
-              <div className="p-3.5 rounded-xl border bg-amber-500/15 border-amber-500 text-amber-900 dark:text-amber-200 ring-2 ring-amber-500/20 shadow-xs flex items-center justify-between">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-extrabold text-xs">Loose Kits Model</span>
-                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-amber-500 text-white uppercase">
-                      Admin Policy
-                    </span>
-                  </div>
-                  <p className="text-[10px] text-text-muted mt-1">
-                    Flexible on-demand batch order ({looseOrderQuantities[0]} - {looseOrderQuantities[looseOrderQuantities.length - 1]} Kits) enabled for {regionalConfig.district_name ? `${regionalConfig.district_name}, ` : ""}{regionalConfig.state_name || "your region"}.
-                  </p>
-                </div>
-                <FaCheckCircle className="text-amber-600 dark:text-amber-400 text-base" />
-              </div>
-            ) : regionalConfig?.feedback_mode === "po_only" ? (
-              /* Enforced Bulk PO Only Card */
-              <div className="p-3.5 rounded-xl border bg-blue-500/15 border-blue-500 text-blue-900 dark:text-blue-200 ring-2 ring-blue-500/20 shadow-xs flex items-center justify-between">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-extrabold text-xs">Bulk PO Model</span>
-                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-blue-500 text-white uppercase">
-                      Admin Policy
-                    </span>
-                  </div>
-                  <p className="text-[10px] text-text-muted mt-1">
-                    Commercial Bulk PO ({poOrderQuantities[0]}+ Kits scheduled factory deliveries) enabled for {regionalConfig.district_name ? `${regionalConfig.district_name}, ` : ""}{regionalConfig.state_name || "your region"}.
-                  </p>
-                </div>
-                <FaCheckCircle className="text-blue-600 dark:text-blue-400 text-base" />
-              </div>
-            ) : (
-              /* Both Options Selectable */
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => handleSelectMode("loose")}
-                  className={`p-3 rounded-xl border text-left transition-all ${purchaseMode === "loose"
-                      ? "bg-amber-500/15 border-amber-500 text-amber-900 dark:text-amber-200 ring-2 ring-amber-500/20 shadow-xs"
-                      : "bg-surface border-border hover:bg-surface-hover text-text-secondary"
-                    }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-extrabold text-xs">Loose Kits</span>
-                    {purchaseMode === "loose" && <FaCheckCircle className="text-amber-600 dark:text-amber-400 text-xs" />}
-                  </div>
-                  <p className="text-[10px] text-text-muted mt-1">
-                    Flexible on-demand order ({looseOrderQuantities[0]} - {looseOrderQuantities[looseOrderQuantities.length - 1]} Kits)
-                  </p>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleSelectMode("bulk_po")}
-                  className={`p-3 rounded-xl border text-left transition-all ${purchaseMode === "bulk_po"
-                      ? "bg-amber-500/15 border-amber-500 text-amber-900 dark:text-amber-200 ring-2 ring-amber-500/20 shadow-xs"
-                      : "bg-surface border-border hover:bg-surface-hover text-text-secondary"
-                    }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-extrabold text-xs">Bulk PO</span>
-                    {purchaseMode === "bulk_po" && <FaCheckCircle className="text-amber-600 dark:text-amber-400 text-xs" />}
-                  </div>
-                  <p className="text-[10px] text-text-muted mt-1">
-                    Commercial Bulk PO ({poOrderQuantities[0]}+ Kits scheduled deliveries)
-                  </p>
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* Question 2: Expected Quantities (Configured Pills Only - Directly from Kit Configuration) */}
-          <div className="space-y-3 pt-1">
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <label className="text-xs font-black text-text-secondary uppercase tracking-wider block flex items-center gap-1.5">
-                  <FaBoxes className="text-amber-500" />
-                  2. Select {purchaseMode === "loose" ? "Loose Order" : "Bulk PO"} Quantity *
-                </label>
-                <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400">
-                  Selected: {selectedQuantity} Kits
-                </span>
-              </div>
-              <div className="flex flex-wrap gap-2.5">
-                {(purchaseMode === "loose" ? looseOrderQuantities : poOrderQuantities).map((qty) => {
-                  const isSelected = selectedQuantity === qty;
-                  return (
-                    <button
-                      key={qty}
-                      type="button"
-                      onClick={() => setSelectedQuantity(qty)}
-                      className={`px-4 py-2.5 rounded-xl font-black text-xs transition-all flex items-center gap-2 border shadow-xs ${isSelected
-                          ? "bg-amber-500 text-white border-amber-600 ring-2 ring-amber-500/30 scale-[1.02]"
-                          : "bg-surface hover:bg-surface-hover text-text-primary border-border"
-                        }`}
-                    >
-                      <span>{qty} Kits</span>
-                      {isSelected && <FaCheckCircle className="text-white text-xs" />}
-                    </button>
-                  );
-                })}
-              </div>
-              <p className="text-[10px] text-text-muted mt-1.5">
-                {purchaseMode === "loose"
-                  ? "Admin-configured loose batch sizes available for instant dispatch."
-                  : "Admin-configured commercial bulk PO volumes for scheduled factory fulfillment."}
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-              <div>
-                <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-1.5 flex items-center gap-1.5">
-                  <FaCalendarAlt className="text-amber-500" />
-                  Estimated Purchase Timeline *
-                </label>
-                <select
-                  value={timeline}
-                  onChange={(e) => setTimeline(e.target.value)}
-                  className="w-full px-3 py-2 bg-surface border border-border rounded-xl text-xs font-bold text-text-primary focus:outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 transition-all"
-                >
-                  <option value="within_15_days">Within 15 Days after Trial Delivery</option>
-                  <option value="15_to_30_days">15 - 30 Days (Next Month Project)</option>
-                  <option value="1_to_3_months">1 - 3 Months (Quarterly Pipeline)</option>
-                  <option value="3_plus_months">3+ Months (Future Tender/Tied)</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-1.5">
-                  Remarks / Project Scope (Optional)
-                </label>
-                <input
-                  type="text"
-                  value={remarks}
-                  onChange={(e) => setRemarks(e.target.value)}
-                  placeholder="e.g. Residential 50 kW rooftop, EPC tender"
-                  className="w-full px-3 py-2 bg-surface border border-border rounded-xl text-xs font-medium text-text-primary focus:outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 transition-all"
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Error message */}
+        {/* Error message (placed directly under Pincode row so Check Cost feedback is immediately visible) */}
         {errorMsg && (
           <div className="bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 p-3.5 rounded-xl flex items-center gap-2.5 text-rose-600 dark:text-rose-400 text-xs font-semibold">
             <FaExclamationCircle size={16} className="shrink-0" />
@@ -716,7 +634,7 @@ export default function TrialKitOrderModal({
           </div>
         )}
 
-        {/* Freight & Location Result */}
+        {/* Freight & Location Result (placed directly under Pincode row so Check Cost feedback is immediately visible) */}
         {deliveryData && (
           <div className="bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800/40 rounded-2xl p-5 space-y-4 animate-in fade-in duration-300">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-emerald-200/60 dark:border-emerald-800/30">
@@ -789,6 +707,210 @@ export default function TrialKitOrderModal({
             </div>
           </div>
         )}
+
+        {/* ── Future Purchase Intent Questionnaire (Trial Kits Exclusive) ── */}
+        <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-4 sm:p-5 space-y-4">
+          <div className="flex items-center justify-between pb-3 border-b border-amber-500/20">
+            <div className="flex items-center gap-2.5">
+              <span className="p-2 rounded-xl bg-amber-500/20 text-amber-600 dark:text-amber-400">
+                <FaClipboardList size={18} />
+              </span>
+              <div>
+                <h4 className="text-xs sm:text-sm font-black text-text-primary flex items-center gap-2">
+                  <span>Pre-Order Future Purchase Intent</span>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500 text-white uppercase tracking-wider">
+                    Trial Kits Exclusive
+                  </span>
+                </h4>
+                <p className="text-[11px] text-text-muted mt-0.5">
+                  Which purchase model and quantities do you plan to buy once this trial kit is tested?
+                </p>
+              </div>
+            </div>
+            <div className="text-right hidden sm:block">
+              <span className="text-[10px] font-bold text-amber-800 dark:text-amber-300 uppercase block">
+                Planned Future Stock
+              </span>
+              <span className="text-sm font-black text-amber-600 dark:text-amber-400">
+                {selectedQuantity} Kits
+              </span>
+            </div>
+          </div>
+
+          {/* Question 1: Loose vs Bulk PO */}
+          <div>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 mb-2">
+              <label className="text-xs font-black text-text-secondary uppercase tracking-wider flex items-center gap-1.5">
+                <FaLayerGroup className="text-amber-500" />
+                1. Which Purchase Option Will You Choose in the Future? *
+              </label>
+              {regionalConfig?.feedback_mode === "loose_only" && lockedMode !== "bulk_po" && (
+                <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                  Regional Policy: Loose Kits Only ({regionalConfig.district_name || regionalConfig.state_name || "Your Region"})
+                </span>
+              )}
+              {regionalConfig?.feedback_mode === "po_only" && lockedMode !== "loose" && (
+                <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30">
+                  Regional Policy: Bulk PO Only ({regionalConfig.district_name || regionalConfig.state_name || "Your Region"})
+                </span>
+              )}
+            </div>
+
+            {lockedMode === "loose" ? (
+              /* Locked Loose Only Card */
+              <div className="p-3.5 rounded-xl border bg-amber-500/15 border-amber-500 text-amber-900 dark:text-amber-200 ring-2 ring-amber-500/20 shadow-xs flex items-center justify-between">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-extrabold text-xs">Loose Kits Model</span>
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-amber-500 text-white uppercase">
+                      {trialSourceOrderType === "loose_order" ? "Selected Flow" : "Admin Policy"}
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-text-muted mt-1">
+                    Flexible on-demand batch order ({looseOrderQuantities[0]} - {looseOrderQuantities[looseOrderQuantities.length - 1]} Kits).
+                  </p>
+                </div>
+                <FaCheckCircle className="text-amber-600 dark:text-amber-400 text-base" />
+              </div>
+            ) : lockedMode === "bulk_po" ? (
+              /* Locked Bulk PO Only Card */
+              <div className="p-3.5 rounded-xl border bg-blue-500/15 border-blue-500 text-blue-900 dark:text-blue-200 ring-2 ring-blue-500/20 shadow-xs flex items-center justify-between">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-extrabold text-xs">Bulk PO Model</span>
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-blue-600 text-white uppercase">
+                      {trialSourceOrderType === "po_order" ? "For PO Order" : "Admin Policy"}
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-text-muted mt-1">
+                    Commercial Bulk PO ({poOrderQuantities[0]}+ Kits scheduled factory deliveries &amp; 3-month price lock).
+                  </p>
+                </div>
+                <FaCheckCircle className="text-blue-600 dark:text-blue-400 text-base" />
+              </div>
+            ) : (
+              /* Both Options Selectable */
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => handleSelectMode("loose")}
+                  className={`p-3 rounded-xl border text-left transition-all ${purchaseMode === "loose"
+                      ? "bg-amber-500/15 border-amber-500 text-amber-900 dark:text-amber-200 ring-2 ring-amber-500/20 shadow-xs"
+                      : "bg-surface border-border hover:bg-surface-hover text-text-secondary"
+                    }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-extrabold text-xs">Loose Kits</span>
+                    {purchaseMode === "loose" && <FaCheckCircle className="text-amber-600 dark:text-amber-400 text-xs" />}
+                  </div>
+                  <p className="text-[10px] text-text-muted mt-1">
+                    Flexible on-demand order ({looseOrderQuantities[0]} - {looseOrderQuantities[looseOrderQuantities.length - 1]} Kits)
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleSelectMode("bulk_po")}
+                  className={`p-3 rounded-xl border text-left transition-all ${purchaseMode === "bulk_po"
+                      ? "bg-amber-500/15 border-amber-500 text-amber-900 dark:text-amber-200 ring-2 ring-amber-500/20 shadow-xs"
+                      : "bg-surface border-border hover:bg-surface-hover text-text-secondary"
+                    }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-extrabold text-xs">Bulk PO</span>
+                    {purchaseMode === "bulk_po" && <FaCheckCircle className="text-amber-600 dark:text-amber-400 text-xs" />}
+                  </div>
+                  <p className="text-[10px] text-text-muted mt-1">
+                    Commercial Bulk PO ({poOrderQuantities[0]}+ Kits scheduled deliveries)
+                  </p>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Question 2: Expected Quantity (Locked read-only when pre-selected from card/PO Quote) */}
+          <div className="space-y-3 pt-1">
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <label className="text-xs font-black text-text-secondary uppercase tracking-wider block flex items-center gap-1.5">
+                  <FaBoxes className="text-amber-500" />
+                  2. {parsedInitialQty ? "Selected" : "Select"} {purchaseMode === "loose" ? "Loose Order" : "Bulk PO"} Quantity *
+                </label>
+                <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400">
+                  Selected: {selectedQuantity} {selectedQuantity === 1 ? "Kit" : "Kits"}
+                </span>
+              </div>
+              {parsedInitialQty ? (
+                <div className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-amber-500 text-white border border-amber-600 ring-2 ring-amber-500/30 shadow-xs">
+                  <span className="font-black text-xs">{selectedQuantity} {selectedQuantity === 1 ? "Kit" : "Kits"}</span>
+                  <FaCheckCircle className="text-white text-xs" />
+                  <span className="text-[10px] font-bold uppercase tracking-wider bg-white/20 px-2 py-0.5 rounded-md">
+                    Locked
+                  </span>
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2.5">
+                  {(purchaseMode === "loose" ? looseOrderQuantities : poOrderQuantities).map((qty) => {
+                    const isSelected = selectedQuantity === qty;
+                    return (
+                      <button
+                        key={qty}
+                        type="button"
+                        onClick={() => setSelectedQuantity(qty)}
+                        className={`px-4 py-2.5 rounded-xl font-black text-xs transition-all flex items-center gap-2 border shadow-xs ${isSelected
+                            ? "bg-amber-500 text-white border-amber-600 ring-2 ring-amber-500/30 scale-[1.02]"
+                            : "bg-surface hover:bg-surface-hover text-text-primary border-border"
+                          }`}
+                      >
+                        <span>{qty} {qty === 1 ? "Kit" : "Kits"}</span>
+                        {isSelected && <FaCheckCircle className="text-white text-xs" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <p className="text-[10px] text-text-muted mt-1.5">
+                {parsedInitialQty
+                  ? "Locked to the exact quantity you selected before opening the Trial Kit."
+                  : purchaseMode === "loose"
+                    ? "Admin-configured loose batch sizes available for instant dispatch."
+                    : "Admin-configured commercial bulk PO volumes for scheduled factory fulfillment."}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <div>
+                <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-1.5 flex items-center gap-1.5">
+                  <FaCalendarAlt className="text-amber-500" />
+                  Estimated Purchase Timeline *
+                </label>
+                <select
+                  value={timeline}
+                  onChange={(e) => setTimeline(e.target.value)}
+                  className="w-full px-3 py-2 bg-surface border border-border rounded-xl text-xs font-bold text-text-primary focus:outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 transition-all"
+                >
+                  <option value="within_15_days">Within 15 Days after Trial Delivery</option>
+                  <option value="15_to_30_days">15 - 30 Days (Next Month Project)</option>
+                  <option value="1_to_3_months">1 - 3 Months (Quarterly Pipeline)</option>
+                  <option value="3_plus_months">3+ Months (Future Tender/Tied)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-1.5">
+                  Remarks / Project Scope (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={remarks}
+                  onChange={(e) => setRemarks(e.target.value)}
+                  placeholder="e.g. Residential 50 kW rooftop, EPC tender"
+                  className="w-full px-3 py-2 bg-surface border border-border rounded-xl text-xs font-medium text-text-primary focus:outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 transition-all"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
 
         {/* Benefits Note */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2 text-center text-[11px] text-text-muted font-semibold">
