@@ -24,13 +24,13 @@ const DEFAULT_SECTIONS = [
   },
   {
     id: 4,
-    heading: "4. Cookies & Analytics",
-    content: "We use cookies to maintain your shopping cart, remember your regional warehouse preferences, and analyze site performance to optimize kit loading speeds and user experience.",
+    heading: "4. Cookies, Analytics (GA4) & DPDP Consent",
+    content: "In accordance with India's Digital Personal Data Protection (DPDP) Act, 2023, non-essential analytics and marketing cookies stay disabled by default until you explicitly opt in. When you consent to Analytics, we use Google Analytics 4 (Google LLC) to measure traffic and optimize kit loading speeds and user experience. You can change or withdraw your consent anytime via the 'Cookies' button at the bottom-left of the screen.",
   },
   {
     id: 5,
-    heading: "5. Contacting Our Data Privacy Officer",
-    content: "If you have questions or requests regarding your personal data or privacy rights, please reach out to privacy@solarkits.in or contact our headquarters at SolarKits Tech Hub, Pune.",
+    heading: "5. Your Rights & Grievance Officer (DPDP Compliance)",
+    content: "Under the DPDP Act, 2023, you may request access, correction, or erasure of your personal data, or withdraw consent at any time. For privacy requests or grievances, please contact our Data Protection / Grievance Officer at privacy@solarkits.in or support@solarkits.in (SolarKits Tech Hub, Pune).",
   },
 ];
 

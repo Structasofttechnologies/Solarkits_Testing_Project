@@ -7,7 +7,7 @@ const categorySchema = new mongoose.Schema(
     label: { type: String, required: true, trim: true },
     description: { type: String, trim: true, default: '' },
     locked: { type: Boolean, default: false },
-    default_enabled: { type: Boolean, default: true }
+    default_enabled: { type: Boolean, default: false }
   },
   { _id: false }
 );
@@ -49,14 +49,14 @@ const schema = new mongoose.Schema(
           label: 'Cross-Site Analytics & Session Continuity',
           description: 'Unified .solarkits.in journey tracking, deduplication & account recognition',
           locked: false,
-          default_enabled: true
+          default_enabled: false
         },
         {
           key: 'marketing',
           label: 'Campaign Attribution & Coupons',
           description: 'HMAC-signed voucher codes & seasonal offer continuity',
           locked: false,
-          default_enabled: true
+          default_enabled: false
         }
       ]
     }

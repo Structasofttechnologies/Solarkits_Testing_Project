@@ -6,6 +6,7 @@ const DashboardController = require('../controllers/seo.dashboard.controller');
 const WebsiteController = require('../controllers/seo.website.controller');
 const GoalController = require('../controllers/seo.goal.controller');
 const IntegrationController = require('../controllers/seo.integration.controller');
+const PageSpeedController = require('../controllers/seo.pagespeed.controller');
 
 router.use(check_auth);
 
@@ -42,5 +43,8 @@ router.put('/integrations', IntegrationController.upsertIntegration);
 router.post('/integrations/:id/disconnect', IntegrationController.disconnectIntegration);
 router.post('/integrations/:id/sync', IntegrationController.triggerSync);
 router.get('/integrations/logs', IntegrationController.getSyncLogs);
+
+// 5. PageSpeed / Core Web Vitals results
+router.get('/pagespeed', PageSpeedController.getPageSpeed);
 
 module.exports = router;

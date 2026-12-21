@@ -1,5 +1,13 @@
 const axios = require('axios');
 const { SeoIntegration, SeoSyncLog, SeoPage, SeoPageAnalytics, SeoWebsite } = require('../models');
+const { getGoogleAccessToken } = require('../utils/googleAuth.util');
+const { syncPageSpeed } = require('./seoPageSpeed.service');
+const { toIso2, normalizePageUrl, hostFromDomain } = require('../utils/seoNormalize.util');
+
+// Keeps the Node heap (started with --max-old-space-size=450) safe on big syncs.
+const MAX_ROWS_PER_SYNC = 25000;
+const GSC_PAGE_SIZE = 5000;
+const GA4_PAGE_SIZE = 10000;
 
 /**
  * Fetches and parses URLs from a website's sitemap.xml to populate SeoPage.
@@ -63,7 +71,7 @@ function inferCategoryFromPath(path = '/') {
 }
 
 /**
- * Runs a real sync for Google Search Console or GA4 using configured OAuth/Bearer tokens.
+ * Runs a real sync for Google Search Console or GA4 using the OAuth refresh token (auto-renewing).
  * Never fabricates metrics if credentials are missing or an API returns an error.
  */
 async function syncIntegration(integrationId, { triggerType = 'manual', userId = null } = {}) {
@@ -89,6 +97,8 @@ async function syncIntegration(integrationId, { triggerType = 'manual', userId =
       recordsProcessed = await syncGoogleSearchConsole(integration);
     } else if (integration.provider === 'google_analytics_4') {
       recordsProcessed = await syncGoogleAnalytics4(integration);
+    } else if (integration.provider === 'google_pagespeed') {
+      recordsProcessed = await syncPageSpeed(integration, { triggerType });
     } else if (integration.provider === 'website_cms' && integration.websiteId) {
       const res = await importPagesFromSitemap(integration.websiteId, userId);
       recordsProcessed = res.created;
@@ -125,125 +135,216 @@ async function syncIntegration(integrationId, { triggerType = 'manual', userId =
   }
 }
 
-async function syncGoogleSearchConsole(integration) {
-  const token = integration.credentials?.accessToken;
-  const siteUrl = integration.config?.siteUrl;
-  if (!token || !siteUrl) {
-    throw new Error('Google Search Console accessToken and siteUrl are required.');
+// host -> websiteId, so one Search Console / GA4 property can feed the main site, store and franchise sites.
+async function buildWebsiteLookup(integration) {
+  const websites = await SeoWebsite.find({}, '_id domain baseUrl').lean();
+  const hostToWebsite = new Map();
+  for (const w of websites) {
+    const host = hostFromDomain(w.domain || w.baseUrl);
+    if (host) hostToWebsite.set(host, w._id);
   }
+  return hostToWebsite;
+}
 
+// "websiteId|normalizedUrl" -> pageId, so analytics rows link to the SeoPage record.
+async function buildPageLookup() {
+  const pages = await SeoPage.find({}, '_id websiteId url').lean();
+  const map = new Map();
+  for (const p of pages) {
+    const n = normalizePageUrl(p.url);
+    if (n) map.set(`${p.websiteId}|${n.url}`, p._id);
+  }
+  return map;
+}
+
+function resolveWebsiteId(host, hostToWebsite, integration) {
+  if (hostToWebsite.has(host)) return hostToWebsite.get(host);
+  // No website registered for this host (for example a staging URL): skip it.
+  // If no websites are registered at all, fall back to the integration's own website.
+  if (hostToWebsite.size === 0) return integration.websiteId || null;
+  return null;
+}
+
+async function writeAnalytics(map, source, integration, pageLookup) {
+  const ops = [];
+  let written = 0;
+
+  const flush = async () => {
+    if (!ops.length) return;
+    await SeoPageAnalytics.bulkWrite(ops.splice(0, ops.length), { ordered: false });
+  };
+
+  for (const entry of map.values()) {
+    const pageId = pageLookup.get(`${entry.websiteId}|${entry.pageUrl}`) || null;
+    const $set = { syncedAt: new Date() };
+    if (pageId) $set.pageId = pageId;
+
+    if (source === 'gsc') {
+      $set.impressions = entry.impressions;
+      $set.clicks = entry.clicks;
+      $set.ctr = entry.impressions > 0 ? Math.round((entry.clicks / entry.impressions) * 10000) / 100 : 0;
+      $set.avgPosition =
+        entry.impressions > 0 ? Math.round((entry.positionWeighted / entry.impressions) * 10) / 10 : 0;
+    } else {
+      $set.organicVisitors = entry.visitors;
+      $set.sessions = entry.sessions;
+      $set.enquiries = entry.conversions;
+    }
+
+    ops.push({
+      updateOne: {
+        filter: {
+          websiteId: entry.websiteId,
+          pageUrl: entry.pageUrl,
+          countryCode: entry.countryCode,
+          date: entry.date,
+          granularity: 'daily',
+          source,
+        },
+        update: { $set },
+        upsert: true,
+      },
+    });
+    written += 1;
+    if (ops.length >= 500) await flush();
+  }
+  await flush();
+  return written;
+}
+
+async function syncGoogleSearchConsole(integration) {
+  const siteUrl = integration.config?.siteUrl;
+  if (!siteUrl) throw new Error('Google Search Console siteUrl is required (for example sc-domain:solarkits.in).');
+  const token = await getGoogleAccessToken(integration);
+
+  // First sync pulls 30 days, later syncs refresh the last 7 (Search Console data arrives 2-3 days late).
+  const days = integration.lastSyncAt ? 7 : 30;
   const end = new Date();
   const start = new Date();
-  start.setDate(end.getDate() - 7);
+  start.setDate(end.getDate() - days);
   const fmt = (d) => d.toISOString().slice(0, 10);
 
   const apiUrl = `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/searchAnalytics/query`;
-  const resp = await axios.post(
-    apiUrl,
-    {
-      startDate: fmt(start),
-      endDate: fmt(end),
-      dimensions: ['page', 'country', 'date'],
-      rowLimit: 500,
-    },
-    { headers: { Authorization: `Bearer ${token}` }, timeout: 20000 }
-  );
+  const [hostToWebsite, pageLookup] = await Promise.all([buildWebsiteLookup(integration), buildPageLookup()]);
+  const grouped = new Map();
 
-  const rows = resp.data?.rows || [];
-  let count = 0;
-
-  for (const row of rows) {
-    const [pageUrl, country3, dateStr] = row.keys || [];
-    if (!pageUrl || !dateStr || !integration.websiteId) continue;
-
-    await SeoPageAnalytics.updateOne(
+  for (let startRow = 0; startRow < MAX_ROWS_PER_SYNC; startRow += GSC_PAGE_SIZE) {
+    const resp = await axios.post(
+      apiUrl,
       {
-        websiteId: integration.websiteId,
-        pageUrl,
-        countryCode: (country3 || 'IND').slice(0, 2).toUpperCase(),
-        date: new Date(dateStr),
-        granularity: 'daily',
-        source: 'gsc',
+        startDate: fmt(start),
+        endDate: fmt(end),
+        dimensions: ['page', 'country', 'date'],
+        rowLimit: GSC_PAGE_SIZE,
+        startRow,
       },
-      {
-        $set: {
-          impressions: row.impressions || 0,
-          clicks: row.clicks || 0,
-          ctr: Math.round((row.ctr || 0) * 10000) / 100,
-          avgPosition: Math.round((row.position || 0) * 10) / 10,
-          syncedAt: new Date(),
-        },
-      },
-      { upsert: true }
+      { headers: { Authorization: `Bearer ${token}` }, timeout: 30000 }
     );
-    count += 1;
+
+    const rows = resp.data?.rows || [];
+    for (const row of rows) {
+      const [rawUrl, country3, dateStr] = row.keys || [];
+      const norm = normalizePageUrl(rawUrl);
+      if (!norm || !dateStr) continue;
+      const websiteId = resolveWebsiteId(norm.host, hostToWebsite, integration);
+      if (!websiteId) continue;
+
+      const countryCode = toIso2(country3);
+      const key = `${websiteId}|${norm.url}|${countryCode}|${dateStr}`;
+      const entry =
+        grouped.get(key) ||
+        {
+          websiteId,
+          pageUrl: norm.url,
+          countryCode,
+          date: new Date(dateStr),
+          impressions: 0,
+          clicks: 0,
+          positionWeighted: 0,
+        };
+      const impressions = row.impressions || 0;
+      entry.impressions += impressions;
+      entry.clicks += row.clicks || 0;
+      entry.positionWeighted += (row.position || 0) * impressions;
+      grouped.set(key, entry);
+    }
+    if (rows.length < GSC_PAGE_SIZE) break;
   }
 
-  return count;
+  return writeAnalytics(grouped, 'gsc', integration, pageLookup);
+}
+
+async function runGa4Report(apiUrl, token, body) {
+  try {
+    return await axios.post(apiUrl, body, { headers: { Authorization: `Bearer ${token}` }, timeout: 30000 });
+  } catch (err) {
+    // Older properties and API versions still call the key-events metric "conversions".
+    const usesKeyEvents = body.metrics.some((m) => m.name === 'keyEvents');
+    if (err?.response?.status === 400 && usesKeyEvents) {
+      const fallback = {
+        ...body,
+        metrics: body.metrics.map((m) => (m.name === 'keyEvents' ? { name: 'conversions' } : m)),
+      };
+      return axios.post(apiUrl, fallback, { headers: { Authorization: `Bearer ${token}` }, timeout: 30000 });
+    }
+    throw err;
+  }
 }
 
 async function syncGoogleAnalytics4(integration) {
-  const token = integration.credentials?.accessToken;
   const propertyId = integration.config?.propertyId;
-  if (!token || !propertyId) {
-    throw new Error('GA4 accessToken and propertyId are required.');
-  }
+  if (!propertyId) throw new Error('GA4 propertyId is required.');
+  const token = await getGoogleAccessToken(integration);
 
+  const days = integration.lastSyncAt ? 7 : 30;
   const apiUrl = `https://analyticsdata.googleapis.com/v1beta/properties/${encodeURIComponent(propertyId)}:runReport`;
-  const resp = await axios.post(
-    apiUrl,
-    {
-      dateRanges: [{ startDate: '7daysAgo', endDate: 'today' }],
-      dimensions: [{ name: 'landingPagePlusQueryString' }, { name: 'countryId' }, { name: 'date' }],
-      metrics: [{ name: 'activeUsers' }, { name: 'sessions' }, { name: 'conversions' }],
+  const [hostToWebsite, pageLookup] = await Promise.all([buildWebsiteLookup(integration), buildPageLookup()]);
+  const grouped = new Map();
+
+  for (let offset = 0; offset < MAX_ROWS_PER_SYNC; offset += GA4_PAGE_SIZE) {
+    const resp = await runGa4Report(apiUrl, token, {
+      dateRanges: [{ startDate: `${days}daysAgo`, endDate: 'today' }],
+      dimensions: [
+        { name: 'hostName' },
+        { name: 'landingPagePlusQueryString' },
+        { name: 'countryId' },
+        { name: 'date' },
+      ],
+      metrics: [{ name: 'activeUsers' }, { name: 'sessions' }, { name: 'keyEvents' }],
       dimensionFilter: {
         filter: {
           fieldName: 'sessionDefaultChannelGroup',
           stringFilter: { matchType: 'EXACT', value: 'Organic Search' },
         },
       },
-      limit: 500,
-    },
-    { headers: { Authorization: `Bearer ${token}` }, timeout: 20000 }
-  );
+      limit: GA4_PAGE_SIZE,
+      offset,
+    });
 
-  const rows = resp.data?.rows || [];
-  let count = 0;
+    const rows = resp.data?.rows || [];
+    for (const row of rows) {
+      const [host, landing, country, rawDate] = (row.dimensionValues || []).map((d) => d.value);
+      if (!rawDate) continue;
+      const norm = normalizePageUrl(landing || '/', host);
+      if (!norm) continue;
+      const websiteId = resolveWebsiteId(norm.host, hostToWebsite, integration);
+      if (!websiteId) continue;
 
-  for (const row of rows) {
-    const pagePath = row.dimensionValues?.[0]?.value || '/';
-    const countryCode = (row.dimensionValues?.[1]?.value || 'IN').toUpperCase();
-    const rawDate = row.dimensionValues?.[2]?.value; // YYYYMMDD
-    if (!rawDate || !integration.websiteId) continue;
-
-    const formattedDate = new Date(`${rawDate.slice(0, 4)}-${rawDate.slice(4, 6)}-${rawDate.slice(6, 8)}`);
-    const visitors = Number(row.metricValues?.[0]?.value || 0);
-    const sessions = Number(row.metricValues?.[1]?.value || 0);
-    const conversions = Number(row.metricValues?.[2]?.value || 0);
-
-    await SeoPageAnalytics.updateOne(
-      {
-        websiteId: integration.websiteId,
-        pageUrl: pagePath,
-        countryCode,
-        date: formattedDate,
-        granularity: 'daily',
-        source: 'ga4',
-      },
-      {
-        $set: {
-          organicVisitors: visitors,
-          sessions,
-          enquiries: conversions,
-          syncedAt: new Date(),
-        },
-      },
-      { upsert: true }
-    );
-    count += 1;
+      const countryCode = toIso2(country);
+      const date = new Date(`${rawDate.slice(0, 4)}-${rawDate.slice(4, 6)}-${rawDate.slice(6, 8)}`);
+      const key = `${websiteId}|${norm.url}|${countryCode}|${rawDate}`;
+      const entry =
+        grouped.get(key) ||
+        { websiteId, pageUrl: norm.url, countryCode, date, visitors: 0, sessions: 0, conversions: 0 };
+      entry.visitors += Number(row.metricValues?.[0]?.value || 0);
+      entry.sessions += Number(row.metricValues?.[1]?.value || 0);
+      entry.conversions += Number(row.metricValues?.[2]?.value || 0);
+      grouped.set(key, entry);
+    }
+    if (rows.length < GA4_PAGE_SIZE) break;
   }
 
-  return count;
+  return writeAnalytics(grouped, 'ga4', integration, pageLookup);
 }
 
 module.exports = {

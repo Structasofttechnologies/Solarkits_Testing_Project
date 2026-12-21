@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
+import { trackEvent } from "../utils/ga4";
 import { useSelector, useDispatch } from "react-redux";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import axios from "@/utils/axiosInstance";
@@ -295,6 +296,11 @@ export default function CheckOut() {
   const [orderConfirmed, setOrderConfirmed] = useState(false);
   const [confirmedOrderData, setConfirmedOrderData] = useState(null);
 
+  // GA4 checkout refs (ensure begin_checkout & purchase fire once cleanly, even on SSE instant credit)
+  const beginCheckoutSentRef = useRef(false);
+  const purchaseSentRef = useRef(false);
+  const latestCheckoutRef = useRef({ items: [], finalTotal: 0 });
+
   // Multi-district delivery addresses
   const _groupedCart = useMemo(() => {
     const groups = {};
@@ -588,6 +594,15 @@ export default function CheckOut() {
           }));
           setUtrNumber(data.utr);
           setAmountPaid(String(data.amount));
+          if (!purchaseSentRef.current) {
+            purchaseSentRef.current = true;
+            trackEvent("purchase", {
+              transaction_id: String(data.orderNumber || data.utr || ""),
+              currency: "INR",
+              value: Number(data.amount || latestCheckoutRef.current.finalTotal || 0),
+              items: latestCheckoutRef.current.items,
+            });
+          }
           setOrderConfirmed(true);
           setConfirmedOrderData((prev) => ({
             ...(prev || {}),
@@ -1112,6 +1127,30 @@ export default function CheckOut() {
     };
   }, [milestoneConfig, calculatedDiscounts.finalTotal, isTrialOrder]);
 
+  // Sync latest checkout snapshot & fire GA4 begin_checkout once per visit
+  useEffect(() => {
+    const items = (checkoutItems || []).map((item) => ({
+      item_id: String(item.id || item.kit_id || ""),
+      item_name: item.kitName || item.name || item.title || "Solar Kit",
+      item_category: item.is_trial_kit ? "trial_kit" : (item.is_custom ? "custom" : "solar_kit"),
+      price: Number(item.ourPrice || item.price_per_kit || item.price || 0),
+      quantity: Number(item.qty || 1),
+    }));
+    const computedValue = Number(
+      calculatedDiscounts.finalTotal ||
+      items.reduce((sum, i) => sum + i.price * i.quantity, 0)
+    );
+    latestCheckoutRef.current = { items, finalTotal: computedValue };
+
+    if (beginCheckoutSentRef.current || orderConfirmed || items.length === 0) return;
+    beginCheckoutSentRef.current = true;
+    trackEvent("begin_checkout", {
+      currency: "INR",
+      value: computedValue,
+      items,
+    });
+  }, [checkoutItems, calculatedDiscounts.finalTotal, orderConfirmed]);
+
   // Set default amount paid based on milestone advance (or 100% for trial orders)
   useEffect(() => {
     if (calculatedDiscounts.finalTotal > 0) {
@@ -1346,6 +1385,21 @@ export default function CheckOut() {
         setConfirmedOrderData(orderData);
         setOrderConfirmed(true);
         setErrorMsg("");
+        if (!purchaseSentRef.current) {
+          purchaseSentRef.current = true;
+          trackEvent("purchase", {
+            transaction_id: String(orderData?.order_number || orderData?._id || orderData?.id || ""),
+            currency: "INR",
+            value: Number(calculatedDiscounts.finalTotal || amountPaid || 0),
+            items: (checkoutItems || []).map((item) => ({
+              item_id: String(item.id || item.kit_id || ""),
+              item_name: item.kitName || item.name || item.title || "Solar Kit",
+              item_category: item.is_trial_kit ? "trial_kit" : (item.is_custom ? "custom" : "solar_kit"),
+              price: Number(item.ourPrice || item.price_per_kit || item.price || 0),
+              quantity: Number(item.qty || 1),
+            })),
+          });
+        }
         setLoading(false);
         const isOnlineOrder = selectedPaymentMethod === "online" ||
           orderData.payment_method === "icici_ecollection" ||

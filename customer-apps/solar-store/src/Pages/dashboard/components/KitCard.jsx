@@ -19,6 +19,7 @@ import {
 import Button from "@/Components/Button";
 import { setAlert } from "@/features/alert.slice";
 import { hasPermission } from "@/utils/permissions";
+import { trackEvent } from "@/utils/ga4";
 import IconButton from "@/Components/IconButton";
 import TrialKitOrderModal from "./TrialKitOrderModal";
 import DatasheetModal from "@/Components/storefront/DatasheetModal";
@@ -416,13 +417,25 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
 
   const proceedAddToCart = useCallback(() => {
     const qtyToAdd = hasOrderQuantities ? (selectedOrderQty || currentCategoryQuantities[0] || 1) : 1;
+    const unitPrice = Number(activeTierPricing?.price_per_kit || formattedPrices.rawOurPrice || 0);
     dispatch(addToCart({
       id: kit.id,
       variantIndex: selectedVariant,
       qty: qtyToAdd,
-      price_per_kit: activeTierPricing?.price_per_kit || formattedPrices.rawOurPrice,
+      price_per_kit: unitPrice,
     }));
-  }, [dispatch, kit.id, selectedVariant, hasOrderQuantities, selectedOrderQty, currentCategoryQuantities, activeTierPricing, formattedPrices?.rawOurPrice]);
+    trackEvent('add_to_cart', {
+      currency: 'INR',
+      value: unitPrice * qtyToAdd,
+      items: [{
+        item_id: String(kit.id || kit._id || ''),
+        item_name: kit.kitName || kit.name || kit.title || 'Solar Kit',
+        item_category: activeTierType || kit.category || 'solar_kit',
+        price: unitPrice,
+        quantity: qtyToAdd,
+      }],
+    });
+  }, [dispatch, kit.id, kit._id, kit.kitName, kit.name, kit.title, kit.category, selectedVariant, hasOrderQuantities, selectedOrderQty, currentCategoryQuantities, activeTierPricing, activeTierType, formattedPrices?.rawOurPrice]);
 
   const handleAddToCart = useCallback((e) => {
     e.stopPropagation();
