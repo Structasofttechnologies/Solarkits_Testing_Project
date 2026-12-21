@@ -137,41 +137,80 @@ async function previewPoTerms({ kit_id, quantity, franchisee_id, state_id }) {
 
 /**
  * Fetch active Government Tender / Scheme names from govt_tender_kits for PO Quote dropdown.
+ * Strictly scoped to the selected state AND matching combo_kit_id or exact capacity (kW).
+ * Never falls back to unrelated kW tenders in the same state.
  */
-async function listGovtTenderSchemes({ state_id, combo_kit_id } = {}) {
-  // Strictly scope govt tenders to the EPC/storefront's selected state (never fall back to All India or other states)
+function parseKwValue(value, fallbackText = '') {
+  const num = Number(value);
+  if (Number.isFinite(num) && num > 0) return num;
+  if (fallbackText) {
+    const match = String(fallbackText).match(/(\d+(?:\.\d+)?)\s*k\s*\.?\s*w/i);
+    if (match) {
+      const parsed = Number(match[1]);
+      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    }
+  }
+  return 0;
+}
+
+async function listGovtTenderSchemes({ state_id, combo_kit_id, capacity_kw } = {}) {
+  // Strictly scope govt tenders to the EPC/storefront's selected state
   if (!state_id || !mongoose.Types.ObjectId.isValid(state_id)) {
     return [];
   }
 
-  const baseQuery = {
+  const hasValidKitId = Boolean(combo_kit_id && mongoose.Types.ObjectId.isValid(combo_kit_id));
+  let targetKw = parseKwValue(capacity_kw);
+
+  if (hasValidKitId && targetKw <= 0) {
+    const selectedKit = await WarehouseComboKit.findById(combo_kit_id)
+      .select('capacity capacity_kw total_kw name kit_name')
+      .lean();
+    if (selectedKit) {
+      targetKw = parseKwValue(
+        selectedKit.capacity ?? selectedKit.capacity_kw ?? selectedKit.total_kw,
+        selectedKit.name || selectedKit.kit_name || ''
+      );
+    }
+  }
+
+  // Never dump all state tenders when neither kit ID nor kW capacity is known
+  if (!hasValidKitId && targetKw <= 0) {
+    return [];
+  }
+
+  const docs = await GovtTenderKit.find({
     state_id: new mongoose.Types.ObjectId(state_id),
     is_active: true,
     deleted_at: null,
-  };
-
-  let docs = [];
-  if (combo_kit_id && mongoose.Types.ObjectId.isValid(combo_kit_id)) {
-    docs = await GovtTenderKit.find({
-      ...baseQuery,
-      combo_kit_id: new mongoose.Types.ObjectId(combo_kit_id),
+  })
+    .populate({
+      path: 'combo_kit_id',
+      model: WarehouseComboKit,
+      select: 'name kit_name capacity capacity_kw total_kw',
     })
-      .sort({ priority: 1, created_at: -1 })
-      .select('display_name display_tag secondary_tag state_id state_name combo_kit_id tagline')
-      .lean();
-  }
-
-  // If no tender matches the specific kit in this state, show all active govt tenders in this SAME state only
-  if (docs.length === 0) {
-    docs = await GovtTenderKit.find(baseQuery)
-      .sort({ priority: 1, created_at: -1 })
-      .select('display_name display_tag secondary_tag state_id state_name combo_kit_id tagline')
-      .lean();
-  }
+    .sort({ priority: 1, created_at: -1 })
+    .select('display_name display_tag secondary_tag state_id state_name combo_kit_id tagline')
+    .lean();
 
   const seen = new Set();
   const schemes = [];
+  const requestedKitIdStr = hasValidKitId ? String(combo_kit_id) : null;
+
   for (const d of docs) {
+    const kitDoc = d.combo_kit_id && typeof d.combo_kit_id === 'object' ? d.combo_kit_id : null;
+    const tenderKitIdStr = kitDoc?._id ? String(kitDoc._id) : (d.combo_kit_id ? String(d.combo_kit_id) : null);
+    const tenderKw = parseKwValue(
+      kitDoc?.capacity ?? kitDoc?.capacity_kw ?? kitDoc?.total_kw,
+      `${d.display_name || ''} ${kitDoc?.name || kitDoc?.kit_name || ''}`
+    );
+
+    const matchesExactKit = Boolean(requestedKitIdStr && tenderKitIdStr && tenderKitIdStr === requestedKitIdStr);
+    const matchesExactKw = Boolean(targetKw > 0 && tenderKw > 0 && Math.abs(tenderKw - targetKw) < 0.001);
+
+    // Strictly exclude tenders belonging to a different kW / unrelated kit
+    if (!matchesExactKit && !matchesExactKw) continue;
+
     const label = String(d.display_name || d.display_tag || '').trim();
     if (!label) continue;
     const key = label.toLowerCase();
@@ -182,6 +221,8 @@ async function listGovtTenderSchemes({ state_id, combo_kit_id } = {}) {
       name: label,
       display_tag: d.display_tag || 'Govt. Tender',
       state_name: d.state_name || null,
+      combo_kit_id: tenderKitIdStr,
+      capacity_kw: tenderKw || null,
     });
   }
   return schemes;
@@ -281,7 +322,7 @@ async function submitPoQuoteRequest({ payload, actor }) {
     bde_id: resolvedBdeId,
     combo_kit_id,
     kit_name: kit.kit_name || kit.name || 'Solar Combo Kit',
-    kit_kw: kit.capacity_kw || kit.total_kw || null,
+    kit_kw: kit.capacity || kit.capacity_kw || kit.total_kw || null,
     company_name: resolvedCompanyName,
     contact_person: resolvedContactPerson,
     mobile: resolvedMobile,
@@ -423,8 +464,8 @@ async function adminConfigureAndShareQuote({ id, payload, actor }) {
   if (tokenRequired) {
     if (tokenCalcType === 'FIXED') {
       tokenAmountPaise = Math.round(Number(payload.token_amount_paise ?? (Number(payload.token_amount || 0) * 100)));
-      if (Number.isNaN(tokenAmountPaise) || tokenAmountPaise < 0) {
-        throw Object.assign(new Error('Token amount must be 0 or greater'), { statusCode: 400 });
+      if (Number.isNaN(tokenAmountPaise) || tokenAmountPaise <= 0) {
+        throw Object.assign(new Error('Token amount must be greater than 0 when Token Required is enabled'), { statusCode: 400 });
       }
       if (tokenAmountPaise > totalQuoteValuePaise) {
         throw Object.assign(new Error('Token amount cannot exceed Total Quote Value'), { statusCode: 400 });
@@ -433,8 +474,8 @@ async function adminConfigureAndShareQuote({ id, payload, actor }) {
         ? Number(((tokenAmountPaise / totalQuoteValuePaise) * 100).toFixed(2))
         : 0;
     } else {
-      if (Number.isNaN(tokenPercentage) || tokenPercentage < 0 || tokenPercentage > 100) {
-        throw Object.assign(new Error('Token percentage must be between 0 and 100'), { statusCode: 400 });
+      if (Number.isNaN(tokenPercentage) || tokenPercentage <= 0 || tokenPercentage > 100) {
+        throw Object.assign(new Error('Token percentage must be between 1 and 100 when Token Required is enabled'), { statusCode: 400 });
       }
       tokenAmountPaise = Math.round((totalQuoteValuePaise * tokenPercentage) / 100);
     }
@@ -722,6 +763,20 @@ async function initiateFpoOrderFromQuote(doc, tx, actor) {
     remaining_quantity: qty,
     lock_expires_at: lockExpiresAt,
     po_ending_date: lockExpiresAt,
+    po_settings_snapshot: {
+      po_validity_days: lockDays,
+      po_lock_days: lockDays,
+      token_settlement_rule: doc.token_settings?.token_adjustment || 'PRO_RATA',
+    },
+    customer_details: {
+      name: doc.contact_person || doc.company_name || null,
+      company_name: doc.company_name || doc.contact_person || null,
+      gstin: doc.gstin || null,
+      phone: doc.mobile || null,
+      email: doc.email || null,
+      state: doc.project_location?.state_name || null,
+      district: doc.project_location?.district_name || null,
+    },
     destination_type: 'direct',
     delivery_address: {
       state_id: doc.project_location?.state_id || null,

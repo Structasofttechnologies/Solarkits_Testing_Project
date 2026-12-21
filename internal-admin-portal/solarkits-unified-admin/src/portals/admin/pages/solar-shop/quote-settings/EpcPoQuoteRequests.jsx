@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import axios from "axios";
 import { authHeaderObj } from "@/app/authHeader";
+import useSmartAutoRefresh from "../../../../../hooks/useSmartAutoRefresh";
 import {
   FiFileText,
   FiRefreshCw,
@@ -12,6 +13,7 @@ import {
   FiCreditCard,
   FiSliders,
   FiExternalLink,
+  FiEye,
 } from "react-icons/fi";
 
 const rawApiUrl = (
@@ -103,8 +105,8 @@ export default function EpcPoQuoteRequests() {
     setTimeout(() => setToast(null), 4000);
   };
 
-  const fetchList = async () => {
-    setLoading(true);
+  const fetchList = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await axios.get(`${API_BASE}/admin-api/quote-settings/po-quotes`, {
         headers: authHeaderObj(),
@@ -119,20 +121,26 @@ export default function EpcPoQuoteRequests() {
       setItems(data.items || []);
       if (data.channel_counts) setChannelCounts(data.channel_counts);
     } catch (err) {
-      showToast("error", err.response?.data?.message || "Failed to load PO quote requests");
+      if (!silent) {
+        showToast("error", err.response?.data?.message || "Failed to load PO quote requests");
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
-  };
+  }, [activeChannel, statusFilter, search]);
 
   useEffect(() => {
-    fetchList();
+    fetchList(false);
   }, [activeChannel, statusFilter]);
 
-  const openManage = async (row) => {
+  useSmartAutoRefresh(["quotes", "orders", "accounts", "notifications"], () => {
+    fetchList(true);
+  });
+
+  const openManage = async (row, initialTab = null) => {
     setDetailLoading(true);
     const autoTokenTab = TOKEN_TAB_AUTO_STATUSES.includes(row.status);
-    setModalTab(autoTokenTab ? "token_payments" : "configure");
+    setModalTab(initialTab || (autoTokenTab ? "token_payments" : "configure"));
     setSelected(row);
     try {
       const res = await axios.get(`${API_BASE}/admin-api/quote-settings/po-quotes/${row._id}`, {
@@ -153,7 +161,10 @@ export default function EpcPoQuoteRequests() {
         other_charges: full.commercial?.other_charges_paise ? full.commercial.other_charges_paise / 100 : 0,
         token_required: full.token_settings?.token_required !== false,
         token_calculation_type: full.token_settings?.token_calculation_type || "PERCENTAGE",
-        token_percentage: full.token_settings?.token_percentage ?? 10,
+        token_percentage:
+          full.token_settings?.token_percentage > 0
+            ? full.token_settings.token_percentage
+            : (full.token_settings?.token_required === false ? 0 : 10),
         token_amount: full.token_settings?.token_amount_paise ? String(full.token_settings.token_amount_paise / 100) : "",
         token_due_date: full.token_settings?.token_due_date
           ? new Date(full.token_settings.token_due_date).toISOString().slice(0, 10)
@@ -191,14 +202,14 @@ export default function EpcPoQuoteRequests() {
     if (form.token_required) {
       if (form.token_calculation_type === "PERCENTAGE") {
         const pct = Number(form.token_percentage || 0);
-        if (Number.isNaN(pct) || pct < 0 || pct > 100) {
-          showToast("error", "Token percentage must be between 0 and 100");
+        if (Number.isNaN(pct) || pct <= 0 || pct > 100) {
+          showToast("error", "Token percentage must be between 1 and 100 when Token Required is enabled");
           return;
         }
       } else {
         const amt = Number(form.token_amount || 0);
-        if (Number.isNaN(amt) || amt < 0 || amt > calcPreview.totalQuoteInr) {
-          showToast("error", "Fixed token amount must be between ₹0 and Total Quote Value");
+        if (Number.isNaN(amt) || amt <= 0 || amt > calcPreview.totalQuoteInr) {
+          showToast("error", "Fixed token amount must be greater than ₹0 and within Total Quote Value");
           return;
         }
       }
@@ -438,6 +449,15 @@ export default function EpcPoQuoteRequests() {
                       <div className="text-[11px] text-slate-500">
                         Qty: <strong>{row.commercial?.approved_quantity || row.expected_quantity}</strong>
                       </div>
+                      {row.linked_trial_order_number ? (
+                        <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 border border-emerald-200">
+                          Trial Kit Ordered (#{row.linked_trial_order_number})
+                        </span>
+                      ) : row.wants_trial_kit ? (
+                        <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-amber-100 text-amber-800 border border-amber-200">
+                          Trial Kit Requested
+                        </span>
+                      ) : null}
                     </td>
                     <td className="px-4 py-3 font-semibold text-slate-800">
                       {row.commercial?.total_quote_value_paise ? fmtInr(row.commercial.total_quote_value_paise) : "Not Priced"}
@@ -455,12 +475,21 @@ export default function EpcPoQuoteRequests() {
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <button
-                        onClick={() => openManage(row)}
-                        className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold hover:bg-slate-800 cursor-pointer"
-                      >
-                        Manage
-                      </button>
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        <button
+                          onClick={() => openManage(row, "overview")}
+                          className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 text-[11px] font-bold hover:bg-slate-100 inline-flex items-center gap-1 cursor-pointer"
+                          title="View full EPC & Quote details"
+                        >
+                          <FiEye size={12} /> View
+                        </button>
+                        <button
+                          onClick={() => openManage(row)}
+                          className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold hover:bg-slate-800 cursor-pointer"
+                        >
+                          Manage
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -482,6 +511,15 @@ export default function EpcPoQuoteRequests() {
                 <p className="text-xs text-slate-500">
                   {selected.company_name || "EPC"} • {selected.kit_name} • Status:{" "}
                   <strong className="text-slate-800">{selected.status}</strong>
+                  {selected.linked_trial_order_number ? (
+                    <span className="ml-2 inline-block px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-emerald-100 text-emerald-800 border border-emerald-200">
+                      Trial Kit Ordered (#{selected.linked_trial_order_number})
+                    </span>
+                  ) : selected.wants_trial_kit ? (
+                    <span className="ml-2 inline-block px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-amber-100 text-amber-800 border border-amber-200">
+                      Trial Kit Requested
+                    </span>
+                  ) : null}
                 </p>
               </div>
               <button
@@ -493,7 +531,17 @@ export default function EpcPoQuoteRequests() {
             </div>
 
             {/* Modal Tabs */}
-            <div className="px-6 pt-3 border-b border-slate-200 flex gap-2 bg-white">
+            <div className="px-6 pt-3 border-b border-slate-200 flex flex-wrap gap-2 bg-white">
+              <button
+                onClick={() => setModalTab("overview")}
+                className={`px-3 py-2 text-xs font-bold border-b-2 flex items-center gap-1.5 cursor-pointer ${
+                  modalTab === "overview"
+                    ? "border-orange-600 text-orange-600"
+                    : "border-transparent text-slate-500 hover:text-slate-800"
+                }`}
+              >
+                <FiEye /> Full Details (View)
+              </button>
               <button
                 onClick={() => setModalTab("configure")}
                 className={`px-3 py-2 text-xs font-bold border-b-2 flex items-center gap-1.5 cursor-pointer ${
@@ -529,6 +577,145 @@ export default function EpcPoQuoteRequests() {
             <div className="p-6 overflow-y-auto space-y-5 flex-1">
               {detailLoading ? (
                 <p className="text-xs text-slate-500">Loading details...</p>
+              ) : modalTab === "overview" ? (
+                <div className="space-y-4 text-xs">
+                  {/* 1. EPC Submitted Details */}
+                  <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">
+                    <h3 className="font-black uppercase tracking-wider text-[10px] text-slate-500">
+                      EPC Submitted Request Details
+                    </h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                      <div><span className="text-slate-400 block">Company</span><strong className="text-slate-900">{selected.company_name || selected.epc_id?.name || "—"}</strong></div>
+                      <div><span className="text-slate-400 block">Contact Person</span><strong className="text-slate-900">{selected.contact_person || "—"}</strong></div>
+                      <div><span className="text-slate-400 block">Mobile / Email</span><strong className="text-slate-900 break-all">{selected.mobile || selected.epc_id?.whatsapp || "—"} / {selected.email || selected.epc_id?.email || "—"}</strong></div>
+                      <div><span className="text-slate-400 block">GSTIN</span><strong className="font-mono text-slate-900">{selected.gstin || selected.epc_id?.gstin || "—"}</strong></div>
+                      <div><span className="text-slate-400 block">Kit &amp; Capacity</span><strong className="text-slate-900">{selected.kit_name || "—"} {selected.kit_kw ? `(${selected.kit_kw} kW)` : ""}</strong></div>
+                      <div><span className="text-slate-400 block">Requested Qty</span><strong className="text-slate-900">{selected.expected_quantity || 0} Kits</strong></div>
+                      <div><span className="text-slate-400 block">Project / Tender Name</span><strong className="text-slate-900">{selected.project_name || "—"}</strong></div>
+                      <div><span className="text-slate-400 block">Tender Ref. No.</span><strong className="text-slate-900">{selected.tender_reference || "—"}</strong></div>
+                      <div><span className="text-slate-400 block">Delivery Timeline</span><strong className="text-slate-900">{selected.required_delivery_timeline || "—"}</strong></div>
+                      <div>
+                        <span className="text-slate-400 block">Project Location</span>
+                        <strong className="text-slate-900">
+                          {[selected.project_location?.district_name, selected.project_location?.state_name, selected.project_location?.pincode].filter(Boolean).join(", ") || "—"}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block">Submitted On</span>
+                        <strong className="text-slate-900">{selected.created_at ? new Date(selected.created_at).toLocaleString("en-IN") : "—"}</strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block">Source / Trial Kit</span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <strong className="text-slate-900">{selected.source_channel || "epc_store"}</strong>
+                          {selected.linked_trial_order_number ? (
+                            <a
+                              href="/admin-panel/trial-kits/orders"
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200 hover:bg-emerald-200 transition"
+                            >
+                              Trial #{selected.linked_trial_order_number} <FiExternalLink size={10} />
+                            </a>
+                          ) : (
+                            <strong className="text-slate-700">
+                              • {selected.wants_trial_kit ? "Trial Requested" : "No Trial"}
+                            </strong>
+                          )}
+                        </div>
+                      </div>
+                      {selected.additional_requirements && (
+                        <div className="sm:col-span-2 md:col-span-3">
+                          <span className="text-slate-400 block">Additional Requirements</span>
+                          <p className="text-slate-700 mt-0.5">{selected.additional_requirements}</p>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 2. Admin Shared Commercial Quote */}
+                  <div className="p-4 rounded-xl border border-amber-200 bg-amber-50/50 space-y-3">
+                    <h3 className="font-black uppercase tracking-wider text-[10px] text-amber-800">
+                      Admin Commercial Quote Sent to EPC
+                    </h3>
+                    {selected.commercial?.total_quote_value_paise > 0 ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                        <div><span className="text-slate-500 block">Approved Qty</span><strong>{selected.commercial.approved_quantity || selected.expected_quantity} Kits</strong></div>
+                        <div><span className="text-slate-500 block">Special Rate / Kit</span><strong>{fmtInr(selected.commercial.special_po_kit_price_paise)}</strong></div>
+                        <div><span className="text-slate-500 block">Subtotal</span><strong>{fmtInr(selected.commercial.subtotal_paise)}</strong></div>
+                        <div><span className="text-slate-500 block">GST ({selected.commercial.gst_rate ?? 0}%)</span><strong>{fmtInr(selected.commercial.gst_amount_paise)}</strong></div>
+                        <div><span className="text-slate-500 block">Other Charges</span><strong>{fmtInr(selected.commercial.other_charges_paise)}</strong></div>
+                        <div><span className="text-slate-500 block">Total Quote Value</span><strong className="text-emerald-700">{fmtInr(selected.commercial.total_quote_value_paise)}</strong></div>
+                        <div><span className="text-slate-500 block">Price Lock Validity</span><strong>{selected.commercial.price_lock_validity_days || 90} Days</strong></div>
+                        <div><span className="text-slate-500 block">Valid Until</span><strong>{selected.commercial.quote_valid_until ? new Date(selected.commercial.quote_valid_until).toLocaleDateString("en-IN") : "—"}</strong></div>
+                        <div>
+                          <span className="text-slate-500 block">Token Requirement</span>
+                          <strong className="text-amber-700">
+                            {selected.token_settings?.token_required === false
+                              ? "Not Required"
+                              : `${fmtInr(selected.token_settings?.token_amount_paise)}${selected.token_settings?.token_percentage ? ` (${selected.token_settings.token_percentage}%)` : ""}`}
+                          </strong>
+                        </div>
+                        <div><span className="text-slate-500 block">Balance After Token</span><strong>{fmtInr(selected.token_settings?.balance_amount_paise)}</strong></div>
+                        <div><span className="text-slate-500 block">Settlement Mode</span><strong>{selected.token_settings?.token_adjustment || "PRO_RATA"}</strong></div>
+                        <div><span className="text-slate-500 block">Accepted At</span><strong>{selected.accepted_at ? new Date(selected.accepted_at).toLocaleString("en-IN") : "Pending EPC Acceptance"}</strong></div>
+                        {selected.commercial.admin_notes && (
+                          <div className="sm:col-span-2 md:col-span-3">
+                            <span className="text-slate-500 block">Admin Notes</span>
+                            <p className="text-slate-800 mt-0.5">{selected.commercial.admin_notes}</p>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="text-slate-500">Not priced / shared yet.</p>
+                    )}
+                  </div>
+
+                  {/* 3. Token Payments Summary */}
+                  <div className="p-4 rounded-xl border border-slate-200 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h3 className="font-black uppercase tracking-wider text-[10px] text-slate-500">
+                        Token Payment Submissions ({selected.transactions?.length || 0})
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => setModalTab("token_payments")}
+                        className="text-[11px] font-bold text-orange-600 hover:underline cursor-pointer"
+                      >
+                        Go to Token Verify Tab →
+                      </button>
+                    </div>
+                    {!selected.transactions || selected.transactions.length === 0 ? (
+                      <p className="text-slate-500">No token payment submitted yet.</p>
+                    ) : (
+                      selected.transactions.map((tx) => (
+                        <div key={tx._id} className="p-3 rounded-lg bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                          <div className="space-y-0.5">
+                            <div className="font-bold text-slate-900">
+                              UTR: <span className="font-mono">{tx.utr_number}</span> • {fmtInr(tx.amount_paise)}
+                            </div>
+                            <div className="text-slate-500">
+                              Mode: {tx.payment_mode} • Bank: {tx.bank_name || "—"} • Status: <strong>{tx.verification_status}</strong>
+                            </div>
+                            {tx.remarks && <div className="text-slate-600">Remarks: {tx.remarks}</div>}
+                            {tx.proof_url && (
+                              <a href={tx.proof_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-blue-600 font-bold hover:underline">
+                                View Payment Proof <FiExternalLink />
+                              </a>
+                            )}
+                          </div>
+                          {tx.verification_status === "PENDING" && (
+                            <button
+                              type="button"
+                              onClick={() => setModalTab("token_payments")}
+                              className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold hover:bg-emerald-700 cursor-pointer"
+                            >
+                              Verify Token →
+                            </button>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
               ) : modalTab === "configure" ? (
                 <>
                   {isLocked && (
@@ -752,6 +939,23 @@ export default function EpcPoQuoteRequests() {
                 </>
               ) : modalTab === "token_payments" ? (
                 <div className="space-y-3">
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="space-y-0.5">
+                      <div className="font-bold text-slate-900">
+                        {selected.company_name || selected.epc_id?.name || "—"} • GST: <span className="font-mono">{selected.gstin || selected.epc_id?.gstin || "—"}</span>
+                      </div>
+                      <div className="text-slate-500">
+                        {selected.kit_name || "—"} • Qty: <strong>{selected.commercial?.approved_quantity || selected.expected_quantity}</strong> • Quote Total: <strong>{fmtInr(selected.commercial?.total_quote_value_paise)}</strong> • Token Expected: <strong className="text-amber-700">{fmtInr(selected.token_settings?.token_amount_paise)}</strong>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setModalTab("overview")}
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-bold hover:bg-slate-100 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <FiEye size={12} /> View Full Details
+                    </button>
+                  </div>
                   {selected.converted_po_number && (
                     <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 font-bold">
                       PO Order Initiated: {selected.converted_po_number}

@@ -23,6 +23,8 @@ const schema = new mongoose.Schema({
   allow_trial_kit:    { type: Boolean, default: false },
   trial_kit_quantity: { type: Number, default: 10 },
   trial_kit_max_orders_per_buyer: { type: Number, default: 1 },
+  trial_kit_for_po:    { type: Boolean, default: true },
+  trial_kit_for_loose: { type: Boolean, default: false },
   
   base_components: [{
     template_id:      { type: mongoose.Schema.Types.ObjectId, ref: 'pc_product_templates', required: true },

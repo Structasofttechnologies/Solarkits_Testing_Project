@@ -143,7 +143,7 @@ export default function SolarBosKit() {
   }, []);
 
   // Event-driven SSE auto-refresh: only refreshes when BOS/kits/variants/pricing change
-  useSmartAutoRefresh(["bos", "kits", "variants", "cluster_pricing"], fetchCatalogFromApi);
+  useSmartAutoRefresh(["bos", "kits", "variants", "cluster_pricing", "feature_flags", "warehouses"], fetchCatalogFromApi);
 
   // Listen for admin changes from localStorage / Admin portal
   useEffect(() => {

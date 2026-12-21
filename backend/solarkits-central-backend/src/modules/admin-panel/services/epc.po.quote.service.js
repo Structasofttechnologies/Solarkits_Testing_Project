@@ -199,6 +199,7 @@ async function submitPoQuoteRequest({
   expected_procurement_date = null,
   required_delivery_timeline = null,
   additional_requirements = null,
+  wants_trial_kit = false,
   epc_overrides = {},
   actor_id = null,
   actor_role = 'epc',
@@ -277,6 +278,7 @@ async function submitPoQuoteRequest({
     expected_procurement_date: expected_procurement_date ? new Date(expected_procurement_date) : null,
     required_delivery_timeline: required_delivery_timeline || null,
     additional_requirements: additional_requirements || null,
+    wants_trial_kit: Boolean(wants_trial_kit),
     commercial: {
       approved_quantity: qty,
       standard_kit_price_paise: standardPricePaise,

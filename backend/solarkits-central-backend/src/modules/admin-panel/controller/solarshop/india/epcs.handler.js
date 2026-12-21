@@ -10,7 +10,7 @@ const { GeoLevel0, GeoLevel1 } = require("../../../models/geolocation_db");
 const { delete_uploaded_files } = require("../../../utils/upload.files");
 const { promoteMatchingSegmentLeads } = require("../../../marketing/services/segmentPromotion.service");
 const { send_mail } = require("../../../../solarshop-india/utils/nodemailer");
-const { sendWhatsAppOTP } = require("../../../../solarshop-india/utils/whatsapp");
+const { sendTextMessage } = require("../../../marketing/services/whatsapp.service");
 const syncVersion = require("../../../../../utils/syncVersion.util");
 
 const isSystemPlaceholderEmail = (val) => {
@@ -29,13 +29,40 @@ const getValidEpcEmail = (...candidates) => {
     return '';
 };
 
-const sendEpcApprovalCredentials = async ({ email, whatsapp, name, companyName, password, securityPin, gstin }) => {
-    const loginUrl = process.env.SOLARSHOP_INDIA_URL || 'https://store.solarkits.in/login';
+const sendEpcApprovalCredentials = async ({ email, whatsapp, name, companyName, password, securityPin, gstin, epcId = null }) => {
+    const rawBase = (process.env.SOLARSHOP_INDIA_URL || 'https://store.solarkits.in').replace(/\/+$/, '');
+    const loginUrl = /\/login(\?|$)/.test(rawBase) ? rawBase : `${rawBase}/auth/login`;
     const displayName = companyName || name || 'EPC Partner';
     const validEmail = getValidEpcEmail(email);
+    const cleanPhone = String(whatsapp || '').replace(/\D/g, '').slice(-10);
+
     const pinLine = securityPin ? `<p><strong>4-Digit Security PIN:</strong> ${securityPin}</p>` : '';
     const passLine = password ? `<p><strong>Login Password:</strong> ${password}</p>` : '';
     const gstLine = gstin ? `<p><strong>Verified GSTIN:</strong> ${gstin}</p>` : '';
+
+    const result = {
+        email: validEmail || null,
+        phone: cleanPhone || null,
+        email_sent: false,
+        email_error: null,
+        whatsapp_sent: false,
+        whatsapp_provider: null,
+        whatsapp_error: null,
+        whatsapp_url: null,
+    };
+
+    const plainTextLines = [
+        `Congratulations ${displayName}! Your SolarKits EPC account has been verified & approved.`,
+        ``,
+        `Login URL: ${loginUrl}`,
+        validEmail ? `Registered Email: ${validEmail}` : null,
+        cleanPhone ? `Registered Mobile / WhatsApp: ${cleanPhone}` : null,
+        password ? `Login Password: ${password}` : null,
+        securityPin ? `4-Digit Security PIN: ${securityPin}` : null,
+        gstin ? `Verified GSTIN: ${gstin}` : null,
+        ``,
+        `Please keep these credentials safe. You can also reset your password anytime from the login page.`,
+    ].filter((l) => l !== null).join('\n');
 
     const jobs = [];
     if (validEmail) {
@@ -56,13 +83,19 @@ const sendEpcApprovalCredentials = async ({ email, whatsapp, name, companyName, 
           </div>
         `;
         jobs.push(
-            send_mail(validEmail, subject, html).catch((e) =>
-                console.warn('[EPC Approval Email] Failed:', e.message)
-            )
+            send_mail(validEmail, subject, html, plainTextLines)
+                .then(() => {
+                    result.email_sent = true;
+                })
+                .catch((e) => {
+                    result.email_error = e.message || 'Email send failed';
+                    console.warn('[EPC Approval Email] Failed:', result.email_error);
+                })
         );
+    } else {
+        result.email_error = 'No valid email address on account';
     }
 
-    const cleanPhone = String(whatsapp || '').replace(/\D/g, '').slice(-10);
     if (cleanPhone.length === 10) {
         const waLines = [
             `Congratulations ${displayName}! Your SolarKits EPC account has been verified & approved.`,
@@ -77,16 +110,44 @@ const sendEpcApprovalCredentials = async ({ email, whatsapp, name, companyName, 
             `Please keep these login details safe.`
         ].filter((l) => l !== null).join('\n');
 
+        result.whatsapp_url = `https://wa.me/91${cleanPhone}?text=${encodeURIComponent(waLines)}`;
+
+        // Send via real Meta WhatsApp Cloud API (instead of Twilio Sandbox)
         jobs.push(
-            sendWhatsAppOTP(cleanPhone, waLines).catch((e) =>
-                console.warn('[EPC Approval WhatsApp] Failed:', e.message)
-            )
+            sendTextMessage({
+                to: cleanPhone,
+                text: waLines,
+                sourceType: 'manual',
+                epcId: epcId || null,
+                recipientName: displayName,
+                bypassGuardrails: true,
+            })
+                .then((waRes) => {
+                    result.whatsapp_provider = waRes?.provider || 'meta_cloud_api';
+                    if (waRes?.success) {
+                        result.whatsapp_sent = true;
+                    } else {
+                        const code = waRes?.errorCode || '';
+                        result.whatsapp_error =
+                            code === 'META_131047'
+                                ? 'Outside 24h Meta window — click "Send via WhatsApp" button or approve a UTILITY credentials template.'
+                                : (waRes?.error || 'WhatsApp send failed');
+                        console.warn('[EPC Approval WhatsApp] Failed:', code, result.whatsapp_error);
+                    }
+                })
+                .catch((e) => {
+                    result.whatsapp_error = e.message || 'WhatsApp send failed';
+                    console.warn('[EPC Approval WhatsApp] Failed:', result.whatsapp_error);
+                })
         );
+    } else {
+        result.whatsapp_error = 'No valid 10-digit WhatsApp number on account';
     }
 
     if (jobs.length > 0) {
         await Promise.allSettled(jobs);
     }
+    return result;
 };
 
 const get_epc_requests = async (req, res) => {
@@ -420,7 +481,8 @@ const update_epc_request_status = async (req, res) => {
                 console.warn('[update_epc_request_status] Segment promotion notice:', promoErr.message);
             }
 
-            // Send login credentials via OTP Email & WhatsApp (non-blocking)
+            // Send login credentials via Email (SMTP) & WhatsApp (Meta Cloud API) and report real delivery outcome
+            let credentialDelivery = null;
             const approvedAcc = await EpcAccount.findById(request.account_id)
                 .select('name company_name gstin_trade_name gstin_legal_name email whatsapp security_pin gstin is_gstin_active gst_verification_status')
                 .lean();
@@ -433,16 +495,31 @@ const update_epc_request_status = async (req, res) => {
                     approvedAcc.gstin_legal_name ||
                     epcCompany?.name ||
                     approvedAcc.name;
-                sendEpcApprovalCredentials({
+                credentialDelivery = await sendEpcApprovalCredentials({
                     email: resolvedEmail,
                     whatsapp: approvedAcc.whatsapp || request.whatsapp,
                     name: approvedAcc.name,
                     companyName: resolvedCompanyName,
                     password: cleanAdminPassword || null,
                     securityPin: approvedAcc.security_pin || null,
-                    gstin: approvedAcc.is_gstin_active ? approvedAcc.gstin : null
-                }).catch(() => {});
+                    gstin: approvedAcc.is_gstin_active ? approvedAcc.gstin : null,
+                    epcId: approvedAcc._id,
+                });
             }
+
+            syncVersion.bump(['epcs', 'kyc', 'warehouses', 'notifications', 'accounts']);
+            const deliveryParts = [];
+            if (credentialDelivery) {
+                deliveryParts.push(credentialDelivery.email_sent ? 'Email sent' : `Email failed`);
+                deliveryParts.push(credentialDelivery.whatsapp_sent ? 'WhatsApp sent' : `WhatsApp pending`);
+            }
+            return res.json({
+                status: "success",
+                message: deliveryParts.length
+                    ? `Request approved! ${deliveryParts.join(' • ')}`
+                    : `Request approved successfully`,
+                delivery: credentialDelivery,
+            });
         } else if (resolvedAction === "reject") {
             if (req.files) delete_uploaded_files(req.files);
             await EpcAccount.updateOne({ _id: request.account_id }, { $set: { status: 'rejected' } });
@@ -974,15 +1051,23 @@ const verify_or_reject_gst = async (req, res) => {
                             metadata: { company_gst_id: gstDoc._id, gst_number: gstDoc.gst_number, status: 'verified_admin' }
                         }).catch(() => {});
                     }
-                    sendEpcApprovalCredentials({
+                    const gstDelivery = await sendEpcApprovalCredentials({
                         email: account.email,
                         whatsapp: account.whatsapp,
                         name: account.name,
                         companyName: gstDoc.trade_name || gstDoc.legal_name || account.name,
                         password: cleanAdminPassword || null,
                         securityPin: account.security_pin || null,
-                        gstin: gstDoc.gst_number
-                    }).catch(() => {});
+                        gstin: gstDoc.gst_number,
+                        epcId: account._id,
+                    });
+
+                    syncVersion.bump(['epcs', 'kyc', 'warehouses', 'notifications', 'accounts']);
+                    return res.json({
+                        status: 'success',
+                        message: `GSTIN ${gstDoc.gst_number} verified and activated!`,
+                        delivery: gstDelivery,
+                    });
                 }
 
                 syncVersion.bump(['epcs', 'kyc', 'warehouses', 'notifications', 'accounts']);
@@ -1094,18 +1179,23 @@ const verify_or_reject_gst = async (req, res) => {
                     }).catch(() => {});
                 }
 
-                sendEpcApprovalCredentials({
+                const accDelivery = await sendEpcApprovalCredentials({
                     email: account.email,
                     whatsapp: account.whatsapp,
                     name: account.name,
                     companyName: account.gstin_trade_name || account.gstin_legal_name || account.name,
                     password: cleanAdminPassword || null,
                     securityPin: account.security_pin || null,
-                    gstin: account.gstin
-                }).catch(() => {});
+                    gstin: account.gstin,
+                    epcId: account._id,
+                });
 
                 syncVersion.bump(['epcs', 'kyc', 'warehouses', 'notifications', 'accounts']);
-                return res.json({ status: 'success', message: `EPC ${account.name} GSTIN verified and upgraded to Verified EPC!` });
+                return res.json({
+                    status: 'success',
+                    message: `EPC ${account.name} GSTIN verified and upgraded to Verified EPC!`,
+                    delivery: accDelivery,
+                });
             } else {
                 account.gst_verification_status = 'unverified';
                 account.gst_verification_context = null;

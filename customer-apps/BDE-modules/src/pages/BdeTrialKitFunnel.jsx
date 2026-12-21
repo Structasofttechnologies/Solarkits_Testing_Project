@@ -271,9 +271,21 @@ export default function BdeTrialKitFunnel() {
                   </p>
 
                   <div className="mt-3 p-2.5 bg-slate-50 rounded-xl space-y-1 text-xs">
-                    <div className="flex justify-between">
+                    <div className="flex justify-between items-center gap-2">
                       <span className="text-slate-400 font-medium">Trial Kit:</span>
-                      <span className="font-bold text-slate-800">{lead.kit_type}</span>
+                      <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                        <span className="font-bold text-slate-800">{lead.kit_type}</span>
+                        {lead.trial_source_order_type === "po_order" && (
+                          <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-amber-500 text-white">
+                            For PO Order
+                          </span>
+                        )}
+                        {lead.trial_source_order_type === "loose_order" && (
+                          <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-blue-600 text-white">
+                            For Loose Order
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <div className="flex justify-between items-baseline gap-2">
                       <span className="text-slate-400 font-medium shrink-0">Warehouse:</span>

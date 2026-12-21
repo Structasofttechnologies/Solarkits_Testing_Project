@@ -53,6 +53,7 @@ const OfflineBankAccountSettings = lazy(() => import("../pages/solar-shop/paymen
 const Home = lazy(() => import("../pages/solar-shop/Home"));
 const ApproveNewEPC = lazy(() => import("../pages/solar-shop/approve-new-epc/ApproveNewEPC"));
 const WebsiteEpcLeads = lazy(() => import("../pages/dashboard/website-configuration/WebsiteEpcLeads"));
+const SignupLeads = lazy(() => import("../pages/dashboard/website-configuration/SignupLeads"));
 const PoOrders = lazy(() => import("../pages/solar-shop/po-orders/PoOrders"));
 const WarehousePoConfig = lazy(() => import("../pages/solar-shop/po-orders/WarehousePoConfig"));
 const LooseOrders = lazy(() => import("../pages/solar-shop/loose-orders/LooseOrders"));
@@ -196,6 +197,13 @@ const menus = [
                     path: "/admin-panel/solar-shop/website-epc-leads",
                     unique_id: "ADM_APPROVE_EPC",
                     badgeKey: "website-epc-leads"
+                },
+                {
+                    name: "Sign Up Leads",
+                    icon: <FiClock />,
+                    path: "/admin-panel/solar-shop/signup-leads",
+                    unique_id: "ADM_APPROVE_EPC",
+                    badgeKey: "signup-leads"
                 }
             ]
         },
@@ -1074,6 +1082,16 @@ export default function SolarShopDashboard() {
                                         }
                                     />
                                     <Route
+                                        path="/signup-leads"
+                                        element={
+                                            <PermissionGuard requiredUniqueId="ADM_APPROVE_EPC">
+                                                <Suspense fallback={<Loader text="Loading Sign Up Leads..." />}>
+                                                    <SignupLeads />
+                                                </Suspense>
+                                            </PermissionGuard>
+                                        }
+                                    />
+                                    <Route
                                         path="/po-orders"
                                         element={
                                             <PermissionGuard requiredUniqueId="ADM_PO_ORDERS">
@@ -1223,6 +1241,16 @@ export default function SolarShopDashboard() {
                                             <PermissionGuard requiredUniqueId="ADM_APPROVE_EPC">
                                                 <Suspense fallback={<Loader text="Loading Website EPC Leads..." />}>
                                                     <WebsiteEpcLeads />
+                                                </Suspense>
+                                            </PermissionGuard>
+                                        }
+                                    />
+                                    <Route
+                                        path="/:countryName/signup-leads"
+                                        element={
+                                            <PermissionGuard requiredUniqueId="ADM_APPROVE_EPC">
+                                                <Suspense fallback={<Loader text="Loading Sign Up Leads..." />}>
+                                                    <SignupLeads />
                                                 </Suspense>
                                             </PermissionGuard>
                                         }

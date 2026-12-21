@@ -18,6 +18,7 @@ import Seo from "../Components/Seo";
 
 const DEFAULT_OTP_EXPIRY_SECONDS = 30 * 60;
 const DEFAULT_RESEND_COOLDOWN_SECONDS = 30;
+const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/i;
 
 // Create axios instance with base URL
 const api = axios.create({
@@ -92,6 +93,7 @@ export default function SignUp() {
   const [verificationAttempted, setVerificationAttempted] = useState(false);
   const [verifyingGst, setVerifyingGst] = useState(false);
   const [gstVerifyStatus, setGstVerifyStatus] = useState(null);
+  const lastCheckedGstinRef = useRef("");
   const [showPolicyModal, setShowPolicyModal] = useState(false);
   const [dynamicTermsPolicy, setDynamicTermsPolicy] = useState(null);
 
@@ -484,19 +486,23 @@ export default function SignUp() {
     }
   };
 
-  // Quick eKYC GST Verification handler
-  const handleVerifyGstin = async () => {
-    const cleanGst = (formData.gstin || '').trim().toUpperCase().replace(/\s+/g, '');
-    if (!cleanGst || cleanGst.length !== 15) {
-      dispatch(setAlert({
-        type: "error",
-        message: "Please enter a valid 15-character alphanumeric GSTIN first"
-      }));
+  // Quick eKYC GST Verification handler (auto-triggered on valid 15-char GSTIN)
+  const handleVerifyGstin = async (gstinOverride = null, { force = false } = {}) => {
+    const cleanGst = (typeof gstinOverride === "string" ? gstinOverride : (formData.gstin || ""))
+      .trim()
+      .toUpperCase()
+      .replace(/\s+/g, "");
+    if (!cleanGst || cleanGst.length !== 15 || !GSTIN_REGEX.test(cleanGst)) {
+      return;
+    }
+    if (!force && lastCheckedGstinRef.current === cleanGst) {
       return;
     }
 
+    lastCheckedGstinRef.current = cleanGst;
     setVerifyingGst(true);
     setGstVerifyStatus(null);
+    setErrors(prev => (prev.gstin ? { ...prev, gstin: "" } : prev));
     try {
       const response = await api.post('/india/v1/auth/verify-gst', { gstin: cleanGst });
       const resData = response.data?.data || {};
@@ -506,38 +512,60 @@ export default function SignUp() {
           trade_name: resData.trade_name || resData.legal_name || 'Verified Active',
           message: 'GSTIN successfully verified with Quick eKYC'
         });
-        dispatch(setAlert({
-          type: "success",
-          message: `GSTIN verified: ${resData.trade_name || resData.legal_name || 'Active'}`
-        }));
       } else {
-        const errorMsg = resData.error_message || response.data?.message || 'GSTIN verification failed';
+        const errorMsg = resData.error_message || response.data?.message || 'Invalid or inactive GSTIN';
         setGstVerifyStatus({
           valid: false,
           message: errorMsg
         });
-        dispatch(setAlert({
-          type: "warning",
-          message: `GST Notice: ${errorMsg}`
-        }));
+        setErrors(prev => ({ ...prev, gstin: errorMsg }));
       }
     } catch (err) {
       const errText = err.response?.data?.message || err.message || 'Quick eKYC verification request failed';
+      const isNetworkError = !err.response || err.response.status >= 500;
       setGstVerifyStatus({
         valid: false,
-        message: errText
+        message: errText,
+        isNetworkError,
       });
+      setErrors(prev => ({ ...prev, gstin: errText }));
       if (err.response?.status === 409 || err.response?.data?.already_registered) {
-        setErrors(prev => ({ ...prev, gstin: errText }));
+        dispatch(setAlert({
+          type: "warning",
+          message: errText
+        }));
       }
-      dispatch(setAlert({
-        type: err.response?.status === 409 ? "warning" : "error",
-        message: err.response?.status === 409 ? errText : `GST Verification Notice: ${errText}`
-      }));
     } finally {
       setVerifyingGst(false);
     }
   };
+
+  // Automatically validate GSTIN with Quick eKYC as soon as 15 valid chars are entered
+  useEffect(() => {
+    if (!isCustomEpc && selectedEpcData?.has_gstin) {
+      return;
+    }
+    const cleanGst = (formData.gstin || "").trim().toUpperCase().replace(/\s+/g, "");
+    if (!cleanGst || cleanGst.length < 15) {
+      lastCheckedGstinRef.current = "";
+      return;
+    }
+    if (!GSTIN_REGEX.test(cleanGst)) {
+      lastCheckedGstinRef.current = "";
+      setGstVerifyStatus({
+        valid: false,
+        message: "Invalid GSTIN format (expected e.g. 24AAAAA0000A1Z5)",
+      });
+      return;
+    }
+    if (lastCheckedGstinRef.current === cleanGst) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      handleVerifyGstin(cleanGst);
+    }, 450);
+    return () => clearTimeout(timer);
+  }, [formData.gstin, isCustomEpc, selectedEpcData?.has_gstin]);
 
   // Handle district selection
   const handleDistrictChange = (selectedDistrictId) => {
@@ -573,7 +601,8 @@ export default function SignUp() {
         cleanedValue = value.toLowerCase().replace(/\s+/g, '');
       } else if (name === "gstin") {
         // GSTIN: Always uppercase, strictly remove all spaces/gaps
-        cleanedValue = value.toUpperCase().replace(/\s+/g, '');
+        cleanedValue = value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 15);
+        lastCheckedGstinRef.current = "";
         if (gstVerifyStatus) setGstVerifyStatus(null);
       } else if (name === "registeredNumber" || name === "whatsappNumber") {
         // Phone numbers: Only digits, max 10 digits
@@ -627,6 +656,8 @@ export default function SignUp() {
     const isChecked = e.target.checked;
 
     setIsCustomEpc(isChecked);
+    lastCheckedGstinRef.current = "";
+    setGstVerifyStatus(null);
 
     if (isChecked) {
       setUserType('manual');
@@ -641,7 +672,8 @@ export default function SignUp() {
         epcId: "",
         customEpcName: "",
         registeredNumber: "",
-        whatsappNumber: ""
+        whatsappNumber: "",
+        gstin: ""
       }));
     } else {
       setUserType(null);
@@ -652,7 +684,8 @@ export default function SignUp() {
         epcId: "",
         customEpcName: "",
         registeredNumber: "",
-        whatsappNumber: ""
+        whatsappNumber: "",
+        gstin: ""
       }));
     }
   };
@@ -722,11 +755,28 @@ export default function SignUp() {
     setLoading(prev => ({ ...prev, sendOtp: true }));
 
     try {
+      const cleanGst = formData.gstin ? formData.gstin.trim().toUpperCase() : null;
+      const hasPreverifiedDbGst = Boolean(!isCustomEpc && selectedEpcData?.has_gstin);
       const payload = {
+        name: isCustomEpc ? (formData.customEpcName || formData.epcName) : formData.epcName,
+        company_name: isCustomEpc ? formData.customEpcName : (selectedEpcName || formData.epcName),
+        company_id: formData.epcId || null,
         email: formData.epcEmail,
         user_type: userType,
         use_same_whatsapp: useSameWhatsapp,
-        gstin: formData.gstin ? formData.gstin.trim().toUpperCase() : null
+        state_id: formData.stateId || null,
+        state_name: formData.stateName || "",
+        district_id: formData.districtId || null,
+        district_name: formData.districtName || "",
+        gstin: cleanGst,
+        gst_verification_status: hasPreverifiedDbGst
+          ? "on_file"
+          : gstVerifyStatus?.valid
+            ? "verified"
+            : gstVerifyStatus?.valid === false
+              ? "failed"
+              : (cleanGst ? "pending" : "unverified"),
+        gst_trade_name: gstVerifyStatus?.trade_name || null,
       };
 
       if (userType === "predefined") {
@@ -1049,12 +1099,20 @@ export default function SignUp() {
       }
 
       // Manual EPC specific validations
-      // GSTIN Validation (Optional for New / Custom EPC)
-      if (formData.gstin?.trim()) {
-        if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/i.test(formData.gstin.trim())) {
-          newErrors.gstin = "Please enter a valid 15-character GSTIN (e.g. 24AAAAA0000A1Z5)";
-          isValid = false;
-        }
+      // GSTIN Validation (Required + Auto Quick eKYC Verified)
+      const cleanManualGst = (formData.gstin || "").trim().toUpperCase();
+      if (!cleanManualGst) {
+        newErrors.gstin = "GSTIN is required to sign up";
+        isValid = false;
+      } else if (!GSTIN_REGEX.test(cleanManualGst)) {
+        newErrors.gstin = "Please enter a valid 15-character GSTIN (e.g. 24AAAAA0000A1Z5)";
+        isValid = false;
+      } else if (verifyingGst) {
+        newErrors.gstin = "Please wait while we verify your GSTIN with Quick eKYC";
+        isValid = false;
+      } else if (!gstVerifyStatus?.valid) {
+        newErrors.gstin = gstVerifyStatus?.message || "Please enter a valid active GSTIN verified by Quick eKYC";
+        isValid = false;
       }
 
       if (!formData.registeredNumber?.trim()) {
@@ -1093,6 +1151,23 @@ export default function SignUp() {
       } else if (!/^[0-9]{10}$/.test(formData.whatsappNumber)) {
         newErrors.whatsappNumber = "Please enter a valid 10-digit WhatsApp number";
         isValid = false;
+      }
+
+      if (selectedEpcData && !selectedEpcData.has_gstin) {
+        const cleanPredefGst = (formData.gstin || "").trim().toUpperCase();
+        if (!cleanPredefGst) {
+          newErrors.gstin = "GSTIN is required to sign up";
+          isValid = false;
+        } else if (!GSTIN_REGEX.test(cleanPredefGst)) {
+          newErrors.gstin = "Please enter a valid 15-character GSTIN (e.g. 24AAAAA0000A1Z5)";
+          isValid = false;
+        } else if (verifyingGst) {
+          newErrors.gstin = "Please wait while we verify your GSTIN with Quick eKYC";
+          isValid = false;
+        } else if (!gstVerifyStatus?.valid) {
+          newErrors.gstin = gstVerifyStatus?.message || "Please enter a valid active GSTIN verified by Quick eKYC";
+          isValid = false;
+        }
       }
     }
 
@@ -1543,10 +1618,10 @@ export default function SignUp() {
                             <span className="font-semibold">
                               {selectedEpcData.has_gstin
                                 ? `✓ Pre-verified Database GST: ${selectedEpcData.gst_number || 'On file'}`
-                                : 'ℹ️ GSTIN is optional during signup. You will be prompted at checkout.'}
+                                : 'GSTIN is required to sign up. Enter your 15-character GSTIN below for automatic Quick eKYC verification.'}
                             </span>
                             <span className="text-[10px] uppercase font-bold px-1.5 py-0.5 rounded bg-white/80 border">
-                              {selectedEpcData.has_gstin ? 'Verified' : 'Checkout Prompt'}
+                              {selectedEpcData.has_gstin ? 'Verified' : 'Required'}
                             </span>
                           </div>
                         )}
@@ -1639,50 +1714,58 @@ export default function SignUp() {
                               </div>
                             )}
 
-                            {/* Optional GSTIN Input for Custom EPC with Quick eKYC Verification */}
+                            {/* Mandatory GSTIN Input for Custom EPC with Auto Quick eKYC Verification */}
                             <div className="space-y-1.5">
                               <div className="flex items-center justify-between">
                                 <label className="text-sm font-medium text-text-primary">
-                                  GSTIN (Optional)
+                                  GSTIN <span className="text-danger">*</span>
                                 </label>
-                                {formData.gstin?.trim()?.length === 15 && (
+                                {verifyingGst && (
+                                  <span className="text-xs font-semibold text-blue-600 dark:text-blue-400 flex items-center gap-1.5">
+                                    <span className="w-3 h-3 border-2 border-blue-500/30 border-t-blue-600 rounded-full animate-spin inline-block" />
+                                    Auto-verifying with Quick eKYC...
+                                  </span>
+                                )}
+                                {!verifyingGst && gstVerifyStatus?.isNetworkError && formData.gstin?.trim()?.length === 15 && (
                                   <button
                                     type="button"
-                                    onClick={handleVerifyGstin}
-                                    disabled={verifyingGst}
-                                    className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 underline cursor-pointer disabled:opacity-50"
+                                    onClick={() => handleVerifyGstin(formData.gstin, { force: true })}
+                                    className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
                                   >
-                                    {verifyingGst ? "Verifying with Quick eKYC..." : "⚡ Verify with Quick eKYC"}
+                                    Retry Check
                                   </button>
                                 )}
                               </div>
                               <CustomInput
                                 name="gstin"
-                                placeholder="Enter 15-character GSTIN if available (Optional)"
+                                placeholder="Enter 15-character GSTIN (auto-verified via Quick eKYC)"
                                 value={formData.gstin}
                                 onChange={handleInputChange}
                                 type="text"
                                 maxLength={15}
-                                className={errors.gstin ? "border-danger" : ""}
+                                className={errors.gstin ? "border-danger" : gstVerifyStatus?.valid ? "border-emerald-500" : ""}
                               />
+                              {errors.gstin && !gstVerifyStatus && (
+                                <p className="text-xs text-danger mt-0.5">{errors.gstin}</p>
+                              )}
 
-                              {/* Quick eKYC Verification Status Banner */}
+                              {/* Quick eKYC Auto Verification Status Banner */}
                               {gstVerifyStatus && (
                                 <div className={`p-2.5 rounded-lg border text-xs flex items-start justify-between gap-2 ${gstVerifyStatus.valid
                                     ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-300'
-                                    : 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-300'
+                                    : 'bg-rose-50 dark:bg-rose-950/40 border-rose-300 dark:border-rose-700 text-rose-800 dark:text-rose-300'
                                   }`}>
                                   <div>
                                     <span className="font-bold block">
-                                      {gstVerifyStatus.valid ? `✓ Quick eKYC Verified` : `ℹ️ Quick eKYC Notice`}
+                                      {gstVerifyStatus.valid ? `✓ Quick eKYC Verified` : `✕ GSTIN Validation Failed`}
                                     </span>
                                     <span className="text-[11px] leading-tight block mt-0.5">
-                                      {gstVerifyStatus.trade_name ? `Trade: ${gstVerifyStatus.trade_name}` : gstVerifyStatus.message}
+                                      {gstVerifyStatus.valid && gstVerifyStatus.trade_name ? `Trade: ${gstVerifyStatus.trade_name}` : gstVerifyStatus.message}
                                     </span>
                                   </div>
-                                  <span className={`text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded border shrink-0 ${gstVerifyStatus.valid ? 'bg-emerald-100 text-emerald-800 border-emerald-300' : 'bg-amber-100 text-amber-800 border-amber-300'
+                                  <span className={`text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded border shrink-0 ${gstVerifyStatus.valid ? 'bg-emerald-100 text-emerald-800 border-emerald-300' : 'bg-rose-100 text-rose-800 border-rose-300'
                                     }`}>
-                                    {gstVerifyStatus.valid ? 'Verified' : 'Manual Review'}
+                                    {gstVerifyStatus.valid ? 'Valid' : 'Invalid'}
                                   </span>
                                 </div>
                               )}
@@ -1694,7 +1777,7 @@ export default function SignUp() {
 
                     {/* Predefined EPC Mobile / WhatsApp Field */}
                     {!isCustomEpc && formData.stateId && userType === 'predefined' && (
-                      <div>
+                      <div className="space-y-3">
                         <CustomInput
                           label="Mobile Number (for SMS OTP)"
                           name="whatsappNumber"
@@ -1705,6 +1788,61 @@ export default function SignUp() {
                           maxLength={10}
                           className={errors.whatsappNumber ? "border-danger" : ""}
                         />
+                        {selectedEpcData && !selectedEpcData.has_gstin && (
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between">
+                              <label className="text-sm font-medium text-text-primary">
+                                GSTIN <span className="text-danger">*</span>
+                              </label>
+                              {verifyingGst && (
+                                <span className="text-xs font-semibold text-blue-600 dark:text-blue-400 flex items-center gap-1.5">
+                                  <span className="w-3 h-3 border-2 border-blue-500/30 border-t-blue-600 rounded-full animate-spin inline-block" />
+                                  Auto-verifying with Quick eKYC...
+                                </span>
+                              )}
+                              {!verifyingGst && gstVerifyStatus?.isNetworkError && formData.gstin?.trim()?.length === 15 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleVerifyGstin(formData.gstin, { force: true })}
+                                  className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                                >
+                                  Retry Check
+                                </button>
+                              )}
+                            </div>
+                            <CustomInput
+                              name="gstin"
+                              placeholder="Enter 15-character GSTIN (auto-verified via Quick eKYC)"
+                              value={formData.gstin}
+                              onChange={handleInputChange}
+                              type="text"
+                              maxLength={15}
+                              className={errors.gstin ? "border-danger" : gstVerifyStatus?.valid ? "border-emerald-500" : ""}
+                            />
+                            {errors.gstin && !gstVerifyStatus && (
+                              <p className="text-xs text-danger mt-0.5">{errors.gstin}</p>
+                            )}
+                            {gstVerifyStatus && (
+                              <div className={`p-2.5 rounded-lg border text-xs flex items-start justify-between gap-2 ${gstVerifyStatus.valid
+                                  ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-300'
+                                  : 'bg-rose-50 dark:bg-rose-950/40 border-rose-300 dark:border-rose-700 text-rose-800 dark:text-rose-300'
+                                }`}>
+                                <div>
+                                  <span className="font-bold block">
+                                    {gstVerifyStatus.valid ? `✓ Quick eKYC Verified` : `✕ GSTIN Validation Failed`}
+                                  </span>
+                                  <span className="text-[11px] leading-tight block mt-0.5">
+                                    {gstVerifyStatus.valid && gstVerifyStatus.trade_name ? `Trade: ${gstVerifyStatus.trade_name}` : gstVerifyStatus.message}
+                                  </span>
+                                </div>
+                                <span className={`text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded border shrink-0 ${gstVerifyStatus.valid ? 'bg-emerald-100 text-emerald-800 border-emerald-300' : 'bg-rose-100 text-rose-800 border-rose-300'
+                                  }`}>
+                                  {gstVerifyStatus.valid ? 'Valid' : 'Invalid'}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
                     )}
 

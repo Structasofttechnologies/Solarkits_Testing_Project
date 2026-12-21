@@ -6,8 +6,6 @@ import {
   FiCheck,
   FiX,
   FiZap,
-  FiMail,
-  FiMessageSquare,
   FiLayers,
   FiChevronRight,
   FiInfo,
@@ -55,8 +53,6 @@ export default function EpcBusinessPreferenceModal({ isOpen, onClose, onSubmitte
   const [selectedCategoryIds, setSelectedCategoryIds] = useState([]);
   const [selectedSubcategoryIds, setSelectedSubcategoryIds] = useState([]);
   const [selectedKitIds, setSelectedKitIds] = useState([]);
-  const [emailConsent, setEmailConsent] = useState(false);
-  const [whatsappConsent, setWhatsappConsent] = useState(false);
 
   // Fetch dynamic hierarchy from Admin configurations
   useEffect(() => {
@@ -184,10 +180,7 @@ export default function EpcBusinessPreferenceModal({ isOpen, onClose, onSubmitte
         selected_category_ids: Array.from(finalCatIds),
         selected_subcategory_ids: selectedSubcategoryIds,
         selected_kit_ids: selectedKitIds,
-        country_name: user?.primaryLocation?.country || user?.country_name || "India",
-        email_marketing_consent: emailConsent,
-        whatsapp_marketing_consent: whatsappConsent,
-        consent_source: "first_login_popup"
+        country_name: user?.primaryLocation?.country || user?.country_name || "India"
       };
 
       const res = await axios.post(`${API_URL}/india/v1/epc/preferences/submit`, payload, {
@@ -578,14 +571,6 @@ export default function EpcBusinessPreferenceModal({ isOpen, onClose, onSubmitte
             >
               Skip for Now
             </button>
-            <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
-              <input type="checkbox" checked={emailConsent} onChange={(e) => setEmailConsent(e.target.checked)} className="rounded" />
-              <FiMail className="text-blue-400" /> Email Updates
-            </label>
-            <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
-              <input type="checkbox" checked={whatsappConsent} onChange={(e) => setWhatsappConsent(e.target.checked)} className="rounded" />
-              <FiMessageSquare className="text-emerald-400" /> WhatsApp Updates
-            </label>
           </div>
 
           <div className="flex items-center gap-3">

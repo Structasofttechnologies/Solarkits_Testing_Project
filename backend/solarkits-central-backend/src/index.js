@@ -98,30 +98,7 @@ app.use((req, res, next) => {
 // req.body, req.params and req.query before reaching any controller.
 app.use(require('./modules/admin-panel/middlewares/mongo.sanitize'));
 
-// Event-driven smart auto-refresh: bump in-memory version counters on successful mutations (zero DB overhead)
-const syncVersionUtil = require('./utils/syncVersion.util');
-app.use((req, res, next) => {
-  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
-    res.on('finish', () => {
-      if (res.statusCode >= 200 && res.statusCode < 400) {
-        const u = (req.originalUrl || '').toLowerCase();
-        if (u.includes('variant')) syncVersionUtil.bump('variants');
-        if (u.includes('bos')) syncVersionUtil.bump('bos');
-        if (u.includes('combo-kit') || u.includes('solar-kit') || u.includes('kit-cluster-auth')) syncVersionUtil.bump(['kits', 'cluster_pricing']);
-        if (u.includes('margin') || u.includes('pricing') || u.includes('moq') || u.includes('loose') || u.includes('bulk') || u.includes('po-settings') || u.includes('delivery-cost') || u.includes('pincode') || u.includes('reseller-plan') || u.includes('commission')) syncVersionUtil.bump(['kits', 'variants', 'bos', 'cluster_pricing']);
-        if (u.includes('inventory') || u.includes('stock') || u.includes('inward') || u.includes('warehouse-kit') || u.includes('trial-kit')) syncVersionUtil.bump(['kits', 'variants', 'bos', 'cluster_pricing', 'warehouses']);
-        if (u.includes('franchisee') || u.includes('cluster')) syncVersionUtil.bump(['clusters', 'cluster_pricing']);
-        if (u.includes('warehouse')) syncVersionUtil.bump(['warehouses', 'cluster_pricing']);
-        if (u.includes('offer') || u.includes('coupon')) syncVersionUtil.bump('coupons');
-        if (u.includes('order') || u.includes('checkout') || u.includes('quote') || u.includes('allocation')) syncVersionUtil.bump('orders');
-        if (u.includes('epc')) syncVersionUtil.bump('epcs');
-        if (u.includes('marketing') || u.includes('campaign')) syncVersionUtil.bump('campaigns');
-        if (u.includes('feature-flags')) syncVersionUtil.bump('feature_flags');
-      }
-    });
-  }
-  next();
-});
+// Event-driven smart auto-refresh: unified global SSE broadcaster (see single middleware below)
 
 // Static uploads folder
 app.use('/uploads', express.static(path.join(__dirname, '../public/uploads')));
@@ -164,56 +141,140 @@ app.use((req, res, next) => {
   const url = String(req.originalUrl || req.url || '').toLowerCase();
   if (
     url.includes('/telemetry') ||
-    url.includes('/track') ||
+    url.includes('/analytics/track') ||
+    url.includes('/track-activity') ||
+    url.includes('/track/unsubscribe') ||
+    url.includes('/tracking-links') ||
     url.includes('/login') ||
     url.includes('/refresh') ||
-    url.includes('/logout')
+    url.includes('/logout') ||
+    url.includes('/offers/validate') ||
+    url.includes('/checkout/validate') ||
+    url.includes('/validate-eligibility') ||
+    url.includes('/validate-quantity') ||
+    url.includes('/validate-benchmark') ||
+    url.includes('/validate-coupon') ||
+    url.includes('/calculate') ||
+    url.includes('/preview')
   ) {
     return next();
   }
   res.on('finish', () => {
-    if (res.statusCode < 200 || res.statusCode >= 300) return;
+    if (res.statusCode < 200 || res.statusCode >= 400) return;
     const scopes = new Set();
-    if (url.includes('/epc') || url.includes('/profile') || url.includes('/gst') || url.includes('/kyc')) {
+    if (url.includes('/epc') || url.includes('/profile') || url.includes('/gst') || url.includes('/kyc') || url.includes('/signup') || url.includes('/role')) {
       scopes.add('epcs');
       scopes.add('kyc');
+      scopes.add('accounts');
     }
-    if (url.includes('/order') || url.includes('/po-') || url.includes('/checkout') || url.includes('/cart') || url.includes('/dispatch')) {
+    if (
+      url.includes('/order') ||
+      url.includes('/po-') ||
+      url.includes('/checkout') ||
+      url.includes('/cart') ||
+      url.includes('/dispatch') ||
+      url.includes('/allocation') ||
+      url.includes('/approval') ||
+      url.includes('/milestone') ||
+      url.includes('/payment-config')
+    ) {
       scopes.add('orders');
+      scopes.add('feature_flags');
     }
-    if (url.includes('/quote') || url.includes('/estimat')) {
+    if (url.includes('/quote') || url.includes('/po-quote') || url.includes('/estimat')) {
       scopes.add('quotes');
       scopes.add('orders');
+      scopes.add('notifications');
     }
-    if (url.includes('/lead') || url.includes('/bde') || url.includes('/reseller')) {
+    if (url.includes('/lead') || url.includes('/bde') || url.includes('/reseller') || url.includes('/franchisee')) {
       scopes.add('leads');
       scopes.add('epcs');
+      scopes.add('clusters');
     }
-    if (url.includes('/warehouse') || url.includes('/inventory') || url.includes('/delivery') || url.includes('/boskit')) {
+    if (
+      url.includes('/warehouse') ||
+      url.includes('/inventory') ||
+      url.includes('/stock') ||
+      url.includes('/inward') ||
+      url.includes('/delivery') ||
+      url.includes('/tracking/') ||
+      url.includes('/stops/') ||
+      url.includes('/pincode') ||
+      url.includes('/geo') ||
+      url.includes('/setup-location') ||
+      url.includes('/route') ||
+      url.includes('/fleet') ||
+      url.includes('/3pl') ||
+      url.includes('/boskit')
+    ) {
       scopes.add('warehouses');
+      scopes.add('kits');
+      scopes.add('cluster_pricing');
       scopes.add('orders');
     }
-    if (url.includes('/account') || url.includes('/payment') || url.includes('/invoice') || url.includes('/ledger') || url.includes('/margin')) {
+    if (url.includes('/account') || url.includes('/payment') || url.includes('/invoice') || url.includes('/ledger')) {
       scopes.add('accounts');
       scopes.add('orders');
     }
-    if (url.includes('/offer') || url.includes('/coupon')) scopes.add('coupons');
-    if (url.includes('/campaign') || url.includes('/automation') || url.includes('/segment') || url.includes('/email')) scopes.add('campaigns');
-    if (url.includes('/kit') || url.includes('/combo')) {
+    if (
+      url.includes('/margin') ||
+      url.includes('/pric') ||
+      url.includes('/moq') ||
+      url.includes('/loose') ||
+      url.includes('/bulk') ||
+      url.includes('/commission') ||
+      url.includes('/reseller-plan')
+    ) {
       scopes.add('kits');
       scopes.add('variants');
+      scopes.add('bos');
+      scopes.add('cluster_pricing');
     }
+    if (url.includes('/offer') || url.includes('/coupon')) scopes.add('coupons');
+    if (url.includes('/campaign') || url.includes('/automation') || url.includes('/segment') || url.includes('/email')) scopes.add('campaigns');
+    if (
+      url.includes('/kit') ||
+      url.includes('/combo') ||
+      url.includes('/combokit') ||
+      url.includes('/best-seller') ||
+      url.includes('/govt-tender') ||
+      url.includes('/datasheet') ||
+      url.includes('/product') ||
+      url.includes('/template') ||
+      url.includes('/brand') ||
+      url.includes('/unit') ||
+      url.includes('/industry') ||
+      url.includes('/trial-kit')
+    ) {
+      scopes.add('kits');
+      scopes.add('variants');
+      scopes.add('cluster_pricing');
+    }
+    if (url.includes('/variant')) scopes.add('variants');
     if (url.includes('/bos')) scopes.add('bos');
     if (url.includes('/cluster')) {
       scopes.add('clusters');
       scopes.add('cluster_pricing');
     }
-    if (url.includes('/feature-flag') || url.includes('/flag')) scopes.add('feature_flags');
-    if (url.includes('/notification')) scopes.add('notifications');
+    if (url.includes('/feature-flag') || url.includes('/flag') || url.includes('/setting') || url.includes('/config')) {
+      scopes.add('feature_flags');
+      scopes.add('kits');
+      scopes.add('orders');
+    }
+    if (url.includes('/notification') || url.includes('/knowledge')) {
+      scopes.add('notifications');
+      scopes.add('feature_flags');
+    }
     if (url.includes('/archive') || url.includes('/manage-users')) {
       scopes.add('epcs');
       scopes.add('leads');
       scopes.add('accounts');
+    }
+    // Catch-all for any other Admin Panel / Solar Shop mutation so no new route is ever missed
+    if (scopes.size === 0 && (url.includes('/admin-api/') || url.includes('/solarshop/'))) {
+      scopes.add('kits');
+      scopes.add('orders');
+      scopes.add('feature_flags');
     }
     if (scopes.size > 0) {
       bumpSyncScope([...scopes]);

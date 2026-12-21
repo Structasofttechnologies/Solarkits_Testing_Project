@@ -6,9 +6,9 @@ import axios from "@/utils/axiosInstance";
 import {
   FiClock, FiTag, FiCheckCircle, FiAlertTriangle, FiShoppingCart,
   FiLock, FiAward, FiMapPin, FiUsers, FiUploadCloud, FiCopy,
-  FiFileText, FiDollarSign, FiCalendar, FiCreditCard, FiCheck
+  FiFileText, FiDollarSign, FiCalendar, FiCreditCard, FiCheck, FiTrash2
 } from "react-icons/fi";
-import { clearCart, removeItemsFromCart, syncCartWithBackend } from "@/features/slice";
+import { clearCart, removeFromCart, removeItemsFromCart, syncCartWithBackend } from "@/features/slice";
 import { setAlert } from "@/features/alert.slice";
 import Button from "@/Components/Button";
 import Loader from "@/Components/Loader";
@@ -69,69 +69,69 @@ export default function CheckOut() {
   const [searchParams] = useSearchParams();
   const milestoneGroupParam = searchParams.get("milestone_group");
   const quoteIdParam = searchParams.get("quote_id");
-const approvalIdParam = searchParams.get("approval_id");
-const [approvedCheckout, setApprovedCheckout] = useState(false);
-const [epcDeliveryStateId, setEpcDeliveryStateId] = useState("");
-const [epcStatesList, setEpcStatesList] = useState([]);
-const [epcWarehouseValidation, setEpcWarehouseValidation] = useState(null);
-const cart = useSelector((state) => state.slice.cart);
-const selectedDistrict = useSelector((state) => state.slice.selectedDistrict);
-const selectedPincode = useSelector((state) => state.slice.selectedPincode);
-const { user } = useSelector((state) => state.auth_slice);
+  const approvalIdParam = searchParams.get("approval_id");
+  const [approvedCheckout, setApprovedCheckout] = useState(false);
+  const [epcDeliveryStateId, setEpcDeliveryStateId] = useState("");
+  const [epcStatesList, setEpcStatesList] = useState([]);
+  const [epcWarehouseValidation, setEpcWarehouseValidation] = useState(null);
+  const cart = useSelector((state) => state.slice.cart);
+  const selectedDistrict = useSelector((state) => state.slice.selectedDistrict);
+  const selectedPincode = useSelector((state) => state.slice.selectedPincode);
+  const { user } = useSelector((state) => state.auth_slice);
 
-useEffect(() => {
-  axios
-    .get(`${API_URL}/india/v1/geo/states`, { withCredentials: true })
-    .then((r) => {
-      const allStates = r.data?.states || r.data?.data || [];
-      if (user && (user.parent_account_id || user.is_owner === false) && Array.isArray(user.registeredStates) && user.registeredStates.length > 0) {
-        const allowedIds = new Set(user.registeredStates.map((s) => String(s._id || s.id || s)));
-        const filtered = allStates.filter((s) => allowedIds.has(String(s._id || s.id)));
-        setEpcStatesList(filtered.length > 0 ? filtered : user.registeredStates);
-      } else {
-        setEpcStatesList(allStates);
-      }
-    })
-    .catch(() => {
-      if (Array.isArray(user?.registeredStates) && user.registeredStates.length > 0) {
-        setEpcStatesList(user.registeredStates);
-      }
-    });
-}, [user]);
-
-useEffect(() => {
-  if (!approvalIdParam) {
-    setApprovedCheckout(false);
-    return;
-  }
-  let cancelled = false;
-  axios
-    .post(`${API_URL}/india/v1/shop/epc/cart-approvals/${approvalIdParam}/revalidate`, {}, { withCredentials: true })
-    .then((res) => {
-      if (cancelled) return;
-      if (res.data?.success) {
-        setApprovedCheckout(true);
-        if (res.data.approval?.state_id) {
-          setEpcDeliveryStateId((prev) => prev || res.data.approval.state_id);
+  useEffect(() => {
+    axios
+      .get(`${API_URL}/india/v1/geo/states`, { withCredentials: true })
+      .then((r) => {
+        const allStates = r.data?.states || r.data?.data || [];
+        if (user && (user.parent_account_id || user.is_owner === false) && Array.isArray(user.registeredStates) && user.registeredStates.length > 0) {
+          const allowedIds = new Set(user.registeredStates.map((s) => String(s._id || s.id || s)));
+          const filtered = allStates.filter((s) => allowedIds.has(String(s._id || s.id)));
+          setEpcStatesList(filtered.length > 0 ? filtered : user.registeredStates);
+        } else {
+          setEpcStatesList(allStates);
         }
-      }
-    })
-    .catch((err) => {
-      if (cancelled) return;
+      })
+      .catch(() => {
+        if (Array.isArray(user?.registeredStates) && user.registeredStates.length > 0) {
+          setEpcStatesList(user.registeredStates);
+        }
+      });
+  }, [user]);
+
+  useEffect(() => {
+    if (!approvalIdParam) {
       setApprovedCheckout(false);
-      const isAlreadyPaid = err.response?.data?.code === "APPROVAL_ALREADY_PAID";
-      dispatch(
-        setAlert({
-          type: isAlreadyPaid ? "info" : "error",
-          message: err.response?.data?.message || "Cart approval is invalid or expired. Please re-submit for EPC Admin approval.",
-        })
-      );
-      navigate(isAlreadyPaid ? "/profile?tab=cart_approvals" : "/cart");
-    });
-  return () => {
-    cancelled = true;
-  };
-}, [approvalIdParam, dispatch, navigate]);
+      return;
+    }
+    let cancelled = false;
+    axios
+      .post(`${API_URL}/india/v1/shop/epc/cart-approvals/${approvalIdParam}/revalidate`, {}, { withCredentials: true })
+      .then((res) => {
+        if (cancelled) return;
+        if (res.data?.success) {
+          setApprovedCheckout(true);
+          if (res.data.approval?.state_id) {
+            setEpcDeliveryStateId((prev) => prev || res.data.approval.state_id);
+          }
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setApprovedCheckout(false);
+        const isAlreadyPaid = err.response?.data?.code === "APPROVAL_ALREADY_PAID";
+        dispatch(
+          setAlert({
+            type: isAlreadyPaid ? "info" : "error",
+            message: err.response?.data?.message || "Cart approval is invalid or expired. Please re-submit for EPC Admin approval.",
+          })
+        );
+        navigate(isAlreadyPaid ? "/profile?tab=cart_approvals" : "/cart");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [approvalIdParam, dispatch, navigate]);
 
   // Official Quotation State
   const [quoteData, setQuoteData] = useState(null);
@@ -304,19 +304,29 @@ useEffect(() => {
   const [showCouponInput, setShowCouponInput] = useState(true); // visible by default so EPC can easily apply coupons
 
   // Fetch dynamic Checkout Settings (GST rate, timer, etc.)
-  useEffect(() => {
-    const fetchSettings = async () => {
-      try {
-        const res = await axios.get(`${API_URL}/india/v1/shop/checkout-settings`);
-        if (res.data?.success && res.data.data) {
-          setCheckoutSettings(res.data.data);
-        }
-      } catch (err) {
-        console.error("Failed to load checkout settings:", err);
+  const fetchCheckoutSettings = async () => {
+    try {
+      const res = await axios.get(`${API_URL}/india/v1/shop/checkout-settings`);
+      if (res.data?.success && res.data.data) {
+        setCheckoutSettings(res.data.data);
       }
-    };
-    fetchSettings();
+    } catch (err) {
+      console.error("Failed to load checkout settings:", err);
+    }
+  };
+
+  useEffect(() => {
+    fetchCheckoutSettings();
   }, []);
+
+  // Never allow a coupon to stay applied on Trial Kit orders
+  useEffect(() => {
+    if (isTrialOrder && appliedCoupon) {
+      setAppliedCoupon(null);
+      setScratchCongrats(null);
+      setCouponCodeInput("");
+    }
+  }, [isTrialOrder, appliedCoupon]);
 
   // Fetch dynamic Active Offers
   const refreshActiveOffers = async () => {
@@ -328,7 +338,7 @@ useEffect(() => {
         const offers = res.data.data || [];
         setActiveOffers(offers);
         const urlCoupon = new URLSearchParams(window.location.search).get("coupon");
-        if (urlCoupon && !appliedCoupon) {
+        if (urlCoupon && !appliedCoupon && !isTrialOrder) {
           const matched = offers.find(
             (o) => o.offer_type === "coupon" && o.coupon_code?.toUpperCase() === urlCoupon.trim().toUpperCase()
           );
@@ -349,7 +359,14 @@ useEffect(() => {
     refreshActiveOffers();
   }, [selectedDistrict, user?._id, user?.id, user?.account_id]);
 
-  useSmartAutoRefresh(["coupons"], refreshActiveOffers, 10000);
+  useSmartAutoRefresh(
+    ["coupons", "kits", "variants", "cluster_pricing", "feature_flags", "warehouses", "orders", "epcs", "kyc", "accounts"],
+    () => {
+      refreshActiveOffers();
+      fetchCheckoutSettings();
+    },
+    10000
+  );
 
   // Submission State
   const [submitting, setSubmitting] = useState(false);
@@ -446,7 +463,7 @@ useEffect(() => {
           }
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   }, [selectedDistrict]);
 
   // Compute Order Load Metrics — must use item.qty (Redux cart field), NOT item.quantity (undefined for EPC catalogue items)
@@ -1054,7 +1071,7 @@ useEffect(() => {
     }
     // NOTE: No fallback hardcoded discount — only apply when admin has configured a Bundle Offer
 
-    if (appliedCoupon) {
+    if (appliedCoupon && !isTrialOrder) {
       if (appliedCoupon.validated_discount_amount !== undefined) {
         couponDiscount = Number(appliedCoupon.validated_discount_amount || 0);
       } else {
@@ -1062,16 +1079,16 @@ useEffect(() => {
           appliedCoupon.products_applicable && appliedCoupon.products_applicable.length > 0
             ? checkoutItems.filter((item) =>
               appliedCoupon.products_applicable.some((pId) => pId.toString() === item.id.toString())
-          )
-          : checkoutItems;
-      const applicableSubtotal = applicableItems.reduce((sum, item) => sum + item.qty * item.ourPrice, 0);
-      const applicableQty = applicableItems.reduce((sum, item) => sum + item.qty, 0);
+            )
+            : checkoutItems;
+        const applicableSubtotal = applicableItems.reduce((sum, item) => sum + item.qty * item.ourPrice, 0);
+        const applicableQty = applicableItems.reduce((sum, item) => sum + item.qty, 0);
 
-      if (applicableSubtotal > 0) {
-        if (appliedCoupon.discount_type === "percent") {
-          couponDiscount = Math.round(applicableSubtotal * (appliedCoupon.discount_value / 100));
-        } else if (appliedCoupon.discount_type === "per_kit") {
-          couponDiscount = applicableQty * appliedCoupon.discount_value;
+        if (applicableSubtotal > 0) {
+          if (appliedCoupon.discount_type === "percent") {
+            couponDiscount = Math.round(applicableSubtotal * (appliedCoupon.discount_value / 100));
+          } else if (appliedCoupon.discount_type === "per_kit") {
+            couponDiscount = applicableQty * appliedCoupon.discount_value;
           } else {
             couponDiscount = appliedCoupon.discount_value;
           }
@@ -1173,7 +1190,7 @@ useEffect(() => {
       gstRate: dynamicGstRate,
       finalTotal,
     };
-  }, [checkoutItems, totalKitsQuantity, totalCapacityKW, appliedCoupon, activeOffers, subtotal, checkoutSettings, quoteData]);
+  }, [checkoutItems, totalKitsQuantity, totalCapacityKW, appliedCoupon, activeOffers, subtotal, checkoutSettings, quoteData, isTrialOrder]);
 
   // ── Calculate Milestone Breakdown ──────────────────────────────────────────
   const milestoneBreakdown = useMemo(() => {
@@ -1271,6 +1288,12 @@ useEffect(() => {
   const handleApplyCoupon = async (overrideCode = null) => {
     setCouponError("");
     const code = String(overrideCode ?? couponCodeInput ?? "").trim().toUpperCase();
+    if (isTrialOrder) {
+      setAppliedCoupon(null);
+      setScratchCongrats(null);
+      dispatch(setAlert({ type: "error", message: "Coupons are not applicable on Trial Kit orders." }));
+      return;
+    }
     if (!code) return;
 
     const orderSubtotal = checkoutItems.reduce(
@@ -1289,7 +1312,9 @@ useEffect(() => {
           kit_ids: checkoutItems.map((it) => it.kit_id || it.id).filter(Boolean),
           variant_ids: checkoutItems.map((it) => it.variant_id).filter(Boolean),
           kit_types: checkoutItems.map((it) => it.kit_type || it.system_type || it.systemType).filter(Boolean),
-          capacities: checkoutItems.map((it) => it.capacity || it.kw).filter(Boolean)
+          capacities: checkoutItems.map((it) => it.capacity || it.kw).filter(Boolean),
+          is_trial_kit: isTrialOrder,
+          order_type: isTrialOrder ? "trial_order" : null
         },
         { withCredentials: true }
       );
@@ -1298,7 +1323,7 @@ useEffect(() => {
         if (isSpecialOffer && res.data.offer_id) {
           axios
             .post(`${API_URL}/india/v1/shop/epc/my-offers/${res.data.offer_id}/scratch`, {}, { withCredentials: true })
-            .catch(() => {});
+            .catch(() => { });
           setScratchCongrats({
             coupon_code: res.data.coupon_code,
             offer_name: res.data.offer_name,
@@ -1350,19 +1375,27 @@ useEffect(() => {
       return;
     }
 
-    // Re-verify GST status
+    // Re-verify GST status (fail-closed: never allow checkout when check fails or state is unverified)
     const stateId = selectedState?.id || selectedState?._id || selectedDistrict?.parent_id || selectedDistrict?.state_id || selectedDistrict?.stateId || user?.primaryLocation?.state?._id || user?.primaryLocation?.state || "";
-    if (true) {
-      try {
-        const res = await axios.get(`${API_URL}/india/v1/shop/gst/status?state_id=${stateId}`, { withCredentials: true });
-        if (res.data?.success && !res.data.verified) {
-          setGstStateId(stateId);
+    try {
+      const res = await axios.get(`${API_URL}/india/v1/shop/gst/status?state_id=${stateId}`, { withCredentials: true });
+      if (!res.data?.success || !res.data.verified) {
+        setGstStateId(stateId);
+        if (res.data?.pending_admin) {
+          setGstPendingAdmin(true);
+          setGstPendingMsg(res.data.message || "Wait, your GSTIN verification for checkout is pending. After Admin verifies it, you will be able to checkout.");
+          setShowGstDialog(false);
+        } else {
+          setGstPendingAdmin(false);
+          setGstPendingMsg("");
           setShowGstDialog(true);
-          return;
         }
-      } catch (err) {
-        console.error("GST confirm re-check failed:", err);
+        return;
       }
+    } catch (err) {
+      console.error("GST confirm re-check failed:", err);
+      dispatch(setAlert({ type: "error", message: "Could not verify GST status for this state. Please try again." }));
+      return;
     }
 
     setSubmitting(true);
@@ -1387,6 +1420,9 @@ useEffect(() => {
         gstRate: Number(item.gstRate ?? item.gst_rate ?? item.pricing?.gstRate ?? item.pricing?.gst_rate ?? checkoutSettings.gst_rate ?? 12),
         districtId: item.districtId,
         is_trial_kit: Boolean(item.is_trial_kit),
+        trial_source_order_type: item.trial_source_order_type || null,
+        linked_po_quote_request_id: item.linked_po_quote_request_id || null,
+        order_type: item.is_trial_kit ? "trial_order" : (item.order_type || null),
         future_intent: item.future_intent || null,
         delivery_cost: Number(item.delivery_cost || 0),
         delivery_pincode: item.delivery_pincode || null,
@@ -1469,7 +1505,7 @@ useEffect(() => {
         formData.append("quote_id", quoteData._id);
         formData.append("quote_number", quoteData.quote_number || "");
       }
-      if (appliedCoupon) {
+      if (appliedCoupon && !isTrialOrder) {
         const sub = checkoutItems.reduce(
           (sum, it) => sum + Number(it.ourPrice || it.price || 0) * Number(it.qty || 1),
           0
@@ -1832,9 +1868,21 @@ useEffect(() => {
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <h4 className="font-bold text-sm text-text-primary dark:text-white truncate">{item.kitName}</h4>
                       {item.is_trial_kit && (
-                        <span className="inline-block bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-black px-2 py-0.5 rounded-md border border-amber-500/30">
-                          Trial Order ({item.qty} Units • PIN: {item.delivery_pincode || 'Specified'})
-                        </span>
+                        <>
+                          <span className="inline-block bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-black px-2 py-0.5 rounded-md border border-amber-500/30">
+                            Trial Order ({item.qty} Units • PIN: {item.delivery_pincode || 'Specified'})
+                          </span>
+                          {item.trial_source_order_type === "po_order" && (
+                            <span className="inline-block bg-amber-500 text-white text-[10px] font-black px-2 py-0.5 rounded-md uppercase tracking-wide">
+                              For PO Order
+                            </span>
+                          )}
+                          {item.trial_source_order_type === "loose_order" && (
+                            <span className="inline-block bg-blue-600 text-white text-[10px] font-black px-2 py-0.5 rounded-md uppercase tracking-wide">
+                              For Loose Order
+                            </span>
+                          )}
+                        </>
                       )}
                     </div>
                     <p className="text-xs text-text-secondary mt-0.5 flex items-center gap-1.5 flex-wrap">
@@ -1851,11 +1899,25 @@ useEffect(() => {
                       </span>
                     )}
                   </div>
-                  <div className="text-right shrink-0">
+                  <div className="text-right shrink-0 flex flex-col items-end gap-1">
                     <div className="font-black text-text-primary dark:text-white">
                       ₹{(item.qty * item.ourPrice).toLocaleString("en-IN")}
                     </div>
                     <div className="text-xs text-text-muted">Qty: {item.qty}</div>
+                    {!quoteData && item.cartItemId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          dispatch(removeFromCart(item.cartItemId));
+                          dispatch(setAlert({ type: "success", message: `${item.kitName || "Item"} removed from cart.` }));
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-600 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/30 px-2 py-0.5 rounded-lg transition-colors cursor-pointer"
+                        title="Remove this item from cart"
+                      >
+                        <FiTrash2 size={11} />
+                        <span>Remove</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}
@@ -2707,171 +2769,178 @@ useEffect(() => {
             </div>
           </div>
 
-          {/* Prominent Coupon Code & Live Available Coupons Card */}
-          <div className="bg-surface px-5 py-4 rounded-2xl border-2 border-dashed border-primary/40 bg-primary/[0.03] shadow-sm space-y-2.5">
-            <div className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-lg px-2.5 py-1.5">
-              Note: You can apply only one coupon per kit type &amp; capacity per purchase.
+          {/* Prominent Coupon Code & Live Available Coupons Card (disabled on Trial Kit orders) */}
+          {isTrialOrder ? (
+            <div className="bg-surface px-4 py-3 rounded-2xl border border-amber-300/70 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 shadow-xs">
+              <div className="flex items-center gap-2 text-xs font-bold text-amber-800 dark:text-amber-300">
+                <FiTag size={14} className="shrink-0" />
+                <span>Coupons are not applicable on Trial Kit orders.</span>
+              </div>
             </div>
-            {appliedCoupon ? (
-              /* Applied state — always visible when active with Change & Revert options */
-              <div className="space-y-2.5">
-                {scratchCongrats && (
-                  <div className="p-3 rounded-xl bg-gradient-to-r from-blue-900 via-indigo-900 to-orange-600 text-white text-xs shadow-sm flex items-center justify-between gap-2">
-                    <div>
-                      <div className="font-black text-sm">
-                        🎉 Congrats! You got ₹{Number(scratchCongrats.discount_amount || 0).toLocaleString("en-IN")} OFF!
-                      </div>
-                      <div className="text-blue-100 text-[11px]">
-                        {scratchCongrats.offer_name} ({scratchCongrats.coupon_code}) has been scratched &amp; applied to your order.
+          ) : (
+            <div className="bg-surface px-5 py-4 rounded-2xl border-2 border-dashed border-primary/40 bg-primary/[0.03] shadow-sm space-y-2.5">
+              <div className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-lg px-2.5 py-1.5">
+                Note: You can apply only one coupon per kit type &amp; capacity per purchase.
+              </div>
+              {appliedCoupon ? (
+                /* Applied state — always visible when active with Change & Revert options */
+                <div className="space-y-2.5">
+                  {scratchCongrats && (
+                    <div className="p-3 rounded-xl bg-gradient-to-r from-blue-900 via-indigo-900 to-orange-600 text-white text-xs shadow-sm flex items-center justify-between gap-2">
+                      <div>
+                        <div className="font-black text-sm">
+                          🎉 Congrats! You got ₹{Number(scratchCongrats.discount_amount || 0).toLocaleString("en-IN")} OFF!
+                        </div>
+                        <div className="text-blue-100 text-[11px]">
+                          {scratchCongrats.offer_name} ({scratchCongrats.coupon_code}) has been scratched &amp; applied to your order.
+                        </div>
                       </div>
                     </div>
-                  </div>
-                )}
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-sm">
-                  <FiTag className="text-emerald-600" />
-                  <span className="font-bold text-emerald-700 dark:text-emerald-400 font-mono">{appliedCoupon.coupon_code}</span>
-                  <span className="text-emerald-600 text-xs font-semibold">applied!</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => { handleRemoveCoupon(); }}
-                    className="px-2.5 py-1 rounded-lg border border-blue-300 bg-blue-50 text-blue-700 hover:bg-blue-100 text-xs font-bold cursor-pointer"
-                  >
-                    Change Coupon
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { handleRemoveCoupon(); }}
-                    className="px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 text-red-600 hover:bg-red-100 text-xs font-bold cursor-pointer"
-                    title="Revert / Remove coupon"
-                  >
-                    Revert
-                  </button>
-                </div>
-                </div>
-              </div>
-            ) : (
-              <>
-                {(() => {
-                  const cartKitIds = new Set(checkoutItems.map((it) => String(it.kit_id || it.id || "")).filter(Boolean));
-                  const availCoupons = activeOffers.filter((o) => {
-                    if (!["coupon", "welcome_coupon"].includes(o.offer_type) || !o.coupon_code || o.already_used_by_me) return false;
-                    if (Array.isArray(o.products_applicable) && o.products_applicable.length > 0) {
-                      const allowedSet = new Set(o.products_applicable.map((id) => String(id._id || id)));
-                      const hasKitMatch = Array.from(cartKitIds).some((kid) => allowedSet.has(kid));
-                      if (!hasKitMatch) return false;
-                    }
-                    if (o.min_order_qty && Number(totalKitsQuantity || 0) < Number(o.min_order_qty)) {
-                      return false;
-                    }
-                    return true;
-                  });
-                  return (
-                    <>
+                  )}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-sm">
+                      <FiTag className="text-emerald-600" />
+                      <span className="font-bold text-emerald-700 dark:text-emerald-400 font-mono">{appliedCoupon.coupon_code}</span>
+                      <span className="text-emerald-600 text-xs font-semibold">applied!</span>
+                    </div>
+                    <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => setShowCouponInput((v) => !v)}
-                        className="flex items-center gap-2 text-sm text-text-primary hover:text-primary transition-colors w-full text-left cursor-pointer"
+                        onClick={() => { handleRemoveCoupon(); }}
+                        className="px-2.5 py-1 rounded-lg border border-blue-300 bg-blue-50 text-blue-700 hover:bg-blue-100 text-xs font-bold cursor-pointer"
                       >
-                        <FiTag size={15} className="text-primary animate-bounce" />
-                        <span className="font-bold">Apply Promo / Coupon Code</span>
-                        {availCoupons.length > 0 && (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/40 animate-pulse">
-                            {availCoupons.length} Available
-                          </span>
-                        )}
-                        <span className="ml-auto text-xs text-text-muted">{showCouponInput ? "▲ Hide" : "▼ Show"}</span>
+                        Change Coupon
                       </button>
-
-                      {showCouponInput && (
-                        <div className="mt-3 space-y-3">
-                          <div className="flex gap-2">
-                            <CustomInput
-                              placeholder="Enter coupon code (e.g. SOLAR500)"
-                              value={couponCodeInput}
-                              onChange={(e) => setCouponCodeInput(e.target.value)}
-                              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleApplyCoupon(); } }}
-                              className="flex-1 uppercase font-mono"
-                            />
-                            <Button onClick={() => handleApplyCoupon()} variant="primary" className="py-2.5 px-4 shadow-sm">
-                              Apply
-                            </Button>
-                          </div>
-                          {couponError && (
-                            <div className="text-xs text-red-500 font-semibold bg-red-500/10 p-2.5 rounded-lg border border-red-500/20 flex items-center gap-1">
-                              <FiAlertTriangle /> {couponError}
-                            </div>
-                          )}
+                      <button
+                        type="button"
+                        onClick={() => { handleRemoveCoupon(); }}
+                        className="px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 text-red-600 hover:bg-red-100 text-xs font-bold cursor-pointer"
+                        title="Revert / Remove coupon"
+                      >
+                        Revert
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {(() => {
+                    const cartKitIds = new Set(checkoutItems.map((it) => String(it.kit_id || it.id || "")).filter(Boolean));
+                    const availCoupons = activeOffers.filter((o) => {
+                      if (!["coupon", "welcome_coupon"].includes(o.offer_type) || !o.coupon_code || o.already_used_by_me) return false;
+                      if (Array.isArray(o.products_applicable) && o.products_applicable.length > 0) {
+                        const allowedSet = new Set(o.products_applicable.map((id) => String(id._id || id)));
+                        const hasKitMatch = Array.from(cartKitIds).some((kid) => allowedSet.has(kid));
+                        if (!hasKitMatch) return false;
+                      }
+                      if (o.min_order_qty && Number(totalKitsQuantity || 0) < Number(o.min_order_qty)) {
+                        return false;
+                      }
+                      return true;
+                    });
+                    return (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setShowCouponInput((v) => !v)}
+                          className="flex items-center gap-2 text-sm text-text-primary hover:text-primary transition-colors w-full text-left cursor-pointer"
+                        >
+                          <FiTag size={15} className="text-primary animate-bounce" />
+                          <span className="font-bold">Apply Promo / Coupon Code</span>
                           {availCoupons.length > 0 && (
-                            <div className="pt-2 border-t border-border/60 space-y-1.5">
-                              <div className="text-[11px] font-bold text-text-secondary uppercase tracking-wider">
-                                Available Coupons for You (Click to Apply):
-                              </div>
-                              <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
-                                {[...availCoupons]
-                                  .sort((a, b) => Number(Boolean(b.is_personal_epc_offer || b.offer_type === "welcome_coupon")) - Number(Boolean(a.is_personal_epc_offer || a.offer_type === "welcome_coupon")))
-                                  .map((cpn) => {
-                                    const isHighlighted = cpn.is_personal_epc_offer || cpn.offer_type === "welcome_coupon";
-                                    return (
-                                  <div
-                                    key={cpn._id || cpn.coupon_code}
-                                    className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl transition ${
-                                      isHighlighted
-                                        ? "bg-amber-500/10 border-2 border-amber-500 shadow-sm ring-1 ring-amber-400/40"
-                                        : "bg-surface border border-border hover:border-primary/60"
-                                    }`}
-                                  >
-                                    <div className="min-w-0">
-                                      {cpn.is_personal_epc_offer && (
-                                        <span className="inline-block mb-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider bg-amber-500 text-white animate-pulse">
-                                          Special Coupon For You
-                                        </span>
-                                      )}
-                                      {cpn.offer_type === "welcome_coupon" && !cpn.is_personal_epc_offer && (
-                                        <span className="inline-block mb-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider bg-emerald-600 text-white animate-pulse">
-                                          Congrats! Profile Welcome Offer
-                                        </span>
-                                      )}
-                                      <div className="flex items-center gap-2">
-                                        <span className="font-mono font-bold text-xs text-primary">{cpn.coupon_code}</span>
-                                        <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
-                                          {cpn.discount_type === "percent"
-                                            ? `${cpn.discount_value}% OFF`
-                                            : cpn.discount_type === "per_kit"
-                                            ? `₹${cpn.discount_value}/Kit OFF`
-                                            : `₹${Number(cpn.discount_value || 0).toLocaleString("en-IN")} OFF`}
-                                        </span>
-                                      </div>
-                                      <div className="text-[11px] text-text-muted truncate">{cpn.offer_name}</div>
-                                    </div>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setCouponCodeInput(cpn.coupon_code);
-                                        handleApplyCoupon(cpn.coupon_code);
-                                      }}
-                                      className={`px-2.5 py-1.5 rounded-lg text-white text-[11px] font-bold hover:opacity-90 shrink-0 cursor-pointer ${
-                                        isHighlighted ? "bg-amber-600" : "bg-primary"
-                                      }`}
-                                    >
-                                      Apply
-                                    </button>
-                                  </div>
-                                    );
-                                  })}
-                              </div>
-                            </div>
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/40 animate-pulse">
+                              {availCoupons.length} Available
+                            </span>
                           )}
-                        </div>
-                      )}
-                    </>
-                  );
-                })()}
-              </>
-            )}
-          </div>
+                          <span className="ml-auto text-xs text-text-muted">{showCouponInput ? "▲ Hide" : "▼ Show"}</span>
+                        </button>
+
+                        {showCouponInput && (
+                          <div className="mt-3 space-y-3">
+                            <div className="flex gap-2">
+                              <CustomInput
+                                placeholder="Enter coupon code (e.g. SOLAR500)"
+                                value={couponCodeInput}
+                                onChange={(e) => setCouponCodeInput(e.target.value)}
+                                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleApplyCoupon(); } }}
+                                className="flex-1 uppercase font-mono"
+                              />
+                              <Button onClick={() => handleApplyCoupon()} variant="primary" className="py-2.5 px-4 shadow-sm">
+                                Apply
+                              </Button>
+                            </div>
+                            {couponError && (
+                              <div className="text-xs text-red-500 font-semibold bg-red-500/10 p-2.5 rounded-lg border border-red-500/20 flex items-center gap-1">
+                                <FiAlertTriangle /> {couponError}
+                              </div>
+                            )}
+                            {availCoupons.length > 0 && (
+                              <div className="pt-2 border-t border-border/60 space-y-1.5">
+                                <div className="text-[11px] font-bold text-text-secondary uppercase tracking-wider">
+                                  Available Coupons for You (Click to Apply):
+                                </div>
+                                <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
+                                  {[...availCoupons]
+                                    .sort((a, b) => Number(Boolean(b.is_personal_epc_offer || b.offer_type === "welcome_coupon")) - Number(Boolean(a.is_personal_epc_offer || a.offer_type === "welcome_coupon")))
+                                    .map((cpn) => {
+                                      const isHighlighted = cpn.is_personal_epc_offer || cpn.offer_type === "welcome_coupon";
+                                      return (
+                                        <div
+                                          key={cpn._id || cpn.coupon_code}
+                                          className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl transition ${isHighlighted
+                                            ? "bg-amber-500/10 border-2 border-amber-500 shadow-sm ring-1 ring-amber-400/40"
+                                            : "bg-surface border border-border hover:border-primary/60"
+                                            }`}
+                                        >
+                                          <div className="min-w-0">
+                                            {cpn.is_personal_epc_offer && (
+                                              <span className="inline-block mb-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider bg-amber-500 text-white animate-pulse">
+                                                Special Coupon For You
+                                              </span>
+                                            )}
+                                            {cpn.offer_type === "welcome_coupon" && !cpn.is_personal_epc_offer && (
+                                              <span className="inline-block mb-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider bg-emerald-600 text-white animate-pulse">
+                                                Congrats! Profile Welcome Offer
+                                              </span>
+                                            )}
+                                            <div className="flex items-center gap-2">
+                                              <span className="font-mono font-bold text-xs text-primary">{cpn.coupon_code}</span>
+                                              <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                                                {cpn.discount_type === "percent"
+                                                  ? `${cpn.discount_value}% OFF`
+                                                  : cpn.discount_type === "per_kit"
+                                                    ? `₹${cpn.discount_value}/Kit OFF`
+                                                    : `₹${Number(cpn.discount_value || 0).toLocaleString("en-IN")} OFF`}
+                                              </span>
+                                            </div>
+                                            <div className="text-[11px] text-text-muted truncate">{cpn.offer_name}</div>
+                                          </div>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setCouponCodeInput(cpn.coupon_code);
+                                              handleApplyCoupon(cpn.coupon_code);
+                                            }}
+                                            className={`px-2.5 py-1.5 rounded-lg text-white text-[11px] font-bold hover:opacity-90 shrink-0 cursor-pointer ${isHighlighted ? "bg-amber-600" : "bg-primary"
+                                              }`}
+                                          >
+                                            Apply
+                                          </button>
+                                        </div>
+                                      );
+                                    })}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
+                </>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

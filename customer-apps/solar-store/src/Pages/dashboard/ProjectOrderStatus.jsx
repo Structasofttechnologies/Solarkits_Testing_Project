@@ -15,6 +15,7 @@ import { BsArrowRepeat } from "react-icons/bs";
 import Button from "@/Components/Button";
 import CustomInput from "@/Components/CustomInput";
 import MapLocationPicker from "@/Components/MapLocationPicker";
+import PoQuoteRequestModal from "@/Components/PoQuoteRequestModal";
 import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 
 export default function ProjectOrderStatus() {
@@ -36,6 +37,7 @@ export default function ProjectOrderStatus() {
 
   // Trial feedback modal state
   const [feedbackModalOrder, setFeedbackModalOrder] = useState(null);
+  const [poQuoteModalOrder, setPoQuoteModalOrder] = useState(null);
   const [submittingFeedback, setSubmittingFeedback] = useState(false);
   const [feedbackError, setFeedbackError] = useState("");
   const [feedbackSuccess, setFeedbackSuccess] = useState("");
@@ -519,7 +521,7 @@ export default function ProjectOrderStatus() {
   }, [currentEpcId, fetchOrders, fetchPoAllocations]);
 
   // Live silent auto-refresh whenever orders, POs, payments, delivery, warehouses, or account status change
-  useSmartAutoRefresh(["orders", "epcs", "warehouses", "accounts", "notifications"], () => {
+  useSmartAutoRefresh(["orders", "quotes", "epcs", "warehouses", "accounts", "notifications", "kits", "feature_flags"], () => {
     fetchOrders(true);
     fetchPoAllocations(true);
   });
@@ -930,8 +932,8 @@ export default function ProjectOrderStatus() {
             <button
               onClick={() => setOrderTypeFilter("all")}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${orderTypeFilter === "all"
-                  ? "bg-primary text-white shadow-xs"
-                  : "bg-surface hover:bg-surface-hover text-text-secondary border border-border"
+                ? "bg-primary text-white shadow-xs"
+                : "bg-surface hover:bg-surface-hover text-text-secondary border border-border"
                 }`}
             >
               All Direct Orders ({orders.length})
@@ -939,8 +941,8 @@ export default function ProjectOrderStatus() {
             <button
               onClick={() => setOrderTypeFilter("regular")}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer ${orderTypeFilter === "regular"
-                  ? "bg-primary text-white shadow-xs"
-                  : "bg-surface hover:bg-surface-hover text-text-secondary border border-border"
+                ? "bg-primary text-white shadow-xs"
+                : "bg-surface hover:bg-surface-hover text-text-secondary border border-border"
                 }`}
             >
               Commercial Orders ({regularOrdersCount})
@@ -948,8 +950,8 @@ export default function ProjectOrderStatus() {
             <button
               onClick={() => setOrderTypeFilter("trial")}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center gap-1.5 ${orderTypeFilter === "trial"
-                  ? "bg-gradient-to-r from-amber-500 to-amber-600 text-white shadow-xs"
-                  : "bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30"
+                ? "bg-gradient-to-r from-amber-500 to-amber-600 text-white shadow-xs"
+                : "bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30"
                 }`}
             >
               <FaBoxes size={12} />
@@ -1110,9 +1112,43 @@ export default function ProjectOrderStatus() {
                           )}
 
                           {isTrialOrder(order) && (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30">
-                              <FaBoxes size={10} /> Trial Kit Order
-                            </span>
+                            <>
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                                <FaBoxes size={10} /> Trial Kit Order
+                              </span>
+                              {(() => {
+                                const srcType = order.trial_source_order_type || order.items?.find(it => it.is_trial_kit && it.trial_source_order_type)?.trial_source_order_type;
+                                if (srcType === "po_order") {
+                                  return (
+                                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-amber-500 text-white whitespace-nowrap shrink-0">
+                                      For PO Order
+                                    </span>
+                                  );
+                                }
+                                if (srcType === "loose_order") {
+                                  return (
+                                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-blue-600 text-white">
+                                      For Loose Order
+                                    </span>
+                                  );
+                                }
+                                return null;
+                              })()}
+                              {(() => {
+                                const linkedReqId = order.linked_po_quote_request_id || order.items?.find(it => it.linked_po_quote_request_id)?.linked_po_quote_request_id || null;
+                                if (!linkedReqId) return null;
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => navigate("/my-quotes?tab=po_quotes")}
+                                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 hover:bg-indigo-500/25 transition cursor-pointer whitespace-nowrap shrink-0"
+                                    title="Open Linked Bulk PO Quote"
+                                  >
+                                    <FaLock size={9} /> Linked Quote: <span className="font-mono">{linkedReqId}</span> →
+                                  </button>
+                                );
+                              })()}
+                            </>
                           )}
 
                           {order.reseller?.business_name ? (
@@ -1190,10 +1226,30 @@ export default function ProjectOrderStatus() {
                             </span>
                             {isTrialOrder(order) && (
                               (order.trial_feedback?.feedback_status === "submitted" || order.feedback?.feedback_status === "submitted") ? (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20 shadow-2xs">
-                                  <FaStar className="text-amber-500" size={10} />
-                                  <span>Feedback Submitted ({order.trial_feedback?.product_quality_rating || order.feedback?.product_quality_rating || 5}★)</span>
-                                </span>
+                                <>
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20 shadow-2xs">
+                                    <FaStar className="text-amber-500" size={10} />
+                                    <span>Feedback Submitted ({order.trial_feedback?.product_quality_rating || order.feedback?.product_quality_rating || 5}★)</span>
+                                  </span>
+                                  {(() => {
+                                    const trialItem = order.items?.find((it) => it.is_trial_kit) || order.items?.[0];
+                                    const srcType = order.trial_source_order_type || trialItem?.trial_source_order_type || null;
+                                    const linkedReqId = order.linked_po_quote_request_id || trialItem?.linked_po_quote_request_id || null;
+                                    if (srcType === "po_order" && !linkedReqId) {
+                                      return (
+                                        <button
+                                          type="button"
+                                          onClick={() => setPoQuoteModalOrder(order)}
+                                          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black bg-amber-500 hover:bg-amber-600 text-white shadow-xs transition-all cursor-pointer"
+                                        >
+                                          <FaLock size={10} />
+                                          <span>Request Bulk PO Quote Now →</span>
+                                        </button>
+                                      );
+                                    }
+                                    return null;
+                                  })()}
+                                </>
                               ) : (
                                 <button
                                   type="button"
@@ -2110,7 +2166,7 @@ export default function ProjectOrderStatus() {
             </div>
           ) : (
             <div className="space-y-8">
-              {filteredPoAllocations.map((order) => {
+              {filteredPoAllocations.map((order, orderIdx) => {
                 const item = order.items?.[0] || {};
                 const epcAlloc = item.epc_allocations?.[0] || {};
                 const allocQty = order.total_booked_quantity || epcAlloc.allocated_quantity || item.quantity || 1;
@@ -2139,7 +2195,7 @@ export default function ProjectOrderStatus() {
 
                 return (
                   <div
-                    key={order._id}
+                    key={order._id || order.id || order.po_number || `po-${orderIdx}`}
                     className="bg-surface rounded-3xl border border-border shadow-sm overflow-hidden transition-all hover:border-primary/40 space-y-0"
                   >
                     {/* ── Parent PO Top Header ── */}
@@ -2172,10 +2228,10 @@ export default function ProjectOrderStatus() {
                         </div>
                         <div className="text-xs text-text-secondary">
                           {!order.franchisee_id ? (
-                        <>PO Channel: <strong className="text-text-primary">Direct EPC PO (SOLARKITS)</strong></>
-                      ) : (
-                        <>Franchise Partner: <strong className="text-text-primary">{order.franchisee_id?.business_name || order.franchisee_id?.company_name || "Franchise Partner"}</strong></>
-                      )}
+                            <>PO Channel: <strong className="text-text-primary">Direct EPC PO (SOLARKITS)</strong></>
+                          ) : (
+                            <>Franchise Partner: <strong className="text-text-primary">{order.franchisee_id?.business_name || order.franchisee_id?.company_name || "Franchise Partner"}</strong></>
+                          )}
                           {order.franchisee_id?.mobile && ` (${order.franchisee_id.mobile})`}
                         </div>
                       </div>
@@ -2438,6 +2494,7 @@ export default function ProjectOrderStatus() {
                             );
 
                             const isM2Due = isM1Verified && !isM2Verified && !isM2Pending && !isChildDelivered;
+                            const isChildPaid = isM2Verified || isM1Verified;
 
                             let childStep = 1;
                             if (isChildDelivered) childStep = 5;
@@ -2525,7 +2582,7 @@ export default function ProjectOrderStatus() {
 
                                     {[
                                       { title: "Order Placed", desc: `${childQty} Kits Drawn` },
-                                      { title: "Payment", desc: isM2Verified ? "Fully Paid ✓" : isM1Verified ? "Advance 30% ✓" : isM1Pending ? "In Review ⏳" : "Pending UTR" },
+                                      { title: "Payment", desc: isM2Verified ? "Fully Paid ✓" : isM1Verified ? `Advance ${childAdvPct}% ✓` : isM1Pending ? "In Review ⏳" : "Pending UTR" },
                                       { title: "Stock Allocation", desc: isChildStockAllocated ? "Kits Booked ✓" : "Queue" },
                                       { title: "In Transit", desc: isChildDispatched ? "On Route 🚚" : "Warehouse" },
                                       { title: "Delivered", desc: isChildDelivered ? "Delivered 🎉" : "Destination" },
@@ -3185,36 +3242,36 @@ export default function ProjectOrderStatus() {
                 {(docData.delivery_verification?.otp_code ||
                   docData.delivery_verification?.otp_verified ||
                   docData.delivery_verification?.verification_mode) && (
-                  <div className="p-3.5 rounded-2xl border border-blue-500/30 bg-blue-500/10 flex flex-wrap items-center justify-between gap-3 text-xs">
-                    <div className="flex items-center gap-2.5">
-                      <FaKey className="text-blue-500 text-base shrink-0" />
-                      <div>
-                        <p className="font-bold text-text-primary dark:text-white">
-                          {docData.delivery_verification?.otp_verified
-                            ? "Delivery Confirmed via Customer OTP"
-                            : docData.delivery_verification?.verification_mode === "manual_photo_fallback" ||
+                    <div className="p-3.5 rounded-2xl border border-blue-500/30 bg-blue-500/10 flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div className="flex items-center gap-2.5">
+                        <FaKey className="text-blue-500 text-base shrink-0" />
+                        <div>
+                          <p className="font-bold text-text-primary dark:text-white">
+                            {docData.delivery_verification?.otp_verified
+                              ? "Delivery Confirmed via Customer OTP"
+                              : docData.delivery_verification?.verification_mode === "manual_photo_fallback" ||
                                 docData.delivery_verification?.verification_mode === "manual_photo"
-                              ? "Delivery Confirmed via Photo Proof"
-                              : "Customer Delivery Handover OTP Generated"}
-                        </p>
-                        {docData.delivery_verification?.otp_bypass_reason && (
-                          <p className="text-[11px] text-amber-500 font-semibold">
-                            Bypass Reason: {docData.delivery_verification.otp_bypass_reason}
+                                ? "Delivery Confirmed via Photo Proof"
+                                : "Customer Delivery Handover OTP Generated"}
                           </p>
-                        )}
+                          {docData.delivery_verification?.otp_bypass_reason && (
+                            <p className="text-[11px] text-amber-500 font-semibold">
+                              Bypass Reason: {docData.delivery_verification.otp_bypass_reason}
+                            </p>
+                          )}
+                        </div>
                       </div>
+                      {docData.delivery_verification?.otp_code && !docData.delivery_verification?.otp_verified && (
+                        <div className="px-3 py-1.5 rounded-xl bg-surface border border-blue-500/40 font-mono font-black text-base tracking-widest text-blue-500">
+                          OTP: {docData.delivery_verification.otp_code}
+                        </div>
+                      )}
                     </div>
-                    {docData.delivery_verification?.otp_code && !docData.delivery_verification?.otp_verified && (
-                      <div className="px-3 py-1.5 rounded-xl bg-surface border border-blue-500/40 font-mono font-black text-base tracking-widest text-blue-500">
-                        OTP: {docData.delivery_verification.otp_code}
-                      </div>
-                    )}
-                  </div>
-                )}
+                  )}
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {(docData.documents || []).map((doc) => (
-                    <div key={doc.document_code} className="p-4 rounded-2xl border border-border bg-surface-hover/40 space-y-3">
+                  {(docData.documents || []).map((doc, dIdx) => (
+                    <div key={doc.document_code || `doc-${dIdx}`} className="p-4 rounded-2xl border border-border bg-surface-hover/40 space-y-3">
                       <div className="flex items-start justify-between gap-2">
                         <div>
                           <span className="text-[10px] font-mono font-bold uppercase text-text-muted">
@@ -3225,11 +3282,10 @@ export default function ProjectOrderStatus() {
                           </h4>
                         </div>
                         <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                            doc.status === "verified" || doc.status === "uploaded" || doc.status === "generated"
-                              ? "bg-emerald-500/15 text-emerald-500 border border-emerald-500/30"
-                              : "bg-slate-500/15 text-text-muted border border-border"
-                          }`}
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${doc.status === "verified" || doc.status === "uploaded" || doc.status === "generated"
+                            ? "bg-emerald-500/15 text-emerald-500 border border-emerald-500/30"
+                            : "bg-slate-500/15 text-text-muted border border-border"
+                            }`}
                         >
                           {doc.status}
                         </span>
@@ -3839,8 +3895,8 @@ export default function ProjectOrderStatus() {
                       type="button"
                       onClick={() => setFeedbackForm({ ...feedbackForm, product_quality_rating: star })}
                       className={`p-2 rounded-xl border text-sm transition-all cursor-pointer flex items-center gap-1 font-bold ${feedbackForm.product_quality_rating >= star
-                          ? "bg-amber-500/15 border-amber-500/40 text-amber-600 dark:text-amber-400"
-                          : "bg-surface-hover border-border text-text-muted"
+                        ? "bg-amber-500/15 border-amber-500/40 text-amber-600 dark:text-amber-400"
+                        : "bg-surface-hover border-border text-text-muted"
                         }`}
                     >
                       <FaStar size={13} />
@@ -3939,6 +3995,33 @@ export default function ProjectOrderStatus() {
           </div>
         </div>
       )}
+
+      {/* Post-Feedback Bulk PO Quote Modal (for PO-linked Trial Kits without an existing PO Quote Request) */}
+      {(() => {
+        if (!poQuoteModalOrder) return null;
+        const trialItem = poQuoteModalOrder.items?.find((it) => it.is_trial_kit) || poQuoteModalOrder.items?.[0];
+        const rawKitId = trialItem?.kit_id || trialItem?.combo_kit_id || poQuoteModalOrder.combo_kit_id?._id;
+        const kitId = rawKitId && typeof rawKitId === "object" ? (rawKitId._id || rawKitId.id) : rawKitId;
+        if (!kitId) return null;
+        const kitLabel = trialItem?.item_name || poQuoteModalOrder.combo_kit_id?.kitName || poQuoteModalOrder.combo_kit_id?.name || "Solar Combo Kit";
+        const rawCap = trialItem?.capacity || poQuoteModalOrder.combo_kit_id?.capacity || "";
+        const kitKw = parseFloat(String(rawCap).replace(/[^\d.]/g, "")) || 0;
+        const prefillQty = Number(
+          poQuoteModalOrder.future_intent?.expected_quantity ||
+          poQuoteModalOrder.future_intent?.po_quantity ||
+          poQuoteModalOrder.trial_feedback?.expected_monthly_kit_purchase_quantity ||
+          poQuoteModalOrder.feedback?.expected_monthly_kit_purchase_quantity ||
+          100
+        );
+        return (
+          <PoQuoteRequestModal
+            isOpen={true}
+            onClose={() => setPoQuoteModalOrder(null)}
+            kit={{ id: kitId, _id: kitId, kitName: kitLabel, name: kitLabel, capacity_kw: kitKw }}
+            initialQuantity={prefillQty > 0 ? prefillQty : 100}
+          />
+        );
+      })()}
     </div>
   );
 }

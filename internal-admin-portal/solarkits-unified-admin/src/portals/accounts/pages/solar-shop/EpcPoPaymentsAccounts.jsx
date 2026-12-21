@@ -1,4 +1,5 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
+import useSmartAutoRefresh from "../../../../hooks/useSmartAutoRefresh";
 import {
   MdSearch,
   MdRefresh,
@@ -26,8 +27,12 @@ export default function EpcPoPaymentsAccounts() {
     fetchPayments();
   }, []);
 
-  const fetchPayments = async () => {
-    setLoading(true);
+  useSmartAutoRefresh(["orders", "quotes", "accounts", "warehouses", "notifications"], () => {
+    fetchPayments(true);
+  });
+
+  const fetchPayments = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await getEpcPoPayments();
       if (res.status === "success") {
@@ -36,7 +41,7 @@ export default function EpcPoPaymentsAccounts() {
     } catch (err) {
       console.error("Error fetching EPC PO payments:", err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 

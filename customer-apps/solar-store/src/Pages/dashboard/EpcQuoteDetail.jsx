@@ -85,7 +85,7 @@ export default function EpcQuoteDetail() {
     fetchQuote();
   }, [fetchQuote]);
 
-  useSmartAutoRefresh(['orders', 'kits', 'cluster_pricing'], () => fetchQuote(0), 10000);
+  useSmartAutoRefresh(['quotes', 'orders', 'accounts', 'kits', 'cluster_pricing', 'notifications'], () => fetchQuote(0), 10000);
 
   // Handle PDF Download
   const handleDownloadPdf = async () => {

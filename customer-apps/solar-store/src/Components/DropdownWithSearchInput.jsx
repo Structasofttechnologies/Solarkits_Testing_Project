@@ -264,11 +264,12 @@ export default function DropdownWithSearchInput({
                 >
                   {visibleOptions.length > 0 ? (
                     <>
-                      {visibleOptions.map((opt) => {
+                      {visibleOptions.map((opt, idx) => {
                         const isSelected = value === opt.value;
+                        const optKey = opt.value !== undefined && opt.value !== null && opt.value !== "" ? opt.value : `${opt.text || "opt"}-${idx}`;
                         return (
                           <button
-                            key={opt.value}
+                            key={optKey}
                             type="button"
                             onClick={() => {
                               onChange?.(opt.value);
@@ -314,11 +315,12 @@ export default function DropdownWithSearchInput({
               >
                 {visibleOptions.length > 0 ? (
                   <>
-                    {visibleOptions.map((opt) => {
+                    {visibleOptions.map((opt, idx) => {
                       const isSelected = value === opt.value;
+                      const optKey = opt.value !== undefined && opt.value !== null && opt.value !== "" ? opt.value : `${opt.text || "opt"}-${idx}`;
                       return (
                         <button
-                          key={opt.value}
+                          key={optKey}
                           type="button"
                           onClick={() => {
                             onChange?.(opt.value);
@@ -446,8 +448,11 @@ export default function DropdownWithSearchInput({
                   {/* Options */}
                   {visibleOptions.length > 0 ? (
                     <div className="py-1">
-                      {visibleOptions.map((opt) => (
-                        <Listbox.Option key={opt.value} value={opt.value}>
+                      {visibleOptions.map((opt, idx) => (
+                        <Listbox.Option
+                          key={opt.value !== undefined && opt.value !== null && opt.value !== "" ? opt.value : `${opt.text || "opt"}-${idx}`}
+                          value={opt.value}
+                        >
                           {({ active }) => {
                             const isSelected = value === opt.value;
                             return (

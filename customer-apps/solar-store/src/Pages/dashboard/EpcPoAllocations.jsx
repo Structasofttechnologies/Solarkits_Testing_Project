@@ -49,6 +49,11 @@ const STATUS_CONFIG = {
   PENDING_APPROVAL: { label: "Pending Approval", bg: "bg-amber-50 dark:bg-amber-900/30", text: "text-amber-600 dark:text-amber-400", icon: FiClock },
   CHANGES_REQUESTED: { label: "Changes Requested", bg: "bg-orange-50 dark:bg-orange-900/30", text: "text-orange-600 dark:text-orange-400", icon: FiAlertCircle },
   APPROVED: { label: "Approved", bg: "bg-emerald-50 dark:bg-emerald-900/30", text: "text-emerald-600 dark:text-emerald-400", icon: FiCheckCircle },
+  PENDING_ALLOCATION: { label: "Pending Allocation", bg: "bg-amber-50 dark:bg-amber-900/30", text: "text-amber-600 dark:text-amber-400", icon: FiClock },
+  AWAITING_TOKEN_PAYMENT: { label: "Awaiting Token", bg: "bg-amber-50 dark:bg-amber-900/30", text: "text-amber-600 dark:text-amber-400", icon: FaRupeeSign },
+  PO_STARTED: { label: "PO Started (Active)", bg: "bg-emerald-50 dark:bg-emerald-900/30", text: "text-emerald-700 dark:text-emerald-400", icon: FiCheckCircle },
+  VALIDATING: { label: "Validating", bg: "bg-blue-50 dark:bg-blue-900/30", text: "text-blue-600 dark:text-blue-400", icon: FiClock },
+  VALIDATED: { label: "Validated (Active)", bg: "bg-emerald-50 dark:bg-emerald-900/30", text: "text-emerald-700 dark:text-emerald-400", icon: FiCheckCircle },
   REJECTED: { label: "Rejected", bg: "bg-red-50 dark:bg-red-900/30", text: "text-red-600 dark:text-red-400", icon: FiX },
   AWAITING_PAYMENT: { label: "Awaiting Payment", bg: "bg-indigo-50 dark:bg-indigo-900/30", text: "text-indigo-600 dark:text-indigo-400", icon: FaRupeeSign },
   PARTIALLY_PAID: { label: "Partially Paid", bg: "bg-teal-50 dark:bg-teal-900/30", text: "text-teal-600 dark:text-teal-400", icon: FaRupeeSign },
@@ -117,7 +122,7 @@ function PoStageStepper({ stepNumber }) {
 }
 
 // ── PO Order Card Component for Direct EPC (11 Mandatory Fields) ─────────────
-function EpcPoCardItem({ order, onSelectOrder, onOpenReorder, onOpenRefund }) {
+function EpcPoCardItem({ order, onSelectOrder, onOpenReorder, onOpenRefund, onNavigate }) {
   const item = order.items?.[0] || {};
   const booked = order.total_booked_quantity || order.total_quantity || item.quantity || 0;
   const fulfilled = order.fulfilled_quantity || 0;
@@ -139,7 +144,12 @@ function EpcPoCardItem({ order, onSelectOrder, onOpenReorder, onOpenRefund }) {
   const daysLeft = expiryDate
     ? Math.ceil((new Date(expiryDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24))
     : 30;
-  const validityDays = order.po_settings_snapshot?.po_validity_days || order.po_settings_snapshot?.po_lock_days || 30;
+  const validityDays =
+    order.po_settings_snapshot?.po_validity_days ||
+    order.po_settings_snapshot?.po_lock_days ||
+    (expiryDate && (order.created_at || order.createdAt)
+      ? Math.max(1, Math.round((new Date(expiryDate).getTime() - new Date(order.created_at || order.createdAt).getTime()) / (1000 * 60 * 60 * 24)))
+      : 30);
 
   const penaltyPaise = order.applicable_penalty_paise || 0;
   const penaltyINR = Math.round(penaltyPaise / 100);
@@ -155,8 +165,8 @@ function EpcPoCardItem({ order, onSelectOrder, onOpenReorder, onOpenRefund }) {
     : "Solar EPC Direct";
 
   // Customer / Hub details
-  const customerName = order.customer_details?.company_name || order.customer_details?.name || "Solar EPC Store";
-  const customerLocation = [order.customer_details?.district, order.customer_details?.state].filter(Boolean).join(", ") || order.customer_details?.phone || "India";
+  const customerName = order.customer_details?.company_name || order.customer_details?.name || order.creator_name || order.delivery_address?.contact_name || "Solar EPC Store";
+  const customerLocation = [order.customer_details?.district || order.delivery_address?.district_name, order.customer_details?.state || order.delivery_address?.state_name].filter(Boolean).join(", ") || order.customer_details?.phone || order.delivery_address?.contact_phone || "India";
 
   // Reorder & Refund eligibility
   const canReorder = remaining > 0 && !isExpired && !["CANCELLED", "REJECTED", "EXPIRED"].includes(order.status);
@@ -185,6 +195,26 @@ function EpcPoCardItem({ order, onSelectOrder, onOpenReorder, onOpenRefund }) {
             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
               <FiBox size={11} /> Direct EPC Quota
             </span>
+            {order.linked_quote_request_id && (
+              <button
+                type="button"
+                onClick={() => onNavigate?.("/my-quotes?tab=po_quotes")}
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 hover:bg-indigo-500/20 cursor-pointer"
+                title="View Linked PO Quote"
+              >
+                <FiFileText size={10} /> Quote: <span className="font-mono">{order.linked_quote_request_id}</span>
+              </button>
+            )}
+            {order.linked_trial_order_number && (
+              <button
+                type="button"
+                onClick={() => onNavigate?.("/track-status?tab=direct")}
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 cursor-pointer"
+                title="Track Linked Trial Kit"
+              >
+                <FiPackage size={10} /> Trial: <span className="font-mono">{order.linked_trial_order_number}</span> →
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -770,7 +800,7 @@ export default function EpcPoAllocations() {
     fetchAllocations();
   }, [fetchDirectOrders, fetchAllocations]);
 
-  useSmartAutoRefresh(['orders'], () => {
+  useSmartAutoRefresh(['orders', 'quotes', 'accounts', 'warehouses', 'notifications', 'feature_flags'], () => {
     fetchDirectOrders();
     fetchAllocations();
   }, 10000);
@@ -915,7 +945,7 @@ export default function EpcPoAllocations() {
               ifsc_code: d.ifsc_code || "",
             });
           }
-        }).catch(() => {});
+        }).catch(() => { });
       })
       .catch(() => {
         setReorderEffectiveMode("offline");
@@ -958,7 +988,7 @@ export default function EpcPoAllocations() {
           setReorderPaymentMethod("offline");
         }
       })
-      .catch(() => {})
+      .catch(() => { })
       .finally(() => {
         if (active) setReorderLoadingConfig(false);
       });
@@ -1037,7 +1067,8 @@ export default function EpcPoAllocations() {
     }
 
     const netPayable = Math.max(0, grossTotal - tokenAdjusted);
-    const advanceAmount = Math.round(netPayable * 0.30);
+    const advPct = Number(reorderOrder?.payment_milestone_config?.advance_percentage || 30);
+    const advanceAmount = Math.round((netPayable * advPct) / 100);
     const remainingAmount = Math.max(0, netPayable - advanceAmount);
     const amountDueToday = reorderPayFull ? netPayable : advanceAmount;
 
@@ -1097,6 +1128,7 @@ export default function EpcPoAllocations() {
           adjusted: res.data.data?.token_adjustment?.token_adjusted_inr || tokenAdjusted,
           payable: res.data.data?.token_adjustment?.net_payable_inr || netPayable,
           paidToday: amountDueToday,
+          advancePct: advPct,
           isFull: reorderPayFull,
           isOnline: isOnline
         });
@@ -1387,8 +1419,8 @@ export default function EpcPoAllocations() {
                       else if (isPoStarted) stepNumber = 3;
                       else if (isAwaitingToken) stepNumber = 2;
 
-                      const customerName = order.customer_details?.company_name || order.customer_details?.name || "Direct EPC Store";
-                      const customerLocation = [order.customer_details?.district, order.customer_details?.state].filter(Boolean).join(", ") || "India";
+                      const customerName = order.customer_details?.company_name || order.customer_details?.name || order.creator_name || order.delivery_address?.contact_name || "Direct EPC Store";
+                      const customerLocation = [order.customer_details?.district || order.delivery_address?.district_name, order.customer_details?.state || order.delivery_address?.state_name].filter(Boolean).join(", ") || "India";
 
                       const canReorder = remaining > 0 && !isExpired && !["CANCELLED", "REJECTED", "EXPIRED"].includes(order.status);
                       const refundReq = order.refund_request_snapshot;
@@ -1434,6 +1466,30 @@ export default function EpcPoAllocations() {
                                     {isBdeCreated ? `BDE: ${order.creator_name || "Officer"}` : "Direct EPC"}
                                   </span>
                                 </div>
+                                {(order.linked_quote_request_id || order.linked_trial_order_number) && (
+                                  <div className="flex flex-wrap gap-1 pt-0.5">
+                                    {order.linked_quote_request_id && (
+                                      <button
+                                        type="button"
+                                        onClick={() => navigate("/my-quotes?tab=po_quotes")}
+                                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold font-mono bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/25 hover:bg-indigo-500/20 cursor-pointer"
+                                        title="Open Linked PO Quote"
+                                      >
+                                        {order.linked_quote_request_id}
+                                      </button>
+                                    )}
+                                    {order.linked_trial_order_number && (
+                                      <button
+                                        type="button"
+                                        onClick={() => navigate("/track-status?tab=direct")}
+                                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold font-mono bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 cursor-pointer"
+                                        title="Track Linked Trial Kit"
+                                      >
+                                        Trial: {order.linked_trial_order_number} →
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
                               </div>
                             </td>
 
@@ -1609,7 +1665,7 @@ export default function EpcPoAllocations() {
                                       </div>
                                       <div className="text-text-muted flex justify-between">
                                         <span>Phone:</span>
-                                        <span className="text-text-primary font-mono">{order.customer_details?.phone || "Direct Registered"}</span>
+                                        <span className="text-text-primary font-mono">{order.customer_details?.phone || order.delivery_address?.contact_phone || "Direct Registered"}</span>
                                       </div>
                                     </div>
                                   </div>
@@ -1647,7 +1703,14 @@ export default function EpcPoAllocations() {
                                       </div>
                                       <div className="flex justify-between">
                                         <span>Rate Validity:</span>
-                                        <strong className="text-text-primary font-bold">{order.po_settings_snapshot?.po_validity_days || 30} Days Guaranteed</strong>
+                                        <strong className="text-text-primary font-bold">
+                                          {order.po_settings_snapshot?.po_validity_days ||
+                                            order.po_settings_snapshot?.po_lock_days ||
+                                            (expiryDate && (order.created_at || order.createdAt)
+                                              ? Math.max(1, Math.round((new Date(expiryDate).getTime() - new Date(order.created_at || order.createdAt).getTime()) / (1000 * 60 * 60 * 24)))
+                                              : 30)}{" "}
+                                          Days Guaranteed
+                                        </strong>
                                       </div>
                                     </div>
                                     <button
@@ -1736,8 +1799,17 @@ export default function EpcPoAllocations() {
                                                 <td className="py-2 px-3 font-mono text-text-muted text-[10px] select-all">
                                                   {child.payment_utr || child.offline_payment?.utr_number || "—"}
                                                 </td>
-                                                <td className="py-2 px-3 text-right">
+                                                <td className="py-2 px-3">
                                                   <StatusBadge status={child.status} />
+                                                </td>
+                                                <td className="py-2 px-3 text-right">
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => navigate("/track-status?tab=po_allocations")}
+                                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 text-[10px] font-black transition cursor-pointer whitespace-nowrap"
+                                                  >
+                                                    Track →
+                                                  </button>
                                                 </td>
                                               </tr>
                                             );
@@ -1766,6 +1838,7 @@ export default function EpcPoAllocations() {
                   onSelectOrder={setSelectedDirectOrder}
                   onOpenReorder={handleOpenReorderModal}
                   onOpenRefund={handleOpenRefundModal}
+                  onNavigate={navigate}
                 />
               ))}
             </div>
@@ -2443,7 +2516,7 @@ export default function EpcPoAllocations() {
                     <div className="flex justify-between">
                       <span className="text-text-muted">Payment Preference:</span>
                       <span className="font-bold text-text-primary">
-                        {reorderSuccess.isFull ? "100% Full Order" : "Milestone 1 (30% Advance)"}
+                        {reorderSuccess.isFull ? "100% Full Order" : `Milestone 1 (${reorderSuccess.advancePct || 30}% Advance)`}
                       </span>
                     </div>
                     <div className="flex justify-between border-t border-border pt-2">
@@ -2501,12 +2574,18 @@ export default function EpcPoAllocations() {
                     }
                     const netPayable = Math.max(0, grossTotal - tokenToDeduct);
 
-                    // Milestone breakdown: 30% Advance (M1) and 70% Final (M2)
-                    const advanceAmount = Math.round(netPayable * 0.30);
+                    // Dynamic milestone breakdown from Admin ProductPaymentMilestone config
+                    const advPct = Number(reorderOrder?.payment_milestone_config?.advance_percentage || 30);
+                    const remPct = Math.max(0, 100 - advPct);
+                    const advanceAmount = Math.round((netPayable * advPct) / 100);
                     const remainingAmount = Math.max(0, netPayable - advanceAmount);
                     const amountDueToday = reorderPayFull ? netPayable : advanceAmount;
 
-                    const kitCapacityKw = reorderOrder.system_capacity_kw || 3;
+                    const parsedKwFromName = (() => {
+                      const m = String(it.item_name || "").match(/(\d+(?:\.\d+)?)\s*k\s*\.?\s*w/i);
+                      return m ? Number(m[1]) : 0;
+                    })();
+                    const kitCapacityKw = Number(reorderOrder.system_capacity_kw || it.capacity || parsedKwFromName || 0);
                     const totalKw = (reorderQty * kitCapacityKw).toFixed(1);
                     const totalWeightKg = (reorderQty * 75).toFixed(0);
 
@@ -2665,75 +2744,75 @@ export default function EpcPoAllocations() {
 
                           {/* 3. Official ICICI Bank eCollection Virtual Account (VAN) Card (Only when Online mode is active) */}
                           {(reorderEffectiveMode === "online" || (reorderEffectiveMode === "both" && reorderPaymentMethod === "online")) && (
-                          <div className="bg-gradient-to-br from-[#264baa]/10 via-surface to-[#264baa]/5 p-5 rounded-2xl border-2 border-[#264baa]/40 shadow-xs space-y-3.5">
-                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#264baa]/20 pb-2.5">
-                              <div>
-                                <span className="text-[10px] font-black uppercase tracking-wider text-[#264baa] dark:text-blue-400">
-                                  Official ICICI Bank eCollection Virtual Account (VAN)
-                                </span>
-                                <h4 className="text-sm font-black text-text-primary flex items-center gap-1.5 mt-0.5">
-                                  <FiDollarSign className="text-[#264baa] dark:text-blue-400" /> Transfer to ICICI Virtual Account
-                                </h4>
-                              </div>
-                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
-                                Zero Gateway Fees • Real-Time Auto Confirmation
-                              </span>
-                            </div>
-
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                              <div className="p-3 bg-surface rounded-xl border border-border">
-                                <span className="text-[10px] text-text-muted uppercase font-bold block">Beneficiary Name</span>
-                                <span className="font-extrabold text-text-primary text-xs truncate block mt-0.5">
-                                  {iciciVanDetails?.beneficiary_name || "SolarKits Technologies Pvt Ltd"}
-                                </span>
-                              </div>
-                              <div className="p-3 bg-surface rounded-xl border border-border">
-                                <span className="text-[10px] text-text-muted uppercase font-bold block">Bank & Branch</span>
-                                <span className="font-extrabold text-text-primary text-xs truncate block mt-0.5">
-                                  {iciciVanDetails?.bank_name || "ICICI Bank, CMS Branch, Mumbai"}
-                                </span>
-                              </div>
-                            </div>
-
-                            <div className="p-3.5 bg-surface rounded-xl border border-[#264baa]/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                              <div>
-                                <span className="text-[10px] uppercase font-bold text-text-muted block">
-                                  Your Unique Virtual Account No (VAN)
-                                </span>
-                                <span className="font-mono text-base font-black text-[#264baa] dark:text-blue-400 tracking-wider">
-                                  {vanAccount}
-                                </span>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => handleCopyText(vanAccount, "reorder_van")}
-                                className="px-3.5 py-1.5 bg-[#264baa]/10 hover:bg-[#264baa]/20 text-[#264baa] dark:text-blue-400 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-all self-start sm:self-auto cursor-pointer"
-                              >
-                                <FiCopy size={13} />
-                                <span>{copiedField === "reorder_van" ? "Copied!" : "Copy VAN"}</span>
-                              </button>
-                            </div>
-
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                              <div className="p-3 bg-surface rounded-xl border border-border flex items-center justify-between">
+                            <div className="bg-gradient-to-br from-[#264baa]/10 via-surface to-[#264baa]/5 p-5 rounded-2xl border-2 border-[#264baa]/40 shadow-xs space-y-3.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#264baa]/20 pb-2.5">
                                 <div>
-                                  <span className="text-[10px] text-text-muted uppercase font-bold block">IFSC Code</span>
-                                  <span className="font-mono font-bold text-text-primary">{vanIfsc}</span>
+                                  <span className="text-[10px] font-black uppercase tracking-wider text-[#264baa] dark:text-blue-400">
+                                    Official ICICI Bank eCollection Virtual Account (VAN)
+                                  </span>
+                                  <h4 className="text-sm font-black text-text-primary flex items-center gap-1.5 mt-0.5">
+                                    <FiDollarSign className="text-[#264baa] dark:text-blue-400" /> Transfer to ICICI Virtual Account
+                                  </h4>
+                                </div>
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                                  Zero Gateway Fees • Real-Time Auto Confirmation
+                                </span>
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                                <div className="p-3 bg-surface rounded-xl border border-border">
+                                  <span className="text-[10px] text-text-muted uppercase font-bold block">Beneficiary Name</span>
+                                  <span className="font-extrabold text-text-primary text-xs truncate block mt-0.5">
+                                    {iciciVanDetails?.beneficiary_name || "SolarKits Technologies Pvt Ltd"}
+                                  </span>
+                                </div>
+                                <div className="p-3 bg-surface rounded-xl border border-border">
+                                  <span className="text-[10px] text-text-muted uppercase font-bold block">Bank & Branch</span>
+                                  <span className="font-extrabold text-text-primary text-xs truncate block mt-0.5">
+                                    {iciciVanDetails?.bank_name || "ICICI Bank, CMS Branch, Mumbai"}
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div className="p-3.5 bg-surface rounded-xl border border-[#264baa]/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                <div>
+                                  <span className="text-[10px] uppercase font-bold text-text-muted block">
+                                    Your Unique Virtual Account No (VAN)
+                                  </span>
+                                  <span className="font-mono text-base font-black text-[#264baa] dark:text-blue-400 tracking-wider">
+                                    {vanAccount}
+                                  </span>
                                 </div>
                                 <button
                                   type="button"
-                                  onClick={() => handleCopyText(vanIfsc, "reorder_ifsc")}
-                                  className="text-primary hover:underline text-[11px] font-bold cursor-pointer"
+                                  onClick={() => handleCopyText(vanAccount, "reorder_van")}
+                                  className="px-3.5 py-1.5 bg-[#264baa]/10 hover:bg-[#264baa]/20 text-[#264baa] dark:text-blue-400 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-all self-start sm:self-auto cursor-pointer"
                                 >
-                                  {copiedField === "reorder_ifsc" ? "Copied!" : "Copy"}
+                                  <FiCopy size={13} />
+                                  <span>{copiedField === "reorder_van" ? "Copied!" : "Copy VAN"}</span>
                                 </button>
                               </div>
-                              <div className="p-2.5 bg-emerald-500/10 rounded-xl border border-emerald-500/25 flex items-center gap-2 text-[10px] text-emerald-800 dark:text-emerald-300">
-                                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping shrink-0" />
-                                <span><strong>Real-time Listener Active:</strong> Transfer ₹{amountDueToday.toLocaleString("en-IN")} from netbanking/UPI to confirm automatically.</span>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                                <div className="p-3 bg-surface rounded-xl border border-border flex items-center justify-between">
+                                  <div>
+                                    <span className="text-[10px] text-text-muted uppercase font-bold block">IFSC Code</span>
+                                    <span className="font-mono font-bold text-text-primary">{vanIfsc}</span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCopyText(vanIfsc, "reorder_ifsc")}
+                                    className="text-primary hover:underline text-[11px] font-bold cursor-pointer"
+                                  >
+                                    {copiedField === "reorder_ifsc" ? "Copied!" : "Copy"}
+                                  </button>
+                                </div>
+                                <div className="p-2.5 bg-emerald-500/10 rounded-xl border border-emerald-500/25 flex items-center gap-2 text-[10px] text-emerald-800 dark:text-emerald-300">
+                                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping shrink-0" />
+                                  <span><strong>Real-time Listener Active:</strong> Transfer ₹{amountDueToday.toLocaleString("en-IN")} from netbanking/UPI to confirm automatically.</span>
+                                </div>
                               </div>
                             </div>
-                          </div>
                           )}
 
                           {/* 3B. Offline Company Escrow Bank Account Details Card (Only when Offline mode is active) */}
@@ -2930,7 +3009,7 @@ export default function EpcPoAllocations() {
                                     onChange={(pin) => setReorderAddress((prev) => ({ ...prev, pincode: pin }))}
                                     districtId={
                                       (reorderOrder?.district_name || reorderOrder?.delivery_address?.district_name || "").trim().toLowerCase() ===
-                                      (reorderAddress.district_name || "").trim().toLowerCase()
+                                        (reorderAddress.district_name || "").trim().toLowerCase()
                                         ? (reorderOrder?.district_id || reorderOrder?.delivery_address?.district_id || null)
                                         : null
                                     }
@@ -3028,14 +3107,14 @@ export default function EpcPoAllocations() {
                                 </span>
                               </div>
 
-                              {/* Milestone Stepper (M1 30% Advance & M2 70% Final) */}
+                              {/* Milestone Stepper (Dynamic M1 Advance & M2 Final) */}
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                                {/* Milestone 1 (Advance 30%) */}
+                                {/* Milestone 1 (Advance) */}
                                 <div className={`p-3.5 rounded-xl border-2 transition-all ${!reorderPayFull ? "bg-amber-500/10 border-amber-500 ring-2 ring-amber-500/20 shadow-xs" : "bg-surface border-border"}`}>
                                   <div className="flex items-center justify-between mb-1.5">
                                     <span className="font-extrabold uppercase tracking-wider text-[11px] text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
                                       <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
-                                      Milestone 1 — Advance Payment (30%)
+                                      Milestone 1 — Advance Payment ({advPct}%)
                                     </span>
                                     <span className="font-black text-amber-800 dark:text-amber-200 text-sm">
                                       ₹{advanceAmount.toLocaleString("en-IN")}
@@ -3049,12 +3128,12 @@ export default function EpcPoAllocations() {
                                   </div>
                                 </div>
 
-                                {/* Milestone 2 (Before Dispatch 70%) */}
+                                {/* Milestone 2 (Before Dispatch) */}
                                 <div className={`p-3.5 rounded-xl border transition-all ${reorderPayFull ? "bg-blue-500/10 border-blue-500 ring-2 ring-blue-500/20 shadow-xs" : "bg-surface border-border"}`}>
                                   <div className="flex items-center justify-between mb-1.5">
                                     <span className="font-extrabold uppercase tracking-wider text-[11px] text-blue-700 dark:text-blue-300 flex items-center gap-1.5">
                                       <span className="w-2 h-2 rounded-full bg-blue-500" />
-                                      Milestone 2 — Final Payment (70%)
+                                      Milestone 2 — Final Payment ({remPct}%)
                                     </span>
                                     <span className="font-black text-blue-800 dark:text-blue-200 text-sm">
                                       ₹{remainingAmount.toLocaleString("en-IN")}
@@ -3083,7 +3162,7 @@ export default function EpcPoAllocations() {
                                     className="text-amber-600 focus:ring-amber-500"
                                   />
                                   <div className="text-xs">
-                                    <span className="block font-bold">Pay 30% Advance (₹{advanceAmount.toLocaleString("en-IN")})</span>
+                                    <span className="block font-bold">Pay {advPct}% Advance (₹{advanceAmount.toLocaleString("en-IN")})</span>
                                     <span className="text-[10px] font-normal opacity-80">Remaining ₹{remainingAmount.toLocaleString("en-IN")} payable before dispatch</span>
                                   </div>
                                 </label>
@@ -3148,113 +3227,113 @@ export default function EpcPoAllocations() {
                               <>
                                 {/* Payment Input Fields */}
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                              <div>
-                                <label className="block text-[11px] font-bold text-text-primary mb-1">
-                                  UTR / Transaction Ref No. <span className="text-rose-500">*</span>
-                                </label>
-                                <input
-                                  type="text"
-                                  required={reorderPaymentMethod !== "online"}
-                                  placeholder="e.g. HDFC0001928374 or 239847192834"
-                                  value={reorderUtr}
-                                  onChange={(e) => setReorderUtr(e.target.value.toUpperCase())}
-                                  className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary font-mono uppercase font-bold text-xs outline-none focus:border-primary"
-                                />
-                              </div>
-
-                              <div>
-                                <div className="flex items-center justify-between mb-1">
-                                  <label className="block text-[11px] font-bold text-text-primary">
-                                    Amount Paid (₹) <span className="text-rose-500">*</span>
-                                  </label>
-                                  <span className="text-[10px] text-text-muted font-bold flex items-center gap-1">
-                                    🔒 Fixed / System Calculated
-                                  </span>
-                                </div>
-                                <input
-                                  type="text"
-                                  readOnly
-                                  value={`₹${amountDueToday.toLocaleString("en-IN")}`}
-                                  className="w-full px-3 py-2 rounded-xl border border-border bg-surface-hover text-text-primary font-mono font-bold text-xs outline-none cursor-not-allowed"
-                                />
-                                <p className="text-[10px] text-text-muted mt-1">
-                                  Amount locked based on preference ({!reorderPayFull ? "30% Advance" : "100% Full Payment"}).
-                                </p>
-                              </div>
-
-                              <div>
-                                <label className="block text-[11px] font-bold text-text-primary mb-1">
-                                  Payment Date <span className="text-rose-500">*</span>
-                                </label>
-                                <input
-                                  type="date"
-                                  required
-                                  value={reorderDate}
-                                  onChange={(e) => setReorderDate(e.target.value)}
-                                  className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary text-xs outline-none focus:border-primary"
-                                />
-                              </div>
-
-                              <div>
-                                <label className="block text-[11px] font-bold text-text-primary mb-1">
-                                  Sender Bank Name
-                                </label>
-                                <input
-                                  type="text"
-                                  placeholder="e.g. State Bank of India / ICICI"
-                                  value={reorderBank}
-                                  onChange={(e) => setReorderBank(e.target.value)}
-                                  className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary text-xs outline-none focus:border-primary"
-                                />
-                              </div>
-                            </div>
-
-                            {/* Payment Transfer Slip Upload Box */}
-                            <div className="space-y-2 pt-1">
-                              <label className="block text-[11px] font-bold text-text-primary">
-                                Upload Payment Transfer Receipt / Screenshot <span className="text-rose-500">*</span>
-                              </label>
-
-                              <div className="border-2 border-dashed border-border hover:border-primary rounded-2xl p-4 text-center transition-colors bg-surface-hover cursor-pointer relative">
-                                <input
-                                  type="file"
-                                  accept="image/*,application/pdf"
-                                  onChange={(e) => {
-                                    const file = e.target.files?.[0];
-                                    if (file) {
-                                      setReorderSlipFile(file);
-                                      if (file.type.startsWith("image/")) {
-                                        setReorderSlipPreview(URL.createObjectURL(file));
-                                      } else {
-                                        setReorderSlipPreview(null);
-                                      }
-                                    }
-                                  }}
-                                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                                />
-                                {reorderSlipPreview ? (
-                                  <div className="space-y-2">
-                                    <img src={reorderSlipPreview} alt="Receipt preview" className="max-h-32 mx-auto rounded-lg object-contain border border-border" />
-                                    <p className="text-xs font-bold text-primary">{reorderSlipFile?.name}</p>
-                                    <p className="text-[10px] text-text-muted">Click or drag file to change receipt</p>
+                                  <div>
+                                    <label className="block text-[11px] font-bold text-text-primary mb-1">
+                                      UTR / Transaction Ref No. <span className="text-rose-500">*</span>
+                                    </label>
+                                    <input
+                                      type="text"
+                                      required={reorderPaymentMethod !== "online"}
+                                      placeholder="e.g. HDFC0001928374 or 239847192834"
+                                      value={reorderUtr}
+                                      onChange={(e) => setReorderUtr(e.target.value.toUpperCase())}
+                                      className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary font-mono uppercase font-bold text-xs outline-none focus:border-primary"
+                                    />
                                   </div>
-                                ) : reorderSlipFile ? (
-                                  <div className="space-y-1">
-                                    <FiFileText size={24} className="mx-auto text-primary" />
-                                    <p className="text-xs font-bold text-primary">{reorderSlipFile.name}</p>
-                                    <p className="text-[10px] text-text-muted">Click to change receipt file</p>
-                                  </div>
-                                ) : (
-                                  <div className="space-y-1.5 py-1">
-                                    <FiUploadCloud size={24} className="mx-auto text-primary" />
-                                    <p className="text-xs font-bold text-text-primary">
-                                      Drag & Drop payment receipt or <span className="text-primary underline">browse</span>
+
+                                  <div>
+                                    <div className="flex items-center justify-between mb-1">
+                                      <label className="block text-[11px] font-bold text-text-primary">
+                                        Amount Paid (₹) <span className="text-rose-500">*</span>
+                                      </label>
+                                      <span className="text-[10px] text-text-muted font-bold flex items-center gap-1">
+                                        🔒 Fixed / System Calculated
+                                      </span>
+                                    </div>
+                                    <input
+                                      type="text"
+                                      readOnly
+                                      value={`₹${amountDueToday.toLocaleString("en-IN")}`}
+                                      className="w-full px-3 py-2 rounded-xl border border-border bg-surface-hover text-text-primary font-mono font-bold text-xs outline-none cursor-not-allowed"
+                                    />
+                                    <p className="text-[10px] text-text-muted mt-1">
+                                      Amount locked based on preference ({!reorderPayFull ? `${advPct}% Advance` : "100% Full Payment"}).
                                     </p>
-                                    <p className="text-[10px] text-text-muted">Supports JPG, PNG, PDF (Max 10MB)</p>
                                   </div>
-                                )}
-                              </div>
-                            </div>
+
+                                  <div>
+                                    <label className="block text-[11px] font-bold text-text-primary mb-1">
+                                      Payment Date <span className="text-rose-500">*</span>
+                                    </label>
+                                    <input
+                                      type="date"
+                                      required
+                                      value={reorderDate}
+                                      onChange={(e) => setReorderDate(e.target.value)}
+                                      className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary text-xs outline-none focus:border-primary"
+                                    />
+                                  </div>
+
+                                  <div>
+                                    <label className="block text-[11px] font-bold text-text-primary mb-1">
+                                      Sender Bank Name
+                                    </label>
+                                    <input
+                                      type="text"
+                                      placeholder="e.g. State Bank of India / ICICI"
+                                      value={reorderBank}
+                                      onChange={(e) => setReorderBank(e.target.value)}
+                                      className="w-full px-3 py-2 rounded-xl border border-border bg-surface text-text-primary text-xs outline-none focus:border-primary"
+                                    />
+                                  </div>
+                                </div>
+
+                                {/* Payment Transfer Slip Upload Box */}
+                                <div className="space-y-2 pt-1">
+                                  <label className="block text-[11px] font-bold text-text-primary">
+                                    Upload Payment Transfer Receipt / Screenshot <span className="text-rose-500">*</span>
+                                  </label>
+
+                                  <div className="border-2 border-dashed border-border hover:border-primary rounded-2xl p-4 text-center transition-colors bg-surface-hover cursor-pointer relative">
+                                    <input
+                                      type="file"
+                                      accept="image/*,application/pdf"
+                                      onChange={(e) => {
+                                        const file = e.target.files?.[0];
+                                        if (file) {
+                                          setReorderSlipFile(file);
+                                          if (file.type.startsWith("image/")) {
+                                            setReorderSlipPreview(URL.createObjectURL(file));
+                                          } else {
+                                            setReorderSlipPreview(null);
+                                          }
+                                        }
+                                      }}
+                                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                                    />
+                                    {reorderSlipPreview ? (
+                                      <div className="space-y-2">
+                                        <img src={reorderSlipPreview} alt="Receipt preview" className="max-h-32 mx-auto rounded-lg object-contain border border-border" />
+                                        <p className="text-xs font-bold text-primary">{reorderSlipFile?.name}</p>
+                                        <p className="text-[10px] text-text-muted">Click or drag file to change receipt</p>
+                                      </div>
+                                    ) : reorderSlipFile ? (
+                                      <div className="space-y-1">
+                                        <FiFileText size={24} className="mx-auto text-primary" />
+                                        <p className="text-xs font-bold text-primary">{reorderSlipFile.name}</p>
+                                        <p className="text-[10px] text-text-muted">Click to change receipt file</p>
+                                      </div>
+                                    ) : (
+                                      <div className="space-y-1.5 py-1">
+                                        <FiUploadCloud size={24} className="mx-auto text-primary" />
+                                        <p className="text-xs font-bold text-text-primary">
+                                          Drag & Drop payment receipt or <span className="text-primary underline">browse</span>
+                                        </p>
+                                        <p className="text-[10px] text-text-muted">Supports JPG, PNG, PDF (Max 10MB)</p>
+                                      </div>
+                                    )}
+                                  </div>
+                                </div>
                               </>
                             )}
                           </div>
@@ -3309,15 +3388,19 @@ export default function EpcPoAllocations() {
                                   <span className="font-mono">- ₹{tokenToDeduct.toLocaleString("en-IN")}</span>
                                 </div>
                               )}
+                              <div className="flex justify-between font-black text-text-primary pt-1 border-t border-border/60">
+                                <span>Net Payable After Token</span>
+                                <span className="font-mono text-sm">₹{netPayable.toLocaleString("en-IN")}</span>
+                              </div>
 
                               {/* Milestone schedule breakdown */}
                               <div className="p-3 rounded-xl bg-surface-hover/80 border border-border/60 space-y-1.5 mt-2 text-[11px]">
                                 <div className="flex justify-between text-amber-700 dark:text-amber-300 font-bold">
-                                  <span>Milestone 1 Advance Due Now (30%):</span>
+                                  <span>Milestone 1 Advance Due Now ({advPct}%):</span>
                                   <span className="font-mono">₹{advanceAmount.toLocaleString("en-IN")}</span>
                                 </div>
                                 <div className="flex justify-between text-text-muted">
-                                  <span>Milestone 2 Before Dispatch (70%):</span>
+                                  <span>Milestone 2 Before Dispatch ({remPct}%):</span>
                                   <span className="font-mono">₹{remainingAmount.toLocaleString("en-IN")}</span>
                                 </div>
                               </div>
@@ -3325,7 +3408,7 @@ export default function EpcPoAllocations() {
                               {/* Large Amount Due Today Card */}
                               <div className="p-3.5 rounded-2xl bg-primary/10 border-2 border-primary/30 text-center space-y-1 mt-3">
                                 <span className="text-[10px] font-black uppercase tracking-wider text-primary block">
-                                  Amount Due Today ({!reorderPayFull ? "30% Advance" : "100% Full Order"})
+                                  Amount Due Today ({!reorderPayFull ? `${advPct}% Advance` : "100% Full Order"})
                                 </span>
                                 <div className="text-xl sm:text-2xl font-black text-primary font-mono">
                                   ₹{amountDueToday.toLocaleString("en-IN")}

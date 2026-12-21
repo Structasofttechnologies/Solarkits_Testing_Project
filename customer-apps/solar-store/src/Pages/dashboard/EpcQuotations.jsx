@@ -91,15 +91,26 @@ export default function EpcQuotations() {
     }
   }, []);
 
-  useEffect(() => {
-    fetchQuotes();
+  const fetchPoQuotesCount = useCallback(() => {
     axiosInstance
       .get('/india/v1/shop/po-quotes/my-requests', { params: { limit: 1 } })
       .then((res) => setPoQuotesCount(res.data?.data?.pagination?.total || 0))
       .catch(() => {});
-  }, [fetchQuotes]);
+  }, []);
 
-  useSmartAutoRefresh(['orders', 'kits', 'cluster_pricing'], () => fetchQuotes(0), 10000);
+  useEffect(() => {
+    fetchQuotes();
+    fetchPoQuotesCount();
+  }, [fetchQuotes, fetchPoQuotesCount]);
+
+  useSmartAutoRefresh(
+    ['quotes', 'orders', 'accounts', 'kits', 'cluster_pricing', 'notifications'],
+    () => {
+      fetchQuotes(0);
+      fetchPoQuotesCount();
+    },
+    10000
+  );
 
   useEffect(() => {
     if (requestedTab === 'po_requests' || requestedTab === 'po_quotes') {

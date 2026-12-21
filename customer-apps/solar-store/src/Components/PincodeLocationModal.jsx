@@ -49,7 +49,14 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
     (state) => state.slice
   );
   const { user } = useSelector((state) => state.auth_slice);
-  const isEpcUser = Boolean(user && (user.gstin || user.primaryLocation));
+  const isEpcUser = Boolean(
+    user && (
+      user.gstin ||
+      user.primaryLocation ||
+      (user.registeredStates && user.registeredStates.length > 0) ||
+      (user.gstNumbers && user.gstNumbers.length > 0)
+    )
+  );
 
   const [pincodeInput, setPincodeInput] = useState(selectedPincode || "");
   const [checkingPin, setCheckingPin] = useState(false);
@@ -582,9 +589,11 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
               <DropdownWithSearchInput
                 value={manualState}
                 onChange={(val) => {
+                  if (isEpcUser && statesList.length <= 1) return;
                   setManualState(val);
                   setManualDistrict("");
                 }}
+                disabled={isEpcUser && statesList.length <= 1}
                 options={statesList.map((s) => ({
                   value: (s.id || s._id).toString(),
                   text: s.name,

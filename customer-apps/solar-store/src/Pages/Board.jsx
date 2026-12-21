@@ -148,7 +148,7 @@ export default function Board() {
         .then((res) => {
           if (res.data?.data) setSidebarCounts(res.data.data);
         })
-        .catch(() => {});
+        .catch(() => { });
     };
     const onSidebarRefresh = () => fetchCounts(true);
     window.addEventListener("epc-sidebar-counts-refresh", onSidebarRefresh);
@@ -177,7 +177,7 @@ export default function Board() {
       .then((res) => {
         if (res.data?.data) setSidebarCounts(res.data.data);
       })
-      .catch(() => {});
+      .catch(() => { });
   }, [isAuthenticated, location.pathname]);
 
   useEffect(() => {
@@ -195,7 +195,7 @@ export default function Board() {
       const next = { ...prev, [path]: liveVal };
       try {
         localStorage.setItem(seenStorageKey, JSON.stringify(next));
-      } catch {}
+      } catch { }
       return next;
     });
   }, [location.pathname, cartCount, sidebarCounts, seenStorageKey]);
@@ -219,7 +219,7 @@ export default function Board() {
           setEnableKnowMyMargin(res.data.data.enable_know_my_margin);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   useEffect(() => {
@@ -272,12 +272,12 @@ export default function Board() {
         { name: "Knowledge Center", icon: <FaGraduationCap />, path: "/knowledge-center", requiresAuth: true },
         ...(!isAuthenticated || canViewOrders
           ? [{
-              name: "Track Order Status",
-              icon: <MdListAlt />,
-              path: "/track-status",
-              requiresAuth: true,
-              ...getBadgeMeta("/track-status", sidebarCounts.track_status_count),
-            }]
+            name: "Track Order Status",
+            icon: <MdListAlt />,
+            path: "/track-status",
+            requiresAuth: true,
+            ...getBadgeMeta("/track-status", sidebarCounts.track_status_count),
+          }]
           : []),
       ],
     ];
@@ -316,7 +316,7 @@ export default function Board() {
 
   // Event-driven auto-refresh whenever Admin updates rates, quantities/inventory, MOQ, Bulk PO, Loose, BOS, variants, or coupons
   useSmartAutoRefresh(
-    ["kits", "variants", "bos", "cluster_pricing", "coupons", "feature_flags", "warehouses"],
+    ["kits", "variants", "bos", "cluster_pricing", "coupons", "feature_flags", "warehouses", "orders"],
     refreshAllStoreData,
     10000
   );
@@ -372,68 +372,69 @@ export default function Board() {
 
         <main className="flex-1 min-w-0 p-3 sm:p-4 overflow-y-auto scrollbar-hover">
           <Suspense fallback={<div className="p-8 text-center text-sm text-text-secondary">Loading...</div>}>
-          <Routes>
-            {/* Default and Dashboard routes directly open Solar Combo Kit */}
-            <Route path="/" element={<PreconfiguredComboKit />} />
-            <Route path="/dashboard" element={<PreconfiguredComboKit />} />
-            <Route path="/dashboard/*" element={<PreconfiguredComboKit />} />
+            <Routes>
+              {/* Default and Dashboard routes directly open Solar Combo Kit */}
+              <Route path="/" element={<PreconfiguredComboKit />} />
+              <Route path="/dashboard" element={<PreconfiguredComboKit />} />
+              <Route path="/dashboard/*" element={<PreconfiguredComboKit />} />
 
-            {/* Direct EPC Store Kit Routes */}
-            <Route path="/shop" element={<PreconfiguredComboKit />} />
-            <Route path="/compare" element={<CompareKitsPage />} />
-            <Route path="/preconfigured-combo-kit" element={<PreconfiguredComboKit />} />
-            <Route path="/custom-combo-kit" element={<ProtectedRoute><CustomComboKit /></ProtectedRoute>} />
-            {/* <Route path="/solar-bos-kit" element={<ProtectedRoute><SolarBosKit /></ProtectedRoute>} /> */}
+              {/* Direct EPC Store Kit Routes */}
+              <Route path="/shop" element={<PreconfiguredComboKit />} />
+              <Route path="/compare" element={<CompareKitsPage />} />
+              <Route path="/preconfigured-combo-kit" element={<PreconfiguredComboKit />} />
+              <Route path="/custom-combo-kit" element={<ProtectedRoute><CustomComboKit /></ProtectedRoute>} />
+              {/* <Route path="/solar-bos-kit" element={<ProtectedRoute><SolarBosKit /></ProtectedRoute>} /> */}
 
-            {/* Know My Margin Calculator Module */}
-            <Route
-              path="/know-my-margin/*"
-              element={enableKnowMyMargin ? <KnowMyMargin /> : <Navigate to="/preconfigured-combo-kit" replace />}
-            />
-            <Route
-              path="/know-my-margin"
-              element={enableKnowMyMargin ? <KnowMyMargin /> : <Navigate to="/preconfigured-combo-kit" replace />}
-            />
+              {/* Know My Margin Calculator Module */}
+              <Route
+                path="/know-my-margin/*"
+                element={enableKnowMyMargin ? <KnowMyMargin /> : <Navigate to="/preconfigured-combo-kit" replace />}
+              />
+              <Route
+                path="/know-my-margin"
+                element={enableKnowMyMargin ? <KnowMyMargin /> : <Navigate to="/preconfigured-combo-kit" replace />}
+              />
 
-            {/* Trial Kit Module Redirect: Connected directly via Combokit Display */}
-            <Route path="/trial-kits" element={<Navigate to="/preconfigured-combo-kit" replace />} />
+              {/* Trial Kit Module Redirect: Connected directly via Combokit Display */}
+              <Route path="/trial-kits" element={<Navigate to="/preconfigured-combo-kit" replace />} />
 
-            {/* Franchisee Product Catalogue & PO Lifecycle */}
-            <Route path="/epc-catalogue" element={<ProtectedRoute><EpcCatalogue /></ProtectedRoute>} />
-            <Route path="/po-orders" element={<ProtectedRoute><EpcPoAllocations /></ProtectedRoute>} />
-            <Route path="/po-allocations" element={<ProtectedRoute><EpcPoAllocations /></ProtectedRoute>} />
-            <Route path="/my-quotes" element={<ProtectedRoute><EpcQuotations /></ProtectedRoute>} />
-            <Route path="/my-quotes/:id" element={<ProtectedRoute><EpcQuoteDetail /></ProtectedRoute>} />
-            <Route path="/epc-quotes" element={<ProtectedRoute><EpcQuotations /></ProtectedRoute>} />
-            <Route path="/epc-quotes/:id" element={<ProtectedRoute><EpcQuoteDetail /></ProtectedRoute>} />
+              {/* Franchisee Product Catalogue & PO Lifecycle */}
+              <Route path="/epc-catalogue" element={<ProtectedRoute><EpcCatalogue /></ProtectedRoute>} />
+              <Route path="/po-orders" element={<ProtectedRoute><EpcPoAllocations /></ProtectedRoute>} />
+              <Route path="/po-allocations" element={<ProtectedRoute><EpcPoAllocations /></ProtectedRoute>} />
+              <Route path="/my-quotes" element={<ProtectedRoute><EpcQuotations /></ProtectedRoute>} />
+              <Route path="/my-quotes/:id" element={<ProtectedRoute><EpcQuoteDetail /></ProtectedRoute>} />
+              <Route path="/epc-quotes" element={<ProtectedRoute><EpcQuotations /></ProtectedRoute>} />
+              <Route path="/epc-quotes/:id" element={<ProtectedRoute><EpcQuoteDetail /></ProtectedRoute>} />
+          <Route path="/quotations" element={<Navigate to="/my-quotes?tab=po_quotes" replace />} />
 
-            <Route path="/bulk-buy" element={<ProtectedRoute><BulkBuy /></ProtectedRoute>} />
-            <Route path="/request-order" element={<ProtectedRoute><BulkOrderCart /></ProtectedRoute>} />
-            <Route path="/cart" element={<ProtectedRoute><Cart /></ProtectedRoute>} />
-            <Route path="/knowledge-center" element={<ProtectedRoute><KnowledgeCenter /></ProtectedRoute>} />
-            <Route path="/how-to-use" element={<ProtectedRoute><KnowledgeCenter /></ProtectedRoute>} />
-            <Route path="/tutorials" element={<ProtectedRoute><KnowledgeCenter /></ProtectedRoute>} />
-            <Route path="/store-locator" element={<StoreLocatorPage />} />
-            <Route path="/find-store" element={<StoreLocatorPage />} />
-            <Route path="/stores" element={<StoreLocatorPage />} />
-            <Route path="/checkout" element={<ProtectedRoute><CheckOut /></ProtectedRoute>} />
-            <Route path="/track-status" element={<ProtectedRoute><ProjectOrderStatus /></ProtectedRoute>} />
-            <Route path="/track-order" element={<ProtectedRoute><ProjectOrderStatus /></ProtectedRoute>} />
-            <Route path="/order-status" element={<ProtectedRoute><ProjectOrderStatus /></ProtectedRoute>} />
-            <Route path="/dashboard/order-status" element={<ProtectedRoute><ProjectOrderStatus /></ProtectedRoute>} />
+              <Route path="/bulk-buy" element={<ProtectedRoute><BulkBuy /></ProtectedRoute>} />
+              <Route path="/request-order" element={<ProtectedRoute><BulkOrderCart /></ProtectedRoute>} />
+              <Route path="/cart" element={<ProtectedRoute><Cart /></ProtectedRoute>} />
+              <Route path="/knowledge-center" element={<ProtectedRoute><KnowledgeCenter /></ProtectedRoute>} />
+              <Route path="/how-to-use" element={<ProtectedRoute><KnowledgeCenter /></ProtectedRoute>} />
+              <Route path="/tutorials" element={<ProtectedRoute><KnowledgeCenter /></ProtectedRoute>} />
+              <Route path="/store-locator" element={<StoreLocatorPage />} />
+              <Route path="/find-store" element={<StoreLocatorPage />} />
+              <Route path="/stores" element={<StoreLocatorPage />} />
+              <Route path="/checkout" element={<ProtectedRoute><CheckOut /></ProtectedRoute>} />
+              <Route path="/track-status" element={<ProtectedRoute><ProjectOrderStatus /></ProtectedRoute>} />
+              <Route path="/track-order" element={<ProtectedRoute><ProjectOrderStatus /></ProtectedRoute>} />
+              <Route path="/order-status" element={<ProtectedRoute><ProjectOrderStatus /></ProtectedRoute>} />
+              <Route path="/dashboard/order-status" element={<ProtectedRoute><ProjectOrderStatus /></ProtectedRoute>} />
 
-            {/* EPC Profile: Multi-State GST & Home Office Tagging */}
-            <Route path="/profile" element={<ProtectedRoute><EpcProfile /></ProtectedRoute>} />
-            <Route path="/my-profile" element={<ProtectedRoute><EpcProfile /></ProtectedRoute>} />
-            <Route path="/my-offers" element={<ProtectedRoute><MyOffers /></ProtectedRoute>} />
+              {/* EPC Profile: Multi-State GST & Home Office Tagging */}
+              <Route path="/profile" element={<ProtectedRoute><EpcProfile /></ProtectedRoute>} />
+              <Route path="/my-profile" element={<ProtectedRoute><EpcProfile /></ProtectedRoute>} />
+              <Route path="/my-offers" element={<ProtectedRoute><MyOffers /></ProtectedRoute>} />
 
-            {/* EPC Team: Create Users with Activated District Scoping */}
-            <Route path="/users/create" element={<ProtectedRoute><EpcTeamUsers /></ProtectedRoute>} />
-            <Route path="/users" element={<ProtectedRoute><EpcTeamUsers /></ProtectedRoute>} />
-            <Route path="/create-users" element={<ProtectedRoute><EpcTeamUsers /></ProtectedRoute>} />
+              {/* EPC Team: Create Users with Activated District Scoping */}
+              <Route path="/users/create" element={<ProtectedRoute><EpcTeamUsers /></ProtectedRoute>} />
+              <Route path="/users" element={<ProtectedRoute><EpcTeamUsers /></ProtectedRoute>} />
+              <Route path="/create-users" element={<ProtectedRoute><EpcTeamUsers /></ProtectedRoute>} />
 
-            <Route path="*" element={<NotFoundPage />} />
-          </Routes>
+              <Route path="*" element={<NotFoundPage />} />
+            </Routes>
           </Suspense>
         </main>
       </div>

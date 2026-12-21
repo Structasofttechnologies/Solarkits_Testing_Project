@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback, useMemo } from "react";
 import { useSelector } from "react-redux";
 import axiosInstance from "@/utils/axiosInstance";
+import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 import {
   FiPackage,
   FiCheckCircle,
@@ -126,6 +127,14 @@ export default function TrialKitsPage() {
     fetchAvailability();
     fetchMyOrders();
   }, [fetchAvailability, fetchMyOrders]);
+
+  useSmartAutoRefresh(
+    ["kits", "variants", "orders", "warehouses", "feature_flags", "accounts", "quotes"],
+    () => {
+      fetchAvailability();
+      fetchMyOrders();
+    }
+  );
 
   // Open Order Modal
   const handleOpenOrderModal = (kit) => {

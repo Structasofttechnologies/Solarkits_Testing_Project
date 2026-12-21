@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import axiosInstance from "@/utils/axiosInstance";
+import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 import {
   FiShoppingBag,
   FiTrendingUp,
@@ -51,32 +52,38 @@ export default function EpcBuyingAnalytics() {
   const [dateRange, setDateRange] = useState("all"); // '30d' | '90d' | '12m' | 'all'
   const [orderTypeFilter, setOrderTypeFilter] = useState("all"); // 'all' | 'loose_order' | 'po_order' | 'trial_order'
 
-  const fetchAnalytics = useCallback(async () => {
+  const fetchAnalytics = useCallback(async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       setErrorMsg("");
       const res = await axiosInstance.get("/india/v1/shop/epc/analytics", {
         params: { range: dateRange, order_type: orderTypeFilter },
       });
       if (res.data?.success) {
         setAnalytics(res.data.data);
-      } else {
+      } else if (!silent) {
         setErrorMsg(res.data?.message || "Failed to load analytics.");
       }
     } catch (err) {
       console.error("Failed to load EPC analytics:", err);
-      setErrorMsg(
-        err.response?.data?.message ||
-        "Unable to load buying analytics. Please verify your connection."
-      );
+      if (!silent) {
+        setErrorMsg(
+          err.response?.data?.message ||
+          "Unable to load buying analytics. Please verify your connection."
+        );
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [dateRange, orderTypeFilter]);
 
   useEffect(() => {
     fetchAnalytics();
   }, [fetchAnalytics]);
+
+  useSmartAutoRefresh(["orders", "quotes", "accounts", "epcs", "kits"], () => {
+    fetchAnalytics(true);
+  });
 
   if (loading && !analytics) {
     return (
