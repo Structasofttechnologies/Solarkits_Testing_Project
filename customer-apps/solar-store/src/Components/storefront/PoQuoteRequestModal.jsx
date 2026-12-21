@@ -3,6 +3,7 @@ import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import axiosInstance from "@/utils/axiosInstance";
 import toast from "react-hot-toast";
+import { trackEvent } from "@/utils/ga4";
 import {
   FiX,
   FiShield,
@@ -115,6 +116,13 @@ export default function PoQuoteRequestModal({ isOpen, onClose, kit, defaultQuant
       });
 
       if (res.data?.success) {
+        trackEvent("generate_lead", {
+          form_key: "po_quote_request",
+          item_category: "bulk_po_quote",
+          quantity: Number(form.expected_quantity) || 1,
+          currency: "INR",
+          value: stdPriceInr > 0 ? Number(form.expected_quantity || 1) * stdPriceInr : undefined,
+        });
         setSubmittedDoc(res.data.data);
         setStep(3);
         toast.success("Bulk PO Quote Request submitted!");

@@ -15,6 +15,7 @@ import {
 import axios from "axios";
 import { trackIndustryEvent } from "../../services/industryContentService";
 import { getTelemetryContext, trackFormSubmission } from "../../utils/websiteTelemetry";
+import { trackEvent } from "../../utils/ga4";
 
 const DEFAULT_SOLUTIONS = [
   "Custom Tailored Solution / Other",
@@ -141,13 +142,19 @@ export default function IndustryInquiryModal({
         ? import.meta.env.VITE_API_URL.replace(/\/api\/?$/, "")
         : (import.meta.env.VITE_BACKEND_URL || "http://localhost:5000");
 
-      await axios
+      const res = await axios
         .post(`${apiBase}/api/india/v1/website-leads/submit`, payload, {
           timeout: 4000,
         })
-        .catch(() => {
-          // If network / staging offline, proceed gracefully
+        .catch(() => null);
+
+      if (res && res.status >= 200 && res.status < 300) {
+        trackEvent("generate_lead", {
+          form_key: "industry_rfp",
+          item_category: activeIndObj?.name || "general_industry",
+          quantity: Number(formData.quantity) || 1,
         });
+      }
 
       setLoading(false);
       setSubmitted(true);

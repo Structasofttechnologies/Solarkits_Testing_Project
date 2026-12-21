@@ -1,6 +1,7 @@
 
 // pages/SignUp.jsx
 import { useState, useEffect, useMemo, useRef } from "react";
+import { trackEvent } from "../utils/ga4";
 import { useNavigate, Link } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import axios from "axios";
@@ -1035,6 +1036,7 @@ export default function SignUp() {
       }
 
       const response = await api.post('/india/v1/auth/create-account', payload);
+      trackEvent('sign_up', { method: 'email_otp' });
 
       dispatch(setAlert({
         type: "success",

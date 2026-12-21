@@ -25,16 +25,30 @@ import {
   FileText,
   Globe,
   Sliders,
+  Gauge,
 } from "lucide-react";
 import {
   getSeoCountries,
   getSeoOverview,
+  getSeoPageSpeed,
   getSeoWebsites,
   updateSeoHealthWeights,
 } from "../../api/seoApi";
 import { GoalStatusBadge, SeoFilterBar, fmtNum, fmtPct } from "./SeoShared";
 
 const DEVICE_COLORS = ["#263880", "#0ea5e9", "#f59e0b"];
+
+function scoreBadgeClass(score) {
+  if (score === null || score === undefined) return "bg-slate-100 text-slate-500";
+  if (score >= 90) return "bg-emerald-100 text-emerald-800";
+  if (score >= 50) return "bg-amber-100 text-amber-800";
+  return "bg-rose-100 text-rose-800";
+}
+
+function fmtMs(ms) {
+  if (ms === null || ms === undefined) return "—";
+  return ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${Math.round(ms)}ms`;
+}
 
 function KpiCard({ title, actual, target, achievementPct, deltaPct, subtitle, icon: Icon }) {
   const positive = Number(deltaPct || 0) >= 0;
@@ -90,6 +104,8 @@ export default function SeoOverviewDashboard() {
   const [granularity, setGranularity] = useState("daily");
 
   const [data, setData] = useState(null);
+  const [pageSpeed, setPageSpeed] = useState({ summary: {}, items: [] });
+  const [psStrategy, setPsStrategy] = useState("all");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [weightModalOpen, setWeightModalOpen] = useState(false);
@@ -116,17 +132,31 @@ export default function SeoOverviewDashboard() {
     setLoading(true);
     setError("");
     try {
-      const res = await getSeoOverview({ websiteId, countryCode, period, granularity });
-      setData(res.data);
-      if (res.data?.healthBreakdown?.weights) {
-        setWeights(res.data.healthBreakdown.weights);
+      const psParams = { websiteId };
+      if (psStrategy !== "all") psParams.strategy = psStrategy;
+
+      const [ovRes, psRes] = await Promise.allSettled([
+        getSeoOverview({ websiteId, countryCode, period, granularity }),
+        getSeoPageSpeed(psParams),
+      ]);
+
+      if (ovRes.status === "fulfilled") {
+        setData(ovRes.value.data);
+        if (ovRes.value.data?.healthBreakdown?.weights) {
+          setWeights(ovRes.value.data.healthBreakdown.weights);
+        }
+      } else {
+        const err = ovRes.reason;
+        setError(err?.response?.data?.message || err?.message || "Failed to load SEO overview");
       }
-    } catch (err) {
-      setError(err?.response?.data?.message || err.message || "Failed to load SEO overview");
+
+      if (psRes.status === "fulfilled" && psRes.value?.data) {
+        setPageSpeed(psRes.value.data);
+      }
     } finally {
       setLoading(false);
     }
-  }, [websiteId, countryCode, period, granularity]);
+  }, [websiteId, countryCode, period, granularity, psStrategy]);
 
   useEffect(() => {
     loadMeta();
@@ -411,6 +441,126 @@ export default function SeoOverviewDashboard() {
                     <td className="py-2.5 px-2 font-semibold">{fmtPct(row.trafficAchievement)}</td>
                     <td className="py-2.5 pl-2">
                       <GoalStatusBadge status={row.status} />
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* PageSpeed Insights & Core Web Vitals */}
+      <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-lg bg-blue-50 text-[#263880] flex items-center justify-center shrink-0">
+              <Gauge className="w-4 h-4" />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-slate-800">PageSpeed Insights & Core Web Vitals</h2>
+              <p className="text-xs text-slate-500">Latest Lighthouse scores & field vitals per URL</p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {["mobile", "desktop"].map((s) => {
+              const info = pageSpeed.summary?.[s];
+              if (!info || info.pagesTested === 0) return null;
+              return (
+                <div
+                  key={s}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs"
+                >
+                  <span className="capitalize font-semibold text-slate-700">{s}:</span>
+                  <span className={`px-1.5 py-0.5 rounded font-bold ${scoreBadgeClass(info.averageScore)}`}>
+                    {info.averageScore ?? "—"}/100
+                  </span>
+                  <span className="text-slate-400">({info.pagesTested} pages)</span>
+                </div>
+              );
+            })}
+
+            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
+              {[
+                { value: "all", label: "All" },
+                { value: "mobile", label: "Mobile" },
+                { value: "desktop", label: "Desktop" },
+              ].map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setPsStrategy(opt.value)}
+                  className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer transition-colors ${
+                    psStrategy === opt.value ? "bg-[#263880] text-white" : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            <Link to="/seo-panel/integrations" className="text-xs text-[#263880] font-medium hover:underline ml-1">
+              Sync PageSpeed →
+            </Link>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead>
+              <tr className="border-b border-slate-200 text-slate-500 uppercase">
+                <th className="py-2 pr-3">Page URL</th>
+                <th className="py-2 px-2">Device</th>
+                <th className="py-2 px-2">Performance</th>
+                <th className="py-2 px-2">SEO</th>
+                <th className="py-2 px-2">Accessibility</th>
+                <th className="py-2 px-2">LCP</th>
+                <th className="py-2 px-2">CLS</th>
+                <th className="py-2 px-2">TBT</th>
+                <th className="py-2 pl-2">Last Checked</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {(pageSpeed.items || []).length === 0 ? (
+                <tr>
+                  <td colSpan={9} className="py-8 text-center text-slate-400">
+                    No PageSpeed results synced yet. Connect & sync Google PageSpeed Insights in{" "}
+                    <Link to="/seo-panel/integrations" className="text-[#263880] font-semibold hover:underline">
+                      Integrations
+                    </Link>
+                    .
+                  </td>
+                </tr>
+              ) : (
+                pageSpeed.items.map((row, idx) => (
+                  <tr key={row._id || `${row.pageUrl}-${row.strategy}-${idx}`} className="hover:bg-slate-50">
+                    <td className="py-2.5 pr-3 max-w-[260px] truncate font-medium text-slate-800" title={row.pageUrl}>
+                      {row.pageUrl}
+                    </td>
+                    <td className="py-2.5 px-2 capitalize text-slate-600">{row.strategy}</td>
+                    <td className="py-2.5 px-2">
+                      <span className={`px-2 py-0.5 rounded-full font-semibold ${scoreBadgeClass(row.performanceScore)}`}>
+                        {row.performanceScore ?? "—"}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-2">
+                      <span className={`px-2 py-0.5 rounded-full font-semibold ${scoreBadgeClass(row.seoScore)}`}>
+                        {row.seoScore ?? "—"}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-2">
+                      <span className={`px-2 py-0.5 rounded-full font-semibold ${scoreBadgeClass(row.accessibilityScore)}`}>
+                        {row.accessibilityScore ?? "—"}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-2 font-medium text-slate-700">{fmtMs(row.lcpMs)}</td>
+                    <td className="py-2.5 px-2 font-medium text-slate-700">
+                      {row.cls !== null && row.cls !== undefined ? row.cls : "—"}
+                    </td>
+                    <td className="py-2.5 px-2 font-medium text-slate-700">{fmtMs(row.tbtMs)}</td>
+                    <td className="py-2.5 pl-2 text-slate-500 whitespace-nowrap">
+                      {row.fetchedAt ? new Date(row.fetchedAt).toLocaleString() : "—"}
                     </td>
                   </tr>
                 ))

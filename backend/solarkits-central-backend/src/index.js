@@ -488,6 +488,12 @@ adminRouter.use('/seo', seoRouter);
 app.use('/api/admin/seo', seoRouter);
 app.use('/seo-api', seoRouter);
 app.use('/api/seo', seoRouter);
+try {
+  const { initSeoSyncScheduler } = require('./modules/admin-panel/seo/services/seoSyncScheduler.service');
+  initSeoSyncScheduler();
+} catch (seoSchedErr) {
+  console.warn('⚠️ SEO sync scheduler notice:', seoSchedErr.message);
+}
 
 // ─── SOLARKITS: HR Settings (Temporary In-Charge) ───
 adminRouter.use('/hr-settings', require('./modules/admin-panel/routes/hr_settings.route'));
@@ -614,7 +620,7 @@ const gracefulShutdown = (signal, exitCode = 0) => {
       server.close(async () => {
         try {
           await mongoose.disconnect();
-        } catch (_) {}
+        } catch (_) { }
         process.exit(exitCode);
       });
     } else {

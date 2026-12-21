@@ -1,6 +1,9 @@
 const { SeoIntegration, SeoSyncLog } = require('../models');
 const { ensureInitialSeoSetup } = require('../services/seoSeed.service');
 const { syncIntegration } = require('../services/seoIntegrationSync.service');
+const { hasGoogleOAuthEnv } = require('../utils/googleAuth.util');
+
+const GOOGLE_PROVIDERS = ['google_search_console', 'google_analytics_4'];
 
 function sanitizeIntegration(doc) {
   const obj = doc.toObject ? doc.toObject() : { ...doc };
@@ -48,6 +51,14 @@ exports.upsertIntegration = async (req, res) => {
     if (credentials) {
       updatePayload.credentials = { ...(existing?.credentials || {}), ...credentials };
       if (!status) updatePayload.status = 'connected';
+    }
+    // PageSpeed key comes from the server .env, so no key has to be typed in the panel.
+    if (!status && !credentials && provider === 'google_pagespeed' && process.env.PAGESPEED_API_KEY) {
+      updatePayload.status = 'connected';
+    }
+    // Google login comes from the server .env, so saving the site / property is enough to connect.
+    if (!status && !credentials && config && GOOGLE_PROVIDERS.includes(provider) && hasGoogleOAuthEnv()) {
+      updatePayload.status = 'connected';
     }
 
     const doc = await SeoIntegration.findOneAndUpdate(

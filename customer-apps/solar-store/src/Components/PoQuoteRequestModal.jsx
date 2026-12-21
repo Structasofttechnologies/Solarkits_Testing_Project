@@ -4,6 +4,9 @@ import { useNavigate } from "react-router-dom";
 import { FiLock, FiCheckCircle, FiX, FiArrowRight, FiArrowLeft, FiShield } from "react-icons/fi";
 import toast from "react-hot-toast";
 import axiosInstance from "@/utils/axiosInstance";
+
+import { trackEvent } from "@/utils/ga4";
+
 import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 
 export default function PoQuoteRequestModal({
@@ -166,6 +169,11 @@ export default function PoQuoteRequestModal({
         wants_trial_kit: Boolean(canOrderTrialNow && form.wants_trial_kit),
       });
       setCreatedRequest(res.data?.data || null);
+      trackEvent("generate_lead", {
+        form_key: "po_quote_request",
+        item_category: "bulk_po_quote",
+        quantity: Number(form.expected_quantity) || 1,
+      });
       setStep(3);
       toast.success("Bulk PO Quote Request submitted!");
     } catch (err) {
