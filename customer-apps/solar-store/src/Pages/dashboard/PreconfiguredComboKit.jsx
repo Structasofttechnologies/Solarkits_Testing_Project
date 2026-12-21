@@ -1391,11 +1391,11 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo=
 
   return (
     <div className="min-h-screen">
-            {withSeo && (
+      {withSeo && (
         <Seo
-          title="Preconfigured Solar Combo Kits for EPCs | SolarKits"
-          description="Browse and compare preconfigured solar combo kits by capacity, brand and price. Complete kits ready for EPC projects."
-          path="/preconfigured-combo-kit"
+          title="Buy Solar Kits Online for EPC Projects | SolarKits"
+          description="Shop preconfigured solar kits for your EPC projects. Compare kits by capacity and price, and order online."
+          path="/shop"
         />
       )}
       {/* Promotional Coupon Banners */}
