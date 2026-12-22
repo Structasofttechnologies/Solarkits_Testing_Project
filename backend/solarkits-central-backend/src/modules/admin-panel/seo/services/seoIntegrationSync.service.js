@@ -1,8 +1,8 @@
 const axios = require('axios');
-const { SeoIntegration, SeoSyncLog, SeoPage, SeoPageAnalytics, SeoWebsite } = require('../models');
+const { SeoIntegration, SeoSyncLog, SeoPage, SeoPageAnalytics, SeoStateAnalytics, SeoWebsite } = require('../models');
 const { getGoogleAccessToken } = require('../utils/googleAuth.util');
 const { syncPageSpeed } = require('./seoPageSpeed.service');
-const { toIso2, normalizePageUrl, hostFromDomain } = require('../utils/seoNormalize.util');
+const { toIso2, normalizePageUrl, hostFromDomain, normalizeIndiaStateName } = require('../utils/seoNormalize.util');
 
 // Keeps the Node heap (started with --max-old-space-size=450) safe on big syncs.
 const MAX_ROWS_PER_SYNC = 25000;
@@ -344,7 +344,97 @@ async function syncGoogleAnalytics4(integration) {
     if (rows.length < GA4_PAGE_SIZE) break;
   }
 
-  return writeAnalytics(grouped, 'ga4', integration, pageLookup);
+  const stateCount = await syncGa4IndiaStates({ apiUrl, token, days, hostToWebsite, integration });
+  const pageCount = await writeAnalytics(grouped, 'ga4', integration, pageLookup);
+  return pageCount + stateCount;
+}
+
+async function syncGa4IndiaStates({ apiUrl, token, days, hostToWebsite, integration }) {
+  const grouped = new Map();
+
+  for (let offset = 0; offset < MAX_ROWS_PER_SYNC; offset += GA4_PAGE_SIZE) {
+    const resp = await runGa4Report(apiUrl, token, {
+      dateRanges: [{ startDate: `${days}daysAgo`, endDate: 'today' }],
+      dimensions: [{ name: 'hostName' }, { name: 'region' }, { name: 'date' }],
+      metrics: [{ name: 'activeUsers' }, { name: 'sessions' }, { name: 'keyEvents' }],
+      dimensionFilter: {
+        andGroup: {
+          expressions: [
+            {
+              filter: {
+                fieldName: 'sessionDefaultChannelGroup',
+                stringFilter: { matchType: 'EXACT', value: 'Organic Search' },
+              },
+            },
+            {
+              filter: {
+                fieldName: 'countryId',
+                stringFilter: { matchType: 'EXACT', value: 'IN' },
+              },
+            },
+          ],
+        },
+      },
+      limit: GA4_PAGE_SIZE,
+      offset,
+    });
+
+    const rows = resp.data?.rows || [];
+    for (const row of rows) {
+      const [host, region, rawDate] = (row.dimensionValues || []).map((d) => d.value);
+      if (!rawDate) continue;
+      const norm = normalizePageUrl('/', host);
+      const websiteId = resolveWebsiteId(norm?.host || host, hostToWebsite, integration);
+      if (!websiteId) continue;
+
+      const stateName = normalizeIndiaStateName(region);
+      const date = new Date(`${rawDate.slice(0, 4)}-${rawDate.slice(4, 6)}-${rawDate.slice(6, 8)}`);
+      const key = `${websiteId}|${stateName}|${rawDate}`;
+      const entry =
+        grouped.get(key) ||
+        { websiteId, stateName, date, visitors: 0, sessions: 0, conversions: 0 };
+      entry.visitors += Number(row.metricValues?.[0]?.value || 0);
+      entry.sessions += Number(row.metricValues?.[1]?.value || 0);
+      entry.conversions += Number(row.metricValues?.[2]?.value || 0);
+      grouped.set(key, entry);
+    }
+    if (rows.length < GA4_PAGE_SIZE) break;
+  }
+
+  const ops = [];
+  let written = 0;
+  const flush = async () => {
+    if (!ops.length) return;
+    await SeoStateAnalytics.bulkWrite(ops.splice(0, ops.length), { ordered: false });
+  };
+
+  for (const entry of grouped.values()) {
+    ops.push({
+      updateOne: {
+        filter: {
+          websiteId: entry.websiteId,
+          countryCode: 'IN',
+          stateName: entry.stateName,
+          date: entry.date,
+          granularity: 'daily',
+          source: 'ga4',
+        },
+        update: {
+          $set: {
+            organicVisitors: entry.visitors,
+            sessions: entry.sessions,
+            enquiries: entry.conversions,
+            syncedAt: new Date(),
+          },
+        },
+        upsert: true,
+      },
+    });
+    written += 1;
+    if (ops.length >= 500) await flush();
+  }
+  await flush();
+  return written;
 }
 
 module.exports = {

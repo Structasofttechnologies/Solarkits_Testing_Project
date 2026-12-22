@@ -5,10 +5,11 @@ const { ensureInitialSeoSetup } = require('../services/seoSeed.service');
 exports.getOverview = async (req, res) => {
   try {
     await ensureInitialSeoSetup();
-    const { websiteId, countryCode, period, granularity, startDate, endDate } = req.query;
+    const { websiteId, countryCode, stateName, period, granularity, startDate, endDate } = req.query;
     const data = await getOverviewDashboard({
       websiteId,
       countryCode,
+      stateName,
       period,
       granularity,
       startDate,

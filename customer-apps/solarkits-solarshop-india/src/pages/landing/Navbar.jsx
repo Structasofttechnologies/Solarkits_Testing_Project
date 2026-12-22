@@ -14,6 +14,7 @@ import {
   FiHelpCircle,
   FiHome,
   FiGrid,
+  FiBookOpen,
 } from "react-icons/fi";
 import logo from "../../assets/images/logo.png";
 
@@ -23,6 +24,7 @@ const NAV_SECTIONS = [
   { label: "Products", href: "#products", icon: FiLayers },
   { label: "Why SolarKits", href: "#why-choose", icon: FiCheckCircle },
   { label: "How It Works", href: "/how-it-works", icon: FiHelpCircle },
+  { label: "Blogs", href: "/blog", icon: FiBookOpen, isSsr: true },
 ];
 
 const EXTERNAL_LINKS = [
@@ -160,14 +162,14 @@ export default function Navbar() {
         }}
       >
         <div
-          className="px-4 sm:px-7 h-16 md:h-[74px]"
+          className="px-4 sm:px-5 h-16 md:h-[74px]"
           style={{
             maxWidth: "1440px",
             margin: "0 auto",
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
-            gap: "12px",
+            gap: "10px",
           }}
         >
           {/* Brand Logo */}
@@ -197,7 +199,7 @@ export default function Navbar() {
 
           {/* Desktop Center Navigation Menu */}
           <nav
-            className="landing-hide-mobile hidden lg:flex items-center gap-1.5"
+            className="hidden xl:flex items-center gap-1 min-w-0"
             style={{
               background: "rgba(241, 245, 249, 0.65)",
               padding: "4px 6px",
@@ -213,46 +215,34 @@ export default function Navbar() {
                 (link.href === "/" && location.pathname === "/" && activeSection === "hero") ||
                 (link.href.startsWith("#") && location.pathname === "/" && activeSection === link.href.substring(1));
 
-              return (
-                <Link to={toPath(link.href)} onClick={(e) => handleNavClick(e, link.href)}
-                  key={link.label}
-                  style={{
-                    background: isCurrent ? "#ffffff" : "transparent",
-                    color: isCurrent ? "#1e40af" : "#475569",
-                    fontWeight: isCurrent ? 700 : 600,
-                    boxShadow: isCurrent
-                      ? "0 2px 8px rgba(15, 23, 42, 0.08)"
-                      : "none",
-                    border: "none",
-                    borderRadius: "100px",
-                    padding: "8px 16px",
-                    fontSize: "0.88rem",
-                    cursor: "pointer",
-                    fontFamily: "inherit",
-                    whiteSpace: "nowrap",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "6px",
-                    transition: "all 0.2s ease",
-                    textDecoration: "none",
-                    boxSizing: "border-box",
-                  }}
-                  onMouseEnter={(e) => {
-                    if (!isCurrent) {
-                      e.currentTarget.style.color = "#0f172a";
-                      e.currentTarget.style.background = "rgba(255, 255, 255, 0.5)";
-                    }
-                  }}
-                  onMouseLeave={(e) => {
-                    if (!isCurrent) {
-                      e.currentTarget.style.color = "#475569";
-                      e.currentTarget.style.background = "transparent";
-                    }
-                  }}
-                >
+              const sharedStyle = {
+                background: isCurrent ? "#ffffff" : "transparent",
+                color: isCurrent ? "#1e40af" : "#475569",
+                fontWeight: isCurrent ? 700 : 600,
+                boxShadow: isCurrent
+                  ? "0 2px 8px rgba(15, 23, 42, 0.08)"
+                  : "none",
+                border: "none",
+                borderRadius: "100px",
+                padding: "8px 11px",
+                fontSize: "0.88rem",
+                cursor: "pointer",
+                fontFamily: "inherit",
+                whiteSpace: "nowrap",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "5px",
+                transition: "all 0.2s ease",
+                textDecoration: "none",
+                boxSizing: "border-box",
+              };
+
+              const linkInner = (
+                <>
                   <span>{link.label}</span>
                   {link.badge && (
                     <span
+                      className="hidden 2xl:inline-block"
                       style={{
                         fontSize: "0.65rem",
                         fontWeight: 800,
@@ -266,6 +256,47 @@ export default function Navbar() {
                       {link.badge}
                     </span>
                   )}
+                </>
+              );
+
+              if (link.isSsr) {
+                return (
+                  <a
+                    href={link.href}
+                    key={link.label}
+                    style={sharedStyle}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.color = "#0f172a";
+                      e.currentTarget.style.background = "rgba(255, 255, 255, 0.5)";
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.color = "#475569";
+                      e.currentTarget.style.background = "transparent";
+                    }}
+                  >
+                    {linkInner}
+                  </a>
+                );
+              }
+
+              return (
+                <Link to={toPath(link.href)} onClick={(e) => handleNavClick(e, link.href)}
+                  key={link.label}
+                  style={sharedStyle}
+                  onMouseEnter={(e) => {
+                    if (!isCurrent) {
+                      e.currentTarget.style.color = "#0f172a";
+                      e.currentTarget.style.background = "rgba(255, 255, 255, 0.5)";
+                    }
+                  }}
+                  onMouseLeave={(e) => {
+                    if (!isCurrent) {
+                      e.currentTarget.style.color = "#475569";
+                      e.currentTarget.style.background = "transparent";
+                    }
+                  }}
+                >
+                  {linkInner}
                 </Link>
               );
             })}
@@ -292,7 +323,7 @@ export default function Navbar() {
                   fontWeight: 600,
                   border: "none",
                   borderRadius: "100px",
-                  padding: "8px 14px",
+                  padding: "8px 10px",
                   fontSize: "0.88rem",
                   cursor: "pointer",
                   fontFamily: "inherit",
@@ -334,7 +365,7 @@ export default function Navbar() {
 
           {/* Desktop Right Action Buttons */}
           <div
-            className="landing-hide-mobile hidden lg:flex items-center gap-2.5 flex-shrink-0"
+            className="hidden xl:flex items-center gap-2 flex-shrink-0"
           >
 
 
@@ -346,7 +377,7 @@ export default function Navbar() {
               }}
               whileTap={{ scale: 0.97 }}
               style={{
-                padding: "9px 22px",
+                padding: "9px 18px",
                 background:
                   "linear-gradient(135deg, #1e40af 0%, #3b82f6 100%)",
                 color: "#ffffff",
@@ -369,10 +400,10 @@ export default function Navbar() {
             </MotionLink>
           </div>
 
-          {/* Mobile Menu Button - STRICTLY hidden on desktop */}
+          {/* Mobile Menu Button - shown below xl so desktop items never clip */}
           <motion.button
             onClick={() => setMenuOpen(!menuOpen)}
-            className="landing-show-mobile flex lg:hidden items-center justify-center"
+            className="flex xl:hidden items-center justify-center"
             whileTap={{ scale: 0.92 }}
             aria-label="Toggle Mobile Navigation"
             style={{
@@ -454,30 +485,26 @@ export default function Navbar() {
                 <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
                   {NAV_SECTIONS.map((link) => {
                     const Icon = link.icon;
-                    return (
-                      <Link
-                        to={toPath(link.href)}
-                        key={link.label}
-                        onClick={(e) => handleNavClick(e, link.href)}
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          width: "100%",
-                          padding: "12px 14px",
-                          background: "#f8fafc",
-                          border: "1px solid #f1f5f9",
-                          borderRadius: "12px",
-                          color: "#1e293b",
-                          fontSize: "0.95rem",
-                          fontWeight: 600,
-                          cursor: "pointer",
-                          fontFamily: "inherit",
-                          transition: "all 0.2s ease",
-                          textDecoration: "none",
-                          boxSizing: "border-box",
-                        }}
-                      >
+                    const mobileStyle = {
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      width: "100%",
+                      padding: "12px 14px",
+                      background: "#f8fafc",
+                      border: "1px solid #f1f5f9",
+                      borderRadius: "12px",
+                      color: "#1e293b",
+                      fontSize: "0.95rem",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                      fontFamily: "inherit",
+                      transition: "all 0.2s ease",
+                      textDecoration: "none",
+                      boxSizing: "border-box",
+                    };
+                    const mobileInner = (
+                      <>
                         <span style={{ display: "flex", alignItems: "center", gap: "10px" }}>
                           <Icon style={{ color: "#3b82f6" }} />
                           <span>{link.label}</span>
@@ -497,6 +524,30 @@ export default function Navbar() {
                           )}
                         </span>
                         <FiChevronRight style={{ color: "#94a3b8" }} />
+                      </>
+                    );
+
+                    if (link.isSsr) {
+                      return (
+                        <a
+                          href={link.href}
+                          key={link.label}
+                          onClick={() => setMenuOpen(false)}
+                          style={mobileStyle}
+                        >
+                          {mobileInner}
+                        </a>
+                      );
+                    }
+
+                    return (
+                      <Link
+                        to={toPath(link.href)}
+                        key={link.label}
+                        onClick={(e) => handleNavClick(e, link.href)}
+                        style={mobileStyle}
+                      >
+                        {mobileInner}
                       </Link>
                     );
                   })}

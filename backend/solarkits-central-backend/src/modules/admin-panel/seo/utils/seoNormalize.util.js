@@ -45,4 +45,49 @@ function hostFromDomain(domain = '') {
     return stripWww(String(domain).replace(/^https?:\/\//i, '').replace(/\/.*$/, ''));
 }
 
-module.exports = { toIso2, normalizePageUrl, hostFromDomain, stripWww };
+const INDIA_STATES = [
+    'Andaman and Nicobar Islands', 'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar',
+    'Chandigarh', 'Chhattisgarh', 'Dadra and Nagar Haveli and Daman and Diu', 'Delhi', 'Goa',
+    'Gujarat', 'Haryana', 'Himachal Pradesh', 'Jammu and Kashmir', 'Jharkhand', 'Karnataka',
+    'Kerala', 'Ladakh', 'Lakshadweep', 'Madhya Pradesh', 'Maharashtra', 'Manipur', 'Meghalaya',
+    'Mizoram', 'Nagaland', 'Odisha', 'Puducherry', 'Punjab', 'Rajasthan', 'Sikkim',
+    'Tamil Nadu', 'Telangana', 'Tripura', 'Uttar Pradesh', 'Uttarakhand', 'West Bengal',
+];
+
+const STATE_ALIASES = {
+    'nct of delhi': 'Delhi',
+    'new delhi': 'Delhi',
+    'orissa': 'Odisha',
+    'pondicherry': 'Puducherry',
+    'jammu & kashmir': 'Jammu and Kashmir',
+    'jammu and kashmir': 'Jammu and Kashmir',
+    'andaman & nicobar islands': 'Andaman and Nicobar Islands',
+    'andaman and nicobar': 'Andaman and Nicobar Islands',
+    'dadra and nagar haveli': 'Dadra and Nagar Haveli and Daman and Diu',
+    'daman and diu': 'Dadra and Nagar Haveli and Daman and Diu',
+    'dadra & nagar haveli and daman & diu': 'Dadra and Nagar Haveli and Daman and Diu',
+    'telengana': 'Telangana',
+    'chhatisgarh': 'Chhattisgarh',
+    'uttaranchal': 'Uttarakhand',
+};
+
+const CANONICAL_STATE_MAP = new Map(INDIA_STATES.map((s) => [s.toLowerCase(), s]));
+
+function normalizeIndiaStateName(raw = '') {
+    const clean = String(raw || '').trim().replace(/\s+/g, ' ');
+    if (!clean) return '(not set)';
+    const lower = clean.toLowerCase();
+    if (lower === '(not set)' || lower === 'not set' || lower === 'unknown') return '(not set)';
+    if (STATE_ALIASES[lower]) return STATE_ALIASES[lower];
+    if (CANONICAL_STATE_MAP.has(lower)) return CANONICAL_STATE_MAP.get(lower);
+    return clean;
+}
+
+module.exports = {
+    toIso2,
+    normalizePageUrl,
+    hostFromDomain,
+    stripWww,
+    INDIA_STATES,
+    normalizeIndiaStateName,
+};

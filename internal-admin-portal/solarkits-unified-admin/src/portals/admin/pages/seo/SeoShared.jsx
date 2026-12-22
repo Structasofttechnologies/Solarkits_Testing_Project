@@ -28,10 +28,14 @@ export function fmtPct(n) {
 export function SeoFilterBar({
   websites = [],
   countries = [],
+  states = [],
+  stateVisitorMap = {},
   websiteId,
   setWebsiteId,
   countryCode,
   setCountryCode,
+  stateName,
+  setStateName,
   period,
   setPeriod,
   granularity,
@@ -39,6 +43,8 @@ export function SeoFilterBar({
   onRefresh,
   loading,
 }) {
+  const isIndiaScope = countryCode === "ALL" || countryCode === "IN";
+
   return (
     <div className="bg-white rounded-xl border border-slate-200 p-3.5 flex flex-wrap items-center gap-3 shadow-xs">
       <div className="flex flex-col min-w-[200px]">
@@ -72,6 +78,28 @@ export function SeoFilterBar({
           ))}
         </select>
       </div>
+
+      {setStateName && (
+        <div className="flex flex-col min-w-[180px]">
+          <label className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-1">India State</label>
+          <select
+            value={isIndiaScope ? stateName : "ALL"}
+            onChange={(e) => setStateName(e.target.value)}
+            disabled={!isIndiaScope}
+            className="h-9 rounded-lg border border-slate-300 px-2.5 text-sm bg-white disabled:bg-slate-100 disabled:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          >
+            <option value="ALL">{isIndiaScope ? "All States (India)" : "India Only"}</option>
+            {states.map((st) => {
+              const count = stateVisitorMap[st];
+              return (
+                <option key={st} value={st}>
+                  {count > 0 ? `${st} (${fmtNum(count)})` : st}
+                </option>
+              );
+            })}
+          </select>
+        </div>
+      )}
 
       {setPeriod && (
         <div className="flex flex-col min-w-[130px]">
