@@ -77,7 +77,7 @@ export default function SeasonalCouponsPage() {
 
   useSmartAutoRefresh(['coupons'], () => {
     loadAll();
-  }, 10000);
+  });
 
   const handleOpenCreate = () => {
     setEditingCoupon(null);

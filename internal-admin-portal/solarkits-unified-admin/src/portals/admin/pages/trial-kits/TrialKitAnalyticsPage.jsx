@@ -16,6 +16,7 @@ import {
   FaCoins
 } from "react-icons/fa";
 import { FiRefreshCw, FiTrendingUp, FiArrowUpRight } from "react-icons/fi";
+import useSmartAutoRefresh from "../../../../hooks/useSmartAutoRefresh";
 
 export default function TrialKitAnalyticsPage() {
   const [loading, setLoading] = useState(true);
@@ -23,10 +24,12 @@ export default function TrialKitAnalyticsPage() {
   const [conversionData, setConversionData] = useState(null);
   const [error, setError] = useState("");
 
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (silent = false) => {
     try {
-      setLoading(true);
-      setError("");
+      if (!silent) {
+        setLoading(true);
+        setError("");
+      }
       const [sumRes, convRes] = await Promise.all([
         getTrialKitAnalyticsSummary(),
         getTrialKitConversionComparison()
@@ -39,15 +42,19 @@ export default function TrialKitAnalyticsPage() {
         setConversionData(convRes.data);
       }
     } catch (err) {
-      setError(err.response?.data?.message || "Failed to load trial kit analytics.");
+      if (!silent) setError(err.response?.data?.message || "Failed to load trial kit analytics.");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchData();
+    fetchData(false);
   }, [fetchData]);
+
+  useSmartAutoRefresh(["orders", "quotes", "kits", "warehouses", "accounts", "leads"], () => {
+    fetchData(true);
+  });
 
   const summary = summaryData?.summary || {};
   const warehouseTable = summaryData?.warehouse_table || [];

@@ -23,6 +23,7 @@ import {
   FaLock
 } from "react-icons/fa";
 import { FiRefreshCw, FiX, FiCheck, FiChevronRight, FiClock, FiCheckCircle } from "react-icons/fi";
+import useSmartAutoRefresh from "../../../../hooks/useSmartAutoRefresh";
 
 export default function TrialKitUnassignedLeadsPage() {
   const [orders, setOrders] = useState([]);
@@ -49,23 +50,25 @@ export default function TrialKitUnassignedLeadsPage() {
   const [detailOrder, setDetailOrder] = useState(null);
 
   // Fetch all trial kit orders
-  const fetchOrders = useCallback(async () => {
+  const fetchOrders = useCallback(async (silent = false) => {
     try {
-      setLoading(true);
-      setError("");
+      if (!silent) {
+        setLoading(true);
+        setError("");
+      }
       const res = await getTrialKitOrders({
         limit: 250
       });
       if (res?.success) {
         setOrders(res.data || []);
-      } else {
+      } else if (!silent) {
         setOrders([]);
       }
     } catch (err) {
       console.error("Failed to load trial kit intent leads:", err);
-      setError(err.response?.data?.message || "Failed to load intent leads.");
+      if (!silent) setError(err.response?.data?.message || "Failed to load intent leads.");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
@@ -88,9 +91,13 @@ export default function TrialKitUnassignedLeadsPage() {
   }, []);
 
   useEffect(() => {
-    fetchOrders();
+    fetchOrders(false);
     fetchBdeList();
   }, [fetchOrders, fetchBdeList]);
+
+  useSmartAutoRefresh(["orders", "leads", "epcs", "quotes", "notifications"], () => {
+    fetchOrders(true);
+  });
 
   // Handle BDE Assignment Submission
   const handleAssignBdeSubmit = async (e) => {

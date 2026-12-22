@@ -457,7 +457,7 @@ export default function TrialKitOrderModal({
       title={`Trial Kit Order (${trialQty} ${trialQty === 1 ? "Kit" : "Kits"}) • ${kit?.kitName || "Solar Kit"}`}
       size="lg"
     >
-      <div className="p-6 space-y-5 text-text-primary">
+      <div className="p-4 sm:p-6 space-y-5 text-text-primary">
         {/* Banner Card */}
         <div className="bg-gradient-to-r from-primary/10 via-primary/5 to-transparent p-4 rounded-2xl border border-primary/20 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
@@ -489,7 +489,7 @@ export default function TrialKitOrderModal({
             </div>
           </div>
 
-          <div className="text-right">
+          <div className="text-left md:text-right">
             <span className="text-[10px] text-text-muted font-bold uppercase tracking-wider block">
               Unit Kit Price
             </span>
@@ -513,7 +513,7 @@ export default function TrialKitOrderModal({
 
         {/* 1 Trial Kit Per Product Limit Reached Warning */}
         {isTrialLimitReached && (
-          <div className="bg-amber-500/15 border border-amber-500/40 p-3.5 rounded-2xl flex items-center justify-between text-xs animate-in fade-in">
+          <div className="bg-amber-500/15 border border-amber-500/40 p-3.5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs animate-in fade-in">
             <div className="flex items-center gap-2.5 text-amber-900 dark:text-amber-200 font-semibold">
               <FaShieldAlt className="text-amber-600 dark:text-amber-400 shrink-0 text-base" />
               <div>
@@ -533,7 +533,7 @@ export default function TrialKitOrderModal({
 
         {/* Warehouse Buffer Stock Status */}
         {isTrialInStock ? (
-          <div className="bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/40 p-3 rounded-2xl flex items-center justify-between text-xs">
+          <div className="bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/40 p-3 rounded-2xl flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 text-emerald-800 dark:text-emerald-300 font-semibold">
               <FaCheckCircle className="text-emerald-600 dark:text-emerald-400 shrink-0 text-sm" />
               <span>Trial Buffer Stock Available: {trialStock} Kits in Warehouse</span>
@@ -710,13 +710,13 @@ export default function TrialKitOrderModal({
 
         {/* ── Future Purchase Intent Questionnaire (Trial Kits Exclusive) ── */}
         <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-4 sm:p-5 space-y-4">
-          <div className="flex items-center justify-between pb-3 border-b border-amber-500/20">
-            <div className="flex items-center gap-2.5">
-              <span className="p-2 rounded-xl bg-amber-500/20 text-amber-600 dark:text-amber-400">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-amber-500/20">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="p-2 rounded-xl bg-amber-500/20 text-amber-600 dark:text-amber-400 shrink-0">
                 <FaClipboardList size={18} />
               </span>
-              <div>
-                <h4 className="text-xs sm:text-sm font-black text-text-primary flex items-center gap-2">
+              <div className="min-w-0">
+                <h4 className="text-xs sm:text-sm font-black text-text-primary flex flex-wrap items-center gap-2">
                   <span>Pre-Order Future Purchase Intent</span>
                   <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500 text-white uppercase tracking-wider">
                     Trial Kits Exclusive
@@ -758,9 +758,9 @@ export default function TrialKitOrderModal({
 
             {lockedMode === "loose" ? (
               /* Locked Loose Only Card */
-              <div className="p-3.5 rounded-xl border bg-amber-500/15 border-amber-500 text-amber-900 dark:text-amber-200 ring-2 ring-amber-500/20 shadow-xs flex items-center justify-between">
-                <div>
-                  <div className="flex items-center gap-2">
+              <div className="p-3.5 rounded-xl border bg-amber-500/15 border-amber-500 text-amber-900 dark:text-amber-200 ring-2 ring-amber-500/20 shadow-xs flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-extrabold text-xs">Loose Kits Model</span>
                     <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-amber-500 text-white uppercase">
                       {trialSourceOrderType === "loose_order" ? "Selected Flow" : "Admin Policy"}
@@ -770,13 +770,13 @@ export default function TrialKitOrderModal({
                     Flexible on-demand batch order ({looseOrderQuantities[0]} - {looseOrderQuantities[looseOrderQuantities.length - 1]} Kits).
                   </p>
                 </div>
-                <FaCheckCircle className="text-amber-600 dark:text-amber-400 text-base" />
+                <FaCheckCircle className="text-amber-600 dark:text-amber-400 text-base shrink-0" />
               </div>
             ) : lockedMode === "bulk_po" ? (
               /* Locked Bulk PO Only Card */
-              <div className="p-3.5 rounded-xl border bg-blue-500/15 border-blue-500 text-blue-900 dark:text-blue-200 ring-2 ring-blue-500/20 shadow-xs flex items-center justify-between">
-                <div>
-                  <div className="flex items-center gap-2">
+              <div className="p-3.5 rounded-xl border bg-blue-500/15 border-blue-500 text-blue-900 dark:text-blue-200 ring-2 ring-blue-500/20 shadow-xs flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-extrabold text-xs">Bulk PO Model</span>
                     <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-blue-600 text-white uppercase">
                       {trialSourceOrderType === "po_order" ? "For PO Order" : "Admin Policy"}
@@ -786,7 +786,7 @@ export default function TrialKitOrderModal({
                     Commercial Bulk PO ({poOrderQuantities[0]}+ Kits scheduled factory deliveries &amp; 3-month price lock).
                   </p>
                 </div>
-                <FaCheckCircle className="text-blue-600 dark:text-blue-400 text-base" />
+                <FaCheckCircle className="text-blue-600 dark:text-blue-400 text-base shrink-0" />
               </div>
             ) : (
               /* Both Options Selectable */
@@ -831,8 +831,8 @@ export default function TrialKitOrderModal({
           {/* Question 2: Expected Quantity (Locked read-only when pre-selected from card/PO Quote) */}
           <div className="space-y-3 pt-1">
             <div>
-              <div className="flex items-center justify-between mb-2">
-                <label className="text-xs font-black text-text-secondary uppercase tracking-wider block flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <label className="text-xs font-black text-text-secondary uppercase tracking-wider flex items-center gap-1.5">
                   <FaBoxes className="text-amber-500" />
                   2. {parsedInitialQty ? "Selected" : "Select"} {purchaseMode === "loose" ? "Loose Order" : "Bulk PO"} Quantity *
                 </label>
@@ -913,7 +913,7 @@ export default function TrialKitOrderModal({
         </div>
 
         {/* Benefits Note */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2 text-center text-[11px] text-text-muted font-semibold">
+        <div className="grid grid-cols-1 min-[380px]:grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2 text-center text-[11px] text-text-muted font-semibold">
           <div className="bg-surface-hover/40 p-2.5 rounded-xl border border-border flex items-center justify-center gap-1.5">
             <FaShieldAlt className="text-primary" /> Genuine Tier-1 Hardware
           </div>

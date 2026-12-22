@@ -6592,30 +6592,60 @@ const get_epc_po_allocations = async (req, res) => {
       return res.status(401).json({ status: "error", message: "Unauthorized" });
     }
 
-    const { FpoOrder } = require("../../../admin-panel/models/india_solarshop_db");
+    const { FpoOrder, EpcPoQuoteRequest } = require("../../../admin-panel/models/india_solarshop_db");
     const accountObjId = mongoose.Types.ObjectId.isValid(accountId) ? new mongoose.Types.ObjectId(accountId) : null;
     const epcMatches = accountObjId ? [accountId, accountObjId] : [accountId];
+    const onlyPooled = String(req.query?.only_pooled || "").toLowerCase() === "true";
 
-    // Find all top-level FPO orders where this account is allocated or assigned
-    const orders = await FpoOrder.find({
-      $or: [
-        { epc_id: { $in: epcMatches } },
-        { "items.epc_allocations.epc_buyer_id": { $in: epcMatches } },
-      ],
-      parent_po_id: null,
-      deleted_at: null,
-    }).populate('franchisee_id', 'business_name mobile email contact_person').sort({ created_at: -1 }).lean();
+    // Tab "Franchise Partner Pooled Allocations" passes only_pooled=true so Direct EPC / Quote POs don't duplicate
+    const orderFilter = onlyPooled
+      ? {
+          franchisee_id: { $ne: null },
+          "items.epc_allocations.epc_buyer_id": { $in: epcMatches },
+          parent_po_id: null,
+          deleted_at: null,
+        }
+      : {
+          $or: [
+            { epc_id: { $in: epcMatches } },
+            { "items.epc_allocations.epc_buyer_id": { $in: epcMatches } },
+          ],
+          parent_po_id: null,
+          deleted_at: null,
+        };
+
+    // Find top-level FPO orders where this account is allocated or assigned
+    const orders = await FpoOrder.find(orderFilter).populate('franchisee_id', 'business_name mobile email contact_person').sort({ created_at: -1 }).lean();
 
     let childOrders = [];
     if (orders.length > 0) {
       const parentIds = orders.map((o) => o._id);
-      childOrders = await FpoOrder.find({
-        $or: [
-          { parent_po_id: { $in: parentIds } },
-          { epc_id: { $in: epcMatches }, parent_po_id: { $ne: null } },
-        ],
-        deleted_at: null,
-      }).sort({ created_at: -1 }).lean();
+      const [foundChildOrders, convertedQuotes] = await Promise.all([
+        FpoOrder.find({
+          $or: [
+            { parent_po_id: { $in: parentIds } },
+            { epc_id: { $in: epcMatches }, parent_po_id: { $ne: null } },
+          ],
+          deleted_at: null,
+        }).sort({ created_at: -1 }).lean(),
+        EpcPoQuoteRequest
+          ? EpcPoQuoteRequest.find({
+              converted_fpo_order_id: { $in: parentIds },
+              deleted_at: null,
+            })
+              .select("converted_fpo_order_id request_id linked_trial_order_number wants_trial_kit")
+              .lean()
+              .catch(() => [])
+          : Promise.resolve([]),
+      ]);
+      childOrders = foundChildOrders;
+
+      const quoteByFpoId = new Map();
+      convertedQuotes.forEach((q) => {
+        if (q.converted_fpo_order_id) {
+          quoteByFpoId.set(String(q.converted_fpo_order_id), q);
+        }
+      });
 
       const childMap = new Map();
       childOrders.forEach((co) => {

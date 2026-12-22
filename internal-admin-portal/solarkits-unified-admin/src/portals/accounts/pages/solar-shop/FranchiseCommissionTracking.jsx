@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import useSmartAutoRefresh from "../../../../hooks/useSmartAutoRefresh";
 import {
   MdSearch,
   MdRefresh,
@@ -58,11 +59,15 @@ export default function FranchiseCommissionTracking() {
   };
 
   useEffect(() => {
-    fetchCommissions();
+    fetchCommissions(false);
   }, [page, statusFilter]);
 
-  const fetchCommissions = async () => {
-    setLoading(true);
+  useSmartAutoRefresh(["accounts", "orders", "epcs", "notifications"], () => {
+    fetchCommissions(true);
+  });
+
+  const fetchCommissions = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const params = { page, limit };
       if (statusFilter !== "all") params.status = statusFilter;
@@ -75,7 +80,7 @@ export default function FranchiseCommissionTracking() {
     } catch (err) {
       console.error("Error fetching franchise commissions:", err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 

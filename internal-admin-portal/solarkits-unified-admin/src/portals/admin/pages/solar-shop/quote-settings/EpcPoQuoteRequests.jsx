@@ -14,6 +14,7 @@ import {
   FiSliders,
   FiExternalLink,
   FiEye,
+  FiX,
 } from "react-icons/fi";
 
 const rawApiUrl = (
@@ -54,21 +55,24 @@ const CHANNELS = [
 ];
 
 const STATUS_BADGE = {
-  REQUESTED: "bg-blue-100 text-blue-800",
-  UNDER_DISCUSSION: "bg-amber-100 text-amber-800",
-  TOKEN_PENDING: "bg-orange-100 text-orange-800",
-  QUOTE_SHARED: "bg-indigo-100 text-indigo-800",
-  QUOTE_ACCEPTED: "bg-cyan-100 text-cyan-800",
-  PAYMENT_SUBMITTED: "bg-purple-100 text-purple-800",
-  PAYMENT_UNDER_VERIFICATION: "bg-purple-100 text-purple-800",
-  TOKEN_RECEIVED: "bg-emerald-100 text-emerald-800",
-  PO_INITIATED: "bg-green-100 text-green-800",
-  REJECTED: "bg-red-100 text-red-800",
-  EXPIRED: "bg-slate-200 text-slate-700",
+  REQUESTED: "bg-blue-100 text-blue-800 border border-blue-200 dark:bg-blue-900/30 dark:text-blue-300 dark:border-blue-800/60",
+  UNDER_DISCUSSION: "bg-amber-100 text-amber-800 border border-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:border-amber-800/60",
+  TOKEN_PENDING: "bg-orange-100 text-orange-800 border border-orange-200 dark:bg-orange-900/30 dark:text-orange-300 dark:border-orange-800/60",
+  QUOTE_SHARED: "bg-indigo-100 text-indigo-800 border border-indigo-200 dark:bg-indigo-900/30 dark:text-indigo-300 dark:border-indigo-800/60",
+  QUOTE_ACCEPTED: "bg-cyan-100 text-cyan-800 border border-cyan-200 dark:bg-cyan-900/30 dark:text-cyan-300 dark:border-cyan-800/60",
+  PAYMENT_SUBMITTED: "bg-purple-100 text-purple-800 border border-purple-200 dark:bg-purple-900/30 dark:text-purple-300 dark:border-purple-800/60",
+  PAYMENT_UNDER_VERIFICATION: "bg-purple-100 text-purple-800 border border-purple-200 dark:bg-purple-900/30 dark:text-purple-300 dark:border-purple-800/60",
+  TOKEN_RECEIVED: "bg-emerald-100 text-emerald-800 border border-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-300 dark:border-emerald-800/60",
+  PO_INITIATED: "bg-green-100 text-green-800 border border-green-200 dark:bg-green-900/30 dark:text-green-300 dark:border-green-800/60",
+  REJECTED: "bg-red-100 text-red-800 border border-red-200 dark:bg-red-900/30 dark:text-red-300 dark:border-red-800/60",
+  EXPIRED: "bg-slate-200 text-slate-700 border border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700",
 };
 
 const fmtInr = (paise) =>
   `₹${(Number(paise || 0) / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+const inputCls =
+  "w-full px-3 py-2 rounded-xl border border-border bg-bg text-text-primary placeholder:text-text-muted text-xs focus:outline-none focus:ring-2 focus:ring-orange-500/25 focus:border-orange-500 disabled:opacity-60 disabled:cursor-not-allowed";
 
 export default function EpcPoQuoteRequests() {
   const [activeChannel, setActiveChannel] = useState("epc_store");
@@ -83,6 +87,10 @@ export default function EpcPoQuoteRequests() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [modalTab, setModalTab] = useState("configure");
   const [saving, setSaving] = useState(false);
+
+  // Inline modal prompt state (replaces window.prompt for mobile & dark-mode UX)
+  const [promptDialog, setPromptDialog] = useState(null);
+  // { type: 'reject_quote' | 'extend_validity' | 'reject_tx', value: string, txId?: string }
 
   const [form, setForm] = useState({
     approved_quantity: "",
@@ -238,7 +246,7 @@ export default function EpcPoQuoteRequests() {
       );
       showToast("success", shareNow ? "Quote configured and shared!" : "Quote draft saved");
       await openManage(selected);
-      fetchList();
+      fetchList(true);
     } catch (err) {
       showToast("error", err.response?.data?.message || "Failed to save quote");
     } finally {
@@ -246,19 +254,18 @@ export default function EpcPoQuoteRequests() {
     }
   };
 
-  const handleStatusUpdate = async (status) => {
+  const executeStatusUpdate = async (status, reason) => {
     if (!selected) return;
-    const reason = status === "REJECTED" ? window.prompt("Enter rejection reason (optional):") : undefined;
     setSaving(true);
     try {
       await axios.put(
         `${API_BASE}/admin-api/quote-settings/po-quotes/${selected._id}/status`,
-        { status, reason },
+        { status, reason: reason?.trim() || undefined },
         { headers: authHeaderObj() }
       );
       showToast("success", `Status updated to ${status}`);
       await openManage(selected);
-      fetchList();
+      fetchList(true);
     } catch (err) {
       showToast("error", err.response?.data?.message || "Failed to update status");
     } finally {
@@ -266,20 +273,32 @@ export default function EpcPoQuoteRequests() {
     }
   };
 
-  const handleExtendValidity = async () => {
+  const handleStatusUpdate = (status) => {
     if (!selected) return;
-    const days = window.prompt("Extend validity by how many days?", "15");
-    if (!days) return;
+    if (status === "REJECTED") {
+      setPromptDialog({ type: "reject_quote", value: "" });
+      return;
+    }
+    executeStatusUpdate(status);
+  };
+
+  const executeExtendValidity = async (days) => {
+    if (!selected) return;
+    const numDays = Number(days);
+    if (!numDays || Number.isNaN(numDays) || numDays <= 0) {
+      showToast("error", "Please enter a valid number of days greater than 0");
+      return;
+    }
     setSaving(true);
     try {
       await axios.post(
         `${API_BASE}/admin-api/quote-settings/po-quotes/${selected._id}/extend-validity`,
-        { additional_days: Number(days) },
+        { additional_days: numDays },
         { headers: authHeaderObj() }
       );
-      showToast("success", `Validity extended by ${days} days`);
+      showToast("success", `Validity extended by ${numDays} days`);
       await openManage(selected);
-      fetchList();
+      fetchList(true);
     } catch (err) {
       showToast("error", err.response?.data?.message || "Failed to extend validity");
     } finally {
@@ -287,12 +306,7 @@ export default function EpcPoQuoteRequests() {
     }
   };
 
-  const handleVerifyTx = async (txId, decision) => {
-    const notes =
-      decision === "REJECTED"
-        ? window.prompt("Reason for rejecting token payment:")
-        : "Verified by Admin";
-    if (decision === "REJECTED" && notes === null) return;
+  const executeVerifyTx = async (txId, decision, notes) => {
     setSaving(true);
     try {
       const res = await axios.post(
@@ -302,7 +316,7 @@ export default function EpcPoQuoteRequests() {
       );
       showToast("success", res.data?.message || "Token payment processed");
       await openManage(selected);
-      fetchList();
+      fetchList(true);
     } catch (err) {
       showToast("error", err.response?.data?.message || "Failed to verify token payment");
     } finally {
@@ -310,14 +324,36 @@ export default function EpcPoQuoteRequests() {
     }
   };
 
+  const handleVerifyTx = (txId, decision) => {
+    if (decision === "REJECTED") {
+      setPromptDialog({ type: "reject_tx", txId, value: "" });
+      return;
+    }
+    executeVerifyTx(txId, decision, "Verified by Admin");
+  };
+
+  const handlePromptConfirm = async (e) => {
+    e.preventDefault();
+    if (!promptDialog) return;
+    const current = promptDialog;
+    setPromptDialog(null);
+    if (current.type === "reject_quote") {
+      await executeStatusUpdate("REJECTED", current.value);
+    } else if (current.type === "extend_validity") {
+      await executeExtendValidity(current.value);
+    } else if (current.type === "reject_tx") {
+      await executeVerifyTx(current.txId, "REJECTED", current.value.trim() || "Rejected by Admin");
+    }
+  };
+
   const isLocked = selected && LOCKED_STATUSES.includes(selected.status);
   const isPaymentLocked = selected && PAYMENT_LOCKED_STATUSES.includes(selected.status);
 
   return (
-    <div className="p-6 space-y-6">
+    <div className="p-4 sm:p-6 space-y-5 sm:space-y-6 text-text-primary">
       {toast && (
         <div
-          className={`fixed bottom-5 right-5 z-[100] px-4 py-3 rounded-xl shadow-lg text-sm font-bold text-white ${
+          className={`fixed bottom-4 sm:bottom-5 left-4 right-4 sm:left-auto sm:right-5 sm:max-w-sm z-[120] px-4 py-3 rounded-xl shadow-lg text-sm font-bold text-white ${
             toast.type === "error" ? "bg-red-600" : "bg-emerald-600"
           }`}
         >
@@ -325,45 +361,48 @@ export default function EpcPoQuoteRequests() {
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-black text-slate-900 flex items-center gap-2">
-            <FiFileText className="text-orange-600" />
-            EPC PO Quote Requests
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-lg sm:text-xl font-black text-text-primary flex items-center gap-2">
+            <FiFileText className="text-orange-500 shrink-0" />
+            <span>EPC PO Quote Requests</span>
           </h1>
-          <p className="text-xs text-slate-500 mt-1">
-            Review bulk PO quote requests from EPC Store, BDEs, and Franchisees; configure 90-day price locks & verify token payments.
+          <p className="text-xs text-text-secondary mt-1">
+            Review bulk PO quote requests from EPC Store, BDEs, and Franchisees; configure 90-day price locks &amp; verify token payments.
           </p>
         </div>
         <button
-          onClick={fetchList}
-          className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 flex items-center gap-1.5 cursor-pointer"
+          type="button"
+          onClick={() => fetchList(false)}
+          disabled={loading}
+          className="self-start sm:self-auto shrink-0 px-3.5 py-2 rounded-xl border border-border bg-surface text-xs font-bold text-text-primary hover:bg-surface-hover flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
         >
           <FiRefreshCw className={loading ? "animate-spin" : ""} /> Refresh
         </button>
       </div>
 
       {/* 3 Channel Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+      <div className="flex flex-wrap gap-2 border-b border-border pb-3">
         {CHANNELS.map((ch) => {
           const rawVal = channelCounts[ch.key];
           const countVal = typeof rawVal === "object" && rawVal !== null ? (rawVal.pending ?? rawVal.total ?? 0) : (Number(rawVal) || 0);
           return (
             <button
               key={ch.key}
+              type="button"
               onClick={() => setActiveChannel(ch.key)}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
+              className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
                 activeChannel === ch.key
-                  ? "bg-slate-900 text-white shadow-sm"
-                  : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
+                  ? "bg-orange-600 text-white shadow-sm"
+                  : "bg-surface border border-border text-text-secondary hover:text-text-primary hover:bg-surface-hover"
               }`}
             >
               <span>{ch.label}</span>
               <span
                 className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
                   activeChannel === ch.key
-                    ? "bg-orange-500 text-white"
-                    : "bg-slate-200 text-slate-700"
+                    ? "bg-white/20 text-white"
+                    : "bg-bg border border-border text-text-primary"
                 }`}
               >
                 {countVal}
@@ -374,21 +413,21 @@ export default function EpcPoQuoteRequests() {
       </div>
 
       {/* Filters */}
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="relative flex-1 min-w-[240px] max-w-md">
-          <FiSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+      <div className="flex flex-col sm:flex-row flex-wrap sm:items-center gap-2.5 sm:gap-3">
+        <div className="relative flex-1 min-w-0 w-full sm:min-w-[240px] sm:max-w-md">
+          <FiSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && fetchList()}
+            onKeyDown={(e) => e.key === "Enter" && fetchList(false)}
             placeholder="Search Request ID, EPC, Email, Kit..."
-            className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-xs bg-white"
+            className="w-full pl-9 pr-3 py-2 rounded-xl border border-border text-xs bg-surface text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-orange-500/25 focus:border-orange-500"
           />
         </div>
         <select
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
-          className="px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold bg-white"
+          className="px-3 py-2 rounded-xl border border-border text-xs font-semibold bg-surface text-text-primary focus:outline-none focus:ring-2 focus:ring-orange-500/25 focus:border-orange-500"
         >
           <option value="all">All Statuses</option>
           <option value="REQUESTED">Requested</option>
@@ -399,93 +438,96 @@ export default function EpcPoQuoteRequests() {
           <option value="REJECTED">Rejected</option>
         </select>
         <button
-          onClick={fetchList}
-          className="px-4 py-2 rounded-xl bg-orange-600 text-white text-xs font-bold hover:bg-orange-700 cursor-pointer"
+          type="button"
+          onClick={() => fetchList(false)}
+          className="px-4 py-2 rounded-xl bg-orange-600 text-white text-xs font-bold hover:bg-orange-700 cursor-pointer shrink-0"
         >
           Search
         </button>
       </div>
 
       {/* Table */}
-      <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+      <div className="bg-surface rounded-2xl border border-border overflow-hidden shadow-xs">
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase text-slate-500">
+          <table className="w-full min-w-[780px] text-left text-xs">
+            <thead className="bg-bg border-b border-border text-[11px] uppercase text-text-muted">
               <tr>
                 <th className="px-4 py-3">Request ID</th>
                 <th className="px-4 py-3">EPC / Company</th>
-                <th className="px-4 py-3">Kit & Qty</th>
+                <th className="px-4 py-3">Kit &amp; Qty</th>
                 <th className="px-4 py-3">Quote Value</th>
                 <th className="px-4 py-3">Token</th>
                 <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3 text-right">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-border">
               {items.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-10 text-center text-slate-400">
+                  <td colSpan={7} className="px-4 py-10 text-center text-text-muted">
                     {loading ? "Loading PO quote requests..." : "No PO quote requests found for this channel."}
                   </td>
                 </tr>
               ) : (
                 items.map((row) => (
-                  <tr key={row._id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-3 font-mono font-bold text-slate-900">
+                  <tr key={row._id} className="hover:bg-surface-hover/60 transition-colors">
+                    <td className="px-4 py-3 font-mono font-bold text-text-primary whitespace-nowrap">
                       {row.request_id}
                       {row.converted_po_number && (
-                        <div className="text-[10px] text-emerald-700 font-semibold mt-0.5">
+                        <div className="text-[10px] text-emerald-700 dark:text-emerald-400 font-semibold mt-0.5">
                           PO: {row.converted_po_number}
                         </div>
                       )}
                     </td>
                     <td className="px-4 py-3">
-                      <div className="font-bold text-slate-900">{row.company_name || row.epc_id?.name || "—"}</div>
-                      <div className="text-[11px] text-slate-500">{row.email || row.epc_id?.email || "—"}</div>
-                      <div className="text-[11px] text-slate-500">{row.mobile || row.epc_id?.whatsapp || ""}</div>
+                      <div className="font-bold text-text-primary">{row.company_name || row.epc_id?.name || "—"}</div>
+                      <div className="text-[11px] text-text-secondary break-all">{row.email || row.epc_id?.email || "—"}</div>
+                      <div className="text-[11px] text-text-muted">{row.mobile || row.epc_id?.whatsapp || ""}</div>
                     </td>
                     <td className="px-4 py-3">
-                      <div className="font-semibold text-slate-800">{row.kit_name || "—"}</div>
-                      <div className="text-[11px] text-slate-500">
-                        Qty: <strong>{row.commercial?.approved_quantity || row.expected_quantity}</strong>
+                      <div className="font-semibold text-text-primary">{row.kit_name || "—"}</div>
+                      <div className="text-[11px] text-text-secondary">
+                        Qty: <strong className="text-text-primary">{row.commercial?.approved_quantity || row.expected_quantity}</strong>
                       </div>
                       {row.linked_trial_order_number ? (
-                        <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 border border-emerald-200">
+                        <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 border border-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-300 dark:border-emerald-800/60">
                           Trial Kit Ordered (#{row.linked_trial_order_number})
                         </span>
                       ) : row.wants_trial_kit ? (
-                        <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-amber-100 text-amber-800 border border-amber-200">
+                        <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-amber-100 text-amber-800 border border-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:border-amber-800/60">
                           Trial Kit Requested
                         </span>
                       ) : null}
                     </td>
-                    <td className="px-4 py-3 font-semibold text-slate-800">
+                    <td className="px-4 py-3 font-semibold text-text-primary whitespace-nowrap tabular-nums">
                       {row.commercial?.total_quote_value_paise ? fmtInr(row.commercial.total_quote_value_paise) : "Not Priced"}
                     </td>
-                    <td className="px-4 py-3 font-semibold text-slate-800">
+                    <td className="px-4 py-3 font-semibold text-text-primary whitespace-nowrap tabular-nums">
                       {row.token_settings?.token_amount_paise ? fmtInr(row.token_settings.token_amount_paise) : "—"}
                     </td>
                     <td className="px-4 py-3">
                       <span
-                        className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase ${
-                          STATUS_BADGE[row.status] || "bg-slate-100 text-slate-700"
+                        className={`inline-block whitespace-nowrap px-2.5 py-1 rounded-full text-[10px] font-bold uppercase ${
+                          STATUS_BADGE[row.status] || "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
                         }`}
                       >
                         {row.status?.replace(/_/g, " ")}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <div className="inline-flex items-center justify-end gap-1.5">
+                      <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
                         <button
+                          type="button"
                           onClick={() => openManage(row, "overview")}
-                          className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 text-[11px] font-bold hover:bg-slate-100 inline-flex items-center gap-1 cursor-pointer"
+                          className="px-2.5 py-1.5 rounded-lg border border-border bg-bg text-text-primary text-[11px] font-bold hover:bg-surface-hover inline-flex items-center gap-1 cursor-pointer"
                           title="View full EPC & Quote details"
                         >
                           <FiEye size={12} /> View
                         </button>
                         <button
+                          type="button"
                           onClick={() => openManage(row)}
-                          className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold hover:bg-slate-800 cursor-pointer"
+                          className="px-3 py-1.5 rounded-lg bg-orange-600 text-white text-[11px] font-bold hover:bg-orange-700 cursor-pointer"
                         >
                           Manage
                         </button>
@@ -501,122 +543,137 @@ export default function EpcPoQuoteRequests() {
 
       {/* Manage Modal */}
       {selected && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-              <div>
-                <h2 className="text-base font-black text-slate-900">
-                  Manage PO Quote: {selected.request_id}
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
+          <div className="bg-surface border border-border rounded-2xl max-w-4xl w-full max-h-[92vh] flex flex-col shadow-2xl overflow-hidden my-auto">
+            <div className="p-4 sm:px-6 sm:py-4 border-b border-border flex items-start sm:items-center justify-between gap-3 bg-bg">
+              <div className="min-w-0">
+                <h2 className="text-sm sm:text-base font-black text-text-primary break-words">
+                  Manage PO Quote: <span className="font-mono">{selected.request_id}</span>
                 </h2>
-                <p className="text-xs text-slate-500">
-                  {selected.company_name || "EPC"} • {selected.kit_name} • Status:{" "}
-                  <strong className="text-slate-800">{selected.status}</strong>
+                <div className="text-xs text-text-secondary flex flex-wrap items-center gap-1.5 mt-0.5">
+                  <span>{selected.company_name || "EPC"}</span>
+                  <span>•</span>
+                  <span>{selected.kit_name}</span>
+                  <span>•</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                      STATUS_BADGE[selected.status] || "bg-bg border border-border text-text-primary"
+                    }`}
+                  >
+                    {selected.status?.replace(/_/g, " ")}
+                  </span>
                   {selected.linked_trial_order_number ? (
-                    <span className="ml-2 inline-block px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-emerald-100 text-emerald-800 border border-emerald-200">
+                    <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-emerald-100 text-emerald-800 border border-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-300 dark:border-emerald-800/60">
                       Trial Kit Ordered (#{selected.linked_trial_order_number})
                     </span>
                   ) : selected.wants_trial_kit ? (
-                    <span className="ml-2 inline-block px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-amber-100 text-amber-800 border border-amber-200">
+                    <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-amber-100 text-amber-800 border border-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:border-amber-800/60">
                       Trial Kit Requested
                     </span>
                   ) : null}
-                </p>
+                </div>
               </div>
               <button
+                type="button"
                 onClick={() => setSelected(null)}
-                className="text-slate-400 hover:text-slate-700 text-lg font-bold cursor-pointer"
+                className="p-1.5 rounded-lg text-text-muted hover:text-text-primary hover:bg-surface-hover shrink-0 cursor-pointer"
+                aria-label="Close modal"
               >
-                ✕
+                <FiX size={18} />
               </button>
             </div>
 
             {/* Modal Tabs */}
-            <div className="px-6 pt-3 border-b border-slate-200 flex flex-wrap gap-2 bg-white">
+            <div className="px-4 sm:px-6 pt-3 border-b border-border flex flex-nowrap overflow-x-auto gap-1 sm:gap-2 bg-surface">
               <button
+                type="button"
                 onClick={() => setModalTab("overview")}
-                className={`px-3 py-2 text-xs font-bold border-b-2 flex items-center gap-1.5 cursor-pointer ${
+                className={`px-3 py-2 text-xs font-bold border-b-2 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                   modalTab === "overview"
-                    ? "border-orange-600 text-orange-600"
-                    : "border-transparent text-slate-500 hover:text-slate-800"
+                    ? "border-orange-500 text-orange-600 dark:text-orange-400"
+                    : "border-transparent text-text-secondary hover:text-text-primary"
                 }`}
               >
                 <FiEye /> Full Details (View)
               </button>
               <button
+                type="button"
                 onClick={() => setModalTab("configure")}
-                className={`px-3 py-2 text-xs font-bold border-b-2 flex items-center gap-1.5 cursor-pointer ${
+                className={`px-3 py-2 text-xs font-bold border-b-2 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                   modalTab === "configure"
-                    ? "border-orange-600 text-orange-600"
-                    : "border-transparent text-slate-500 hover:text-slate-800"
+                    ? "border-orange-500 text-orange-600 dark:text-orange-400"
+                    : "border-transparent text-text-secondary hover:text-text-primary"
                 }`}
               >
-                <FiSliders /> Configure & Share
+                <FiSliders /> Configure &amp; Share
               </button>
               <button
+                type="button"
                 onClick={() => setModalTab("token_payments")}
-                className={`px-3 py-2 text-xs font-bold border-b-2 flex items-center gap-1.5 cursor-pointer ${
+                className={`px-3 py-2 text-xs font-bold border-b-2 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                   modalTab === "token_payments"
-                    ? "border-orange-600 text-orange-600"
-                    : "border-transparent text-slate-500 hover:text-slate-800"
+                    ? "border-orange-500 text-orange-600 dark:text-orange-400"
+                    : "border-transparent text-text-secondary hover:text-text-primary"
                 }`}
               >
                 <FiCreditCard /> Token Payments ({selected.transactions?.length || 0})
               </button>
               <button
+                type="button"
                 onClick={() => setModalTab("audit")}
-                className={`px-3 py-2 text-xs font-bold border-b-2 flex items-center gap-1.5 cursor-pointer ${
+                className={`px-3 py-2 text-xs font-bold border-b-2 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                   modalTab === "audit"
-                    ? "border-orange-600 text-orange-600"
-                    : "border-transparent text-slate-500 hover:text-slate-800"
+                    ? "border-orange-500 text-orange-600 dark:text-orange-400"
+                    : "border-transparent text-text-secondary hover:text-text-primary"
                 }`}
               >
                 <FiClock /> Audit Log ({selected.audit_logs?.length || 0})
               </button>
             </div>
 
-            <div className="p-6 overflow-y-auto space-y-5 flex-1">
+            <div className="p-4 sm:p-6 overflow-y-auto space-y-5 flex-1">
               {detailLoading ? (
-                <p className="text-xs text-slate-500">Loading details...</p>
+                <p className="text-xs text-text-secondary">Loading details...</p>
               ) : modalTab === "overview" ? (
                 <div className="space-y-4 text-xs">
                   {/* 1. EPC Submitted Details */}
-                  <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">
-                    <h3 className="font-black uppercase tracking-wider text-[10px] text-slate-500">
+                  <div className="p-3.5 sm:p-4 rounded-xl border border-border bg-bg space-y-3">
+                    <h3 className="font-black uppercase tracking-wider text-[10px] text-text-muted">
                       EPC Submitted Request Details
                     </h3>
                     <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                      <div><span className="text-slate-400 block">Company</span><strong className="text-slate-900">{selected.company_name || selected.epc_id?.name || "—"}</strong></div>
-                      <div><span className="text-slate-400 block">Contact Person</span><strong className="text-slate-900">{selected.contact_person || "—"}</strong></div>
-                      <div><span className="text-slate-400 block">Mobile / Email</span><strong className="text-slate-900 break-all">{selected.mobile || selected.epc_id?.whatsapp || "—"} / {selected.email || selected.epc_id?.email || "—"}</strong></div>
-                      <div><span className="text-slate-400 block">GSTIN</span><strong className="font-mono text-slate-900">{selected.gstin || selected.epc_id?.gstin || "—"}</strong></div>
-                      <div><span className="text-slate-400 block">Kit &amp; Capacity</span><strong className="text-slate-900">{selected.kit_name || "—"} {selected.kit_kw ? `(${selected.kit_kw} kW)` : ""}</strong></div>
-                      <div><span className="text-slate-400 block">Requested Qty</span><strong className="text-slate-900">{selected.expected_quantity || 0} Kits</strong></div>
-                      <div><span className="text-slate-400 block">Project / Tender Name</span><strong className="text-slate-900">{selected.project_name || "—"}</strong></div>
-                      <div><span className="text-slate-400 block">Tender Ref. No.</span><strong className="text-slate-900">{selected.tender_reference || "—"}</strong></div>
-                      <div><span className="text-slate-400 block">Delivery Timeline</span><strong className="text-slate-900">{selected.required_delivery_timeline || "—"}</strong></div>
+                      <div><span className="text-text-muted block">Company</span><strong className="text-text-primary">{selected.company_name || selected.epc_id?.name || "—"}</strong></div>
+                      <div><span className="text-text-muted block">Contact Person</span><strong className="text-text-primary">{selected.contact_person || "—"}</strong></div>
+                      <div><span className="text-text-muted block">Mobile / Email</span><strong className="text-text-primary break-all">{selected.mobile || selected.epc_id?.whatsapp || "—"} / {selected.email || selected.epc_id?.email || "—"}</strong></div>
+                      <div><span className="text-text-muted block">GSTIN</span><strong className="font-mono text-text-primary">{selected.gstin || selected.epc_id?.gstin || "—"}</strong></div>
+                      <div><span className="text-text-muted block">Kit &amp; Capacity</span><strong className="text-text-primary">{selected.kit_name || "—"} {selected.kit_kw ? `(${selected.kit_kw} kW)` : ""}</strong></div>
+                      <div><span className="text-text-muted block">Requested Qty</span><strong className="text-text-primary">{selected.expected_quantity || 0} Kits</strong></div>
+                      <div><span className="text-text-muted block">Project / Tender Name</span><strong className="text-text-primary">{selected.project_name || "—"}</strong></div>
+                      <div><span className="text-text-muted block">Tender Ref. No.</span><strong className="text-text-primary">{selected.tender_reference || "—"}</strong></div>
+                      <div><span className="text-text-muted block">Delivery Timeline</span><strong className="text-text-primary">{selected.required_delivery_timeline || "—"}</strong></div>
                       <div>
-                        <span className="text-slate-400 block">Project Location</span>
-                        <strong className="text-slate-900">
+                        <span className="text-text-muted block">Project Location</span>
+                        <strong className="text-text-primary">
                           {[selected.project_location?.district_name, selected.project_location?.state_name, selected.project_location?.pincode].filter(Boolean).join(", ") || "—"}
                         </strong>
                       </div>
                       <div>
-                        <span className="text-slate-400 block">Submitted On</span>
-                        <strong className="text-slate-900">{selected.created_at ? new Date(selected.created_at).toLocaleString("en-IN") : "—"}</strong>
+                        <span className="text-text-muted block">Submitted On</span>
+                        <strong className="text-text-primary">{selected.created_at ? new Date(selected.created_at).toLocaleString("en-IN") : "—"}</strong>
                       </div>
                       <div>
-                        <span className="text-slate-400 block">Source / Trial Kit</span>
+                        <span className="text-text-muted block">Source / Trial Kit</span>
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <strong className="text-slate-900">{selected.source_channel || "epc_store"}</strong>
+                          <strong className="text-text-primary">{selected.source_channel || "epc_store"}</strong>
                           {selected.linked_trial_order_number ? (
                             <a
                               href="/admin-panel/trial-kits/orders"
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200 hover:bg-emerald-200 transition"
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200 hover:bg-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-300 dark:border-emerald-800/60 transition"
                             >
                               Trial #{selected.linked_trial_order_number} <FiExternalLink size={10} />
                             </a>
                           ) : (
-                            <strong className="text-slate-700">
+                            <strong className="text-text-secondary">
                               • {selected.wants_trial_kit ? "Trial Requested" : "No Trial"}
                             </strong>
                           )}
@@ -624,80 +681,80 @@ export default function EpcPoQuoteRequests() {
                       </div>
                       {selected.additional_requirements && (
                         <div className="sm:col-span-2 md:col-span-3">
-                          <span className="text-slate-400 block">Additional Requirements</span>
-                          <p className="text-slate-700 mt-0.5">{selected.additional_requirements}</p>
+                          <span className="text-text-muted block">Additional Requirements</span>
+                          <p className="text-text-secondary mt-0.5">{selected.additional_requirements}</p>
                         </div>
                       )}
                     </div>
                   </div>
 
                   {/* 2. Admin Shared Commercial Quote */}
-                  <div className="p-4 rounded-xl border border-amber-200 bg-amber-50/50 space-y-3">
-                    <h3 className="font-black uppercase tracking-wider text-[10px] text-amber-800">
+                  <div className="p-3.5 sm:p-4 rounded-xl border border-amber-200 dark:border-amber-800/60 bg-amber-50/50 dark:bg-amber-950/20 space-y-3">
+                    <h3 className="font-black uppercase tracking-wider text-[10px] text-amber-800 dark:text-amber-300">
                       Admin Commercial Quote Sent to EPC
                     </h3>
                     {selected.commercial?.total_quote_value_paise > 0 ? (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                        <div><span className="text-slate-500 block">Approved Qty</span><strong>{selected.commercial.approved_quantity || selected.expected_quantity} Kits</strong></div>
-                        <div><span className="text-slate-500 block">Special Rate / Kit</span><strong>{fmtInr(selected.commercial.special_po_kit_price_paise)}</strong></div>
-                        <div><span className="text-slate-500 block">Subtotal</span><strong>{fmtInr(selected.commercial.subtotal_paise)}</strong></div>
-                        <div><span className="text-slate-500 block">GST ({selected.commercial.gst_rate ?? 0}%)</span><strong>{fmtInr(selected.commercial.gst_amount_paise)}</strong></div>
-                        <div><span className="text-slate-500 block">Other Charges</span><strong>{fmtInr(selected.commercial.other_charges_paise)}</strong></div>
-                        <div><span className="text-slate-500 block">Total Quote Value</span><strong className="text-emerald-700">{fmtInr(selected.commercial.total_quote_value_paise)}</strong></div>
-                        <div><span className="text-slate-500 block">Price Lock Validity</span><strong>{selected.commercial.price_lock_validity_days || 90} Days</strong></div>
-                        <div><span className="text-slate-500 block">Valid Until</span><strong>{selected.commercial.quote_valid_until ? new Date(selected.commercial.quote_valid_until).toLocaleDateString("en-IN") : "—"}</strong></div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 text-text-primary">
+                        <div><span className="text-text-secondary block">Approved Qty</span><strong>{selected.commercial.approved_quantity || selected.expected_quantity} Kits</strong></div>
+                        <div><span className="text-text-secondary block">Special Rate / Kit</span><strong className="tabular-nums">{fmtInr(selected.commercial.special_po_kit_price_paise)}</strong></div>
+                        <div><span className="text-text-secondary block">Subtotal</span><strong className="tabular-nums">{fmtInr(selected.commercial.subtotal_paise)}</strong></div>
+                        <div><span className="text-text-secondary block">GST ({selected.commercial.gst_rate ?? 0}%)</span><strong className="tabular-nums">{fmtInr(selected.commercial.gst_amount_paise)}</strong></div>
+                        <div><span className="text-text-secondary block">Other Charges</span><strong className="tabular-nums">{fmtInr(selected.commercial.other_charges_paise)}</strong></div>
+                        <div><span className="text-text-secondary block">Total Quote Value</span><strong className="text-emerald-700 dark:text-emerald-400 tabular-nums">{fmtInr(selected.commercial.total_quote_value_paise)}</strong></div>
+                        <div><span className="text-text-secondary block">Price Lock Validity</span><strong>{selected.commercial.price_lock_validity_days || 90} Days</strong></div>
+                        <div><span className="text-text-secondary block">Valid Until</span><strong>{selected.commercial.quote_valid_until ? new Date(selected.commercial.quote_valid_until).toLocaleDateString("en-IN") : "—"}</strong></div>
                         <div>
-                          <span className="text-slate-500 block">Token Requirement</span>
-                          <strong className="text-amber-700">
+                          <span className="text-text-secondary block">Token Requirement</span>
+                          <strong className="text-amber-700 dark:text-amber-400 tabular-nums">
                             {selected.token_settings?.token_required === false
                               ? "Not Required"
                               : `${fmtInr(selected.token_settings?.token_amount_paise)}${selected.token_settings?.token_percentage ? ` (${selected.token_settings.token_percentage}%)` : ""}`}
                           </strong>
                         </div>
-                        <div><span className="text-slate-500 block">Balance After Token</span><strong>{fmtInr(selected.token_settings?.balance_amount_paise)}</strong></div>
-                        <div><span className="text-slate-500 block">Settlement Mode</span><strong>{selected.token_settings?.token_adjustment || "PRO_RATA"}</strong></div>
-                        <div><span className="text-slate-500 block">Accepted At</span><strong>{selected.accepted_at ? new Date(selected.accepted_at).toLocaleString("en-IN") : "Pending EPC Acceptance"}</strong></div>
+                        <div><span className="text-text-secondary block">Balance After Token</span><strong className="tabular-nums">{fmtInr(selected.token_settings?.balance_amount_paise)}</strong></div>
+                        <div><span className="text-text-secondary block">Settlement Mode</span><strong>{selected.token_settings?.token_adjustment || "PRO_RATA"}</strong></div>
+                        <div><span className="text-text-secondary block">Accepted At</span><strong>{selected.accepted_at ? new Date(selected.accepted_at).toLocaleString("en-IN") : "Pending EPC Acceptance"}</strong></div>
                         {selected.commercial.admin_notes && (
                           <div className="sm:col-span-2 md:col-span-3">
-                            <span className="text-slate-500 block">Admin Notes</span>
-                            <p className="text-slate-800 mt-0.5">{selected.commercial.admin_notes}</p>
+                            <span className="text-text-secondary block">Admin Notes</span>
+                            <p className="text-text-primary mt-0.5">{selected.commercial.admin_notes}</p>
                           </div>
                         )}
                       </div>
                     ) : (
-                      <p className="text-slate-500">Not priced / shared yet.</p>
+                      <p className="text-text-secondary">Not priced / shared yet.</p>
                     )}
                   </div>
 
                   {/* 3. Token Payments Summary */}
-                  <div className="p-4 rounded-xl border border-slate-200 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <h3 className="font-black uppercase tracking-wider text-[10px] text-slate-500">
+                  <div className="p-3.5 sm:p-4 rounded-xl border border-border bg-bg/50 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="font-black uppercase tracking-wider text-[10px] text-text-muted">
                         Token Payment Submissions ({selected.transactions?.length || 0})
                       </h3>
                       <button
                         type="button"
                         onClick={() => setModalTab("token_payments")}
-                        className="text-[11px] font-bold text-orange-600 hover:underline cursor-pointer"
+                        className="text-[11px] font-bold text-orange-600 dark:text-orange-400 hover:underline cursor-pointer"
                       >
                         Go to Token Verify Tab →
                       </button>
                     </div>
                     {!selected.transactions || selected.transactions.length === 0 ? (
-                      <p className="text-slate-500">No token payment submitted yet.</p>
+                      <p className="text-text-secondary">No token payment submitted yet.</p>
                     ) : (
                       selected.transactions.map((tx) => (
-                        <div key={tx._id} className="p-3 rounded-lg bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-3">
-                          <div className="space-y-0.5">
-                            <div className="font-bold text-slate-900">
-                              UTR: <span className="font-mono">{tx.utr_number}</span> • {fmtInr(tx.amount_paise)}
+                        <div key={tx._id} className="p-3 rounded-lg bg-surface border border-border flex flex-wrap items-center justify-between gap-3">
+                          <div className="space-y-0.5 min-w-0">
+                            <div className="font-bold text-text-primary break-all">
+                              UTR: <span className="font-mono">{tx.utr_number}</span> • <span className="tabular-nums">{fmtInr(tx.amount_paise)}</span>
                             </div>
-                            <div className="text-slate-500">
-                              Mode: {tx.payment_mode} • Bank: {tx.bank_name || "—"} • Status: <strong>{tx.verification_status}</strong>
+                            <div className="text-text-secondary">
+                              Mode: {tx.payment_mode} • Bank: {tx.bank_name || "—"} • Status: <strong className="text-text-primary">{tx.verification_status}</strong>
                             </div>
-                            {tx.remarks && <div className="text-slate-600">Remarks: {tx.remarks}</div>}
+                            {tx.remarks && <div className="text-text-secondary">Remarks: {tx.remarks}</div>}
                             {tx.proof_url && (
-                              <a href={tx.proof_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-blue-600 font-bold hover:underline">
+                              <a href={tx.proof_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 font-bold hover:underline">
                                 View Payment Proof <FiExternalLink />
                               </a>
                             )}
@@ -706,7 +763,7 @@ export default function EpcPoQuoteRequests() {
                             <button
                               type="button"
                               onClick={() => setModalTab("token_payments")}
-                              className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold hover:bg-emerald-700 cursor-pointer"
+                              className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold hover:bg-emerald-700 cursor-pointer shrink-0"
                             >
                               Verify Token →
                             </button>
@@ -719,8 +776,8 @@ export default function EpcPoQuoteRequests() {
               ) : modalTab === "configure" ? (
                 <>
                   {isLocked && (
-                    <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 flex items-start gap-3 text-xs text-amber-900">
-                      <FiLock className="mt-0.5 text-amber-600 shrink-0" size={16} />
+                    <div className="p-3.5 sm:p-4 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 flex items-start gap-3 text-xs text-amber-900 dark:text-amber-200">
+                      <FiLock className="mt-0.5 text-amber-600 dark:text-amber-400 shrink-0" size={16} />
                       <div>
                         <p className="font-bold">
                           {isPaymentLocked ? "Quote & Payment Locked" : "Quote Approved & Shared"}
@@ -740,7 +797,7 @@ export default function EpcPoQuoteRequests() {
                             </>
                           ) : (
                             <>
-                              This PO Quote is already approved & shared ({selected.status}) and awaiting EPC acceptance / token payment. Re-approval is disabled to prevent duplication; you can still Extend Validity or Reject if needed.
+                              This PO Quote is already approved &amp; shared ({selected.status}) and awaiting EPC acceptance / token payment. Re-approval is disabled to prevent duplication; you can still Extend Validity or Reject if needed.
                             </>
                           )}
                         </p>
@@ -748,64 +805,64 @@ export default function EpcPoQuoteRequests() {
                     </div>
                   )}
 
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 sm:gap-4 text-xs">
                     <div>
-                      <label className="font-bold text-slate-700 block mb-1">Approved Quantity</label>
+                      <label className="font-bold text-text-secondary block mb-1">Approved Quantity</label>
                       <input
                         type="number"
                         disabled={isLocked}
                         value={form.approved_quantity}
                         onChange={(e) => setForm({ ...form, approved_quantity: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                        className={inputCls}
                       />
                     </div>
                     <div>
-                      <label className="font-bold text-slate-700 block mb-1">Special PO Kit Price (₹)</label>
+                      <label className="font-bold text-text-secondary block mb-1">Special PO Kit Price (₹)</label>
                       <input
                         type="number"
                         disabled={isLocked}
                         value={form.special_po_kit_price}
                         onChange={(e) => setForm({ ...form, special_po_kit_price: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                        className={inputCls}
                       />
                     </div>
                     <div>
-                      <label className="font-bold text-slate-700 block mb-1">Price Lock Validity (Days)</label>
+                      <label className="font-bold text-text-secondary block mb-1">Price Lock Validity (Days)</label>
                       <input
                         type="number"
                         disabled={isLocked}
                         value={form.price_lock_validity_days}
                         onChange={(e) => setForm({ ...form, price_lock_validity_days: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                        className={inputCls}
                       />
                     </div>
                     <div>
-                      <label className="font-bold text-slate-700 block mb-1">GST Rate (%)</label>
+                      <label className="font-bold text-text-secondary block mb-1">GST Rate (%)</label>
                       <input
                         type="number"
                         disabled={isLocked}
                         value={form.gst_rate}
                         onChange={(e) => setForm({ ...form, gst_rate: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                        className={inputCls}
                       />
                     </div>
                     <div>
-                      <label className="font-bold text-slate-700 block mb-1">Other Charges (₹)</label>
+                      <label className="font-bold text-text-secondary block mb-1">Other Charges (₹)</label>
                       <input
                         type="number"
                         disabled={isLocked}
                         value={form.other_charges}
                         onChange={(e) => setForm({ ...form, other_charges: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                        className={inputCls}
                       />
                     </div>
                     <div>
-                      <label className="font-bold text-slate-700 block mb-1">Token Type</label>
+                      <label className="font-bold text-text-secondary block mb-1">Token Type</label>
                       <select
                         disabled={isLocked}
                         value={form.token_calculation_type}
                         onChange={(e) => setForm({ ...form, token_calculation_type: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                        className={inputCls}
                       >
                         <option value="PERCENTAGE">Percentage (%)</option>
                         <option value="FIXED">Fixed Amount (₹)</option>
@@ -813,44 +870,44 @@ export default function EpcPoQuoteRequests() {
                     </div>
                     {form.token_calculation_type === "PERCENTAGE" ? (
                       <div>
-                        <label className="font-bold text-slate-700 block mb-1">Token Percentage (%)</label>
+                        <label className="font-bold text-text-secondary block mb-1">Token Percentage (%)</label>
                         <input
                           type="number"
                           disabled={isLocked}
                           value={form.token_percentage}
                           onChange={(e) => setForm({ ...form, token_percentage: e.target.value })}
-                          className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                          className={inputCls}
                         />
                       </div>
                     ) : (
                       <div>
-                        <label className="font-bold text-slate-700 block mb-1">Fixed Token Amount (₹)</label>
+                        <label className="font-bold text-text-secondary block mb-1">Fixed Token Amount (₹)</label>
                         <input
                           type="number"
                           disabled={isLocked}
                           value={form.token_amount}
                           onChange={(e) => setForm({ ...form, token_amount: e.target.value })}
-                          className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                          className={inputCls}
                         />
                       </div>
                     )}
                     <div>
-                      <label className="font-bold text-slate-700 block mb-1">Token Due Date</label>
+                      <label className="font-bold text-text-secondary block mb-1">Token Due Date</label>
                       <input
                         type="date"
                         disabled={isLocked}
                         value={form.token_due_date}
                         onChange={(e) => setForm({ ...form, token_due_date: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                        className={inputCls}
                       />
                     </div>
                     <div>
-                      <label className="font-bold text-slate-700 block mb-1">Token Adjustment</label>
+                      <label className="font-bold text-text-secondary block mb-1">Token Adjustment</label>
                       <select
                         disabled={isLocked}
                         value={form.token_adjustment}
                         onChange={(e) => setForm({ ...form, token_adjustment: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                        className={inputCls}
                       >
                         <option value="PRO_RATA">Pro-Rata</option>
                         <option value="FINAL_ORDER">Final Order</option>
@@ -859,37 +916,37 @@ export default function EpcPoQuoteRequests() {
                     </div>
                   </div>
 
-                  <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+                  <div className="p-3.5 sm:p-4 rounded-xl bg-bg border border-border grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
                     <div>
-                      <span className="text-[10px] uppercase text-slate-500 block">Subtotal</span>
-                      <strong className="text-slate-900">₹{calcPreview.subtotalInr.toLocaleString("en-IN")}</strong>
+                      <span className="text-[10px] uppercase text-text-muted block">Subtotal</span>
+                      <strong className="text-text-primary tabular-nums">₹{calcPreview.subtotalInr.toLocaleString("en-IN")}</strong>
                     </div>
                     <div>
-                      <span className="text-[10px] uppercase text-slate-500 block">GST ({form.gst_rate || 0}%)</span>
-                      <strong className="text-slate-900">₹{calcPreview.gstAmountInr.toLocaleString("en-IN")}</strong>
+                      <span className="text-[10px] uppercase text-text-muted block">GST ({form.gst_rate || 0}%)</span>
+                      <strong className="text-text-primary tabular-nums">₹{calcPreview.gstAmountInr.toLocaleString("en-IN")}</strong>
                     </div>
                     <div>
-                      <span className="text-[10px] uppercase text-slate-500 block">Total Quote Value</span>
-                      <strong className="text-slate-900">₹{calcPreview.totalQuoteInr.toLocaleString("en-IN")}</strong>
+                      <span className="text-[10px] uppercase text-text-muted block">Total Quote Value</span>
+                      <strong className="text-text-primary tabular-nums">₹{calcPreview.totalQuoteInr.toLocaleString("en-IN")}</strong>
                     </div>
                     <div>
-                      <span className="text-[10px] uppercase text-amber-700 block">Token Payable</span>
-                      <strong className="text-amber-700">₹{calcPreview.tokenInr.toLocaleString("en-IN")}</strong>
+                      <span className="text-[10px] uppercase text-amber-700 dark:text-amber-400 block">Token Payable</span>
+                      <strong className="text-amber-700 dark:text-amber-400 tabular-nums">₹{calcPreview.tokenInr.toLocaleString("en-IN")}</strong>
                     </div>
-                    <div>
-                      <span className="text-[10px] uppercase text-emerald-700 block">Balance After Token</span>
-                      <strong className="text-emerald-700">₹{calcPreview.balanceInr.toLocaleString("en-IN")}</strong>
+                    <div className="col-span-2 sm:col-span-1">
+                      <span className="text-[10px] uppercase text-emerald-700 dark:text-emerald-400 block">Balance After Token</span>
+                      <strong className="text-emerald-700 dark:text-emerald-400 tabular-nums">₹{calcPreview.balanceInr.toLocaleString("en-IN")}</strong>
                     </div>
                   </div>
 
                   <div>
-                    <label className="font-bold text-slate-700 text-xs block mb-1">Admin Notes / Commercial Terms</label>
+                    <label className="font-bold text-text-secondary text-xs block mb-1">Admin Notes / Commercial Terms</label>
                     <textarea
                       rows={3}
                       disabled={isLocked}
                       value={form.admin_notes}
                       onChange={(e) => setForm({ ...form, admin_notes: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                      className={inputCls}
                     />
                   </div>
 
@@ -898,39 +955,44 @@ export default function EpcPoQuoteRequests() {
                       {!isLocked && (
                         <>
                           <button
+                            type="button"
                             disabled={saving}
                             onClick={() => handleConfigure(true)}
-                            className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 cursor-pointer"
+                            className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 cursor-pointer disabled:opacity-60"
                           >
-                            Approve & Share PO Quote
+                            Approve &amp; Share PO Quote
                           </button>
                           <button
+                            type="button"
                             disabled={saving}
                             onClick={() => handleConfigure(false)}
-                            className="px-4 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold hover:bg-slate-900 cursor-pointer"
+                            className="px-4 py-2 rounded-xl bg-slate-700 dark:bg-slate-600 text-white text-xs font-bold hover:bg-slate-800 dark:hover:bg-slate-500 cursor-pointer disabled:opacity-60"
                           >
                             Save Draft
                           </button>
                           <button
+                            type="button"
                             disabled={saving}
                             onClick={() => handleStatusUpdate("UNDER_DISCUSSION")}
-                            className="px-4 py-2 rounded-xl border border-amber-300 bg-amber-50 text-amber-800 text-xs font-bold cursor-pointer"
+                            className="px-4 py-2 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300 text-xs font-bold cursor-pointer disabled:opacity-60"
                           >
                             Mark Under Discussion
                           </button>
                         </>
                       )}
                       <button
+                        type="button"
                         disabled={saving}
-                        onClick={handleExtendValidity}
-                        className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+                        onClick={() => setPromptDialog({ type: "extend_validity", value: "15" })}
+                        className="px-4 py-2 rounded-xl border border-border bg-bg hover:bg-surface-hover text-text-primary text-xs font-bold cursor-pointer disabled:opacity-60"
                       >
                         Extend Validity
                       </button>
                       <button
+                        type="button"
                         disabled={saving}
                         onClick={() => handleStatusUpdate("REJECTED")}
-                        className="px-4 py-2 rounded-xl border border-red-200 bg-red-50 text-red-700 text-xs font-bold cursor-pointer"
+                        className="px-4 py-2 rounded-xl border border-red-200 dark:border-red-800/60 bg-red-50 dark:bg-red-900/30 text-red-700 dark:text-red-300 text-xs font-bold cursor-pointer disabled:opacity-60"
                       >
                         Reject
                       </button>
@@ -939,65 +1001,67 @@ export default function EpcPoQuoteRequests() {
                 </>
               ) : modalTab === "token_payments" ? (
                 <div className="space-y-3">
-                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
-                    <div className="space-y-0.5">
-                      <div className="font-bold text-slate-900">
+                  <div className="p-3.5 rounded-xl bg-bg border border-border flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="font-bold text-text-primary break-words">
                         {selected.company_name || selected.epc_id?.name || "—"} • GST: <span className="font-mono">{selected.gstin || selected.epc_id?.gstin || "—"}</span>
                       </div>
-                      <div className="text-slate-500">
-                        {selected.kit_name || "—"} • Qty: <strong>{selected.commercial?.approved_quantity || selected.expected_quantity}</strong> • Quote Total: <strong>{fmtInr(selected.commercial?.total_quote_value_paise)}</strong> • Token Expected: <strong className="text-amber-700">{fmtInr(selected.token_settings?.token_amount_paise)}</strong>
+                      <div className="text-text-secondary">
+                        {selected.kit_name || "—"} • Qty: <strong className="text-text-primary">{selected.commercial?.approved_quantity || selected.expected_quantity}</strong> • Quote Total: <strong className="text-text-primary tabular-nums">{fmtInr(selected.commercial?.total_quote_value_paise)}</strong> • Token Expected: <strong className="text-amber-700 dark:text-amber-400 tabular-nums">{fmtInr(selected.token_settings?.token_amount_paise)}</strong>
                       </div>
                     </div>
                     <button
                       type="button"
                       onClick={() => setModalTab("overview")}
-                      className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-bold hover:bg-slate-100 inline-flex items-center gap-1 cursor-pointer"
+                      className="px-3 py-1.5 rounded-lg border border-border bg-surface text-text-primary font-bold hover:bg-surface-hover inline-flex items-center gap-1 cursor-pointer shrink-0"
                     >
                       <FiEye size={12} /> View Full Details
                     </button>
                   </div>
                   {selected.converted_po_number && (
-                    <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 font-bold">
+                    <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 text-xs text-emerald-900 dark:text-emerald-300 font-bold">
                       PO Order Initiated: {selected.converted_po_number}
                     </div>
                   )}
                   {!selected.transactions || selected.transactions.length === 0 ? (
-                    <p className="text-xs text-slate-500 py-6 text-center">No token payment transactions submitted yet.</p>
+                    <p className="text-xs text-text-muted py-6 text-center">No token payment transactions submitted yet.</p>
                   ) : (
                     selected.transactions.map((tx) => (
-                      <div key={tx._id} className="p-4 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-4 text-xs">
-                        <div className="space-y-1">
-                          <div className="font-bold text-slate-900">
-                            UTR: <span className="font-mono">{tx.utr_number}</span> • {fmtInr(tx.amount_paise)}
+                      <div key={tx._id} className="p-3.5 sm:p-4 rounded-xl border border-border bg-bg/50 flex flex-wrap items-center justify-between gap-4 text-xs">
+                        <div className="space-y-1 min-w-0">
+                          <div className="font-bold text-text-primary break-all">
+                            UTR: <span className="font-mono">{tx.utr_number}</span> • <span className="tabular-nums">{fmtInr(tx.amount_paise)}</span>
                           </div>
-                          <div className="text-slate-500">
+                          <div className="text-text-secondary">
                             Mode: {tx.payment_mode} • Bank: {tx.bank_name || "—"} • Status:{" "}
-                            <strong className="text-slate-800">{tx.verification_status}</strong>
+                            <strong className="text-text-primary">{tx.verification_status}</strong>
                           </div>
                           {tx.proof_url && (
                             <a
                               href={tx.proof_url}
                               target="_blank"
                               rel="noreferrer"
-                              className="inline-flex items-center gap-1 text-blue-600 font-semibold hover:underline"
+                              className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 font-semibold hover:underline"
                             >
                               View Payment Proof <FiExternalLink />
                             </a>
                           )}
                         </div>
                         {tx.verification_status === "PENDING" && (
-                          <div className="flex gap-2">
+                          <div className="flex flex-wrap gap-2 w-full sm:w-auto">
                             <button
+                              type="button"
                               disabled={saving}
                               onClick={() => handleVerifyTx(tx._id, "VERIFIED")}
-                              className="px-3.5 py-2 rounded-xl bg-emerald-600 text-white font-bold hover:bg-emerald-700 flex items-center gap-1.5 cursor-pointer"
+                              className="flex-1 sm:flex-none justify-center px-3.5 py-2 rounded-xl bg-emerald-600 text-white font-bold hover:bg-emerald-700 flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                             >
-                              <FiCheckCircle /> Verify & Initiate PO
+                              <FiCheckCircle /> Verify &amp; Initiate PO
                             </button>
                             <button
+                              type="button"
                               disabled={saving}
                               onClick={() => handleVerifyTx(tx._id, "REJECTED")}
-                              className="px-3.5 py-2 rounded-xl bg-red-600 text-white font-bold hover:bg-red-700 flex items-center gap-1.5 cursor-pointer"
+                              className="flex-1 sm:flex-none justify-center px-3.5 py-2 rounded-xl bg-red-600 text-white font-bold hover:bg-red-700 flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                             >
                               <FiXCircle /> Reject
                             </button>
@@ -1010,16 +1074,16 @@ export default function EpcPoQuoteRequests() {
               ) : (
                 <div className="space-y-2 text-xs">
                   {(!selected.audit_logs || selected.audit_logs.length === 0) ? (
-                    <p className="text-slate-500 text-center py-6">No audit entries.</p>
+                    <p className="text-text-muted text-center py-6">No audit entries.</p>
                   ) : (
                     selected.audit_logs.map((log) => (
-                      <div key={log._id} className="p-3 rounded-xl border border-slate-200 flex justify-between gap-4">
-                        <div>
-                          <span className="font-bold text-slate-900">{log.action}</span>
-                          {log.to_status && <span className="ml-2 text-slate-500">→ {log.to_status}</span>}
-                          {log.note && <p className="text-slate-600 mt-0.5">{log.note}</p>}
+                      <div key={log._id} className="p-3 rounded-xl border border-border bg-bg/50 flex flex-col sm:flex-row sm:justify-between gap-1 sm:gap-4">
+                        <div className="min-w-0">
+                          <span className="font-bold text-text-primary">{log.action}</span>
+                          {log.to_status && <span className="ml-2 text-text-secondary">→ {log.to_status}</span>}
+                          {log.note && <p className="text-text-secondary mt-0.5 break-words">{log.note}</p>}
                         </div>
-                        <div className="text-[11px] text-slate-400 text-right shrink-0">
+                        <div className="text-[11px] text-text-muted sm:text-right shrink-0">
                           <div>{log.actor_name || log.actor_role}</div>
                           <div>{new Date(log.created_at).toLocaleString("en-IN")}</div>
                         </div>
@@ -1030,6 +1094,87 @@ export default function EpcPoQuoteRequests() {
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Inline Action Prompt Modal (replaces window.prompt) */}
+      {promptDialog && (
+        <div className="fixed inset-0 z-[110] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <form
+            onSubmit={handlePromptConfirm}
+            className="bg-surface border border-border rounded-2xl w-full max-w-md p-4 sm:p-5 space-y-4 shadow-2xl my-auto text-xs"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-black text-text-primary">
+                {promptDialog.type === "reject_quote"
+                  ? "Reject PO Quote Request"
+                  : promptDialog.type === "extend_validity"
+                  ? "Extend Quote Validity"
+                  : "Reject Token Payment"}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPromptDialog(null)}
+                className="p-1 rounded-lg text-text-muted hover:text-text-primary hover:bg-surface-hover cursor-pointer"
+              >
+                <FiX size={16} />
+              </button>
+            </div>
+
+            {promptDialog.type === "extend_validity" ? (
+              <div>
+                <label className="font-bold text-text-secondary block mb-1">Additional Validity Days *</label>
+                <input
+                  type="number"
+                  min={1}
+                  required
+                  autoFocus
+                  value={promptDialog.value}
+                  onChange={(e) => setPromptDialog({ ...promptDialog, value: e.target.value })}
+                  className={inputCls}
+                />
+              </div>
+            ) : (
+              <div>
+                <label className="font-bold text-text-secondary block mb-1">
+                  {promptDialog.type === "reject_quote" ? "Rejection Reason (Optional)" : "Reason for Rejecting Token Payment *"}
+                </label>
+                <textarea
+                  rows={3}
+                  autoFocus
+                  required={promptDialog.type === "reject_tx"}
+                  placeholder={
+                    promptDialog.type === "reject_quote"
+                      ? "Explain why this request is rejected..."
+                      : "e.g. UTR not found in bank statement..."
+                  }
+                  value={promptDialog.value}
+                  onChange={(e) => setPromptDialog({ ...promptDialog, value: e.target.value })}
+                  className={inputCls}
+                />
+              </div>
+            )}
+
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setPromptDialog(null)}
+                className="px-4 py-2 rounded-xl border border-border bg-bg hover:bg-surface-hover text-text-primary font-bold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className={`px-4 py-2 rounded-xl text-white font-bold cursor-pointer ${
+                  promptDialog.type === "extend_validity"
+                    ? "bg-orange-600 hover:bg-orange-700"
+                    : "bg-red-600 hover:bg-red-700"
+                }`}
+              >
+                {promptDialog.type === "extend_validity" ? "Extend Validity" : "Confirm Reject"}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

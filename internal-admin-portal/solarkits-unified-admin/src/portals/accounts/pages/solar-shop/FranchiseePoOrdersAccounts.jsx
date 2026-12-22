@@ -158,8 +158,8 @@ export default function FranchiseePoOrdersAccounts() {
   const [journeyOrder, setJourneyOrder] = useState(null);
   const [journeyProduct, setJourneyProduct] = useState(null);
 
-  const fetchOrders = useCallback(async () => {
-    setLoading(true);
+  const fetchOrders = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await axios.get(
         `${API_URL}/franchisee/po/list?unique_id=ACC_PO&req_for=view`,
@@ -171,7 +171,7 @@ export default function FranchiseePoOrdersAccounts() {
     } catch (err) {
       console.error("Failed to load accounts PO orders:", err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
@@ -190,11 +190,11 @@ export default function FranchiseePoOrdersAccounts() {
   };
 
   useEffect(() => {
-    fetchOrders();
+    fetchOrders(false);
 
     const handlePaymentReceived = (event) => {
       console.log("⚡ [FranchiseePoOrdersAccounts] Live payment event received, refreshing PO orders...", event.detail);
-      fetchOrders();
+      fetchOrders(true);
     };
 
     window.addEventListener("ICICI_PAYMENT_RECEIVED", handlePaymentReceived);
@@ -202,7 +202,7 @@ export default function FranchiseePoOrdersAccounts() {
   }, [fetchOrders]);
 
   useSmartAutoRefresh(["orders", "quotes", "accounts", "warehouses", "notifications"], () => {
-    fetchOrders();
+    fetchOrders(true);
     if (selectedOrder?._id) {
       fetchSingleOrder(selectedOrder._id);
     }

@@ -147,7 +147,7 @@ export default function ClusterManagement({ onOpenMapWithDistrict, onOpenGoalTra
   useSmartAutoRefresh(['clusters', 'warehouses'], () => {
     fetchClusters();
     fetchWarehouses();
-  }, 10000);
+  });
 
   const fetchWarehouses = async () => {
     try {

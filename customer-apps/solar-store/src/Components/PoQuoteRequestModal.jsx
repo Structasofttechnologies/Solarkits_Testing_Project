@@ -177,36 +177,67 @@ export default function PoQuoteRequestModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto"
       onClick={(e) => e.stopPropagation()}
     >
-      <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+      <div className="bg-surface rounded-2xl max-w-2xl w-full max-h-[92vh] flex flex-col shadow-2xl border border-border overflow-hidden my-auto">
         {/* Header */}
-        <div className="px-6 py-4 bg-gradient-to-r from-amber-500 to-orange-600 text-white flex items-center justify-between">
-          <div>
-            <h3 className="text-base font-black flex items-center gap-2">
-              <FiLock /> Request PO Order Quotation
+        <div className="p-4 sm:px-6 sm:py-4 bg-gradient-to-r from-amber-500 to-orange-600 text-white flex items-start sm:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="text-sm sm:text-base font-black flex items-center gap-2">
+              <FiLock className="shrink-0" />
+              <span className="break-words">Request PO Order Quotation</span>
             </h3>
-            <p className="text-xs text-amber-100 mt-0.5">
+            <p className="text-xs text-amber-100 mt-0.5 break-words">
               {kitName} {kitKw ? `(${kitKw} kW)` : ""}
             </p>
           </div>
-          <button onClick={onClose} className="text-white/80 hover:text-white cursor-pointer text-lg">
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-white/80 hover:text-white cursor-pointer text-lg p-1 rounded-lg hover:bg-white/10 shrink-0"
+            aria-label="Close modal"
+          >
             <FiX />
           </button>
         </div>
 
-        <div className="p-6 overflow-y-auto flex-1 space-y-5">
+        <div className="p-4 sm:p-6 overflow-y-auto flex-1 space-y-4 sm:space-y-5">
           {step === 1 && (
             <div className="space-y-4">
-              <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 space-y-2 text-xs">
+              {/* Step-by-step PO + Trial Kit visual roadmap */}
+              <div className="p-3 rounded-xl bg-bg border border-border grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+                <div className="flex items-start gap-2">
+                  <span className="w-5 h-5 rounded-full bg-amber-500 text-white text-[10px] font-black flex items-center justify-center shrink-0">1</span>
+                  <span className="text-text-secondary leading-snug">
+                    <strong className="text-text-primary block">Quote / Trial Kit</strong>
+                    Form submit karein ya pehle Trial Kit order karein.
+                  </span>
+                </div>
+                <div className="flex items-start gap-2">
+                  <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-black flex items-center justify-center shrink-0">2</span>
+                  <span className="text-text-secondary leading-snug">
+                    <strong className="text-text-primary block">Accept Locked Rate</strong>
+                    Quotations tab me rate review &amp; accept karein.
+                  </span>
+                </div>
+                <div className="flex items-start gap-2">
+                  <span className="w-5 h-5 rounded-full bg-emerald-600 text-white text-[10px] font-black flex items-center justify-center shrink-0">3</span>
+                  <span className="text-text-secondary leading-snug">
+                    <strong className="text-text-primary block">Token → PO Active</strong>
+                    Token verify ke baad parts me delivery lein.
+                  </span>
+                </div>
+              </div>
+
+              <div className="p-3.5 sm:p-4 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 space-y-2 text-xs">
                 <div className="font-black text-amber-900 dark:text-amber-200 flex items-center gap-2">
-                  <FiShield /> Clearance & Price-Lock Terms Preview
+                  <FiShield className="shrink-0" /> Clearance & Price-Lock Terms Preview
                 </div>
                 {termsLoading ? (
-                  <p className="text-amber-800">Loading live PO terms...</p>
+                  <p className="text-amber-800 dark:text-amber-300">Loading live PO terms...</p>
                 ) : (
-                  <div className="grid grid-cols-2 gap-3 pt-1 text-slate-700 dark:text-slate-200">
+                  <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-3 pt-1 text-text-primary">
                     <div>
                       <span className="text-[10px] uppercase text-slate-500 block">Price Lock Validity</span>
                       <strong>{terms?.po_lock_days ? `${terms.po_lock_days} Days` : "Configured by Admin"}</strong>
@@ -275,7 +306,7 @@ export default function PoQuoteRequestModal({
                   )}
 
                   {isTrialAlreadyOrdered && (
-                    <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2">
+                    <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-700 dark:text-emerald-300 flex flex-wrap items-center justify-between gap-2">
                       <span className="font-bold">
                         ✓ Trial Kit Already Ordered ({trialKitInfo?.purchasedCount || 1}/{trialKitInfo?.trialLimit || 1})
                       </span>
@@ -294,18 +325,18 @@ export default function PoQuoteRequestModal({
                 </div>
               )}
 
-              <div className="flex justify-end gap-3 pt-2">
+              <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 pt-2">
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer"
+                  className="px-4 py-2 rounded-xl border border-border bg-bg hover:bg-surface-hover text-xs font-bold text-text-primary cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={() => setStep(2)}
-                  className="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold flex items-center gap-2 hover:bg-slate-800 cursor-pointer"
+                  className="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
                 >
                   Continue to Project Details <FiArrowRight />
                 </button>
@@ -424,18 +455,18 @@ export default function PoQuoteRequestModal({
                 </label>
               )}
 
-              <div className="flex justify-between pt-2">
+              <div className="flex flex-col-reverse sm:flex-row justify-between gap-2.5 pt-2">
                 <button
                   type="button"
                   onClick={() => setStep(1)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  className="px-4 py-2 rounded-xl border border-border bg-bg hover:bg-surface-hover text-text-primary text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <FiArrowLeft /> Back
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-5 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 cursor-pointer disabled:opacity-50"
+                  className="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
                 >
                   {submitting ? "Submitting..." : "Submit PO Quote Request"}
                 </button>
@@ -445,15 +476,15 @@ export default function PoQuoteRequestModal({
 
           {step === 3 && (
             <div className="text-center py-6 space-y-4">
-              <div className="w-14 h-14 mx-auto rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center">
+              <div className="w-14 h-14 mx-auto rounded-full bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-400 flex items-center justify-center">
                 <FiCheckCircle size={28} />
               </div>
               <div>
-                <h4 className="text-base font-black text-slate-900 dark:text-white">PO Quote Request Submitted!</h4>
-                <p className="text-xs text-slate-500 mt-1">
-                  Request ID: <strong className="font-mono text-slate-900 dark:text-white">{createdRequest?.request_id}</strong>
+                <h4 className="text-base font-black text-text-primary">PO Quote Request Submitted!</h4>
+                <p className="text-xs text-text-secondary mt-1">
+                  Request ID: <strong className="font-mono text-text-primary">{createdRequest?.request_id}</strong>
                 </p>
-                <p className="text-xs text-slate-500 mt-1">
+                <p className="text-xs text-text-secondary mt-1">
                   Our team will review your bulk quantity and share a locked-price PO quotation shortly.
                 </p>
               </div>
@@ -475,7 +506,7 @@ export default function PoQuoteRequestModal({
                 </div>
               )}
 
-              <div className="flex justify-center gap-3 pt-2">
+              <div className="flex flex-col-reverse sm:flex-row justify-center gap-2.5 sm:gap-3 pt-2">
                 <button
                   type="button"
                   onClick={() => {
@@ -489,7 +520,7 @@ export default function PoQuoteRequestModal({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold cursor-pointer"
+                  className="px-4 py-2 rounded-xl border border-border bg-bg hover:bg-surface-hover text-text-primary text-xs font-bold cursor-pointer"
                 >
                   Close
                 </button>

@@ -1178,7 +1178,7 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
 
   // Live MongoDB Audience Preview (waits for initial load & cancels superseded requests)
   const [previewRefreshNonce, setPreviewRefreshNonce] = useState(0);
-  useSmartAutoRefresh(['epcs', 'leads', 'geo', 'coupons'], () => {
+  useSmartAutoRefresh(['epcs', 'leads', 'clusters', 'warehouses', 'coupons'], () => {
     setPreviewRefreshNonce((n) => n + 1);
   });
 

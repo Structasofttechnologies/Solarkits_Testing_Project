@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useSelector } from "react-redux";
+import useSmartAutoRefresh from "../../../../hooks/useSmartAutoRefresh";
 import {
   FaCreditCard, FaSearch, FaSpinner,
   FaCheckCircle, FaHistory,
@@ -1811,6 +1812,10 @@ export default function Payments() {
     fetchHierarchy();
     fetchProcurementPIs();
   }, []);
+
+  useSmartAutoRefresh(["orders", "accounts", "warehouses", "quotes", "notifications"], () => {
+    fetchProcurementPIs({ silent: true });
+  });
 
   const [selectedState, setSelectedState] = useState("all");
   const [selectedDistrict, setSelectedDistrict] = useState("all");

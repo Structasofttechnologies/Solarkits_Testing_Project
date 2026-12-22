@@ -18,6 +18,7 @@ import Button from "../../components/Button";
 import Dialog from "../../components/Dialog";
 import Loader from "../../components/Loader";
 import CompactMultiSelectDropdown from "../../components/CompactMultiSelectDropdown";
+import useSmartAutoRefresh from "../../../../hooks/useSmartAutoRefresh";
 
 export default function TrialKitsOrdersPage() {
   const navigate = useNavigate();
@@ -126,8 +127,8 @@ export default function TrialKitsOrdersPage() {
   // ───────────────────────────────────────────────────────────────────────────
   // 2. Fetch Matching Orders
   // ───────────────────────────────────────────────────────────────────────────
-  const fetchOrders = useCallback(async () => {
-    setLoadingOrders(true);
+  const fetchOrders = useCallback(async (silent = false) => {
+    if (!silent) setLoadingOrders(true);
     try {
       const params = {
         warehouse_id: selectedWarehouse,
@@ -163,7 +164,7 @@ export default function TrialKitsOrdersPage() {
     } catch (err) {
       console.error("Error fetching trial kit orders:", err);
     } finally {
-      setLoadingOrders(false);
+      if (!silent) setLoadingOrders(false);
     }
   }, [
     selectedWarehouse, orderMode, orderOrigin, orderCategory,
@@ -173,8 +174,13 @@ export default function TrialKitsOrdersPage() {
   ]);
 
   useEffect(() => {
-    fetchOrders();
+    fetchOrders(false);
   }, [fetchOrders]);
+
+  useSmartAutoRefresh(["orders", "quotes", "warehouses", "accounts", "notifications"], () => {
+    fetchOrders(true);
+    fetchFilterMeta();
+  });
 
   // Auto-select sync
   useEffect(() => {

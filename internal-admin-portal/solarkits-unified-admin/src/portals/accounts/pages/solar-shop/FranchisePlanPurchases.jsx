@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import useSmartAutoRefresh from "../../../../hooks/useSmartAutoRefresh";
 import {
   MdSearch,
   MdRefresh,
@@ -44,11 +45,15 @@ export default function FranchisePlanPurchases() {
   const [submittingStatus, setSubmittingStatus] = useState(false);
 
   useEffect(() => {
-    fetchPlans();
+    fetchPlans(false);
   }, [page, statusFilter]);
 
-  const fetchPlans = async () => {
-    setLoading(true);
+  useSmartAutoRefresh(["accounts", "epcs", "notifications"], () => {
+    fetchPlans(true);
+  });
+
+  const fetchPlans = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const params = { page, limit };
       if (statusFilter !== "all") params.status = statusFilter;
@@ -63,7 +68,7 @@ export default function FranchisePlanPurchases() {
     } catch (err) {
       console.error("Error fetching franchise plan purchases:", err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 

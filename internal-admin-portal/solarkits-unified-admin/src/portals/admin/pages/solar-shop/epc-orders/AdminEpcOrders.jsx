@@ -185,9 +185,9 @@ export default function AdminEpcOrders() {
     fetchOrders();
   }, [page, activeTab, selectedStatus, selectedPaymentMode, selectedSignal]);
 
-  useSmartAutoRefresh(["orders"], () => {
+  useSmartAutoRefresh(["orders", "quotes", "accounts", "warehouses", "notifications"], () => {
     fetchOrders();
-  }, 10000);
+  });
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();

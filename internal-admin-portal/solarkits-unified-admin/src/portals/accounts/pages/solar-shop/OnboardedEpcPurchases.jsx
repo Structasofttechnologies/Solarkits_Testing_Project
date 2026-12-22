@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import useSmartAutoRefresh from "../../../../hooks/useSmartAutoRefresh";
 import {
   MdSearch,
   MdRefresh,
@@ -39,21 +40,25 @@ export default function OnboardedEpcPurchases() {
   const [journeyOrder, setJourneyOrder] = useState(null);
 
   useEffect(() => {
-    fetchPurchases();
+    fetchPurchases(false);
   }, [page]);
 
   useEffect(() => {
     const handlePaymentReceived = (event) => {
       console.log("⚡ [OnboardedEpcPurchases] Live payment event received, refreshing purchases...", event.detail);
-      fetchPurchases();
+      fetchPurchases(true);
     };
 
     window.addEventListener("ICICI_PAYMENT_RECEIVED", handlePaymentReceived);
     return () => window.removeEventListener("ICICI_PAYMENT_RECEIVED", handlePaymentReceived);
   }, []);
 
-  const fetchPurchases = async () => {
-    setLoading(true);
+  useSmartAutoRefresh(["orders", "accounts", "epcs", "quotes", "notifications"], () => {
+    fetchPurchases(true);
+  });
+
+  const fetchPurchases = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const params = { page, limit };
       if (searchQuery) params.search = searchQuery;
@@ -67,7 +72,7 @@ export default function OnboardedEpcPurchases() {
     } catch (err) {
       console.error("Error fetching onboarded epc purchases:", err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 

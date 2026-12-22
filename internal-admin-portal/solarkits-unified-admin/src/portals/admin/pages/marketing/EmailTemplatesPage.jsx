@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import useSmartAutoRefresh from '../../../../hooks/useSmartAutoRefresh';
 import {
   FaFileAlt, FaPlus, FaSearch, FaEye, FaEdit, FaTrash,
   FaTag, FaMobileAlt, FaDesktop, FaTimes, FaPaperPlane, FaExclamationTriangle, FaCheckCircle,
@@ -310,8 +311,8 @@ export default function EmailTemplatesPage() {
     }
   };
 
-  const loadTemplates = async (force = false) => {
-    setLoading(true);
+  const loadTemplates = async (force = false, silent = false) => {
+    if (!silent) setLoading(true);
     if (force) invalidateCachedGet('/templates');
     try {
       const [resData, meta] = await Promise.all([
@@ -325,9 +326,9 @@ export default function EmailTemplatesPage() {
       if (Array.isArray(meta?.subHeadings)) setSubHeadingCatalog(meta.subHeadings);
       if (meta?.platformProfile) setPlatformProfile(meta.platformProfile);
     } catch (err) {
-      setBanner({ type: 'error', text: extractApiError(err, 'Failed to fetch email templates') });
+      if (!silent) setBanner({ type: 'error', text: extractApiError(err, 'Failed to fetch email templates') });
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
@@ -342,6 +343,10 @@ export default function EmailTemplatesPage() {
   useEffect(() => {
     loadTemplates();
   }, []);
+
+  useSmartAutoRefresh(['campaigns'], () => {
+    loadTemplates(true, true);
+  });
 
   const availablePurposes = purposeConfigs.length > 0
     ? purposeConfigs

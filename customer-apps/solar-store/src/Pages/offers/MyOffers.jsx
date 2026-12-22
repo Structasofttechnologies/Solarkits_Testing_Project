@@ -24,27 +24,28 @@ export default function MyOffers() {
   const [capacityFilter, setCapacityFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
 
-  const fetchMyOffers = useCallback(async () => {
-    setLoading(true);
+  const fetchMyOffers = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await axiosInstance.get("/india/v1/shop/epc/my-offers");
       if (res.data?.success && res.data?.data) {
         setData(res.data.data);
+        if (silent) setErrorMsg("");
       }
     } catch (err) {
       console.error("Failed to fetch My Offers:", err);
-      setErrorMsg("Unable to load offers right now.");
+      if (!silent) setErrorMsg("Unable to load offers right now.");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchMyOffers();
+    fetchMyOffers(false);
   }, [fetchMyOffers]);
 
   useSmartAutoRefresh(["coupons", "epcs"], () => {
-    fetchMyOffers();
+    fetchMyOffers(true);
   });
 
   const handleCopy = (code) => {
