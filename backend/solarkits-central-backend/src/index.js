@@ -482,12 +482,21 @@ adminRouter.use('/email-management', emailManagementRouter);
 app.use('/api/admin/email-management', emailManagementRouter);
 app.use('/api/email-management', emailManagementRouter);
 
-// ─── SOLARKITS: SEO Management Panel ───
+// ─── SOLARKITS: SEO Management Panel & SSR Blogs ───
 const seoRouter = require('./modules/admin-panel/seo/routes/seo.route');
+const blogPublicRouter = require('./modules/admin-panel/seo/routes/blog.public.route');
+const blogController = require('./modules/admin-panel/seo/controllers/seo.blog.controller');
 adminRouter.use('/seo', seoRouter);
 app.use('/api/admin/seo', seoRouter);
 app.use('/seo-api', seoRouter);
 app.use('/api/seo', seoRouter);
+app.use('/api/public/blogs', blogPublicRouter);
+app.use('/api/india/v1/blogs', blogPublicRouter);
+app.use('/api/blogs', blogPublicRouter);
+app.get('/blog-sitemap.xml', blogController.serveBlogSitemapXml);
+app.use('/blog/assets', express.static(path.join(__dirname, 'modules/admin-panel/seo/assets'), { maxAge: '7d' }));
+app.get('/blog', blogController.serveBlogIndexHtml);
+app.get('/blog/:slug', blogController.serveBlogDetailHtml);
 try {
   const { initSeoSyncScheduler } = require('./modules/admin-panel/seo/services/seoSyncScheduler.service');
   initSeoSyncScheduler();

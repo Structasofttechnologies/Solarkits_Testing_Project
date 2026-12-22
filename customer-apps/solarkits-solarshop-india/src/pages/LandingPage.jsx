@@ -6,6 +6,7 @@ import ProductsSection from "./landing/ProductsSection";
 import WhyChooseSection from "./landing/WhyChooseSection";
 import HowItWorks from "./landing/HowItWorks";
 import TestimonialsSection from "./landing/TestimonialsSection";
+import LatestBlogsSection from "./landing/LatestBlogsSection";
 import CtaBanner from "./landing/CtaBanner";
 import FooterSection from "./landing/FooterSection";
 import { getWebsiteLandingContent } from "../services/websiteContentService";
@@ -133,6 +134,9 @@ export default function LandingPage() {
 
       {/* Testimonials — Customer carousel */}
       <TestimonialsSection testimonialsConfig={dynamicContent?.testimonials} />
+
+      {/* Latest Solar Blogs — Dynamic CMS Slider (real anchor links for SEO) */}
+      <LatestBlogsSection />
 
       {/* CTA Banner — Conversion */}
       <CtaBanner ctaConfig={dynamicContent?.cta_banner} />

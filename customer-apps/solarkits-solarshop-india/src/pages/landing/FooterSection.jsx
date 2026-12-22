@@ -228,6 +228,31 @@ export default function FooterSection({ footerConfig }) {
               {link.label}
             </Link>
           ))}
+          <a
+            href="/blog"
+            style={{
+              background: "none",
+              border: "none",
+              color: "rgba(255, 255, 255, 0.7)",
+              fontSize: "0.9rem",
+              fontWeight: 600,
+              cursor: "pointer",
+              transition: "all 0.2s ease",
+              fontFamily: "inherit",
+              padding: "4px 8px",
+              textDecoration: "none",
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.color = "#fbbf24";
+              e.currentTarget.style.transform = "translateY(-1px)";
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.color = "rgba(255, 255, 255, 0.7)";
+              e.currentTarget.style.transform = "translateY(0)";
+            }}
+          >
+            Solar Blog &amp; Guides
+          </a>
         </div>
 
         {/* Social Icons Bar (URLs to be wired when social pages are live) */}
