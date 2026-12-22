@@ -43,6 +43,7 @@ export default function WhatsAppTemplatesPage() {
   const [platformProfile, setPlatformProfile] = useState(null);
   const [purposeFilter, setPurposeFilter] = useState('');
   const [subHeadingFilter, setSubHeadingFilter] = useState('');
+  const [languageFilter, setLanguageFilter] = useState('');
   const [autoFillOnSwitch, setAutoFillOnSwitch] = useState(true);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -116,10 +117,16 @@ export default function WhatsAppTemplatesPage() {
     ])
   );
 
+  const regionLabelMap = Object.fromEntries(REGION_LANGUAGES.map((rl) => [rl.code, rl.label]));
+  const languageOptions = Array.from(
+    new Set(templates.map((t) => t.language || 'en_US').filter(Boolean))
+  );
+
   const filteredTemplates = templates.filter((t) => {
     const okP = !purposeFilter || t.purpose === purposeFilter;
     const okS = !subHeadingFilter || t.sub_heading === subHeadingFilter;
-    return okP && okS;
+    const okL = !languageFilter || (t.language || 'en_US') === languageFilter;
+    return okP && okS && okL;
   });
 
   const curr = filteredTemplates[selectedIdx] || filteredTemplates[0] || null;
@@ -534,7 +541,7 @@ export default function WhatsAppTemplatesPage() {
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
           <div className="lg:col-span-7 space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-2">
               <select
                 value={purposeFilter}
                 onChange={(e) => { setPurposeFilter(e.target.value); setSelectedIdx(0); }}
@@ -553,6 +560,18 @@ export default function WhatsAppTemplatesPage() {
                 <option value="">All Sub-Headings</option>
                 {subHeadingOptions.map((sh) => (
                   <option key={sh} value={sh}>{sh}</option>
+                ))}
+              </select>
+              <select
+                value={languageFilter}
+                onChange={(e) => { setLanguageFilter(e.target.value); setSelectedIdx(0); }}
+                className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold cursor-pointer"
+              >
+                <option value="">All Languages ({templates.length})</option>
+                {languageOptions.map((code) => (
+                  <option key={code} value={code}>
+                    {regionLabelMap[code] ? `${regionLabelMap[code]} (${code})` : code}
+                  </option>
                 ))}
               </select>
               <input

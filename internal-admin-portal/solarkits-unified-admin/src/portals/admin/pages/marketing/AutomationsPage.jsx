@@ -34,7 +34,7 @@ export default function AutomationsPage() {
   const [automations, setAutomations] = useState([]);
   const [automationCampaigns, setAutomationCampaigns] = useState([]);
   const [expandedCampId, setExpandedCampId] = useState(null);
-  const [showGlobalRules, setShowGlobalRules] = useState(false);
+  const [showGlobalRules, setShowGlobalRules] = useState(true);
   const [filters, setFilters] = useState({
     search: '',
     status: 'all',
@@ -373,11 +373,10 @@ export default function AutomationsPage() {
                                   key={sIdx}
                                   type="button"
                                   onClick={() => handleSelectFunnelStage(camp._id, { ...st, stage_order: st.stage_order || sIdx + 1 })}
-                                  className={`w-full flex items-center gap-3 p-1.5 rounded-xl transition cursor-pointer text-left ${
-                                    isSelected
-                                      ? 'ring-2 ring-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40'
-                                      : 'hover:bg-slate-100 dark:hover:bg-slate-800/60'
-                                  }`}
+                                  className={`w-full flex items-center gap-3 p-1.5 rounded-xl transition cursor-pointer text-left ${isSelected
+                                    ? 'ring-2 ring-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40'
+                                    : 'hover:bg-slate-100 dark:hover:bg-slate-800/60'
+                                    }`}
                                 >
                                   <div className="w-40 shrink-0">
                                     <svg viewBox="0 0 200 44" className="w-full h-10 drop-shadow-xs">
@@ -450,13 +449,12 @@ export default function AutomationsPage() {
                                         <span className="px-2 py-0.5 rounded-full font-bold bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
                                           Step {epc.current_step}
                                         </span>
-                                        <span className={`px-2 py-0.5 rounded-full font-bold uppercase ${
-                                          epc.goal_completed_at || epc.converted_at
-                                            ? 'bg-emerald-100 text-emerald-700'
-                                            : epc.clicked_at
+                                        <span className={`px-2 py-0.5 rounded-full font-bold uppercase ${epc.goal_completed_at || epc.converted_at
+                                          ? 'bg-emerald-100 text-emerald-700'
+                                          : epc.clicked_at
                                             ? 'bg-blue-100 text-blue-700'
                                             : 'bg-amber-100 text-amber-700'
-                                        }`}>
+                                          }`}>
                                           {epc.goal_completed_at || epc.converted_at ? 'Converted' : epc.clicked_at ? 'Clicked' : epc.opened_at ? 'Opened' : epc.status}
                                         </span>
                                       </div>
@@ -503,19 +501,51 @@ export default function AutomationsPage() {
       {/* Global Trigger Rules (Collapsible) */}
       {showGlobalRules && (
         <div className="space-y-4 pt-2 border-t border-slate-200 dark:border-slate-700">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-extrabold text-slate-800 dark:text-white">Global Event Trigger Rules</h2>
-            <button
-              disabled={saving}
-              onClick={async () => {
-                setSaving(true);
-                try { await saveMarketingAutomations(automations); } finally { setSaving(false); }
-              }}
-              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-2 cursor-pointer disabled:opacity-50"
-            >
-              <FaCheckCircle />
-              <span>{saving ? 'Saving...' : 'Sync Rules to DB'}</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingRule({
+                  __isNew: true,
+                  rule_id: `custom_journey_${Date.now()}`,
+                  title: '',
+                  description: '',
+                  delay: 'Instant — 2 min',
+                  channel: 'Email + WhatsApp',
+                  goal_event: 'order_completed',
+                  is_active: true,
+                  status: 'ACTIVE',
+                  steps: [
+                    {
+                      step_order: 2,
+                      step_name: 'Follow-Up Reminder',
+                      delay_value: 2,
+                      delay_unit: 'minutes',
+                      delay_minutes: 2,
+                      channel: 'both',
+                      required_previous_step_event: 'cta_clicked',
+                      is_enabled: true
+                    }
+                  ]
+                })}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <FaPlus />
+                <span>New Automation Journey</span>
+              </button>
+              <button
+                disabled={saving}
+                onClick={async () => {
+                  setSaving(true);
+                  try { await saveMarketingAutomations(automations); } finally { setSaving(false); }
+                }}
+                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                <FaCheckCircle />
+                <span>{saving ? 'Saving...' : 'Sync Rules to DB'}</span>
+              </button>
+            </div>
           </div>
           {automations.map((item, idx) => {
             const ruleId = getRuleId(item) || idx;
@@ -547,6 +577,52 @@ export default function AutomationsPage() {
 
                     <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">{item.title}</h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">{item.description}</p>
+
+                    {Array.isArray(item.steps) && item.steps.length > 0 && (
+                      <div className="pt-2 space-y-1.5">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Follow-Up Steps (Tick to include in Campaign):
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                          {item.steps.map((st, sIdx) => {
+                            const isEnabled = st.is_enabled !== false;
+                            return (
+                              <label
+                                key={sIdx}
+                                className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs cursor-pointer transition ${isEnabled
+                                    ? 'bg-emerald-50/60 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800 text-slate-800 dark:text-slate-100'
+                                    : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-400 line-through'
+                                  }`}
+                              >
+                                <span className="flex items-center gap-2 font-semibold">
+                                  <input
+                                    type="checkbox"
+                                    checked={isEnabled}
+                                    onChange={async () => {
+                                      const next = automations.map((a) => {
+                                        if (getRuleId(a) !== ruleId) return a;
+                                        const nextSteps = (a.steps || []).map((x, xi) =>
+                                          xi === sIdx ? { ...x, is_enabled: !isEnabled } : x
+                                        );
+                                        return { ...a, steps: nextSteps };
+                                      });
+                                      setAutomations(next);
+                                      setSaving(true);
+                                      try { await saveMarketingAutomations(next); } finally { setSaving(false); }
+                                    }}
+                                    className="accent-emerald-600"
+                                  />
+                                  Step {st.step_order}: {st.step_name}
+                                </span>
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0">
+                                  {st.delay_value} {st.delay_unit} • {(st.channel || 'both').toUpperCase()}
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex flex-row lg:flex-col items-center lg:items-end justify-between gap-4 shrink-0 pt-3 lg:pt-0 border-t lg:border-t-0 border-slate-100 dark:border-slate-800">
@@ -578,11 +654,27 @@ export default function AutomationsPage() {
                         )}
                       </button>
                       <button
-                        onClick={() => setEditingRule({ ...item })}
+                        onClick={() => setEditingRule({
+                          ...item,
+                          steps: Array.isArray(item.steps) ? item.steps.map((s) => ({ ...s })) : []
+                        })}
                         className="p-2 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 text-slate-600 dark:text-slate-200 text-xs cursor-pointer"
-                        title="Edit Rule"
+                        title="Edit Journey & Steps"
                       >
                         <FaEdit />
+                      </button>
+                      <button
+                        onClick={async () => {
+                          if (!window.confirm(`Delete "${item.title}"?`)) return;
+                          const next = automations.filter((a) => getRuleId(a) !== ruleId);
+                          setAutomations(next);
+                          setSaving(true);
+                          try { await saveMarketingAutomations(next); } finally { setSaving(false); }
+                        }}
+                        className="p-2 rounded-lg bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 text-rose-600 text-xs cursor-pointer"
+                        title="Delete Journey"
+                      >
+                        ✕
                       </button>
                     </div>
                   </div>
@@ -593,19 +685,22 @@ export default function AutomationsPage() {
         </div>
       )}
 
-      {/* Edit Global Rule Modal */}
+      {/* Create / Edit Global Journey & Steps Modal */}
       {editingRule && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
-          <div className="bg-white dark:bg-slate-800 w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl p-6 space-y-4">
+          <div className="bg-white dark:bg-slate-800 w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 pb-3">
-              <h3 className="font-bold text-base">Edit Automation Rule</h3>
+              <h3 className="font-bold text-base">
+                {editingRule.__isNew ? 'Create New Automation Journey' : 'Edit Automation Journey & Timing'}
+              </h3>
               <button onClick={() => setEditingRule(null)} className="text-slate-400 cursor-pointer">✕</button>
             </div>
             <div className="space-y-3 text-xs">
               <div>
-                <label className="block font-bold mb-1">Rule Title</label>
+                <label className="block font-bold mb-1">Journey Title *</label>
                 <input
                   type="text"
+                  placeholder="e.g. 5. Monsoon Solar Drive"
                   value={editingRule.title || ''}
                   onChange={(e) => setEditingRule({ ...editingRule, title: e.target.value })}
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent"
@@ -615,30 +710,179 @@ export default function AutomationsPage() {
                 <label className="block font-bold mb-1">Description</label>
                 <textarea
                   rows={2}
+                  placeholder="Describe this automation journey..."
                   value={editingRule.description || ''}
                   onChange={(e) => setEditingRule({ ...editingRule, description: e.target.value })}
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block font-bold mb-1">Delay</label>
+                  <label className="block font-bold mb-1">Timing Summary Badge</label>
                   <input
                     type="text"
+                    placeholder="e.g. Day 0 → 2m → 5m"
                     value={editingRule.delay || ''}
                     onChange={(e) => setEditingRule({ ...editingRule, delay: e.target.value })}
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent"
                   />
                 </div>
                 <div>
-                  <label className="block font-bold mb-1">Channel</label>
+                  <label className="block font-bold mb-1">Channel Label</label>
                   <input
                     type="text"
+                    placeholder="e.g. Email + WhatsApp"
                     value={editingRule.channel || ''}
                     onChange={(e) => setEditingRule({ ...editingRule, channel: e.target.value })}
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent"
                   />
                 </div>
+                <div>
+                  <label className="block font-bold mb-1">Goal Event (Stop on Goal)</label>
+                  <select
+                    value={editingRule.goal_event || 'order_completed'}
+                    onChange={(e) => setEditingRule({ ...editingRule, goal_event: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900"
+                  >
+                    <option value="order_completed">order_completed</option>
+                    <option value="kyc_completed">kyc_completed</option>
+                    <option value="cart_recovered">cart_recovered</option>
+                    <option value="cta_clicked">cta_clicked</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Dynamic Follow-Up Steps Builder */}
+              <div className="pt-2 border-t border-slate-200 dark:border-slate-700 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-slate-700 dark:text-slate-200">
+                    Follow-Up Steps ({(editingRule.steps || []).length}) — Set Minutes / Hours / Days
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const prevSteps = editingRule.steps || [];
+                      const nextOrd = prevSteps.length + 2;
+                      setEditingRule({
+                        ...editingRule,
+                        steps: [
+                          ...prevSteps,
+                          {
+                            step_order: nextOrd,
+                            step_name: `Step ${nextOrd} Follow-Up`,
+                            delay_value: 2,
+                            delay_unit: 'minutes',
+                            delay_minutes: 2,
+                            channel: 'both',
+                            required_previous_step_event: 'cta_clicked',
+                            is_enabled: true
+                          }
+                        ]
+                      });
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold cursor-pointer hover:bg-emerald-100"
+                  >
+                    + Add Step
+                  </button>
+                </div>
+
+                {(editingRule.steps || []).map((st, sIdx) => (
+                  <div key={sIdx} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-[11px] text-indigo-600">Step {sIdx + 2}</span>
+                      <div className="flex items-center gap-3">
+                        <label className="flex items-center gap-1 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={st.is_enabled !== false}
+                            onChange={(e) => {
+                              const nextSteps = (editingRule.steps || []).map((x, xi) =>
+                                xi === sIdx ? { ...x, is_enabled: e.target.checked } : x
+                              );
+                              setEditingRule({ ...editingRule, steps: nextSteps });
+                            }}
+                          />
+                          <span>Enabled</span>
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextSteps = (editingRule.steps || [])
+                              .filter((_, xi) => xi !== sIdx)
+                              .map((x, xi) => ({ ...x, step_order: xi + 2 }));
+                            setEditingRule({ ...editingRule, steps: nextSteps });
+                          }}
+                          className="text-rose-600 font-bold cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                      <input
+                        type="text"
+                        placeholder="Step name"
+                        value={st.step_name || ''}
+                        onChange={(e) => {
+                          const nextSteps = (editingRule.steps || []).map((x, xi) =>
+                            xi === sIdx ? { ...x, step_name: e.target.value } : x
+                          );
+                          setEditingRule({ ...editingRule, steps: nextSteps });
+                        }}
+                        className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800"
+                      />
+                      <div className="flex gap-1">
+                        <input
+                          type="number"
+                          min={0}
+                          value={st.delay_value ?? 0}
+                          onChange={(e) => {
+                            const val = Math.max(0, Number(e.target.value || 0));
+                            const unit = st.delay_unit || 'hours';
+                            const mult = unit === 'days' ? 1440 : unit === 'hours' ? 60 : 1;
+                            const nextSteps = (editingRule.steps || []).map((x, xi) =>
+                              xi === sIdx ? { ...x, delay_value: val, delay_minutes: val * mult } : x
+                            );
+                            setEditingRule({ ...editingRule, steps: nextSteps });
+                          }}
+                          className="w-16 px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800"
+                        />
+                        <select
+                          value={st.delay_unit || 'hours'}
+                          onChange={(e) => {
+                            const unit = e.target.value;
+                            const val = Number(st.delay_value ?? 0);
+                            const mult = unit === 'days' ? 1440 : unit === 'hours' ? 60 : 1;
+                            const nextSteps = (editingRule.steps || []).map((x, xi) =>
+                              xi === sIdx ? { ...x, delay_unit: unit, delay_minutes: val * mult } : x
+                            );
+                            setEditingRule({ ...editingRule, steps: nextSteps });
+                          }}
+                          className="flex-1 px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800"
+                        >
+                          <option value="minutes">minutes</option>
+                          <option value="hours">hours</option>
+                          <option value="days">days</option>
+                        </select>
+                      </div>
+                      <select
+                        value={st.channel || 'both'}
+                        onChange={(e) => {
+                          const nextSteps = (editingRule.steps || []).map((x, xi) =>
+                            xi === sIdx ? { ...x, channel: e.target.value } : x
+                          );
+                          setEditingRule({ ...editingRule, steps: nextSteps });
+                        }}
+                        className="px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800"
+                      >
+                        <option value="both">BOTH (Email + WA)</option>
+                        <option value="email">EMAIL</option>
+                        <option value="whatsapp">WHATSAPP</option>
+                      </select>
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
             <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-700">
@@ -647,8 +891,20 @@ export default function AutomationsPage() {
               </button>
               <button
                 onClick={async () => {
-                  const id = getRuleId(editingRule);
-                  const next = automations.map((a) => (getRuleId(a) === id ? editingRule : a));
+                  if (!String(editingRule.title || '').trim()) return;
+                  const cleanRule = { ...editingRule };
+                  const isNew = Boolean(cleanRule.__isNew);
+                  delete cleanRule.__isNew;
+                  cleanRule.steps = (cleanRule.steps || []).map((s, idx) => {
+                    const unit = s.delay_unit || 'hours';
+                    const val = Math.max(0, Number(s.delay_value ?? 0));
+                    const mult = unit === 'days' ? 1440 : unit === 'hours' ? 60 : 1;
+                    return { ...s, step_order: idx + 2, delay_value: val, delay_unit: unit, delay_minutes: val * mult };
+                  });
+                  const id = getRuleId(cleanRule);
+                  const next = isNew
+                    ? [...automations, cleanRule]
+                    : automations.map((a) => (getRuleId(a) === id ? cleanRule : a));
                   setAutomations(next);
                   setEditingRule(null);
                   setSaving(true);
@@ -656,7 +912,7 @@ export default function AutomationsPage() {
                 }}
                 className="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-bold cursor-pointer"
               >
-                Save Rule
+                {editingRule.__isNew ? 'Create Journey' : 'Save Changes'}
               </button>
             </div>
           </div>

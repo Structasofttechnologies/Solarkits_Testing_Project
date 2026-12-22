@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import axios from "axios";
 import { authHeaderObj } from "../../app/authHeader";
@@ -62,6 +62,7 @@ export default function WarehouseTrialKitPage() {
   const [orders, setOrders] = useState([]);
   const [procurements, setProcurements] = useState([]);
   const [loading, setLoading] = useState(true);
+  const fetchSeqRef = useRef(0);
   const [activeTab, setActiveTab] = useState("orders"); // 'orders' | 'stock' | 'procurements'
   const [orderFilterTab, setOrderFilterTab] = useState("all"); // 'all' | 'ready' | 'out_for_delivery' | 'delivered'
   const [searchTerm, setSearchTerm] = useState("");
@@ -584,6 +585,7 @@ export default function WarehouseTrialKitPage() {
   }, [filteredStockList, warehouseFilter]);
 
   const fetchData = useCallback(async (silent = false) => {
+    const reqSeq = ++fetchSeqRef.current;
     try {
       if (!silent) {
         setLoading(true);
@@ -595,6 +597,7 @@ export default function WarehouseTrialKitPage() {
         axios.get(`${BASE_URL}/procurement/list?limit=100`, { headers: authHeaderObj() }).catch(() => ({ data: { success: false, data: [] } }))
       ]);
 
+      if (reqSeq !== fetchSeqRef.current) return;
       if (stockRes.data?.success) {
         setStockList(stockRes.data.data || []);
         setWarehouses(stockRes.data.warehouses || []);
@@ -602,9 +605,11 @@ export default function WarehouseTrialKitPage() {
       if (ordersRes.data?.success) setOrders(ordersRes.data.data || []);
       if (procRes.data?.success) setProcurements(procRes.data.data || []);
     } catch (err) {
-      if (!silent) setError(err.response?.data?.message || "Failed to load warehouse trial kit data.");
+      if (reqSeq === fetchSeqRef.current && !silent) {
+        setError(err.response?.data?.message || "Failed to load warehouse trial kit data.");
+      }
     } finally {
-      if (!silent) setLoading(false);
+      if (reqSeq === fetchSeqRef.current && !silent) setLoading(false);
     }
   }, []);
 
@@ -673,10 +678,36 @@ export default function WarehouseTrialKitPage() {
       });
 
       if (res.data?.success) {
+        const targetOrder = dispatchTarget.order;
+        const isGroupDispatch = Boolean(dispatchTarget.isGroup && targetOrder?.group_id);
+        fetchSeqRef.current += 1;
+        setOrders((prev) =>
+          prev.map((row) => {
+            const matched = isGroupDispatch
+              ? row.group_id === targetOrder.group_id
+              : row._id === targetOrder._id;
+            if (!matched) return row;
+            return {
+              ...row,
+              order_status: "out_for_delivery",
+              delivery_details: {
+                ...(row.delivery_details || {}),
+                courier_name: dispatchForm.courier_name,
+                vehicle_number: dispatchForm.vehicle_number,
+                driver_name: dispatchForm.driver_name,
+                driver_phone: dispatchForm.driver_phone,
+                tracking_number: res.data.tracking_number || dispatchForm.tracking_number,
+                tracking_url: dispatchForm.tracking_url,
+                delivery_notes: dispatchForm.delivery_notes,
+                dispatched_at: new Date().toISOString()
+              }
+            };
+          })
+        );
         setSuccess(res.data.message || "Order(s) marked Out for Delivery!");
         setShowDispatchModal(false);
         setDispatchTarget(null);
-        fetchData();
+        await fetchData(true);
       }
     } catch (err) {
       setError(err.response?.data?.message || "Failed to initiate Out for Delivery.");
@@ -714,10 +745,30 @@ export default function WarehouseTrialKitPage() {
       });
 
       if (res.data?.success) {
+        const targetOrder = deliveredTarget.order;
+        const isGroupDelivery = Boolean(deliveredTarget.isGroup && targetOrder?.group_id);
+        fetchSeqRef.current += 1;
+        setOrders((prev) =>
+          prev.map((row) => {
+            const matched = isGroupDelivery
+              ? row.group_id === targetOrder.group_id
+              : row._id === targetOrder._id;
+            if (!matched) return row;
+            return {
+              ...row,
+              order_status: "delivered",
+              delivery_details: {
+                ...(row.delivery_details || {}),
+                delivered_at: new Date().toISOString(),
+                delivery_notes: deliveredNotes
+              }
+            };
+          })
+        );
         setSuccess(res.data.message || "Order marked Delivered!");
         setShowDeliveredModal(false);
         setDeliveredTarget(null);
-        fetchData();
+        await fetchData(true);
       }
     } catch (err) {
       setError(err.response?.data?.message || "Failed to mark delivered.");

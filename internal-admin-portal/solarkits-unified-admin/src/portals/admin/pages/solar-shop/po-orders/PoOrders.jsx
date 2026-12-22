@@ -785,21 +785,42 @@ export default function PoOrders({ moduleUniqueId }) {
 
                   {/* Token Deposit */}
                   <td className="px-5 py-4 whitespace-nowrap">
-                    {order.token_amount_paise > 0 ? (
-                      <div>
-                        <div className="font-black text-emerald-600 dark:text-emerald-400 text-xs">
-                          ₹{Math.round(order.token_amount_paise / 100).toLocaleString("en-IN")}
+                    {order.token_amount_paise > 0 ? (() => {
+                      const tokenINR = Math.round(order.token_amount_paise / 100);
+                      const bookedQty = Number(order.total_booked_quantity || order.total_quantity || order.items?.[0]?.quantity || 0);
+                      const fulfilledQty = Number(order.fulfilled_quantity || 0);
+                      const remainingQty = order.remaining_quantity != null ? Number(order.remaining_quantity) : Math.max(0, bookedQty - fulfilledQty);
+                      const perKitINR = bookedQty > 0 ? Math.round(tokenINR / bookedQty) : 0;
+                      const appliedPenINR = Math.round((order.applicable_penalty_paise || 0) / 100);
+                      const livePenINR = appliedPenINR > 0 ? appliedPenINR : Math.min(tokenINR, remainingQty * perKitINR);
+                      return (
+                        <div className="space-y-0.5">
+                          <div className="font-black text-emerald-600 dark:text-emerald-400 text-xs">
+                            ₹{tokenINR.toLocaleString("en-IN")}
+                          </div>
+                          {perKitINR > 0 && (
+                            <div className="text-[10px] font-semibold text-text-muted">
+                              ₹{perKitINR.toLocaleString("en-IN")}/kit •{" "}
+                              {remainingQty === 0 ? (
+                                <span className="text-emerald-600 font-bold">₹0 Pen</span>
+                              ) : (
+                                <span className="text-rose-600 font-bold">
+                                  {appliedPenINR > 0 ? "Pen:" : "Risk:"} ₹{livePenINR.toLocaleString("en-IN")}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          <span className={`inline-flex items-center px-1.5 py-0.2 rounded text-[9px] font-black ${order.token_payment_status === "ADJUSTED"
+                              ? "bg-blue-100 text-blue-800"
+                              : order.token_payment_status === "PAID"
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-amber-100 text-amber-800"
+                            }`}>
+                            {order.token_payment_status || "PENDING"}
+                          </span>
                         </div>
-                        <span className={`inline-flex items-center px-1.5 py-0.2 rounded text-[9px] font-black ${order.token_payment_status === "ADJUSTED"
-                            ? "bg-blue-100 text-blue-800"
-                            : order.token_payment_status === "PAID"
-                              ? "bg-emerald-100 text-emerald-800"
-                              : "bg-amber-100 text-amber-800"
-                          }`}>
-                          {order.token_payment_status || "PENDING"}
-                        </span>
-                      </div>
-                    ) : order.token_adjusted_paise > 0 ? (
+                      );
+                    })() : order.token_adjusted_paise > 0 ? (
                       <div>
                         <div className="font-black text-emerald-600 text-xs">
                           -₹{Math.round(order.token_adjusted_paise / 100).toLocaleString("en-IN")}
@@ -1394,17 +1415,28 @@ export default function PoOrders({ moduleUniqueId }) {
                 const daysLeft = expiryDate
                   ? Math.ceil((new Date(expiryDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24))
                   : null;
+                const createdMs = new Date(selectedOrder.created_at || selectedOrder.createdAt || Date.now()).getTime();
+                const daysElapsed = Math.max(0, Math.floor((Date.now() - createdMs) / (1000 * 60 * 60 * 24)));
                 const tokenPaid = (selectedOrder.token_amount_paise || 0) / 100;
                 const tokenAdjusted = (selectedOrder.token_adjusted_total_paise || selectedOrder.token_adjusted_paise || 0) / 100;
-                const escrowBal = (selectedOrder.token_balance_paise || (selectedOrder.token_amount_paise - (selectedOrder.token_adjusted_total_paise || selectedOrder.token_adjusted_paise || 0))) / 100;
-                const penaltyAmt = (selectedOrder.applicable_penalty_paise || 0) / 100;
-                const refundableToken = (selectedOrder.refundable_token_paise || 0) / 100;
+                const escrowBal = Math.max(0, (selectedOrder.token_balance_paise || (selectedOrder.token_amount_paise - (selectedOrder.token_adjusted_total_paise || selectedOrder.token_adjusted_paise || 0))) / 100);
+                const bookedQty = Number(selectedOrder.total_booked_quantity || selectedOrder.total_quantity || selectedOrder.items?.[0]?.quantity || 0);
+                const fulfilledQty = Number(selectedOrder.fulfilled_quantity || 0);
+                const remainingQty = selectedOrder.remaining_quantity != null ? Number(selectedOrder.remaining_quantity) : Math.max(0, bookedQty - fulfilledQty);
+                const perKitToken = bookedQty > 0 ? Math.round(tokenPaid / bookedQty) : 0;
+                const liveProRataPenalty = remainingQty * perKitToken;
+                const penaltyAmt = (selectedOrder.applicable_penalty_paise || 0) > 0
+                  ? (selectedOrder.applicable_penalty_paise || 0) / 100
+                  : Math.min(escrowBal, liveProRataPenalty);
+                const refundableToken = (selectedOrder.refundable_token_paise || 0) > 0
+                  ? (selectedOrder.refundable_token_paise || 0) / 100
+                  : Math.max(0, escrowBal - penaltyAmt);
 
                 return (
                   <div className="p-4 rounded-2xl bg-surface-hover/50 border-2 border-border/80 space-y-3">
                     <div className="flex items-center justify-between border-b border-border/60 pb-2">
                       <span className="font-black text-text-primary uppercase tracking-wider text-[11px] flex items-center gap-1.5">
-                        <FaClock className="text-primary" /> PO Validity, Escrow & Expiry Penalty Lifecycle
+                        <FaClock className="text-primary" /> PO Validity, Escrow &amp; Pro-Rata Penalty Lifecycle
                       </span>
                       <span className={`px-2 py-0.2 rounded text-[9px] font-black uppercase ${selectedOrder.settlement_status === "REFUNDED"
                           ? "bg-emerald-100 text-emerald-800"
@@ -1418,10 +1450,11 @@ export default function PoOrders({ moduleUniqueId }) {
 
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
                       <div className="p-2.5 rounded-xl bg-surface border border-border">
-                        <span className="text-[10px] text-text-muted block">Expiry Date</span>
-                        <strong className="text-text-primary text-[11px]">
+                        <span className="text-[10px] text-text-muted block">Expiry &amp; Days</span>
+                        <strong className="text-text-primary text-[11px] block">
                           {expiryDate ? new Date(expiryDate).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "30 Days SLA"}
                         </strong>
+                        <span className="text-[9px] font-semibold text-text-muted">Day {daysElapsed} elapsed</span>
                       </div>
                       <div className="p-2.5 rounded-xl bg-surface border border-border">
                         <span className="text-[10px] text-text-muted block">Days to Expiry</span>
@@ -1435,18 +1468,44 @@ export default function PoOrders({ moduleUniqueId }) {
                         </strong>
                       </div>
                       <div className="p-2.5 rounded-xl bg-surface border border-border">
-                        <span className="text-[10px] text-text-muted block">Escrow Balance</span>
-                        <strong className="text-text-primary text-[11px]">
-                          ₹{Math.max(0, Math.round(escrowBal)).toLocaleString("en-IN")}
+                        <span className="text-[10px] text-text-muted block">Per-Kit Token (Pro-Rata)</span>
+                        <strong className="text-indigo-600 dark:text-indigo-400 text-[11px] block">
+                          ₹{perKitToken.toLocaleString("en-IN")} / kit
                         </strong>
+                        <span className="text-[9px] text-text-muted">
+                          ₹{Math.round(tokenPaid).toLocaleString("en-IN")} ÷ {bookedQty} kits
+                        </span>
                       </div>
                       <div className="p-2.5 rounded-xl bg-surface border border-border">
-                        <span className="text-[10px] text-text-muted block">Applicable Penalty</span>
-                        <strong className={`text-[11px] ${penaltyAmt > 0 ? "text-red-600" : "text-emerald-600"}`}>
+                        <span className="text-[10px] text-text-muted block">
+                          {(selectedOrder.applicable_penalty_paise || 0) > 0 ? "Applied Penalty" : "Live At-Risk Penalty"}
+                        </span>
+                        <strong className={`text-[11px] block ${penaltyAmt > 0 ? "text-red-600" : "text-emerald-600"}`}>
                           {penaltyAmt > 0 ? `-₹${Math.round(penaltyAmt).toLocaleString("en-IN")}` : "₹0"}
                         </strong>
+                        <span className="text-[9px] text-text-muted">
+                          {remainingQty === 0
+                            ? "100% Fulfilled ✓"
+                            : `${remainingQty} unpurchased × ₹${perKitToken.toLocaleString("en-IN")}`}
+                        </span>
                       </div>
                     </div>
+
+                    {tokenPaid > 0 && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-surface border border-border text-[11px]">
+                        <span className="text-text-muted">
+                          Escrow Balance: <strong className="text-text-primary">₹{Math.round(escrowBal).toLocaleString("en-IN")}</strong>
+                          {fulfilledQty > 0 && remainingQty > 0 && (
+                            <span className="ml-2 text-emerald-600 font-semibold">
+                              (Penalty reduced by ₹{(fulfilledQty * perKitToken).toLocaleString("en-IN")} for {fulfilledQty} lifted kits)
+                            </span>
+                          )}
+                        </span>
+                        <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                          Est. Refundable Token: ₹{Math.round(refundableToken).toLocaleString("en-IN")}
+                        </span>
+                      </div>
+                    )}
 
                     <div className="p-2.5 rounded-xl bg-surface border border-border/80 flex items-center justify-between text-[11px]">
                       <div>

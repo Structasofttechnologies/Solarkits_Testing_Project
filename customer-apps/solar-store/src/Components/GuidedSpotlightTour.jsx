@@ -2,8 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useSelector } from "react-redux";
 import { FiArrowLeft, FiArrowRight, FiCheck, FiCompass, FiHelpCircle, FiX } from "react-icons/fi";
+import { useLanguage } from "../i18n/LanguageContext";
 
-export function TourTriggerButton({ onClick, label = "Guide", className = "", variant = "default" }) {
+export function TourTriggerButton({ onClick, label, className = "", variant = "default" }) {
+  const { t } = useLanguage();
+  const resolvedLabel = label || t("guide_btn");
   const styles =
     variant === "banner"
       ? "bg-white/15 hover:bg-white/25 text-white border border-white/25"
@@ -17,7 +20,7 @@ export function TourTriggerButton({ onClick, label = "Guide", className = "", va
       title="Show step-by-step screen guide"
     >
       <FiHelpCircle className="w-3.5 h-3.5 shrink-0" />
-      <span>{label}</span>
+      <span>{resolvedLabel}</span>
     </button>
   );
 }
@@ -38,6 +41,7 @@ export default function GuidedSpotlightTour({
   ready = true,
 }) {
   const { user } = useSelector((state) => state.auth_slice || {});
+  const { t } = useLanguage();
   const uid = user?._id || user?.id || user?.account_id || "guest";
   const storageKey = `epc_tour_${tourId}_done_${uid}`;
 
@@ -123,8 +127,8 @@ export default function GuidedSpotlightTour({
     let cancelled = false;
     const timer = setTimeout(() => {
       if (cancelled) return;
-      // Don't pop over any already-open dialog or active tour
-      if (document.querySelector('[role="dialog"], [data-active-tour="true"], .fixed.inset-0.z-50')) {
+      // Don't pop over any already-open dialog, bulk inquiry popup, or active tour
+      if (document.querySelector('[role="dialog"], [aria-modal="true"], [data-active-tour="true"], [data-bulk-lead-popup="true"], .fixed.inset-0.z-50')) {
         return;
       }
       const visible = resolveVisibleSteps();
@@ -191,6 +195,14 @@ export default function GuidedSpotlightTour({
       window.removeEventListener("scroll", measure, true);
     };
   }, [isOpen, currentStep]);
+
+  // Dismiss cleanly without marking completed if a full-screen modal opens while tour is active
+  useEffect(() => {
+    if (!isOpen) return;
+    const onModalOpened = () => closeTour(false);
+    window.addEventListener("sk:modal_opened", onModalOpened);
+    return () => window.removeEventListener("sk:modal_opened", onModalOpened);
+  }, [isOpen, closeTour]);
 
   // Keyboard navigation
   useEffect(() => {
@@ -347,8 +359,12 @@ export default function GuidedSpotlightTour({
         </div>
 
         <div className="space-y-1">
-          <h4 className="text-sm font-black text-text-primary leading-snug">{currentStep.title}</h4>
-          <p className="text-xs text-text-secondary leading-relaxed">{currentStep.body}</p>
+          <h4 className="text-sm font-black text-text-primary leading-snug">
+            {currentStep.titleKey ? t(currentStep.titleKey) : currentStep.title}
+          </h4>
+          <p className="text-xs text-text-secondary leading-relaxed">
+            {currentStep.bodyKey ? t(currentStep.bodyKey) : currentStep.body}
+          </p>
         </div>
 
         {/* Dots + Controls */}
@@ -371,7 +387,7 @@ export default function GuidedSpotlightTour({
                 onClick={() => closeTour(true)}
                 className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-text-secondary hover:bg-surface-hover cursor-pointer"
               >
-                Skip
+                {t("guide_skip")}
               </button>
             ) : (
               <button
@@ -379,7 +395,7 @@ export default function GuidedSpotlightTour({
                 onClick={() => setStepIndex((i) => Math.max(0, i - 1))}
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-border bg-bg hover:bg-surface-hover text-[11px] font-bold text-text-primary cursor-pointer"
               >
-                <FiArrowLeft className="w-3 h-3" /> Back
+                <FiArrowLeft className="w-3 h-3" /> {t("guide_back")}
               </button>
             )}
             <button
@@ -392,11 +408,11 @@ export default function GuidedSpotlightTour({
             >
               {isLast ? (
                 <>
-                  <FiCheck className="w-3 h-3" /> Got it
+                  <FiCheck className="w-3 h-3" /> {t("guide_got_it")}
                 </>
               ) : (
                 <>
-                  Next <FiArrowRight className="w-3 h-3" />
+                  {t("guide_next")} <FiArrowRight className="w-3 h-3" />
                 </>
               )}
             </button>

@@ -1863,6 +1863,52 @@ async function updateEpcOrderDispatch({
   return order;
 }
 
+async function syncTrialKitOrderFromEpcStage(order, newStatus, extra = {}) {
+  if (!order?.order_number) return;
+  const isTrial = Boolean(
+    order.is_trial_order ||
+    (Array.isArray(order.items) && order.items.some((it) => it?.is_trial_kit))
+  );
+  if (!isTrial) return;
+
+  try {
+    const tkOrder = await TrialKitOrder.findOne({ order_number: order.order_number });
+    if (!tkOrder || tkOrder.order_status === 'cancelled') return;
+
+    if (newStatus === 'delivered') {
+      tkOrder.order_status = 'delivered';
+      tkOrder.delivery_details = tkOrder.delivery_details || {};
+      tkOrder.delivery_details.delivered_at = tkOrder.delivery_details.delivered_at || extra.delivered_at || order.delivered_at || new Date();
+      if (extra.delivered_by) tkOrder.delivery_details.delivered_by = extra.delivered_by;
+
+      tkOrder.feedback = tkOrder.feedback || {};
+      if (tkOrder.feedback.feedback_status !== 'submitted') {
+        tkOrder.feedback.feedback_status = 'pending';
+        tkOrder.funnel = tkOrder.funnel || {};
+        if (!['feedback_received', 'quotation_generated', 'order_won', 'not_converted'].includes(tkOrder.funnel.current_stage)) {
+          tkOrder.funnel.current_stage = 'feedback_pending';
+          tkOrder.funnel.stage_updated_at = new Date();
+        }
+      }
+      await tkOrder.save();
+    } else if (newStatus === 'dispatched') {
+      if (tkOrder.order_status === 'delivered') return;
+      tkOrder.order_status = 'dispatched';
+      tkOrder.delivery_details = tkOrder.delivery_details || {};
+      const dt = order.dispatch_tracking || {};
+      if (dt.courier_name) tkOrder.delivery_details.courier_name = dt.courier_name;
+      if (dt.tracking_number) tkOrder.delivery_details.tracking_number = dt.tracking_number;
+      if (dt.tracking_url) tkOrder.delivery_details.tracking_url = dt.tracking_url;
+      if (dt.dispatch_notes) tkOrder.delivery_details.delivery_notes = dt.dispatch_notes;
+      tkOrder.delivery_details.dispatched_at = dt.dispatched_at || new Date();
+      if (dt.dispatched_by) tkOrder.delivery_details.dispatched_by = dt.dispatched_by;
+      await tkOrder.save();
+    }
+  } catch (syncErr) {
+    console.warn(`[syncTrialKitOrderFromEpcStage] Could not sync TrialKitOrder for ${order.order_number}:`, syncErr.message);
+  }
+}
+
 /**
  * 6. Complete / Deliver EPC Order
  */
@@ -1873,6 +1919,10 @@ async function markEpcOrderDelivered(order_id, admin_user_id, req = null) {
   order.order_status = 'delivered';
   order.delivered_at = new Date();
   await order.save();
+  await syncTrialKitOrderFromEpcStage(order, 'delivered', {
+    delivered_at: order.delivered_at,
+    delivered_by: (admin_user_id && mongoose.Types.ObjectId.isValid(admin_user_id)) ? admin_user_id : null,
+  });
   syncVersion.bump(['orders', 'notifications']);
 
   await logAudit({
@@ -2222,6 +2272,12 @@ async function updateOrderStage({ order_id, new_status, admin_user_id, dispatch_
 
   order.order_status = new_status;
   await order.save();
+  if (new_status === 'delivered' || new_status === 'dispatched') {
+    await syncTrialKitOrderFromEpcStage(order, new_status, {
+      delivered_at: order.delivered_at,
+      delivered_by: resolvedAdminId,
+    });
+  }
   syncVersion.bump(['orders', 'notifications']);
 
   // Notify Account Manager when order becomes Ready for Dispatch and 2nd payment is still pending

@@ -219,14 +219,14 @@ export default function PoQuoteRequestModal({
                   <span className="w-5 h-5 rounded-full bg-amber-500 text-white text-[10px] font-black flex items-center justify-center shrink-0">1</span>
                   <span className="text-text-secondary leading-snug">
                     <strong className="text-text-primary block">Quote / Trial Kit</strong>
-                    Form submit karein ya pehle Trial Kit order karein.
+                    Submit the form or order a Trial Kit first.
                   </span>
                 </div>
                 <div className="flex items-start gap-2">
                   <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-black flex items-center justify-center shrink-0">2</span>
                   <span className="text-text-secondary leading-snug">
                     <strong className="text-text-primary block">Accept Locked Rate</strong>
-                    Quotations tab me rate review &amp; accept karein.
+                    Review &amp; accept the rate in the Quotations tab.
                   </span>
                 </div>
                 <div className="flex items-start gap-2">

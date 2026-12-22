@@ -35,15 +35,31 @@ const trustMetricSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const automationJourneyStepSchema = new mongoose.Schema(
+  {
+    step_order: { type: Number, required: true },
+    step_name: { type: String, required: true, trim: true },
+    required_previous_step_event: { type: String, trim: true, default: 'cta_clicked' },
+    channel: { type: String, enum: ['email', 'whatsapp', 'both'], default: 'both' },
+    delay_value: { type: Number, default: 24 },
+    delay_unit: { type: String, enum: ['minutes', 'hours', 'days'], default: 'hours' },
+    delay_minutes: { type: Number, default: 1440 },
+    is_enabled: { type: Boolean, default: true }
+  },
+  { _id: false }
+);
+
 const automationRuleSchema = new mongoose.Schema(
   {
     rule_id: { type: String, required: true, trim: true },
     title: { type: String, required: true, trim: true },
     description: { type: String, trim: true, default: '' },
     trigger_event: { type: String, trim: true, default: 'Form Submission Received' },
-    channel: { type: String, trim: true, default: 'WhatsApp Business API' },
+    channel: { type: String, trim: true, default: 'Email + WhatsApp' },
     action: { type: String, trim: true, default: '' },
     delay: { type: String, trim: true, default: 'Instant' },
+    goal_event: { type: String, trim: true, default: 'order_completed' },
+    steps: { type: [automationJourneyStepSchema], default: [] },
     is_active: { type: Boolean, default: true }
   },
   { _id: false }

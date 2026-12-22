@@ -18,23 +18,29 @@ import MapLocationPicker from "@/Components/MapLocationPicker";
 import PoQuoteRequestModal from "@/Components/PoQuoteRequestModal";
 import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 import GuidedSpotlightTour, { TourTriggerButton } from "@/Components/GuidedSpotlightTour";
+import { useLanguage } from "../../i18n/LanguageContext";
 
 const TRACK_STATUS_TOUR_STEPS = [
   {
     selector: '[data-tour="track-status-tabs"]',
     badge: "Step 1 • Tracking Tabs",
+    titleKey: "tour_trk_1_title",
+    bodyKey: "tour_trk_1_body",
     title: "Direct / Trial Kits vs PO Orders",
-    body: "Direct orders aur Trial Kits pehle tab me, aur PO Orders / drawdowns dusre tab me live track karein.",
+    body: "Track Direct orders and Trial Kits in the first tab, and PO Orders / drawdowns live in the second tab.",
   },
   {
     selector: '[data-tour="track-status-content"]',
     badge: "Step 2 • Live Status",
+    titleKey: "tour_trk_2_title",
+    bodyKey: "tour_trk_2_body",
     title: "Order Journey & Trial → PO Quote",
-    body: "Har stage payment se dispatch aur delivery tak yahan live update hoti hai. Trial Kit delivered hone ke baad yahin se Bulk PO Quote bhi request kar sakte hain!",
+    body: "Every stage from payment to dispatch and delivery updates live here. Once a Trial Kit is delivered, you can request a Bulk PO Quote right from here!",
   },
 ];
 
 export default function ProjectOrderStatus() {
+  const { t } = useLanguage();
   const location = useLocation();
   const navigate = useNavigate();
   const { user } = useSelector((state) => state.auth_slice || {});
@@ -1363,7 +1369,7 @@ export default function ProjectOrderStatus() {
                                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-border/60 text-xs">
                                   <div className="flex items-center gap-2 flex-wrap">
                                     <span className="font-extrabold text-text-primary dark:text-white flex items-center gap-1.5">
-                                      <FaRegClock className="text-primary" /> Live 8-Stage Fulfillment Timeline
+                                      <FaRegClock className="text-primary" /> {t("track_timeline_title")}
                                     </span>
                                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/20">
                                       Total SLA: {totalSlaDays} Days
@@ -1801,7 +1807,7 @@ export default function ProjectOrderStatus() {
                                             Scope: {scope}
                                           </span>
                                           <span className="text-xs text-text-secondary">
-                                            Qty: <strong className="text-text-primary font-bold">{itemQty} {scope === "kit" ? "Kit(s)" : "Unit(s)"}</strong>
+                                            Qty: <strong className="text-text-primary font-bold">{itemQty} {scope === "kit" ? (Number(itemQty) === 1 ? "Kit" : "Kits") : (Number(itemQty) === 1 ? "Unit" : "Units")}</strong>
                                           </span>
                                         </div>
 
@@ -2044,7 +2050,7 @@ export default function ProjectOrderStatus() {
                           <div className="space-y-0.5 flex-1 min-w-0">
                             <div className="flex items-center justify-between flex-wrap gap-1">
                               <span className="font-extrabold text-xs text-text-primary dark:text-white">
-                                Delivery Destination
+                                {t("track_delivery_dest")}
                               </span>
                               <div className="flex items-center gap-2 flex-wrap">
                                 <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 px-2.5 py-0.5 rounded-full border border-emerald-500/20">
@@ -2774,7 +2780,7 @@ export default function ProjectOrderStatus() {
                                           <div className="flex justify-between text-text-secondary text-[11px] pt-0.5">
                                             <span>Quantity Drawn:</span>
                                             <strong className="text-text-primary font-mono font-bold bg-primary/10 px-1.5 py-0.2 rounded text-primary">
-                                              {childQty} Kit(s)
+                                              {childQty} {Number(childQty) === 1 ? "Kit" : "Kits"}
                                             </strong>
                                           </div>
                                           <div className="flex justify-between text-text-secondary text-[11px]">

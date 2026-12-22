@@ -1954,8 +1954,29 @@ const get_epc_admin_overview = async (req, res) => {
   }
 };
 
+const update_epc_language = async (req, res) => {
+  try {
+    const accountId = req.user?._id || req.user?.account_id || req.user?.id;
+    const { language } = req.body || {};
+    const allowed = ['en', 'hi', 'gu', 'mr', 'te'];
+    if (!allowed.includes(language)) {
+      return res.status(400).json({ success: false, message: 'Invalid language selection' });
+    }
+    const updated = await EpcAccount.findByIdAndUpdate(
+      accountId,
+      { $set: { preferred_language: language } },
+      { new: true }
+    ).select('preferred_language').lean();
+    return res.json({ success: true, preferred_language: updated?.preferred_language || language });
+  } catch (error) {
+    console.error('update_epc_language error:', error);
+    return res.status(500).json({ success: false, message: error.message || 'Failed to save language preference' });
+  }
+};
+
 module.exports = {
   get_epc_profile,
+  update_epc_language,
   onboard_state_gst,
   lookup_gst_details,
   get_epc_notifications,

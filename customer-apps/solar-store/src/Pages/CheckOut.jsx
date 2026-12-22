@@ -18,6 +18,7 @@ import GstVerificationDialog from "@/Components/GstVerificationDialog";
 import EpcStateWarehouseSelector from "@/Components/checkout/EpcStateWarehouseSelector";
 import { hasPermission } from "@/utils/permissions";
 import useSmartAutoRefresh from "../hooks/useSmartAutoRefresh";
+import { useLanguage } from "../i18n/LanguageContext";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
@@ -64,9 +65,10 @@ const resolveBankFromIfsc = (code) => {
 };
 
 export default function CheckOut() {
+  const { t } = useLanguage();
   const navigate = useNavigate();
   const dispatch = useDispatch();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const milestoneGroupParam = searchParams.get("milestone_group");
   const quoteIdParam = searchParams.get("quote_id");
   const approvalIdParam = searchParams.get("approval_id");
@@ -319,14 +321,20 @@ export default function CheckOut() {
     fetchCheckoutSettings();
   }, []);
 
-  // Never allow a coupon to stay applied on Trial Kit orders
+  // Never allow a coupon to stay applied or linger in the URL on Trial Kit orders
   useEffect(() => {
-    if (isTrialOrder && appliedCoupon) {
+    if (!isTrialOrder) return;
+    if (appliedCoupon) {
       setAppliedCoupon(null);
       setScratchCongrats(null);
       setCouponCodeInput("");
     }
-  }, [isTrialOrder, appliedCoupon]);
+    if (searchParams.has("coupon")) {
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.delete("coupon");
+      setSearchParams(nextParams, { replace: true });
+    }
+  }, [isTrialOrder, appliedCoupon, searchParams, setSearchParams]);
 
   // Fetch dynamic Active Offers
   const refreshActiveOffers = async () => {
@@ -1354,6 +1362,11 @@ export default function CheckOut() {
   const handleRemoveCoupon = () => {
     setAppliedCoupon(null);
     setScratchCongrats(null);
+    if (searchParams.has("coupon")) {
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.delete("coupon");
+      setSearchParams(nextParams, { replace: true });
+    }
   };
 
   // Submit Offline Bank Transfer Checkout
@@ -1604,17 +1617,17 @@ export default function CheckOut() {
 
         <div>
           <span className="inline-block px-3 py-1 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 rounded-full text-xs font-black uppercase tracking-wider mb-2">
-            ✓ Order Placed Successfully
+            {t("order_placed_badge")}
           </span>
-          <h2 className="text-3xl font-black text-text-primary dark:text-white">Order Confirmed!</h2>
+          <h2 className="text-3xl font-black text-text-primary dark:text-white">{t("order_confirmed")}</h2>
           <p className="text-sm text-text-secondary mt-1.5 max-w-md mx-auto">
             {isVerifiedSuccess ? (
               <>
-                Aapka Order Confirm Ho Gaya Hai! Your payment has been <strong>verified</strong>. Materials are moving to warehouse assembly.
+                Your order is confirmed! Your payment has been <strong>verified</strong>. Materials are moving to warehouse assembly.
               </>
             ) : (
               <>
-                Aapka Order Confirm Ho Gaya Hai! Your payment receipt & UTR reference have been forwarded to our <strong>Accounts Department</strong> for authorization.
+                Your order is confirmed! Your payment receipt &amp; UTR reference have been forwarded to our <strong>Accounts Department</strong> for authorization.
               </>
             )}
           </p>

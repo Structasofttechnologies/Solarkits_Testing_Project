@@ -26,6 +26,8 @@ function calculatePoPenalty({
 }) {
   const unpurchasedQty = Math.max(0, Number(committedQty || 0) - Number(purchasedQty || 0));
   const remainingTokenPaise = Math.max(0, Number(tokenPaidPaise || 0) - Number(tokenAdjustedPaise || 0));
+  const perKitTokenPaise = committedQty > 0 ? Math.round(Number(tokenPaidPaise || 0) / committedQty) : 0;
+  const perKitTokenINR = Math.round(perKitTokenPaise / 100);
   const fulfillmentRatio = committedQty > 0 ? Math.min(1, Math.max(0, purchasedQty / committedQty)) : 0;
   const proRataCommissionPaise = Math.round(Number(totalCommissionPaise || 0) * fulfillmentRatio);
   const completionRatio = `${purchasedQty}/${committedQty}`;
@@ -36,6 +38,8 @@ function calculatePoPenalty({
       unpurchasedQty: 0,
       penaltyPaise: 0,
       refundablePaise: remainingTokenPaise,
+      perKitTokenPaise,
+      perKitTokenINR,
       penaltyReason: '100% Commitment fulfilled. No penalty applicable.',
       ruleApplied: 'FULL_COMPLETION',
       committedQty,
@@ -49,9 +53,9 @@ function calculatePoPenalty({
     };
   }
 
-  // Determine active rule
-  let penaltyType = penaltyRuleSnapshot?.default_penalty_type || penaltyRuleSnapshot?.penalty_type || 'FLAT_PER_UNPURCHASED_KIT';
-  let penaltyRate = Number(penaltyRuleSnapshot?.default_penalty_rate ?? penaltyRuleSnapshot?.penalty_rate ?? 500);
+  // Determine active rule (defaults to Pro-Rata Token per Kit: Token Amount / Total Committed Kits)
+  let penaltyType = penaltyRuleSnapshot?.default_penalty_type || penaltyRuleSnapshot?.penalty_type || 'PRO_RATA_TOKEN_PER_KIT';
+  let penaltyRate = Number(penaltyRuleSnapshot?.default_penalty_rate ?? penaltyRuleSnapshot?.penalty_rate ?? 0);
   let maxCapPaise = Number(penaltyRuleSnapshot?.max_penalty_cap_paise || 0);
 
   // Check matching tier from penalty_rules array if configured
@@ -72,7 +76,11 @@ function calculatePoPenalty({
   let calculatedPenaltyPaise = 0;
   let penaltyReason = '';
 
-  if (penaltyType === 'FLAT_PER_UNPURCHASED_KIT') {
+  if (penaltyType === 'PRO_RATA_TOKEN_PER_KIT') {
+    // Token Amount / Total Committed Kits × Unpurchased Kits
+    calculatedPenaltyPaise = unpurchasedQty * perKitTokenPaise;
+    penaltyReason = `Pro-rata token penalty: ₹${perKitTokenINR.toLocaleString('en-IN')}/kit × ${unpurchasedQty} unpurchased kits.`;
+  } else if (penaltyType === 'FLAT_PER_UNPURCHASED_KIT') {
     // E.g. ₹500 per unpurchased kit
     const rateInPaise = Math.round(penaltyRate * 100);
     calculatedPenaltyPaise = unpurchasedQty * rateInPaise;
@@ -110,6 +118,8 @@ function calculatePoPenalty({
     unpurchasedQty,
     penaltyPaise: calculatedPenaltyPaise,
     refundablePaise,
+    perKitTokenPaise,
+    perKitTokenINR,
     penaltyReason,
     ruleApplied: penaltyType,
     committedQty,

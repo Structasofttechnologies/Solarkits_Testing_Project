@@ -1149,97 +1149,136 @@ const ensureDefaultPlatformConfig = async () => {
   if (seededPlatformOnce) return;
   if (ensurePlatformInFlight) return ensurePlatformInFlight;
   ensurePlatformInFlight = (async () => {
-  try {
-    const existing = await MarketingPlatformConfig.findOne({ config_key: 'global' }).lean();
-    if (!existing) {
-      await MarketingPlatformConfig.create({
-        config_key: 'global',
-        brand_name: 'SolarKits India',
-        brand_email: 'marketing@solarkits.in',
-        contact_phone: DEFAULT_PHONE_DISPLAY,
-        whatsapp_number: DEFAULT_WA_NUMBER,
-        website_url: 'https://solarkits.in',
-        store_url: 'https://store.solarkits.in/preconfigured-combo-kit',
-        franchise_url: 'https://franchise.solarkits.in',
-        platform_links: STARTER_PLATFORM_LINKS,
-        banner_assets: STARTER_BANNER_ASSETS,
-        trust_metrics: [],
-        automation_rules: [
-          {
-            rule_id: 'auto_cart_recovery',
-            title: 'Abandoned Kit Cart Recovery',
-            description: 'Trigger reminder when an EPC adds a solar kit to cart without completing order.',
-            trigger_event: 'Cart Abandoned for 24 Hours',
-            channel: 'WhatsApp Business API',
-            action: 'Send cart recovery checkout link + incentive voucher',
-            delay: '24 Hours',
-            is_active: false
-          },
-          {
-            rule_id: 'auto_form_lead_route',
-            title: 'Website Form Auto-Responder & BDE Routing',
-            description: 'Instant auto-acknowledgement and cluster BDE assignment on website form submission.',
-            trigger_event: 'Form Submission Received',
-            channel: 'Email + WhatsApp',
-            action: 'Send instant brochure & route lead to cluster BDE',
-            delay: 'Instant (0 mins)',
-            is_active: true
-          }
-        ],
-        notification_configs: [
-          {
-            notif_id: 'notif_launch',
-            title: 'Campaign Launch & Activation Confirmation',
-            description: 'Real-time alert when any marketing campaign is launched or scheduled.',
-            severity: 'Info',
-            in_app: true,
-            email: true,
-            whatsapp: false,
-            recipients: 'Super Admin, Campaign Manager',
-            enabled: true
-          },
-          {
-            notif_id: 'notif_api_health',
-            title: 'WhatsApp / Email Sender Disconnect Alert',
-            description: 'Critical alert when Meta Cloud API token expires or SMTP delivery fails.',
-            severity: 'Critical',
-            in_app: true,
-            email: true,
-            whatsapp: true,
-            recipients: 'Super Admin, Tech Ops',
-            enabled: true
-          },
-          {
-            notif_id: 'notif_bounce_threshold',
-            title: 'High Bounce Rate Warning (>5.0%)',
-            description: 'Notifies campaign owners when email or WhatsApp failure exceeds 5%.',
-            severity: 'Warning',
-            in_app: true,
-            email: true,
-            whatsapp: false,
-            recipients: 'Super Admin, Campaign Manager',
-            enabled: true
-          }
-        ]
-      });
-    } else {
-      // Non-destructively append any newly added starter links missing from existing DB config
-      const existingLinks = Array.isArray(existing.platform_links) ? existing.platform_links : [];
-      const existingKeys = new Set(existingLinks.map((l) => l.link_key));
-      const missingLinks = STARTER_PLATFORM_LINKS.filter((l) => !existingKeys.has(l.link_key));
-      if (missingLinks.length > 0) {
-        await MarketingPlatformConfig.updateOne(
-          { _id: existing._id },
-          { $set: { platform_links: [...existingLinks, ...missingLinks] } }
-        ).catch(() => { });
+    try {
+      const existing = await MarketingPlatformConfig.findOne({ config_key: 'global' }).lean();
+      if (!existing) {
+        await MarketingPlatformConfig.create({
+          config_key: 'global',
+          brand_name: 'SolarKits India',
+          brand_email: 'marketing@solarkits.in',
+          contact_phone: DEFAULT_PHONE_DISPLAY,
+          whatsapp_number: DEFAULT_WA_NUMBER,
+          website_url: 'https://solarkits.in',
+          store_url: 'https://store.solarkits.in/preconfigured-combo-kit',
+          franchise_url: 'https://franchise.solarkits.in',
+          platform_links: STARTER_PLATFORM_LINKS,
+          banner_assets: STARTER_BANNER_ASSETS,
+          trust_metrics: [],
+          automation_rules: [
+            {
+              rule_id: 'journey_epc_onboarding',
+              title: '1. EPC Onboarding & GSTIN Drive',
+              description: 'New EPC lead ko Sign-Up invite bhejein, 48h me incomplete GSTIN reminder aur Day 5 par support desk follow-up.',
+              trigger_event: 'Campaign Launch / New EPC Lead',
+              channel: 'Email + WhatsApp',
+              action: 'Auto-stops as soon as EPC Sign-Up & GSTIN completes',
+              delay: 'Day 0 → 48h → Day 5',
+              goal_event: 'epc_signup',
+              is_active: true,
+              steps: [
+                { step_order: 2, step_name: 'Incomplete Profile / GSTIN Reminder', required_previous_step_event: 'cta_clicked', channel: 'both', delay_value: 48, delay_unit: 'hours', delay_minutes: 2880, is_enabled: true },
+                { step_order: 3, step_name: 'EPC Onboarding Support Desk', required_previous_step_event: 'epc_signup', channel: 'whatsapp', delay_value: 5, delay_unit: 'days', delay_minutes: 7200, is_enabled: true }
+              ]
+            },
+            {
+              rule_id: 'journey_welcome_first_order',
+              title: '2. Welcome → First-Order Conversion',
+              description: 'Registered EPC ko Store welcome, 72h baad 1/2/3kW kit suggestion aur Day 5 par first-order encouragement.',
+              trigger_event: 'EPC Registration Completed',
+              channel: 'Email + WhatsApp',
+              action: 'Auto-stops when first order is placed',
+              delay: 'Instant → 72h → Day 5',
+              goal_event: 'order_completed',
+              is_active: true,
+              steps: [
+                { step_order: 2, step_name: '1kW / 2kW / 3kW Kit Recommendation', required_previous_step_event: 'store_visit', channel: 'both', delay_value: 72, delay_unit: 'hours', delay_minutes: 4320, is_enabled: true },
+                { step_order: 3, step_name: 'First-Order Encouragement Nudge', required_previous_step_event: 'add_to_cart', channel: 'whatsapp', delay_value: 5, delay_unit: 'days', delay_minutes: 7200, is_enabled: true }
+              ]
+            },
+            {
+              rule_id: 'journey_cart_recovery',
+              title: '3. Kit Sales → Pending Cart Recovery',
+              description: '1/2/3kW Kit promo ke baad 24h me cart reminder aur 72h me special coupon offer nudge.',
+              trigger_event: 'Cart Abandoned for 24 Hours',
+              channel: 'WhatsApp + Email',
+              action: 'Auto-stops when checkout completes',
+              delay: 'Day 0 → 24h → 72h',
+              goal_event: 'order_completed',
+              is_active: true,
+              steps: [
+                { step_order: 2, step_name: 'Pending Cart Reminder (24h)', required_previous_step_event: 'add_to_cart', channel: 'both', delay_value: 24, delay_unit: 'hours', delay_minutes: 1440, is_enabled: true },
+                { step_order: 3, step_name: 'Special Coupon Closing Nudge (72h)', required_previous_step_event: 'add_to_cart', channel: 'whatsapp', delay_value: 72, delay_unit: 'hours', delay_minutes: 4320, is_enabled: true }
+              ]
+            },
+            {
+              rule_id: 'journey_pm_surya_ghar',
+              title: '4. PM Surya Ghar & Govt Tender Follow-Up',
+              description: 'MNRE DCR & ALMM kit promo ke baad 48h me BDE call aur regional warehouse stock follow-up.',
+              trigger_event: 'PM Surya Ghar / Tender Click',
+              channel: 'Email + WhatsApp',
+              action: 'Auto-stops on order or tender confirmation',
+              delay: 'Day 0 → 48h',
+              goal_event: 'order_completed',
+              is_active: true,
+              steps: [
+                { step_order: 2, step_name: 'MNRE DCR Stock & BDE Follow-Up', required_previous_step_event: 'cta_clicked', channel: 'both', delay_value: 48, delay_unit: 'hours', delay_minutes: 2880, is_enabled: true }
+              ]
+            }
+          ],
+          notification_configs: [
+            {
+              notif_id: 'notif_launch',
+              title: 'Campaign Launch & Activation Confirmation',
+              description: 'Real-time alert when any marketing campaign is launched or scheduled.',
+              severity: 'Info',
+              in_app: true,
+              email: true,
+              whatsapp: false,
+              recipients: 'Super Admin, Campaign Manager',
+              enabled: true
+            },
+            {
+              notif_id: 'notif_api_health',
+              title: 'WhatsApp / Email Sender Disconnect Alert',
+              description: 'Critical alert when Meta Cloud API token expires or SMTP delivery fails.',
+              severity: 'Critical',
+              in_app: true,
+              email: true,
+              whatsapp: true,
+              recipients: 'Super Admin, Tech Ops',
+              enabled: true
+            },
+            {
+              notif_id: 'notif_bounce_threshold',
+              title: 'High Bounce Rate Warning (>5.0%)',
+              description: 'Notifies campaign owners when email or WhatsApp failure exceeds 5%.',
+              severity: 'Warning',
+              in_app: true,
+              email: true,
+              whatsapp: false,
+              recipients: 'Super Admin, Campaign Manager',
+              enabled: true
+            }
+          ]
+        });
+      } else {
+        // Non-destructively append any newly added starter links missing from existing DB config
+        const existingLinks = Array.isArray(existing.platform_links) ? existing.platform_links : [];
+        const existingKeys = new Set(existingLinks.map((l) => l.link_key));
+        const missingLinks = STARTER_PLATFORM_LINKS.filter((l) => !existingKeys.has(l.link_key));
+        if (missingLinks.length > 0) {
+          await MarketingPlatformConfig.updateOne(
+            { _id: existing._id },
+            { $set: { platform_links: [...existingLinks, ...missingLinks] } }
+          ).catch(() => { });
+        }
       }
+      seededPlatformOnce = true;
+    } catch (err) {
+      console.warn('[PlatformConfig] Default ensure warning:', err.message);
+    } finally {
+      ensurePlatformInFlight = null;
     }
-    seededPlatformOnce = true;
-  } catch (err) {
-    console.warn('[PlatformConfig] Default ensure warning:', err.message);
-  } finally {
-    ensurePlatformInFlight = null;
-  }
   })();
   return ensurePlatformInFlight;
 };
@@ -1248,120 +1287,120 @@ const ensureDefaultPurposeConfigs = async () => {
   if (seededDefaultsOnce) return;
   if (ensureDefaultsInFlight) return ensureDefaultsInFlight;
   ensureDefaultsInFlight = (async () => {
-  try {
-    const existingDocs = await MarketingPurposeConfig.find({}).lean();
-    if (existingDocs.length === 0) {
-      await MarketingPurposeConfig.insertMany(DEFAULT_PURPOSE_CONFIGS, { ordered: false }).catch(() => { });
-    } else {
-      // Non-destructively upgrade legacy DB docs lacking Step-3 widget or multi-CTA config
-      const defById = new Map(DEFAULT_PURPOSE_CONFIGS.map((d) => [d.purpose_id, d]));
-      const bulkOps = [];
-      for (const doc of existingDocs) {
-        const def = defById.get(doc.purpose_id);
-        if (!def) continue;
-        const patch = {};
-        if (!Array.isArray(doc.cta_buttons) || doc.cta_buttons.length === 0) {
-          patch.cta_buttons = def.cta_buttons;
-        }
-        if (!Array.isArray(doc.step3_widgets) || doc.step3_widgets.length === 0) {
-          patch.step3_widgets = def.step3_widgets;
-        }
-        if (!doc.step5_goal_config || !doc.step5_goal_config.conversion_unit) {
-          patch.step5_goal_config = def.step5_goal_config;
-        }
-        if (!Array.isArray(doc.applicable_panels) || doc.applicable_panels.length === 0) {
-          patch.applicable_panels = def.applicable_panels;
-        }
-        if (!Array.isArray(doc.applicable_epc_groups) || doc.applicable_epc_groups.length === 0) {
-          patch.applicable_epc_groups = def.applicable_epc_groups || ['registered', 'verified', 'buyer'];
-        }
-        if (!Array.isArray(doc.applicable_lead_segments) || doc.applicable_lead_segments.length === 0) {
-          patch.applicable_lead_segments = def.applicable_lead_segments;
-        }
-        // Non-destructively ensure new screenshot CTAs exist & migrate legacy /epc-lead-form or old franchise URLs
-        if (Array.isArray(doc.cta_buttons) && doc.cta_buttons.length > 0 && Array.isArray(def.cta_buttons)) {
-          const normUrl = (u) => String(u || '').trim().replace(/\/+$/, '').toLowerCase();
-          let updatedButtons = doc.cta_buttons.map((b) => {
-            const urlStr = String(b.target_url || '');
-            if (urlStr.includes('/epc-lead-form')) {
-              return { ...b, target_url: 'https://store.solarkits.in/#bulk-inquiry' };
-            }
-            if (
-              doc.purpose_id === 'store_visits' &&
-              b.button_key === 'apply_authorized_franchise' &&
-              normUrl(urlStr) === 'https://franchise.solarkits.in'
-            ) {
-              return { ...b, target_url: 'https://franchise.solarkits.in/#partner-consultation' };
-            }
-            if (doc.purpose_id === 'lead_generation' && b.button_key === 'request_partner_quote' && urlStr.includes('solarkits.in/solar-kits')) {
-              return { ...b, label: 'Visit EPC & SolarKits Store', target_url: 'https://store.solarkits.in' };
-            }
-            if (doc.purpose_id === 'lead_generation' && b.button_key === 'bulk_order_inquiry_form' && normUrl(urlStr) === 'https://store.solarkits.in') {
-              return { ...b, label: 'Fill EPC Bulk & Lead Form', target_url: 'https://store.solarkits.in/#bulk-inquiry' };
-            }
-            return b;
-          });
+    try {
+      const existingDocs = await MarketingPurposeConfig.find({}).lean();
+      if (existingDocs.length === 0) {
+        await MarketingPurposeConfig.insertMany(DEFAULT_PURPOSE_CONFIGS, { ordered: false }).catch(() => { });
+      } else {
+        // Non-destructively upgrade legacy DB docs lacking Step-3 widget or multi-CTA config
+        const defById = new Map(DEFAULT_PURPOSE_CONFIGS.map((d) => [d.purpose_id, d]));
+        const bulkOps = [];
+        for (const doc of existingDocs) {
+          const def = defById.get(doc.purpose_id);
+          if (!def) continue;
+          const patch = {};
+          if (!Array.isArray(doc.cta_buttons) || doc.cta_buttons.length === 0) {
+            patch.cta_buttons = def.cta_buttons;
+          }
+          if (!Array.isArray(doc.step3_widgets) || doc.step3_widgets.length === 0) {
+            patch.step3_widgets = def.step3_widgets;
+          }
+          if (!doc.step5_goal_config || !doc.step5_goal_config.conversion_unit) {
+            patch.step5_goal_config = def.step5_goal_config;
+          }
+          if (!Array.isArray(doc.applicable_panels) || doc.applicable_panels.length === 0) {
+            patch.applicable_panels = def.applicable_panels;
+          }
+          if (!Array.isArray(doc.applicable_epc_groups) || doc.applicable_epc_groups.length === 0) {
+            patch.applicable_epc_groups = def.applicable_epc_groups || ['registered', 'verified', 'buyer'];
+          }
+          if (!Array.isArray(doc.applicable_lead_segments) || doc.applicable_lead_segments.length === 0) {
+            patch.applicable_lead_segments = def.applicable_lead_segments;
+          }
+          // Non-destructively ensure new screenshot CTAs exist & migrate legacy /epc-lead-form or old franchise URLs
+          if (Array.isArray(doc.cta_buttons) && doc.cta_buttons.length > 0 && Array.isArray(def.cta_buttons)) {
+            const normUrl = (u) => String(u || '').trim().replace(/\/+$/, '').toLowerCase();
+            let updatedButtons = doc.cta_buttons.map((b) => {
+              const urlStr = String(b.target_url || '');
+              if (urlStr.includes('/epc-lead-form')) {
+                return { ...b, target_url: 'https://store.solarkits.in/#bulk-inquiry' };
+              }
+              if (
+                doc.purpose_id === 'store_visits' &&
+                b.button_key === 'apply_authorized_franchise' &&
+                normUrl(urlStr) === 'https://franchise.solarkits.in'
+              ) {
+                return { ...b, target_url: 'https://franchise.solarkits.in/#partner-consultation' };
+              }
+              if (doc.purpose_id === 'lead_generation' && b.button_key === 'request_partner_quote' && urlStr.includes('solarkits.in/solar-kits')) {
+                return { ...b, label: 'Visit EPC & SolarKits Store', target_url: 'https://store.solarkits.in' };
+              }
+              if (doc.purpose_id === 'lead_generation' && b.button_key === 'bulk_order_inquiry_form' && normUrl(urlStr) === 'https://store.solarkits.in') {
+                return { ...b, label: 'Fill EPC Bulk & Lead Form', target_url: 'https://store.solarkits.in/#bulk-inquiry' };
+              }
+              return b;
+            });
 
-          const existingKeys = new Set(updatedButtons.map((b) => b.button_key));
-          const existingUrls = new Set(updatedButtons.map((b) => normUrl(b.target_url)));
-          const additions = def.cta_buttons.filter(
-            (b) =>
-              ['bulk_order_inquiry_form', 'epc_signup_portal', 'apply_authorized_franchise', 'fill_epc_lead_form', 'franchise_lead_form', 'franchise_website'].includes(b.button_key) &&
-              !existingKeys.has(b.button_key) &&
-              !existingUrls.has(normUrl(b.target_url))
-          );
-          if (additions.length > 0) {
-            updatedButtons = [...updatedButtons, ...additions];
-          }
-          if (JSON.stringify(updatedButtons) !== JSON.stringify(doc.cta_buttons)) {
-            patch.cta_buttons = updatedButtons;
-          }
-        }
-        if (doc.purpose_id === 'lead_generation' && String(doc.destination_url || '').includes('solarkits.in/solar-kits')) {
-          patch.destination_url = 'https://store.solarkits.in/#bulk-inquiry';
-        }
-        // Sync onboarding_kyc_incentives checklist_items to the 2 active items if old 4-item defaults are still stored
-        if (Array.isArray(doc.step3_widgets) && doc.step3_widgets.length > 0 && Array.isArray(def.step3_widgets)) {
-          const defKycWidget = def.step3_widgets.find((w) => w.widget_key === 'onboarding_kyc_incentives');
-          const hasOldRemoved = doc.step3_widgets.some(
-            (w) =>
-              w.widget_key === 'onboarding_kyc_incentives' &&
-              Array.isArray(w.config?.checklist_items) &&
-              w.config.checklist_items.some((lbl) =>
-                /Downloadable B2B Product & Pricing Catalog Attached|Physical Welcome Swatch & Solar Cable Sample Kit Dispatched/i.test(String(lbl || ''))
-              )
-          );
-          if (defKycWidget && hasOldRemoved) {
-            patch.step3_widgets = doc.step3_widgets.map((w) =>
-              w.widget_key === 'onboarding_kyc_incentives'
-                ? {
-                  ...w,
-                  config: {
-                    ...(w.config || {}),
-                    default_kyc_url: w.config?.default_kyc_url || defKycWidget.config?.default_kyc_url || 'https://store.solarkits.in/auth/signup',
-                    checklist_items: defKycWidget.config.checklist_items
-                  }
-                }
-                : w
+            const existingKeys = new Set(updatedButtons.map((b) => b.button_key));
+            const existingUrls = new Set(updatedButtons.map((b) => normUrl(b.target_url)));
+            const additions = def.cta_buttons.filter(
+              (b) =>
+                ['bulk_order_inquiry_form', 'epc_signup_portal', 'apply_authorized_franchise', 'fill_epc_lead_form', 'franchise_lead_form', 'franchise_website'].includes(b.button_key) &&
+                !existingKeys.has(b.button_key) &&
+                !existingUrls.has(normUrl(b.target_url))
             );
+            if (additions.length > 0) {
+              updatedButtons = [...updatedButtons, ...additions];
+            }
+            if (JSON.stringify(updatedButtons) !== JSON.stringify(doc.cta_buttons)) {
+              patch.cta_buttons = updatedButtons;
+            }
+          }
+          if (doc.purpose_id === 'lead_generation' && String(doc.destination_url || '').includes('solarkits.in/solar-kits')) {
+            patch.destination_url = 'https://store.solarkits.in/#bulk-inquiry';
+          }
+          // Sync onboarding_kyc_incentives checklist_items to the 2 active items if old 4-item defaults are still stored
+          if (Array.isArray(doc.step3_widgets) && doc.step3_widgets.length > 0 && Array.isArray(def.step3_widgets)) {
+            const defKycWidget = def.step3_widgets.find((w) => w.widget_key === 'onboarding_kyc_incentives');
+            const hasOldRemoved = doc.step3_widgets.some(
+              (w) =>
+                w.widget_key === 'onboarding_kyc_incentives' &&
+                Array.isArray(w.config?.checklist_items) &&
+                w.config.checklist_items.some((lbl) =>
+                  /Downloadable B2B Product & Pricing Catalog Attached|Physical Welcome Swatch & Solar Cable Sample Kit Dispatched/i.test(String(lbl || ''))
+                )
+            );
+            if (defKycWidget && hasOldRemoved) {
+              patch.step3_widgets = doc.step3_widgets.map((w) =>
+                w.widget_key === 'onboarding_kyc_incentives'
+                  ? {
+                    ...w,
+                    config: {
+                      ...(w.config || {}),
+                      default_kyc_url: w.config?.default_kyc_url || defKycWidget.config?.default_kyc_url || 'https://store.solarkits.in/auth/signup',
+                      checklist_items: defKycWidget.config.checklist_items
+                    }
+                  }
+                  : w
+              );
+            }
+          }
+          if (Object.keys(patch).length > 0) {
+            bulkOps.push({
+              updateOne: { filter: { _id: doc._id }, update: { $set: patch } }
+            });
           }
         }
-        if (Object.keys(patch).length > 0) {
-          bulkOps.push({
-            updateOne: { filter: { _id: doc._id }, update: { $set: patch } }
-          });
+        if (bulkOps.length > 0) {
+          await MarketingPurposeConfig.bulkWrite(bulkOps).catch(() => { });
         }
       }
-      if (bulkOps.length > 0) {
-        await MarketingPurposeConfig.bulkWrite(bulkOps).catch(() => { });
-      }
+      seededDefaultsOnce = true;
+    } catch (err) {
+      console.warn('[PurposeConfig] Default ensure warning:', err.message);
+    } finally {
+      ensureDefaultsInFlight = null;
     }
-    seededDefaultsOnce = true;
-  } catch (err) {
-    console.warn('[PurposeConfig] Default ensure warning:', err.message);
-  } finally {
-    ensureDefaultsInFlight = null;
-  }
   })();
   return ensureDefaultsInFlight;
 };

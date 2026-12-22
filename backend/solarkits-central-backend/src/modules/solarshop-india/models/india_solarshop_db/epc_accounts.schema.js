@@ -100,6 +100,7 @@ const schema = new mongoose.Schema({
   }],
 
   deleted_at: { type: Date, default: null },
+  preferred_language: { type: String, enum: ['en', 'hi', 'gu', 'mr', 'te', null], default: null },
   signup_ip:  { type: String, default: null, trim: true, index: true }
 }, { 
   collection: 'epc_accounts', 

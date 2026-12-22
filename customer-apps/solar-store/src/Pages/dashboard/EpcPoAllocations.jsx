@@ -10,32 +10,42 @@ const PO_ORDERS_TOUR_STEPS = [
   {
     selector: '[data-tour="po-orders-tabs"]',
     badge: "Step 1 • PO Tabs",
+    titleKey: "tour_po_1_title",
+    bodyKey: "tour_po_1_body",
     title: "Direct POs vs Pooled Allocations",
-    body: "Direct Quote / BDE POs pehle tab me, aur Franchise Partner pooled allocations dusre tab me dikhti hain.",
+    body: "Direct Quote / BDE POs appear in the first tab, and Franchise Partner pooled allocations appear in the second tab.",
   },
   {
     selector: '[data-tour="po-orders-view-toggle"]',
     badge: "Step 2 • View",
-    title: "Table ya Card View Switch Karein",
-    body: "Apni pasand ke hisaab se enterprise Table view ya detailed Card view me switch karein.",
+    titleKey: "tour_po_2_title",
+    bodyKey: "tour_po_2_body",
+    title: "Switch Between Table & Card View",
+    body: "Switch between the enterprise Table view and detailed Card view according to your preference.",
   },
   {
     selector: '[data-tour="po-orders-reorder"]',
     badge: "Step 3 • Reorder",
-    title: "Fixed Locked Rate par Reorder Karein",
-    body: "Active PO se ek baar me poori qty lene ki zaroorat nahi — yahan se parts me drawdown order place karein!",
+    titleKey: "tour_po_3_title",
+    bodyKey: "tour_po_3_body",
+    title: "Reorder at Fixed Locked Rate",
+    body: "No need to lift the full quantity at once from an active PO — place drawdown orders in parts from here!",
   },
   {
     selector: '[data-tour="po-orders-contract"]',
     badge: "Step 4 • Contract",
-    title: "Mobile OTP se PO Contract Sign Karein",
-    body: "Pooled PO me Token payment unlock karne ke liye pehle Contract review karke mobile OTP se digitally sign karein.",
+    titleKey: "tour_po_4_title",
+    bodyKey: "tour_po_4_body",
+    title: "Sign PO Contract via Mobile OTP",
+    body: "To unlock token payment on a Pooled PO, review the Contract first and digitally sign it via mobile OTP.",
   },
   {
     selector: '[data-tour="po-orders-pay-token"]',
     badge: "Step 5 • Token",
-    title: "One-Time Token Deposit Pay Karein",
-    body: "Contract sign hone ke baad token deposit pay karein — verify hote hi PO active ho jayega.",
+    titleKey: "tour_po_5_title",
+    bodyKey: "tour_po_5_body",
+    title: "Pay One-Time Token Deposit",
+    body: "Pay the token deposit after signing the contract — your PO becomes active as soon as it is verified.",
   },
 ];
 import {
@@ -76,6 +86,7 @@ import {
 import { FaRupeeSign } from 'react-icons/fa';
 import toast from 'react-hot-toast';
 import DistrictPincodeSelect from '@/Components/DistrictPincodeSelect';
+import { useLanguage } from '../../i18n/LanguageContext';
 
 const STATUS_CONFIG = {
   DRAFT: { label: "Draft", bg: "bg-slate-100 dark:bg-slate-800", text: "text-slate-600 dark:text-slate-300", icon: FiFileText },
@@ -480,6 +491,7 @@ function EpcPoCardItem({ order, onSelectOrder, onOpenReorder, onOpenRefund, onNa
 }
 
 export default function EpcPoAllocations() {
+  const { t } = useLanguage();
   const navigate = useNavigate();
   const { user } = useSelector((state) => state.auth_slice);
 
@@ -1334,7 +1346,7 @@ export default function EpcPoAllocations() {
               </span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-black tracking-tight">
-              Purchase Orders & Token Escrow Lifecycle
+              {t("po_hero_title")}
             </h1>
             <p className="text-white/80 text-xs sm:text-sm max-w-xl">
               Lock bulk kit quotas with guaranteed pricing, draw repeat orders against your PO balance, and manage token settlement, penalty calculation, and escrow refunds.
@@ -1371,7 +1383,7 @@ export default function EpcPoAllocations() {
             }`}
         >
           <FiBox size={14} />
-          <span>My Purchase Orders & Quotas</span>
+          <span>{t("po_direct_tab")}</span>
           <span className={`px-2 py-0.5 rounded-full text-[10px] ${activeTab === "my_pos" ? "bg-white/20 text-white" : "bg-surface-hover text-text-secondary border border-border"}`}>{directOrders.length}</span>
         </button>
 
@@ -1383,7 +1395,7 @@ export default function EpcPoAllocations() {
             }`}
         >
           <FiUsers size={14} />
-          <span>Franchise Partner Pooled Allocations</span>
+          <span>{t("po_pooled_tab")}</span>
           <span className={`px-2 py-0.5 rounded-full text-[10px] ${activeTab === "franchisee_allocations" ? "bg-white/20 text-white" : "bg-surface-hover text-text-secondary border border-border"}`}>{orders.length}</span>
         </button>
       </div>
@@ -1446,14 +1458,14 @@ export default function EpcPoAllocations() {
                       className="border-b text-[10px] font-bold uppercase tracking-wider text-text-muted select-none"
                       style={{ background: "var(--color-surface-hover, #f8fafc)", borderColor: "var(--color-border)" }}
                     >
-                      <th className="py-3 px-2.5 font-bold">PO# & Creator</th>
-                      <th className="py-3 px-2.5 font-bold">Partner / Store</th>
-                      <th className="py-3 px-2.5 font-bold">Configured ComboKit</th>
-                      <th className="py-3 px-2.5 font-bold">Stage & Status</th>
-                      <th className="py-3 px-2.5 font-bold">Quota & Progress</th>
-                      <th className="py-3 px-2.5 font-bold">Token & Escrow</th>
-                      <th className="py-3 px-2.5 font-bold">Rate Lock</th>
-                      <th className="py-3 px-2.5 font-bold text-right">Actions</th>
+                      <th className="py-3 px-2.5 font-bold">{t("po_col_number")}</th>
+                      <th className="py-3 px-2.5 font-bold">{t("po_col_partner")}</th>
+                      <th className="py-3 px-2.5 font-bold">{t("po_col_kit")}</th>
+                      <th className="py-3 px-2.5 font-bold">{t("po_col_stage")}</th>
+                      <th className="py-3 px-2.5 font-bold">{t("po_col_quota")}</th>
+                      <th className="py-3 px-2.5 font-bold">{t("po_col_token")}</th>
+                      <th className="py-3 px-2.5 font-bold">{t("po_col_ratelock")}</th>
+                      <th className="py-3 px-2.5 font-bold text-right">{t("po_col_actions")}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/60">
@@ -1631,29 +1643,58 @@ export default function EpcPoAllocations() {
 
                             {/* 6. Token Escrow */}
                             <td className="py-3 px-2.5 align-middle">
-                              <div className="flex flex-col gap-0.5 min-w-[90px]">
-                                <div className="flex items-center gap-1">
-                                  <span className="font-mono font-bold text-text-primary text-[11px]">
-                                    ₹{tokenReqINR.toLocaleString("en-IN")}
-                                  </span>
-                                  {isTokenPaid ? (
-                                    <span className="text-[8px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-1 rounded border border-emerald-200/60">
-                                      Paid
-                                    </span>
-                                  ) : isTokenPartial ? (
-                                    <span className="text-[8px] font-bold text-teal-600 dark:text-teal-400 bg-teal-50 dark:bg-teal-950/40 px-1 rounded border border-teal-200/60">
-                                      Partial
-                                    </span>
-                                  ) : (
-                                    <span className="text-[8px] font-bold text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 px-1 rounded border border-amber-200/60">
-                                      Pending
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="text-[10px] text-text-muted">
-                                  Bal: <span className="font-mono font-medium text-text-secondary">₹{tokenBalanceINR.toLocaleString("en-IN")}</span>
-                                </div>
-                              </div>
+                              {(() => {
+                                const perKitINR = booked > 0 && tokenReqINR > 0 ? Math.round(tokenReqINR / booked) : 0;
+                                const appliedPenINR = Math.round((order.applicable_penalty_paise || 0) / 100);
+                                const liveRiskINR = appliedPenINR > 0 ? appliedPenINR : Math.min(tokenBalanceINR || tokenReqINR, remaining * perKitINR);
+                                return (
+                                  <div className="flex flex-col gap-0.5 min-w-[105px]">
+                                    <div className="flex items-center gap-1">
+                                      <span className="font-mono font-bold text-text-primary text-[11px]">
+                                        ₹{tokenReqINR.toLocaleString("en-IN")}
+                                      </span>
+                                      {isTokenPaid ? (
+                                        <span className="text-[8px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-1 rounded border border-emerald-200/60">
+                                          Paid
+                                        </span>
+                                      ) : isTokenPartial ? (
+                                        <span className="text-[8px] font-bold text-teal-600 dark:text-teal-400 bg-teal-50 dark:bg-teal-950/40 px-1 rounded border border-teal-200/60">
+                                          Partial
+                                        </span>
+                                      ) : (
+                                        <span className="text-[8px] font-bold text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 px-1 rounded border border-amber-200/60">
+                                          Pending
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[10px] text-text-muted">
+                                      Bal: <span className="font-mono font-medium text-text-secondary">₹{tokenBalanceINR.toLocaleString("en-IN")}</span>
+                                    </div>
+                                    {perKitINR > 0 && (
+                                      <div className="space-y-0.5 pt-0.5">
+                                        <div className="text-[9px] text-text-muted leading-tight">
+                                          ₹{perKitINR.toLocaleString("en-IN")}/kit
+                                        </div>
+                                        {remaining === 0 ? (
+                                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[9px] text-emerald-700 font-bold">
+                                            {t("po_risk_pill_zero")}
+                                          </span>
+                                        ) : (
+                                          <div className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-800 text-[9px] text-rose-700 dark:text-rose-300 font-bold animate-pulse">
+                                            <span className="w-1.5 h-1.5 rounded-full bg-rose-600 shrink-0" />
+                                            <span>
+                                              {t("po_risk_pill", {
+                                                risk: liveRiskINR.toLocaleString("en-IN"),
+                                                refundable: Math.max(0, (tokenBalanceINR || tokenReqINR) - liveRiskINR).toLocaleString("en-IN"),
+                                              })}
+                                            </span>
+                                          </div>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })()}
                             </td>
 
                             {/* 7. Rate Lock */}
@@ -1671,7 +1712,7 @@ export default function EpcPoAllocations() {
                                         {daysLeft}d
                                       </span>
                                     </div>
-                                    <div className="text-[9px] text-text-muted">Price Lock</div>
+                                    <div className="text-[9px] text-text-muted">{t("po_price_lock")}</div>
                                   </>
                                 )}
                               </div>
@@ -1687,7 +1728,7 @@ export default function EpcPoAllocations() {
                                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-primary hover:opacity-90 text-white shadow-2xs transition-all cursor-pointer"
                                   >
                                     <FiPlus size={11} />
-                                    <span>Reorder</span>
+                                    <span>{t("po_reorder")}</span>
                                   </button>
                                 )}
 
@@ -1749,25 +1790,86 @@ export default function EpcPoAllocations() {
                                   </div>
 
                                   {/* Token Escrow & Penalty Protection */}
-                                  <div className="p-3.5 rounded-2xl bg-surface border border-border shadow-2xs space-y-2">
-                                    <div className="font-bold text-text-primary uppercase tracking-wider text-[10px] flex items-center gap-1.5">
-                                      <FiShield size={13} className="text-emerald-500" /> Token Settlement & Protection
-                                    </div>
-                                    <div className="space-y-1 text-[11px]">
-                                      <div className="text-text-muted flex justify-between">
-                                        <span>Settlement Rule:</span>
-                                        <strong className="text-text-primary font-mono">{order.token_settlement_mode || "PRO_RATA"}</strong>
+                                  {(() => {
+                                    const perKitINR = booked > 0 && tokenReqINR > 0 ? Math.round(tokenReqINR / booked) : 0;
+                                    const appliedPenINR = Math.round((order.applicable_penalty_paise || 0) / 100);
+                                    const liveRiskINR = appliedPenINR > 0 ? appliedPenINR : Math.min(tokenBalanceINR || tokenReqINR, remaining * perKitINR);
+                                    const estRefundINR = (order.refundable_token_paise || 0) > 0
+                                      ? Math.round(order.refundable_token_paise / 100)
+                                      : Math.max(0, (tokenBalanceINR || tokenReqINR) - liveRiskINR);
+                                    const daysElapsed = Math.max(0, Math.floor((Date.now() - new Date(order.created_at || order.createdAt || Date.now()).getTime()) / (1000 * 60 * 60 * 24)));
+                                    return (
+                                      <div className="p-3.5 rounded-2xl bg-surface border border-border shadow-2xs space-y-2">
+                                        <div className="font-bold text-text-primary uppercase tracking-wider text-[10px] flex items-center justify-between gap-1.5">
+                                          <span className="flex items-center gap-1.5">
+                                            <FiShield size={13} className="text-emerald-500" /> {t("po_settlement_risk_title")}
+                                          </span>
+                                          <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                                            remaining === 0 ? "bg-emerald-100 text-emerald-700" : isExpired ? "bg-rose-100 text-rose-700" : "bg-amber-100 text-amber-800"
+                                          }`}>
+                                            {remaining === 0 ? "₹0 Risk" : isExpired ? `Expired • Day ${daysElapsed}` : `Day ${daysElapsed} • ${daysLeft}d Left`}
+                                          </span>
+                                        </div>
+                                        <div className="space-y-1 text-[11px]">
+                                          <div className="text-text-muted flex justify-between">
+                                            <span>{t("po_per_kit_token")}</span>
+                                            <strong className="text-indigo-600 dark:text-indigo-400 font-mono">
+                                              ₹{perKitINR.toLocaleString("en-IN")} / kit
+                                            </strong>
+                                          </div>
+                                          <div className="text-text-muted flex justify-between items-center">
+                                            <span>{appliedPenINR > 0 ? t("po_applied_penalty") : t("po_at_risk_penalty")}</span>
+                                            <strong className={`font-mono inline-flex items-center gap-1.5 ${liveRiskINR > 0 ? "text-rose-600 animate-pulse" : "text-emerald-600"}`}>
+                                              {liveRiskINR > 0 && <span className="w-2 h-2 rounded-full bg-rose-600 inline-block" />}
+                                              -₹{liveRiskINR.toLocaleString("en-IN")} ({remaining} kits)
+                                            </strong>
+                                          </div>
+                                          <div className="text-text-muted flex justify-between">
+                                            <span>{t("po_est_refundable")}</span>
+                                            <strong className="text-emerald-600 dark:text-emerald-400 font-mono">
+                                              ₹{estRefundINR.toLocaleString("en-IN")}
+                                            </strong>
+                                          </div>
+                                          <div className="text-text-muted flex justify-between pt-1 border-t border-border/50">
+                                            <span>{t("po_available_escrow")}</span>
+                                            <strong className="text-emerald-600 dark:text-emerald-400 font-mono">₹{tokenBalanceINR.toLocaleString("en-IN")}</strong>
+                                          </div>
+                                        </div>
+                                        {perKitINR > 0 && (
+                                          <div className={`p-2.5 rounded-xl text-[10px] leading-relaxed border ${
+                                            remaining === 0
+                                              ? "bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 text-emerald-800 dark:text-emerald-300"
+                                              : "bg-rose-50 dark:bg-rose-950/40 border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-200"
+                                          }`}>
+                                            {remaining === 0 ? (
+                                              t("po_alert_complete", { booked })
+                                            ) : isExpired ? (
+                                              t("po_alert_expired", {
+                                                remaining,
+                                                perKit: perKitINR.toLocaleString("en-IN"),
+                                                risk: liveRiskINR.toLocaleString("en-IN"),
+                                                refundable: estRefundINR.toLocaleString("en-IN"),
+                                              })
+                                            ) : (
+                                              <div className="flex items-start gap-2">
+                                                <span className="w-2 h-2 rounded-full bg-rose-600 animate-ping mt-1 shrink-0" />
+                                                <div>
+                                                  {t("po_alert_active", {
+                                                    token: tokenReqINR.toLocaleString("en-IN"),
+                                                    booked,
+                                                    perKit: perKitINR.toLocaleString("en-IN"),
+                                                    remaining,
+                                                    risk: liveRiskINR.toLocaleString("en-IN"),
+                                                    refundable: estRefundINR.toLocaleString("en-IN"),
+                                                  })}
+                                                </div>
+                                              </div>
+                                            )}
+                                          </div>
+                                        )}
                                       </div>
-                                      <div className="text-text-muted flex justify-between">
-                                        <span>Token Adjusted:</span>
-                                        <strong className="text-text-primary font-mono">₹{tokenAdjustedINR.toLocaleString("en-IN")}</strong>
-                                      </div>
-                                      <div className="text-text-muted flex justify-between pt-1 border-t border-border/50">
-                                        <span>Available Balance:</span>
-                                        <strong className="text-emerald-600 dark:text-emerald-400 font-mono">₹{tokenBalanceINR.toLocaleString("en-IN")}</strong>
-                                      </div>
-                                    </div>
-                                  </div>
+                                    );
+                                  })()}
 
                                   {/* Validity & Reorders */}
                                   <div className="p-3.5 rounded-2xl bg-surface border border-border shadow-2xs space-y-2.5">
@@ -1795,7 +1897,7 @@ export default function EpcPoAllocations() {
                                       onClick={() => setSelectedDirectOrder(order)}
                                       className="w-full py-2 rounded-xl bg-surface-hover hover:bg-border text-text-primary text-[11px] font-bold border border-border transition-colors cursor-pointer text-center"
                                     >
-                                      View Full Breakdown & Settlement Logs →
+                                      {t("po_view_breakdown")}
                                     </button>
                                   </div>
                                 </div>
@@ -1822,7 +1924,7 @@ export default function EpcPoAllocations() {
                                         className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-primary hover:opacity-90 text-white shadow-xs transition-all cursor-pointer"
                                       >
                                         <FiPlus size={12} />
-                                        <span>Place Reorder</span>
+                                        <span>{t("po_place_reorder")}</span>
                                       </button>
                                     )}
                                   </div>

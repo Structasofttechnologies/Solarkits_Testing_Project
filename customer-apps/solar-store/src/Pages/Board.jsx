@@ -15,6 +15,7 @@ import { useDispatch, useSelector } from "react-redux";
 import { checkAuth } from "@/features/auth.slice";
 import { hasPermission } from "@/utils/permissions";
 import { getAvailableKitData, fetchLiveInventory, getBulkKitBuyData, fetchShopHierarchy } from "../features/slice";
+import { useLanguage } from "../i18n/LanguageContext";
 
 const CustomComboKit = lazy(() => import("./dashboard/CustomComboKit"));
 const SolarBosKit = lazy(() => import("./dashboard/SolarBosKit"));
@@ -48,6 +49,7 @@ import { FaBoxes, FaSolarPanel, FaShoppingBag, FaMapMarkerAlt, FaFileInvoiceDoll
 import { FiTrendingUp } from "react-icons/fi";
 
 export default function Board() {
+  const { t } = useLanguage();
   const [isOpen, setIsOpen] = useState(true);
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
   const dispatch = useDispatch();
@@ -228,15 +230,15 @@ export default function Board() {
     const canViewOrders = !isAuthenticated || hasPermission(user, "can_view_orders");
 
     const defaultGroup = [
-      ...(canViewCatalog ? [{ name: "Combo Kit", icon: <FaSolarPanel />, path: "/preconfigured-combo-kit" }] : []),
-      ...(enableKnowMyMargin && canViewCatalog ? [{ name: "Know My Margin", icon: <FiTrendingUp />, path: "/know-my-margin" }] : []),
-      ...(canCartOrCheckout ? [{ name: "Cart", icon: <MdShoppingCart />, path: "/cart", requiresAuth: true, ...getBadgeMeta("/cart", cartCount) }] : []),
+      ...(canViewCatalog ? [{ name: t("nav_combo_kit"), icon: <FaSolarPanel />, path: "/preconfigured-combo-kit" }] : []),
+      ...(enableKnowMyMargin && canViewCatalog ? [{ name: t("nav_know_margin"), icon: <FiTrendingUp />, path: "/know-my-margin" }] : []),
+      ...(canCartOrCheckout ? [{ name: t("nav_cart"), icon: <MdShoppingCart />, path: "/cart", requiresAuth: true, ...getBadgeMeta("/cart", cartCount) }] : []),
     ];
 
     if (isAuthenticated) {
       if (canCartOrCheckout) {
         defaultGroup.push({
-          name: "My Offers",
+          name: t("nav_my_offers"),
           icon: <FaGift />,
           path: "/my-offers",
           requiresAuth: true,
@@ -244,7 +246,7 @@ export default function Board() {
       }
       if (canViewOrders || hasPermission(user, "can_checkout")) {
         defaultGroup.push({
-          name: "Quotations",
+          name: t("nav_quotations"),
           icon: <FaFileInvoiceDollar />,
           path: "/my-quotes",
           requiresAuth: true,
@@ -253,7 +255,7 @@ export default function Board() {
       }
       if (canViewOrders) {
         defaultGroup.push({
-          name: "PO Orders",
+          name: t("nav_po_orders"),
           icon: <FaShoppingBag />,
           path: "/po-orders",
           requiresAuth: true,
@@ -265,10 +267,10 @@ export default function Board() {
     return [
       defaultGroup,
       [
-        { name: "Knowledge Center", icon: <FaGraduationCap />, path: "/knowledge-center", requiresAuth: true },
+        { name: t("nav_knowledge_center"), icon: <FaGraduationCap />, path: "/knowledge-center", requiresAuth: true },
         ...(!isAuthenticated || canViewOrders
           ? [{
-            name: "Track Order Status",
+            name: t("nav_track_status"),
             icon: <MdListAlt />,
             path: "/track-status",
             requiresAuth: true,
@@ -277,7 +279,7 @@ export default function Board() {
           : []),
       ],
     ];
-  }, [isAuthenticated, user, cartCount, sidebarCounts, seenCounts, enableKnowMyMargin]);
+  }, [isAuthenticated, user, cartCount, sidebarCounts, seenCounts, enableKnowMyMargin, t]);
 
   useEffect(() => {
     const handleResize = () => {
