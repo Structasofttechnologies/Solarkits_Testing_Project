@@ -61,6 +61,73 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
 
   const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
+  const pathnameRef = useRef(location.pathname);
+  pathnameRef.current = location.pathname;
+  const prevCartItemsRef = useRef(totalCartItems);
+  const lastCartActivityRef = useRef(0);
+
+  // Track active Add-to-Cart / cart quantity changes so post-login popups never interrupt the buyer
+  useEffect(() => {
+    if (totalCartItems !== prevCartItemsRef.current) {
+      if (totalCartItems > prevCartItemsRef.current) {
+        lastCartActivityRef.current = Date.now();
+      }
+      prevCartItemsRef.current = totalCartItems;
+    }
+  }, [totalCartItems]);
+
+  // Also track active clicks on shopping/ordering CTAs (Add to Cart, Order Trial Kit, Request Quote, Checkout, etc.)
+  useEffect(() => {
+    const onPointerDown = (e) => {
+      const btn = e.target?.closest?.("button, a");
+      if (!btn) return;
+      const text = String(btn.innerText || btn.getAttribute("aria-label") || "").toLowerCase();
+      if (
+        text.includes("add to cart") ||
+        text.includes("order trial") ||
+        text.includes("request po quote") ||
+        text.includes("request quote") ||
+        text.includes("checkout") ||
+        text.includes("place order") ||
+        text.includes("reorder") ||
+        text.includes("buy now") ||
+        text.includes("accept quote") ||
+        text.includes("submit token") ||
+        text.includes("pay token")
+      ) {
+        lastCartActivityRef.current = Date.now();
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+  }, []);
+
+  const isEpcBusyInOrderFlow = () => {
+    const path = String(pathnameRef.current || "").toLowerCase();
+    const busyPrefixes = [
+      "/profile",
+      "/cart",
+      "/checkout",
+      "/request-order",
+      "/bulk-cart",
+      "/bulk-order-cart",
+      "/po-orders",
+      "/my-quotes",
+      "/trial-kits",
+    ];
+    if (busyPrefixes.some((prefix) => path.startsWith(prefix))) {
+      return true;
+    }
+    if (document.querySelector('[role="dialog"], .fixed.inset-0.z-50')) {
+      return true;
+    }
+    // 45-second grace period after any add-to-cart or order CTA interaction
+    if (Date.now() - lastCartActivityRef.current < 45000) {
+      return true;
+    }
+    return false;
+  };
+
   const isEpcAdminOrOwner = Boolean(user && (!user.parent_account_id || user.role === "admin" || user.role === "owner"));
 
   useEffect(() => {
@@ -94,7 +161,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
         }
         const storageKey = `epc_profile_offer_popup_ts_${user?._id || user?.id || "epc"}`;
         const lastShown = Number(localStorage.getItem(storageKey) || 0);
-        if (Date.now() - lastShown >= ONE_HOUR_MS) {
+        if (Date.now() - lastShown >= ONE_HOUR_MS && !isEpcBusyInOrderFlow()) {
           localStorage.setItem(storageKey, String(Date.now()));
           setShowProfileOfferPopup(true);
         }
@@ -144,15 +211,25 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
     }
     const remainingMs = Math.max(0, TWO_MINUTES_MS - (Date.now() - loginTs));
     let cancelled = false;
+    let timerId = null;
 
-    const timerId = setTimeout(async () => {
+    const tryShowGuide = async () => {
       if (cancelled) return;
-      if (location.pathname.startsWith("/profile")) return;
+      // Defer if EPC is on cart/checkout/order/profile pages, has a modal open, or is actively adding kits to cart
+      if (isEpcBusyInOrderFlow()) {
+        timerId = setTimeout(tryShowGuide, 10000);
+        return;
+      }
       try {
         const res = await axios.get(`${apiBase}/india/v1/shop/epc/warehouses`, { withCredentials: true });
         if (cancelled) return;
         const warehouses = res.data?.warehouses || [];
         if (warehouses.length === 0) {
+          // Re-check right before displaying in case a modal opened or EPC clicked Add to Cart during the API call
+          if (isEpcBusyInOrderFlow()) {
+            timerId = setTimeout(tryShowGuide, 10000);
+            return;
+          }
           try {
             sessionStorage.setItem(shownKey, "1");
           } catch {
@@ -163,13 +240,15 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
       } catch {
         // silent fail
       }
-    }, remainingMs);
+    };
+
+    timerId = setTimeout(tryShowGuide, remainingMs);
 
     return () => {
       cancelled = true;
       clearTimeout(timerId);
     };
-  }, [isAuthenticated, user?._id, user?.id, apiBase, location.pathname]);
+  }, [isAuthenticated, user?._id, user?.id, apiBase]);
 
   // Track Profile button coordinates so the guide arrow points directly at it
   useEffect(() => {
@@ -179,13 +258,23 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
     }
     const updateRect = () => {
       if (popupRef.current) {
-        setProfileAnchorRect(popupRef.current.getBoundingClientRect());
+        const r = popupRef.current.getBoundingClientRect();
+        setProfileAnchorRect({
+          top: r.top,
+          left: r.left,
+          right: r.right,
+          bottom: r.bottom,
+          width: r.width,
+          height: r.height,
+        });
       }
     };
     updateRect();
+    const rafId = requestAnimationFrame(updateRect);
     window.addEventListener("resize", updateRect);
     window.addEventListener("scroll", updateRect, true);
     return () => {
+      cancelAnimationFrame(rafId);
       window.removeEventListener("resize", updateRect);
       window.removeEventListener("scroll", updateRect, true);
     };
@@ -307,7 +396,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
           }));
         }
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => {
       cancelled = true;
     };
@@ -530,7 +619,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
     };
   }, [isAuthenticated, user, apiBase, isEpcAdminOrOwner]);
 
-  useSmartAutoRefresh(["epcs", "kyc", "warehouses", "notifications", "orders", "coupons", "accounts"], () => {
+  useSmartAutoRefresh(["epcs", "kyc", "warehouses", "notifications", "orders", "quotes", "coupons", "accounts"], () => {
     if (isAuthenticated && user) {
       window.dispatchEvent(new Event("epc-notifications-refresh"));
       window.dispatchEvent(new Event("epc-profile-updated"));
@@ -654,8 +743,8 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
             const gstList = validGstList.length > 0
               ? validGstList
               : (isValidGstStr(user?.gstin) && isAccountVerified
-                  ? [{ gstin: String(user.gstin).trim().toUpperCase(), state_name: user?.state_name || epcRegisteredState?.name || "", is_verified: true }]
-                  : []);
+                ? [{ gstin: String(user.gstin).trim().toUpperCase(), state_name: user?.state_name || epcRegisteredState?.name || "", is_verified: true }]
+                : []);
             const gstCount = gstList.length;
 
             if (gstCount > 0) {
@@ -1035,11 +1124,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
           {/* User Info or Sign In Button */}
           {isAuthenticated && user ? (
             <div
-              className={`flex items-center space-x-3 cursor-pointer group relative ${
-                showWarehouseGuidePopup
-                  ? "z-[10002] ring-2 ring-amber-400 bg-surface px-2.5 py-1 rounded-xl shadow-2xl"
-                  : ""
-              }`}
+              className="flex items-center space-x-3 cursor-pointer group relative"
               onClick={() => {
                 if (showWarehouseGuidePopup) {
                   setShowWarehouseGuidePopup(false);
@@ -1063,11 +1148,10 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                           e.stopPropagation();
                           navigate("/profile");
                         }}
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border transition cursor-pointer ${
-                          profileComp.is_profile_complete
-                            ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
-                            : "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40 hover:bg-amber-500/25"
-                        }`}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border transition cursor-pointer ${profileComp.is_profile_complete
+                          ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
+                          : "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40 hover:bg-amber-500/25"
+                          }`}
                         title={
                           profileComp.is_profile_complete
                             ? "Profile 100% Complete — View Profile"
@@ -1203,184 +1287,229 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
         (profileComp.available_welcome_offers || []).length > 0 &&
         ((profileComp.steps_status || []).find((s) => s.step_key === "business_preferences")?.completed ?? true) &&
         createPortal(
-        <div className="fixed inset-0 z-[10000] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-surface border-2 border-amber-400 shadow-2xl rounded-2xl max-w-md w-full p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <span className="px-2.5 py-1 rounded-full bg-amber-500 text-white text-[10px] font-extrabold uppercase tracking-wider animate-pulse">
-                Profile Completion Reward
-              </span>
-              <span className="text-xs font-bold text-amber-700 dark:text-amber-300">
-                {profileComp.completion_percent}% Complete ({100 - (profileComp.completion_percent || 0)}% Left)
-              </span>
-            </div>
-            <h3 className="text-base font-extrabold text-text-primary">
-              Complete Your EPC Profile &amp; Unlock Your Welcome Coupon!
-            </h3>
-            <p className="text-xs text-text-secondary leading-relaxed">
-              Finish your remaining {profileComp.missing_steps?.length || 0} required step(s) to unlock{" "}
-              {profileComp.available_welcome_offers.map((ao, idx) => (
-                <strong key={ao._id || idx} className="text-amber-700 dark:text-amber-300">
-                  {ao.discount_type === "percent"
-                    ? `${ao.discount_value}% OFF`
-                    : ao.discount_type === "per_kit"
-                    ? `₹${ao.discount_value}/Kit OFF`
-                    : `₹${ao.discount_value} Flat OFF`}
-                  {idx < profileComp.available_welcome_offers.length - 1 ? " / " : ""}
-                </strong>
-              ))}{" "}
-              on your first order.
-            </p>
-            <div className="flex items-center justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setShowProfileOfferPopup(false)}
-                className="px-4 py-2 rounded-xl border border-border text-xs font-bold text-text-secondary hover:bg-surface-hover cursor-pointer"
-              >
-                Remind Me Later
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowProfileOfferPopup(false);
-                  navigate("/profile?focus=completion");
-                }}
-                className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-white text-xs font-extrabold shadow-md hover:shadow-lg cursor-pointer"
-              >
-                Complete Profile Now →
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body
-      )}
-
-      {/* 2-Minute Post-Login Warehouse & Staff Setup Guide Popup with Profile Pointer Arrow */}
-      {showWarehouseGuidePopup &&
-        createPortal(
-          <div className="fixed inset-0 z-[9999] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-            {/* Animated Arrow & Callout pointing directly to Header Profile button */}
-            {profileAnchorRect && (
-              <div
-                style={{
-                  position: "fixed",
-                  top: `${Math.min(window.innerHeight - 140, profileAnchorRect.bottom + 12)}px`,
-                  right: `${Math.max(12, window.innerWidth - profileAnchorRect.right)}px`,
-                }}
-                className="z-[10003] flex flex-col items-end pointer-events-none"
-              >
-                <div className="animate-bounce flex items-center gap-1.5 text-amber-400 drop-shadow-[0_2px_8px_rgba(0,0,0,0.65)] mb-1 mr-3">
-                  <svg
-                    width="34"
-                    height="34"
-                    viewBox="0 0 36 36"
-                    fill="none"
-                    xmlns="http://www.w3.org/2000/svg"
-                  >
-                    <path
-                      d="M8 30C12 18 18 12 28 6"
-                      stroke="currentColor"
-                      strokeWidth="3.2"
-                      strokeLinecap="round"
-                    />
-                    <path
-                      d="M19 5L29 5.5L26.5 15"
-                      stroke="currentColor"
-                      strokeWidth="3.2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                </div>
-                <div className="bg-amber-400 text-slate-950 px-3.5 py-2 rounded-xl shadow-2xl border-2 border-white text-xs font-extrabold flex items-center gap-2 max-w-[260px]">
-                  <FiArrowUpRight className="shrink-0 text-base" />
-                  <span>Yahan Profile par click karne se aapka Profile khulega!</span>
-                </div>
-              </div>
-            )}
-
-            {/* Center Instruction Modal */}
-            <div className="relative z-[10001] bg-surface border-2 border-amber-400 shadow-2xl rounded-2xl max-w-lg w-full p-6 space-y-4">
-              <button
-                type="button"
-                onClick={() => setShowWarehouseGuidePopup(false)}
-                className="absolute top-3.5 right-3.5 p-1.5 rounded-lg text-text-secondary hover:bg-surface-hover cursor-pointer"
-                aria-label="Close"
-              >
-                <FiX size={18} />
-              </button>
-
-              <div className="flex items-center gap-2">
-                <span className="px-2.5 py-1 rounded-full bg-amber-500 text-white text-[10px] font-extrabold uppercase tracking-wider">
-                  Important Setup
+          <div className="fixed inset-0 z-[10000] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-surface border-2 border-amber-400 shadow-2xl rounded-2xl max-w-md w-full p-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <span className="px-2.5 py-1 rounded-full bg-amber-500 text-white text-[10px] font-extrabold uppercase tracking-wider animate-pulse">
+                  Profile Completion Reward
                 </span>
-                <span className="text-xs font-bold text-amber-600 dark:text-amber-300">
-                  Multi-State Warehouse &amp; Staff
+                <span className="text-xs font-bold text-amber-700 dark:text-amber-300">
+                  {profileComp.completion_percent}% Complete ({100 - (profileComp.completion_percent || 0)}% Left)
                 </span>
               </div>
-
-              <h3 className="text-lg font-extrabold text-text-primary leading-snug">
-                Add Warehouses for Different States &amp; Assign Staff
+              <h3 className="text-base font-extrabold text-text-primary">
+                Complete Your EPC Profile &amp; Unlock Your Welcome Coupon!
               </h3>
-
-              <p className="text-xs sm:text-sm text-text-secondary leading-relaxed">
-                Apne different states ke orders aur dispatch smoothly manage karne ke liye{" "}
-                <strong className="text-text-primary">Profile → 5. Warehouse Management</strong>{" "}
-                mein jaakar apne state-wise warehouses (GSTIN ke saath) add karein aur{" "}
-                <strong className="text-text-primary">Staff / Team Members</strong> assign karein.
+              <p className="text-xs text-text-secondary leading-relaxed">
+                Finish your remaining {profileComp.missing_steps?.length || 0} required step(s) to unlock{" "}
+                {profileComp.available_welcome_offers.map((ao, idx) => (
+                  <strong key={ao._id || idx} className="text-amber-700 dark:text-amber-300">
+                    {ao.discount_type === "percent"
+                      ? `${ao.discount_value}% OFF`
+                      : ao.discount_type === "per_kit"
+                        ? `₹${ao.discount_value}/Kit OFF`
+                        : `₹${ao.discount_value} Flat OFF`}
+                    {idx < profileComp.available_welcome_offers.length - 1 ? " / " : ""}
+                  </strong>
+                ))}{" "}
+                on your first order.
               </p>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-2.5">
-                  <FaWarehouse className="text-amber-500 mt-0.5 shrink-0" size={16} />
-                  <div>
-                    <p className="text-xs font-bold text-text-primary">1. State-wise Warehouses</p>
-                    <p className="text-[11px] text-text-secondary mt-0.5">
-                      Har state ke liye alag warehouse aur GSTIN add karein.
-                    </p>
-                  </div>
-                </div>
-                <div className="p-3 rounded-xl bg-primary/10 border border-primary/25 flex items-start gap-2.5">
-                  <FiUsers className="text-primary mt-0.5 shrink-0" size={16} />
-                  <div>
-                    <p className="text-xs font-bold text-text-primary">2. Assign Staff</p>
-                    <p className="text-[11px] text-text-secondary mt-0.5">
-                      Orders aur warehouse handling ke liye staff assign karein.
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+              <div className="flex items-center justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setShowWarehouseGuidePopup(false)}
-                  className="px-3.5 py-2 rounded-xl border border-border text-xs font-bold text-text-secondary hover:bg-surface-hover cursor-pointer"
+                  onClick={() => setShowProfileOfferPopup(false)}
+                  className="px-4 py-2 rounded-xl border border-border text-xs font-bold text-text-secondary hover:bg-surface-hover cursor-pointer"
                 >
-                  Remind Later
+                  Remind Me Later
                 </button>
                 <button
                   type="button"
                   onClick={() => {
-                    setShowWarehouseGuidePopup(false);
-                    navigate("/users");
-                  }}
-                  className="px-3.5 py-2 rounded-xl border border-primary/30 bg-primary/10 text-primary text-xs font-bold hover:bg-primary/20 cursor-pointer"
-                >
-                  Assign Staff
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowWarehouseGuidePopup(false);
-                    navigate("/profile?tab=epc_warehouses");
+                    setShowProfileOfferPopup(false);
+                    navigate("/profile?focus=completion");
                   }}
                   className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-white text-xs font-extrabold shadow-md hover:shadow-lg cursor-pointer"
                 >
-                  Open Profile &amp; Add Warehouse →
+                  Complete Profile Now →
                 </button>
               </div>
             </div>
           </div>,
+          document.body
+        )}
+
+      {/* 2-Minute Post-Login Warehouse & Staff Setup Guide Popup with Razor-Sharp Profile Spotlight & Exact Arrow */}
+      {showWarehouseGuidePopup &&
+        createPortal(
+          (() => {
+            const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
+            const vh = typeof window !== "undefined" ? window.innerHeight : 720;
+            const pad = 6;
+            const hasRect = Boolean(profileAnchorRect && profileAnchorRect.width > 0);
+            const spotTop = hasRect ? Math.max(0, profileAnchorRect.top - pad) : 0;
+            const spotLeft = hasRect ? Math.max(0, profileAnchorRect.left - pad) : 0;
+            const spotRight = hasRect ? Math.min(vw, profileAnchorRect.right + pad) : 0;
+            const spotBottom = hasRect ? Math.min(vh, profileAnchorRect.bottom + pad) : 0;
+            const spotWidth = Math.max(0, spotRight - spotLeft);
+            const spotHeight = Math.max(0, spotBottom - spotTop);
+            const centerX = spotLeft + spotWidth / 2;
+            const calloutWidth = Math.min(250, vw - 24);
+            const calloutLeft = Math.min(Math.max(12, centerX - calloutWidth / 2), vw - calloutWidth - 12);
+            const arrowTop = Math.min(vh - 110, spotBottom + 6);
+            const arrowLeft = Math.min(Math.max(12, centerX - 16), vw - 44);
+
+            return (
+              <div className="fixed inset-0 z-[9999] pointer-events-none">
+                {/* 4-Panel Spotlight Backdrop: blurs/dims everywhere EXCEPT the exact Profile button hole */}
+                {hasRect ? (
+                  <>
+                    <div
+                      onClick={() => setShowWarehouseGuidePopup(false)}
+                      style={{ top: 0, left: 0, width: "100%", height: `${spotTop}px` }}
+                      className="fixed bg-black/60 backdrop-blur-[2px] pointer-events-auto"
+                    />
+                    <div
+                      onClick={() => setShowWarehouseGuidePopup(false)}
+                      style={{ top: `${spotBottom}px`, left: 0, width: "100%", bottom: 0 }}
+                      className="fixed bg-black/60 backdrop-blur-[2px] pointer-events-auto"
+                    />
+                    <div
+                      onClick={() => setShowWarehouseGuidePopup(false)}
+                      style={{ top: `${spotTop}px`, left: 0, width: `${spotLeft}px`, height: `${spotHeight}px` }}
+                      className="fixed bg-black/60 backdrop-blur-[2px] pointer-events-auto"
+                    />
+                    <div
+                      onClick={() => setShowWarehouseGuidePopup(false)}
+                      style={{ top: `${spotTop}px`, left: `${spotRight}px`, right: 0, height: `${spotHeight}px` }}
+                      className="fixed bg-black/60 backdrop-blur-[2px] pointer-events-auto"
+                    />
+                    {/* Crisp glowing highlight ring around the unblurred Profile button (clicks pass straight through!) */}
+                    <div
+                      style={{
+                        top: `${spotTop}px`,
+                        left: `${spotLeft}px`,
+                        width: `${spotWidth}px`,
+                        height: `${spotHeight}px`,
+                      }}
+                      className="fixed z-[10002] rounded-xl border-2 border-amber-400 shadow-[0_0_0_4px_rgba(251,191,36,0.28),0_0_24px_rgba(251,191,36,0.45)] pointer-events-none transition-all"
+                    />
+                    {/* Exact Arrow centered under Profile button pointing straight up at it */}
+                    <div
+                      style={{ top: `${arrowTop}px`, left: `${arrowLeft}px` }}
+                      className="fixed z-[10003] pointer-events-none text-amber-400 drop-shadow-[0_2px_8px_rgba(0,0,0,0.75)] animate-bounce"
+                    >
+                      <svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <path d="M16 28V6" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" />
+                        <path d="M8 14L16 5.5L24 14" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    </div>
+                    {/* Callout Badge centered directly beneath the arrow, clamped inside viewport */}
+                    <div
+                      style={{
+                        top: `${Math.min(vh - 70, arrowTop + 34)}px`,
+                        left: `${calloutLeft}px`,
+                        width: `${calloutWidth}px`,
+                      }}
+                      className="fixed z-[10003] pointer-events-none bg-amber-400 text-slate-950 px-3.5 py-2 rounded-xl shadow-2xl border-2 border-white text-xs font-extrabold flex items-center gap-2"
+                    >
+                      <FiArrowUpRight className="shrink-0 text-base" />
+                      <span>Yahan Profile par click karne se aapka Profile khulega!</span>
+                    </div>
+                  </>
+                ) : (
+                  <div
+                    onClick={() => setShowWarehouseGuidePopup(false)}
+                    className="fixed inset-0 bg-black/60 backdrop-blur-[2px] pointer-events-auto"
+                  />
+                )}
+
+                {/* Center Instruction Modal */}
+                <div className="fixed inset-0 z-[10001] flex items-center justify-center p-4 pointer-events-none">
+                  <div className="relative pointer-events-auto bg-surface border-2 border-amber-400 shadow-2xl rounded-2xl max-w-lg w-full max-h-[85vh] overflow-y-auto p-4 sm:p-6 space-y-4">
+                    <button
+                      type="button"
+                      onClick={() => setShowWarehouseGuidePopup(false)}
+                      className="absolute top-3.5 right-3.5 p-1.5 rounded-lg text-text-secondary hover:bg-surface-hover cursor-pointer"
+                      aria-label="Close"
+                    >
+                      <FiX size={18} />
+                    </button>
+
+                    <div className="flex flex-wrap items-center gap-2 pr-7">
+                      <span className="px-2.5 py-1 rounded-full bg-amber-500 text-white text-[10px] font-extrabold uppercase tracking-wider">
+                        Important Setup
+                      </span>
+                      <span className="text-xs font-bold text-amber-600 dark:text-amber-300">
+                        Multi-State Warehouse &amp; Staff
+                      </span>
+                    </div>
+
+                    <h3 className="text-base sm:text-lg font-extrabold text-text-primary leading-snug">
+                      Add Warehouses for Different States &amp; Assign Staff
+                    </h3>
+
+                    <p className="text-xs sm:text-sm text-text-secondary leading-relaxed">
+                      Apne different states ke orders aur dispatch smoothly manage karne ke liye{" "}
+                      <strong className="text-text-primary">Profile → 5. Warehouse Management</strong>{" "}
+                      mein jaakar apne state-wise warehouses (GSTIN ke saath) add karein aur{" "}
+                      <strong className="text-text-primary">Staff / Team Members</strong> assign karein.
+                    </p>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                      <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-2.5">
+                        <FaWarehouse className="text-amber-500 mt-0.5 shrink-0" size={16} />
+                        <div>
+                          <p className="text-xs font-bold text-text-primary">1. State-wise Warehouses</p>
+                          <p className="text-[11px] text-text-secondary mt-0.5">
+                            Har state ke liye alag warehouse aur GSTIN add karein.
+                          </p>
+                        </div>
+                      </div>
+                      <div className="p-3 rounded-xl bg-primary/10 border border-primary/25 flex items-start gap-2.5">
+                        <FiUsers className="text-primary mt-0.5 shrink-0" size={16} />
+                        <div>
+                          <p className="text-xs font-bold text-text-primary">2. Assign Staff</p>
+                          <p className="text-[11px] text-text-secondary mt-0.5">
+                            Orders aur warehouse handling ke liye staff assign karein.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowWarehouseGuidePopup(false)}
+                        className="px-3.5 py-2 rounded-xl border border-border text-xs font-bold text-text-secondary hover:bg-surface-hover cursor-pointer"
+                      >
+                        Remind Later
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowWarehouseGuidePopup(false);
+                          navigate("/users");
+                        }}
+                        className="px-3.5 py-2 rounded-xl border border-primary/30 bg-primary/10 text-primary text-xs font-bold hover:bg-primary/20 cursor-pointer"
+                      >
+                        Assign Staff
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowWarehouseGuidePopup(false);
+                          navigate("/profile?tab=epc_warehouses");
+                        }}
+                        className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-white text-xs font-extrabold shadow-md hover:shadow-lg cursor-pointer"
+                      >
+                        Open Profile &amp; Add Warehouse →
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })(),
           document.body
         )}
     </>

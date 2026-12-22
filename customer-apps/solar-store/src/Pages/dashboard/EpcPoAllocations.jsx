@@ -4,6 +4,40 @@ import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import axiosInstance from '@/utils/axiosInstance';
 import useSmartAutoRefresh from '@/hooks/useSmartAutoRefresh';
+import GuidedSpotlightTour, { TourTriggerButton } from '@/Components/GuidedSpotlightTour';
+
+const PO_ORDERS_TOUR_STEPS = [
+  {
+    selector: '[data-tour="po-orders-tabs"]',
+    badge: "Step 1 • PO Tabs",
+    title: "Direct POs vs Pooled Allocations",
+    body: "Direct Quote / BDE POs pehle tab me, aur Franchise Partner pooled allocations dusre tab me dikhti hain.",
+  },
+  {
+    selector: '[data-tour="po-orders-view-toggle"]',
+    badge: "Step 2 • View",
+    title: "Table ya Card View Switch Karein",
+    body: "Apni pasand ke hisaab se enterprise Table view ya detailed Card view me switch karein.",
+  },
+  {
+    selector: '[data-tour="po-orders-reorder"]',
+    badge: "Step 3 • Reorder",
+    title: "Fixed Locked Rate par Reorder Karein",
+    body: "Active PO se ek baar me poori qty lene ki zaroorat nahi — yahan se parts me drawdown order place karein!",
+  },
+  {
+    selector: '[data-tour="po-orders-contract"]',
+    badge: "Step 4 • Contract",
+    title: "Mobile OTP se PO Contract Sign Karein",
+    body: "Pooled PO me Token payment unlock karne ke liye pehle Contract review karke mobile OTP se digitally sign karein.",
+  },
+  {
+    selector: '[data-tour="po-orders-pay-token"]',
+    badge: "Step 5 • Token",
+    title: "One-Time Token Deposit Pay Karein",
+    body: "Contract sign hone ke baad token deposit pay karein — verify hote hi PO active ho jayega.",
+  },
+];
 import {
   FiCheckCircle,
   FiUploadCloud,
@@ -164,8 +198,13 @@ function EpcPoCardItem({ order, onSelectOrder, onOpenReorder, onOpenRefund, onNa
     ? `BDE: ${order.creator_name || "Assigned BDE"}${order.creator_code ? ` (${order.creator_code})` : ""}`
     : "Solar EPC Direct";
 
-  // Customer / Hub details
-  const customerName = order.customer_details?.company_name || order.customer_details?.name || order.creator_name || order.delivery_address?.contact_name || "Solar EPC Store";
+  // Partner / Hub details
+  const customerName =
+    order.franchisee_id?.business_name ||
+    order.franchisee_id?.contact_person ||
+    (order.created_by_role === "SOLAR_EPC" || order.linked_quote_request_id
+      ? "SolarKits Direct"
+      : order.customer_details?.company_name || order.customer_details?.name || order.creator_name || order.delivery_address?.contact_name || "SolarKits Direct");
   const customerLocation = [order.customer_details?.district || order.delivery_address?.district_name, order.customer_details?.state || order.delivery_address?.state_name].filter(Boolean).join(", ") || order.customer_details?.phone || order.delivery_address?.contact_phone || "India";
 
   // Reorder & Refund eligibility
@@ -325,7 +364,7 @@ function EpcPoCardItem({ order, onSelectOrder, onOpenReorder, onOpenRefund, onNa
         </div>
 
         {/* Row 6: PO Validity, Expiry & Days Left */}
-        <div className="grid grid-cols-2 gap-2 text-xs">
+        <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-2 text-xs">
           <div className="p-2.5 rounded-xl border border-border bg-surface-hover/30">
             <div className="text-[10px] font-black uppercase tracking-wider text-text-muted flex items-center gap-1">
               <FiCalendar size={11} /> Validity & Expiry
@@ -413,7 +452,7 @@ function EpcPoCardItem({ order, onSelectOrder, onOpenReorder, onOpenRefund, onNa
           View Full PO
         </button>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
           {canRequestRefund && (
             <button
               onClick={() => onOpenRefund(order)}
@@ -426,6 +465,7 @@ function EpcPoCardItem({ order, onSelectOrder, onOpenReorder, onOpenRefund, onNa
 
           {canReorder && (
             <button
+              data-tour="po-orders-reorder"
               onClick={() => onOpenReorder(order)}
               className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black bg-primary text-white hover:opacity-90 transition-all shadow-md cursor-pointer transform active:scale-95"
             >
@@ -445,7 +485,10 @@ export default function EpcPoAllocations() {
 
   // Tab State: "my_pos" vs "franchisee_allocations"
   const [activeTab, setActiveTab] = useState("my_pos");
-  const [viewMode, setViewMode] = useState("table"); // 'table' by default for clean enterprise look
+  const [poOrdersTourOpen, setPoOrdersTourOpen] = useState(false);
+  const [viewMode, setViewMode] = useState(() =>
+    typeof window !== "undefined" && window.innerWidth < 768 ? "card" : "table"
+  );
   const [expandedRowId, setExpandedRowId] = useState(null);
 
   // Direct PO Orders State
@@ -766,8 +809,8 @@ export default function EpcPoAllocations() {
   };
 
   // Fetch Direct PO Orders
-  const fetchDirectOrders = useCallback(async () => {
-    setDirectLoading(true);
+  const fetchDirectOrders = useCallback(async (silent = false) => {
+    if (!silent) setDirectLoading(true);
     try {
       const res = await axiosInstance.get("/india/v1/shop/po/my-orders");
       if (res.data?.success && Array.isArray(res.data.data)) {
@@ -776,34 +819,34 @@ export default function EpcPoAllocations() {
     } catch (err) {
       console.error("Failed to load direct PO orders:", err);
     } finally {
-      setDirectLoading(false);
+      if (!silent) setDirectLoading(false);
     }
   }, []);
 
   // Fetch Franchisee Allocations
-  const fetchAllocations = useCallback(async () => {
-    setLoading(true);
+  const fetchAllocations = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
-      const res = await axiosInstance.get("/india/v1/shop/po-allocations");
+      const res = await axiosInstance.get("/india/v1/shop/po-allocations", { params: { only_pooled: "true" } });
       if (res.data?.success) {
         setOrders(res.data.data);
       }
     } catch (err) {
-      toast.error("Failed to load PO allocations");
+      if (!silent) toast.error("Failed to load PO allocations");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchDirectOrders();
-    fetchAllocations();
+    fetchDirectOrders(false);
+    fetchAllocations(false);
   }, [fetchDirectOrders, fetchAllocations]);
 
-  useSmartAutoRefresh(['orders', 'quotes', 'accounts', 'warehouses', 'notifications', 'feature_flags'], () => {
-    fetchDirectOrders();
-    fetchAllocations();
-  }, 10000);
+  useSmartAutoRefresh(['orders', 'quotes', 'accounts', 'warehouses', 'notifications', 'feature_flags', 'epcs'], () => {
+    fetchDirectOrders(true);
+    fetchAllocations(true);
+  });
 
   // ICICI Virtual Account Stream
   useEffect(() => {
@@ -1219,15 +1262,39 @@ export default function EpcPoAllocations() {
 
   // Franchisee Allocation Status Badge Helper
   const AllocationStatusBadge = ({ status, utr, poStatus }) => {
-    if (status === "VERIFIED" || status === "PAID" || poStatus === "PO_STARTED" || poStatus === "VALIDATED") {
+    if (poStatus === "REJECTED" || status === "REJECTED") {
       return (
-        <div className="flex items-center gap-1.5">
-          <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-black bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300 border border-emerald-500/30 shadow-xs">
-            <FiCheckCircle className="mr-1 text-emerald-600" />
-            TOKEN PAID & PO STARTED ✓
+        <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-black bg-rose-100 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300 border border-rose-500/30 shadow-xs">
+          <FiXCircle className="mr-1 text-rose-600 shrink-0" />
+          REJECTED
+        </span>
+      );
+    }
+    if (poStatus === "CANCELLED") {
+      return (
+        <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-black bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-400/30 shadow-xs">
+          <FiXCircle className="mr-1 text-slate-500 shrink-0" />
+          CANCELLED
+        </span>
+      );
+    }
+    if (poStatus === "EXPIRED") {
+      return (
+        <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-black bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300 border border-amber-500/30 shadow-xs">
+          <FiAlertCircle className="mr-1 text-amber-600 shrink-0" />
+          EXPIRED
+        </span>
+      );
+    }
+    if (status === "VERIFIED" || status === "PAID" || poStatus === "PO_STARTED" || poStatus === "VALIDATED" || ["APPROVED", "CONFIRMED", "PROCESSING", "DISPATCHED", "DELIVERED", "COMPLETED"].includes(poStatus)) {
+      return (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="inline-flex items-center px-3 py-1 rounded-full text-[11px] sm:text-xs font-black bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300 border border-emerald-500/30 shadow-xs">
+            <FiCheckCircle className="mr-1 text-emerald-600 shrink-0" />
+            TOKEN PAID &amp; PO STARTED ✓
           </span>
           {utr && (
-            <span className="text-[11px] font-mono font-semibold text-slate-500 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700">
+            <span className="text-[11px] font-mono font-semibold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 break-all">
               UTR: {utr}
             </span>
           )}
@@ -1274,7 +1341,12 @@ export default function EpcPoAllocations() {
             </p>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <TourTriggerButton
+              onClick={() => setPoOrdersTourOpen(true)}
+              label="Guide"
+              variant="banner"
+            />
             <button
               onClick={() => {
                 fetchDirectOrders();
@@ -1290,7 +1362,7 @@ export default function EpcPoAllocations() {
       </div>
 
       {/* Tabs Switcher */}
-      <div className="flex items-center gap-2 p-1.5 rounded-2xl bg-surface border border-border shadow-2xs overflow-x-auto">
+      <div data-tour="po-orders-tabs" className="flex items-center gap-2 p-1.5 rounded-2xl bg-surface border border-border shadow-2xs overflow-x-auto">
         <button
           onClick={() => setActiveTab("my_pos")}
           className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer whitespace-nowrap ${activeTab === "my_pos"
@@ -1300,7 +1372,7 @@ export default function EpcPoAllocations() {
         >
           <FiBox size={14} />
           <span>My Purchase Orders & Quotas</span>
-          <span className="px-2 py-0.5 rounded-full text-[10px] bg-white/20">{directOrders.length}</span>
+          <span className={`px-2 py-0.5 rounded-full text-[10px] ${activeTab === "my_pos" ? "bg-white/20 text-white" : "bg-surface-hover text-text-secondary border border-border"}`}>{directOrders.length}</span>
         </button>
 
         <button
@@ -1312,7 +1384,7 @@ export default function EpcPoAllocations() {
         >
           <FiUsers size={14} />
           <span>Franchise Partner Pooled Allocations</span>
-          <span className="px-2 py-0.5 rounded-full text-[10px] bg-white/20">{orders.length}</span>
+          <span className={`px-2 py-0.5 rounded-full text-[10px] ${activeTab === "franchisee_allocations" ? "bg-white/20 text-white" : "bg-surface-hover text-text-secondary border border-border"}`}>{orders.length}</span>
         </button>
       </div>
 
@@ -1327,7 +1399,7 @@ export default function EpcPoAllocations() {
               Showing <span className="text-text-primary font-black">{directOrders.length}</span> Purchase Order Quotas
             </div>
 
-            <div className="flex items-center gap-1 p-1 bg-surface-hover rounded-xl border border-border">
+            <div data-tour="po-orders-view-toggle" className="flex items-center gap-1 p-1 bg-surface-hover rounded-xl border border-border">
               <button
                 onClick={() => setViewMode("table")}
                 className={`p-1.5 rounded-lg transition-all cursor-pointer ${viewMode === "table" ? "bg-surface text-primary shadow-2xs font-bold" : "text-text-muted hover:text-text-primary"
@@ -1419,7 +1491,12 @@ export default function EpcPoAllocations() {
                       else if (isPoStarted) stepNumber = 3;
                       else if (isAwaitingToken) stepNumber = 2;
 
-                      const customerName = order.customer_details?.company_name || order.customer_details?.name || order.creator_name || order.delivery_address?.contact_name || "Direct EPC Store";
+                      const customerName =
+                        order.franchisee_id?.business_name ||
+                        order.franchisee_id?.contact_person ||
+                        (order.created_by_role === "SOLAR_EPC" || order.linked_quote_request_id
+                          ? "SolarKits Direct"
+                          : order.customer_details?.company_name || order.customer_details?.name || order.creator_name || order.delivery_address?.contact_name || "SolarKits Direct");
                       const customerLocation = [order.customer_details?.district || order.delivery_address?.district_name, order.customer_details?.state || order.delivery_address?.state_name].filter(Boolean).join(", ") || "India";
 
                       const canReorder = remaining > 0 && !isExpired && !["CANCELLED", "REJECTED", "EXPIRED"].includes(order.status);
@@ -1605,6 +1682,7 @@ export default function EpcPoAllocations() {
                               <div className="flex items-center justify-end gap-1 whitespace-nowrap">
                                 {canReorder && (
                                   <button
+                                    data-tour="po-orders-reorder"
                                     onClick={() => handleOpenReorderModal(order)}
                                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-primary hover:opacity-90 text-white shadow-2xs transition-all cursor-pointer"
                                   >
@@ -1664,7 +1742,7 @@ export default function EpcPoAllocations() {
                                         <span className="text-text-primary">{customerLocation}</span>
                                       </div>
                                       <div className="text-text-muted flex justify-between">
-                                        <span>Phone:</span>
+                                        <span>{customerName === "SolarKits Direct" ? "Delivery Contact:" : "Phone:"}</span>
                                         <span className="text-text-primary font-mono">{order.customer_details?.phone || order.delivery_address?.contact_phone || "Direct Registered"}</span>
                                       </div>
                                     </div>
@@ -1744,25 +1822,25 @@ export default function EpcPoAllocations() {
                                         className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-primary hover:opacity-90 text-white shadow-xs transition-all cursor-pointer"
                                       >
                                         <FiPlus size={12} />
-                                        <span> Place Reorder</span>
+                                        <span>Place Reorder</span>
                                       </button>
                                     )}
                                   </div>
 
                                   {(order.linked_repeat_orders || []).length === 0 ? (
                                     <div className="p-3.5 rounded-xl bg-surface-hover/60 border border-dashed border-border text-center text-[11px] text-text-muted">
-                                      No drawdowns placed against this PO yet. Click "  Place Reorder" to draw kits from the {remaining} remaining quota.
+                                      No drawdowns placed against this PO yet. Click "Place Reorder" to draw kits from the {remaining} remaining quota.
                                     </div>
                                   ) : (
                                     <div className="overflow-x-auto rounded-xl border border-border/80 bg-surface">
-                                      <table className="w-full text-left text-xs border-collapse">
+                                      <table className="w-full min-w-[680px] text-left text-xs border-collapse">
                                         <thead>
                                           <tr className="border-b border-border text-[10px] font-bold uppercase tracking-wider text-text-muted bg-surface-hover/80">
                                             <th className="py-2.5 px-3">Reorder Ref #</th>
                                             <th className="py-2.5 px-3">Order Date</th>
                                             <th className="py-2.5 px-3">Kits Drawn</th>
                                             <th className="py-2.5 px-3">Token Escrow Adjusted</th>
-                                            <th className="py-2.5 px-3">Net Paid</th>
+                                            <th className="py-2.5 px-3">Net Payable</th>
                                             <th className="py-2.5 px-3">Payment UTR</th>
                                             <th className="py-2.5 px-3">Status</th>
                                             <th className="py-2.5 px-3 text-right">Track Live</th>
@@ -1931,8 +2009,8 @@ export default function EpcPoAllocations() {
                         <AllocationStatusBadge status={epcAlloc?.payment_status} utr={epcAlloc?.payment_utr} poStatus={order.status} />
                       </div>
 
-                      {/* Stage 3 Notice Banner for EPC (Shown ONLY if Token Deposit NOT Paid) */}
-                      {!isPaid && (
+                      {/* Stage 3 Notice Banner for EPC (Shown ONLY if active and Token Deposit NOT Paid) */}
+                      {!isPaid && !["CANCELLED", "REJECTED", "EXPIRED"].includes(order.status) && (
                         <div className="mx-4 sm:mx-6 mt-4 p-3.5 rounded-2xl bg-amber-500/10 border-2 border-amber-500/30 text-xs space-y-1">
                           <div className="flex items-center justify-between font-black text-amber-800 dark:text-amber-300">
                             <span className="flex items-center gap-1.5">
@@ -1999,22 +2077,22 @@ export default function EpcPoAllocations() {
                                   </span>
                                 </div>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs font-mono">
-                                  <div className="flex justify-between bg-surface p-2 rounded border border-border">
-                                    <span className="text-text-muted">A/C: {iciciVanDetails?.account_number || escrowBank.account_number}</span>
+                                  <div className="flex justify-between items-center gap-2 bg-surface p-2 rounded border border-border min-w-0">
+                                    <span className="text-text-muted min-w-0 break-all">A/C: {iciciVanDetails?.account_number || escrowBank.account_number}</span>
                                     <button
                                       type="button"
                                       onClick={() => handleCopyText(iciciVanDetails?.account_number || escrowBank.account_number, `acc_${order._id}`)}
-                                      className="text-primary hover:underline text-[10px]"
+                                      className="text-primary hover:underline text-[10px] shrink-0"
                                     >
                                       {copiedField === `acc_${order._id}` ? "Copied!" : "Copy"}
                                     </button>
                                   </div>
-                                  <div className="flex justify-between bg-surface p-2 rounded border border-border">
-                                    <span className="text-text-muted">IFSC: {iciciVanDetails?.ifsc_code || escrowBank.ifsc_code}</span>
+                                  <div className="flex justify-between items-center gap-2 bg-surface p-2 rounded border border-border min-w-0">
+                                    <span className="text-text-muted min-w-0 break-all">IFSC: {iciciVanDetails?.ifsc_code || escrowBank.ifsc_code}</span>
                                     <button
                                       type="button"
                                       onClick={() => handleCopyText(iciciVanDetails?.ifsc_code || escrowBank.ifsc_code, `ifsc_${order._id}`)}
-                                      className="text-primary hover:underline text-[10px]"
+                                      className="text-primary hover:underline text-[10px] shrink-0"
                                     >
                                       {copiedField === `ifsc_${order._id}` ? "Copied!" : "Copy"}
                                     </button>
@@ -2114,27 +2192,28 @@ export default function EpcPoAllocations() {
                                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-primary hover:opacity-90 text-white shadow-xs transition-all cursor-pointer"
                               >
                                 <FiPlus size={12} />
-                                <span>+ Reorder Kits</span>
+                                <span>Reorder Kits</span>
                               </button>
                             )}
                           </div>
 
                           {(order.linked_repeat_orders || []).length === 0 ? (
                             <div className="p-3.5 rounded-xl bg-surface-hover/60 border border-dashed border-border text-center text-[11px] text-text-muted">
-                              No repeat drawdowns placed against this PO yet. Click "+ Reorder Kits" to draw from your {remaining} remaining quota.
+                              No repeat drawdowns placed against this PO yet. Click "Reorder Kits" to draw from your {remaining} remaining quota.
                             </div>
                           ) : (
                             <div className="overflow-x-auto rounded-xl border border-border/80 bg-surface">
-                              <table className="w-full text-left text-xs border-collapse">
+                              <table className="w-full min-w-[680px] text-left text-xs border-collapse">
                                 <thead>
                                   <tr className="border-b border-border text-[10px] font-bold uppercase tracking-wider text-text-muted bg-surface-hover/80">
                                     <th className="py-2.5 px-3">Order Ref #</th>
                                     <th className="py-2.5 px-3">Date</th>
                                     <th className="py-2.5 px-3">Kits Drawn</th>
                                     <th className="py-2.5 px-3">Token Adjusted</th>
-                                    <th className="py-2.5 px-3">Net Paid</th>
+                                    <th className="py-2.5 px-3">Net Payable</th>
                                     <th className="py-2.5 px-3">Payment UTR</th>
-                                    <th className="py-2.5 px-3 text-right">Status</th>
+                                    <th className="py-2.5 px-3">Status</th>
+                                    <th className="py-2.5 px-3 text-right">Track Live</th>
                                   </tr>
                                 </thead>
                                 <tbody className="divide-y divide-border/60 text-[11px]">
@@ -2207,13 +2286,56 @@ export default function EpcPoAllocations() {
 
                       <div className="flex flex-wrap items-center gap-2">
                         {(() => {
+                          const isClosedPo = ["CANCELLED", "REJECTED", "EXPIRED"].includes(order.status);
                           const isContractSigned = epcAlloc?.contract?.status === "SIGNED" || order.contract?.status === "SIGNED";
+
+                          if (isClosedPo) {
+                            return (
+                              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/30">
+                                <FiXCircle size={13} />
+                                <span>PO {order.status}</span>
+                              </span>
+                            );
+                          }
+
+                          if (isPaid) {
+                            return (
+                              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                                {isContractSigned && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleViewSignedContract(order, epcAlloc)}
+                                    className="flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-300 hover:bg-emerald-100 dark:bg-emerald-950 dark:text-emerald-300 transition-all cursor-pointer"
+                                  >
+                                    <FiCheckCircle size={12} className="text-emerald-600" />
+                                    <span>Contract Signed ✓</span>
+                                  </button>
+                                )}
+                                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-500/30">
+                                  <FiCheckCircle size={13} className="text-emerald-600" />
+                                  <span>Token Deposited ✓ (PO Started)</span>
+                                </span>
+                                {canReorder && (
+                                  <button
+                                    type="button"
+                                    data-tour="po-orders-reorder"
+                                    onClick={() => handleOpenReorderModal(order)}
+                                    className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black bg-primary text-white hover:opacity-95 transition-all shadow-sm cursor-pointer transform active:scale-95"
+                                  >
+                                    <FiPlus size={14} />
+                                    <span>⚡ Reorder Kits ({remaining} left)</span>
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          }
 
                           if (!isContractSigned) {
                             return (
-                              <div className="flex items-center gap-2">
+                              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                                 <button
                                   type="button"
+                                  data-tour="po-orders-contract"
                                   onClick={() => handleOpenContractModal(order, epcAlloc, allocatedItem)}
                                   className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-black bg-gradient-to-r from-blue-600 to-indigo-600 text-white hover:opacity-95 transition-all shadow-md cursor-pointer transform active:scale-95 animate-pulse"
                                 >
@@ -2233,62 +2355,29 @@ export default function EpcPoAllocations() {
                             );
                           }
 
-                          if (!isPaid) {
-                            return (
-                              <div className="flex items-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => handleViewSignedContract(order, epcAlloc)}
-                                  className="flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-300 hover:bg-emerald-100 dark:bg-emerald-950 dark:text-emerald-300 transition-all cursor-pointer"
-                                  title="View Digitally Signed Legal Contract"
-                                >
-                                  <FiCheckCircle size={13} className="text-emerald-600" />
-                                  <span>Contract Signed ✓</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenTokenModal(order, epcAlloc, allocatedItem)}
-                                  className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-black bg-gradient-to-r from-emerald-600 to-teal-600 text-white hover:opacity-95 transition-all shadow-md cursor-pointer transform active:scale-95"
-                                >
-                                  <FaRupeeSign size={14} />
-                                  <span>💳 Pay Token Deposit (₹{tokenRequiredINR.toLocaleString("en-IN")})</span>
-                                </button>
-                              </div>
-                            );
-                          }
-
                           return (
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                               <button
                                 type="button"
                                 onClick={() => handleViewSignedContract(order, epcAlloc)}
-                                className="flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-300 hover:bg-emerald-100 dark:bg-emerald-950 dark:text-emerald-300 transition-all cursor-pointer"
+                                className="flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-300 hover:bg-emerald-100 dark:bg-emerald-950 dark:text-emerald-300 transition-all cursor-pointer"
+                                title="View Digitally Signed Legal Contract"
                               >
-                                <FiCheckCircle size={12} className="text-emerald-600" />
+                                <FiCheckCircle size={13} className="text-emerald-600" />
                                 <span>Contract Signed ✓</span>
+                              </button>
+                              <button
+                                type="button"
+                                data-tour="po-orders-pay-token"
+                                onClick={() => handleOpenTokenModal(order, epcAlloc, allocatedItem)}
+                                className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-black bg-gradient-to-r from-emerald-600 to-teal-600 text-white hover:opacity-95 transition-all shadow-md cursor-pointer transform active:scale-95"
+                              >
+                                <FaRupeeSign size={14} />
+                                <span>💳 Pay Token Deposit (₹{tokenRequiredINR.toLocaleString("en-IN")})</span>
                               </button>
                             </div>
                           );
                         })()}
-                        {isPaid && (
-                          <div className="flex items-center gap-2">
-                            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-500/30">
-                              <FiCheckCircle size={13} className="text-emerald-600" />
-                              <span>Token Deposited ✓ (PO Started)</span>
-                            </span>
-
-                            {canReorder && (
-                              <button
-                                type="button"
-                                onClick={() => handleOpenReorderModal(order)}
-                                className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black bg-primary text-white hover:opacity-95 transition-all shadow-sm cursor-pointer transform active:scale-95"
-                              >
-                                <FiPlus size={14} />
-                                <span>⚡ Reorder Kits ({remaining} left)</span>
-                              </button>
-                            )}
-                          </div>
-                        )}
                       </div>
                     </div>
                   </div>
@@ -2302,7 +2391,7 @@ export default function EpcPoAllocations() {
       {/* ── DETAIL MODAL FOR DIRECT PO ───────────────────────────────────────── */}
       <AnimatePresence>
         {selectedDirectOrder && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -2315,12 +2404,12 @@ export default function EpcPoAllocations() {
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="relative w-full max-w-2xl max-h-[90vh] flex flex-col rounded-3xl border border-border shadow-2xl overflow-hidden z-10 bg-surface"
+              className="relative w-full max-w-2xl max-h-[90vh] flex flex-col rounded-3xl border border-border shadow-2xl overflow-hidden z-10 bg-surface my-auto"
             >
-              <div className="p-6 border-b border-border flex items-center justify-between">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-base font-black text-text-primary">
+              <div className="p-4 sm:p-6 border-b border-border flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-sm sm:text-base font-black text-text-primary break-words">
                       PO Breakdown: {selectedDirectOrder.po_number}
                     </h2>
                     <StatusBadge status={selectedDirectOrder.status} />
@@ -2335,13 +2424,13 @@ export default function EpcPoAllocations() {
                 </div>
                 <button
                   onClick={() => setSelectedDirectOrder(null)}
-                  className="p-2 rounded-xl hover:bg-surface-hover text-text-muted hover:text-text-primary transition-colors cursor-pointer"
+                  className="p-2 rounded-xl hover:bg-surface-hover text-text-muted hover:text-text-primary transition-colors cursor-pointer shrink-0"
                 >
                   <FiX size={18} />
                 </button>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
+              <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 text-xs">
                 {/* Quota & Token Progress Box */}
                 <div className="p-4 rounded-2xl border border-border bg-surface-hover space-y-3">
                   <div className="flex items-center justify-between">
@@ -2458,7 +2547,7 @@ export default function EpcPoAllocations() {
               className="relative w-full max-w-5xl max-h-[92vh] flex flex-col rounded-3xl border border-border shadow-2xl overflow-hidden z-10 bg-surface my-auto"
             >
               {/* Modal Header */}
-              <div className="px-6 py-4 border-b border-border flex items-center justify-between bg-surface-hover/30 shrink-0">
+              <div className="p-4 sm:px-6 sm:py-4 border-b border-border flex items-center justify-between gap-3 bg-surface-hover/30 shrink-0">
                 <div className="flex items-center gap-3">
                   <span className="p-2 rounded-xl bg-primary/10 text-primary shrink-0">
                     <FiRefreshCw size={17} />
@@ -2833,17 +2922,17 @@ export default function EpcPoAllocations() {
                               </div>
 
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                                <div className="p-3 bg-surface-hover rounded-xl border border-border flex justify-between items-center">
-                                  <div>
+                                <div className="p-3 bg-surface-hover rounded-xl border border-border flex justify-between items-center gap-2 min-w-0">
+                                  <div className="min-w-0">
                                     <span className="text-[10px] text-text-muted uppercase font-bold block">Beneficiary Name</span>
-                                    <span className="font-extrabold text-text-primary text-xs block mt-0.5">
+                                    <span className="font-extrabold text-text-primary text-xs block mt-0.5 break-words">
                                       {reorderBankDetails.account_name}
                                     </span>
                                   </div>
                                   <button
                                     type="button"
                                     onClick={() => handleCopyText(reorderBankDetails.account_name, "reorder_acc_name")}
-                                    className="p-1.5 text-text-secondary hover:text-primary rounded-lg cursor-pointer"
+                                    className="p-1.5 text-text-secondary hover:text-primary rounded-lg cursor-pointer shrink-0"
                                   >
                                     {copiedField === "reorder_acc_name" ? <FiCheck className="text-emerald-500" /> : <FiCopy />}
                                   </button>
@@ -3465,7 +3554,7 @@ export default function EpcPoAllocations() {
       {/* ── REQUEST TOKEN REFUND MODAL ───────────────────────────────────────── */}
       <AnimatePresence>
         {refundModal && refundOrder && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -3478,9 +3567,9 @@ export default function EpcPoAllocations() {
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="relative w-full max-w-xl max-h-[90vh] flex flex-col rounded-3xl border border-border shadow-2xl overflow-hidden z-10 bg-surface"
+              className="relative w-full max-w-xl max-h-[90vh] flex flex-col rounded-3xl border border-border shadow-2xl overflow-hidden z-10 bg-surface my-auto"
             >
-              <div className="p-5 border-b border-border flex items-center justify-between">
+              <div className="p-4 sm:p-5 border-b border-border flex items-center justify-between gap-3">
                 <div>
                   <div className="flex items-center gap-2">
                     <span className="p-1.5 rounded-lg bg-amber-500/10 text-amber-600">
@@ -3725,7 +3814,7 @@ export default function EpcPoAllocations() {
       {/* ── EPC TOKEN DEPOSIT MODAL ─────────────────────────────────────────── */}
       <AnimatePresence>
         {tokenModal && tokenOrder && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -3738,9 +3827,9 @@ export default function EpcPoAllocations() {
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="relative w-full max-w-xl max-h-[90vh] flex flex-col rounded-3xl border shadow-2xl overflow-hidden z-10 bg-surface border-border"
+              className="relative w-full max-w-xl max-h-[90vh] flex flex-col rounded-3xl border shadow-2xl overflow-hidden z-10 bg-surface border-border my-auto"
             >
-              <div className="p-5 border-b border-border flex items-center justify-between">
+              <div className="p-4 sm:p-5 border-b border-border flex items-center justify-between gap-3">
                 <div>
                   <div className="flex items-center gap-2">
                     <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
@@ -3821,48 +3910,48 @@ export default function EpcPoAllocations() {
                     </div>
 
                     <div className="space-y-1.5 text-[11px]">
-                      <div className="flex justify-between">
-                        <span className="text-text-muted">Account Name:</span>
-                        <span className="font-bold text-text-primary">{escrowBank.account_name}</span>
+                      <div className="flex justify-between gap-2">
+                        <span className="text-text-muted shrink-0">Account Name:</span>
+                        <span className="font-bold text-text-primary text-right break-words min-w-0">{escrowBank.account_name}</span>
                       </div>
-                      <div className="flex justify-between items-center">
-                        <span className="text-text-muted">Account Number:</span>
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-mono font-bold text-text-primary">
+                      <div className="flex justify-between items-center gap-2">
+                        <span className="text-text-muted shrink-0">Account Number:</span>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="font-mono font-bold text-text-primary break-all text-right">
                             {iciciVanDetails?.account_number || escrowBank.account_number}
                           </span>
                           <button
                             type="button"
                             onClick={() => handleCopyText(iciciVanDetails?.account_number || escrowBank.account_number, "modal_acc")}
-                            className="text-primary hover:underline text-[10px] font-bold"
+                            className="text-primary hover:underline text-[10px] font-bold shrink-0"
                           >
                             {copiedField === "modal_acc" ? "Copied!" : "Copy"}
                           </button>
                         </div>
                       </div>
-                      <div className="flex justify-between items-center">
-                        <span className="text-text-muted">IFSC Code:</span>
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-mono font-bold text-text-primary">
+                      <div className="flex justify-between items-center gap-2">
+                        <span className="text-text-muted shrink-0">IFSC Code:</span>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="font-mono font-bold text-text-primary break-all text-right">
                             {iciciVanDetails?.ifsc_code || escrowBank.ifsc_code}
                           </span>
                           <button
                             type="button"
                             onClick={() => handleCopyText(iciciVanDetails?.ifsc_code || escrowBank.ifsc_code, "modal_ifsc")}
-                            className="text-primary hover:underline text-[10px] font-bold"
+                            className="text-primary hover:underline text-[10px] font-bold shrink-0"
                           >
                             {copiedField === "modal_ifsc" ? "Copied!" : "Copy"}
                           </button>
                         </div>
                       </div>
-                      <div className="flex justify-between items-center">
-                        <span className="text-text-muted">UPI ID:</span>
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-mono font-bold text-text-primary">{escrowBank.upi_id}</span>
+                      <div className="flex justify-between items-center gap-2">
+                        <span className="text-text-muted shrink-0">UPI ID:</span>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="font-mono font-bold text-text-primary break-all text-right">{escrowBank.upi_id}</span>
                           <button
                             type="button"
                             onClick={() => handleCopyText(escrowBank.upi_id, "modal_upi")}
-                            className="text-primary hover:underline text-[10px] font-bold"
+                            className="text-primary hover:underline text-[10px] font-bold shrink-0"
                           >
                             {copiedField === "modal_upi" ? "Copied!" : "Copy"}
                           </button>
@@ -3973,19 +4062,20 @@ export default function EpcPoAllocations() {
             </motion.div>
           </div>
         )}
+      </AnimatePresence>
 
         {/* ── 1. PO ORDER CONTRACT & MOBILE OTP SIGNING MODAL ────────────────── */}
         <AnimatePresence>
           {contractModalOpen && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 overflow-y-auto bg-black/60 backdrop-blur-xs">
               <motion.div
                 initial={{ opacity: 0, scale: 0.95 }}
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.95 }}
-                className="bg-surface border border-border rounded-3xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden"
+                className="bg-surface border border-border rounded-3xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden my-auto"
               >
                 {/* Modal Header */}
-                <div className="px-6 py-4 border-b border-border flex items-center justify-between bg-gradient-to-r from-blue-600/10 via-indigo-600/5 to-transparent">
+                <div className="p-4 sm:px-6 sm:py-4 border-b border-border flex items-center justify-between gap-3 bg-gradient-to-r from-blue-600/10 via-indigo-600/5 to-transparent">
                   <div className="flex items-center gap-3">
                     <div className="w-10 h-10 rounded-xl bg-blue-500/15 text-blue-600 flex items-center justify-center font-bold">
                       <FiFileText size={20} />
@@ -4011,7 +4101,7 @@ export default function EpcPoAllocations() {
                 </div>
 
                 {/* Modal Body */}
-                <div className="flex-1 overflow-y-auto p-6 space-y-5">
+                <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
                   {contractLoading ? (
                     <div className="py-20 text-center space-y-3">
                       <FiLoader className="animate-spin text-primary mx-auto" size={32} />
@@ -4039,7 +4129,7 @@ export default function EpcPoAllocations() {
                         </div>
 
                         {/* Parties */}
-                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-sans grid grid-cols-2 gap-3">
+                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-sans grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <div>
                             <span className="text-[9px] font-bold text-slate-500 block uppercase">Franchise Partner:</span>
                             <span className="font-bold text-slate-900">{contractDetails.franchisee?.business_name}</span>
@@ -4148,7 +4238,7 @@ export default function EpcPoAllocations() {
                       </div>
 
                       {/* Action Bar */}
-                      <div className="flex items-center justify-end gap-3 pt-2">
+                      <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-end gap-2.5 sm:gap-3 pt-2">
                         <button
                           type="button"
                           onClick={() => setContractModalOpen(false)}
@@ -4185,7 +4275,7 @@ export default function EpcPoAllocations() {
                       </div>
 
                       {contractError && (
-                        <div className="p-3 rounded-xl bg-rose-50 text-rose-700 text-xs border border-rose-200">
+                        <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 text-xs border border-rose-200 dark:border-rose-800/60">
                           {contractError}
                         </div>
                       )}
@@ -4198,7 +4288,7 @@ export default function EpcPoAllocations() {
                           onChange={(e) => setContractOtp(e.target.value.replace(/\D/g, ''))}
                           placeholder="••••••"
                           autoFocus
-                          className="w-48 text-center py-3 text-2xl font-mono tracking-widest rounded-2xl border-2 border-primary/40 bg-surface text-text-primary focus:outline-none focus:border-primary shadow-sm mx-auto block"
+                          className="w-48 max-w-full text-center py-3 text-2xl font-mono tracking-widest rounded-2xl border-2 border-primary/40 bg-surface text-text-primary focus:outline-none focus:border-primary shadow-sm mx-auto block"
                         />
                         <div className="text-[11px] text-text-muted">
                           Code expires in 10 minutes.
@@ -4220,7 +4310,7 @@ export default function EpcPoAllocations() {
                         )}
                       </div>
 
-                      <div className="flex items-center justify-center gap-3 pt-3">
+                      <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-center gap-2.5 sm:gap-3 pt-3">
                         <button
                           type="button"
                           onClick={() => setContractStep("review")}
@@ -4252,7 +4342,7 @@ export default function EpcPoAllocations() {
                           Your electronic signature has been verified and permanently bound to Purchase Order <strong>{contractOrder?.po_number}</strong>.
                         </p>
                       </div>
-                      <div className="p-3.5 rounded-2xl bg-emerald-50 text-emerald-800 text-xs border border-emerald-200 text-left font-mono space-y-1">
+                      <div className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 text-xs border border-emerald-200 dark:border-emerald-800/60 text-left font-mono space-y-1">
                         <div>Signer: <strong>{contractSignerName}</strong> ({contractSignerDesignation})</div>
                         <div>Mobile: <strong>{contractMaskedMobile}</strong> (OTP Verified)</div>
                         <div>Status: <strong>AUTHENTICATED ✓</strong></div>
@@ -4282,14 +4372,14 @@ export default function EpcPoAllocations() {
         {/* ── 2. VIEW SIGNED CONTRACT DOCUMENT MODAL ───────────────────────── */}
         <AnimatePresence>
           {viewSignedModalOpen && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 overflow-y-auto bg-black/60 backdrop-blur-xs">
               <motion.div
                 initial={{ opacity: 0, scale: 0.95 }}
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.95 }}
-                className="bg-surface border border-border rounded-3xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden"
+                className="bg-surface border border-border rounded-3xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden my-auto"
               >
-                <div className="px-6 py-4 border-b border-border flex items-center justify-between bg-gradient-to-r from-emerald-600/10 via-teal-600/5 to-transparent">
+                <div className="p-4 sm:px-6 sm:py-4 border-b border-border flex items-center justify-between gap-3 bg-gradient-to-r from-emerald-600/10 via-teal-600/5 to-transparent">
                   <div className="flex items-center gap-3">
                     <div className="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-600 flex items-center justify-center font-bold">
                       <FiShield size={20} />
@@ -4310,7 +4400,7 @@ export default function EpcPoAllocations() {
                   </button>
                 </div>
 
-                <div className="flex-1 overflow-y-auto p-6 space-y-4">
+                <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
                   {viewSignedLoading ? (
                     <div className="py-20 text-center">
                       <FiLoader className="animate-spin text-primary mx-auto" size={32} />
@@ -4319,7 +4409,7 @@ export default function EpcPoAllocations() {
                   ) : viewSignedData ? (
                     <div className="space-y-4">
                       {/* Legal Document Container */}
-                      <div className="p-6 rounded-2xl bg-white text-slate-800 border border-slate-300 shadow-inner text-xs font-serif leading-relaxed space-y-4">
+                      <div className="p-4 sm:p-6 rounded-2xl bg-white text-slate-800 border border-slate-300 shadow-inner text-xs font-serif leading-relaxed space-y-4">
                         <div className="text-center pb-3 border-b border-slate-300">
                           <div className="text-[10px] font-sans font-black tracking-widest text-emerald-700 uppercase">SOLARKITS EXECUTED PURCHASE ORDER CONTRACT</div>
                           <div className="text-base font-sans font-black text-slate-900 mt-1">{viewSignedData.rendered_content?.contract_title}</div>
@@ -4327,7 +4417,7 @@ export default function EpcPoAllocations() {
                         </div>
 
                         {/* Parties */}
-                        <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-sans grid grid-cols-2 gap-3">
+                        <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-sans grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <div>
                             <span className="text-[9px] font-bold text-slate-500 block uppercase">Franchise Partner:</span>
                             <span className="font-bold text-slate-900">{viewSignedData.franchisee?.business_name || "SolarKits Partner"}</span>
@@ -4377,7 +4467,7 @@ export default function EpcPoAllocations() {
                         </div>
 
                         {/* Digital Seal & Stamp Block */}
-                        <div className="mt-6 pt-4 border-t-2 border-slate-300 font-sans grid grid-cols-2 gap-4 text-xs">
+                        <div className="mt-6 pt-4 border-t-2 border-slate-300 font-sans grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                           <div className="p-3 rounded-xl border border-dashed border-slate-300 text-center space-y-1">
                             <div className="font-bold text-slate-700">Franchise Partner</div>
                             <div className="text-[10px] text-slate-500">{viewSignedData.franchisee?.business_name}</div>
@@ -4398,7 +4488,7 @@ export default function EpcPoAllocations() {
                   ) : null}
                 </div>
 
-                <div className="px-6 py-3 border-t border-border flex items-center justify-between bg-surface-hover/30">
+                <div className="p-4 sm:px-6 sm:py-3 border-t border-border flex flex-wrap items-center justify-between gap-2 bg-surface-hover/30">
                   <span className="text-[10px] text-text-muted">Legally binding under IT Act 2000.</span>
                   <button
                     type="button"
@@ -4413,7 +4503,14 @@ export default function EpcPoAllocations() {
           )}
         </AnimatePresence>
 
-      </AnimatePresence>
+      <GuidedSpotlightTour
+        tourId="po_orders"
+        steps={PO_ORDERS_TOUR_STEPS}
+        open={poOrdersTourOpen}
+        onOpenChange={setPoOrdersTourOpen}
+        ready={!directLoading && !loading}
+        delayMs={900}
+      />
     </div>
   );
 }

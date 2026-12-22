@@ -17,6 +17,22 @@ import CustomInput from "@/Components/CustomInput";
 import MapLocationPicker from "@/Components/MapLocationPicker";
 import PoQuoteRequestModal from "@/Components/PoQuoteRequestModal";
 import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
+import GuidedSpotlightTour, { TourTriggerButton } from "@/Components/GuidedSpotlightTour";
+
+const TRACK_STATUS_TOUR_STEPS = [
+  {
+    selector: '[data-tour="track-status-tabs"]',
+    badge: "Step 1 • Tracking Tabs",
+    title: "Direct / Trial Kits vs PO Orders",
+    body: "Direct orders aur Trial Kits pehle tab me, aur PO Orders / drawdowns dusre tab me live track karein.",
+  },
+  {
+    selector: '[data-tour="track-status-content"]',
+    badge: "Step 2 • Live Status",
+    title: "Order Journey & Trial → PO Quote",
+    body: "Har stage payment se dispatch aur delivery tak yahan live update hoti hai. Trial Kit delivered hone ke baad yahin se Bulk PO Quote bhi request kar sakte hain!",
+  },
+];
 
 export default function ProjectOrderStatus() {
   const location = useLocation();
@@ -392,6 +408,7 @@ export default function ProjectOrderStatus() {
   const hasLoadedOrdersRef = useRef(false);
   const hasLoadedPosRef = useRef(false);
   const [mainTab, setMainTab] = useState("direct"); // "direct" | "po_allocations"
+  const [trackTourOpen, setTrackTourOpen] = useState(false);
   const [selectedPoForUpload, setSelectedPoForUpload] = useState(null);
   const [poReceiptFile, setPoReceiptFile] = useState(null);
   const [poUploading, setPoUploading] = useState(false);
@@ -502,7 +519,7 @@ export default function ProjectOrderStatus() {
     if (!currentEpcId) return;
     const rawApiUrl = import.meta.env.VITE_API_URL || "http://localhost:5000";
     const baseUrl = rawApiUrl.replace(/\/api\/?$/, "").replace(/\/+$/, "");
-    const streamUrl = `${baseUrl}/api/v1/payments/icici/stream?role=epc&epcId=${encodeURIComponent(currentEpcId)}`;
+    const streamUrl = `${baseUrl}/api/v1/payments/icici/stream?role=epc&epc_id=${encodeURIComponent(currentEpcId)}`;
     const es = new EventSource(streamUrl);
 
     es.onmessage = (event) => {
@@ -877,19 +894,22 @@ export default function ProjectOrderStatus() {
           </p>
         </div>
 
-        <button
-          onClick={() => {
-            fetchOrders(true);
-            fetchPoAllocations(true);
-          }}
-          className="inline-flex items-center gap-2 px-3.5 py-2 bg-surface hover:bg-surface-hover border border-border rounded-xl text-xs font-bold text-text-primary transition-colors shadow-sm self-start cursor-pointer"
-        >
-          <BsArrowRepeat className={(loading || poLoading || isRefreshingOrders || isRefreshingPos) ? "animate-spin text-primary" : ""} /> Refresh
-        </button>
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          <TourTriggerButton onClick={() => setTrackTourOpen(true)} label="Guide" />
+          <button
+            onClick={() => {
+              fetchOrders(true);
+              fetchPoAllocations(true);
+            }}
+            className="inline-flex items-center gap-2 px-3.5 py-2 bg-surface hover:bg-surface-hover border border-border rounded-xl text-xs font-bold text-text-primary transition-colors shadow-sm cursor-pointer"
+          >
+            <BsArrowRepeat className={(loading || poLoading || isRefreshingOrders || isRefreshingPos) ? "animate-spin text-primary" : ""} /> Refresh
+          </button>
+        </div>
       </div>
 
       {/* ── Segment Switcher: Direct Orders vs Franchisee PO Allocations ──────── */}
-      <div className="flex items-center gap-2 p-1.5 bg-surface border border-border rounded-2xl w-fit shadow-xs">
+      <div data-tour="track-status-tabs" className="flex flex-wrap items-center gap-2 p-1.5 bg-surface border border-border rounded-2xl w-fit max-w-full shadow-xs">
         <button
           onClick={() => {
             setMainTab("direct");
@@ -925,6 +945,7 @@ export default function ProjectOrderStatus() {
         </button>
       </div>
 
+      <div data-tour="track-status-content">
       {mainTab === "direct" ? (
         <>
           {/* Direct Order Sub-Filters: All vs Commercial vs Trial Kit Orders */}
@@ -1450,7 +1471,7 @@ export default function ProjectOrderStatus() {
                                         const bannerRemPct = order.payment_milestones?.remaining_percentage ?? (m2Banner?.percentage || (100 - (order.payment_milestones?.advance_percentage || 30)));
                                         return (
                                           <div className={`mt-2 p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${tlDispatchReady ? "bg-primary/5 border-primary/30" : "bg-surface-hover border-border"}`}>
-                                            <div className="flex items-center gap-2">
+                                            <div className="flex flex-wrap items-center gap-2">
                                               <FaLock size={12} className={tlDispatchReady ? "text-primary shrink-0" : "text-text-muted shrink-0"} />
                                               <span className="font-bold text-text-primary">
                                                 {tlDispatchReady
@@ -1482,7 +1503,7 @@ export default function ProjectOrderStatus() {
                                         <FaTruck size={18} />
                                       </div>
                                       <div>
-                                        <div className="flex items-center gap-2">
+                                        <div className="flex flex-wrap items-center gap-2">
                                           <span className="font-black text-text-primary">
                                             🚚 {order.assigned_vehicle.vehicle_name}
                                           </span>
@@ -2259,7 +2280,7 @@ export default function ProjectOrderStatus() {
                             <span className="text-primary font-bold font-mono text-sm">{remainingQty} Kits</span>
                           </div>
                         </div>
-                        <div className="flex items-center justify-between p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/40 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/40 text-xs">
                           <span className="text-emerald-800 dark:text-emerald-300 font-bold flex items-center gap-1.5">
                             🔒 Guaranteed Locked Price:
                           </span>
@@ -2267,7 +2288,7 @@ export default function ProjectOrderStatus() {
                             ₹{unitRate > 0 ? unitRate.toLocaleString("en-IN") : "78,399"}/kit
                           </span>
                         </div>
-                        <div className="flex items-center justify-between text-xs pt-1 text-text-secondary">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-xs pt-1 text-text-secondary">
                           <span>Total Landed Amount: <strong className="text-text-primary font-mono font-bold">₹{totalLanded > 0 ? totalLanded.toLocaleString("en-IN") : "1,64,63,790"}</strong></span>
                           <span>One-Time Token: <strong className="text-emerald-600 font-mono font-bold">₹{tokenDeposit > 0 ? tokenDeposit.toLocaleString("en-IN") : "80,000"} ({isTokenVerified ? "Paid ✓" : "Pending"})</strong></span>
                         </div>
@@ -2275,7 +2296,7 @@ export default function ProjectOrderStatus() {
 
                       <div className="lg:col-span-6 flex flex-col justify-between p-4 rounded-2xl bg-surface-hover/50 border border-border space-y-3">
                         <div>
-                          <div className="flex items-center justify-between mb-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1.5">
                             <span className="text-xs font-black text-text-primary dark:text-white flex items-center gap-1.5">
                               <FaBolt className="text-amber-500" /> Rate Lock & Quota Active
                             </span>
@@ -2303,8 +2324,8 @@ export default function ProjectOrderStatus() {
                     </div>
 
                     {/* ── Parent PO Journey Stepper ── */}
-                    <div className="p-5 sm:p-6 border-b border-border bg-surface-hover/10">
-                      <div className="relative flex justify-between items-center max-w-3xl mx-auto">
+                    <div className="p-4 sm:p-6 border-b border-border bg-surface-hover/10 overflow-x-auto">
+                      <div className="relative flex justify-between items-center max-w-3xl min-w-[440px] mx-auto pb-1">
                         <div className="absolute top-1/2 left-0 right-0 -translate-y-1/2 h-1 bg-border -z-0" />
                         <div
                           className="absolute top-1/2 left-0 -translate-y-1/2 h-1 bg-primary transition-all duration-500 -z-0"
@@ -2346,9 +2367,9 @@ export default function ProjectOrderStatus() {
                     {!isTokenVerified && payStatus === "PENDING" && (
                       <div className="p-5 border-b border-border bg-amber-500/5">
                         <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 space-y-3">
-                          <div className="flex items-center justify-between">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-2 text-amber-700 dark:text-amber-300 font-black text-xs">
-                              <FaExclamationTriangle size={15} />
+                              <FaExclamationTriangle size={15} className="shrink-0" />
                               <span>Token Deposit Payment Required to Activate Rate Lock</span>
                             </div>
                             <span className="px-2.5 py-1 rounded-full text-[10px] font-black bg-amber-500/20 text-amber-800 dark:text-amber-200">
@@ -2384,7 +2405,7 @@ export default function ProjectOrderStatus() {
                               </div>
                             </div>
                           ) : (
-                            <div className="flex items-center justify-between pt-1">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1">
                               <p className="text-xs text-text-secondary">
                                 Deposit ₹{tokenDeposit.toLocaleString("en-IN")} token payment into the Franchisee bank account and upload proof.
                               </p>
@@ -2553,7 +2574,7 @@ export default function ProjectOrderStatus() {
                                     </div>
                                   </div>
 
-                                  <div className="flex items-center gap-2">
+                                  <div className="flex flex-wrap items-center gap-2">
                                     <span
                                       className={`px-3 py-1 rounded-full text-xs font-black border ${isChildDelivered
                                         ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
@@ -2949,7 +2970,7 @@ export default function ProjectOrderStatus() {
                                       )}
                                     </div>
 
-                                    <div className="flex items-center gap-2">
+                                    <div className="flex flex-wrap items-center gap-2">
                                       {(child.payment_receipt_url || child.offline_payment?.receipt_url) && (
                                         <a
                                           href={
@@ -3007,8 +3028,8 @@ export default function ProjectOrderStatus() {
 
       {/* ── Re-submit Payment Proof Modal ────────────────────────────────────── */}
       {resubmittingOrder && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-surface rounded-3xl border border-border shadow-2xl max-w-lg w-full p-6 space-y-5 animate-in fade-in zoom-in-95">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
+          <div className="bg-surface rounded-3xl border border-border shadow-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 space-y-5 animate-in fade-in zoom-in-95 my-auto">
             <div className="flex justify-between items-center border-b border-border pb-3">
               <div>
                 <h3 className="text-lg font-black text-text-primary dark:text-white">
@@ -3037,9 +3058,9 @@ export default function ProjectOrderStatus() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <div className="flex items-center justify-between mb-1">
+                  <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
                     <label className="block text-xs font-bold text-text-primary dark:text-white">
                       Amount Paid (₹) <span className="text-red-500">*</span>
                     </label>
@@ -3132,7 +3153,7 @@ export default function ProjectOrderStatus() {
             ) : (
               <div className="space-y-4 text-xs">
                 {/* Seller & Buyer Header */}
-                <div className="grid grid-cols-2 gap-4 p-4 bg-surface-hover rounded-2xl border border-border">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 bg-surface-hover rounded-2xl border border-border">
                   <div>
                     <span className="text-[10px] font-bold text-text-muted uppercase">Seller</span>
                     <p className="font-extrabold text-text-primary dark:text-white mt-0.5">SolarKits Technologies Pvt Ltd</p>
@@ -3570,7 +3591,7 @@ export default function ProjectOrderStatus() {
               </div>
             ) : isRegionOnlineEnabled ? (
               <div className="flex items-center justify-between p-3 rounded-xl bg-[#264baa]/10 border border-[#264baa]/30 text-xs">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="w-2.5 h-2.5 rounded-full bg-[#264baa] animate-pulse" />
                   <span className="font-black text-[#264baa] dark:text-blue-300">
                     Payment Gateway: ICICI Bank eCollection (Virtual Account)
@@ -3582,7 +3603,7 @@ export default function ProjectOrderStatus() {
               </div>
             ) : (
               <div className="flex items-center justify-between p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="w-2.5 h-2.5 rounded-full bg-amber-600" />
                   <span className="font-black text-amber-900 dark:text-amber-200">
                     Payment Gateway: SolarKits Company Escrow Bank Transfer
@@ -3598,7 +3619,7 @@ export default function ProjectOrderStatus() {
             {milestonePaymentGateway === "icici" ? (
               <div className="bg-gradient-to-br from-[#264baa]/10 via-surface to-[#264baa]/5 p-4 sm:p-5 rounded-2xl border-2 border-[#264baa]/40 shadow-sm space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#264baa]/20 pb-2.5">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping" />
                     <span className="text-xs font-black text-[#264baa] dark:text-blue-300">
                       Official ICICI Bank eCollection Virtual Account (VAN)
@@ -3760,9 +3781,9 @@ export default function ProjectOrderStatus() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <div className="flex items-center justify-between mb-1">
+                  <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
                     <label className="block text-xs font-bold text-text-primary dark:text-white">
                       Amount Paid (₹) <span className="text-red-500">*</span>
                     </label>
@@ -3844,8 +3865,8 @@ export default function ProjectOrderStatus() {
 
       {/* ── Trial Kit Quality & Testing Feedback Modal ──────────────── */}
       {feedbackModalOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-surface rounded-3xl max-w-lg w-full p-6 border border-border shadow-2xl text-text-primary animate-in fade-in zoom-in-95 duration-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 overflow-y-auto bg-black/60 backdrop-blur-xs">
+          <div className="bg-surface rounded-3xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 border border-border shadow-2xl text-text-primary animate-in fade-in zoom-in-95 duration-200 my-auto">
             <div className="flex items-center justify-between pb-4 border-b border-border">
               <div className="flex items-center gap-2.5">
                 <div className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-600 flex items-center justify-center">
@@ -3888,7 +3909,7 @@ export default function ProjectOrderStatus() {
                 <label className="block text-text-primary font-black mb-1.5">
                   Overall Hardware & Packaging Quality
                 </label>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {[1, 2, 3, 4, 5].map((star) => (
                     <button
                       key={star}
@@ -4022,6 +4043,16 @@ export default function ProjectOrderStatus() {
           />
         );
       })()}
+      </div>
+
+      <GuidedSpotlightTour
+        tourId="track_status"
+        steps={TRACK_STATUS_TOUR_STEPS}
+        open={trackTourOpen}
+        onOpenChange={setTrackTourOpen}
+        ready={!loading && !poLoading}
+        delayMs={900}
+      />
     </div>
   );
 }

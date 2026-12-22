@@ -468,10 +468,12 @@ export default function EpcCatalogue() {
   };
 
   /* ── Fetch catalogue API ────────────────────────────────────────────────── */
-  const fetchCatalogue = useCallback(async (params = {}) => {
-    setLoading(true);
-    setErrorCode(null);
-    setErrorMsg(null);
+  const fetchCatalogue = useCallback(async (params = {}, silent = false) => {
+    if (!silent) {
+      setLoading(true);
+      setErrorCode(null);
+      setErrorMsg(null);
+    }
     try {
       const qp = new URLSearchParams();
       if (params.search) qp.set("search", params.search);
@@ -486,37 +488,43 @@ export default function EpcCatalogue() {
         setProducts(res.data.data || []);
         setTotalItems(res.data.total_items || 0);
         setResellerName(res.data.reseller_business_name || null);
-      } else {
+        if (silent) {
+          setErrorCode(null);
+          setErrorMsg(null);
+        }
+      } else if (!silent) {
         setProducts([]);
         setErrorCode("default");
         setErrorMsg(res.data?.message);
       }
     } catch (err) {
-      setProducts([]);
-      const code = err.response?.data?.code || null;
-      const msg = err.response?.data?.message || "Failed to load catalogue";
-      setErrorCode(code || "default");
-      setErrorMsg(msg);
+      if (!silent) {
+        setProducts([]);
+        const code = err.response?.data?.code || null;
+        const msg = err.response?.data?.message || "Failed to load catalogue";
+        setErrorCode(code || "default");
+        setErrorMsg(msg);
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
   /* ── Debounced Search Trigger ───────────────────────────────────────────── */
-  const triggerFetch = useCallback(() => {
-    fetchCatalogue({ search, sortBy, minPrice, maxPrice });
+  const triggerFetch = useCallback((silent = false) => {
+    fetchCatalogue({ search, sortBy, minPrice, maxPrice }, silent);
   }, [search, sortBy, minPrice, maxPrice, fetchCatalogue]);
 
   useEffect(() => {
     if (searchTimer.current) clearTimeout(searchTimer.current);
-    searchTimer.current = setTimeout(triggerFetch, search ? 350 : 0);
+    searchTimer.current = setTimeout(() => triggerFetch(false), search ? 350 : 0);
     return () => clearTimeout(searchTimer.current);
   }, [triggerFetch, search]);
 
   useSmartAutoRefresh(
     ["kits", "variants", "bos", "cluster_pricing", "warehouses", "feature_flags", "epcs"],
     () => {
-      triggerFetch();
+      triggerFetch(true);
     }
   );
 

@@ -276,6 +276,12 @@ async function settleExpiredPo(poId, { actor_id = null, actor_type = 'system', n
   });
 
   await po.save();
+  try {
+    const { bump: bumpSyncScope } = require('../../../utils/syncVersion.util');
+    bumpSyncScope(['orders', 'accounts', 'quotes', 'notifications']);
+  } catch {
+    // non-blocking
+  }
 
   await logAudit({
     actor_type,

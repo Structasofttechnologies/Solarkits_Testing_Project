@@ -9,6 +9,7 @@ import { buildCreativeFromPurposeSubHeading } from './services/emailTemplateGene
 import { fetchPurposeConfigs } from './services/marketingDataService';
 import { marketingHttp, extractApiError } from './services/marketingApi';
 import { cachedGet } from '../../utils/cachedGet';
+import useSmartAutoRefresh from '../../../../hooks/useSmartAutoRefresh';
 
 const DEFAULT_WA_MODAL = {
   templateDisplayName: '',
@@ -71,30 +72,34 @@ export default function WhatsAppTemplatesPage() {
     { code: 'pa', label: 'Punjabi (Punjab)' }
   ];
 
-  const loadTemplates = async () => {
-    setLoading(true);
+  const loadTemplates = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const [resData, meta] = await Promise.all([
-        cachedGet('/templates', { params: { channel: 'whatsapp', summary: 'true' }, client: marketingHttp, ttlMs: 120000 }),
-        fetchPurposeConfigs(false)
+        cachedGet('/templates', { params: { channel: 'whatsapp', summary: 'true' }, client: marketingHttp, ttlMs: 120000, force: silent }),
+        fetchPurposeConfigs(silent)
       ]);
       if (resData?.success) {
         setTemplates(resData.data || []);
-        setSelectedIdx(0);
+        if (!silent) setSelectedIdx(0);
       }
       if (Array.isArray(meta?.purposes)) setPurposeConfigs(meta.purposes);
       if (Array.isArray(meta?.subHeadings)) setSubHeadingCatalog(meta.subHeadings);
       if (meta?.platformProfile) setPlatformProfile(meta.platformProfile);
     } catch (err) {
-      setBanner({ type: 'error', text: extractApiError(err, 'Failed to load WhatsApp templates') });
+      if (!silent) setBanner({ type: 'error', text: extractApiError(err, 'Failed to load WhatsApp templates') });
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadTemplates();
+    loadTemplates(false);
   }, []);
+
+  useSmartAutoRefresh(['campaigns'], () => {
+    loadTemplates(true);
+  });
 
   const availablePurposes = purposeConfigs.length > 0
     ? purposeConfigs
@@ -505,10 +510,10 @@ export default function WhatsAppTemplatesPage() {
       {banner && (
         <div
           className={`p-4 rounded-2xl border text-sm font-semibold flex items-center gap-2 ${banner.type === 'error'
-              ? 'bg-rose-50 dark:bg-rose-950/60 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
-              : banner.type === 'info'
-                ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-200 dark:border-blue-800 text-blue-800 dark:text-blue-200'
-                : 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+            ? 'bg-rose-50 dark:bg-rose-950/60 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
+            : banner.type === 'info'
+              ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-200 dark:border-blue-800 text-blue-800 dark:text-blue-200'
+              : 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
             }`}
         >
           {banner.type === 'error' ? <FaExclamationTriangle className="shrink-0" /> : <FaCheckCircle className="shrink-0" />}
@@ -569,8 +574,8 @@ export default function WhatsAppTemplatesPage() {
                   key={t._id}
                   onClick={() => setSelectedIdx(idx)}
                   className={`p-5 rounded-3xl border transition-all cursor-pointer ${selectedIdx === idx
-                      ? 'border-emerald-500 bg-emerald-50/20 dark:bg-emerald-950/30 shadow-md ring-2 ring-emerald-500/20'
-                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-slate-300'
+                    ? 'border-emerald-500 bg-emerald-50/20 dark:bg-emerald-950/30 shadow-md ring-2 ring-emerald-500/20'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-slate-300'
                     }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-1.5 mb-2">
@@ -586,15 +591,14 @@ export default function WhatsAppTemplatesPage() {
                     </div>
                     <span
                       title={t.meta_template_id ? `Meta ID: ${t.meta_template_id}` : 'Not submitted to Meta yet'}
-                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                        t.wa_status === 'APPROVED' && t.meta_template_id
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : t.wa_status === 'PENDING'
-                            ? 'bg-blue-100 text-blue-800'
-                            : t.wa_status === 'REJECTED'
-                              ? 'bg-rose-100 text-rose-800'
-                              : 'bg-amber-100 text-amber-800'
-                      }`}
+                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${t.wa_status === 'APPROVED' && t.meta_template_id
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : t.wa_status === 'PENDING'
+                          ? 'bg-blue-100 text-blue-800'
+                          : t.wa_status === 'REJECTED'
+                            ? 'bg-rose-100 text-rose-800'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}
                     >
                       <FaCheckCircle className="w-2.5 h-2.5" />
                       {t.wa_status === 'APPROVED' && t.meta_template_id
@@ -780,9 +784,8 @@ export default function WhatsAppTemplatesPage() {
                         value={nm}
                         onChange={(e) => setModalFormData({ ...modalFormData, waTemplateName: e.target.value })}
                         placeholder="e.g. solarkits_5kw_promo"
-                        className={`w-full px-3 py-2 rounded-xl border bg-slate-50 dark:bg-slate-900 text-xs font-mono outline-none ${
-                          badSnake || dupExists ? 'border-rose-500 ring-2 ring-rose-500/20' : 'border-slate-300 dark:border-slate-700'
-                        }`}
+                        className={`w-full px-3 py-2 rounded-xl border bg-slate-50 dark:bg-slate-900 text-xs font-mono outline-none ${badSnake || dupExists ? 'border-rose-500 ring-2 ring-rose-500/20' : 'border-slate-300 dark:border-slate-700'
+                          }`}
                       />
                       {badSnake && <p className="text-[10px] font-semibold text-rose-600 mt-1">Sirf lowercase (a-z), numbers (0-9) aur _ allowed hai.</p>}
                       {!badSnake && dupExists && <p className="text-[10px] font-semibold text-rose-600 mt-1">Ye naam ({lang}) pehle se maujood hai — unique naam daalein.</p>}

@@ -65,7 +65,7 @@ export default function BulkOrderCart() {
     }, [fetchSettings]);
 
     useSmartAutoRefresh(
-        ["kits", "variants", "cluster_pricing", "coupons", "feature_flags", "warehouses", "orders", "epcs", "kyc"],
+        ["kits", "variants", "cluster_pricing", "coupons", "feature_flags", "warehouses", "orders", "epcs", "kyc", "accounts"],
         () => {
             fetchSettings();
         }

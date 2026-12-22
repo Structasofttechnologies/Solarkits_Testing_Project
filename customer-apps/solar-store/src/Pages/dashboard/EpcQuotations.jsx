@@ -29,18 +29,18 @@ import useSmartAutoRefresh from '@/hooks/useSmartAutoRefresh';
 import EpcPoQuotesSection from './components/EpcPoQuotesSection';
 
 const STATUS_CONFIG = {
-  draft: { label: 'Draft Proposal', bg: 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300', dot: 'bg-slate-400' },
-  generated: { label: 'Official Proposal', bg: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-900/30 dark:text-blue-400', dot: 'bg-blue-500' },
-  sent: { label: 'Issued to You', bg: 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-900/30 dark:text-indigo-400', dot: 'bg-indigo-500' },
-  viewed: { label: 'Reviewed', bg: 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-900/30 dark:text-purple-400', dot: 'bg-purple-500' },
-  follow_up_pending: { label: 'In Negotiation', bg: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-900/30 dark:text-amber-400', dot: 'bg-amber-500' },
-  interested: { label: 'Interested', bg: 'bg-cyan-50 text-cyan-700 border-cyan-200 dark:bg-cyan-900/30 dark:text-cyan-400', dot: 'bg-cyan-500' },
-  negotiation: { label: 'Commercial Review', bg: 'bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-900/30 dark:text-orange-400', dot: 'bg-orange-500' },
-  order_expected: { label: 'Order Expected', bg: 'bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-900/30 dark:text-teal-400', dot: 'bg-teal-500' },
-  converted: { label: 'Converted to Order', bg: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-400', dot: 'bg-emerald-500' },
-  expired: { label: 'Expired', bg: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-900/30 dark:text-rose-400', dot: 'bg-rose-500' },
-  lost: { label: 'Archived', bg: 'bg-red-50 text-red-700 border-red-200 dark:bg-red-900/30 dark:text-red-400', dot: 'bg-red-500' },
-  revised: { label: 'Superseded (Revised)', bg: 'bg-gray-100 text-gray-600 border-gray-200 dark:bg-gray-800 dark:text-gray-400', dot: 'bg-gray-400' },
+  draft: { label: 'Draft Proposal', bg: 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700', dot: 'bg-slate-400' },
+  generated: { label: 'Official Proposal', bg: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-900/30 dark:text-blue-400 dark:border-blue-800/60', dot: 'bg-blue-500' },
+  sent: { label: 'Issued to You', bg: 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-900/30 dark:text-indigo-400 dark:border-indigo-800/60', dot: 'bg-indigo-500' },
+  viewed: { label: 'Reviewed', bg: 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-900/30 dark:text-purple-400 dark:border-purple-800/60', dot: 'bg-purple-500' },
+  follow_up_pending: { label: 'In Negotiation', bg: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-900/30 dark:text-amber-400 dark:border-amber-800/60', dot: 'bg-amber-500' },
+  interested: { label: 'Interested', bg: 'bg-cyan-50 text-cyan-700 border-cyan-200 dark:bg-cyan-900/30 dark:text-cyan-400 dark:border-cyan-800/60', dot: 'bg-cyan-500' },
+  negotiation: { label: 'Commercial Review', bg: 'bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-900/30 dark:text-orange-400 dark:border-orange-800/60', dot: 'bg-orange-500' },
+  order_expected: { label: 'Order Expected', bg: 'bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-900/30 dark:text-teal-400 dark:border-teal-800/60', dot: 'bg-teal-500' },
+  converted: { label: 'Converted to Order', bg: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-400 dark:border-emerald-800/60', dot: 'bg-emerald-500' },
+  expired: { label: 'Expired', bg: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-900/30 dark:text-rose-400 dark:border-rose-800/60', dot: 'bg-rose-500' },
+  lost: { label: 'Archived', bg: 'bg-red-50 text-red-700 border-red-200 dark:bg-red-900/30 dark:text-red-400 dark:border-red-800/60', dot: 'bg-red-500' },
+  revised: { label: 'Superseded (Revised)', bg: 'bg-gray-100 text-gray-600 border-gray-200 dark:bg-gray-800 dark:text-gray-400 dark:border-gray-700', dot: 'bg-gray-400' },
 };
 
 function formatINR(paise) {
@@ -65,9 +65,9 @@ export default function EpcQuotations() {
   const [errorState, setErrorState] = useState(null);
 
   // Fetch Quotes with auto-retry on transient network restart
-  const fetchQuotes = useCallback(async (retryCount = 0) => {
-    setLoading(true);
-    setErrorState(null);
+  const fetchQuotes = useCallback(async (retryCount = 0, silent = false) => {
+    if (!silent) setLoading(true);
+    if (!silent) setErrorState(null);
     try {
       const res = await axiosInstance.get('/india/v1/shop/quotes', {
         params: { limit: 100, sort_by: 'created_at', sort_dir: -1 }
@@ -77,17 +77,20 @@ export default function EpcQuotations() {
       } else {
         setQuotes([]);
       }
+      if (silent) setErrorState(null);
     } catch (err) {
       console.error('Failed to load EPC quotes:', err);
       // If backend was restarting (ERR_CONNECTION_REFUSED / Network Error), retry once after 1.5s
-      if (retryCount === 0 && (err.message === 'Network Error' || err.code === 'ERR_NETWORK')) {
-        setTimeout(() => fetchQuotes(1), 1500);
+      if (!silent && retryCount === 0 && (err.message === 'Network Error' || err.code === 'ERR_NETWORK')) {
+        setTimeout(() => fetchQuotes(1, false), 1500);
         return;
       }
-      setErrorState(err.message === 'Network Error' ? 'Backend server connection refused. Please ensure backend is running on port 5000.' : (err.response?.data?.message || 'Unable to fetch your quotations.'));
-      setQuotes([]);
+      if (!silent) {
+        setErrorState(err.message === 'Network Error' ? 'Backend server connection refused. Please ensure backend is running on port 5000.' : (err.response?.data?.message || 'Unable to fetch your quotations.'));
+        setQuotes([]);
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
@@ -106,10 +109,9 @@ export default function EpcQuotations() {
   useSmartAutoRefresh(
     ['quotes', 'orders', 'accounts', 'kits', 'cluster_pricing', 'notifications'],
     () => {
-      fetchQuotes(0);
+      fetchQuotes(0, true);
       fetchPoQuotesCount();
-    },
-    10000
+    }
   );
 
   useEffect(() => {
@@ -217,9 +219,9 @@ export default function EpcQuotations() {
             </p>
           </div>
           <button
-            onClick={fetchQuotes}
+            onClick={() => fetchQuotes(0, false)}
             disabled={loading}
-            className="self-start md:self-auto inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 backdrop-blur-sm transition font-semibold text-sm border border-white/20 shrink-0"
+            className="self-start md:self-auto inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 backdrop-blur-sm transition font-semibold text-sm border border-white/20 shrink-0 cursor-pointer"
           >
             <FiRefreshCw className={loading ? 'animate-spin' : ''} />
             <span>Refresh</span>
@@ -258,55 +260,55 @@ export default function EpcQuotations() {
       ) : (
       <>
       {/* KPI Stats Grid */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 min-[380px]:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <div className="bg-surface p-4 rounded-xl border border-border shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-text-secondary uppercase tracking-wider">Total Received</span>
-            <div className="w-8 h-8 rounded-lg bg-primary-50 dark:bg-primary-900/30 text-primary flex items-center justify-center">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] sm:text-xs font-semibold text-text-secondary uppercase tracking-wider">Total Received</span>
+            <div className="w-8 h-8 rounded-lg bg-primary-50 dark:bg-primary-900/30 text-primary flex items-center justify-center shrink-0">
               <FiFileText className="w-4 h-4" />
             </div>
           </div>
-          <div className="mt-3 flex items-baseline gap-2">
-            <span className="text-2xl font-black text-text-primary">{stats.total}</span>
+          <div className="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span className="text-2xl font-black text-text-primary tabular-nums">{stats.total}</span>
             <span className="text-xs text-text-muted">Proposals</span>
           </div>
         </div>
 
         <div className="bg-surface p-4 rounded-xl border border-border shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-text-secondary uppercase tracking-wider">Draft Estimates</span>
-            <div className="w-8 h-8 rounded-lg bg-amber-50 dark:bg-amber-900/30 text-amber-600 flex items-center justify-center">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] sm:text-xs font-semibold text-text-secondary uppercase tracking-wider">Draft Estimates</span>
+            <div className="w-8 h-8 rounded-lg bg-amber-50 dark:bg-amber-900/30 text-amber-600 flex items-center justify-center shrink-0">
               <FiAlertCircle className="w-4 h-4" />
             </div>
           </div>
-          <div className="mt-3 flex items-baseline gap-2">
-            <span className="text-2xl font-black text-amber-600">{stats.draftCount}</span>
+          <div className="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span className="text-2xl font-black text-amber-600 tabular-nums">{stats.draftCount}</span>
             <span className="text-xs text-amber-600/80 font-medium">BDE Prepared</span>
           </div>
         </div>
 
         <div className="bg-surface p-4 rounded-xl border border-border shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-text-secondary uppercase tracking-wider">Active Proposals</span>
-            <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-900/30 text-blue-600 flex items-center justify-center">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] sm:text-xs font-semibold text-text-secondary uppercase tracking-wider">Active Proposals</span>
+            <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-900/30 text-blue-600 flex items-center justify-center shrink-0">
               <FiClock className="w-4 h-4" />
             </div>
           </div>
-          <div className="mt-3 flex items-baseline gap-2">
-            <span className="text-2xl font-black text-blue-600">{stats.activeCount}</span>
+          <div className="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span className="text-2xl font-black text-blue-600 tabular-nums">{stats.activeCount}</span>
             <span className="text-xs text-blue-600/80 font-medium">Ready to order</span>
           </div>
         </div>
 
         <div className="bg-surface p-4 rounded-xl border border-border shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-text-secondary uppercase tracking-wider">Total Proposal Value</span>
-            <div className="w-8 h-8 rounded-lg bg-emerald-50 dark:bg-emerald-900/30 text-emerald-600 flex items-center justify-center">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] sm:text-xs font-semibold text-text-secondary uppercase tracking-wider">Total Proposal Value</span>
+            <div className="w-8 h-8 rounded-lg bg-emerald-50 dark:bg-emerald-900/30 text-emerald-600 flex items-center justify-center shrink-0">
               <FiDollarSign className="w-4 h-4" />
             </div>
           </div>
-          <div className="mt-3 flex items-baseline gap-2">
-            <span className="text-xl font-black text-emerald-600">{formatINR(stats.totalPipelineValue)}</span>
+          <div className="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span className="text-lg sm:text-xl font-black text-emerald-600 tabular-nums break-all">{formatINR(stats.totalPipelineValue)}</span>
             <span className="text-xs text-emerald-600/80 font-medium">Incl. Taxes</span>
           </div>
         </div>
@@ -427,7 +429,7 @@ export default function EpcQuotations() {
                       </span>
                       {(q.is_trial_kit || q.quote_type === 'trial_kit') && (
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-black bg-purple-100 text-purple-900 border border-purple-300 dark:bg-purple-900/40 dark:text-purple-300 dark:border-purple-800">
-                          <FiPackage className="w-3.5 h-3.5 text-purple-700" />
+                          <FiPackage className="w-3.5 h-3.5 text-purple-700 dark:text-purple-300" />
                           Trial Kit Proposal ({q.trial_kit_quantity || q.quantity} Kits)
                         </span>
                       )}
@@ -534,17 +536,17 @@ export default function EpcQuotations() {
 
                       {/* Checkout Quotation Button */}
                       {q.status === 'converted' ? (
-                        <span className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        <span className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-300 dark:border-emerald-800/60">
                           <FiCheckCircle className="w-3.5 h-3.5" />
                           <span>Ordered</span>
                         </span>
                       ) : q.status === 'expired' ? (
-                        <span className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl text-xs font-semibold bg-rose-50 text-rose-600 border border-rose-200">
+                        <span className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl text-xs font-semibold bg-rose-50 text-rose-600 border border-rose-200 dark:bg-rose-900/30 dark:text-rose-300 dark:border-rose-800/60">
                           <FiClock className="w-3.5 h-3.5" />
                           <span>Expired</span>
                         </span>
                       ) : isDraft ? (
-                        <span className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl text-xs font-medium bg-slate-100 text-slate-600 border border-slate-200">
+                        <span className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl text-xs font-medium bg-slate-100 text-slate-600 border border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700">
                           <span>BDE Review</span>
                         </span>
                       ) : (

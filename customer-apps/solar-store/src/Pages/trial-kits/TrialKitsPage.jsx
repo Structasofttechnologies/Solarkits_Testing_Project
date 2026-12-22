@@ -96,9 +96,9 @@ export default function TrialKitsPage() {
   });
 
   // Fetch Availability
-  const fetchAvailability = useCallback(async () => {
+  const fetchAvailability = useCallback(async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       const res = await axiosInstance.get("/india/v1/shop/trial-kits/availability");
       if (res.data?.success) {
         setKits(res.data.data.kits || []);
@@ -107,7 +107,7 @@ export default function TrialKitsPage() {
     } catch (err) {
       console.error("Failed to load trial kits availability:", err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [user?.gstin]);
 
@@ -124,14 +124,14 @@ export default function TrialKitsPage() {
   }, []);
 
   useEffect(() => {
-    fetchAvailability();
+    fetchAvailability(false);
     fetchMyOrders();
   }, [fetchAvailability, fetchMyOrders]);
 
   useSmartAutoRefresh(
-    ["kits", "variants", "orders", "warehouses", "feature_flags", "accounts", "quotes"],
+    ["kits", "variants", "orders", "warehouses", "feature_flags", "accounts", "quotes", "notifications"],
     () => {
-      fetchAvailability();
+      fetchAvailability(true);
       fetchMyOrders();
     }
   );

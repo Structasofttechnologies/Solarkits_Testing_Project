@@ -59,33 +59,38 @@ export default function EpcQuoteDetail() {
   const [error, setError] = useState('');
 
   // Fetch Quote Detail with auto-retry on transient restart
-  const fetchQuote = useCallback(async (retryCount = 0) => {
-    setLoading(true);
-    setError('');
+  const fetchQuote = useCallback(async (retryCount = 0, silent = false) => {
+    if (!silent) {
+      setLoading(true);
+      setError('');
+    }
     try {
       const res = await axiosInstance.get(`/india/v1/shop/quotes/${id}`);
       if (res.data?.status === 'success' && res.data.data) {
         setQuote(res.data.data);
-      } else {
+        if (silent) setError('');
+      } else if (!silent) {
         setError('Quotation details could not be retrieved.');
       }
     } catch (err) {
       console.error('Failed to load quote detail:', err);
-      if (retryCount === 0 && (err.message === 'Network Error' || err.code === 'ERR_NETWORK')) {
-        setTimeout(() => fetchQuote(1), 1500);
+      if (!silent && retryCount === 0 && (err.message === 'Network Error' || err.code === 'ERR_NETWORK')) {
+        setTimeout(() => fetchQuote(1, false), 1500);
         return;
       }
-      setError(err.message === 'Network Error' ? 'Server connection error. Please verify the backend is running.' : (err.response?.data?.message || 'Quotation not found or you do not have permission to view it.'));
+      if (!silent) {
+        setError(err.message === 'Network Error' ? 'Server connection error. Please verify the backend is running.' : (err.response?.data?.message || 'Quotation not found or you do not have permission to view it.'));
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [id]);
 
   useEffect(() => {
-    fetchQuote();
+    fetchQuote(0, false);
   }, [fetchQuote]);
 
-  useSmartAutoRefresh(['quotes', 'orders', 'accounts', 'kits', 'cluster_pricing', 'notifications'], () => fetchQuote(0), 10000);
+  useSmartAutoRefresh(['quotes', 'orders', 'accounts', 'kits', 'cluster_pricing', 'notifications'], () => fetchQuote(0, true));
 
   // Handle PDF Download
   const handleDownloadPdf = async () => {

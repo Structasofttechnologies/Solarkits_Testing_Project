@@ -208,12 +208,12 @@ export default function PoOrders({ moduleUniqueId }) {
     }
   }, [token, countryName, fetchFpoOrders, fetchActiveCountries, fetchRefundRequests]);
 
-  useSmartAutoRefresh(["orders"], () => {
+  useSmartAutoRefresh(["orders", "quotes", "accounts", "warehouses", "notifications"], () => {
     if (token) {
       fetchFpoOrders();
       fetchRefundRequests();
     }
-  }, 10000);
+  });
 
   // Current Country
   const currentCountry = activeCountries.find(

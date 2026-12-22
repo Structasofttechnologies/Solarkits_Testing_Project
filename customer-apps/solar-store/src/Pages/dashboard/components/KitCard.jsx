@@ -430,7 +430,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
       id: kit.id,
       variantIndex: selectedVariant,
       qty: qtyToAdd,
-
+      order_type: hasOrderQuantities ? (activeTierType === "po" ? "po_order" : "loose_order") : "loose_order",
       price_per_kit: unitPrice,
     }));
     trackEvent('add_to_cart', {
@@ -445,10 +445,6 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
       }],
     });
   }, [dispatch, kit.id, kit._id, kit.kitName, kit.name, kit.title, kit.category, selectedVariant, hasOrderQuantities, selectedOrderQty, currentCategoryQuantities, activeTierPricing, activeTierType, formattedPrices?.rawOurPrice]);
-      order_type: hasOrderQuantities ? (activeTierType === "po" ? "po_order" : "loose_order") : "loose_order",
-      price_per_kit: activeTierPricing?.price_per_kit || formattedPrices.rawOurPrice,
-    }));
-  }, [dispatch, kit.id, selectedVariant, hasOrderQuantities, activeTierType, selectedOrderQty, currentCategoryQuantities, activeTierPricing, formattedPrices?.rawOurPrice]);
 
 
   const handleAddToCart = useCallback((e) => {
@@ -985,7 +981,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
             <div className="space-y-2.5" onClick={(e) => e.stopPropagation()}>
               {/* Category Switcher Tabs (Loose vs PO) if both exist */}
               {hasLooseQuantities && hasPoQuantities && (
-                <div className="flex rounded-lg bg-surface-hover p-0.5 border border-border text-[10px] font-bold">
+                <div data-tour="kit-tier-switcher" className="flex rounded-lg bg-surface-hover p-0.5 border border-border text-[10px] font-bold">
                   <button
                     type="button"
                     onClick={(e) => { e.stopPropagation(); setActiveTierType("loose"); }}
@@ -1010,7 +1006,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
               )}
 
               {!cartItem && (
-                <div className="flex flex-wrap gap-1.5 mb-1.5">
+                <div data-tour="kit-qty-chips" className="flex flex-wrap gap-1.5 mb-1.5">
                   {currentCategoryQuantities.map((qty) => (
                     <button
                       key={qty}
@@ -1028,16 +1024,18 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                 </div>
               )}
               {!cartItem ? (
-                <Button
-                  onClick={handleAddToCart}
-                  variant="primary"
-                  size="md"
-                  fullWidth
-                  leftIcon={<FaShoppingCart />}
-                  className="bg-gradient-to-r from-primary to-primary-end text-white font-bold rounded-xl shadow-md hover:shadow-lg transition-all duration-200"
-                >
-                  Add {selectedOrderQty || currentCategoryQuantities[0] || 1} Kits to Cart
-                </Button>
+                <div data-tour="kit-primary-cta">
+                  <Button
+                    onClick={handleAddToCart}
+                    variant="primary"
+                    size="md"
+                    fullWidth
+                    leftIcon={<FaShoppingCart />}
+                    className="bg-gradient-to-r from-primary to-primary-end text-white font-bold rounded-xl shadow-md hover:shadow-lg transition-all duration-200"
+                  >
+                    Add {selectedOrderQty || currentCategoryQuantities[0] || 1} Kits to Cart
+                  </Button>
+                </div>
               ) : (
                 <div className="space-y-1.5">
                   <div className="flex flex-wrap gap-1.5">
@@ -1784,6 +1782,26 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
               >
                 ×
               </button>
+            </div>
+
+            <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800/60 p-3 space-y-2">
+              <div className="text-[10px] font-black uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                Bulk PO + Trial Kit Journey (3 Easy Steps)
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+                <div className="flex items-start gap-1.5 text-slate-700 dark:text-slate-200">
+                  <span className="w-4 h-4 rounded-full bg-amber-500 text-white text-[10px] font-black flex items-center justify-center shrink-0 mt-0.5">1</span>
+                  <span><strong>Quote / Trial:</strong> Request PO Quote ya pehle Trial Kit test karein.</span>
+                </div>
+                <div className="flex items-start gap-1.5 text-slate-700 dark:text-slate-200">
+                  <span className="w-4 h-4 rounded-full bg-amber-500 text-white text-[10px] font-black flex items-center justify-center shrink-0 mt-0.5">2</span>
+                  <span><strong>Accept Rate:</strong> Admin se 3-month locked rate milne par Accept karein.</span>
+                </div>
+                <div className="flex items-start gap-1.5 text-slate-700 dark:text-slate-200">
+                  <span className="w-4 h-4 rounded-full bg-emerald-500 text-white text-[10px] font-black flex items-center justify-center shrink-0 mt-0.5">3</span>
+                  <span><strong>Token &amp; PO:</strong> Token verify hote hi PO start — parts me reorder karein!</span>
+                </div>
+              </div>
             </div>
 
             <div className="space-y-3">

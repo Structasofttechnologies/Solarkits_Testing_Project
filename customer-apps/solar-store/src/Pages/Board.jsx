@@ -47,8 +47,6 @@ import {
 import { FaBoxes, FaSolarPanel, FaShoppingBag, FaMapMarkerAlt, FaFileInvoiceDollar, FaGift } from "react-icons/fa";
 import { FiTrendingUp } from "react-icons/fi";
 
-const INVENTORY_POLL_INTERVAL_MS = 30000; // 30 seconds
-
 export default function Board() {
   const [isOpen, setIsOpen] = useState(true);
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
@@ -153,15 +151,13 @@ export default function Board() {
     const onSidebarRefresh = () => fetchCounts(true);
     window.addEventListener("epc-sidebar-counts-refresh", onSidebarRefresh);
     const idleId = setTimeout(() => fetchCounts(true), 800);
-    const timer = setInterval(() => fetchCounts(true), 30000);
     return () => {
       window.removeEventListener("epc-sidebar-counts-refresh", onSidebarRefresh);
       clearTimeout(idleId);
-      clearInterval(timer);
     };
   }, [isAuthenticated]);
 
-  useSmartAutoRefresh(["orders", "epcs", "kyc", "warehouses", "quotes", "accounts"], () => {
+  useSmartAutoRefresh(["orders", "epcs", "kyc", "warehouses", "quotes", "accounts", "notifications"], () => {
     if (isAuthenticated) {
       window.dispatchEvent(new Event("epc-sidebar-counts-refresh"));
     }
@@ -307,21 +303,14 @@ export default function Board() {
       dispatch(getBulkKitBuyData());
       dispatch(fetchLiveInventory({}));
     }
-  }, [selectedDistrict?.id, dispatch]);
+  }, [selectedDistrict?.id, dispatch, refreshFeatureFlags]);
 
   // Load hierarchy and kits when district changes
   useEffect(() => {
     refreshAllStoreData();
   }, [refreshAllStoreData]);
 
-  // Event-driven auto-refresh whenever Admin updates rates, quantities/inventory, MOQ, Bulk PO, Loose, BOS, variants, or coupons
-  useSmartAutoRefresh(
-    ["kits", "variants", "bos", "cluster_pricing", "coupons", "feature_flags", "warehouses", "orders"],
-    refreshAllStoreData,
-    10000
-  );
-
-  // Live inventory polling every 30 seconds (only on stock-showing routes & visible tab)
+  // Track routes that display live stock counts
   const isStockRoute = useMemo(() => {
     const p = location.pathname;
     return (
@@ -338,6 +327,14 @@ export default function Board() {
     );
   }, [location.pathname]);
 
+  // Event-driven auto-refresh whenever Admin updates rates, quantities/inventory, MOQ, Bulk PO, Loose, BOS, variants, or coupons
+  useSmartAutoRefresh(
+    ["kits", "variants", "bos", "cluster_pricing", "coupons", "feature_flags", "warehouses", "orders"],
+    () => {
+      refreshAllStoreData();
+    }
+  );
+
   useEffect(() => {
     if (!isStockRoute) return;
     const poll = () => {
@@ -350,14 +347,12 @@ export default function Board() {
     };
 
     const initialTimer = setTimeout(poll, 1200);
-    const intervalId = setInterval(poll, INVENTORY_POLL_INTERVAL_MS);
     const onVisibility = () => {
       if (document.visibilityState === "visible") poll();
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       clearTimeout(initialTimer);
-      clearInterval(intervalId);
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [selectedDistrict?.id, dispatch, isStockRoute]);
@@ -406,7 +401,7 @@ export default function Board() {
               <Route path="/my-quotes/:id" element={<ProtectedRoute><EpcQuoteDetail /></ProtectedRoute>} />
               <Route path="/epc-quotes" element={<ProtectedRoute><EpcQuotations /></ProtectedRoute>} />
               <Route path="/epc-quotes/:id" element={<ProtectedRoute><EpcQuoteDetail /></ProtectedRoute>} />
-          <Route path="/quotations" element={<Navigate to="/my-quotes?tab=po_quotes" replace />} />
+              <Route path="/quotations" element={<Navigate to="/my-quotes?tab=po_quotes" replace />} />
 
               <Route path="/bulk-buy" element={<ProtectedRoute><BulkBuy /></ProtectedRoute>} />
               <Route path="/request-order" element={<ProtectedRoute><BulkOrderCart /></ProtectedRoute>} />

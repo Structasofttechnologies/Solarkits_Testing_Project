@@ -24,6 +24,7 @@ const versions = {
   quotes: 1,
   notifications: 1,
   kyc: 1,
+  cart_leads: 1,
 };
 
 function bump(scope, meta = null) {

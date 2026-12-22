@@ -20,6 +20,7 @@ import {
   FaExternalLinkAlt
 } from "react-icons/fa";
 import { FiRefreshCw, FiX, FiCheck, FiSliders } from "react-icons/fi";
+import useSmartAutoRefresh from "../../../../hooks/useSmartAutoRefresh";
 
 const rawApiUrl = (
   import.meta.env.VITE_ADMIN_API_URL ||
@@ -582,10 +583,12 @@ export default function WarehouseTrialKitPage() {
     });
   }, [filteredStockList, warehouseFilter]);
 
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (silent = false) => {
     try {
-      setLoading(true);
-      setError("");
+      if (!silent) {
+        setLoading(true);
+        setError("");
+      }
       const [stockRes, ordersRes, procRes] = await Promise.all([
         axios.get(`${BASE_URL}/stock`, { headers: authHeaderObj() }),
         axios.get(`${BASE_URL}/orders?limit=100`, { headers: authHeaderObj() }),
@@ -599,15 +602,19 @@ export default function WarehouseTrialKitPage() {
       if (ordersRes.data?.success) setOrders(ordersRes.data.data || []);
       if (procRes.data?.success) setProcurements(procRes.data.data || []);
     } catch (err) {
-      setError(err.response?.data?.message || "Failed to load warehouse trial kit data.");
+      if (!silent) setError(err.response?.data?.message || "Failed to load warehouse trial kit data.");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchData();
+    fetchData(false);
   }, [fetchData]);
+
+  useSmartAutoRefresh(["orders", "kits", "warehouses", "accounts", "notifications"], () => {
+    fetchData(true);
+  });
 
   // Pre-populate default IDs in inwardForm when lists load
   // Synchronize tab with route or query param (e.g. /trial-kits/inward or ?tab=procurements)

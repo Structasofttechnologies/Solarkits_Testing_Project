@@ -1,0 +1,409 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useSelector } from "react-redux";
+import { FiArrowLeft, FiArrowRight, FiCheck, FiCompass, FiHelpCircle, FiX } from "react-icons/fi";
+
+export function TourTriggerButton({ onClick, label = "Guide", className = "", variant = "default" }) {
+  const styles =
+    variant === "banner"
+      ? "bg-white/15 hover:bg-white/25 text-white border border-white/25"
+      : "bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 dark:bg-amber-900/30 dark:hover:bg-amber-900/50 dark:text-amber-300 dark:border-amber-700/60";
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-extrabold transition cursor-pointer shrink-0 ${styles} ${className}`}
+      title="Show step-by-step screen guide"
+    >
+      <FiHelpCircle className="w-3.5 h-3.5 shrink-0" />
+      <span>{label}</span>
+    </button>
+  );
+}
+
+/**
+ * Reusable razor-sharp 4-panel spotlight walkthrough with exact dynamic arrow & callout card.
+ * - Automatically finds mounted visible targets via CSS selectors.
+ * - Defers auto-start when another modal is open so it never interrupts ordering/checkout flows.
+ * - Persists completion per user + tourId in localStorage, while supporting instant manual replay via `open`.
+ */
+export default function GuidedSpotlightTour({
+  tourId,
+  steps = [],
+  open = false,
+  onOpenChange,
+  autoStart = true,
+  delayMs = 900,
+  ready = true,
+}) {
+  const { user } = useSelector((state) => state.auth_slice || {});
+  const uid = user?._id || user?.id || user?.account_id || "guest";
+  const storageKey = `epc_tour_${tourId}_done_${uid}`;
+
+  const [internalOpen, setInternalOpen] = useState(false);
+  const [activeSteps, setActiveSteps] = useState([]);
+  const [stepIndex, setStepIndex] = useState(0);
+  const [rect, setRect] = useState(null);
+  const [viewport, setViewport] = useState({
+    vw: typeof window !== "undefined" ? window.innerWidth : 1280,
+    vh: typeof window !== "undefined" ? window.innerHeight : 720,
+  });
+
+  const isOpen = open || internalOpen;
+  const autoAttemptedRef = useRef(false);
+
+  const resolveVisibleSteps = useCallback(() => {
+    if (typeof document === "undefined") return [];
+    const visible = [];
+    for (const step of steps) {
+      if (!step?.selector) continue;
+      const el = document.querySelector(step.selector);
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        visible.push(step);
+      }
+    }
+    return visible;
+  }, [steps]);
+
+  const setTourVisible = useCallback(
+    (next) => {
+      setInternalOpen(next);
+      if (typeof onOpenChange === "function") {
+        onOpenChange(next);
+      }
+    },
+    [onOpenChange]
+  );
+
+  const closeTour = useCallback(
+    (markDone = true) => {
+      if (markDone) {
+        try {
+          localStorage.setItem(storageKey, "1");
+        } catch {
+          // ignore storage errors
+        }
+      }
+      setTourVisible(false);
+      setStepIndex(0);
+      setRect(null);
+    },
+    [storageKey, setTourVisible]
+  );
+
+  // Manual open via Guide button
+  useEffect(() => {
+    if (!open) return;
+    const visible = resolveVisibleSteps();
+    if (visible.length === 0) {
+      setTourVisible(false);
+      return;
+    }
+    setActiveSteps(visible);
+    setStepIndex(0);
+  }, [open, resolveVisibleSteps, setTourVisible]);
+
+  // First-time automatic trigger (skips cleanly if already completed or another modal is open)
+  useEffect(() => {
+    if (!autoStart || !ready || isOpen || autoAttemptedRef.current) return;
+    let alreadyDone = false;
+    try {
+      alreadyDone = localStorage.getItem(storageKey) === "1";
+    } catch {
+      alreadyDone = false;
+    }
+    if (alreadyDone) {
+      autoAttemptedRef.current = true;
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      // Don't pop over any already-open dialog or active tour
+      if (document.querySelector('[role="dialog"], [data-active-tour="true"], .fixed.inset-0.z-50')) {
+        return;
+      }
+      const visible = resolveVisibleSteps();
+      if (visible.length === 0) return;
+      autoAttemptedRef.current = true;
+      setActiveSteps(visible);
+      setStepIndex(0);
+      setTourVisible(true);
+    }, delayMs);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [autoStart, ready, isOpen, storageKey, delayMs, resolveVisibleSteps, setTourVisible]);
+
+  const currentStep = useMemo(() => activeSteps[stepIndex] || null, [activeSteps, stepIndex]);
+
+  // Scroll target into view and continuously track its bounding rect
+  useEffect(() => {
+    if (!isOpen || !currentStep?.selector) {
+      setRect(null);
+      return;
+    }
+    const targetEl = document.querySelector(currentStep.selector);
+    if (!targetEl) {
+      setRect(null);
+      return;
+    }
+
+    const measure = () => {
+      const el = document.querySelector(currentStep.selector);
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      setRect({
+        top: r.top,
+        left: r.left,
+        right: r.right,
+        bottom: r.bottom,
+        width: r.width,
+        height: r.height,
+      });
+      setViewport({ vw: window.innerWidth, vh: window.innerHeight });
+    };
+
+    try {
+      targetEl.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+    } catch {
+      targetEl.scrollIntoView();
+    }
+
+    measure();
+    const rafId = requestAnimationFrame(measure);
+    const t1 = setTimeout(measure, 220);
+    const t2 = setTimeout(measure, 500);
+    window.addEventListener("resize", measure);
+    window.addEventListener("scroll", measure, true);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      clearTimeout(t1);
+      clearTimeout(t2);
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("scroll", measure, true);
+    };
+  }, [isOpen, currentStep]);
+
+  // Keyboard navigation
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") {
+        closeTour(true);
+      } else if (e.key === "ArrowRight" || e.key === "Enter") {
+        if (stepIndex < activeSteps.length - 1) setStepIndex((i) => i + 1);
+        else closeTour(true);
+      } else if (e.key === "ArrowLeft" && stepIndex > 0) {
+        setStepIndex((i) => i - 1);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, stepIndex, activeSteps.length, closeTour]);
+
+  if (!isOpen || !currentStep) return null;
+
+  const { vw, vh } = viewport;
+  const pad = 6;
+  const hasRect = Boolean(rect && rect.width > 0 && rect.height > 0);
+  const spotTop = hasRect ? Math.max(0, rect.top - pad) : 0;
+  const spotLeft = hasRect ? Math.max(0, rect.left - pad) : 0;
+  const spotRight = hasRect ? Math.min(vw, rect.right + pad) : 0;
+  const spotBottom = hasRect ? Math.min(vh, rect.bottom + pad) : 0;
+  const spotWidth = Math.max(0, spotRight - spotLeft);
+  const spotHeight = Math.max(0, spotBottom - spotTop);
+  const centerX = spotLeft + spotWidth / 2;
+
+  const cardWidth = Math.min(340, vw - 24);
+  const cardLeft = Math.min(Math.max(12, centerX - cardWidth / 2), vw - cardWidth - 12);
+  const estimatedCardHeight = 195;
+  const spaceBelow = vh - spotBottom;
+  const spaceAbove = spotTop;
+
+  let placement = "bottom"; // 'bottom' | 'top' | 'floating'
+  if (hasRect) {
+    if (spaceBelow >= estimatedCardHeight + 44) placement = "bottom";
+    else if (spaceAbove >= estimatedCardHeight + 44) placement = "top";
+    else placement = "floating";
+  } else {
+    placement = "floating";
+  }
+
+  const arrowLeft = Math.min(Math.max(16, centerX - 15), vw - 46);
+  const arrowTop = placement === "bottom" ? spotBottom + 4 : spotTop - 34;
+  const cardTop =
+    placement === "bottom"
+      ? Math.min(vh - estimatedCardHeight - 12, spotBottom + 36)
+      : placement === "top"
+      ? Math.max(12, spotTop - estimatedCardHeight - 36)
+      : undefined;
+
+  const isFirst = stepIndex === 0;
+  const isLast = stepIndex === activeSteps.length - 1;
+
+  return createPortal(
+    <div
+      data-active-tour="true"
+      role="dialog"
+      aria-modal="true"
+      aria-label={currentStep.title}
+      className="fixed inset-0 z-[10050] pointer-events-none"
+    >
+      {/* 4-Panel Razor-Sharp Spotlight Cutout */}
+      {hasRect ? (
+        <>
+          <div
+            onClick={() => closeTour(true)}
+            style={{ top: 0, left: 0, width: "100%", height: `${spotTop}px` }}
+            className="fixed bg-black/60 backdrop-blur-[2px] pointer-events-auto"
+          />
+          <div
+            onClick={() => closeTour(true)}
+            style={{ top: `${spotBottom}px`, left: 0, width: "100%", bottom: 0 }}
+            className="fixed bg-black/60 backdrop-blur-[2px] pointer-events-auto"
+          />
+          <div
+            onClick={() => closeTour(true)}
+            style={{ top: `${spotTop}px`, left: 0, width: `${spotLeft}px`, height: `${spotHeight}px` }}
+            className="fixed bg-black/60 backdrop-blur-[2px] pointer-events-auto"
+          />
+          <div
+            onClick={() => closeTour(true)}
+            style={{ top: `${spotTop}px`, left: `${spotRight}px`, right: 0, height: `${spotHeight}px` }}
+            className="fixed bg-black/60 backdrop-blur-[2px] pointer-events-auto"
+          />
+          {/* Glowing Amber Highlight Ring (passes clicks straight through) */}
+          <div
+            style={{
+              top: `${spotTop}px`,
+              left: `${spotLeft}px`,
+              width: `${spotWidth}px`,
+              height: `${spotHeight}px`,
+            }}
+            className="fixed z-[10052] rounded-xl border-2 border-amber-400 shadow-[0_0_0_4px_rgba(251,191,36,0.28),0_0_24px_rgba(251,191,36,0.45)] pointer-events-none transition-all duration-200"
+          />
+          {/* Directional Arrow */}
+          {placement !== "floating" && (
+            <div
+              style={{ top: `${arrowTop}px`, left: `${arrowLeft}px` }}
+              className="fixed z-[10053] pointer-events-none text-amber-400 drop-shadow-[0_2px_8px_rgba(0,0,0,0.75)] animate-bounce"
+            >
+              {placement === "bottom" ? (
+                <svg width="30" height="30" viewBox="0 0 32 32" fill="none">
+                  <path d="M16 28V6" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" />
+                  <path d="M8 14L16 5.5L24 14" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              ) : (
+                <svg width="30" height="30" viewBox="0 0 32 32" fill="none">
+                  <path d="M16 4V26" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" />
+                  <path d="M8 18L16 26.5L24 18" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              )}
+            </div>
+          )}
+        </>
+      ) : (
+        <div
+          onClick={() => closeTour(true)}
+          className="fixed inset-0 bg-black/60 backdrop-blur-[2px] pointer-events-auto"
+        />
+      )}
+
+      {/* Callout Step Card */}
+      <div
+        style={
+          placement === "floating"
+            ? { bottom: "16px", left: "50%", transform: "translateX(-50%)", width: `${cardWidth}px` }
+            : { top: `${cardTop}px`, left: `${cardLeft}px`, width: `${cardWidth}px` }
+        }
+        className="fixed z-[10054] pointer-events-auto bg-surface border-2 border-amber-400 rounded-2xl shadow-2xl p-4 space-y-3 text-text-primary"
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-black uppercase tracking-wider">
+              <FiCompass className="w-3 h-3" />
+              {currentStep.badge || `Step ${stepIndex + 1} / ${activeSteps.length}`}
+            </span>
+            <span className="text-[10px] font-bold text-text-muted">
+              {stepIndex + 1} of {activeSteps.length}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => closeTour(true)}
+            className="p-1 rounded-lg text-text-muted hover:text-text-primary hover:bg-surface-hover cursor-pointer shrink-0"
+            aria-label="Close guide"
+          >
+            <FiX className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="space-y-1">
+          <h4 className="text-sm font-black text-text-primary leading-snug">{currentStep.title}</h4>
+          <p className="text-xs text-text-secondary leading-relaxed">{currentStep.body}</p>
+        </div>
+
+        {/* Dots + Controls */}
+        <div className="flex items-center justify-between gap-2 pt-1 border-t border-border">
+          <div className="flex items-center gap-1">
+            {activeSteps.map((_, idx) => (
+              <span
+                key={idx}
+                className={`h-1.5 rounded-full transition-all ${
+                  idx === stepIndex ? "w-4 bg-amber-500" : idx < stepIndex ? "w-1.5 bg-emerald-500" : "w-1.5 bg-border"
+                }`}
+              />
+            ))}
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {isFirst ? (
+              <button
+                type="button"
+                onClick={() => closeTour(true)}
+                className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-text-secondary hover:bg-surface-hover cursor-pointer"
+              >
+                Skip
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setStepIndex((i) => Math.max(0, i - 1))}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-border bg-bg hover:bg-surface-hover text-[11px] font-bold text-text-primary cursor-pointer"
+              >
+                <FiArrowLeft className="w-3 h-3" /> Back
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                if (isLast) closeTour(true);
+                else setStepIndex((i) => i + 1);
+              }}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-black cursor-pointer shadow-xs"
+            >
+              {isLast ? (
+                <>
+                  <FiCheck className="w-3 h-3" /> Got it
+                </>
+              ) : (
+                <>
+                  Next <FiArrowRight className="w-3 h-3" />
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}

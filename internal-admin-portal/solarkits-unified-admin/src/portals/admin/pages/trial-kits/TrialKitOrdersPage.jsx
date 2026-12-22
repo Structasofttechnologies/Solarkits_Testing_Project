@@ -16,6 +16,7 @@ import {
   FaFilter
 } from "react-icons/fa";
 import { FiRefreshCw, FiX, FiAlertCircle, FiCheck } from "react-icons/fi";
+import useSmartAutoRefresh from "../../../../hooks/useSmartAutoRefresh";
 
 export default function TrialKitOrdersPage() {
   const [orders, setOrders] = useState([]);
@@ -49,10 +50,12 @@ export default function TrialKitOrdersPage() {
   // BDE Reassign Form
   const [newBdeId, setNewBdeId] = useState("");
 
-  const fetchOrders = useCallback(async () => {
+  const fetchOrders = useCallback(async (silent = false) => {
     try {
-      setLoading(true);
-      setError("");
+      if (!silent) {
+        setLoading(true);
+        setError("");
+      }
       const params = {};
       if (filters.order_status !== "all") params.order_status = filters.order_status;
       if (filters.kit_type !== "all") params.kit_type = filters.kit_type;
@@ -63,15 +66,19 @@ export default function TrialKitOrdersPage() {
         setOrders(res.data || []);
       }
     } catch (err) {
-      setError(err.response?.data?.message || "Failed to load orders.");
+      if (!silent) setError(err.response?.data?.message || "Failed to load orders.");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [filters]);
 
   useEffect(() => {
-    fetchOrders();
+    fetchOrders(false);
   }, [fetchOrders]);
+
+  useSmartAutoRefresh(["orders", "quotes", "warehouses", "accounts", "leads", "notifications"], () => {
+    fetchOrders(true);
+  });
 
   // Execute Delivery Action (Dispatch or Deliver)
   const handleDeliverySubmit = async (e) => {

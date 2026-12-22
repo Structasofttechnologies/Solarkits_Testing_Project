@@ -28,6 +28,28 @@ import KitComparisonDrawer from "@/Components/storefront/KitComparisonDrawer";
 import OurBestSellerSection from "@/Components/storefront/OurBestSellerSection";
 import CouponBannerStrip from "@/Components/storefront/CouponBannerStrip";
 import PincodeLocationModal from "@/Components/PincodeLocationModal";
+import GuidedSpotlightTour, { TourTriggerButton } from "@/Components/GuidedSpotlightTour";
+
+const COMBO_KIT_TOUR_STEPS = [
+  {
+    selector: '[data-tour="kit-tier-switcher"]',
+    badge: "Step 1 • Order Type",
+    title: "Loose ya Bulk PO Select Karein",
+    body: "Chhoti quantity ke liye Loose chunein, aur 3-month fixed price lock + part deliveries ke liye Bulk PO par switch karein.",
+  },
+  {
+    selector: '[data-tour="kit-qty-chips"]',
+    badge: "Step 2 • Quantity",
+    title: "Apni Quantity Choose Karein",
+    body: "Required kit quantity select karein — uske hisaab se special unit rate automatically update ho jayega.",
+  },
+  {
+    selector: '[data-tour="kit-primary-cta"]',
+    badge: "Step 3 • PO / Trial Kit",
+    title: "PO Quote, Trial Kit ya Direct Cart",
+    body: "Is button par click karke Bulk PO Quote request karein — andar se quality check ke liye pehle Trial Kit (1–2 kits) bhi order kar sakte hain!",
+  },
+];
 import { FiMapPin, FiNavigation } from "react-icons/fi";
 import { fetchShopHierarchy } from "../../features/slice";
 import Seo from "../../Components/Seo";
@@ -43,7 +65,7 @@ const SYSTEM_CAPACITIES = [
   { kw: 15, label: "15 kW+", units: "~60+ Units/Day", note: "Industrial / Enterprise" },
 ];
 
-export default function PreconfiguredComboKit({ showBestSellers = true, withSeo=true}) {
+export default function PreconfiguredComboKit({ showBestSellers = true, withSeo = true }) {
   const dispatch = useDispatch();
   const rawKits = useSelector((state) => state.slice?.availableKits);
   const availableKits = useMemo(() => (Array.isArray(rawKits) ? rawKits : []), [rawKits]);
@@ -56,6 +78,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo=
   const [comparedKits, setComparedKits] = useState([]);
   const [isCompareDrawerOpen, setIsCompareDrawerOpen] = useState(false);
   const [enableVariantsAndCompare, setEnableVariantsAndCompare] = useState(true);
+  const [poTourOpen, setPoTourOpen] = useState(false);
 
   const loadFeatureFlags = () => {
     const baseApi = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
@@ -69,7 +92,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo=
           }
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   };
 
   useEffect(() => {
@@ -1413,10 +1436,17 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo=
                 Browse and compare our expertly curated solar solutions
               </p>
             </div>
-            <div className="bg-white/10 backdrop-blur-sm px-4 py-2 rounded-xl border border-white/20">
-              <span className="text-white font-semibold text-sm lg:text-base">
-                {finalKits.length} of {availableKits.length} kits
-              </span>
+            <div className="flex flex-wrap items-center gap-2.5 self-start lg:self-auto">
+              <TourTriggerButton
+                onClick={() => setPoTourOpen(true)}
+                label="PO & Trial Guide"
+                variant="banner"
+              />
+              <div className="bg-white/10 backdrop-blur-sm px-4 py-2 rounded-xl border border-white/20">
+                <span className="text-white font-semibold text-sm lg:text-base">
+                  {finalKits.length} of {availableKits.length} kits
+                </span>
+              </div>
             </div>
           </div>
         </div>
@@ -1430,112 +1460,112 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo=
           : activeOffers.filter((o) => o.offer_type === "welcome_offer");
         if (bannerOffers.length === 0) return null;
         return (
-        <div className="relative overflow-hidden rounded-xl mb-6 shadow-sm border border-border bg-surface">
-          <div
-            className="flex transition-transform duration-500 ease-out"
-            style={{ transform: `translateX(-${(currentOfferIndex % bannerOffers.length) * 100}%)` }}
-          >
-            {bannerOffers.map((offer) => {
-              let bgGradient = "from-slate-900 via-blue-900 to-indigo-900";
-              let icon = "⚡";
-              let badgeText = "FLASH SALE";
+          <div className="relative overflow-hidden rounded-xl mb-6 shadow-sm border border-border bg-surface">
+            <div
+              className="flex transition-transform duration-500 ease-out"
+              style={{ transform: `translateX(-${(currentOfferIndex % bannerOffers.length) * 100}%)` }}
+            >
+              {bannerOffers.map((offer) => {
+                let bgGradient = "from-slate-900 via-blue-900 to-indigo-900";
+                let icon = "⚡";
+                let badgeText = "FLASH SALE";
 
-              if (offer.offer_type === 'welcome_offer') {
-                bgGradient = "from-blue-950 via-blue-900 to-orange-600";
-                icon = "🎁";
-                badgeText = "WELCOME OFFER";
-              } else if (offer.offer_type === 'bundle') {
-                bgGradient = "from-blue-900 to-indigo-950";
-                icon = "📦";
-                badgeText = "BUY PACK OFFER";
-              } else if (offer.offer_type === 'coupon') {
-                bgGradient = "from-slate-900 via-blue-900 to-orange-600";
-                icon = "🎟️";
-                badgeText = "COUPON CODE";
-              } else if (offer.offer_type === 'discount') {
-                bgGradient = "from-blue-900 via-indigo-900 to-orange-500";
-                icon = "🏷️";
-                badgeText = "SPECIAL DISCOUNT";
-              }
+                if (offer.offer_type === 'welcome_offer') {
+                  bgGradient = "from-blue-950 via-blue-900 to-orange-600";
+                  icon = "🎁";
+                  badgeText = "WELCOME OFFER";
+                } else if (offer.offer_type === 'bundle') {
+                  bgGradient = "from-blue-900 to-indigo-950";
+                  icon = "📦";
+                  badgeText = "BUY PACK OFFER";
+                } else if (offer.offer_type === 'coupon') {
+                  bgGradient = "from-slate-900 via-blue-900 to-orange-600";
+                  icon = "🎟️";
+                  badgeText = "COUPON CODE";
+                } else if (offer.offer_type === 'discount') {
+                  bgGradient = "from-blue-900 via-indigo-900 to-orange-500";
+                  icon = "🏷️";
+                  badgeText = "SPECIAL DISCOUNT";
+                }
 
-              const formattedValue = offer.discount_type === 'percent'
-                ? `${offer.discount_value}%`
-                : `₹${Number(offer.discount_value || 0).toLocaleString("en-IN")}`;
+                const formattedValue = offer.discount_type === 'percent'
+                  ? `${offer.discount_value}%`
+                  : `₹${Number(offer.discount_value || 0).toLocaleString("en-IN")}`;
 
-              const hasRange = offer.reward_range_min !== null && offer.reward_range_min !== undefined && offer.reward_range_max;
-              const rangeLabel = hasRange
-                ? `₹${Number(offer.reward_range_min).toLocaleString("en-IN")} – ₹${Number(offer.reward_range_max).toLocaleString("en-IN")}`
-                : formattedValue;
+                const hasRange = offer.reward_range_min !== null && offer.reward_range_min !== undefined && offer.reward_range_max;
+                const rangeLabel = hasRange
+                  ? `₹${Number(offer.reward_range_min).toLocaleString("en-IN")} – ₹${Number(offer.reward_range_max).toLocaleString("en-IN")}`
+                  : formattedValue;
 
-              const displayTitle = offer.banner_title || offer.offer_name;
-              const displayDesc = offer.banner_description
-                || (offer.offer_type === 'welcome_offer'
-                  ? `Sign in as an EPC & scratch to unlock ${rangeLabel} off on your first solar kit order!`
-                  : offer.offer_type === 'bundle'
-                    ? `Save ${formattedValue} per kW on purchasing a minimum of ${offer.max_qty || 5} kits.`
-                    : offer.offer_type === 'coupon' && offer.coupon_code
-                      ? `Use coupon code "${offer.coupon_code}" to get ${formattedValue} off on your order!`
-                      : `Get ${formattedValue} off on eligible solar shop preconfigured kits.`);
+                const displayTitle = offer.banner_title || offer.offer_name;
+                const displayDesc = offer.banner_description
+                  || (offer.offer_type === 'welcome_offer'
+                    ? `Sign in as an EPC & scratch to unlock ${rangeLabel} off on your first solar kit order!`
+                    : offer.offer_type === 'bundle'
+                      ? `Save ${formattedValue} per kW on purchasing a minimum of ${offer.max_qty || 5} kits.`
+                      : offer.offer_type === 'coupon' && offer.coupon_code
+                        ? `Use coupon code "${offer.coupon_code}" to get ${formattedValue} off on your order!`
+                        : `Get ${formattedValue} off on eligible solar shop preconfigured kits.`);
 
-              return (
-                <div
-                  key={offer._id}
-                  className={`w-full shrink-0 bg-gradient-to-r ${bgGradient} text-white p-6 md:p-8 flex flex-col md:flex-row items-center justify-between gap-6`}
-                >
-                  <div className="space-y-2 flex-1 text-left">
-                    <span className="inline-block text-xs font-bold bg-orange-500 text-white px-3 py-1 rounded-full shadow-xs tracking-wider">
-                      {icon} {badgeText}
-                    </span>
-                    <h2 className="text-xl md:text-2xl font-bold tracking-tight">
-                      {displayTitle}
-                    </h2>
-                    <p className="text-blue-100 text-sm max-w-xl">
-                      {displayDesc}
-                    </p>
-                    <div className="flex flex-wrap items-center gap-3 pt-1">
-                      <span className="text-xs text-blue-200">
-                        Offer valid until {new Date(offer.end_date).toLocaleDateString("en-IN", { day: 'numeric', month: 'long', year: 'numeric' })}
+                return (
+                  <div
+                    key={offer._id}
+                    className={`w-full shrink-0 bg-gradient-to-r ${bgGradient} text-white p-6 md:p-8 flex flex-col md:flex-row items-center justify-between gap-6`}
+                  >
+                    <div className="space-y-2 flex-1 text-left">
+                      <span className="inline-block text-xs font-bold bg-orange-500 text-white px-3 py-1 rounded-full shadow-xs tracking-wider">
+                        {icon} {badgeText}
                       </span>
-                      {offer.is_guest_banner && (
-                        <button
-                          type="button"
-                          onClick={() => navigate("/auth/login")}
-                          className="px-4 py-1.5 rounded-lg bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold shadow-sm transition cursor-pointer"
-                        >
-                          Login to Claim Welcome Offer →
-                        </button>
-                      )}
+                      <h2 className="text-xl md:text-2xl font-bold tracking-tight">
+                        {displayTitle}
+                      </h2>
+                      <p className="text-blue-100 text-sm max-w-xl">
+                        {displayDesc}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-3 pt-1">
+                        <span className="text-xs text-blue-200">
+                          Offer valid until {new Date(offer.end_date).toLocaleDateString("en-IN", { day: 'numeric', month: 'long', year: 'numeric' })}
+                        </span>
+                        {offer.is_guest_banner && (
+                          <button
+                            type="button"
+                            onClick={() => navigate("/auth/login")}
+                            className="px-4 py-1.5 rounded-lg bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold shadow-sm transition cursor-pointer"
+                          >
+                            Login to Claim Welcome Offer →
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="shrink-0 flex items-center justify-center bg-white/10 rounded-2xl p-5 border border-orange-400/40 backdrop-blur-sm min-w-36 min-h-32">
+                      <div className="text-center">
+                        <span className={`block font-extrabold leading-tight ${hasRange ? "text-lg md:text-xl" : "text-2xl md:text-3xl"}`}>
+                          {offer.offer_type === 'welcome_offer' && hasRange ? rangeLabel : formattedValue}
+                        </span>
+                        <span className="block text-xs uppercase tracking-widest text-orange-300 mt-1 font-bold">
+                          {offer.offer_type === 'welcome_offer' && hasRange ? 'Up To Off' : offer.discount_type === 'percent' ? 'Discount' : 'Off'}
+                        </span>
+                      </div>
                     </div>
                   </div>
-                  <div className="shrink-0 flex items-center justify-center bg-white/10 rounded-2xl p-5 border border-orange-400/40 backdrop-blur-sm min-w-36 min-h-32">
-                    <div className="text-center">
-                      <span className={`block font-extrabold leading-tight ${hasRange ? "text-lg md:text-xl" : "text-2xl md:text-3xl"}`}>
-                        {offer.offer_type === 'welcome_offer' && hasRange ? rangeLabel : formattedValue}
-                      </span>
-                      <span className="block text-xs uppercase tracking-widest text-orange-300 mt-1 font-bold">
-                        {offer.offer_type === 'welcome_offer' && hasRange ? 'Up To Off' : offer.discount_type === 'percent' ? 'Discount' : 'Off'}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Carousel dots */}
-          {bannerOffers.length > 1 && (
-            <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex gap-1.5 z-10">
-              {bannerOffers.map((_, idx) => (
-                <button
-                  key={idx}
-                  onClick={() => setCurrentOfferIndex(idx)}
-                  className={`w-2 h-2 rounded-full transition-all duration-300 ${currentOfferIndex === idx ? "bg-white w-4" : "bg-white/40"
-                    }`}
-                />
-              ))}
+                );
+              })}
             </div>
-          )}
-        </div>
+
+            {/* Carousel dots */}
+            {bannerOffers.length > 1 && (
+              <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex gap-1.5 z-10">
+                {bannerOffers.map((_, idx) => (
+                  <button
+                    key={idx}
+                    onClick={() => setCurrentOfferIndex(idx)}
+                    className={`w-2 h-2 rounded-full transition-all duration-300 ${currentOfferIndex === idx ? "bg-white w-4" : "bg-white/40"
+                      }`}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
         );
       })()}
 
@@ -2045,6 +2075,15 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo=
           <SelectedKitCard kit={selectedKit} initialVariantIndex={selected ? parseInt(selected.split('-')[1]) || 0 : 0} activeOffers={activeOffers} />
         </Dialog>
       )}
+
+      <GuidedSpotlightTour
+        tourId="combo_kit_po_trial"
+        steps={COMBO_KIT_TOUR_STEPS}
+        open={poTourOpen}
+        onOpenChange={setPoTourOpen}
+        ready={finalKits.length > 0}
+        delayMs={1100}
+      />
     </div>
   );
 }

@@ -154,14 +154,23 @@ app.use((req, res, next) => {
     url.includes('/validate-quantity') ||
     url.includes('/validate-benchmark') ||
     url.includes('/validate-coupon') ||
+    url.includes('/check-conflict') ||
     url.includes('/calculate') ||
     url.includes('/preview')
   ) {
     return next();
   }
   res.on('finish', () => {
-    if (res.statusCode < 200 || res.statusCode >= 400) return;
+    if (res.statusCode < 200 || res.statusCode >= 300) return;
     const scopes = new Set();
+    const isMarketingRoute =
+      url.includes('/marketing/') ||
+      url.includes('/whatsapp') ||
+      url.includes('/senders') ||
+      url.includes('/purposes') ||
+      url.includes('/platform-config') ||
+      url.includes('/notifications-config');
+
     if (url.includes('/epc') || url.includes('/profile') || url.includes('/gst') || url.includes('/kyc') || url.includes('/signup') || url.includes('/role')) {
       scopes.add('epcs');
       scopes.add('kyc');
@@ -170,10 +179,12 @@ app.use((req, res, next) => {
     if (
       url.includes('/order') ||
       url.includes('/po-') ||
+      url.includes('/po/') ||
       url.includes('/checkout') ||
       url.includes('/cart') ||
       url.includes('/dispatch') ||
       url.includes('/allocation') ||
+      url.includes('/allocate') ||
       url.includes('/approval') ||
       url.includes('/milestone') ||
       url.includes('/payment-config')
@@ -181,15 +192,42 @@ app.use((req, res, next) => {
       scopes.add('orders');
       scopes.add('feature_flags');
     }
+    if (
+      url.includes('/po-') ||
+      url.includes('/po/') ||
+      url.includes('/pay-token') ||
+      url.includes('/verify-epc-receipt') ||
+      url.includes('/contract-otp') ||
+      url.includes('/epc-po-payments') ||
+      url.includes('/approval')
+    ) {
+      scopes.add('orders');
+      scopes.add('quotes');
+      scopes.add('accounts');
+      scopes.add('notifications');
+    }
+    if (url.includes('/cart-lead') || url.includes('/cart/lead-event')) {
+      scopes.add('cart_leads');
+      scopes.add('leads');
+    }
     if (url.includes('/quote') || url.includes('/po-quote') || url.includes('/estimat')) {
       scopes.add('quotes');
       scopes.add('orders');
       scopes.add('notifications');
+      if (url.includes('/transactions/') || url.includes('/verify')) {
+        scopes.add('accounts');
+      }
     }
     if (url.includes('/lead') || url.includes('/bde') || url.includes('/reseller') || url.includes('/franchisee')) {
       scopes.add('leads');
       scopes.add('epcs');
       scopes.add('clusters');
+    }
+    if (url.includes('/funnel/')) {
+      scopes.add('leads');
+      scopes.add('orders');
+      scopes.add('quotes');
+      scopes.add('notifications');
     }
     if (
       url.includes('/warehouse') ||
@@ -216,6 +254,11 @@ app.use((req, res, next) => {
       scopes.add('accounts');
       scopes.add('orders');
     }
+    if (url.includes('/followup') || url.includes('/record-payment') || url.includes('/franchise-plans') || url.includes('/franchise-commissions')) {
+      scopes.add('accounts');
+      scopes.add('notifications');
+      if (url.includes('/franchise-')) scopes.add('epcs');
+    }
     if (
       url.includes('/margin') ||
       url.includes('/pric') ||
@@ -231,7 +274,24 @@ app.use((req, res, next) => {
       scopes.add('cluster_pricing');
     }
     if (url.includes('/offer') || url.includes('/coupon')) scopes.add('coupons');
-    if (url.includes('/campaign') || url.includes('/automation') || url.includes('/segment') || url.includes('/email')) scopes.add('campaigns');
+    if (isMarketingRoute || url.includes('/campaign') || url.includes('/automation') || url.includes('/segment') || url.includes('/email')) {
+      scopes.add('campaigns');
+      if (url.includes('/webhook')) {
+        scopes.add('leads');
+        scopes.add('notifications');
+      }
+    }
+    if (url.includes('/trial-kit')) {
+      scopes.add('kits');
+      scopes.add('variants');
+      scopes.add('cluster_pricing');
+      scopes.add('orders');
+      scopes.add('accounts');
+      scopes.add('warehouses');
+      scopes.add('quotes');
+      scopes.add('leads');
+      scopes.add('notifications');
+    }
     if (
       url.includes('/kit') ||
       url.includes('/combo') ||
@@ -240,11 +300,10 @@ app.use((req, res, next) => {
       url.includes('/govt-tender') ||
       url.includes('/datasheet') ||
       url.includes('/product') ||
-      url.includes('/template') ||
+      (url.includes('/template') && !isMarketingRoute) ||
       url.includes('/brand') ||
       url.includes('/unit') ||
-      url.includes('/industry') ||
-      url.includes('/trial-kit')
+      url.includes('/industry')
     ) {
       scopes.add('kits');
       scopes.add('variants');
@@ -258,8 +317,10 @@ app.use((req, res, next) => {
     }
     if (url.includes('/feature-flag') || url.includes('/flag') || url.includes('/setting') || url.includes('/config')) {
       scopes.add('feature_flags');
-      scopes.add('kits');
-      scopes.add('orders');
+      if (!isMarketingRoute) {
+        scopes.add('kits');
+        scopes.add('orders');
+      }
     }
     if (url.includes('/notification') || url.includes('/knowledge')) {
       scopes.add('notifications');
@@ -271,7 +332,7 @@ app.use((req, res, next) => {
       scopes.add('accounts');
     }
     // Catch-all for any other Admin Panel / Solar Shop mutation so no new route is ever missed
-    if (scopes.size === 0 && (url.includes('/admin-api/') || url.includes('/solarshop/'))) {
+    if (scopes.size === 0 && (url.includes('/admin-api/') || url.includes('/api/admin/') || url.includes('/solarshop/'))) {
       scopes.add('kits');
       scopes.add('orders');
       scopes.add('feature_flags');

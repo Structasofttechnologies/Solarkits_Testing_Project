@@ -87,7 +87,7 @@ export default function AutomationsPage() {
     loadAll();
   }, []);
 
-  useSmartAutoRefresh(['campaigns'], loadAll, 10000);
+  useSmartAutoRefresh(['campaigns'], loadAll);
 
   const getRuleId = (item) => item._id || item.rule_id || item.id;
   const isRuleActive = (item) => (item.isActive !== undefined ? item.isActive : Boolean(item.is_active));

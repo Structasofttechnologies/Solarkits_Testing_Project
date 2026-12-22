@@ -51,12 +51,11 @@ export default function usePipelineStatus() {
     window.addEventListener('sidebar-counts-refresh', handleRefreshEvent);
     window.addEventListener('solarshop-movement-update', handleRefreshEvent);
 
-    // Polling every 35s to capture any external movements (pauses when tab is hidden)
+    // Catch up when returning to tab (SSE handles live updates while visible)
     const pollIfVisible = () => {
       if (typeof document !== 'undefined' && document.hidden) return;
       refresh();
     };
-    const timer = setInterval(pollIfVisible, 35000);
     document.addEventListener('visibilitychange', pollIfVisible);
 
     return () => {
@@ -65,7 +64,6 @@ export default function usePipelineStatus() {
       window.removeEventListener('sidebar-counts-refresh', handleRefreshEvent);
       window.removeEventListener('solarshop-movement-update', handleRefreshEvent);
       document.removeEventListener('visibilitychange', pollIfVisible);
-      clearInterval(timer);
     };
   }, [refresh]);
 

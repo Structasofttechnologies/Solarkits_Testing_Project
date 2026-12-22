@@ -236,7 +236,7 @@ export default function PreConfiguredKitOrderCart() {
     }, [fetchSettings]);
 
     useSmartAutoRefresh(
-        ["kits", "variants", "cluster_pricing", "coupons", "feature_flags", "warehouses", "orders"],
+        ["kits", "variants", "cluster_pricing", "coupons", "feature_flags", "warehouses", "orders", "epcs", "kyc"],
         () => {
             fetchSettings();
         }

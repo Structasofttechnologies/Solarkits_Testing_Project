@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { useSelector } from "react-redux";
 import { Link } from "react-router-dom";
+import useSmartAutoRefresh from "../../../../hooks/useSmartAutoRefresh";
 import {
   MdSearch,
   MdRefresh,
@@ -134,8 +135,8 @@ export default function EpcOrdersManagement() {
   });
 
   // ── Fetch Orders ────────────────────────────────────────────────────────
-  const fetchOrders = useCallback(async () => {
-    setLoading(true);
+  const fetchOrders = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const params = {
         page,
@@ -166,7 +167,7 @@ export default function EpcOrdersManagement() {
     } catch (err) {
       console.error("Error fetching unified epc orders:", err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [
     page,
@@ -183,17 +184,21 @@ export default function EpcOrdersManagement() {
   ]);
 
   useEffect(() => {
-    fetchOrders();
+    fetchOrders(false);
   }, [fetchOrders]);
 
   // Real-time listener for incoming ICICI webhook credits
   useEffect(() => {
     const handlePaymentReceived = () => {
-      fetchOrders();
+      fetchOrders(true);
     };
     window.addEventListener("ICICI_PAYMENT_RECEIVED", handlePaymentReceived);
     return () => window.removeEventListener("ICICI_PAYMENT_RECEIVED", handlePaymentReceived);
   }, [fetchOrders]);
+
+  useSmartAutoRefresh(["orders", "quotes", "accounts", "warehouses", "notifications"], () => {
+    fetchOrders(true);
+  });
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();

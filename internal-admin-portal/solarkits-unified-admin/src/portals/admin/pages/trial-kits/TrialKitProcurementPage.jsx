@@ -25,6 +25,7 @@ import {
   FaUserCheck
 } from "react-icons/fa";
 import { FiRefreshCw, FiX, FiCheck, FiAlertCircle } from "react-icons/fi";
+import useSmartAutoRefresh from "../../../../hooks/useSmartAutoRefresh";
 
 // Canonical Warehouse Name Resolver Helper
 const getWarehouseLabel = (item) => {
@@ -63,24 +64,30 @@ export default function TrialKitProcurementPage() {
   const [rejecting, setRejecting] = useState(false);
 
   // Fetch Data
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (silent = false) => {
     try {
-      setLoading(true);
-      setError("");
+      if (!silent) {
+        setLoading(true);
+        setError("");
+      }
       const res = await getTrialKitProcurements({ limit: 150 });
       if (res?.success) {
         setProcurements(res.data || []);
       }
     } catch (err) {
-      setError(err.response?.data?.message || "Failed to load procurement approvals.");
+      if (!silent) setError(err.response?.data?.message || "Failed to load procurement approvals.");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchData();
+    fetchData(false);
   }, [fetchData]);
+
+  useSmartAutoRefresh(["kits", "orders", "warehouses", "accounts", "notifications"], () => {
+    fetchData(true);
+  });
 
   // Handle Admin Approval
   const handleConfirmApproval = async (e) => {
