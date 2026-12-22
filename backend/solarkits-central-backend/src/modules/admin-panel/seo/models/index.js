@@ -7,4 +7,7 @@ module.exports = {
   SeoHealthScore: require('./SeoHealthScore.model'),
   SeoIntegration: require('./SeoIntegration.model'),
   SeoSyncLog: require('./SeoSyncLog.model'),
+  SeoPageSpeed: require('./SeoPageSpeed.model'),
+  SeoStateAnalytics: require('./SeoStateAnalytics.model'),
+  SeoBlogPost: require('./SeoBlogPost.model'),
 };

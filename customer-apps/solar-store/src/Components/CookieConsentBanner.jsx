@@ -20,8 +20,8 @@ const FALLBACK_POLICY = {
   privacy_policy_url: '/privacy-policy',
   categories: [
     { key: 'necessary', label: 'Strictly Necessary', description: 'HttpOnly login, cart & security tokens', locked: true, default_enabled: true },
-    { key: 'analytics', label: 'Cross-Site Analytics & Session Continuity', description: 'Unified journey & account recognition', locked: false, default_enabled: true },
-    { key: 'marketing', label: 'Campaign Attribution & Coupons', description: 'Signed voucher & offer continuity', locked: false, default_enabled: true }
+    { key: 'analytics', label: 'Cross-Site Analytics & Session Continuity', description: 'Unified journey & account recognition', locked: false, default_enabled: false },
+    { key: 'marketing', label: 'Campaign Attribution & Coupons', description: 'Signed voucher & offer continuity', locked: false, default_enabled: false }
   ]
 };
 
@@ -39,10 +39,9 @@ export default function CookieConsentBanner({ privacyHref = '/privacy-policy' })
       if (!active || !cfg) return;
       setPolicy(cfg);
       if (!getCookieConsent().hasSaved) {
-        const aDef = cfg.categories?.find((c) => c.key === 'analytics')?.default_enabled ?? true;
-        const mDef = cfg.categories?.find((c) => c.key === 'marketing')?.default_enabled ?? true;
-        setAnalytics(aDef);
-        setMarketing(mDef);
+        // DPDP Act 2023: non-essential categories always start unchecked until explicit opt-in
+        setAnalytics(false);
+        setMarketing(false);
         setIsOpen(cfg.gate_enabled !== false || !getCookieConsent().hasSaved);
       }
     });

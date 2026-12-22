@@ -130,3 +130,44 @@ export const getSeoSyncLogs = async (params = {}) => {
   const res = await axios.get(seoUrl("/integrations/logs"), { ...config(), params });
   return res.data;
 };
+
+// PageSpeed / Core Web Vitals
+export const getSeoPageSpeed = async (params = {}) => {
+  const res = await axios.get(seoUrl("/pagespeed"), { ...config(), params });
+  return res.data;
+};
+
+// SEO Blogs
+export const getSeoBlogs = async (params = {}) => {
+  const res = await axios.get(seoUrl("/blogs"), { ...config(), params });
+  return res.data;
+};
+
+export const getSeoBlogById = async (id) => {
+  const res = await axios.get(seoUrl(`/blogs/${id}`), config());
+  return res.data;
+};
+
+export const createSeoBlog = async (payload) => {
+  const res = await axios.post(seoUrl("/blogs"), payload, config());
+  return res.data;
+};
+
+export const updateSeoBlog = async (id, payload) => {
+  const res = await axios.put(seoUrl(`/blogs/${id}`), payload, config());
+  return res.data;
+};
+
+export const deleteSeoBlog = async (id) => {
+  const res = await axios.delete(seoUrl(`/blogs/${id}`), config());
+  return res.data;
+};
+
+export const uploadSeoBlogImage = async (file) => {
+  const fd = new FormData();
+  fd.append("image", file);
+  const res = await axios.post(seoUrl("/blogs/upload-image"), fd, {
+    headers: { ...authHeaderObj(), "Content-Type": "multipart/form-data" },
+  });
+  return res.data;
+};

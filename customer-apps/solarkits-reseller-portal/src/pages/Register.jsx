@@ -3,6 +3,7 @@ import { useNavigate, Link } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import api from "../services/api";
 import Seo from "../components/Seo";
+import { trackEvent } from "../utils/ga4";
 import {
   FiZap, FiCheckCircle, FiLoader, FiAlertCircle,
   FiShield, FiUser, FiMail, FiPhone, FiLock,
@@ -162,6 +163,10 @@ export default function Register() {
 
       const res = await api.post("/india/v1/reseller/auth/register", payload);
       if (res.data?.status === "success") {
+        trackEvent("sign_up", {
+          method: "franchise_register",
+          item_category: form.commercial_mode || "commission",
+        });
         setSuccess(true);
         setTimeout(() => navigate("/login"), 3000);
       } else {

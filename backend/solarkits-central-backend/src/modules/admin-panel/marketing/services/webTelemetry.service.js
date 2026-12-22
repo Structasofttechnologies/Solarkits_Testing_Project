@@ -672,27 +672,13 @@ const getCookieConsentConfig = async (req = null) => {
           .select('visitor_id cookie_consent')
           .lean();
       }
-      if (!profile) {
-        const clientIp = cleanString(extractClientIp(req), 80);
-        const userAgent = cleanString(req.headers?.['user-agent'], 300);
-        const fp = computeIdentityFingerprint({ clientIp, userAgent });
-        if (fp) {
-          profile = await MarketingVisitorProfile.findOne({
-            identity_fingerprint: fp,
-            'cookie_consent.status': { $in: ['accepted_all', 'essential_only', 'custom'] }
-          })
-            .sort({ last_seen_at: -1 })
-            .select('visitor_id cookie_consent')
-            .lean();
-        }
-      }
 
       if (profile?.cookie_consent?.status && profile.cookie_consent.status !== 'pending') {
         alreadySaved = true;
         visitorConsent = {
           necessary: true,
-          analytics: profile.cookie_consent.analytics !== false,
-          marketing: profile.cookie_consent.marketing !== false,
+          analytics: profile.cookie_consent.analytics === true,
+          marketing: profile.cookie_consent.marketing === true,
           status: profile.cookie_consent.status,
           updated_at: profile.cookie_consent.updated_at || null
         };

@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import axios from "axios";
 import axiosInstance from "../utils/axiosInstance";
 import { getTelemetryContext, trackFormSubmission } from "../utils/websiteTelemetry";
+import { trackEvent } from "../utils/ga4";
 import {
   FiArrowRight,
   FiCheckCircle,
@@ -149,6 +150,11 @@ export default function EpcBulkLeadForm({
 
       if (res.data?.success) {
         trackFormSubmission(formKey);
+        trackEvent("generate_lead", {
+          form_key: formKey || "epc_bulk_lead",
+          item_category: "bulk_solar_kit",
+          quantity: qtyNum > 0 ? qtyNum : undefined,
+        });
         try {
           localStorage.setItem("sk_lead_submitted", "1");
           window.dispatchEvent(new CustomEvent("sk:lead_submitted"));

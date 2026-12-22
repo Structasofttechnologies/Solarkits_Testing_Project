@@ -1,11 +1,16 @@
 const express = require('express');
 const router = express.Router();
 const check_auth = require('../../middlewares/check.auth');
+const { upload_any_files } = require('../../utils/upload.files');
 
 const DashboardController = require('../controllers/seo.dashboard.controller');
 const WebsiteController = require('../controllers/seo.website.controller');
 const GoalController = require('../controllers/seo.goal.controller');
 const IntegrationController = require('../controllers/seo.integration.controller');
+const PageSpeedController = require('../controllers/seo.pagespeed.controller');
+const BlogController = require('../controllers/seo.blog.controller');
+
+const blogImageUpload = upload_any_files('public/uploads/seo_blogs', 10);
 
 router.use(check_auth);
 
@@ -42,5 +47,17 @@ router.put('/integrations', IntegrationController.upsertIntegration);
 router.post('/integrations/:id/disconnect', IntegrationController.disconnectIntegration);
 router.post('/integrations/:id/sync', IntegrationController.triggerSync);
 router.get('/integrations/logs', IntegrationController.getSyncLogs);
+
+// 5. PageSpeed / Core Web Vitals results
+router.get('/pagespeed', PageSpeedController.getPageSpeed);
+
+// 6. SEO Blogs Management
+router.get('/blogs', BlogController.getAdminBlogs);
+router.post('/blogs/audit', BlogController.auditBlogDraft);
+router.post('/blogs/upload-image', blogImageUpload, BlogController.uploadBlogImage);
+router.get('/blogs/:id', BlogController.getAdminBlog);
+router.post('/blogs', BlogController.createBlog);
+router.put('/blogs/:id', BlogController.updateBlog);
+router.delete('/blogs/:id', BlogController.deleteBlog);
 
 module.exports = router;

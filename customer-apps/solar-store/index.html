@@ -15,7 +15,6 @@
   <meta name="keywords"
     content="SolarKits Store, B2B solar kits, preconfigured solar kits, On-Grid solar kit, Off-Grid solar kit, Hybrid solar kit, buy solar kits online India" />
   <meta name="robots" content="index, follow" />
-  <link rel="canonical" href="https://store.solarkits.in/" />
 
   <!-- Open Graph / Social -->
   <meta property="og:type" content="website" />
@@ -54,6 +53,45 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Poppins:wght@400;500;600;700;800;900&display=swap"
     rel="stylesheet" />
+
+  <!-- Google Analytics 4 + DPDP Consent Mode v2 (Default Denied) -->
+  <script>
+    // Load GA4 only on the live SolarKits sites (solarkits.in and subdomains), never on localhost or staging.
+    if (/(^|\.)solarkits\.in$/i.test(location.hostname)) {
+      var gaScript = document.createElement('script');
+      gaScript.async = true;
+      gaScript.src = 'https://www.googletagmanager.com/gtag/js?id=G-MBH5D505VX';
+      document.head.appendChild(gaScript);
+    }
+    window.dataLayer = window.dataLayer || [];
+    function gtag() { dataLayer.push(arguments); }
+
+    var consentState = {
+      analytics_storage: 'denied',
+      ad_storage: 'denied',
+      ad_user_data: 'denied',
+      ad_personalization: 'denied'
+    };
+    try {
+      var m = document.cookie.match(/(?:^|;\s*)sk_cookie_consent=([^;]+)/);
+      var raw = m ? decodeURIComponent(m[1]) : localStorage.getItem('sk_cookie_consent');
+      if (raw) {
+        var p = JSON.parse(raw);
+        if (p && p.status && p.status !== 'pending') {
+          if (p.analytics === true) consentState.analytics_storage = 'granted';
+          if (p.marketing === true) {
+            consentState.ad_storage = 'granted';
+            consentState.ad_user_data = 'granted';
+            consentState.ad_personalization = 'granted';
+          }
+        }
+      }
+    } catch (e) {}
+
+    gtag('consent', 'default', consentState);
+    gtag('js', new Date());
+    gtag('config', 'G-MBH5D505VX', { send_page_view: false });
+  </script>
 </head>
 
 <body>

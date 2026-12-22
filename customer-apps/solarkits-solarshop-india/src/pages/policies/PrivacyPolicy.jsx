@@ -32,9 +32,15 @@ const FALLBACK_POLICY = {
     },
     {
       id: 4,
-      heading: "4. Contact Privacy Compliance",
+      heading: "4. Cookies, Analytics (GA4) & DPDP Consent",
       content:
-        "If you have questions regarding your personal data or wish to update your account preferences, please reach out to our team at support@solarkits.in.",
+        "In accordance with India's Digital Personal Data Protection (DPDP) Act, 2023, non-essential analytics and marketing cookies remain disabled by default until you provide explicit consent. When you opt in to Analytics, we use Google Analytics 4 (provided by Google LLC) to understand page traffic and improve platform performance. You can review, modify, or withdraw your consent at any time using the 'Cookies' preferences button at the bottom-left corner of the screen.",
+    },
+    {
+      id: 5,
+      heading: "5. Your Rights & Grievance Officer (DPDP Compliance)",
+      content:
+        "Under the DPDP Act, 2023, you have the right to access, correct, update, or request erasure of your personal data, as well as withdraw consent at any time. For any privacy requests or grievances, please contact our Data Protection / Grievance Officer (SolarKits Technologies Pvt. Ltd.) at support@solarkits.in or privacy@solarkits.in.",
     },
   ],
 };
