@@ -64,7 +64,8 @@ import {
   fetchLiveQueueStatus,
   fetchLiveGovtTenderConfigs,
   fetchMarketingStates,
-  fetchMarketingLeadSources
+  fetchMarketingLeadSources,
+  fetchMarketingAutomations
 } from './services/marketingDataService';
 
 const WIZARD_STEPS = [
@@ -104,8 +105,11 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
   const [platformProfile, setPlatformProfile] = useState(null);
   const [platformLinks, setPlatformLinks] = useState([]);
   const [showAllPurposeTemplates, setShowAllPurposeTemplates] = useState(false);
+  const [emailLangFilter, setEmailLangFilter] = useState('');
   const [marketingStates, setMarketingStates] = useState([]);
   const [leadSourcesList, setLeadSourcesList] = useState([]);
+  const [savedJourneys, setSavedJourneys] = useState([]);
+  const [selectedJourneyId, setSelectedJourneyId] = useState('');
   const [showNumericLeadSources, setShowNumericLeadSources] = useState(false);
   const [groupsCatalogList, setGroupsCatalogList] = useState([]);
   const [epcTypesCatalogList, setEpcTypesCatalogList] = useState([]);
@@ -273,7 +277,7 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
           })
           .catch(() => {});
 
-        cachedGet('/templates', { params: { summary: 'true' }, client: marketingHttp, ttlMs: 120000 })
+        cachedGet('/templates', { params: { summary: 'true' }, client: marketingHttp, ttlMs: 0, force: true })
           .then((templatesData) => {
             if (!mounted) return;
             const allTemplates = templatesData?.data || templatesData?.templates || [];
@@ -290,6 +294,14 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
         fetchLiveQueueStatus()
           .then((qStatus) => {
             if (mounted) setQueueStatus(qStatus);
+          })
+          .catch(() => {});
+
+        fetchMarketingAutomations()
+          .then((autoRes) => {
+            if (!mounted) return;
+            const rules = Array.isArray(autoRes) ? autoRes : (autoRes?.rules || autoRes?.data || []);
+            setSavedJourneys(rules.filter((r) => (r.is_active !== false && r.isActive !== false) && Array.isArray(r.steps) && r.steps.length > 0));
           })
           .catch(() => {});
 
@@ -2167,10 +2179,13 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                   Decide here if this campaign runs once or as a linked Multi-Step Automation Pipeline (Step 3 &amp; Step 4 will adapt per step).
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setFormData((prev) => ({ ...prev, isMultiStepAutomation: false, activePipelineStep: 1 }))}
+                  onClick={() => {
+                    setSelectedJourneyId('');
+                    setFormData((prev) => ({ ...prev, isMultiStepAutomation: false, activePipelineStep: 1 }));
+                  }}
                   className={`px-3.5 py-2 rounded-xl text-xs font-bold border cursor-pointer transition ${
                     !formData.isMultiStepAutomation
                       ? 'bg-indigo-600 text-white border-indigo-600'
@@ -2212,6 +2227,217 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                 >
                   Multi-Step Automation Pipeline
                 </button>
+                {savedJourneys.length > 0 && (
+                  <select
+                    value={selectedJourneyId}
+                    onChange={(e) => {
+                      const jId = e.target.value;
+                      setSelectedJourneyId(jId);
+                      const j = savedJourneys.find((x) => (x.rule_id || x._id || x.id) === jId);
+                      if (!j) return;
+                      const enabledSteps = (j.steps || []).filter((st) => st.is_enabled !== false);
+                      if (enabledSteps.length === 0) return;
+
+                      const findBestPurpose = (textHint, fallbackGoal) => {
+                        const hay = `${textHint || ''} ${j.title || ''} ${j.description || ''}`.toLowerCase();
+                        const keywordMap = [
+                          { keys: ['cart', 'abandonment', 'pending cart'], ids: ['add_to_cart', 'add_to_cart_push'] },
+                          { keys: ['coupon', 'discount', 'offer', 'voucher'], ids: ['seasonal_coupon', 'discount_coupon'] },
+                          { keys: ['surya', 'tender', 'govt', 'psu', 'mnre'], ids: ['govt_tender_promotion', 'govt_tender_kits'] },
+                          { keys: ['first-order', 'first order', 'inactive', 'reactivation'], ids: ['epc_activation', 'inactive_epc_reactivation'] },
+                          { keys: ['gstin', 'kyc', 'onboarding', 'signup', 'sign-up', 'support desk', 'profile', 'welcome'], ids: ['epc_onboarding'] },
+                          { keys: ['1kw', '2kw', '3kw', 'recommendation'], ids: ['product_promotion', 'sales', 'kit_sales'] },
+                          { keys: ['kit', 'sales', 'combo', 'bulk'], ids: ['sales', 'product_promotion', 'kit_sales'] },
+                        ];
+                        for (const entry of keywordMap) {
+                          if (entry.keys.some((k) => hay.includes(k))) {
+                            for (const candidateId of entry.ids) {
+                              const found = purposeConfigs.find((p) => p.purpose_id === candidateId);
+                              if (found) return found;
+                            }
+                          }
+                        }
+                        if (fallbackGoal === 'kyc_completed') {
+                          const f = purposeConfigs.find((p) => p.purpose_id === 'epc_onboarding');
+                          if (f) return f;
+                        }
+                        if (fallbackGoal === 'cart_recovered') {
+                          const f = purposeConfigs.find((p) => p.purpose_id === 'add_to_cart' || p.purpose_id === 'add_to_cart_push');
+                          if (f) return f;
+                        }
+                        return purposeConfigs.find((p) => p.purpose_id === 'sales' || p.purpose_id === 'product_promotion') || purposeConfigs[0] || null;
+                      };
+
+                      const pickBestTemplate = (channelType, hintText, targetPurposeId) => {
+                        let pool = (dbTemplates || []).filter((t) => (t.channel || '').toLowerCase() === channelType);
+                        if (pool.length === 0) return null;
+                        if (channelType === 'whatsapp') {
+                          const approvedPool = pool.filter((t) => t.wa_status === 'APPROVED' && t.meta_template_id);
+                          if (approvedPool.length > 0) pool = approvedPool;
+                        }
+                        const words = String(hintText || '')
+                          .toLowerCase()
+                          .replace(/[^a-z0-9\s]/g, ' ')
+                          .split(/\s+/)
+                          .filter((w) => w.length >= 3 && !['step', 'and', 'for', 'the', 'with', 'from', 'drive', 'epc', 'new', 'lead'].includes(w));
+                        let best = null;
+                        let bestScore = -1;
+                        for (const t of pool) {
+                          let score = 0;
+                          if (targetPurposeId && t.purpose === targetPurposeId) score += 8;
+                          const tSub = String(t.sub_heading || '').toLowerCase();
+                          const tName = String(t.name || '').toLowerCase();
+                          const tWa = String(t.wa_template_name || '').toLowerCase();
+                          for (const w of words) {
+                            if (tSub.includes(w)) score += 12;
+                            if (tName.includes(w) || tWa.includes(w)) score += 10;
+                          }
+                          if (String(t.language || 'en_US').startsWith('en')) score += 3;
+                          if (score > bestScore) {
+                            bestScore = score;
+                            best = t;
+                          }
+                        }
+                        return best;
+                      };
+
+                      const hydrateWaFromTemplate = (sel) => {
+                        if (!sel) return null;
+                        return {
+                          body: sel.body_text || '',
+                          mediaType: sel.header_type === 'IMAGE' ? 'image' : sel.header_type === 'DOCUMENT' ? 'document' : 'none',
+                          mediaDetails: sel.header_media_url ? { url: sel.header_media_url, name: sel.name } : null,
+                          footerText: sel.footer_text || '',
+                          buttons: Array.isArray(sel.buttons)
+                            ? sel.buttons.map((b, i) => ({
+                              id: `btn_${i}`,
+                              type: b.type === 'PHONE_NUMBER' ? 'call' : b.type === 'QUICK_REPLY' ? 'quick_reply' : 'url',
+                              text: b.text,
+                              url: b.url,
+                              phone: b.phone_number
+                            }))
+                            : []
+                        };
+                      };
+
+                      // Step 1 (Initial) auto-match
+                      const step1Hint = j.rule_id === 'epc_onboarding_gstin_drive'
+                        ? '1. EPC Sign Up GSTIN Invitation'
+                        : (j.title || '');
+                      const step1PurposeDoc = findBestPurpose(step1Hint, j.goal_event);
+                      const step1PurposeId = step1PurposeDoc?.purpose_id || formData.objective;
+                      const step1HasOfferWidget = (step1PurposeDoc?.step3_widgets || []).some(
+                        (w) => w.is_enabled !== false && (w.widget_type === 'offer_coupon_selector' || w.widget_type === 'incentive_voucher_fields')
+                      );
+                      const step1Email = pickBestTemplate('email', step1Hint, step1PurposeId);
+                      const step1Wa = pickBestTemplate('whatsapp', step1Hint, step1PurposeId);
+                      const step1WaApproved = Boolean(step1Wa && step1Wa.wa_status === 'APPROVED' && step1Wa.meta_template_id);
+                      const step1Sub = step1Email?.sub_heading || step1Wa?.sub_heading || step1PurposeDoc?.default_sub_heading || '';
+                      const step1Btns = Array.isArray(step1PurposeDoc?.cta_buttons) ? step1PurposeDoc.cta_buttons : [];
+                      const step1PrimaryBtn = step1Btns.find((b) => b.is_primary) || step1Btns[0] || null;
+                      const step1Cta = step1PrimaryBtn?.label || formData.ctaText;
+                      const step1Url = step1PrimaryBtn?.target_url || formData.destinationUrl;
+
+                      // Follow-Up Steps (Step 2+) auto-match
+                      const mapped = enabledSteps.map((st, idx) => {
+                        const stPurposeDoc = findBestPurpose(st.step_name, j.goal_event);
+                        const stPurposeId = stPurposeDoc?.purpose_id || step1PurposeId;
+                        const stHasOfferWidget = (stPurposeDoc?.step3_widgets || []).some(
+                          (w) => w.is_enabled !== false && (w.widget_type === 'offer_coupon_selector' || w.widget_type === 'incentive_voucher_fields')
+                        );
+                        const stEmail = pickBestTemplate('email', st.step_name, stPurposeId);
+                        const stWa = pickBestTemplate('whatsapp', st.step_name, stPurposeId);
+                        const stWaApproved = Boolean(stWa && stWa.wa_status === 'APPROVED' && stWa.meta_template_id);
+                        const stSub = stEmail?.sub_heading || stWa?.sub_heading || stPurposeDoc?.default_sub_heading || step1Sub;
+                        const stBtns = Array.isArray(stPurposeDoc?.cta_buttons) ? stPurposeDoc.cta_buttons : step1Btns;
+                        const stPrimaryBtn = stBtns.find((b) => b.is_primary) || stBtns[0] || null;
+                        const stWaHydrated = hydrateWaFromTemplate(stWa);
+                        const stEmailBlocks = stEmail?.blocks_json || {};
+                        const stEmailCreative = stEmailBlocks.customCreative
+                          ? { ...DEFAULT_EXECUTIVE_CREATIVE, ...stEmailBlocks.customCreative }
+                          : null;
+                        return {
+                          step_order: idx + 2,
+                          step_name: st.step_name || `Step ${idx + 2} Follow-up`,
+                          purpose: stPurposeId,
+                          sub_heading: stSub,
+                          cta_text: stPrimaryBtn?.label || step1Cta,
+                          destination_url: stPrimaryBtn?.target_url || step1Url,
+                          cta_buttons: stBtns,
+                          has_coupon: stHasOfferWidget,
+                          channel: st.channel || 'both',
+                          required_previous_step_event: st.required_previous_step_event || 'cta_clicked',
+                          delay_value: st.delay_value ?? 24,
+                          delay_unit: st.delay_unit || 'hours',
+                          delay_minutes: st.delay_minutes ?? 1440,
+                          trigger_time_mode: 'any',
+                          email_template_id: stEmail?._id ? String(stEmail._id) : null,
+                          whatsapp_template_id: stWaApproved ? String(stWa._id) : null,
+                          email_subject: stEmail?.subject || stEmailBlocks.emailSubject || stEmail?.name || '',
+                          email_preview_text: stEmail?.preview_text || stEmailBlocks.emailPreviewText || '',
+                          email_html_content: stEmail?.html_content || '',
+                          custom_creative: (stEmailCreative || stWaHydrated)
+                            ? { ...(stEmailCreative || {}), ...(stWaHydrated ? { whatsapp: stWaHydrated } : {}) }
+                            : undefined,
+                          template_mode: (stEmail || stWaApproved) ? 'preset' : 'custom',
+                          is_active: true
+                        };
+                      });
+
+                      setFormData((prev) => {
+                        const contextual = applyPurposeSubHeadingToDraft(step1PurposeId, step1Sub, prev);
+                        const step1WaHydrated = hydrateWaFromTemplate(step1Wa);
+                        const step1EmailBlocks = step1Email?.blocks_json || {};
+                        const step1EmailCreative = step1EmailBlocks.customCreative
+                          ? { ...DEFAULT_EXECUTIVE_CREATIVE, ...step1EmailBlocks.customCreative }
+                          : null;
+                        const mergedCustomCreative = {
+                          ...(step1EmailCreative || contextual.customCreative || prev.customCreative || {}),
+                          ...(step1WaHydrated ? { whatsapp: step1WaHydrated } : {})
+                        };
+                        return {
+                          ...prev,
+                          ...contextual,
+                          isMultiStepAutomation: true,
+                          automationStepCount: mapped.length + 1,
+                          activePipelineStep: 1,
+                          step1PurposeSnapshot: null,
+                          step1Snapshot: null,
+                          objective: step1PurposeId,
+                          subHeading: step1Sub,
+                          hasCoupon: step1HasOfferWidget,
+                          ctaText: step1Cta,
+                          destinationUrl: step1Url,
+                          ctaButtons: step1Btns.length > 0 ? step1Btns : prev.ctaButtons,
+                          selectedEmailTemplateId: step1Email?._id ? String(step1Email._id) : '',
+                          selectedWhatsAppTemplateId: step1WaApproved ? String(step1Wa._id) : '',
+                          emailSubject: step1Email?.subject || step1EmailBlocks.emailSubject || step1Email?.name || prev.emailSubject,
+                          emailPreviewText: step1Email?.preview_text || step1EmailBlocks.emailPreviewText || prev.emailPreviewText,
+                          emailHtmlContent: step1Email?.html_content || prev.emailHtmlContent,
+                          waTemplateName: step1Wa?.wa_template_name || prev.waTemplateName,
+                          waTemplateLanguage: step1Wa?.language || prev.waTemplateLanguage,
+                          customCreative: mergedCustomCreative,
+                          templateMode: (step1Email || step1WaApproved) ? 'preset' : 'custom',
+                          goalEvent: j.goal_event || 'order_completed',
+                          stopOnGoalAchievement: true,
+                          automationSteps: mapped
+                        };
+                      });
+                    }}
+                    className="px-3 py-2 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50/70 dark:bg-emerald-950/30 text-xs font-bold text-emerald-800 dark:text-emerald-200 cursor-pointer"
+                  >
+                    <option value="">⚡ Attach Saved Automation Journey...</option>
+                    {savedJourneys.map((j) => {
+                      const id = j.rule_id || j._id || j.id;
+                      const activeCount = (j.steps || []).filter((s) => s.is_enabled !== false).length;
+                      return (
+                        <option key={id} value={id}>
+                          {j.title} ({activeCount} follow-up {activeCount === 1 ? 'step' : 'steps'})
+                        </option>
+                      );
+                    })}
+                  </select>
+                )}
               </div>
             </div>
 
@@ -4117,9 +4343,24 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                     />
                   </div>
                   <div>
-                    <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                      Saved DB Email Template ({showAllPurposeTemplates ? 'All Purposes' : 'Filtered by Purpose'})
-                    </label>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="block text-[10px] font-bold uppercase text-slate-400">
+                        Saved DB Email Template ({showAllPurposeTemplates ? 'All Purposes' : 'Filtered by Purpose'})
+                      </label>
+                      <select
+                        value={emailLangFilter}
+                        onChange={(e) => setEmailLangFilter(e.target.value)}
+                        className="px-2 py-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[10px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                        title="Filter Email templates by language"
+                      >
+                        <option value="">All Languages</option>
+                        <option value="en_US">English (en_US)</option>
+                        <option value="hi">Hindi (hi)</option>
+                        <option value="gu">Gujarati (gu)</option>
+                        <option value="mr">Marathi (mr)</option>
+                        <option value="te">Telugu (te)</option>
+                      </select>
+                    </div>
                     <select
                       value={formData.selectedEmailTemplateId}
                       onChange={(e) => {
@@ -4152,7 +4393,12 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                     >
                       <option value="">-- Use Custom Email Studio Design Below --</option>
                       {dbTemplates
-                        .filter((t) => t.channel === 'email' && (showAllPurposeTemplates || !t.purpose || t.purpose === formData.objective))
+                        .filter((t) => {
+                          const okChan = t.channel === 'email';
+                          const okPurp = showAllPurposeTemplates || !t.purpose || t.purpose === formData.objective;
+                          const okLang = !emailLangFilter || (t.language || 'en_US') === emailLangFilter || (emailLangFilter === 'en_US' && t.language === 'en');
+                          return okChan && okPurp && okLang;
+                        })
                         .map((t) => (
                           <option key={t._id} value={String(t._id)}>
                             {t.name}{t.sub_heading ? ` — [${t.sub_heading}]` : ''}
@@ -4240,6 +4486,7 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
               <WhatsAppStudio
                 formData={formData}
                 setFormData={setFormData}
+                dbTemplates={dbTemplates}
                 selectedKitObjects={selectedKitObjects}
                 allKitsCatalog={dynamicAreaKits}
                 warehousesList={warehousesList}

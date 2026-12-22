@@ -446,17 +446,23 @@ exports.submit_feedback = async (req, res) => {
 
     if (!order) {
       epcOrder = await EpcOrder.findOne({ _id: id, epc_id: accountId });
-      if (epcOrder) {
+      if (epcOrder?.order_number) {
         order = await TrialKitOrder.findOne({ order_number: epcOrder.order_number });
       }
+    } else if (order.order_number) {
+      epcOrder = await EpcOrder.findOne({ order_number: order.order_number, epc_id: accountId });
     }
 
     if (!order && !epcOrder) {
       return res.status(404).json({ success: false, message: 'Trial kit order not found.' });
     }
 
-    const orderStatus = order?.order_status || epcOrder?.order_status || epcOrder?.status;
-    if (orderStatus !== 'delivered' && orderStatus !== 'completed') {
+    const DELIVERED_STATUSES = ['delivered', 'completed'];
+    const isDelivered =
+      DELIVERED_STATUSES.includes(order?.order_status) ||
+      DELIVERED_STATUSES.includes(epcOrder?.order_status) ||
+      DELIVERED_STATUSES.includes(epcOrder?.status);
+    if (!isDelivered) {
       return res.status(400).json({ success: false, message: 'Feedback can only be submitted after delivery confirmation.' });
     }
 
@@ -474,6 +480,11 @@ exports.submit_feedback = async (req, res) => {
     };
 
     if (order) {
+      if (order.order_status !== 'delivered' && order.order_status !== 'cancelled') {
+        order.order_status = 'delivered';
+        order.delivery_details = order.delivery_details || {};
+        order.delivery_details.delivered_at = order.delivery_details.delivered_at || epcOrder?.delivered_at || new Date();
+      }
       order.feedback = feedbackPayload;
       if (order.funnel) {
         order.funnel.current_stage = 'feedback_received';
@@ -483,9 +494,15 @@ exports.submit_feedback = async (req, res) => {
     }
 
     if (epcOrder) {
+      if (epcOrder.order_status !== 'delivered' && epcOrder.order_status !== 'cancelled') {
+        epcOrder.order_status = 'delivered';
+        epcOrder.delivered_at = epcOrder.delivered_at || order?.delivery_details?.delivered_at || new Date();
+      }
       epcOrder.trial_feedback = feedbackPayload;
       await epcOrder.save();
     }
+
+    try { require('../../../../utils/syncVersion.util').bump(['orders', 'notifications']); } catch {}
 
     return res.status(200).json({
       success: true,

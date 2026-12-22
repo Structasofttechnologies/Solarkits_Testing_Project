@@ -4433,7 +4433,7 @@ const get_orders = async (req, res) => {
         : Promise.resolve([]),
       trialOrderNumbers.length > 0
         ? TrialKitOrder.find({ order_number: { $in: trialOrderNumbers } })
-            .select('order_number trial_source_order_type linked_po_quote_request_id future_intent feedback')
+            .select('order_number order_status delivery_details.delivered_at delivery_details.dispatched_at delivery_details.courier_name delivery_details.tracking_number delivery_details.tracking_url trial_source_order_type linked_po_quote_request_id future_intent feedback')
             .lean()
             .catch(() => [])
         : Promise.resolve([]),
@@ -4531,11 +4531,26 @@ const get_orders = async (req, res) => {
       const orderPlacedTime = o.created_at ? new Date(o.created_at).getTime() : Date.now();
       const computedDeliveryDate = new Date(orderPlacedTime + totalSlaDays * 24 * 60 * 60 * 1000).toISOString();
 
-      const hasDispatchInfo = Boolean(o.dispatch_tracking?.tracking_number || o.dispatch_tracking?.courier_name);
-      const isInTransit = o.order_status === 'in_transit';
+      const assignedWhId = o.fulfillment_bifurcation?.assigned_warehouse_id || o.assigned_warehouse_id || o.warehouse_id;
+      const assignedWh = assignedWhId ? warehouseLookup[String(assignedWhId)] : null;
+      const assignedWhCode = assignedWh?.warehouse_code || o.fulfillment_bifurcation?.assigned_warehouse_code || null;
+      const trialItem = enrichedItems.find(it => it.is_trial_kit) || null;
+      const tkDoc = o.order_number ? trialOrderLookup[o.order_number] : null;
+      const tkStatus = tkDoc?.order_status || null;
+
+      const hasDispatchInfo = Boolean(
+        o.dispatch_tracking?.tracking_number ||
+        o.dispatch_tracking?.courier_name ||
+        tkDoc?.delivery_details?.tracking_number
+      );
+      const isDelivered = o.order_status === 'delivered' || tkStatus === 'delivered';
       const isReachedDest = o.order_status === 'reached_destination';
-      const isDispatched = o.order_status === 'dispatched' || hasDispatchInfo;
-      const isDelivered = o.order_status === 'delivered';
+      const isInTransit = o.order_status === 'in_transit';
+      const isDispatched =
+        o.order_status === 'dispatched' ||
+        tkStatus === 'out_for_delivery' ||
+        tkStatus === 'dispatched' ||
+        hasDispatchInfo;
 
       const isOnline = o.payment_method === 'icici_ecollection' || o.payment_gateway_used === 'icici_ecollection';
 
@@ -4559,12 +4574,6 @@ const get_orders = async (req, res) => {
             : isDispatched
               ? 'dispatched'
               : o.order_status;
-
-      const assignedWhId = o.fulfillment_bifurcation?.assigned_warehouse_id || o.assigned_warehouse_id || o.warehouse_id;
-      const assignedWh = assignedWhId ? warehouseLookup[String(assignedWhId)] : null;
-      const assignedWhCode = assignedWh?.warehouse_code || o.fulfillment_bifurcation?.assigned_warehouse_code || null;
-      const trialItem = enrichedItems.find(it => it.is_trial_kit) || null;
-      const tkDoc = o.order_number ? trialOrderLookup[o.order_number] : null;
 
       return {
         _id: o._id,
@@ -4600,10 +4609,10 @@ const get_orders = async (req, res) => {
         estimated_delivery_days: `${totalSlaDays} Business Days`,
         estimated_delivery_date: o.dispatch_tracking?.estimated_delivery || computedDeliveryDate,
         dispatch_tracking: {
-          courier_name: o.dispatch_tracking?.courier_name || null,
-          tracking_number: o.dispatch_tracking?.tracking_number || null,
-          tracking_url: o.dispatch_tracking?.tracking_url || null,
-          dispatched_at: o.dispatch_tracking?.dispatched_at || null,
+          courier_name: o.dispatch_tracking?.courier_name || tkDoc?.delivery_details?.courier_name || null,
+          tracking_number: o.dispatch_tracking?.tracking_number || tkDoc?.delivery_details?.tracking_number || null,
+          tracking_url: o.dispatch_tracking?.tracking_url || tkDoc?.delivery_details?.tracking_url || null,
+          dispatched_at: o.dispatch_tracking?.dispatched_at || tkDoc?.delivery_details?.dispatched_at || null,
           estimated_delivery: o.dispatch_tracking?.estimated_delivery || computedDeliveryDate,
           dispatch_notes: o.dispatch_tracking?.dispatch_notes || null,
         },

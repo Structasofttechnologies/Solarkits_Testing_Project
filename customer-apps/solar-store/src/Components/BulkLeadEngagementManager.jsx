@@ -79,24 +79,40 @@ export default function BulkLeadEngagementManager() {
   }, [location.search, isPublicEngagementRoute]);
 
   // Show Bulk Material Order popup every 1 minute (60,000 ms) without auto-scrolling
+  // Skip when a Guided Spotlight Tour or another modal/dialog is already open
   useEffect(() => {
     if (!eligible || suppressedRef.current || !isPublicEngagementRoute) return;
 
     const popupInterval = setInterval(() => {
-      if (!suppressedRef.current) {
-        setShowPopup(true);
+      if (suppressedRef.current) return;
+      if (document.querySelector('[data-active-tour="true"], [role="dialog"], [aria-modal="true"], .fixed.inset-0.z-50')) {
+        return;
       }
+      setShowPopup(true);
     }, 60000);
 
     return () => clearInterval(popupInterval);
   }, [eligible, isPublicEngagementRoute]);
+
+  // Dismiss any active Guided Spotlight Tour if the Bulk Lead popup opens (e.g. via ?open_inquiry=1)
+  useEffect(() => {
+    if (eligible && showPopup && isPublicEngagementRoute) {
+      window.dispatchEvent(new CustomEvent("sk:modal_opened", { detail: { source: "bulk_lead_popup" } }));
+    }
+  }, [eligible, showPopup, isPublicEngagementRoute]);
 
   if (!eligible || !showPopup || !isPublicEngagementRoute) {
     return null;
   }
 
   return (
-    <div className="fixed inset-0 z-[9998] flex items-center justify-center bg-navy/75 backdrop-blur-sm p-3 sm:p-6 overflow-y-auto">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Bulk Order and EPC Inquiry"
+      data-bulk-lead-popup="true"
+      className="fixed inset-0 z-[9998] flex items-center justify-center bg-navy/75 backdrop-blur-sm p-3 sm:p-6 overflow-y-auto"
+    >
       <div className="w-full max-w-5xl rounded-3xl bg-gradient-to-br from-navy via-navy to-primary-700 text-white shadow-2xl border border-white/15 overflow-hidden relative my-auto">
         <button
           type="button"

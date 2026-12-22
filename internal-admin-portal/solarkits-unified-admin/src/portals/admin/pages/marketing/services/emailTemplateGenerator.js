@@ -520,7 +520,7 @@ export function generateResponsiveEmailHtml(formData = {}) {
                 </td>
                 <td style="padding-left: 10px;">
                   <a href="${tierHref}" data-cta-slot="kit_card_specs_${idx + 1}" data-cta-label="${tierLabel} — View Specs"${tierDlAttr} target="_blank" style="font-size: 11.5px; font-weight: 700; color: ${primaryCol}; text-decoration: underline; font-family: Arial, Helvetica, sans-serif;">
-                    View Components &amp; Specs →
+                    ${tier.ctaText || creative.showcaseCtaText || 'View Components &amp; Specs'} →
                   </a>
                 </td>
               </tr>
@@ -593,13 +593,13 @@ export function generateResponsiveEmailHtml(formData = {}) {
             ? `<tr>
             <td align="center" style="padding: 10px 24px 6px; background-color: #ffffff; background-image: linear-gradient(#ffffff, #ffffff) !important; text-align: center;">
               ${cr.headline
-                ? `<h2 class="mobile-h2" style="margin: 0 0 6px; font-size: 20px; line-height: 27px; font-weight: 700; color: ${primaryCol}; font-family: Arial, Helvetica, sans-serif; text-align: center;">${cr.headline}</h2>`
-                : ''
-              }
+              ? `<h2 class="mobile-h2" style="margin: 0 0 6px; font-size: 20px; line-height: 27px; font-weight: 700; color: ${primaryCol}; font-family: Arial, Helvetica, sans-serif; text-align: center;">${cr.headline}</h2>`
+              : ''
+            }
               ${cr.subheading
-                ? `<p style="margin: 0 auto 8px; max-width: 490px; font-size: 13px; line-height: 19px; color: #64748b; font-family: Arial, Helvetica, sans-serif; text-align: center;">${cr.subheading}</p>`
-                : ''
-              }
+              ? `<p style="margin: 0 auto 8px; max-width: 490px; font-size: 13px; line-height: 19px; color: #64748b; font-family: Arial, Helvetica, sans-serif; text-align: center;">${cr.subheading}</p>`
+              : ''
+            }
             </td>
           </tr>`
             : ''
@@ -723,13 +723,13 @@ export function generateResponsiveEmailHtml(formData = {}) {
           <tr>
             <td class="pad-mob" align="center" style="padding: 22px 26px 8px; background-color: #ffffff; background-image: linear-gradient(#ffffff, #ffffff) !important; text-align: center;">
               ${cr.intelligenceHeading
-                ? `<h3 style="margin: 0 0 10px; font-size: 18px; line-height: 24px; font-weight: 700; color: ${primaryCol}; font-family: Arial, Helvetica, sans-serif; text-align: center;">${cr.intelligenceHeading}</h3>`
-                : ''
-              }
+            ? `<h3 style="margin: 0 0 10px; font-size: 18px; line-height: 24px; font-weight: 700; color: ${primaryCol}; font-family: Arial, Helvetica, sans-serif; text-align: center;">${cr.intelligenceHeading}</h3>`
+            : ''
+          }
               ${cr.intelligenceText
-                ? `<p style="margin: 0 auto ${intelSrc ? '14px' : '4px'}; max-width: 510px; font-size: 14px; line-height: 23px; color: #666666; font-family: Arial, Helvetica, sans-serif; text-align: center;">${formatMultilineHtml(cr.intelligenceText)}</p>`
-                : ''
-              }
+            ? `<p style="margin: 0 auto ${intelSrc ? '14px' : '4px'}; max-width: 510px; font-size: 14px; line-height: 23px; color: #666666; font-family: Arial, Helvetica, sans-serif; text-align: center;">${formatMultilineHtml(cr.intelligenceText)}</p>`
+            : ''
+          }
               ${intelSrc
             ? `
               <a href="${destUrl}" data-cta-slot="portal_banner" data-cta-label="Portal & Phone Animation" target="_blank" style="display: block; text-decoration: none;">

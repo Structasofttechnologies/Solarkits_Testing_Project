@@ -283,12 +283,14 @@ function DestinationLinkPicker({
   );
 }
 
+const EMPTY_ARRAY = [];
+
 export default function EmailStudio({
   formData,
   setFormData,
-  selectedKitObjects = [],
-  allKitsCatalog = [],
-  warehousesList = [],
+  selectedKitObjects = EMPTY_ARRAY,
+  allKitsCatalog = EMPTY_ARRAY,
+  warehousesList = EMPTY_ARRAY,
   campaignObjective = '',
   subHeading = '',
   purposeConfigs: propPurposeConfigs = null,
@@ -297,7 +299,14 @@ export default function EmailStudio({
   /** Live platform links from MongoDB (replaces static PLATFORM_LINK_GROUPS) */
   platformLinks: propPlatformLinks = null
 }) {
-  const [activeTab, setActiveTab] = useState('custom'); // 'custom' | 'template'
+  const [activeTab, setActiveTab] = useState(
+    formData?.selectedEmailTemplateId || formData?.templateMode === 'preset' ? 'template' : 'custom'
+  ); // 'custom' | 'template'
+  useEffect(() => {
+    if (formData?.selectedEmailTemplateId || formData?.templateMode === 'preset') {
+      setActiveTab('template');
+    }
+  }, [formData?.selectedEmailTemplateId, formData?.templateMode]);
   const [previewDevice, setPreviewDevice] = useState('desktop'); // 'desktop' | 'mobile'
   const [showVarDropdown, setShowVarDropdown] = useState(false);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
@@ -328,8 +337,11 @@ export default function EmailStudio({
     }
   }, [campaignObjective, subHeading, formData?.purpose, formData?.sub_heading, formData?.subHeading]);
 
+  const hasPropPurposeConfigs = Boolean(propPurposeConfigs?.length);
+  const hasPropPlatformProfile = Boolean(propPlatformProfile);
+
   useEffect(() => {
-    if (propPurposeConfigs?.length && propPlatformProfile) return;
+    if (hasPropPurposeConfigs && hasPropPlatformProfile) return;
     let active = true;
     fetchPurposeConfigs(false).then((meta) => {
       if (!active) return;
@@ -338,24 +350,29 @@ export default function EmailStudio({
       if (meta?.platformProfile) setLocalPlatformProfile(meta.platformProfile);
     });
     return () => { active = false; };
-  }, [propPurposeConfigs, propPlatformProfile]);
+  }, [hasPropPurposeConfigs, hasPropPlatformProfile]);
 
-  const effectivePurposes = (propPurposeConfigs?.length ? propPurposeConfigs : localPurposeConfigs);
+  const effectivePurposes = (hasPropPurposeConfigs ? propPurposeConfigs : localPurposeConfigs);
   const effectiveSubHeadings = (propSubHeadingCatalog?.length ? propSubHeadingCatalog : localSubHeadingCatalog);
   const effectiveProfile = propPlatformProfile || localPlatformProfile;
   /** Grouped platform links for destination pickers — live from MongoDB or empty fallback */
-  const effectivePlatformLinkGroups = groupPlatformLinks(Array.isArray(propPlatformLinks) ? propPlatformLinks : []);
+  const effectivePlatformLinkGroups = useMemo(
+    () => groupPlatformLinks(Array.isArray(propPlatformLinks) ? propPlatformLinks : EMPTY_ARRAY),
+    [propPlatformLinks]
+  );
   const [viewingKitDetail, setViewingKitDetail] = useState(null);
   const [activeEditorSectionId, setActiveEditorSectionId] = useState(null);
 
+  const hasProvidedKits = Array.isArray(allKitsCatalog) && allKitsCatalog.length > 0;
+
   const effectiveKitsCatalog = useMemo(() => {
-    const raw = Array.isArray(allKitsCatalog) && allKitsCatalog.length > 0 ? allKitsCatalog : fetchedCatalog;
+    const raw = hasProvidedKits ? allKitsCatalog : fetchedCatalog;
     return [...raw].sort((a, b) => (Number(a.capacity) || 9999) - (Number(b.capacity) || 9999));
-  }, [allKitsCatalog, fetchedCatalog]);
+  }, [hasProvidedKits, allKitsCatalog, fetchedCatalog]);
 
   useEffect(() => {
     let cancelled = false;
-    if (Array.isArray(allKitsCatalog) && allKitsCatalog.length > 0) return undefined;
+    if (hasProvidedKits) return undefined;
     setLoadingLiveCatalog(true);
     fetchLiveComboKits()
       .then((kits) => {
@@ -368,7 +385,7 @@ export default function EmailStudio({
     return () => {
       cancelled = true;
     };
-  }, [allKitsCatalog]);
+  }, [hasProvidedKits]);
 
   const handleUploadEmailAsset = async (file, fieldKey, onUploaded) => {
     if (!file) return;
@@ -474,12 +491,11 @@ export default function EmailStudio({
         : DEFAULT_SECTIONS_ORDER
   };
 
-  // Active dynamic section ordering (preserves custom/saved order & safely includes new default sections)
+  // Active dynamic section ordering (respects removed/deleted sections; Reset Order restores all defaults)
   const activeSectionsOrder = useMemo(() => {
     if (Array.isArray(creative.sectionsOrder) && creative.sectionsOrder.length > 0) {
       const valid = creative.sectionsOrder.filter((id) => Boolean(SECTION_METADATA_MAP[id]));
-      const missing = DEFAULT_SECTIONS_ORDER.filter((id) => !valid.includes(id));
-      return valid.length > 0 ? [...valid, ...missing] : DEFAULT_SECTIONS_ORDER;
+      return valid.length > 0 ? valid : DEFAULT_SECTIONS_ORDER;
     }
     return DEFAULT_SECTIONS_ORDER;
   }, [creative.sectionsOrder]);
@@ -513,6 +529,13 @@ export default function EmailStudio({
     current[index] = current[targetIndex];
     current[targetIndex] = temp;
     updateCreative({ sectionsOrder: current });
+  };
+
+  // Remove / hide a section from the email layout (restorable via Reset Order)
+  const handleRemoveSection = (sectionId) => {
+    if (activeSectionsOrder.length <= 1) return;
+    const nextOrder = activeSectionsOrder.filter((id) => id !== sectionId);
+    updateCreative({ sectionsOrder: nextOrder });
   };
 
   // Direct Position Selector Handler ("Apni man-chaahi jagah par choose karke daalna")
@@ -743,36 +766,38 @@ export default function EmailStudio({
 
     setFormData((prev) => {
       const existingCr = prev?.customCreative || {};
+      const hasTrackedObjective = existingCr.lastAutoKitObjective !== undefined;
       const objectiveChanged =
-        Boolean(campaignObjective) && existingCr.lastAutoKitObjective !== campaignObjective;
+        Boolean(campaignObjective) &&
+        hasTrackedObjective &&
+        existingCr.lastAutoKitObjective !== campaignObjective;
+      const existingTiers = Array.isArray(existingCr.systemTiers) ? existingCr.systemTiers : [];
+      const hasSavedTiers = existingTiers.length > 0;
+
       if (existingCr.systemTiersCustomized && !objectiveChanged) {
         return prev;
       }
 
-      const existingTiers = Array.isArray(existingCr.systemTiers) ? existingCr.systemTiers : [];
-      const isUsingStaticDefaults =
-        existingTiers.length === 0 ||
-        existingTiers.every((t) => !t?.kitId);
-
-      if (!existingCr.systemTiersCustomized || objectiveChanged || isUsingStaticDefaults) {
-        const nextTiers = sourceKits.slice(0, 3).map((kit, idx) => buildTierFromKit(kit, idx));
-        const sameTiers =
-          existingTiers.length === nextTiers.length &&
-          existingTiers.every((t, i) => t?.kitId && t.kitId === nextTiers[i]?.kitId && t.title === nextTiers[i]?.title) &&
-          !objectiveChanged;
-        if (sameTiers) return prev;
-
-        return {
-          ...prev,
-          customCreative: {
-            ...(prev?.customCreative || DEFAULT_EXECUTIVE_CREATIVE),
-            systemTiers: nextTiers,
-            systemTiersCustomized: false,
-            lastAutoKitObjective: campaignObjective || ''
-          }
-        };
+      if (!objectiveChanged && hasSavedTiers) {
+        return prev;
       }
-      return prev;
+
+      const nextTiers = sourceKits.slice(0, 3).map((kit, idx) => buildTierFromKit(kit, idx));
+      const sameTiers =
+        existingTiers.length === nextTiers.length &&
+        existingTiers.every((t, i) => (t?.kitId || '') === (nextTiers[i]?.kitId || '') && (t?.title || '') === (nextTiers[i]?.title || '')) &&
+        !objectiveChanged;
+      if (sameTiers) return prev;
+
+      return {
+        ...prev,
+        customCreative: {
+          ...(prev?.customCreative || DEFAULT_EXECUTIVE_CREATIVE),
+          systemTiers: nextTiers,
+          systemTiersCustomized: false,
+          lastAutoKitObjective: campaignObjective || ''
+        }
+      };
     });
   }, [selectedKitObjects, effectiveKitsCatalog, campaignObjective, setFormData]);
 
@@ -1280,7 +1305,7 @@ export default function EmailStudio({
                             title="View Full Components, BOS Kits & Technical Specs"
                           >
                             <Eye className="w-2.5 h-2.5" />
-                            View Components &amp; Specs
+                            {tier.ctaText || creative.showcaseCtaText || 'View Components & Specs'}
                           </button>
                         );
                       })()}
@@ -2397,6 +2422,18 @@ export default function EmailStudio({
                                   >
                                     <ArrowDown className="w-3.5 h-3.5" />
                                   </button>
+                                  <button
+                                    type="button"
+                                    disabled={activeSectionsOrder.length <= 1}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleRemoveSection(secId);
+                                    }}
+                                    className="p-1 rounded hover:bg-rose-50 dark:hover:bg-rose-950/60 text-slate-400 hover:text-rose-600 disabled:opacity-20 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                                    title="Remove this section from email"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
                                 </div>
 
                                 {/* Jump to extreme top/bottom */}
@@ -2571,6 +2608,18 @@ export default function EmailStudio({
                                   title="Move Down"
                                 >
                                   <ArrowDown className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={activeSectionsOrder.length <= 1}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleRemoveSection(secId);
+                                  }}
+                                  className="p-1 rounded bg-slate-100 dark:bg-slate-700 hover:bg-rose-100 dark:hover:bg-rose-950/60 text-slate-500 hover:text-rose-600 disabled:opacity-20 cursor-pointer"
+                                  title="Remove section"
+                                >
+                                  <Trash2 className="w-3 h-3" />
                                 </button>
                               </div>
                             </div>
@@ -3600,6 +3649,18 @@ export default function EmailStudio({
                                   title="Move this section Down in email"
                                 >
                                   <ArrowDown className="w-2.5 h-2.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={activeSectionsOrder.length <= 1}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleRemoveSection(secId);
+                                  }}
+                                  className="p-0.5 text-slate-500 hover:text-rose-600 disabled:opacity-20 cursor-pointer"
+                                  title="Delete / remove this section from email"
+                                >
+                                  <Trash2 className="w-2.5 h-2.5" />
                                 </button>
                               </div>
                             </div>

@@ -3,8 +3,10 @@ import { useNavigate } from "react-router-dom";
 import { FaGift, FaTicketAlt, FaLock, FaCheckCircle, FaCopy, FaSearch, FaBolt } from "react-icons/fa";
 import axiosInstance from "../../utils/axiosInstance";
 import useSmartAutoRefresh from "../../hooks/useSmartAutoRefresh";
+import { useLanguage } from "../../i18n/LanguageContext";
 
 export default function MyOffers() {
+  const { t } = useLanguage();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState({
@@ -281,7 +283,7 @@ export default function MyOffers() {
             onClick={() => navigate(`/checkout?coupon=${encodeURIComponent(o.coupon_code)}`)}
             className="w-full py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold cursor-pointer transition"
           >
-            {isSpecialMystery ? "Apply & Scratch at Checkout →" : "Apply at Checkout →"}
+            {isSpecialMystery ? "Apply & Scratch at Checkout →" : t("offers_apply_checkout")}
           </button>
         ) : null}
       </div>
@@ -391,7 +393,7 @@ export default function MyOffers() {
             <div className="flex items-center gap-2">
               <FaTicketAlt className="text-blue-600" />
               <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
-                Company Coupons &amp; Schemes (By Kit Type — {filteredCompany.length})
+                {t("offers_title")} ({filteredCompany.length})
               </h2>
             </div>
             {groupedByKitType.length === 0 ? (

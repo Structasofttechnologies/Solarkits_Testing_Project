@@ -4,7 +4,7 @@ import { MdMenu, MdSettings, MdLogin, MdLogout } from "react-icons/md";
 import { FaWarehouse, FaLock, FaExclamationTriangle } from "react-icons/fa";
 import { motion, AnimatePresence } from "framer-motion";
 import { HiUser, HiUserAdd } from "react-icons/hi";
-import { FiSun, FiMoon, FiShoppingCart, FiTrash2, FiChevronRight, FiMapPin, FiUsers, FiBriefcase, FiExternalLink, FiBell, FiCheckCircle, FiAlertCircle, FiX, FiArrowUpRight } from "react-icons/fi";
+import { FiSun, FiMoon, FiShoppingCart, FiTrash2, FiChevronRight, FiMapPin, FiUsers, FiBriefcase, FiExternalLink, FiBell, FiCheckCircle, FiAlertCircle, FiX, FiArrowUpRight, FiGlobe } from "react-icons/fi";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { logout } from "@/features/auth.slice";
@@ -18,6 +18,7 @@ import {
   removeFromCart,
 } from "@/features/slice";
 import { useTheme } from "@/hooks/useTheme";
+import { useLanguage } from "../i18n/LanguageContext";
 import Button from "./Button";
 import IconButton from "./IconButton";
 import DropdownWithSearchInput from "./DropdownWithSearchInput";
@@ -28,6 +29,7 @@ import axios from "axios";
 
 export default function Header({ isOpen, setIsOpen, isMobile }) {
   const { toggleTheme, isDark } = useTheme();
+  const { language, setLanguage, supportedLanguages, t } = useLanguage();
   const { cart, selectedState, selectedDistrict, selectedPincode, locationSource, locationPopupDismissCount } = useSelector((state) => state.slice);
   const [pincodeModalOpen, setPincodeModalOpen] = useState(false);
   const totalCartItems = useSelector(selectCartTotalItems);
@@ -806,6 +808,23 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
             <span className="hidden sm:inline">Find Store</span>
           </button> */}
 
+          {/* Language Switcher */}
+          <div className="flex items-center gap-1 px-2 py-1 rounded-xl border border-border bg-surface-hover/60">
+            <FiGlobe size={14} className="text-primary shrink-0" />
+            <select
+              value={language}
+              onChange={(e) => setLanguage(e.target.value)}
+              className="bg-transparent text-xs font-bold text-text-primary outline-none cursor-pointer"
+              title={t('language_label')}
+            >
+              {supportedLanguages.map((lang) => (
+                <option key={lang.code} value={lang.code} className="bg-surface text-text-primary">
+                  {lang.nativeName}
+                </option>
+              ))}
+            </select>
+          </div>
+
           {/* Theme Toggle */}
           <IconButton
             variant="ghost"
@@ -1413,7 +1432,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                       className="fixed z-[10003] pointer-events-none bg-amber-400 text-slate-950 px-3.5 py-2 rounded-xl shadow-2xl border-2 border-white text-xs font-extrabold flex items-center gap-2"
                     >
                       <FiArrowUpRight className="shrink-0 text-base" />
-                      <span>Yahan Profile par click karne se aapka Profile khulega!</span>
+                      <span>Click Profile here to open your Profile!</span>
                     </div>
                   </>
                 ) : (
@@ -1449,10 +1468,10 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                     </h3>
 
                     <p className="text-xs sm:text-sm text-text-secondary leading-relaxed">
-                      Apne different states ke orders aur dispatch smoothly manage karne ke liye{" "}
+                      To smoothly manage orders and dispatches across different states, go to{" "}
                       <strong className="text-text-primary">Profile → 5. Warehouse Management</strong>{" "}
-                      mein jaakar apne state-wise warehouses (GSTIN ke saath) add karein aur{" "}
-                      <strong className="text-text-primary">Staff / Team Members</strong> assign karein.
+                      to add your state-wise warehouses (with GSTIN) and assign{" "}
+                      <strong className="text-text-primary">Staff / Team Members</strong>.
                     </p>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
@@ -1461,7 +1480,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                         <div>
                           <p className="text-xs font-bold text-text-primary">1. State-wise Warehouses</p>
                           <p className="text-[11px] text-text-secondary mt-0.5">
-                            Har state ke liye alag warehouse aur GSTIN add karein.
+                            Add a separate warehouse and GSTIN for each state.
                           </p>
                         </div>
                       </div>
@@ -1470,7 +1489,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                         <div>
                           <p className="text-xs font-bold text-text-primary">2. Assign Staff</p>
                           <p className="text-[11px] text-text-secondary mt-0.5">
-                            Orders aur warehouse handling ke liye staff assign karein.
+                            Assign staff for order and warehouse handling.
                           </p>
                         </div>
                       </div>

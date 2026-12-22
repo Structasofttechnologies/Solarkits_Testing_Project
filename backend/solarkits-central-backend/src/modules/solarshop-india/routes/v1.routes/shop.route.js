@@ -113,6 +113,7 @@ const epcAnalyticsHandler = require("../../controller/v1.handlers/epc.analytics.
 const epcOfficePhotoUpload = upload_any_files('public/uploads/epc_offices', 10);
 
 router.get("/epc/profile", verify_auth, epcProfileHandler.get_epc_profile);
+router.patch("/epc/language", verify_auth, epcProfileHandler.update_epc_language);
 router.get("/epc/assigned-warehouses", verify_auth, get_epc_assigned_warehouses);
 router.post("/epc/selected-warehouses", verify_auth, add_epc_selected_warehouse);
 router.delete("/epc/selected-warehouses/:warehouseId", verify_auth, remove_epc_selected_warehouse);

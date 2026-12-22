@@ -23,6 +23,7 @@ import { trackEvent } from "@/utils/ga4";
 import IconButton from "@/Components/IconButton";
 import TrialKitOrderModal from "./TrialKitOrderModal";
 import DatasheetModal from "@/Components/storefront/DatasheetModal";
+import { useLanguage } from "../../../i18n/LanguageContext";
 import PoQuoteRequestModal from "@/Components/PoQuoteRequestModal";
 
 const DEFAULT_KIT_IMAGE = null;
@@ -105,6 +106,7 @@ const KitComponentsRow = ({ kit }) => {
 import { FaLayerGroup } from "react-icons/fa";
 
 const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact = false, isCart = false, activeOffers = [], isCompared = false, onToggleCompare = null }) => {
+  const { t } = useLanguage();
   const navigate = useNavigate();
   const dispatch = useDispatch();
   const cart = useSelector((state) => state.slice.cart);
@@ -990,7 +992,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                       : "text-text-secondary hover:text-text-primary"
                       }`}
                   >
-                    Loose ({looseOrderQuantities[0] || 5}-{looseOrderQuantities[looseOrderQuantities.length - 1] || 25})
+                    {t("kit_loose_order")} ({looseOrderQuantities[0] || 5}-{looseOrderQuantities[looseOrderQuantities.length - 1] || 25})
                   </button>
                   <button
                     type="button"
@@ -1000,7 +1002,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                       : "text-text-secondary hover:text-text-primary"
                       }`}
                   >
-                    Bulk PO ({poOrderQuantities[0] || 100}+)
+                    {t("kit_bulk_po")} ({poOrderQuantities[0] || 100}+)
                   </button>
                 </div>
               )}
@@ -1129,7 +1131,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
               leftIcon={<FaShoppingCart />}
               className="bg-gradient-to-r from-primary to-primary-end text-white font-bold rounded-xl shadow-md hover:shadow-lg transition-all duration-200 transform active:scale-98"
             >
-              Add to Cart
+              {t("kit_add_to_cart")}
             </Button>
           )}
 
@@ -1624,7 +1626,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
                   leftIcon={<FaShoppingCart />}
                   className="bg-gradient-to-r from-primary to-primary-end text-white font-bold rounded-xl shadow-md hover:shadow-lg transition-all duration-200 transform active:scale-98"
                 >
-                  Add to Cart
+                  {t("kit_add_to_cart")}
                 </Button>
               ) : (
                 <div className="space-y-1.5">
@@ -1791,15 +1793,15 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
                 <div className="flex items-start gap-1.5 text-slate-700 dark:text-slate-200">
                   <span className="w-4 h-4 rounded-full bg-amber-500 text-white text-[10px] font-black flex items-center justify-center shrink-0 mt-0.5">1</span>
-                  <span><strong>Quote / Trial:</strong> Request PO Quote ya pehle Trial Kit test karein.</span>
+                  <span><strong>Quote / Trial:</strong> Request a PO Quote or test a Trial Kit first.</span>
                 </div>
                 <div className="flex items-start gap-1.5 text-slate-700 dark:text-slate-200">
                   <span className="w-4 h-4 rounded-full bg-amber-500 text-white text-[10px] font-black flex items-center justify-center shrink-0 mt-0.5">2</span>
-                  <span><strong>Accept Rate:</strong> Admin se 3-month locked rate milne par Accept karein.</span>
+                  <span><strong>Accept Rate:</strong> Accept once Admin shares the 3-month locked rate.</span>
                 </div>
                 <div className="flex items-start gap-1.5 text-slate-700 dark:text-slate-200">
                   <span className="w-4 h-4 rounded-full bg-emerald-500 text-white text-[10px] font-black flex items-center justify-center shrink-0 mt-0.5">3</span>
-                  <span><strong>Token &amp; PO:</strong> Token verify hote hi PO start — parts me reorder karein!</span>
+                  <span><strong>Token &amp; PO:</strong> PO starts on token verification — reorder in parts!</span>
                 </div>
               </div>
             </div>
@@ -1816,7 +1818,7 @@ const KitCard = memo(({ kit, selected, setSelected, viewMode = "grid", compact =
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm font-black text-amber-900 dark:text-amber-200">
-                    Request Bulk PO Quote
+                    {t("kit_request_po_quote")}
                   </span>
                   <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-500 text-white">
                     Recommended

@@ -156,9 +156,13 @@ export default function TrialKitsOrdersPage() {
           setFilterCounts(res.filter_counts);
         }
 
-        // Auto select if configured
+        // Auto select if configured (skip orders with unverified payment)
         if (selectionMethod === "auto" && Array.isArray(res.data)) {
-          setSelectedOrderIds(res.data.slice(0, orderCountLimit).map((o) => o._id));
+          const verifiedIds = res.data
+            .filter((o) => o.is_payment_verified !== false)
+            .slice(0, orderCountLimit)
+            .map((o) => o._id);
+          setSelectedOrderIds(verifiedIds);
         }
       }
     } catch (err) {
@@ -182,25 +186,39 @@ export default function TrialKitsOrdersPage() {
     fetchFilterMeta();
   });
 
-  // Auto-select sync
+  // Auto-select sync (only payment-verified orders)
   useEffect(() => {
     if (selectionMethod === "auto" && orders.length > 0) {
-      setSelectedOrderIds(orders.slice(0, orderCountLimit).map((o) => o._id));
+      const verifiedIds = orders
+        .filter((o) => o.is_payment_verified !== false)
+        .slice(0, orderCountLimit)
+        .map((o) => o._id);
+      setSelectedOrderIds(verifiedIds);
     }
   }, [orderCountLimit, selectionMethod, orders]);
 
   // ───────────────────────────────────────────────────────────────────────────
   // Selection Handlers
   // ───────────────────────────────────────────────────────────────────────────
+  const selectableOrders = useMemo(
+    () => orders.filter((o) => o.is_payment_verified !== false),
+    [orders]
+  );
+
   const handleToggleSelectAll = () => {
-    if (selectedOrderIds.length === orders.length && orders.length > 0) {
+    if (selectedOrderIds.length === selectableOrders.length && selectableOrders.length > 0) {
       setSelectedOrderIds([]);
     } else {
-      setSelectedOrderIds(orders.slice(0, orderCountLimit).map((o) => o._id));
+      setSelectedOrderIds(selectableOrders.slice(0, orderCountLimit).map((o) => o._id));
     }
   };
 
-  const handleToggleOrder = (id) => {
+  const handleToggleOrder = (order) => {
+    const id = typeof order === "string" ? order : order?._id;
+    if (typeof order === "object" && order?.is_payment_verified === false) {
+      showNotification("error", `Order #${order.order_number || ""} payment is not verified yet. Please verify payment first.`);
+      return;
+    }
     setSelectionMethod("manual");
     setSelectedOrderIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
@@ -273,6 +291,16 @@ export default function TrialKitsOrdersPage() {
   const handleOpenGroupModal = (mode = "group") => {
     if (selectedOrderIds.length === 0) {
       showNotification("error", "Please select at least one order to proceed.");
+      return;
+    }
+    const unverifiedSelected = orders.filter(
+      (o) => selectedOrderIds.includes(o._id) && o.is_payment_verified === false
+    );
+    if (unverifiedSelected.length > 0) {
+      showNotification(
+        "error",
+        `Cannot send before payment verification: ${unverifiedSelected.map((o) => o.order_number).join(", ")}.`
+      );
       return;
     }
     setGroupDispatchMode(mode);
@@ -841,9 +869,10 @@ export default function TrialKitsOrdersPage() {
                 <th className="py-3 px-3 w-10 text-center">
                   <input
                     type="checkbox"
-                    checked={orders.length > 0 && selectedOrderIds.length === orders.length}
+                    checked={selectableOrders.length > 0 && selectedOrderIds.length === selectableOrders.length}
+                    disabled={selectableOrders.length === 0}
                     onChange={handleToggleSelectAll}
-                    className="rounded border-border text-blue-600 focus:ring-blue-500 cursor-pointer"
+                    className="rounded border-border text-blue-600 focus:ring-blue-500 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   />
                 </th>
                 <th className="py-3 px-3">Order # & Date</th>
@@ -880,6 +909,9 @@ export default function TrialKitsOrdersPage() {
               ) : (
                 orders.map((o) => {
                   const isSelected = selectedOrderIds.includes(o._id);
+                  const isPaymentVerified = o.is_payment_verified !== false;
+                  const isPaymentRejected =
+                    o.payment_status === "rejected" || o.payment_verification_status === "rejected";
                   const address = o.delivery_details?.shipping_address || o.shipping_address || {};
                   const isSentToWh = o.account_workflow_status === "sent_to_warehouse" || o.order_status === "sent_to_warehouse" || o.order_status === "ready_for_warehouse";
                   const isOutForDelivery = o.order_status === "out_for_delivery" || o.order_status === "dispatched";
@@ -895,8 +927,10 @@ export default function TrialKitsOrdersPage() {
                         <input
                           type="checkbox"
                           checked={isSelected}
-                          onChange={() => handleToggleOrder(o._id)}
-                          className="rounded border-border text-blue-600 focus:ring-blue-500 cursor-pointer"
+                          disabled={!isPaymentVerified}
+                          title={!isPaymentVerified ? (isPaymentRejected ? "Payment rejected — cannot dispatch" : "Verify payment before sending to warehouse") : "Select order"}
+                          onChange={() => handleToggleOrder(o)}
+                          className="rounded border-border text-blue-600 focus:ring-blue-500 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                         />
                       </td>
 
@@ -974,24 +1008,36 @@ export default function TrialKitsOrdersPage() {
                       </td>
 
                       <td className="py-3 px-3 text-center">
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-tight ${isDelivered
-                            ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
-                            : isOutForDelivery
-                              ? "bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300"
-                              : isSentToWh
-                                ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
-                                : "bg-surface-hover text-text-muted"
-                            }`}
-                        >
-                          {isDelivered
-                            ? "Delivered"
-                            : isOutForDelivery
-                              ? "Out for Delivery"
-                              : isSentToWh
-                                ? "In Warehouse"
-                                : "Pending Grouping"}
-                        </span>
+                        <div className="flex flex-col items-center gap-1">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-tight ${isDelivered
+                              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                              : isOutForDelivery
+                                ? "bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300"
+                                : isSentToWh
+                                  ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                                  : "bg-surface-hover text-text-muted"
+                              }`}
+                          >
+                            {isDelivered
+                              ? "Delivered"
+                              : isOutForDelivery
+                                ? "Out for Delivery"
+                                : isSentToWh
+                                  ? "In Warehouse"
+                                  : "Pending Grouping"}
+                          </span>
+                          {!isPaymentVerified && (
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-tight ${isPaymentRejected
+                                ? "bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300"
+                                : "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                                }`}
+                            >
+                              {isPaymentRejected ? "Payment Rejected" : "Payment Pending"}
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       <td className="py-3 px-3 text-right">

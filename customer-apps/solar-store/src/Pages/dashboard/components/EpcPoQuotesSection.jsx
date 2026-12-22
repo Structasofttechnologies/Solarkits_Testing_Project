@@ -18,6 +18,7 @@ import {
   FiTrendingUp,
 } from "react-icons/fi";
 import toast from "react-hot-toast";
+import { useLanguage } from "../../../i18n/LanguageContext";
 import axiosInstance from "@/utils/axiosInstance";
 import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 import GuidedSpotlightTour, { TourTriggerButton } from "@/Components/GuidedSpotlightTour";
@@ -26,38 +27,48 @@ const PO_QUOTES_TOUR_STEPS = [
   {
     selector: '[data-tour="po-quotes-kpis"]',
     badge: "Step 1 • Summary",
+    titleKey: "tour_qt_1_title",
+    bodyKey: "tour_qt_1_body",
     title: "Bulk PO Quote Summary",
-    body: "Yahan total requests, pending admin review, aapke action needed quotes, aur total price-locked value ek nazar me dikhti hai.",
+    body: "View total requests, pending admin reviews, quotes needing your action, and total price-locked value at a glance.",
   },
   {
     selector: '[data-tour="po-quotes-filters"]',
     badge: "Step 2 • Filter",
+    titleKey: "tour_qt_2_title",
+    bodyKey: "tour_qt_2_body",
     title: "Search & Status Filter",
-    body: "Status tabs ya search box se request ID, kit name, tender, ya PO number turant filter karein.",
+    body: "Quickly filter by request ID, kit name, tender, or PO number using status tabs or the search box.",
   },
   {
     selector: '[data-tour="po-quotes-card"]',
     badge: "Step 3 • Journey",
+    titleKey: "tour_qt_3_title",
+    bodyKey: "tour_qt_3_body",
     title: "PO Quote Progress & Pricing",
-    body: "Har card par 5-step progress (Requested → Quoted → Accepted → Token → PO Started), locked rate, token aur balance dikhta hai.",
+    body: "Each card shows 5-step progress (Requested → Quoted → Accepted → Token → PO Started), locked rate, token, and balance.",
   },
   {
     selector: '[data-tour="po-quotes-accept"]',
     badge: "Step 4 • Accept",
-    title: "Pehle Quote Accept Karein",
-    body: "Admin ka locked rate share hone ke baad Token Payment unlock karne ke liye Accept Quote par click karein.",
+    titleKey: "tour_qt_4_title",
+    bodyKey: "tour_qt_4_body",
+    title: "Accept Quote First",
+    body: "After Admin shares the locked rate, click Accept Quote to unlock Token Payment.",
   },
   {
     selector: '[data-tour="po-quotes-token"]',
     badge: "Step 5 • Token",
-    title: "Token Payment Submit Karein",
-    body: "UTR, bank details, remarks aur proof upload karein. Admin verify karte hi aapka PO automatically PO Orders me live ho jayega!",
+    titleKey: "tour_qt_5_title",
+    bodyKey: "tour_qt_5_body",
+    title: "Submit Token Payment",
+    body: "Upload UTR, bank details, remarks, and proof. Once verified by Admin, your PO automatically goes live in PO Orders!",
   },
   {
     selector: '[data-tour="po-quotes-trial-pill"]',
     badge: "Trial Kit",
-    title: "Linked Trial Kit Track Karein",
-    body: "Agar aapne Bulk PO Quote ke saath Trial Kit order kiya hai to yahan se seedha uski dispatch tracking khulegi.",
+    title: "Track Linked Trial Kit",
+    body: "If you ordered a Trial Kit with your Bulk PO Quote, click here to open its live dispatch tracking directly.",
   },
   {
     selector: '[data-tour="po-quotes-view-btn"]',
@@ -205,6 +216,7 @@ function getValidityMeta(validUntil) {
 }
 
 export default function EpcPoQuotesSection() {
+  const { t } = useLanguage();
   const navigate = useNavigate();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -376,7 +388,7 @@ export default function EpcPoQuotesSection() {
           </div>
           <div className="min-w-0">
             <h2 className="text-base sm:text-lg font-black text-text-primary leading-tight">
-              Bulk PO Quote Requests
+              {t("quotes_hero_title")}
             </h2>
             <p className="text-xs text-text-secondary mt-0.5 leading-relaxed">
               Track 3-month price-locked PO quotations, accept approved rates, and submit token payments.
@@ -401,7 +413,7 @@ export default function EpcPoQuotesSection() {
       <div data-tour="po-quotes-kpis" className="grid grid-cols-1 min-[380px]:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <div className="bg-surface p-4 rounded-xl border border-border shadow-xs">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold text-text-secondary uppercase tracking-wider">Total Requests</span>
+            <span className="text-[11px] font-semibold text-text-secondary uppercase tracking-wider">{t("quotes_total")}</span>
             <div className="w-8 h-8 rounded-lg bg-primary-50 dark:bg-primary-900/30 text-primary flex items-center justify-center shrink-0">
               <FiFileText className="w-4 h-4" />
             </div>
@@ -414,7 +426,7 @@ export default function EpcPoQuotesSection() {
 
         <div className="bg-surface p-4 rounded-xl border border-border shadow-xs">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold text-text-secondary uppercase tracking-wider">In Review</span>
+            <span className="text-[11px] font-semibold text-text-secondary uppercase tracking-wider">{t("quotes_in_review")}</span>
             <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
               <FiClock className="w-4 h-4" />
             </div>
@@ -427,7 +439,7 @@ export default function EpcPoQuotesSection() {
 
         <div className="bg-surface p-4 rounded-xl border border-border shadow-xs">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold text-text-secondary uppercase tracking-wider">Action Needed</span>
+            <span className="text-[11px] font-semibold text-text-secondary uppercase tracking-wider">{t("quotes_action_needed")}</span>
             <div className="w-8 h-8 rounded-lg bg-amber-50 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
               <FiAlertCircle className="w-4 h-4" />
             </div>
@@ -440,7 +452,7 @@ export default function EpcPoQuotesSection() {
 
         <div className="bg-surface p-4 rounded-xl border border-border shadow-xs">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold text-text-secondary uppercase tracking-wider">Locked Value</span>
+            <span className="text-[11px] font-semibold text-text-secondary uppercase tracking-wider">{t("quotes_locked_value")}</span>
             <div className="w-8 h-8 rounded-lg bg-emerald-50 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
               <FiTrendingUp className="w-4 h-4" />
             </div>
@@ -578,7 +590,7 @@ export default function EpcPoQuotesSection() {
                         className="flex-1 sm:flex-none justify-center px-3.5 py-2 rounded-xl border border-border bg-bg hover:bg-surface-hover text-text-primary text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
                       >
                         <FiEye className="w-3.5 h-3.5 text-text-muted" />
-                        <span>View Details</span>
+                        <span>{t("quotes_view_details")}</span>
                       </button>
 
                       {canAccept && (
@@ -805,7 +817,7 @@ export default function EpcPoQuotesSection() {
                           <FiCheckCircle className="w-3.5 h-3.5 shrink-0" />
                           <span>PO Initiated:</span>
                           <span className="font-mono">{row.converted_po_number}</span>
-                          <span className="underline ml-0.5">Open PO Orders →</span>
+                          <span className="underline ml-0.5">{t("quotes_open_pos")}</span>
                         </button>
                       )}
                     </div>

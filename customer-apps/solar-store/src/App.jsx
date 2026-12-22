@@ -11,6 +11,8 @@ import { fetchCart, detectLocationByIp } from "./features/slice"
 import WebsiteTelemetryTracker from "./Components/WebsiteTelemetryTracker"
 import CookieConsentBanner from "./Components/CookieConsentBanner"
 import BulkLeadEngagementManager from "./Components/BulkLeadEngagementManager"
+import { LanguageProvider } from "./i18n/LanguageContext"
+import FirstLoginLanguageModal from "./Components/FirstLoginLanguageModal"
 
 const LandingPage = lazy(() => import("./Pages/LandingPage.jsx"))
 const EpcLeadFormPage = lazy(() => import("./Pages/EpcLeadFormPage.jsx"))
@@ -64,6 +66,7 @@ function AppContent() {
       <AddToCartPopup />
       <Toaster position="top-right" />
       <AuthDialog />
+      <FirstLoginLanguageModal />
       <Suspense fallback={<RouteFallback />}>
       <Routes>
         {/* Public landing and shop pages */}
@@ -98,9 +101,11 @@ function AppContent() {
 function App() {
   return (
     <Provider store={store}>
-      <BrowserRouter>
-        <AppContent />
-      </BrowserRouter>
+      <LanguageProvider>
+        <BrowserRouter>
+          <AppContent />
+        </BrowserRouter>
+      </LanguageProvider>
     </Provider>
   )
 }

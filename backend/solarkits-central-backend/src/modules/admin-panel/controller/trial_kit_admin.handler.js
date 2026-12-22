@@ -21,6 +21,78 @@ const EpcOrder = require('../models/india_solarshop_db/epc_orders.schema');
 const { CompanyWarehouse } = require('../../warehouse-panel/models/company_warehouse_db');
 const BDEProfile = require('../models/india_solarshop_db/bde_profiles.schema');
 const { GeoLevel1, GeoLevel2 } = require('../models/geolocation_db');
+const syncVersion = require('../../../utils/syncVersion.util');
+
+function isEpcOrderPaymentVerified(epcOrder) {
+  if (!epcOrder) return true; // Direct TrialKitOrder with no linked EpcOrder
+  const pStatus = String(epcOrder.payment_status || '').toLowerCase();
+  const vStatus = String(epcOrder.offline_payment?.verification_status || '').toLowerCase();
+  const mStatus = String(epcOrder.payment_milestones?.milestone_verification_status || '').toLowerCase();
+  const oStatus = String(epcOrder.order_status || '').toLowerCase();
+
+  if (['rejected', 'failed', 'refunded'].includes(pStatus) || vStatus === 'rejected') {
+    return false;
+  }
+  if (
+    pStatus === 'captured' ||
+    vStatus === 'approved' ||
+    ['advance_verified', 'fully_paid'].includes(mStatus) ||
+    ['confirmed', 'processing', 'vehicle_assigned', 'ready_for_dispatch', 'dispatched', 'in_transit', 'reached_destination', 'delivered', 'allocated'].includes(oStatus)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+async function syncEpcOrdersFromTrialStatus(orderNumbers, targetStage, extra = {}) {
+  const uniqueNumbers = Array.from(new Set((orderNumbers || []).filter(Boolean)));
+  if (uniqueNumbers.length === 0) return 0;
+
+  try {
+    if (targetStage === 'delivered') {
+      const deliveredAt = extra.delivered_at || new Date();
+      const res = await EpcOrder.updateMany(
+        { order_number: { $in: uniqueNumbers }, order_status: { $nin: ['cancelled', 'delivered'] } },
+        {
+          $set: {
+            order_status: 'delivered',
+            delivered_at: deliveredAt
+          }
+        }
+      );
+      return res.modifiedCount || 0;
+    }
+
+    if (targetStage === 'dispatched') {
+      const setFields = {
+        order_status: 'dispatched',
+        'dispatch_tracking.dispatched_at': extra.dispatched_at || new Date()
+      };
+      if (extra.courier_name) setFields['dispatch_tracking.courier_name'] = extra.courier_name;
+      if (extra.tracking_number) setFields['dispatch_tracking.tracking_number'] = extra.tracking_number;
+      if (extra.tracking_url) setFields['dispatch_tracking.tracking_url'] = extra.tracking_url;
+      if (extra.delivery_notes) setFields['dispatch_tracking.dispatch_notes'] = extra.delivery_notes;
+      if (extra.dispatched_by) setFields['dispatch_tracking.dispatched_by'] = extra.dispatched_by;
+
+      const res = await EpcOrder.updateMany(
+        { order_number: { $in: uniqueNumbers }, order_status: { $nin: ['delivered', 'cancelled'] } },
+        { $set: setFields }
+      );
+      return res.modifiedCount || 0;
+    }
+
+    if (targetStage === 'ready_for_dispatch') {
+      const res = await EpcOrder.updateMany(
+        { order_number: { $in: uniqueNumbers }, order_status: { $in: ['confirmed', 'allocated', 'processing', 'vehicle_assigned'] } },
+        { $set: { order_status: 'ready_for_dispatch' } }
+      );
+      return res.modifiedCount || 0;
+    }
+  } catch (syncErr) {
+    console.warn(`[syncEpcOrdersFromTrialStatus] Failed syncing ${targetStage}:`, syncErr.message);
+  }
+  return 0;
+}
 
 /**
  * 1. GET ALL TRIAL KIT STOCK (Admin & Account)
@@ -860,13 +932,31 @@ exports.get_orders = async (req, res) => {
       filterCounts.by_kit[kt] = (filterCounts.by_kit[kt] || 0) + 1;
     });
 
+    const orderNumbers = orders.map(o => o.order_number).filter(Boolean);
+    const linkedEpcOrders = orderNumbers.length > 0
+      ? await EpcOrder.find({ order_number: { $in: orderNumbers } })
+          .select('order_number order_status payment_status offline_payment.verification_status payment_milestones.milestone_verification_status')
+          .lean()
+      : [];
+    const epcOrderByNum = {};
+    linkedEpcOrders.forEach(eo => {
+      if (eo?.order_number) epcOrderByNum[eo.order_number] = eo;
+    });
+
     const formattedOrders = orders.map(o => {
       const resolvedWhName = o.warehouse_id?.warehouse_name || (o.warehouse_name && !o.warehouse_name.startsWith('IND_') ? o.warehouse_name : null) || 'Ahmedabad Central Warehouse';
       const resolvedWhCode = o.warehouse_id?.warehouse_code || (o.warehouse_name && o.warehouse_name.startsWith('IND_') ? o.warehouse_name : null) || 'IND_GUJ_001';
+      const linkedEpc = o.order_number ? epcOrderByNum[o.order_number] : null;
+      const isPaymentVerified = isEpcOrderPaymentVerified(linkedEpc);
       return {
         ...o,
         warehouse_name: resolvedWhName,
-        warehouse_code: resolvedWhCode
+        warehouse_code: resolvedWhCode,
+        has_epc_order: Boolean(linkedEpc),
+        epc_order_status: linkedEpc?.order_status || null,
+        payment_status: linkedEpc?.payment_status || 'direct_trial',
+        payment_verification_status: linkedEpc?.offline_payment?.verification_status || null,
+        is_payment_verified: isPaymentVerified
       };
     });
 
@@ -901,6 +991,28 @@ exports.group_and_send_orders = async (req, res) => {
     const validIds = order_ids.filter(id => mongoose.Types.ObjectId.isValid(id));
     if (validIds.length === 0) {
       return res.status(400).json({ success: false, message: 'No valid order IDs provided.' });
+    }
+
+    const targetTrialOrders = await TrialKitOrder.find({ _id: { $in: validIds } })
+      .select('_id order_number')
+      .lean();
+    if (!targetTrialOrders.length) {
+      return res.status(404).json({ success: false, message: 'No matching trial kit orders found.' });
+    }
+
+    const targetOrderNumbers = targetTrialOrders.map(o => o.order_number).filter(Boolean);
+    if (targetOrderNumbers.length > 0) {
+      const linkedEpcOrders = await EpcOrder.find({ order_number: { $in: targetOrderNumbers } })
+        .select('order_number order_status payment_status offline_payment.verification_status payment_milestones.milestone_verification_status')
+        .lean();
+      const unverified = linkedEpcOrders.filter(eo => !isEpcOrderPaymentVerified(eo));
+      if (unverified.length > 0) {
+        return res.status(400).json({
+          success: false,
+          message: `Cannot send to warehouse before payment verification for order(s): ${unverified.map(eo => eo.order_number).join(', ')}. Please verify payment in Accounts first.`,
+          unverified_orders: unverified.map(eo => eo.order_number)
+        });
+      }
     }
 
     const isGroup = dispatch_mode === 'group';
@@ -942,6 +1054,9 @@ exports.group_and_send_orders = async (req, res) => {
       { _id: { $in: validIds } },
       updateOps
     );
+
+    await syncEpcOrdersFromTrialStatus(targetOrderNumbers, 'ready_for_dispatch');
+    syncVersion.bump(['orders', 'notifications']);
 
     return res.status(200).json({
       success: true,
@@ -996,20 +1111,47 @@ exports.direct_out_for_delivery = async (req, res) => {
       return res.status(404).json({ success: false, message: 'No matching orders found to dispatch.' });
     }
 
+    const dispatchOrderNumbers = ordersToUpdate.map(o => o.order_number).filter(Boolean);
+    if (dispatchOrderNumbers.length > 0) {
+      const linkedEpcOrders = await EpcOrder.find({ order_number: { $in: dispatchOrderNumbers } })
+        .select('order_number order_status payment_status offline_payment.verification_status payment_milestones.milestone_verification_status')
+        .lean();
+      const unverified = linkedEpcOrders.filter(eo => !isEpcOrderPaymentVerified(eo));
+      if (unverified.length > 0) {
+        return res.status(400).json({
+          success: false,
+          message: `Cannot dispatch order(s) before payment verification: ${unverified.map(eo => eo.order_number).join(', ')}.`,
+          unverified_orders: unverified.map(eo => eo.order_number)
+        });
+      }
+    }
+
+    const dispatchedAt = new Date();
+    const dispatchedBy = req.user?._id || req.user?.id || null;
     const updated = await TrialKitOrder.updateMany(query, {
       $set: {
         order_status: 'out_for_delivery',
         'delivery_details.courier_name': courier_name,
         'delivery_details.tracking_number': generatedTracking,
         'delivery_details.tracking_url': tracking_url || '',
-        'delivery_details.dispatched_at': new Date(),
-        'delivery_details.dispatched_by': req.user?._id || req.user?.id || null,
+        'delivery_details.dispatched_at': dispatchedAt,
+        'delivery_details.dispatched_by': dispatchedBy,
         'delivery_details.delivery_notes': delivery_notes || '',
         'delivery_details.vehicle_number': vehicle_number || '',
         'delivery_details.driver_name': driver_name || '',
         'delivery_details.driver_phone': driver_phone || '',
       }
     });
+
+    await syncEpcOrdersFromTrialStatus(dispatchOrderNumbers, 'dispatched', {
+      courier_name,
+      tracking_number: generatedTracking,
+      tracking_url: tracking_url || '',
+      dispatched_at: dispatchedAt,
+      dispatched_by: dispatchedBy,
+      delivery_notes: delivery_notes || ''
+    });
+    syncVersion.bump(['orders', 'notifications']);
 
     return res.status(200).json({
       success: true,
@@ -1041,17 +1183,31 @@ exports.mark_delivered = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Please specify an order_id, order_ids, or group_id.' });
     }
 
+    const ordersToDeliver = await TrialKitOrder.find(query).select('_id order_number').lean();
+    if (!ordersToDeliver || ordersToDeliver.length === 0) {
+      return res.status(404).json({ success: false, message: 'No matching orders found to mark delivered.' });
+    }
+
+    const deliveredAt = new Date();
+    const deliveredBy = req.user?._id || req.user?.id || null;
     const updated = await TrialKitOrder.updateMany(query, {
       $set: {
         order_status: 'delivered',
-        'delivery_details.delivered_at': new Date(),
-        'delivery_details.delivered_by': req.user?._id || req.user?.id || null,
+        'delivery_details.delivered_at': deliveredAt,
+        'delivery_details.delivered_by': deliveredBy,
         ...(delivery_notes ? { 'delivery_details.delivery_notes': delivery_notes } : {}),
         'feedback.feedback_status': 'pending',
         'funnel.current_stage': 'feedback_pending',
-        'funnel.stage_updated_at': new Date()
+        'funnel.stage_updated_at': deliveredAt
       }
     });
+
+    await syncEpcOrdersFromTrialStatus(
+      ordersToDeliver.map(o => o.order_number),
+      'delivered',
+      { delivered_at: deliveredAt }
+    );
+    syncVersion.bump(['orders', 'notifications']);
 
     return res.status(200).json({
       success: true,
@@ -1129,6 +1285,15 @@ exports.update_delivery = async (req, res) => {
       }
 
       await order.save();
+      await syncEpcOrdersFromTrialStatus([order.order_number], 'dispatched', {
+        courier_name: order.delivery_details.courier_name,
+        tracking_number: order.delivery_details.tracking_number,
+        tracking_url: order.delivery_details.tracking_url,
+        dispatched_at: order.delivery_details.dispatched_at,
+        dispatched_by: order.delivery_details.dispatched_by,
+        delivery_notes: order.delivery_details.delivery_notes
+      });
+      syncVersion.bump(['orders', 'notifications']);
       return res.status(200).json({ success: true, message: 'Order marked as Dispatched.', data: order });
     }
 
@@ -1154,6 +1319,10 @@ exports.update_delivery = async (req, res) => {
       }
 
       await order.save();
+      await syncEpcOrdersFromTrialStatus([order.order_number], 'delivered', {
+        delivered_at: order.delivery_details.delivered_at
+      });
+      syncVersion.bump(['orders', 'notifications']);
       return res.status(200).json({
         success: true,
         message: 'Order marked as Delivered. Automatically entered BDE Sales Funnel (Feedback Pending).',

@@ -188,7 +188,7 @@ export default function EpcBulkLeadForm({
           reason: respData.reason || "lead_exists",
           message:
             respData.message ||
-            "Aapka account ya inquiry pehle se humare system mein maujood hai.",
+            "Your account or inquiry already exists in our system.",
         });
         setErrorMsg(respData.message || "Duplicate lead / account exists.");
       } else {
