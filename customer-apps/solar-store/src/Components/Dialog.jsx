@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { FaTimes } from "react-icons/fa";
+import { emitModalOpened, emitModalClosed } from "../utils/overlayGuard";
 
 const Dialog = ({ isOpen, onClose, children, title, footer, size = "md" }) => {
   // Track whether pointer press started on the backdrop itself
@@ -15,9 +16,11 @@ const Dialog = ({ isOpen, onClose, children, title, footer, size = "md" }) => {
     const prevOverflow = document.body.style.overflow;
     window.addEventListener("keydown", handleEsc);
     document.body.style.overflow = "hidden";
+    emitModalOpened("dialog");
     return () => {
       window.removeEventListener("keydown", handleEsc);
       document.body.style.overflow = prevOverflow;
+      emitModalClosed("dialog");
     };
   }, [isOpen, onClose]);
 
@@ -45,6 +48,10 @@ const Dialog = ({ isOpen, onClose, children, title, footer, size = "md" }) => {
 
   const modalNode = (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={typeof title === "string" ? title : "Dialog"}
+      data-modal="true"
       className="fixed inset-0 z-[1100] bg-black/50 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4 animate-in fade-in duration-200"
       onPointerDown={handleBackdropPointerDown}
       onPointerCancel={() => { pointerDownOnBackdrop.current = false; }}

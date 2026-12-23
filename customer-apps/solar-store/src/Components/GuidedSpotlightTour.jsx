@@ -1,8 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useSelector } from "react-redux";
-import { FiArrowLeft, FiArrowRight, FiCheck, FiCompass, FiHelpCircle, FiX } from "react-icons/fi";
+import { FiArrowLeft, FiArrowRight, FiCheck, FiCompass, FiHelpCircle, FiSlash, FiX } from "react-icons/fi";
+import { useNavigate } from "react-router-dom";
 import { useLanguage } from "../i18n/LanguageContext";
+import { useEpcTour } from "../context/EpcTourContext";
+import {
+  isAnyBlockingOverlayOpen,
+  isElementObscured,
+  isTargetCandidateVisible,
+  MODAL_OPENED_EVENT,
+} from "../utils/overlayGuard";
 
 export function TourTriggerButton({ onClick, label, className = "", variant = "default" }) {
   const { t } = useLanguage();
@@ -17,7 +24,7 @@ export function TourTriggerButton({ onClick, label, className = "", variant = "d
       type="button"
       onClick={onClick}
       className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-extrabold transition cursor-pointer shrink-0 ${styles} ${className}`}
-      title="Show step-by-step screen guide"
+      title={t("guide_btn_title")}
     >
       <FiHelpCircle className="w-3.5 h-3.5 shrink-0" />
       <span>{resolvedLabel}</span>
@@ -27,9 +34,10 @@ export function TourTriggerButton({ onClick, label, className = "", variant = "d
 
 /**
  * Reusable razor-sharp 4-panel spotlight walkthrough with exact dynamic arrow & callout card.
- * - Automatically finds mounted visible targets via CSS selectors.
- * - Defers auto-start when another modal is open so it never interrupts ordering/checkout flows.
- * - Persists completion per user + tourId in localStorage, while supporting instant manual replay via `open`.
+ * - Strictly obeys Priority 0 (Language Picker), blocking modal detection, and target occlusion checks.
+ * - Renders below modals (`z-[900..904]`) so it can never visually punch over any modal/dialog.
+ * - 100% translated via LanguageContext (`badgeKey`, `titleKey`, `bodyKey`, controls, counters).
+ * - Uses EpcTourContext for 1st/2nd attempt cancel logic, global mute, and single-queue locking.
  */
 export default function GuidedSpotlightTour({
   tourId,
@@ -37,40 +45,62 @@ export default function GuidedSpotlightTour({
   open = false,
   onOpenChange,
   autoStart = true,
-  delayMs = 900,
+  delayMs = 1000,
   ready = true,
+  nextTab = null,
+  onEnsureDrawerOpen,
+  onCloseDrawer,
 }) {
-  const { user } = useSelector((state) => state.auth_slice || {});
+  const navigate = useNavigate();
   const { t } = useLanguage();
-  const uid = user?._id || user?.id || user?.account_id || "guest";
-  const storageKey = `epc_tour_${tourId}_done_${uid}`;
+  const {
+    canAutoShowTour,
+    getTourAttemptInfo,
+    isBlockedByOverlay,
+    isLanguagePickerOpen,
+    requestTourStart,
+    releaseTour,
+    markTourCompleted,
+    markTourDismissed,
+    setGlobalMuted,
+    manualReplayTourId,
+    clearManualReplay,
+  } = useEpcTour();
 
   const [internalOpen, setInternalOpen] = useState(false);
   const [activeSteps, setActiveSteps] = useState([]);
   const [stepIndex, setStepIndex] = useState(0);
   const [rect, setRect] = useState(null);
+  const [dontShowAgain, setDontShowAgain] = useState(false);
+  const [targetHiddenByOverlay, setTargetHiddenByOverlay] = useState(false);
   const [viewport, setViewport] = useState({
     vw: typeof window !== "undefined" ? window.innerWidth : 1280,
     vh: typeof window !== "undefined" ? window.innerHeight : 720,
   });
 
   const isOpen = open || internalOpen;
+  const isManualRef = useRef(false);
   const autoAttemptedRef = useRef(false);
+
+  const attemptInfo = getTourAttemptInfo(tourId);
 
   const resolveVisibleSteps = useCallback(() => {
     if (typeof document === "undefined") return [];
     const visible = [];
     for (const step of steps) {
       if (!step?.selector) continue;
-      const el = document.querySelector(step.selector);
-      if (!el) continue;
-      const r = el.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0) {
+      // Include drawer-gated steps on mobile if caller can auto-open the drawer
+      if (step.requiresDrawer && typeof onEnsureDrawerOpen === "function") {
         visible.push(step);
+        continue;
       }
+      const el = document.querySelector(step.selector);
+      if (!el || !isTargetCandidateVisible(el)) continue;
+      if (isElementObscured(el)) continue;
+      visible.push(step);
     }
     return visible;
-  }, [steps]);
+  }, [steps, onEnsureDrawerOpen]);
 
   const setTourVisible = useCallback(
     (next) => {
@@ -82,60 +112,87 @@ export default function GuidedSpotlightTour({
     [onOpenChange]
   );
 
+  /**
+   * Close the tour cleanly.
+   * outcome: 'completed' | 'dismissed' | 'pause' | 'mute_all'
+   */
   const closeTour = useCallback(
-    (markDone = true) => {
-      if (markDone) {
-        try {
-          localStorage.setItem(storageKey, "1");
-        } catch {
-          // ignore storage errors
-        }
+    (outcome = "dismissed") => {
+      if (outcome === "completed") {
+        markTourCompleted(tourId);
+      } else if (outcome === "dismissed") {
+        markTourDismissed(tourId, { permanent: dontShowAgain });
+      } else if (outcome === "mute_all") {
+        setGlobalMuted(true);
       }
+      // 'pause' leaves completion/dismiss counts untouched (used when a modal opens over the tour)
+      releaseTour(tourId);
       setTourVisible(false);
       setStepIndex(0);
       setRect(null);
+      setDontShowAgain(false);
+      setTargetHiddenByOverlay(false);
+      isManualRef.current = false;
+      if (typeof onCloseDrawer === "function") {
+        onCloseDrawer();
+      }
     },
-    [storageKey, setTourVisible]
+    [tourId, dontShowAgain, markTourCompleted, markTourDismissed, setGlobalMuted, releaseTour, setTourVisible, onCloseDrawer]
   );
 
-  // Manual open via Guide button
+  // Allow global replay trigger from Profile / Header settings
+  useEffect(() => {
+    if (manualReplayTourId !== tourId) return;
+    clearManualReplay();
+    if (isLanguagePickerOpen || isAnyBlockingOverlayOpen()) return;
+    const visible = resolveVisibleSteps();
+    if (visible.length === 0) return;
+    isManualRef.current = true;
+    requestTourStart(tourId, { isManual: true });
+    setActiveSteps(visible);
+    setStepIndex(0);
+    setDontShowAgain(false);
+    setTourVisible(true);
+  }, [manualReplayTourId, tourId, clearManualReplay, isLanguagePickerOpen, resolveVisibleSteps, requestTourStart, setTourVisible]);
+
+  // Manual open via controlled `open` prop (e.g., Guide button)
   useEffect(() => {
     if (!open) return;
+    if (isLanguagePickerOpen || isAnyBlockingOverlayOpen()) {
+      setTourVisible(false);
+      return;
+    }
     const visible = resolveVisibleSteps();
     if (visible.length === 0) {
       setTourVisible(false);
       return;
     }
+    isManualRef.current = true;
+    requestTourStart(tourId, { isManual: true });
     setActiveSteps(visible);
     setStepIndex(0);
-  }, [open, resolveVisibleSteps, setTourVisible]);
+    setDontShowAgain(false);
+  }, [open, tourId, isLanguagePickerOpen, resolveVisibleSteps, requestTourStart, setTourVisible]);
 
-  // First-time automatic trigger (skips cleanly if already completed or another modal is open)
+  // Automatic first/second visit trigger — strictly obeys Language Picker & overlay priority
   useEffect(() => {
     if (!autoStart || !ready || isOpen || autoAttemptedRef.current) return;
-    let alreadyDone = false;
-    try {
-      alreadyDone = localStorage.getItem(storageKey) === "1";
-    } catch {
-      alreadyDone = false;
-    }
-    if (alreadyDone) {
-      autoAttemptedRef.current = true;
-      return;
-    }
+    if (isLanguagePickerOpen || isBlockedByOverlay) return;
+    if (!canAutoShowTour(tourId)) return;
 
     let cancelled = false;
     const timer = setTimeout(() => {
       if (cancelled) return;
-      // Don't pop over any already-open dialog, bulk inquiry popup, or active tour
-      if (document.querySelector('[role="dialog"], [aria-modal="true"], [data-active-tour="true"], [data-bulk-lead-popup="true"], .fixed.inset-0.z-50')) {
-        return;
-      }
+      if (!canAutoShowTour(tourId)) return;
       const visible = resolveVisibleSteps();
       if (visible.length === 0) return;
+      const acquired = requestTourStart(tourId, { isManual: false });
+      if (!acquired) return;
       autoAttemptedRef.current = true;
+      isManualRef.current = false;
       setActiveSteps(visible);
       setStepIndex(0);
+      setDontShowAgain(false);
       setTourVisible(true);
     }, delayMs);
 
@@ -143,25 +200,74 @@ export default function GuidedSpotlightTour({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [autoStart, ready, isOpen, storageKey, delayMs, resolveVisibleSteps, setTourVisible]);
+  }, [
+    autoStart,
+    ready,
+    isOpen,
+    tourId,
+    delayMs,
+    isLanguagePickerOpen,
+    isBlockedByOverlay,
+    canAutoShowTour,
+    resolveVisibleSteps,
+    requestTourStart,
+    setTourVisible,
+  ]);
+
+  // Immediately PAUSE (without marking dismissed/done) if ANY modal/language picker opens while tour is active
+  useEffect(() => {
+    if (!isOpen) return;
+    if (isLanguagePickerOpen || isBlockedByOverlay) {
+      closeTour("pause");
+      autoAttemptedRef.current = false; // Allow clean re-evaluation once overlay closes
+    }
+  }, [isOpen, isLanguagePickerOpen, isBlockedByOverlay, closeTour]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onModalOpened = () => {
+      closeTour("pause");
+      autoAttemptedRef.current = false;
+    };
+    window.addEventListener(MODAL_OPENED_EVENT, onModalOpened);
+    return () => window.removeEventListener(MODAL_OPENED_EVENT, onModalOpened);
+  }, [isOpen, closeTour]);
 
   const currentStep = useMemo(() => activeSteps[stepIndex] || null, [activeSteps, stepIndex]);
 
-  // Scroll target into view and continuously track its bounding rect
+  // Ensure mobile drawer opens when step requires a sidebar item
+  useEffect(() => {
+    if (!isOpen || !currentStep) return;
+    if (currentStep.requiresDrawer && typeof onEnsureDrawerOpen === "function") {
+      onEnsureDrawerOpen();
+    }
+  }, [isOpen, currentStep, onEnsureDrawerOpen]);
+
+  // Scroll target into view, measure bounding rect, and verify it is NOT obscured behind another layer
   useEffect(() => {
     if (!isOpen || !currentStep?.selector) {
       setRect(null);
       return;
     }
-    const targetEl = document.querySelector(currentStep.selector);
-    if (!targetEl) {
-      setRect(null);
-      return;
-    }
 
     const measure = () => {
+      if (isLanguagePickerOpen || isAnyBlockingOverlayOpen()) {
+        closeTour("pause");
+        autoAttemptedRef.current = false;
+        return;
+      }
       const el = document.querySelector(currentStep.selector);
-      if (!el) return;
+      if (!el || !isTargetCandidateVisible(el)) {
+        setRect(null);
+        setTargetHiddenByOverlay(false);
+        return;
+      }
+      const obscured = isElementObscured(el);
+      setTargetHiddenByOverlay(obscured);
+      if (obscured) {
+        setRect(null);
+        return;
+      }
       const r = el.getBoundingClientRect();
       setRect({
         top: r.top,
@@ -174,10 +280,13 @@ export default function GuidedSpotlightTour({
       setViewport({ vw: window.innerWidth, vh: window.innerHeight });
     };
 
-    try {
-      targetEl.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
-    } catch {
-      targetEl.scrollIntoView();
+    const targetEl = document.querySelector(currentStep.selector);
+    if (targetEl) {
+      try {
+        targetEl.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+      } catch {
+        targetEl.scrollIntoView();
+      }
     }
 
     measure();
@@ -194,25 +303,17 @@ export default function GuidedSpotlightTour({
       window.removeEventListener("resize", measure);
       window.removeEventListener("scroll", measure, true);
     };
-  }, [isOpen, currentStep]);
-
-  // Dismiss cleanly without marking completed if a full-screen modal opens while tour is active
-  useEffect(() => {
-    if (!isOpen) return;
-    const onModalOpened = () => closeTour(false);
-    window.addEventListener("sk:modal_opened", onModalOpened);
-    return () => window.removeEventListener("sk:modal_opened", onModalOpened);
-  }, [isOpen, closeTour]);
+  }, [isOpen, currentStep, isLanguagePickerOpen, closeTour]);
 
   // Keyboard navigation
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e) => {
       if (e.key === "Escape") {
-        closeTour(true);
+        closeTour("dismissed");
       } else if (e.key === "ArrowRight" || e.key === "Enter") {
         if (stepIndex < activeSteps.length - 1) setStepIndex((i) => i + 1);
-        else closeTour(true);
+        else closeTour("completed");
       } else if (e.key === "ArrowLeft" && stepIndex > 0) {
         setStepIndex((i) => i - 1);
       }
@@ -221,7 +322,9 @@ export default function GuidedSpotlightTour({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isOpen, stepIndex, activeSteps.length, closeTour]);
 
-  if (!isOpen || !currentStep) return null;
+  // Never render while language picker or another blocking overlay is open, or if target is hidden behind something
+  if (!isOpen || !currentStep || isLanguagePickerOpen || isBlockedByOverlay) return null;
+  if (targetHiddenByOverlay && !currentStep.requiresDrawer) return null;
 
   const { vw, vh } = viewport;
   const pad = 6;
@@ -234,16 +337,16 @@ export default function GuidedSpotlightTour({
   const spotHeight = Math.max(0, spotBottom - spotTop);
   const centerX = spotLeft + spotWidth / 2;
 
-  const cardWidth = Math.min(340, vw - 24);
+  const cardWidth = Math.min(352, vw - 24);
   const cardLeft = Math.min(Math.max(12, centerX - cardWidth / 2), vw - cardWidth - 12);
-  const estimatedCardHeight = 195;
+  const estimatedCardHeight = 235;
   const spaceBelow = vh - spotBottom;
   const spaceAbove = spotTop;
 
   let placement = "bottom"; // 'bottom' | 'top' | 'floating'
   if (hasRect) {
-    if (spaceBelow >= estimatedCardHeight + 44) placement = "bottom";
-    else if (spaceAbove >= estimatedCardHeight + 44) placement = "top";
+    if (spaceBelow >= estimatedCardHeight + 40) placement = "bottom";
+    else if (spaceAbove >= estimatedCardHeight + 40) placement = "top";
     else placement = "floating";
   } else {
     placement = "floating";
@@ -261,36 +364,42 @@ export default function GuidedSpotlightTour({
   const isFirst = stepIndex === 0;
   const isLast = stepIndex === activeSteps.length - 1;
 
+  const badgeLabel = currentStep.badgeKey
+    ? t(currentStep.badgeKey)
+    : t("guide_step_of", { current: stepIndex + 1, total: activeSteps.length });
+  const titleText = currentStep.titleKey ? t(currentStep.titleKey) : currentStep.title || "";
+  const bodyText = currentStep.bodyKey ? t(currentStep.bodyKey) : currentStep.body || "";
+
   return createPortal(
     <div
       data-active-tour="true"
       role="dialog"
       aria-modal="true"
-      aria-label={currentStep.title}
-      className="fixed inset-0 z-[10050] pointer-events-none"
+      aria-label={titleText}
+      className="fixed inset-0 z-[900] pointer-events-none"
     >
       {/* 4-Panel Razor-Sharp Spotlight Cutout */}
       {hasRect ? (
         <>
           <div
-            onClick={() => closeTour(true)}
+            onClick={() => closeTour("dismissed")}
             style={{ top: 0, left: 0, width: "100%", height: `${spotTop}px` }}
-            className="fixed bg-black/60 backdrop-blur-[2px] pointer-events-auto"
+            className="fixed bg-black/55 backdrop-blur-[2px] pointer-events-auto"
           />
           <div
-            onClick={() => closeTour(true)}
+            onClick={() => closeTour("dismissed")}
             style={{ top: `${spotBottom}px`, left: 0, width: "100%", bottom: 0 }}
-            className="fixed bg-black/60 backdrop-blur-[2px] pointer-events-auto"
+            className="fixed bg-black/55 backdrop-blur-[2px] pointer-events-auto"
           />
           <div
-            onClick={() => closeTour(true)}
+            onClick={() => closeTour("dismissed")}
             style={{ top: `${spotTop}px`, left: 0, width: `${spotLeft}px`, height: `${spotHeight}px` }}
-            className="fixed bg-black/60 backdrop-blur-[2px] pointer-events-auto"
+            className="fixed bg-black/55 backdrop-blur-[2px] pointer-events-auto"
           />
           <div
-            onClick={() => closeTour(true)}
+            onClick={() => closeTour("dismissed")}
             style={{ top: `${spotTop}px`, left: `${spotRight}px`, right: 0, height: `${spotHeight}px` }}
-            className="fixed bg-black/60 backdrop-blur-[2px] pointer-events-auto"
+            className="fixed bg-black/55 backdrop-blur-[2px] pointer-events-auto"
           />
           {/* Glowing Amber Highlight Ring (passes clicks straight through) */}
           <div
@@ -300,13 +409,13 @@ export default function GuidedSpotlightTour({
               width: `${spotWidth}px`,
               height: `${spotHeight}px`,
             }}
-            className="fixed z-[10052] rounded-xl border-2 border-amber-400 shadow-[0_0_0_4px_rgba(251,191,36,0.28),0_0_24px_rgba(251,191,36,0.45)] pointer-events-none transition-all duration-200"
+            className="fixed z-[902] rounded-xl border-2 border-amber-400 shadow-[0_0_0_4px_rgba(251,191,36,0.28),0_0_24px_rgba(251,191,36,0.45)] pointer-events-none transition-all duration-200"
           />
           {/* Directional Arrow */}
           {placement !== "floating" && (
             <div
               style={{ top: `${arrowTop}px`, left: `${arrowLeft}px` }}
-              className="fixed z-[10053] pointer-events-none text-amber-400 drop-shadow-[0_2px_8px_rgba(0,0,0,0.75)] animate-bounce"
+              className="fixed z-[903] pointer-events-none text-amber-400 drop-shadow-[0_2px_8px_rgba(0,0,0,0.75)] animate-bounce"
             >
               {placement === "bottom" ? (
                 <svg width="30" height="30" viewBox="0 0 32 32" fill="none">
@@ -324,8 +433,8 @@ export default function GuidedSpotlightTour({
         </>
       ) : (
         <div
-          onClick={() => closeTour(true)}
-          className="fixed inset-0 bg-black/60 backdrop-blur-[2px] pointer-events-auto"
+          onClick={() => closeTour("dismissed")}
+          className="fixed inset-0 bg-black/55 backdrop-blur-[2px] pointer-events-auto"
         />
       )}
 
@@ -336,39 +445,54 @@ export default function GuidedSpotlightTour({
             ? { bottom: "16px", left: "50%", transform: "translateX(-50%)", width: `${cardWidth}px` }
             : { top: `${cardTop}px`, left: `${cardLeft}px`, width: `${cardWidth}px` }
         }
-        className="fixed z-[10054] pointer-events-auto bg-surface border-2 border-amber-400 rounded-2xl shadow-2xl p-4 space-y-3 text-text-primary"
+        className="fixed z-[904] pointer-events-auto bg-surface border-2 border-amber-400 rounded-2xl shadow-2xl p-4 space-y-2.5 text-text-primary"
       >
         <div className="flex items-start justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-black uppercase tracking-wider">
               <FiCompass className="w-3 h-3" />
-              {currentStep.badge || `Step ${stepIndex + 1} / ${activeSteps.length}`}
+              {badgeLabel}
             </span>
             <span className="text-[10px] font-bold text-text-muted">
-              {stepIndex + 1} of {activeSteps.length}
+              {t("guide_step_of", { current: stepIndex + 1, total: activeSteps.length })}
             </span>
+            {!isManualRef.current && (
+              <span className="text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+                • {t("guide_attempt_of", { current: attemptInfo.attemptNumber, max: attemptInfo.maxAttempts })}
+              </span>
+            )}
           </div>
           <button
             type="button"
-            onClick={() => closeTour(true)}
+            onClick={() => closeTour("dismissed")}
             className="p-1 rounded-lg text-text-muted hover:text-text-primary hover:bg-surface-hover cursor-pointer shrink-0"
-            aria-label="Close guide"
+            aria-label={t("guide_close_aria")}
           >
             <FiX className="w-4 h-4" />
           </button>
         </div>
 
         <div className="space-y-1">
-          <h4 className="text-sm font-black text-text-primary leading-snug">
-            {currentStep.titleKey ? t(currentStep.titleKey) : currentStep.title}
-          </h4>
-          <p className="text-xs text-text-secondary leading-relaxed">
-            {currentStep.bodyKey ? t(currentStep.bodyKey) : currentStep.body}
-          </p>
+          <h4 className="text-sm font-black text-text-primary leading-snug">{titleText}</h4>
+          <p className="text-xs text-text-secondary leading-relaxed">{bodyText}</p>
         </div>
 
+        {/* Optional Next Tab shortcut on final step */}
+        {isLast && nextTab?.path && (
+          <button
+            type="button"
+            onClick={() => {
+              closeTour("completed");
+              navigate(nextTab.path);
+            }}
+            className="w-full py-1.5 rounded-xl bg-primary/10 hover:bg-primary/20 text-primary text-[11px] font-extrabold transition cursor-pointer"
+          >
+            {nextTab.labelKey ? t(nextTab.labelKey) : nextTab.label}
+          </button>
+        )}
+
         {/* Dots + Controls */}
-        <div className="flex items-center justify-between gap-2 pt-1 border-t border-border">
+        <div className="flex items-center justify-between gap-2 pt-2 border-t border-border">
           <div className="flex items-center gap-1">
             {activeSteps.map((_, idx) => (
               <span
@@ -384,7 +508,7 @@ export default function GuidedSpotlightTour({
             {isFirst ? (
               <button
                 type="button"
-                onClick={() => closeTour(true)}
+                onClick={() => closeTour("dismissed")}
                 className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-text-secondary hover:bg-surface-hover cursor-pointer"
               >
                 {t("guide_skip")}
@@ -401,7 +525,7 @@ export default function GuidedSpotlightTour({
             <button
               type="button"
               onClick={() => {
-                if (isLast) closeTour(true);
+                if (isLast) closeTour("completed");
                 else setStepIndex((i) => i + 1);
               }}
               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-black cursor-pointer shadow-xs"
@@ -417,6 +541,27 @@ export default function GuidedSpotlightTour({
               )}
             </button>
           </div>
+        </div>
+
+        {/* Footer opt-out controls */}
+        <div className="flex items-center justify-between gap-2 pt-1 text-[10px] text-text-muted">
+          <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={dontShowAgain}
+              onChange={(e) => setDontShowAgain(e.target.checked)}
+              className="rounded border-border accent-amber-500 cursor-pointer"
+            />
+            <span>{t("guide_dont_show_again")}</span>
+          </label>
+          <button
+            type="button"
+            onClick={() => closeTour("mute_all")}
+            className="inline-flex items-center gap-1 text-text-muted hover:text-rose-500 font-semibold cursor-pointer"
+          >
+            <FiSlash className="w-3 h-3" />
+            <span>{t("guide_skip_all")}</span>
+          </button>
         </div>
       </div>
     </div>,

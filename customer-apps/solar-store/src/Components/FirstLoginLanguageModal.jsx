@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { FiGlobe, FiCheck, FiX } from 'react-icons/fi';
 import { useLanguage } from '../i18n/LanguageContext';
+import { emitModalOpened, emitModalClosed } from '../utils/overlayGuard';
 
 export default function FirstLoginLanguageModal() {
   const {
@@ -19,7 +20,10 @@ export default function FirstLoginLanguageModal() {
   useEffect(() => {
     if (showFirstLoginPicker) {
       setPicked(suggestedLanguage || language || 'en');
+      emitModalOpened('language_picker');
+      return () => emitModalClosed('language_picker');
     }
+    return undefined;
   }, [showFirstLoginPicker, suggestedLanguage, language]);
 
   if (!showFirstLoginPicker) return null;
@@ -35,7 +39,14 @@ export default function FirstLoginLanguageModal() {
   };
 
   return (
-    <div className="fixed inset-0 z-[10050] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={t('choose_language_title')}
+      data-modal="true"
+      data-language-modal="true"
+      className="fixed inset-0 z-[1250] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+    >
       <div className="bg-surface border border-border rounded-3xl shadow-2xl w-full max-w-md p-6 space-y-5 relative">
         <button
           type="button"

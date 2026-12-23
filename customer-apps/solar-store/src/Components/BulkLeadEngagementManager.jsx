@@ -78,7 +78,7 @@ export default function BulkLeadEngagementManager() {
     }
   }, [location.search, isPublicEngagementRoute]);
 
-  // Show Bulk Material Order popup every 1 minute (60,000 ms) without auto-scrolling
+  // Show Bulk Material Order popup every 3 minutes (180,000 ms) without auto-scrolling
   // Skip when a Guided Spotlight Tour or another modal/dialog is already open
   useEffect(() => {
     if (!eligible || suppressedRef.current || !isPublicEngagementRoute) return;
@@ -89,7 +89,7 @@ export default function BulkLeadEngagementManager() {
         return;
       }
       setShowPopup(true);
-    }, 60000);
+    }, 180000);
 
     return () => clearInterval(popupInterval);
   }, [eligible, isPublicEngagementRoute]);
@@ -161,7 +161,7 @@ export default function BulkLeadEngagementManager() {
             <div className="relative z-10 mt-6 pt-5 border-t border-white/15 space-y-2.5 text-xs text-slate-100">
               <div className="flex items-center gap-2.5">
                 <FiCheckCircle className="text-emerald-400 shrink-0 text-sm" />
-                <span>Direct 12% GST tax invoice credit with GSTIN</span>
+                <span>Direct 5% GST tax invoice credit with GSTIN</span>
               </div>
               <div className="flex items-center gap-2.5">
                 <FiCheckCircle className="text-emerald-400 shrink-0 text-sm" />

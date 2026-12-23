@@ -9,6 +9,19 @@ import Tooltip from "./Tooltip";
 import logo from "@/assets/images/logo.png";
 import { setShowAuthDialog } from "@/features/slice";
 
+const TOUR_ATTR_BY_PATH = {
+  "/preconfigured-combo-kit": "nav-combo-kit",
+  "/know-my-margin": "nav-know-margin",
+  "/my-quotes": "nav-quotations",
+  "/po-orders": "nav-po-orders",
+  "/track-status": "nav-track-status",
+  "/my-offers": "nav-offers",
+  "/knowledge-center": "nav-knowledge",
+  "/cart": "nav-cart",
+};
+
+const renderLinkTourAttr = (path) => TOUR_ATTR_BY_PATH[path] || undefined;
+
 const MotionLink = motion.create(Link);
 
 export default function Drawer({ isOpen, setIsOpen, isMobile, menuItems }) {
@@ -129,6 +142,7 @@ export default function Drawer({ isOpen, setIsOpen, isMobile, menuItems }) {
               <motion.button
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.98 }}
+                data-tour={renderLinkTourAttr(item.path)}
                 onClick={() => handleClick(item, depth, isLocked)}
                 className={linkClasses}
               >
@@ -142,6 +156,7 @@ export default function Drawer({ isOpen, setIsOpen, isMobile, menuItems }) {
                 to={item.path}
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.98 }}
+                data-tour={renderLinkTourAttr(item.path)}
                 onClick={() => {
                   if (isMobile) setIsOpen(false);
                 }}

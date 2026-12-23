@@ -348,7 +348,7 @@ export default function EpcBulkLeadForm({
                   className="w-full rounded-xl border border-white/25 bg-white px-3.5 py-2.5 text-xs text-navy outline-none placeholder:text-slate-400 focus:ring-2 focus:ring-accent font-mono uppercase"
                 />
                 <p className="mt-1.5 text-[10px] leading-relaxed text-white/75">
-                  Providing your GSTIN enables instant account verification and direct 12% GST
+                  Providing your GSTIN enables instant account verification and direct 5% GST
                   tax invoice credit (leave blank if you do not have a GSTIN).
                 </p>
               </div>
