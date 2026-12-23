@@ -16,6 +16,9 @@ import { checkAuth } from "@/features/auth.slice";
 import { hasPermission } from "@/utils/permissions";
 import { getAvailableKitData, fetchLiveInventory, getBulkKitBuyData, fetchShopHierarchy } from "../features/slice";
 import { useLanguage } from "../i18n/LanguageContext";
+import { useEpcTour } from "../context/EpcTourContext";
+import GuidedSpotlightTour from "../Components/GuidedSpotlightTour";
+import { EPC_TOUR_REGISTRY } from "../config/epcTourRegistry";
 
 const CustomComboKit = lazy(() => import("./dashboard/CustomComboKit"));
 const SolarBosKit = lazy(() => import("./dashboard/SolarBosKit"));
@@ -50,6 +53,7 @@ import { FiTrendingUp } from "react-icons/fi";
 
 export default function Board() {
   const { t } = useLanguage();
+  const { isLanguagePickerOpen, registerOnboardingModalActive } = useEpcTour();
   const [isOpen, setIsOpen] = useState(true);
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
   const dispatch = useDispatch();
@@ -61,6 +65,15 @@ export default function Board() {
   const [showPreferenceModal, setShowPreferenceModal] = useState(false);
   const [showNewKitModal, setShowNewKitModal] = useState(false);
   const [newKitsList, setNewKitsList] = useState([]);
+
+  // Tell global tour coordinator when Board onboarding modals are active
+  useEffect(() => {
+    registerOnboardingModalActive("epc_preferences", showPreferenceModal);
+  }, [showPreferenceModal, registerOnboardingModalActive]);
+
+  useEffect(() => {
+    registerOnboardingModalActive("new_kit_alert", showNewKitModal);
+  }, [showNewKitModal, registerOnboardingModalActive]);
 
   // Silent SSE auth refresh when EPC permissions, KYC/GST, sub-user state, accounts, or warehouses change
   useSmartAutoRefresh(["epcs", "kyc", "warehouses", "accounts"], () => {
@@ -441,20 +454,36 @@ export default function Board() {
 
       {/* EPC First-time Onboarding Industry & Kit Preference Modal */}
       <EpcBusinessPreferenceModal
-        isOpen={showPreferenceModal}
+        isOpen={showPreferenceModal && !isLanguagePickerOpen}
         onClose={() => setShowPreferenceModal(false)}
         onSubmitted={() => setShowPreferenceModal(false)}
       />
 
       {/* New Kit Launch Introduction Alert Modal */}
       <NewKitIntroductionModal
-        isOpen={showNewKitModal}
+        isOpen={showNewKitModal && !isLanguagePickerOpen}
         newKits={newKitsList}
         onClose={() => setShowNewKitModal(false)}
         onAdded={() => {
           // Kit successfully added to preferences
         }}
       />
+
+      {/* Master Welcome Shell Guided Tour (Header + Sidebar) — Priority 3 after Language Picker & Onboarding Modals */}
+      {isAuthenticated && (
+        <GuidedSpotlightTour
+          tourId="welcome_shell"
+          steps={EPC_TOUR_REGISTRY.welcome_shell.steps}
+          ready={isAuthenticated && !isLanguagePickerOpen && !showPreferenceModal && !showNewKitModal}
+          delayMs={1200}
+          onEnsureDrawerOpen={() => {
+            if (isMobile) setIsOpen(true);
+          }}
+          onCloseDrawer={() => {
+            if (isMobile) setIsOpen(false);
+          }}
+        />
+      )}
     </div>
   );
 }

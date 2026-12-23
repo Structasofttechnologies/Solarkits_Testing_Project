@@ -3,6 +3,7 @@ import hi from './locales/hi.js';
 import gu from './locales/gu.js';
 import mr from './locales/mr.js';
 import te from './locales/te.js';
+import { TOUR_TRANSLATIONS } from './tourTranslations';
 
 export const SUPPORTED_LANGUAGES = [
   { code: 'en', name: 'English', nativeName: 'English', badge: 'EN', regionHint: 'Pan-India Default' },
@@ -42,3 +43,10 @@ export const TRANSLATIONS = {
   mr,
   te,
 };
+
+// Merge extended 5-language guided tour translations into each locale
+for (const langCode of Object.keys(TOUR_TRANSLATIONS)) {
+  if (TRANSLATIONS[langCode]) {
+    Object.assign(TRANSLATIONS[langCode], TOUR_TRANSLATIONS[langCode]);
+  }
+}

@@ -34,27 +34,21 @@ import { useLanguage } from "@/i18n/LanguageContext";
 const COMBO_KIT_TOUR_STEPS = [
   {
     selector: '[data-tour="kit-tier-switcher"]',
-    badge: "Step 1 • Order Type",
+    badgeKey: "tour_badge_order_type",
     titleKey: "tour_kit_1_title",
     bodyKey: "tour_kit_1_body",
-    title: "Select Loose or Bulk PO",
-    body: "Choose Loose for smaller quantities, or switch to Bulk PO for a 3-month fixed price lock and part deliveries.",
   },
   {
     selector: '[data-tour="kit-qty-chips"]',
-    badge: "Step 2 • Quantity",
+    badgeKey: "tour_badge_quantity",
     titleKey: "tour_kit_2_title",
     bodyKey: "tour_kit_2_body",
-    title: "Choose Your Quantity",
-    body: "Select your required kit quantity — the special unit rate updates automatically based on volume.",
   },
   {
     selector: '[data-tour="kit-primary-cta"]',
-    badge: "Step 3 • PO / Trial Kit",
+    badgeKey: "tour_badge_action",
     titleKey: "tour_kit_3_title",
     bodyKey: "tour_kit_3_body",
-    title: "PO Quote, Trial Kit, or Direct Cart",
-    body: "Click here to request a Bulk PO Quote — you can also order a Trial Kit (1–2 kits) first for quality verification.",
   },
 ];
 import { FiMapPin, FiNavigation } from "react-icons/fi";

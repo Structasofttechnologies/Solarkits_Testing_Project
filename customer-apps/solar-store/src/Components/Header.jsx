@@ -19,6 +19,8 @@ import {
 } from "@/features/slice";
 import { useTheme } from "@/hooks/useTheme";
 import { useLanguage } from "../i18n/LanguageContext";
+import { useEpcTour } from "../context/EpcTourContext";
+import { isAnyBlockingOverlayOpen } from "../utils/overlayGuard";
 import Button from "./Button";
 import IconButton from "./IconButton";
 import DropdownWithSearchInput from "./DropdownWithSearchInput";
@@ -30,6 +32,7 @@ import axios from "axios";
 export default function Header({ isOpen, setIsOpen, isMobile }) {
   const { toggleTheme, isDark } = useTheme();
   const { language, setLanguage, supportedLanguages, t } = useLanguage();
+  const { activeTourId, isLanguagePickerOpen, hasActiveOnboardingModal, isBlockedByOverlay } = useEpcTour();
   const { cart, selectedState, selectedDistrict, selectedPincode, locationSource, locationPopupDismissCount } = useSelector((state) => state.slice);
   const [pincodeModalOpen, setPincodeModalOpen] = useState(false);
   const totalCartItems = useSelector(selectCartTotalItems);
@@ -120,7 +123,13 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
     if (busyPrefixes.some((prefix) => path.startsWith(prefix))) {
       return true;
     }
-    if (document.querySelector('[role="dialog"], .fixed.inset-0.z-50')) {
+    if (
+      isLanguagePickerOpen ||
+      hasActiveOnboardingModal ||
+      Boolean(activeTourId) ||
+      isAnyBlockingOverlayOpen() ||
+      document.querySelector('[data-active-tour="true"]')
+    ) {
       return true;
     }
     // 45-second grace period after any add-to-cart or order CTA interaction
@@ -666,7 +675,10 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
         )}
 
         {/* Middle - Geolocation Selector */}
-        <div className="flex items-center gap-1.5 md:space-x-2.5 bg-surface-hover px-2.5 md:px-4 py-1 md:py-1.5 rounded-full border border-border shadow-inner min-w-0">
+        <div
+          data-tour="header-location"
+          className="flex items-center gap-1.5 md:space-x-2.5 bg-surface-hover px-2.5 md:px-4 py-1 md:py-1.5 rounded-full border border-border shadow-inner min-w-0"
+        >
           <div
             onClick={() => setPincodeModalOpen(true)}
             className="flex items-center space-x-1 md:space-x-1.5 text-text-secondary cursor-pointer hover:opacity-80 min-w-0"
@@ -815,7 +827,10 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
           </button> */}
 
           {/* Language Switcher */}
-          <div className="flex items-center gap-1 px-2 py-1 rounded-xl border border-border bg-surface-hover/60">
+          <div
+            data-tour="header-language"
+            className="flex items-center gap-1 px-2 py-1 rounded-xl border border-border bg-surface-hover/60"
+          >
             <FiGlobe size={14} className="text-primary shrink-0" />
             <select
               value={language}
@@ -1008,7 +1023,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
           )}
 
           {/* Cart Button + Dropdown */}
-          <div className="relative" ref={cartDropdownRef}>
+          <div data-tour="header-cart" className="relative" ref={cartDropdownRef}>
             <button
               onClick={() => {
                 if (!isAuthenticated) {
@@ -1151,6 +1166,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
           {/* User Info or Sign In Button */}
           {isAuthenticated && user ? (
             <div
+              data-tour="header-profile"
               className="flex items-center space-x-3 cursor-pointer group relative"
               onClick={() => {
                 if (showWarehouseGuidePopup) {
@@ -1312,12 +1328,20 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
 
       {/* 1-Hour Welcome / Profile Completion Coupon Reminder Popup (only after Preferences are submitted) */}
       {showProfileOfferPopup &&
+        !isLanguagePickerOpen &&
+        !hasActiveOnboardingModal &&
+        !activeTourId &&
         profileComp &&
         !profileComp.is_profile_complete &&
         (profileComp.available_welcome_offers || []).length > 0 &&
         ((profileComp.steps_status || []).find((s) => s.step_key === "business_preferences")?.completed ?? true) &&
         createPortal(
-          <div className="fixed inset-0 z-[10000] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            data-modal="true"
+            className="fixed inset-0 z-[950] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+          >
             <div className="bg-surface border-2 border-amber-400 shadow-2xl rounded-2xl max-w-md w-full p-6 space-y-4">
               <div className="flex items-center justify-between">
                 <span className="px-2.5 py-1 rounded-full bg-amber-500 text-white text-[10px] font-extrabold uppercase tracking-wider animate-pulse">
@@ -1373,6 +1397,10 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
 
       {/* 2-Minute Post-Login Warehouse & Staff Setup Guide Popup with Razor-Sharp Profile Spotlight & Exact Arrow */}
       {showWarehouseGuidePopup &&
+        !isLanguagePickerOpen &&
+        !hasActiveOnboardingModal &&
+        !activeTourId &&
+        !isBlockedByOverlay &&
         createPortal(
           (() => {
             const vw = typeof window !== "undefined" ? window.innerWidth : 1280;

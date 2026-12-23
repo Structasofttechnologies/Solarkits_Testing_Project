@@ -33,7 +33,7 @@ export default function EpcLeadFormPage() {
               <div className="space-y-2 pt-2 text-xs text-white/85">
                 <div className="flex items-center gap-2">
                   <FiShield className="text-accent shrink-0" />
-                  <span>Instant GSTIN verification &amp; 12% GST tax invoice credit</span>
+                  <span>Instant GSTIN verification &amp; 5% GST tax invoice credit</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <FiTruck className="text-accent shrink-0" />
