@@ -13,32 +13,34 @@ import {
   FiChevronLeft,
   FiChevronRight,
 } from "react-icons/fi";
+import { useLanguage } from "@/i18n/LanguageContext";
 
-function formatOfferBenefit(b) {
+function formatOfferBenefit(b, t) {
   const minR = Number(b.reward_range_min || 0);
   const maxR = Number(b.reward_range_max || 0);
   if (minR > 0 && maxR > minR) {
     return {
-      headline: `Up to ₹${maxR.toLocaleString("en-IN")}`,
+      headline: t("cbs_up_to", { amt: maxR.toLocaleString("en-IN") }),
       detail: `₹${minR.toLocaleString("en-IN")}–₹${maxR.toLocaleString("en-IN")}`,
     };
   }
   if (maxR > 0) {
     return {
       headline: `₹${maxR.toLocaleString("en-IN")}`,
-      detail: "MAX OFF",
+      detail: t("cbs_max_off"),
     };
   }
   const val = Number(b.discount_value || 0);
   if (val > 0) {
     return b.discount_type === "percentage"
-      ? { headline: `${val}% OFF`, detail: "SPECIAL DEAL" }
-      : { headline: `₹${val.toLocaleString("en-IN")}`, detail: "FLAT OFF" };
+      ? { headline: t("cbs_pct_off", { val }), detail: t("cbs_special_deal") }
+      : { headline: `₹${val.toLocaleString("en-IN")}`, detail: t("cbs_flat_off") };
   }
   return null;
 }
 
 export default function CouponBannerStrip() {
+  const { t } = useLanguage();
   const [banners, setBanners] = useState([]);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [copiedId, setCopiedId] = useState(null);
@@ -108,7 +110,7 @@ export default function CouponBannerStrip() {
       rawDest === "/login" ? "/auth/login" : rawDest === "/signup" ? "/auth/signup" : rawDest;
     const ctaLabel =
       b.display_settings?.cta_label ||
-      (loggedInNow ? "Apply Coupon & Shop" : "Login to Avail");
+      (loggedInNow ? t("cbs_apply_shop") : t("cbs_login_avail"));
     let dest = configuredDest || (loggedInNow ? "/preconfigured-combo-kit" : "/auth/login");
     if (!loggedInNow && !["/auth/login", "/auth/signup", "/shop"].includes(dest)) {
       dest = `/auth/login?redirect=${encodeURIComponent(dest)}`;
@@ -116,7 +118,7 @@ export default function CouponBannerStrip() {
       dest = "/preconfigured-combo-kit";
     }
 
-    const benefit = formatOfferBenefit(b);
+    const benefit = formatOfferBenefit(b, t);
     const endDateStr = b.end_date
       ? new Date(b.end_date).toLocaleDateString("en-IN", {
           day: "2-digit",
@@ -128,9 +130,9 @@ export default function CouponBannerStrip() {
       b.banner_description?.trim() ||
       `${
         b.min_order_value > 0
-          ? `Min order ₹${Number(b.min_order_value).toLocaleString("en-IN")} • `
+          ? t("cbs_min_order_prefix", { amt: Number(b.min_order_value).toLocaleString("en-IN") })
           : ""
-      }${endDateStr ? `Valid till ${endDateStr}` : "Limited Period Solar Offer"}`;
+      }${endDateStr ? t("cbs_valid_till", { date: endDateStr }) : t("cbs_limited_offer")}`;
 
     return (
       <div
@@ -162,7 +164,7 @@ export default function CouponBannerStrip() {
 
           <div className="flex items-center gap-1.5">
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/20 border border-white/40 text-[9px] font-extrabold uppercase tracking-wider text-white">
-              <FiZap size={9} className="animate-pulse" /> Coupon
+              <FiZap size={9} className="animate-pulse" /> {t("cbs_coupon_badge")}
             </span>
           </div>
 
@@ -199,7 +201,7 @@ export default function CouponBannerStrip() {
           <div className="min-w-0 space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#172554]/85 text-amber-100 border border-white/20 text-[9px] font-extrabold uppercase tracking-wider">
-                <FiTag size={9} /> Live Offer
+                <FiTag size={9} /> {t("cbs_live_offer")}
               </span>
               <span
                 className={`${
@@ -217,7 +219,7 @@ export default function CouponBannerStrip() {
               </span>
               {endDateStr && b.banner_description?.trim() && (
                 <span className="inline-flex items-center gap-1 text-[10px] text-amber-50 font-bold bg-black/15 px-2 py-0.5 rounded-full whitespace-nowrap">
-                  <FiClock size={10} /> Till {endDateStr}
+                  <FiClock size={10} /> {t("cbs_till_short", { date: endDateStr })}
                 </span>
               )}
             </div>
@@ -227,13 +229,13 @@ export default function CouponBannerStrip() {
                 <button
                   type="button"
                   onClick={(e) => handleCopyCode(e, b.coupon_code, b._id)}
-                  title="Click to copy coupon code"
+                  title={t("cbs_copy_title")}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white text-[#c96a08] border border-dashed border-[#c96a08] text-[11px] font-mono font-black tracking-widest shadow-xs hover:bg-amber-50 transition cursor-pointer"
                 >
                   <span>{b.coupon_code}</span>
                   {copiedId === b._id ? (
                     <span className="inline-flex items-center gap-0.5 text-[10px] font-sans font-bold text-emerald-700">
-                      <FiCheck size={11} /> Copied
+                      <FiCheck size={11} /> {t("cbs_copied")}
                     </span>
                   ) : (
                     <FiCopy size={11} className="opacity-75" />
@@ -264,18 +266,18 @@ export default function CouponBannerStrip() {
         <div className="flex items-center justify-between mb-2 px-1">
           <div className="inline-flex items-center gap-1.5 text-xs font-black text-[#c96a08] dark:text-[#f9a94b] uppercase tracking-wider">
             <FiTag size={13} />
-            <span>{banners.length} Active Coupon Offers</span>
+            <span>{t("cbs_active_offers_count", { count: banners.length })}</span>
           </div>
           {isScrollable && (
             <div className="flex items-center gap-1.5">
               <span className="hidden sm:inline text-[11px] font-semibold text-text-secondary mr-1">
-                Scroll for more
+                {t("cbs_scroll_more")}
               </span>
               <button
                 type="button"
                 onClick={() => handleScroll("left")}
                 disabled={!canScrollLeft}
-                aria-label="Scroll coupons left"
+                aria-label={t("cbs_scroll_left")}
                 className="w-7 h-7 rounded-full bg-surface border border-border flex items-center justify-center text-text-primary hover:border-[#f49222] hover:text-[#dd7e13] disabled:opacity-35 disabled:cursor-not-allowed shadow-xs transition cursor-pointer"
               >
                 <FiChevronLeft size={15} />
@@ -284,7 +286,7 @@ export default function CouponBannerStrip() {
                 type="button"
                 onClick={() => handleScroll("right")}
                 disabled={!canScrollRight}
-                aria-label="Scroll coupons right"
+                aria-label={t("cbs_scroll_right")}
                 className="w-7 h-7 rounded-full bg-surface border border-border flex items-center justify-center text-text-primary hover:border-[#f49222] hover:text-[#dd7e13] disabled:opacity-35 disabled:cursor-not-allowed shadow-xs transition cursor-pointer"
               >
                 <FiChevronRight size={15} />

@@ -368,7 +368,7 @@ export default function Board() {
         <Header isOpen={isOpen} setIsOpen={setIsOpen} isMobile={isMobile} />
 
         <main className="flex-1 min-w-0 p-3 sm:p-4 overflow-y-auto scrollbar-hover">
-          <Suspense fallback={<div className="p-8 text-center text-sm text-text-secondary">Loading...</div>}>
+          <Suspense fallback={<div className="p-8 text-center text-sm text-text-secondary">{t("common_loading")}</div>}>
             <Routes>
               {/* Default and Dashboard routes directly open Solar Combo Kit */}
               <Route path="/" element={<PreconfiguredComboKit />} />

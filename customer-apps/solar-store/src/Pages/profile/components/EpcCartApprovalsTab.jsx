@@ -3,8 +3,10 @@ import axiosInstance from "@/utils/axiosInstance";
 import { useNavigate } from "react-router-dom";
 import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 import { FiCheckCircle, FiXCircle, FiClock, FiArrowRight, FiEye, FiX, FiPackage } from "react-icons/fi";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 export default function EpcCartApprovalsTab() {
+  const { t } = useLanguage();
   const [approvals, setApprovals] = useState([]);
   const [loading, setLoading] = useState(true);
   const [remarksMap, setRemarksMap] = useState({});
@@ -35,18 +37,18 @@ export default function EpcCartApprovalsTab() {
   const handleReview = async (id, decision) => {
     const trimmedRemarks = String(remarksMap[id] || "").trim();
     if (decision === "rejected" && !trimmedRemarks) {
-      alert("Remarks are required when rejecting a cart request.");
+      alert(t("ca_remarks_required"));
       return;
     }
     try {
       await axiosInstance.post(`/india/v1/shop/epc/cart-approvals/${id}/review`, {
         decision,
-        remarks: trimmedRemarks || "Approved by EPC Admin",
+        remarks: trimmedRemarks || t("ca_default_approved"),
         validity_hours: validityHours,
       });
       await loadApprovals(true);
     } catch (err) {
-      alert(err.response?.data?.message || "Failed to review request");
+      alert(err.response?.data?.message || t("ca_review_failed"));
     }
   };
 
@@ -54,11 +56,11 @@ export default function EpcCartApprovalsTab() {
     <div className="space-y-4">
       <div className="bg-surface p-5 rounded-2xl border border-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-black text-text-primary">State-User Cart Approval Requests</h2>
-          <p className="text-xs text-text-secondary">Review state-user carts, verify warehouse &amp; GST, and authorize payment within configurable validity.</p>
+          <h2 className="text-lg font-black text-text-primary">{t("ca_title")}</h2>
+          <p className="text-xs text-text-secondary">{t("ca_subtitle")}</p>
         </div>
         <div className="flex items-center gap-2 text-xs">
-          <span className="font-semibold text-text-secondary">Approval Validity (hrs):</span>
+          <span className="font-semibold text-text-secondary">{t("ca_validity_hrs")}</span>
           <input
             type="number"
             min={1}
@@ -71,10 +73,10 @@ export default function EpcCartApprovalsTab() {
       </div>
 
       {loading ? (
-        <div className="p-6 text-center text-xs text-text-secondary">Loading approval requests...</div>
+        <div className="p-6 text-center text-xs text-text-secondary">{t("ca_loading")}</div>
       ) : approvals.length === 0 ? (
         <div className="p-6 text-center text-xs text-text-secondary bg-surface rounded-2xl border border-border">
-          No cart approval requests found.
+          {t("ca_empty")}
         </div>
       ) : (
         <div className="space-y-3">
@@ -86,7 +88,7 @@ export default function EpcCartApprovalsTab() {
                     {req.requested_by_name} &bull; {req.state_name} ({req.warehouse_name})
                   </h3>
                   <p className="text-xs text-text-secondary">
-                    Items: {(req.cart_snapshot || []).length} &bull; Total: &#8377;{Number(req.pricing_snapshot?.grand_total || 0).toLocaleString("en-IN")} &bull; GSTIN: {req.gst_snapshot?.gstin || "N/A"}
+                    {t("ca_items_lbl")} {(req.cart_snapshot || []).length} &bull; {t("ca_total_lbl")} &#8377;{Number(req.pricing_snapshot?.grand_total || 0).toLocaleString("en-IN")} &bull; {t("ca_gstin_lbl")} {req.gst_snapshot?.gstin || "N/A"}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -95,7 +97,7 @@ export default function EpcCartApprovalsTab() {
                     onClick={() => setInspectReq(req)}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-primary/40 bg-primary/10 text-primary dark:text-info text-xs font-bold hover:bg-primary/20 transition cursor-pointer"
                   >
-                    <FiEye size={13} /> View Cart &amp; Rates
+                    <FiEye size={13} /> {t("ca_view_cart_btn")}
                   </button>
                   <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold uppercase ${
                     req.status === "converted" ? "bg-indigo-100 text-indigo-700" :
@@ -104,7 +106,7 @@ export default function EpcCartApprovalsTab() {
                     "bg-amber-100 text-amber-700"
                   }`}>
                     {req.status === "converted" || req.status === "approved" ? <FiCheckCircle size={12} /> : req.status === "rejected" ? <FiXCircle size={12} /> : <FiClock size={12} />}
-                    {req.status === "converted" ? "Payment Done" : req.status}
+                    {req.status === "converted" ? t("ca_st_payment_done") : req.status}
                   </span>
                 </div>
               </div>
@@ -112,35 +114,35 @@ export default function EpcCartApprovalsTab() {
               {req.status === "pending" && (
                 <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-border">
                   <input
-                    placeholder="Approval / rejection remarks..."
+                    placeholder={t("ca_remarks_ph")}
                     value={remarksMap[req._id] || ""}
                     onChange={(e) => setRemarksMap({ ...remarksMap, [req._id]: e.target.value })}
                     className="flex-1 px-3 py-1.5 rounded-xl border border-border bg-background text-xs"
                   />
                   <button type="button" onClick={() => handleReview(req._id, "approved")} className="px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold cursor-pointer">
-                    Approve for Payment
+                    {t("ca_approve_btn")}
                   </button>
                   <button type="button" onClick={() => handleReview(req._id, "rejected")} className="px-3.5 py-1.5 rounded-xl bg-red-600 text-white text-xs font-bold cursor-pointer">
-                    Reject
+                    {t("ca_reject_btn")}
                   </button>
                 </div>
               )}
 
               {req.status === "converted" && (() => {
                 const paidByAdmin = req.converted_by_role === "epc_admin";
-                const actorLabel = paidByAdmin ? "EPC Admin" : "Staff";
+                const actorLabel = paidByAdmin ? t("ca_epc_admin") : t("ca_staff");
                 const actorName = req.converted_by_name ? ` (${req.converted_by_name})` : "";
                 return (
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border text-xs">
                     <div className="space-y-0.5">
                       <span className="inline-flex items-center gap-1.5 font-bold text-indigo-700 dark:text-indigo-300">
                         <FiCheckCircle size={13} />
-                        Checkout &amp; payment completed by {actorLabel}{actorName}
-                        {req.converted_order_number ? ` • Order #${req.converted_order_number}` : ""}
+                        {t("ca_checkout_done_by", { actor: `${actorLabel}${actorName}` })}
+                        {req.converted_order_number ? t("ca_order_hash", { num: req.converted_order_number }) : ""}
                       </span>
                       {req.converted_at && (
                         <div className="text-[11px] text-text-muted">
-                          Completed on: {new Date(req.converted_at).toLocaleString("en-IN")}
+                          {t("ca_completed_on", { date: new Date(req.converted_at).toLocaleString("en-IN") })}
                         </div>
                       )}
                     </div>
@@ -150,7 +152,7 @@ export default function EpcCartApprovalsTab() {
                       className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-300 text-xs font-bold cursor-not-allowed opacity-80"
                     >
                       <FiCheckCircle size={12} />
-                      {paidByAdmin ? "Payment Done by EPC Admin" : "Payment Done by Staff"}
+                      {paidByAdmin ? t("ca_done_by_admin") : t("ca_done_by_staff")}
                     </button>
                   </div>
                 );
@@ -162,8 +164,8 @@ export default function EpcCartApprovalsTab() {
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border text-xs">
                     <span className={isExpired ? "text-red-600 font-semibold" : "text-text-secondary"}>
                       {isExpired
-                        ? `Expired on: ${new Date(req.expires_at).toLocaleString()}`
-                        : `Valid until: ${req.expires_at ? new Date(req.expires_at).toLocaleString() : "—"}`}
+                        ? t("ca_expired_on", { date: new Date(req.expires_at).toLocaleString() })
+                        : t("ca_valid_until", { date: req.expires_at ? new Date(req.expires_at).toLocaleString() : "—" })}
                     </span>
                     {isExpired ? (
                       <button
@@ -171,7 +173,7 @@ export default function EpcCartApprovalsTab() {
                         disabled
                         className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-300 text-xs font-bold cursor-not-allowed opacity-80"
                       >
-                        Approval Expired
+                        {t("ca_approval_expired")}
                       </button>
                     ) : (
                       <button
@@ -179,7 +181,7 @@ export default function EpcCartApprovalsTab() {
                         onClick={() => navigate(`/checkout?approval_id=${req._id}`)}
                         className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl bg-primary text-white text-xs font-bold cursor-pointer"
                       >
-                        Proceed to Payment <FiArrowRight size={12} />
+                        {t("ca_proceed_pay")} <FiArrowRight size={12} />
                       </button>
                     )}
                   </div>
@@ -211,9 +213,9 @@ export default function EpcCartApprovalsTab() {
                     <FiPackage size={18} />
                   </div>
                   <div>
-                    <h3 className="text-base font-black text-text-primary">Cart Inspection &amp; Rate Breakdown</h3>
+                    <h3 className="text-base font-black text-text-primary">{t("ca_modal_title")}</h3>
                     <p className="text-xs text-text-secondary">
-                      Requested by <span className="font-bold text-text-primary">{inspectReq.requested_by_name}</span> &bull; {inspectReq.state_name} ({inspectReq.warehouse_name})
+                      {t("ca_requested_by")} <span className="font-bold text-text-primary">{inspectReq.requested_by_name}</span> &bull; {inspectReq.state_name} ({inspectReq.warehouse_name})
                     </p>
                   </div>
                 </div>
@@ -230,15 +232,15 @@ export default function EpcCartApprovalsTab() {
                 {/* GST & Warehouse Summary */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                   <div className="p-3 rounded-xl bg-background border border-border">
-                    <span className="text-text-muted block">Delivery State &amp; Warehouse</span>
+                    <span className="text-text-muted block">{t("ca_col_del_state_wh")}</span>
                     <span className="font-bold text-text-primary">{inspectReq.state_name} &bull; {inspectReq.warehouse_name}</span>
                   </div>
                   <div className="p-3 rounded-xl bg-background border border-border">
-                    <span className="text-text-muted block">Warehouse GSTIN</span>
+                    <span className="text-text-muted block">{t("ca_col_wh_gstin")}</span>
                     <span className="font-bold text-text-primary font-mono">{inspectReq.gst_snapshot?.gstin || "N/A"}</span>
                   </div>
                   <div className="p-3 rounded-xl bg-background border border-border">
-                    <span className="text-text-muted block">Submitted At</span>
+                    <span className="text-text-muted block">{t("ca_col_submitted_at")}</span>
                     <span className="font-bold text-text-primary">
                       {inspectReq.createdAt ? new Date(inspectReq.createdAt).toLocaleString("en-IN") : "—"}
                     </span>
@@ -250,13 +252,13 @@ export default function EpcCartApprovalsTab() {
                   <table className="w-full text-left text-xs">
                     <thead className="bg-surface-hover text-text-secondary uppercase text-[11px]">
                       <tr>
-                        <th className="px-3.5 py-2.5 font-bold">Kit / Product</th>
-                        <th className="px-3.5 py-2.5 font-bold">Tier &amp; Spec</th>
-                        <th className="px-3.5 py-2.5 font-bold text-right">Qty</th>
-                        <th className="px-3.5 py-2.5 font-bold text-right">Market Rate</th>
-                        <th className="px-3.5 py-2.5 font-bold text-right">Our Rate / Kit</th>
-                        <th className="px-3.5 py-2.5 font-bold text-right">Freight</th>
-                        <th className="px-3.5 py-2.5 font-bold text-right">Line Total</th>
+                        <th className="px-3.5 py-2.5 font-bold">{t("ca_th_kit")}</th>
+                        <th className="px-3.5 py-2.5 font-bold">{t("ca_th_tier_spec")}</th>
+                        <th className="px-3.5 py-2.5 font-bold text-right">{t("ca_th_qty")}</th>
+                        <th className="px-3.5 py-2.5 font-bold text-right">{t("ca_th_mkt_rate")}</th>
+                        <th className="px-3.5 py-2.5 font-bold text-right">{t("ca_th_our_rate")}</th>
+                        <th className="px-3.5 py-2.5 font-bold text-right">{t("ca_th_freight")}</th>
+                        <th className="px-3.5 py-2.5 font-bold text-right">{t("ca_th_line_total")}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border">
@@ -275,7 +277,7 @@ export default function EpcCartApprovalsTab() {
                               {item.systemType && <div className="text-[11px] text-text-muted">{item.systemType}</div>}
                             </td>
                             <td className="px-3.5 py-2.5 text-text-secondary">
-                              {item.productTier || "Standard"}{cap ? ` • ${cap} kW` : ""}
+                              {item.productTier || t("ca_std_tier")}{cap ? ` • ${cap} kW` : ""}
                             </td>
                             <td className="px-3.5 py-2.5 text-right font-bold text-text-primary">{qty}</td>
                             <td className="px-3.5 py-2.5 text-right text-text-muted line-through">
@@ -285,7 +287,7 @@ export default function EpcCartApprovalsTab() {
                               &#8377;{unitRate.toLocaleString("en-IN")}
                             </td>
                             <td className="px-3.5 py-2.5 text-right text-text-secondary">
-                              {freight > 0 ? `₹${freight.toLocaleString("en-IN")}` : "Free"}
+                              {freight > 0 ? `₹${freight.toLocaleString("en-IN")}` : t("ca_free")}
                             </td>
                             <td className="px-3.5 py-2.5 text-right font-black text-text-primary">
                               &#8377;{lineTotal.toLocaleString("en-IN")}
@@ -302,25 +304,25 @@ export default function EpcCartApprovalsTab() {
                   <div className="flex flex-wrap gap-5">
                     {ps.subtotal_excl_gst > 0 && (
                       <div>
-                        <span className="text-text-muted block">Subtotal (Excl. GST)</span>
+                        <span className="text-text-muted block">{t("ca_sub_excl_gst")}</span>
                         <span className="font-bold text-text-primary">&#8377;{Number(ps.subtotal_excl_gst).toLocaleString("en-IN")}</span>
                       </div>
                     )}
                     {ps.gst_amount > 0 && (
                       <div>
-                        <span className="text-text-muted block">GST ({ps.gst_rate || 5}%)</span>
+                        <span className="text-text-muted block">{t("ca_gst_lbl", { rate: ps.gst_rate || 5 })}</span>
                         <span className="font-bold text-text-primary">&#8377;{Number(ps.gst_amount).toLocaleString("en-IN")}</span>
                       </div>
                     )}
                     {ps.total_savings > 0 && (
                       <div>
-                        <span className="text-text-muted block">Total Savings</span>
+                        <span className="text-text-muted block">{t("ca_total_savings")}</span>
                         <span className="font-bold text-emerald-600">&#8377;{Number(ps.total_savings).toLocaleString("en-IN")}</span>
                       </div>
                     )}
                   </div>
                   <div className="text-right">
-                    <span className="text-text-muted block">Grand Total (Incl. GST)</span>
+                    <span className="text-text-muted block">{t("ca_grand_total")}</span>
                     <span className="text-lg font-black text-primary dark:text-info">&#8377;{grandTotal.toLocaleString("en-IN")}</span>
                   </div>
                 </div>
@@ -331,10 +333,10 @@ export default function EpcCartApprovalsTab() {
                 <div className="px-5 py-3.5 border-t border-border bg-indigo-50/70 dark:bg-indigo-950/30 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="inline-flex items-center gap-1.5 font-bold text-indigo-700 dark:text-indigo-300">
                     <FiCheckCircle size={14} />
-                    Checkout &amp; payment completed by{" "}
-                    {inspectReq.converted_by_role === "epc_admin" ? "EPC Admin" : "Staff"}
-                    {inspectReq.converted_by_name ? ` (${inspectReq.converted_by_name})` : ""}
-                    {inspectReq.converted_order_number ? ` • Order #${inspectReq.converted_order_number}` : ""}
+                    {t("ca_checkout_done_by", {
+                      actor: `${inspectReq.converted_by_role === "epc_admin" ? t("ca_epc_admin") : t("ca_staff")}${inspectReq.converted_by_name ? ` (${inspectReq.converted_by_name})` : ""}`,
+                    })}
+                    {inspectReq.converted_order_number ? t("ca_order_hash", { num: inspectReq.converted_order_number }) : ""}
                   </span>
                   <span className="text-[11px] text-text-muted">
                     {inspectReq.converted_at ? new Date(inspectReq.converted_at).toLocaleString("en-IN") : ""}
@@ -345,7 +347,7 @@ export default function EpcCartApprovalsTab() {
               {inspectReq.status === "pending" && (
                 <div className="px-5 py-3.5 border-t border-border bg-surface-hover/50 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                   <input
-                    placeholder="Approval / rejection remarks (required for reject)..."
+                    placeholder={t("ca_remarks_req_ph")}
                     value={remarksMap[inspectReq._id] || ""}
                     onChange={(e) => setRemarksMap({ ...remarksMap, [inspectReq._id]: e.target.value })}
                     className="flex-1 px-3 py-2 rounded-xl border border-border bg-background text-xs"
@@ -358,14 +360,14 @@ export default function EpcCartApprovalsTab() {
                     }}
                     className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
                   >
-                    Approve for Payment
+                    {t("ca_approve_btn")}
                   </button>
                   <button
                     type="button"
                     onClick={async () => {
                       const r = String(remarksMap[inspectReq._id] || "").trim();
                       if (!r) {
-                        alert("Remarks are required when rejecting a cart request.");
+                        alert(t("ca_remarks_required"));
                         return;
                       }
                       await handleReview(inspectReq._id, "rejected");
@@ -373,7 +375,7 @@ export default function EpcCartApprovalsTab() {
                     }}
                     className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold cursor-pointer"
                   >
-                    Reject
+                    {t("ca_reject_btn")}
                   </button>
                 </div>
               )}

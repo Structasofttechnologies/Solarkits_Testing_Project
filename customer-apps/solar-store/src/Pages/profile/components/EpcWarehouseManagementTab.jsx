@@ -15,6 +15,7 @@ import {
   FiShield,
 } from "react-icons/fi";
 import { validateGstStateMatch, getStateNameFromGstCode, getGstStateCodesForState } from "@/utils/gstStateCodes";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 
@@ -34,6 +35,7 @@ const EMPTY_FORM = {
 };
 
 export default function EpcWarehouseManagementTab({ statesList = [] }) {
+  const { t } = useLanguage();
   const navigate = useNavigate();
   const { user } = useSelector((state) => state.auth_slice);
   const isEpcAdmin = Boolean(user && (!user.parent_account_id || user.role === "admin" || user.role === "owner"));
@@ -61,7 +63,7 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
       }
     } catch (err) {
       if (!silent) {
-        setFeedback({ type: "error", text: err.response?.data?.message || "Failed to load warehouses." });
+        setFeedback({ type: "error", text: err.response?.data?.message || t("wh_load_err") });
       }
     } finally {
       if (!silent) setLoading(false);
@@ -207,23 +209,23 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
     if (existingStateGstin && clean.length === 15 && clean !== existingStateGstin) {
       return {
         state: "error",
-        message: `Only 1 GSTIN is allowed per state. ${selectedStateName || "This state"} already uses ${existingStateGstin}.`,
+        message: t("wh_one_gst_err", { state: selectedStateName || t("wh_this_state_fallback"), gstin: existingStateGstin }),
       };
     }
     if (clean.length === 15 && !GSTIN_REGEX.test(clean)) {
-      return { state: "error", message: "Invalid 15-character GSTIN format (e.g. 24AANCR4219C1ZL)." };
+      return { state: "error", message: t("wh_gst_invalid_fmt") };
     }
     if (clean.length >= 2) {
       const detectedState = getStateNameFromGstCode(clean.slice(0, 2));
       if (clean.length < 15) {
         return {
           state: "info",
-          message: detectedState ? `Detected GST State: ${detectedState} (${clean.slice(0, 2)}) — ${15 - clean.length} chars left` : `${15 - clean.length} chars left`,
+          message: detectedState ? t("wh_gst_detected", { state: detectedState, code: clean.slice(0, 2), left: 15 - clean.length }) : t("wh_gst_chars_left", { left: 15 - clean.length }),
         };
       }
       return {
         state: "valid",
-        message: detectedState ? `Valid GSTIN for ${detectedState} (Code ${clean.slice(0, 2)})` : "Valid 15-character GSTIN",
+        message: detectedState ? t("wh_gst_valid_for", { state: detectedState, code: clean.slice(0, 2) }) : t("wh_gst_valid_generic"),
       };
     }
     return { state: "info", message: "" };
@@ -235,13 +237,13 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
     if (isStateMissingVerifiedGst) {
       setFeedback({
         type: "error",
-        text: `To add a warehouse in ${selectedStateName || "the selected state"}, please add and verify your GSTIN for this state first.`,
+        text: t("wh_missing_gst_err", { state: selectedStateName || t("wh_selected_state_fallback") }),
       });
       return;
     }
     const cleanGstin = String(form.gstin || "").trim().toUpperCase();
     if (!cleanGstin || !GSTIN_REGEX.test(cleanGstin)) {
-      setFeedback({ type: "error", text: "Please enter a valid 15-character GSTIN (e.g. 24AANCR4219C1ZL)." });
+      setFeedback({ type: "error", text: t("wh_invalid_gst_err") });
       return;
     }
     if (selectedStateName) {
@@ -254,7 +256,7 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
     if (existingStateGstin && cleanGstin !== existingStateGstin) {
       setFeedback({
         type: "error",
-        text: `Only 1 GSTIN is allowed per state. ${selectedStateName || "This state"} already uses GSTIN ${existingStateGstin}.`,
+        text: t("wh_one_gst_err", { state: selectedStateName || t("wh_this_state_fallback"), gstin: existingStateGstin }),
       });
       return;
     }
@@ -264,13 +266,13 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
       const res = editingId
         ? await axiosInstance.put(`/india/v1/shop/epc/warehouses/${editingId}`, payload)
         : await axiosInstance.post("/india/v1/shop/epc/warehouses", payload);
-      setFeedback({ type: "success", text: res.data?.message || "Warehouse saved." });
+      setFeedback({ type: "success", text: res.data?.message || t("wh_saved_msg") });
       setShowForm(false);
       setEditingId(null);
       setForm(EMPTY_FORM);
       await loadWarehouses(true);
     } catch (err) {
-      setFeedback({ type: "error", text: err.response?.data?.message || "Failed to save warehouse." });
+      setFeedback({ type: "error", text: err.response?.data?.message || t("wh_save_err") });
     } finally {
       setSaving(false);
     }
@@ -300,7 +302,7 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
       await axiosInstance.patch(`/india/v1/shop/epc/warehouses/${id}/set-default`);
       await loadWarehouses(true);
     } catch (err) {
-      setFeedback({ type: "error", text: err.response?.data?.message || "Failed to set default." });
+      setFeedback({ type: "error", text: err.response?.data?.message || t("wh_default_err") });
     }
   };
 
@@ -309,16 +311,16 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
       await axiosInstance.delete(`/india/v1/shop/epc/warehouses/${id}`);
       await loadWarehouses(true);
     } catch (err) {
-      setFeedback({ type: "error", text: err.response?.data?.message || "Failed to remove warehouse." });
+      setFeedback({ type: "error", text: err.response?.data?.message || t("wh_delete_err") });
     }
   };
 
   const gstBadge = (status) => {
     if (status === "verified")
-      return <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-700"><FiCheckCircle size={11} /> Approved</span>;
+      return <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-700"><FiCheckCircle size={11} /> {t("wh_st_approved")}</span>;
     if (status === "rejected" || status === "correction_requested")
-      return <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-700"><FiAlertCircle size={11} /> Pending (Rejected — Update &amp; Resubmit)</span>;
-    return <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-700"><FiClock size={11} /> Pending Verification</span>;
+      return <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-700"><FiAlertCircle size={11} /> {t("wh_st_rejected_pending")}</span>;
+    return <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-700"><FiClock size={11} /> {t("wh_st_pending")}</span>;
   };
 
   return (
@@ -326,10 +328,10 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-surface p-5 rounded-2xl border border-border">
         <div>
           <h2 className="text-lg font-black text-text-primary flex items-center gap-2">
-            <FiMapPin className="text-primary" /> EPC Multi-State Warehouse Management
+            <FiMapPin className="text-primary" /> {t("wh_title")}
           </h2>
           <p className="text-xs text-text-secondary mt-0.5">
-            Register warehouses across states with GST verification. Only verified &amp; active warehouses appear during state-wise checkout.
+            {t("wh_subtitle")}
           </p>
         </div>
         {isEpcAdmin && (
@@ -342,7 +344,7 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
             }}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold cursor-pointer"
           >
-            <FiPlus size={14} /> {showForm ? "Close Form" : "Add Warehouse"}
+            <FiPlus size={14} /> {showForm ? t("wh_close_form") : t("wh_add_wh")}
           </button>
         )}
       </div>
@@ -361,10 +363,10 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
                 <FiAlertCircle className="text-amber-600 shrink-0 mt-0.5" size={16} />
                 <div>
                   <p className="font-bold">
-                    Verified GSTIN Required for {selectedStateName}
+                    {t("wh_missing_gst_title", { state: selectedStateName })}
                   </p>
                   <p className="mt-0.5">
-                    To add a warehouse in this district/state, please add and verify your GSTIN for <strong>{selectedStateName}</strong> first.
+                    {t("wh_missing_gst_desc", { state: selectedStateName })}
                   </p>
                 </div>
               </div>
@@ -373,12 +375,12 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
                 onClick={() => navigate("/profile?tab=states")}
                 className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs cursor-pointer shrink-0"
               >
-                Add &amp; Verify State GSTIN →
+                {t("wh_verify_gst_btn")}
               </button>
             </div>
           )}
-          <input required placeholder="Warehouse Name *" value={form.warehouse_name} onChange={(e) => setForm({ ...form, warehouse_name: e.target.value })} className="px-3 py-2 rounded-xl border border-border text-xs bg-background" />
-          <input placeholder="Country" value={form.country} onChange={(e) => setForm({ ...form, country: e.target.value })} className="px-3 py-2 rounded-xl border border-border text-xs bg-background" />
+          <input required placeholder={t("wh_ph_name")} value={form.warehouse_name} onChange={(e) => setForm({ ...form, warehouse_name: e.target.value })} className="px-3 py-2 rounded-xl border border-border text-xs bg-background" />
+          <input placeholder={t("wh_ph_country")} value={form.country} onChange={(e) => setForm({ ...form, country: e.target.value })} className="px-3 py-2 rounded-xl border border-border text-xs bg-background" />
           <select
             required
             value={form.state_id}
@@ -414,7 +416,7 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
             }}
             className="px-3 py-2 rounded-xl border border-border text-xs bg-background"
           >
-            <option value="">Select State *</option>
+            <option value="">{t("wh_sel_state")}</option>
             {localStates.map((s) => (
               <option key={s._id || s.id} value={s._id || s.id}>{s.name}</option>
             ))}
@@ -433,7 +435,7 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
             }}
             className="px-3 py-2 rounded-xl border border-border text-xs bg-background"
           >
-            <option value="">Select District</option>
+            <option value="">{t("wh_sel_district")}</option>
             {districts.map((d) => (
               <option key={d._id || d.id} value={d._id || d.id}>{d.name}</option>
             ))}
@@ -441,7 +443,7 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
           <input
             required
             list="warehouse-district-cities"
-            placeholder="City / Town *"
+            placeholder={t("wh_ph_city")}
             value={form.city}
             onChange={(e) => {
               const val = e.target.value;
@@ -472,7 +474,7 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
             <input
               required
               list="warehouse-district-pincodes"
-              placeholder="PIN Code *"
+              placeholder={t("wh_ph_pincode")}
               value={form.pincode}
               onChange={(e) => {
                 const pinVal = e.target.value.replace(/\D/g, "").slice(0, 6);
@@ -519,12 +521,12 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
               </>
             )}
           </div>
-          <input required placeholder="Full Warehouse Address *" value={form.full_address} onChange={(e) => setForm({ ...form, full_address: e.target.value })} className="md:col-span-2 px-3 py-2 rounded-xl border border-border text-xs bg-background" />
+          <input required placeholder={t("wh_ph_address")} value={form.full_address} onChange={(e) => setForm({ ...form, full_address: e.target.value })} className="md:col-span-2 px-3 py-2 rounded-xl border border-border text-xs bg-background" />
           <div className="space-y-1">
             <input
               required
               maxLength={15}
-              placeholder="GSTIN (15-digit) *"
+              placeholder={t("wh_ph_gstin")}
               value={form.gstin}
               onChange={(e) => setForm({ ...form, gstin: e.target.value.toUpperCase().replace(/[^0-9A-Z]/g, "").slice(0, 15) })}
               className={`w-full px-3 py-2 rounded-xl border text-xs bg-background uppercase ${
@@ -567,7 +569,7 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
               }}
               className="md:col-span-3 px-3 py-2 rounded-xl border border-primary/30 text-xs bg-primary/5 font-semibold"
             >
-              <option value="">Assign Staff from Team (Optional — auto-fills Contact Person)</option>
+              <option value="">{t("wh_assign_staff")}</option>
               {teamUsers.map((u) => (
                 <option key={u._id || u.id} value={u._id || u.id}>
                   {u.name} ({u.role || "staff"}) {u.whatsapp ? `— ${u.whatsapp}` : ""}
@@ -575,26 +577,26 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
               ))}
             </select>
           )}
-          <input required placeholder="Contact Person *" value={form.contact_person} onChange={(e) => setForm({ ...form, contact_person: e.target.value })} className="px-3 py-2 rounded-xl border border-border text-xs bg-background" />
-          <input required placeholder="Mobile Number *" value={form.mobile} onChange={(e) => setForm({ ...form, mobile: e.target.value })} className="px-3 py-2 rounded-xl border border-border text-xs bg-background" />
-          <input type="email" placeholder="Warehouse Email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="px-3 py-2 rounded-xl border border-border text-xs bg-background" />
+          <input required placeholder={t("wh_ph_contact")} value={form.contact_person} onChange={(e) => setForm({ ...form, contact_person: e.target.value })} className="px-3 py-2 rounded-xl border border-border text-xs bg-background" />
+          <input required placeholder={t("wh_ph_mobile")} value={form.mobile} onChange={(e) => setForm({ ...form, mobile: e.target.value })} className="px-3 py-2 rounded-xl border border-border text-xs bg-background" />
+          <input type="email" placeholder={t("wh_ph_email")} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="px-3 py-2 rounded-xl border border-border text-xs bg-background" />
           <label className="flex items-center gap-2 text-xs font-semibold text-text-primary md:col-span-2">
             <input type="checkbox" checked={form.is_default} onChange={(e) => setForm({ ...form, is_default: e.target.checked })} />
-            Mark as Default Preferred Warehouse
+            {t("wh_mark_default")}
           </label>
           <div className="flex justify-end gap-2">
             <button type="submit" disabled={saving} className="px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold cursor-pointer">
-              {saving ? "Saving..." : editingId ? "Update & Re-verify" : "Submit for Approval"}
+              {saving ? t("wh_saving") : editingId ? t("wh_update_reverify") : t("wh_submit_approval")}
             </button>
           </div>
         </form>
       )}
 
       {loading ? (
-        <div className="p-6 text-center text-xs text-text-secondary">Loading warehouses...</div>
+        <div className="p-6 text-center text-xs text-text-secondary">{t("wh_loading")}</div>
       ) : warehouses.length === 0 ? (
         <div className="p-6 text-center text-xs text-text-secondary bg-surface rounded-2xl border border-border">
-          No warehouses registered yet. Click &ldquo;Add Warehouse&rdquo; to add your first state warehouse.
+          {t("wh_empty")}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -606,7 +608,7 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
                     <h3 className="text-sm font-black text-text-primary">{wh.warehouse_name}</h3>
                     {wh.is_default && (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-primary/10 text-primary">
-                        <FiStar size={10} /> Default
+                        <FiStar size={10} /> {t("wh_default_badge")}
                       </span>
                     )}
                   </div>
@@ -616,30 +618,30 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
               </div>
               <p className="text-xs text-text-secondary">{wh.full_address}</p>
               <div className="flex flex-wrap gap-3 text-[11px] text-text-secondary pt-1">
-                <span><strong>GSTIN:</strong> {wh.gstin || "Not provided"}</span>
-                <span><strong>In-charge:</strong> {wh.contact_person} ({wh.mobile})</span>
-                <span><strong>Status:</strong> {wh.status}</span>
+                <span><strong>{t("wh_gstin_lbl")}</strong> {wh.gstin || t("wh_not_provided")}</span>
+                <span><strong>{t("wh_incharge_lbl")}</strong> {wh.contact_person} ({wh.mobile})</span>
+                <span><strong>{t("wh_status_lbl")}</strong> {wh.status}</span>
               </div>
               {wh.gst_verification_remarks && (
-                <p className="text-[11px] text-amber-700 bg-amber-50 px-2.5 py-1 rounded-lg">Note: {wh.gst_verification_remarks}</p>
+                <p className="text-[11px] text-amber-700 bg-amber-50 px-2.5 py-1 rounded-lg">{t("wh_note_prefix", { text: wh.gst_verification_remarks })}</p>
               )}
               <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-border">
                 {isEpcAdmin && !wh.is_default && (
                   <button type="button" onClick={() => handleSetDefault(wh._id)} className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-surface-hover text-text-primary cursor-pointer">
-                    Set Default
+                    {t("wh_set_default")}
                   </button>
                 )}
                 {isEpcAdmin && (
                   <button type="button" onClick={() => handleEdit(wh)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-surface-hover text-text-primary cursor-pointer">
-                    <FiEdit2 size={11} /> Edit
+                    <FiEdit2 size={11} /> {t("wh_edit_btn")}
                   </button>
                 )}
                 <button type="button" onClick={() => setHistoryModal(wh)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-surface-hover text-primary cursor-pointer">
-                  <FiShield size={11} /> GST History
+                  <FiShield size={11} /> {t("wh_gst_history_btn")}
                 </button>
                 {isEpcAdmin && (
                   <button type="button" onClick={() => handleDelete(wh._id)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-red-600 hover:bg-red-50 cursor-pointer ml-auto">
-                    <FiTrash2 size={11} /> Remove
+                    <FiTrash2 size={11} /> {t("wh_remove_btn")}
                   </button>
                 )}
               </div>
@@ -652,8 +654,8 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
         <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
           <div className="bg-surface rounded-2xl max-w-lg w-full p-5 border border-border space-y-3">
             <div className="flex justify-between items-center">
-              <h3 className="text-sm font-black">GST Verification History — {historyModal.warehouse_name}</h3>
-              <button type="button" onClick={() => setHistoryModal(null)} className="text-xs font-bold text-text-secondary cursor-pointer">Close</button>
+              <h3 className="text-sm font-black">{t("wh_history_title", { name: historyModal.warehouse_name })}</h3>
+              <button type="button" onClick={() => setHistoryModal(null)} className="text-xs font-bold text-text-secondary cursor-pointer">{t("wh_close_btn")}</button>
             </div>
             <div className="space-y-2 max-h-64 overflow-y-auto">
               {(historyModal.gst_verification_history || []).map((h, i) => (
@@ -663,7 +665,7 @@ export default function EpcWarehouseManagementTab({ statesList = [] }) {
                     <span className="text-text-secondary">{new Date(h.verified_at).toLocaleString()}</span>
                   </div>
                   <p className="text-text-secondary mt-0.5">{h.remarks}</p>
-                  <p className="text-[11px] text-text-muted mt-0.5">By: {h.verified_by} • GSTIN: {h.gstin_snapshot || "—"}</p>
+                  <p className="text-[11px] text-text-muted mt-0.5">{t("wh_by_prefix", { who: h.verified_by, gstin: h.gstin_snapshot || "—" })}</p>
                 </div>
               ))}
             </div>

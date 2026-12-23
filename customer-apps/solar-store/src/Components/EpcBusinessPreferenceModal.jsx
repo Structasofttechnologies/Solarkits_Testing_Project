@@ -24,6 +24,7 @@ import {
   FaBoxes
 } from "react-icons/fa";
 import { setAlert } from "../features/alert.slice";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 const getIndustryIcon = (name = "") => {
   const n = name.toLowerCase();
@@ -37,6 +38,7 @@ const getIndustryIcon = (name = "") => {
 };
 
 export default function EpcBusinessPreferenceModal({ isOpen, onClose, onSubmitted }) {
+  const { t } = useLanguage();
   const dispatch = useDispatch();
   const { user } = useSelector((state) => state.auth_slice);
   const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
@@ -191,7 +193,7 @@ export default function EpcBusinessPreferenceModal({ isOpen, onClose, onSubmitte
         dispatch(
           setAlert({
             type: "success",
-            message: "Thank you! Your solar business industry & project preferences have been saved."
+            message: t("pref_modal_save_success")
           })
         );
         if (onSubmitted) onSubmitted();
@@ -203,7 +205,7 @@ export default function EpcBusinessPreferenceModal({ isOpen, onClose, onSubmitte
       dispatch(
         setAlert({
           type: "error",
-          message: err.response?.data?.message || "Failed to save preferences. Please try again."
+          message: err.response?.data?.message || t("pref_modal_save_err")
         })
       );
     } finally {
@@ -223,7 +225,7 @@ export default function EpcBusinessPreferenceModal({ isOpen, onClose, onSubmitte
       dispatch(
         setAlert({
           type: "info",
-          message: "Preferences skipped. You can configure your business verticals anytime from your account profile."
+          message: t("pref_skip_msg")
         })
       );
       if (onClose) onClose();
@@ -253,20 +255,20 @@ export default function EpcBusinessPreferenceModal({ isOpen, onClose, onSubmitte
             <div className="space-y-1">
               <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/20 border border-blue-400/40 text-[11px] font-bold text-blue-200 uppercase tracking-wider">
                 <FiZap className="w-3.5 h-3.5 text-amber-400" />
-                <span>EPC Onboarding & Business Specialization</span>
+                <span>{t("pref_modal_badge")}</span>
               </div>
               <h2 className="text-xl sm:text-2xl font-black tracking-tight text-white">
-                Tell us about your solar business
+                {t("pref_modal_title")}
               </h2>
               <p className="text-xs sm:text-sm text-slate-300 max-w-3xl leading-relaxed">
-                Select the industry verticals you serve, project categories, and target sub-categories. We will curate relevant products, wholesale pricing, and verified dispatch allocations.
+                {t("pref_modal_sub")}
               </p>
             </div>
 
             <button
               onClick={handleSkip}
               className="text-slate-400 hover:text-white p-2 rounded-xl hover:bg-white/10 transition-colors cursor-pointer"
-              title="Skip for now"
+              title={t("pref_skip_title")}
             >
               <FiX className="w-5 h-5" />
             </button>
@@ -278,16 +280,16 @@ export default function EpcBusinessPreferenceModal({ isOpen, onClose, onSubmitte
           {/* ── LEFT VERTICAL COLUMN: INDUSTRY TYPES ─────────────────────── */}
           <div className="md:col-span-4 lg:col-span-3 border-r border-slate-800 bg-slate-900/90 overflow-y-auto p-3 space-y-2 flex flex-col">
             <div className="px-2 py-1.5 text-xs font-black uppercase tracking-wider text-slate-300 flex items-center justify-between">
-              <span>Industry Types</span>
+              <span>{t("pref_ind_types_lbl")}</span>
               <span className="text-[10px] bg-slate-800 text-slate-300 border border-slate-700 px-2 py-0.5 rounded font-black">
-                {industriesData.length} Roots
+                {t("pref_roots_count", { count: industriesData.length })}
               </span>
             </div>
 
             {loading ? (
               <div className="py-8 text-center space-y-2">
                 <div className="w-6 h-6 border-2 border-blue-500 border-t-transparent rounded-full animate-spin mx-auto" />
-                <span className="text-xs text-slate-400">Loading industries...</span>
+                <span className="text-xs text-slate-400">{t("pref_loading_inds")}</span>
               </div>
             ) : (
               industriesData.map((ind) => {
@@ -329,7 +331,7 @@ export default function EpcBusinessPreferenceModal({ isOpen, onClose, onSubmitte
                             isActive ? "text-blue-100" : "text-slate-400"
                           }`}
                         >
-                          {ind.categories?.length || 0} Categories
+                          {t("pref_cats_count", { count: ind.categories?.length || 0 })}
                         </span>
                       </div>
                     </div>
@@ -363,7 +365,7 @@ export default function EpcBusinessPreferenceModal({ isOpen, onClose, onSubmitte
                             ? "border-2 border-white/60 text-transparent"
                             : "border-2 border-slate-400 text-transparent hover:border-blue-400 bg-slate-900/80"
                         }`}
-                        title="Toggle entire industry"
+                        title={t("pref_toggle_ind_title")}
                       >
                         <FiCheck className="w-3.5 h-3.5 stroke-[3]" />
                       </button>
@@ -379,7 +381,7 @@ export default function EpcBusinessPreferenceModal({ isOpen, onClose, onSubmitte
             {loading ? (
               <div className="py-20 text-center space-y-3">
                 <div className="w-10 h-10 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mx-auto" />
-                <p className="text-xs text-slate-400 font-semibold">Loading product configurations...</p>
+                <p className="text-xs text-slate-400 font-semibold">{t("pref_loading_cfg")}</p>
               </div>
             ) : activeIndustry ? (
               <div className="space-y-6">
@@ -391,10 +393,10 @@ export default function EpcBusinessPreferenceModal({ isOpen, onClose, onSubmitte
                     </div>
                     <div>
                       <h3 className="text-base sm:text-lg font-black text-white leading-tight">
-                        {activeIndustry.name} – Project Categories & Sub-Categories
+                        {activeIndustry.name} {t("pref_modal_cat_head")}
                       </h3>
                       <p className="text-xs text-slate-300 mt-0.5 font-medium">
-                        Select the project categories and specific sub-types your EPC team undertakes.
+                        {t("pref_modal_cat_sub")}
                       </p>
                     </div>
                   </div>
@@ -405,8 +407,8 @@ export default function EpcBusinessPreferenceModal({ isOpen, onClose, onSubmitte
                     className="px-3 py-1.5 rounded-xl text-xs font-black text-blue-400 hover:text-white bg-blue-500/10 hover:bg-blue-600 border border-blue-500/40 transition-all cursor-pointer shrink-0"
                   >
                     {selectedIndustryIds.includes(activeIndustry.id)
-                      ? "Deselect All in Industry"
-                      : "Select All in Industry"}
+                      ? t("pref_modal_deselect_ind")
+                      : t("pref_modal_select_ind")}
                   </button>
                 </div>
 
@@ -414,7 +416,7 @@ export default function EpcBusinessPreferenceModal({ isOpen, onClose, onSubmitte
                 <div className="space-y-5">
                   {(!activeIndustry.categories || activeIndustry.categories.length === 0) ? (
                     <div className="p-8 text-center text-xs text-slate-400 bg-slate-900 rounded-2xl border border-dashed border-slate-800">
-                      No project categories configured under this industry yet.
+                      {t("pref_modal_no_cats")}
                     </div>
                   ) : (
                     activeIndustry.categories.map((cat) => {
@@ -439,11 +441,11 @@ export default function EpcBusinessPreferenceModal({ isOpen, onClose, onSubmitte
                         >
                           {/* 3-Tier Hierarchy Indicator */}
                           <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-xs font-bold text-slate-200 flex-wrap">
-                            <span className="text-blue-400 font-black">Industry: {activeIndustry.name}</span>
+                            <span className="text-blue-400 font-black">{t("pref_ind_prefix", { name: activeIndustry.name })}</span>
                             <span className="text-slate-500 font-black">→</span>
-                            <span className="text-amber-400 font-black">Category: {cat.name}</span>
+                            <span className="text-amber-400 font-black">{t("pref_cat_prefix", { name: cat.name })}</span>
                             <span className="text-slate-500 font-black">→</span>
-                            <span className="text-purple-300 font-black">Sub-Categories ({subcats.length})</span>
+                            <span className="text-purple-300 font-black">{t("pref_subcats_prefix", { count: subcats.length })}</span>
                           </div>
 
                           {/* Project Category Header */}
@@ -457,7 +459,7 @@ export default function EpcBusinessPreferenceModal({ isOpen, onClose, onSubmitte
                                   {cat.name}
                                 </h4>
                                 <span className="text-xs font-semibold text-slate-400">
-                                  {subcats.length} Sub-Categories Available
+                                  {t("pref_subcats_avail", { count: subcats.length })}
                                 </span>
                               </div>
                             </div>
@@ -471,7 +473,7 @@ export default function EpcBusinessPreferenceModal({ isOpen, onClose, onSubmitte
                                   : "bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-600 hover:border-blue-400 hover:text-white"
                               }`}
                             >
-                              {allSubSelected ? "Deselect All" : "Select All"}
+                              {allSubSelected ? t("pref_deselect_all") : t("pref_select_all")}
                             </button>
                           </div>
 
@@ -518,7 +520,7 @@ export default function EpcBusinessPreferenceModal({ isOpen, onClose, onSubmitte
                             </div>
                           ) : (
                             <p className="text-xs text-slate-400 italic">
-                              Direct category with no sub-classifications. Click "Select All" to include this category.
+                              {t("pref_direct_cat_modal")}
                             </p>
                           )}
 
@@ -526,7 +528,7 @@ export default function EpcBusinessPreferenceModal({ isOpen, onClose, onSubmitte
                           {(cat.kits || []).length > 0 && (
                             <div className="pt-3 border-t border-slate-800/80 space-y-2">
                               <div className="text-[11px] font-black uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
-                                <FaBoxes /> Solar Kits ({cat.kits.length})
+                                <FaBoxes /> {t("pref_solar_kits_count", { count: cat.kits.length })}
                               </div>
                               <div className="flex flex-wrap gap-2">
                                 {cat.kits.map((kit) => {
@@ -569,13 +571,13 @@ export default function EpcBusinessPreferenceModal({ isOpen, onClose, onSubmitte
               disabled={submitting}
               className="px-4 py-2 text-xs font-bold text-slate-400 hover:text-white hover:bg-slate-800 rounded-xl cursor-pointer transition-colors"
             >
-              Skip for Now
+              {t("pref_skip_btn")}
             </button>
           </div>
 
           <div className="flex items-center gap-3">
             <span className="text-xs font-black text-slate-200 bg-slate-800 border border-slate-700 px-3 py-1.5 rounded-xl hidden sm:inline-block">
-              {selectedSubcategoryIds.length} Sub-Categories · {selectedKitIds.length} Kits
+              {t("pref_summary_pill", { subCount: selectedSubcategoryIds.length, kitCount: selectedKitIds.length })}
             </span>
             <button
               type="button"
@@ -586,11 +588,11 @@ export default function EpcBusinessPreferenceModal({ isOpen, onClose, onSubmitte
               {submitting ? (
                 <>
                   <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                  <span>Saving Preferences...</span>
+                  <span>{t("pref_saving_btn")}</span>
                 </>
               ) : (
                 <>
-                  <span>Save Business Preferences & Enter Store</span>
+                  <span>{t("pref_submit_enter_btn")}</span>
                   <FiArrowRight className="w-4 h-4" />
                 </>
               )}

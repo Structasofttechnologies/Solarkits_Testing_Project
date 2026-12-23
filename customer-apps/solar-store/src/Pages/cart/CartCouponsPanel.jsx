@@ -1,10 +1,12 @@
 import { useMemo } from "react";
 import { FiTag, FiClock, FiGift, FiArrowRight } from "react-icons/fi";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 export default function CartCouponsPanel({
   activeOffers = [],
   cart = []
 }) {
+  const { t } = useLanguage();
   const cartKitIds = useMemo(
     () => new Set(cart.map((it) => String(it.kit_id || it.id || "")).filter(Boolean)),
     [cart]
@@ -56,23 +58,23 @@ export default function CartCouponsPanel({
           <div className="space-y-1">
             {isPersonal && !["profile_completion_coupon", "welcome_coupon"].includes(coupon.offer_type) && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-amber-500 text-white animate-pulse">
-                <FiGift size={10} /> Special Offer From SolarKits
+                <FiGift size={10} /> {t("cpn_special_solarkits")}
               </span>
             )}
             {["profile_completion_coupon", "welcome_coupon"].includes(coupon.offer_type) && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-emerald-600 text-white animate-pulse">
-                <FiGift size={10} /> Congrats! Profile Completion Coupon
+                <FiGift size={10} /> {t("cpn_profile_congrats")}
               </span>
             )}
             {coupon.offer_type === "welcome_offer" && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-blue-600 text-white">
-                <FiGift size={10} /> Welcome Offer
+                <FiGift size={10} /> {t("cpn_welcome_offer")}
               </span>
             )}
             <h4 className="font-bold text-sm text-text-primary">{coupon.offer_name}</h4>
           </div>
           <span className="px-2.5 py-1 rounded-lg text-xs font-extrabold bg-primary/10 text-primary border border-primary/20 shrink-0">
-            Save {savingsText}
+            {t("cpn_save_badge", { val: savingsText })}
           </span>
         </div>
 
@@ -83,7 +85,7 @@ export default function CartCouponsPanel({
           {coupon.end_date && (
             <span className="text-text-muted flex items-center gap-1 text-[11px]">
               <FiClock size={11} />
-              Valid till {new Date(coupon.end_date).toLocaleDateString()}
+              {t("cpn_valid_till", { date: new Date(coupon.end_date).toLocaleDateString() })}
             </span>
           )}
         </div>
@@ -92,11 +94,8 @@ export default function CartCouponsPanel({
           <FiArrowRight className="text-primary shrink-0" size={12} />
           <span>
             {isPersonal
-              ? `SolarKits sent you this coupon! Proceed to Checkout and apply `
-              : `Proceed to Checkout and apply `}
-            <strong className="font-mono text-text-primary">{coupon.coupon_code}</strong>
-            {` to save `}
-            <strong className="text-emerald-600">{savingsText}</strong>.
+              ? t("cpn_apply_personal", { code: coupon.coupon_code, savings: savingsText })
+              : t("cpn_apply_normal", { code: coupon.coupon_code, savings: savingsText })}
           </span>
         </div>
       </div>
@@ -112,14 +111,14 @@ export default function CartCouponsPanel({
               <FiTag size={16} />
             </div>
             <div>
-              <h3 className="font-bold text-sm text-text-primary">Available Offers &amp; Coupons</h3>
+              <h3 className="font-bold text-sm text-text-primary">{t("cpn_panel_title")}</h3>
               <p className="text-[10px] text-amber-600 dark:text-amber-400 font-semibold mt-0.5">
-                Only 1 coupon applies per kit type &amp; capacity per purchase.
+                {t("cpn_one_per_kit_note")}
               </p>
               <p className="text-[11px] text-text-muted">
                 {personalCoupons.length > 0
-                  ? `${personalCoupons.length} special coupon sent for your cart!`
-                  : "Apply these coupons at Checkout to save more"}
+                  ? t("cpn_personal_sent_sub", { count: personalCoupons.length })
+                  : t("cpn_default_sub")}
               </p>
             </div>
           </div>
@@ -132,7 +131,7 @@ export default function CartCouponsPanel({
 
         {personalCoupons.length === 0 && normalCoupons.length === 0 ? (
           <div className="py-6 text-center text-xs text-text-secondary bg-surface-hover/50 rounded-xl border border-dashed border-border">
-            No active coupons for your current cart items yet.
+            {t("cpn_empty")}
           </div>
         ) : (
           <div className="space-y-3 max-h-[60vh] overflow-y-auto pr-0.5">

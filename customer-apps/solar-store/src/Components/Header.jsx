@@ -492,7 +492,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
       if (currentId && newId && currentId !== newId) {
         dispatch(setAlert({
           type: "warning",
-          message: "Please check out first! Multiple state orders are not allowed at the same time."
+          message: t("header_location_conflict_msg")
         }));
         setShowLocationWarning(true);
         return;
@@ -531,17 +531,17 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
         // ignore
       }
       dispatch(setSelectedLocation({ selectedState: null, selectedDistrict: null, selectedPincode: null }));
-      dispatch(setAlert({ type: "success", message: "Logged out successfully" }));
+      dispatch(setAlert({ type: "success", message: t("header_logged_out_alert") }));
       navigate("/auth/login");
     }
   };
 
   const menuItems = [
-    { icon: <HiUser />, name: "Profile", action: () => { navigate("/profile"); } },
+    { icon: <HiUser />, name: t("nav_profile"), action: () => { navigate("/profile"); } },
     // { icon: <HiUserAdd />, name: "Create Users", action: () => { navigate("/users/create"); } },
     // { icon: <MdSettings />, name: "Settings", action: () => { navigate("/settings"); } },
     // { icon: <FaWarehouse />, name: "Add Warehouse", action: () => { navigate("/warehouse/add"); } },
-    { icon: <MdLogout />, name: "Logout", action: handleLogout },
+    { icon: <MdLogout />, name: t("nav_logout"), action: handleLogout },
   ];
 
   // Close dropdowns on outside click
@@ -670,14 +670,14 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
           <div
             onClick={() => setPincodeModalOpen(true)}
             className="flex items-center space-x-1 md:space-x-1.5 text-text-secondary cursor-pointer hover:opacity-80 min-w-0"
-            title="Click to enter Pincode"
+            title={t("header_click_enter_pin")}
           >
             <FiMapPin size={13} className="text-primary dark:text-info shrink-0" />
             <span className="hidden md:inline text-xs font-semibold uppercase tracking-wider opacity-90 shrink-0">
-              {selectedPincode ? `PIN ${selectedPincode}:` : "Location:"}
+              {selectedPincode ? t("header_pin_prefix", { pin: selectedPincode }) : t("header_location_label")}
             </span>
             <span className="md:hidden text-[11px] font-semibold truncate max-w-[95px]">
-              {selectedPincode ? `PIN ${selectedPincode}` : (selectedDistrict?.name || selectedState?.name || "Enter PIN")}
+              {selectedPincode ? t("header_pin_badge", { pin: selectedPincode }) : (selectedDistrict?.name || selectedState?.name || t("header_enter_pin"))}
             </span>
           </div>
 
@@ -696,8 +696,8 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
               }}
               options={stateOptions}
               disabled={isEpcUser && stateOptions.length <= 1}
-              placeholder="Select State"
-              searchPlaceholder="Search State..."
+              placeholder={t("header_select_state")}
+              searchPlaceholder={t("header_search_state")}
               className="w-28 xl:w-36 text-xs text-text-primary dark:text-info !"
               forceDown={true}
             />
@@ -717,8 +717,8 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
               }}
               options={districtOptions}
               disabled={!selectedState}
-              placeholder="Select District"
-              searchPlaceholder="Search District..."
+              placeholder={t("header_select_district")}
+              searchPlaceholder={t("header_search_district")}
               className="w-28 xl:w-36 text-xs text-text-primary dark:text-info !"
               forceDown={true}
             />
@@ -727,9 +727,9 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
             type="button"
             onClick={() => setPincodeModalOpen(true)}
             className="hidden md:inline-block text-[10px] font-bold px-2 py-1 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25 border border-amber-500/30 cursor-pointer shrink-0 transition-colors"
-            title="Enter 6-digit Pincode"
+            title={t("header_enter_6digit_pin")}
           >
-            {selectedPincode ? `PIN: ${selectedPincode}` : "Enter PIN"}
+            {selectedPincode ? t("header_pin_chip", { pin: selectedPincode }) : t("header_enter_pin")}
           </button>
 
           {isEpcUser && (() => {
@@ -751,17 +751,20 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
 
             if (gstCount > 0) {
               const gstSummaryTitle = gstList.length > 0
-                ? `Verified GSTINs (${gstCount}): ${gstList.map(g => `${g.gstin}${g.state_name ? ` (${g.state_name})` : ''}`).join(', ')}`
-                : 'Verified GST Contractor';
+                ? t("header_gst_verified_title", {
+                    count: gstCount,
+                    list: gstList.map(g => `${g.gstin}${g.state_name ? ` (${g.state_name})` : ''}`).join(', '),
+                  })
+                : t("header_gst_contractor_title");
               return (
                 <button
                   type="button"
                   onClick={() => navigate("/profile")}
                   className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
-                  title={`${gstSummaryTitle} — Click to view or manage GSTINs`}
+                  title={gstSummaryTitle}
                 >
-                  <span className="hidden sm:inline">GST Registered</span>
-                  <span className="sm:hidden">GST</span>
+                  <span className="hidden sm:inline">{t("header_gst_registered")}</span>
+                  <span className="sm:hidden">{t("header_gst_short")}</span>
                   <span className="px-1.5 py-0.2 rounded-full bg-emerald-600 text-white text-[9px] font-black leading-tight">
                     {gstCount}
                   </span>
@@ -775,10 +778,10 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                 type="button"
                 onClick={() => navigate("/profile")}
                 className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 hover:bg-amber-500/25 text-amber-600 dark:text-amber-300 border border-amber-500/30 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
-                title={isPendingAdmin ? "GSTIN submitted — Pending Admin Verification" : "No verified GSTIN yet — Click to submit"}
+                title={isPendingAdmin ? t("header_gst_pending_title") : t("header_gst_unverified_title")}
               >
-                <span className="hidden sm:inline">{isPendingAdmin ? "GST Pending" : "GST Unverified"}</span>
-                <span className="sm:hidden">GST</span>
+                <span className="hidden sm:inline">{isPendingAdmin ? t("header_gst_pending") : t("header_gst_unverified")}</span>
+                <span className="sm:hidden">{t("header_gst_short")}</span>
               </button>
             );
           })()}
@@ -788,10 +791,13 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
         {user?.reseller?.business_name && (
           <div
             className="hidden 2xl:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 text-[11px] font-semibold shadow-xs max-w-[210px] shrink-0"
-            title={`Attributed Franchisee Partner: ${user.reseller.business_name} (${user.reseller.commercial_mode || 'Partner'} Mode)`}
+            title={t("header_partner_title", {
+              name: user.reseller.business_name,
+              mode: user.reseller.commercial_mode || t("header_partner_mode_default"),
+            })}
           >
             <FiUsers className="text-emerald-500 shrink-0" size={12} />
-            <span className="truncate">Partner: <strong className="text-emerald-700 dark:text-emerald-300">{user.reseller.business_name}</strong></span>
+            <span className="truncate">{t("header_partner_prefix")} <strong className="text-emerald-700 dark:text-emerald-300">{user.reseller.business_name}</strong></span>
           </div>
         )}
 
@@ -831,7 +837,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
             size="md"
             onClick={toggleTheme}
             className="text-text-primary dark:text-info hover:bg-surface-hover transition-colors duration-200"
-            title={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
+            title={isDark ? t("header_switch_light") : t("header_switch_dark")}
           >
             {isDark ? <FiSun className="text-warning text-lg" /> : <FiMoon className="text-primary dark:text-info text-lg" />}
           </IconButton>
@@ -849,9 +855,9 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                   type="button"
                   onClick={() => setShowBellDropdown((prev) => !prev)}
                   className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 text-[10px] font-extrabold transition-colors cursor-pointer animate-pulse"
-                  title="Multi-State EPC Onboarding Suggestion"
+                  title={t("header_multistate_title")}
                 >
-                  <span>Multi-State Suggestion</span>
+                  <span>{t("header_multistate_badge")}</span>
                   <span className="px-1.5 py-0.2 rounded-full bg-indigo-600 text-white text-[9px] font-black">
                     {epcNotifications.pending_registered_states.length}
                   </span>
@@ -865,7 +871,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                   setShowBellDropdown((prev) => !prev);
                 }}
                 className="relative flex items-center justify-center w-9 h-9 rounded-xl hover:bg-surface-hover transition-colors text-text-primary dark:text-info cursor-pointer"
-                aria-label="Notifications and Suggestions"
+                aria-label={t("header_notifications_aria")}
               >
                 <FiBell size={19} />
                 {epcNotifications.unread_count > 0 && (
@@ -882,7 +888,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                     <div className="space-y-1.5">
                       <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
                         <FiBell size={12} />
-                        <span>Multi-State Registered EPC Suggestion</span>
+                        <span>{t("header_multistate_hover")}</span>
                       </div>
                       <p className="text-xs font-bold text-text-primary">
                         {epcNotifications.suggestions[0].title}
@@ -891,7 +897,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                         {epcNotifications.suggestions[0].message}
                       </p>
                       <p className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400">
-                        Click bell icon to view all steps & notifications →
+                        {t("header_bell_hover_hint")}
                       </p>
                     </div>
                   ) : (
@@ -913,10 +919,10 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                   <div className="px-4 py-3 border-b border-border bg-surface-hover flex items-center justify-between">
                     <span className="text-xs font-black uppercase tracking-wider text-text-primary flex items-center gap-1.5">
                       <FiBell className="text-indigo-600" />
-                      Suggestions & Notifications
+                      {t("header_notif_header")}
                     </span>
                     <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
-                      {epcNotifications.suggestions.length + epcNotifications.notifications.length} Total
+                      {t("header_notif_total", { count: epcNotifications.suggestions.length + epcNotifications.notifications.length })}
                     </span>
                   </div>
 
@@ -926,7 +932,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                       <div key={sug.id} className="p-4 bg-indigo-50/60 dark:bg-indigo-950/25 space-y-2.5">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-600 text-white">
-                            {sug.badge || "Suggestion"}
+                            {sug.badge || t("header_notif_suggestion_fallback")}
                           </span>
                         </div>
                         <div>
@@ -936,7 +942,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                         {Array.isArray(sug.steps) && sug.steps.length > 0 && (
                           <div className="bg-surface rounded-xl border border-indigo-200/70 dark:border-indigo-800/50 p-2.5 space-y-1.5">
                             <p className="text-[10px] font-black uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
-                              Steps to Activate:
+                              {t("header_notif_steps_heading")}
                             </p>
                             {sug.steps.map((st) => (
                               <div key={st.step} className="flex items-start gap-2 text-[11px] text-text-secondary">
@@ -956,7 +962,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                           }}
                           className="w-full py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-colors cursor-pointer"
                         >
-                          {sug.action_label || "Onboard State Now"}
+                          {sug.action_label || t("header_notif_onboard_cta")}
                         </button>
                       </div>
                     ))}
@@ -985,14 +991,14 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                               }}
                               className="text-[11px] font-bold text-primary hover:underline cursor-pointer pl-5"
                             >
-                              {notif.action_label || "View Details"} →
+                              {notif.action_label || t("header_notif_view_details")} →
                             </button>
                           )}
                         </div>
                       ))
                     ) : epcNotifications.suggestions.length === 0 ? (
                       <div className="p-6 text-center text-xs text-text-muted">
-                        You are all caught up! No new notifications.
+                        {t("header_notif_empty")}
                       </div>
                     ) : null}
                   </div>
@@ -1034,10 +1040,12 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                   <div className="flex items-center gap-2">
                     <FiShoppingCart className="text-primary dark:text-info" size={16} />
                     <span className="font-semibold text-sm text-text-primary">
-                      Cart
+                      {t("header_cart_title")}
                       {totalCartItems > 0 && (
                         <span className="ml-2 bg-primary dark:bg-info text-white text-[10px] font-bold rounded-full px-1.5 py-0.5">
-                          {totalCartItems} {totalCartItems === 1 ? "kit" : "kits"}
+                          {totalCartItems === 1
+                            ? t("header_cart_unit_one", { count: totalCartItems })
+                            : t("header_cart_unit_other", { count: totalCartItems })}
                         </span>
                       )}
                     </span>
@@ -1047,7 +1055,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                 {milestoneGroups.length > 1 && (
                   <div className="px-3 py-1.5 bg-amber-500/10 border-b border-amber-500/20 text-[10px] text-amber-700 dark:text-amber-300 font-semibold flex items-center gap-1.5">
                     <span>⚡</span>
-                    <span>{milestoneGroups.length} separate milestone checkout cards in cart</span>
+                    <span>{t("header_cart_milestone_banner", { count: milestoneGroups.length })}</span>
                   </div>
                 )}
 
@@ -1055,8 +1063,8 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                 {cart.length === 0 ? (
                   <div className="px-4 py-8 text-center">
                     <FiShoppingCart className="text-text-muted mx-auto mb-2 opacity-30" size={32} />
-                    <p className="text-sm text-text-muted">Your cart is empty</p>
-                    <p className="text-xs text-text-muted opacity-60 mt-1">Add solar kits to get started</p>
+                    <p className="text-sm text-text-muted">{t("header_cart_empty")}</p>
+                    <p className="text-xs text-text-muted opacity-60 mt-1">{t("header_cart_empty_hint")}</p>
                   </div>
                 ) : (
                   <>
@@ -1090,13 +1098,13 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                               </span>
                               {item.payment_milestones?.advance_percentage && (
                                 <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30">
-                                  {item.payment_milestones.advance_percentage}% Adv
+                                  {t("header_cart_adv_badge", { pct: item.payment_milestones.advance_percentage })}
                                 </span>
                               )}
                               <span className="text-[10px] text-text-muted">×{item.qty}</span>
                             </div>
                             {!item.inStock && (
-                              <span className="text-[10px] text-danger font-medium">Out of Stock</span>
+                              <span className="text-[10px] text-danger font-medium">{t("header_cart_out_of_stock")}</span>
                             )}
                           </div>
 
@@ -1131,7 +1139,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                         fullWidth
                         rightIcon={<FiChevronRight size={16} />}
                       >
-                        View Full Cart
+                        {t("header_cart_view_full")}
                       </Button>
                     </div>
                   </>
@@ -1173,13 +1181,16 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                           }`}
                         title={
                           profileComp.is_profile_complete
-                            ? "Profile 100% Complete — View Profile"
-                            : `Profile ${profileComp.completion_percent}% complete (${100 - (profileComp.completion_percent || 0)}% left) — Click to complete`
+                            ? t("header_profile_complete_title")
+                            : t("header_profile_incomplete_title", {
+                                pct: profileComp.completion_percent,
+                                left: 100 - (profileComp.completion_percent || 0),
+                              })
                         }
                       >
-                        <span>Profile {profileComp.completion_percent}%</span>
+                        <span>{t("header_profile_pct", { pct: profileComp.completion_percent })}</span>
                         {!profileComp.is_profile_complete && (
-                          <span className="opacity-80">({100 - (profileComp.completion_percent || 0)}% left)</span>
+                          <span className="opacity-80">{t("header_profile_pct_left", { left: 100 - (profileComp.completion_percent || 0) })}</span>
                         )}
                       </button>
                     )}
@@ -1191,10 +1202,10 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                           navigate("/profile?tab=cart_approvals");
                         }}
                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-red-600 text-white shadow-sm animate-pulse cursor-pointer"
-                        title={`${pendingCartApprovalsCount} pending cart approval request(s) — Click to review`}
+                        title={t("header_approval_title", { count: pendingCartApprovalsCount })}
                       >
                         <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
-                        <span>{pendingCartApprovalsCount} Approval</span>
+                        <span>{t("header_approval_badge", { count: pendingCartApprovalsCount })}</span>
                       </button>
                     )}
                   </div>
@@ -1210,18 +1221,18 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                         : "bg-blue-500/10 text-blue-600 border-blue-500/20"
                     }`}>
                     {user?.is_owner !== false && !user?.parent_account_id
-                      ? "Owner"
+                      ? t("header_role_owner")
                       : user?.role === "admin"
-                        ? "Co-Admin"
+                        ? t("header_role_co_admin")
                         : user?.role === "account"
-                          ? "Finance"
-                          : "Shopper"}
+                          ? t("header_role_finance")
+                          : t("header_role_shopper")}
                   </span>
                 </div>
                 <p className="text-xs text-text-secondary truncate">{user?.email}</p>
                 {user?.reseller?.business_name && (
                   <p className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1 mt-0.5">
-                    <FiUsers size={10} /> Partner: {user.reseller.business_name}
+                    <FiUsers size={10} /> {t("header_partner_prefix")} {user.reseller.business_name}
                   </p>
                 )}
               </div>
@@ -1250,7 +1261,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
               onClick={() => navigate("/auth/login")}
               leftIcon={<MdLogin />}
             >
-              Sign In
+              {t("header_sign_in")}
             </Button>
           )}
         </div>
@@ -1274,10 +1285,10 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                 </div>
                 <div className="space-y-2">
                   <h3 className="text-base font-extrabold text-text-primary">
-                    Location Conflict
+                    {t("header_location_conflict_title")}
                   </h3>
                   <p className="text-xs text-text-secondary leading-relaxed">
-                    Please check out first! Multiple state orders are not allowed at the same time.
+                    {t("header_location_conflict_msg")}
                   </p>
                 </div>
                 <div className="pt-2">
@@ -1285,7 +1296,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                     onClick={() => setShowLocationWarning(false)}
                     className="w-full py-2.5 px-4 bg-gradient-to-r from-warning to-amber-500 hover:from-warning-hover hover:to-amber-600 text-white text-xs font-bold rounded-xl shadow-md hover:shadow-lg transition-all duration-200 cursor-pointer"
                   >
-                    OK
+                    {t("header_ok")}
                   </button>
                 </div>
               </motion.div>
@@ -1310,28 +1321,31 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
             <div className="bg-surface border-2 border-amber-400 shadow-2xl rounded-2xl max-w-md w-full p-6 space-y-4">
               <div className="flex items-center justify-between">
                 <span className="px-2.5 py-1 rounded-full bg-amber-500 text-white text-[10px] font-extrabold uppercase tracking-wider animate-pulse">
-                  Profile Completion Reward
+                  {t("header_reward_badge")}
                 </span>
                 <span className="text-xs font-bold text-amber-700 dark:text-amber-300">
-                  {profileComp.completion_percent}% Complete ({100 - (profileComp.completion_percent || 0)}% Left)
+                  {t("header_reward_progress", {
+                    pct: profileComp.completion_percent,
+                    left: 100 - (profileComp.completion_percent || 0),
+                  })}
                 </span>
               </div>
               <h3 className="text-base font-extrabold text-text-primary">
-                Complete Your EPC Profile &amp; Unlock Your Welcome Coupon!
+                {t("header_reward_title")}
               </h3>
               <p className="text-xs text-text-secondary leading-relaxed">
-                Finish your remaining {profileComp.missing_steps?.length || 0} required step(s) to unlock{" "}
-                {profileComp.available_welcome_offers.map((ao, idx) => (
-                  <strong key={ao._id || idx} className="text-amber-700 dark:text-amber-300">
-                    {ao.discount_type === "percent"
-                      ? `${ao.discount_value}% OFF`
-                      : ao.discount_type === "per_kit"
-                        ? `₹${ao.discount_value}/Kit OFF`
-                        : `₹${ao.discount_value} Flat OFF`}
-                    {idx < profileComp.available_welcome_offers.length - 1 ? " / " : ""}
-                  </strong>
-                ))}{" "}
-                on your first order.
+                {t("header_reward_desc", {
+                  steps: profileComp.missing_steps?.length || 0,
+                  offers: profileComp.available_welcome_offers
+                    .map((ao) =>
+                      ao.discount_type === "percent"
+                        ? t("header_reward_percent_off", { val: ao.discount_value })
+                        : ao.discount_type === "per_kit"
+                          ? t("header_reward_per_kit_off", { val: ao.discount_value })
+                          : t("header_reward_flat_off", { val: ao.discount_value })
+                    )
+                    .join(" / "),
+                })}
               </p>
               <div className="flex items-center justify-end gap-2 pt-2">
                 <button
@@ -1339,7 +1353,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                   onClick={() => setShowProfileOfferPopup(false)}
                   className="px-4 py-2 rounded-xl border border-border text-xs font-bold text-text-secondary hover:bg-surface-hover cursor-pointer"
                 >
-                  Remind Me Later
+                  {t("header_remind_later")}
                 </button>
                 <button
                   type="button"
@@ -1349,7 +1363,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                   }}
                   className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-white text-xs font-extrabold shadow-md hover:shadow-lg cursor-pointer"
                 >
-                  Complete Profile Now →
+                  {t("header_complete_profile_cta")}
                 </button>
               </div>
             </div>
@@ -1432,7 +1446,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                       className="fixed z-[10003] pointer-events-none bg-amber-400 text-slate-950 px-3.5 py-2 rounded-xl shadow-2xl border-2 border-white text-xs font-extrabold flex items-center gap-2"
                     >
                       <FiArrowUpRight className="shrink-0 text-base" />
-                      <span>Click Profile here to open your Profile!</span>
+                      <span>{t("header_wh_spotlight_cta")}</span>
                     </div>
                   </>
                 ) : (
@@ -1449,47 +1463,47 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                       type="button"
                       onClick={() => setShowWarehouseGuidePopup(false)}
                       className="absolute top-3.5 right-3.5 p-1.5 rounded-lg text-text-secondary hover:bg-surface-hover cursor-pointer"
-                      aria-label="Close"
+                      aria-label={t("header_wh_close_aria")}
                     >
                       <FiX size={18} />
                     </button>
 
                     <div className="flex flex-wrap items-center gap-2 pr-7">
                       <span className="px-2.5 py-1 rounded-full bg-amber-500 text-white text-[10px] font-extrabold uppercase tracking-wider">
-                        Important Setup
+                        {t("header_wh_important_setup")}
                       </span>
                       <span className="text-xs font-bold text-amber-600 dark:text-amber-300">
-                        Multi-State Warehouse &amp; Staff
+                        {t("header_wh_badge")}
                       </span>
                     </div>
 
                     <h3 className="text-base sm:text-lg font-extrabold text-text-primary leading-snug">
-                      Add Warehouses for Different States &amp; Assign Staff
+                      {t("header_wh_title")}
                     </h3>
 
                     <p className="text-xs sm:text-sm text-text-secondary leading-relaxed">
-                      To smoothly manage orders and dispatches across different states, go to{" "}
-                      <strong className="text-text-primary">Profile → 5. Warehouse Management</strong>{" "}
-                      to add your state-wise warehouses (with GSTIN) and assign{" "}
-                      <strong className="text-text-primary">Staff / Team Members</strong>.
+                      {t("header_wh_desc_prefix")}{" "}
+                      <strong className="text-text-primary">{t("header_wh_desc_mid")}</strong>{" "}
+                      {t("header_wh_desc_mid2")}{" "}
+                      <strong className="text-text-primary">{t("header_wh_desc_staff")}</strong>.
                     </p>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
                       <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-2.5">
                         <FaWarehouse className="text-amber-500 mt-0.5 shrink-0" size={16} />
                         <div>
-                          <p className="text-xs font-bold text-text-primary">1. State-wise Warehouses</p>
+                          <p className="text-xs font-bold text-text-primary">{t("header_wh_card1_title")}</p>
                           <p className="text-[11px] text-text-secondary mt-0.5">
-                            Add a separate warehouse and GSTIN for each state.
+                            {t("header_wh_card1_desc")}
                           </p>
                         </div>
                       </div>
                       <div className="p-3 rounded-xl bg-primary/10 border border-primary/25 flex items-start gap-2.5">
                         <FiUsers className="text-primary mt-0.5 shrink-0" size={16} />
                         <div>
-                          <p className="text-xs font-bold text-text-primary">2. Assign Staff</p>
+                          <p className="text-xs font-bold text-text-primary">{t("header_wh_card2_title")}</p>
                           <p className="text-[11px] text-text-secondary mt-0.5">
-                            Assign staff for order and warehouse handling.
+                            {t("header_wh_card2_desc")}
                           </p>
                         </div>
                       </div>
@@ -1501,7 +1515,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                         onClick={() => setShowWarehouseGuidePopup(false)}
                         className="px-3.5 py-2 rounded-xl border border-border text-xs font-bold text-text-secondary hover:bg-surface-hover cursor-pointer"
                       >
-                        Remind Later
+                        {t("header_remind_later")}
                       </button>
                       <button
                         type="button"
@@ -1511,7 +1525,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                         }}
                         className="px-3.5 py-2 rounded-xl border border-primary/30 bg-primary/10 text-primary text-xs font-bold hover:bg-primary/20 cursor-pointer"
                       >
-                        Assign Staff
+                        {t("header_wh_assign_staff_btn")}
                       </button>
                       <button
                         type="button"
@@ -1521,7 +1535,7 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
                         }}
                         className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-white text-xs font-extrabold shadow-md hover:shadow-lg cursor-pointer"
                       >
-                        Open Profile &amp; Add Warehouse →
+                        {t("header_wh_open_profile_btn")}
                       </button>
                     </div>
                   </div>

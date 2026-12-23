@@ -8,10 +8,12 @@ import { motion, AnimatePresence } from "framer-motion";
 import Tooltip from "./Tooltip";
 import logo from "@/assets/images/logo.png";
 import { setShowAuthDialog } from "@/features/slice";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 const MotionLink = motion.create(Link);
 
 export default function Drawer({ isOpen, setIsOpen, isMobile, menuItems }) {
+  const { t } = useLanguage();
   const [openMenus, setOpenMenus] = useState({});
   const location = useLocation();
   const navigate = useNavigate();
@@ -98,7 +100,7 @@ export default function Drawer({ isOpen, setIsOpen, isMobile, menuItems }) {
           <div className="flex items-center gap-1.5">
             {!isLocked && item?.isNew && (
               <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-amber-500 text-white leading-none">
-                New
+                {t("drawer_new_badge")}
               </span>
             )}
             {!isLocked && item?.badgeCount > 0 && (
@@ -160,7 +162,7 @@ export default function Drawer({ isOpen, setIsOpen, isMobile, menuItems }) {
           <div key={item.name}>
             <li>
               {isLocked ? (
-                <Tooltip text="Sign In to use this functionality" position="right">
+                <Tooltip text={t("drawer_signin_tooltip")} position="right">
                   {itemContent}
                 </Tooltip>
               ) : (

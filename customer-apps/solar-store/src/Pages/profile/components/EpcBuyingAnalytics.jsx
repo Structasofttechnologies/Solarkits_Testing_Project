@@ -35,6 +35,7 @@ import {
   Cell,
   Legend,
 } from "recharts";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 // INR formatting helper
 function formatINR(amount) {
@@ -43,6 +44,7 @@ function formatINR(amount) {
 }
 
 export default function EpcBuyingAnalytics() {
+  const { t } = useLanguage();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [analytics, setAnalytics] = useState(null);
@@ -62,14 +64,14 @@ export default function EpcBuyingAnalytics() {
       if (res.data?.success) {
         setAnalytics(res.data.data);
       } else if (!silent) {
-        setErrorMsg(res.data?.message || "Failed to load analytics.");
+        setErrorMsg(res.data?.message || t("ba_err_load"));
       }
     } catch (err) {
       console.error("Failed to load EPC analytics:", err);
       if (!silent) {
         setErrorMsg(
           err.response?.data?.message ||
-          "Unable to load buying analytics. Please verify your connection."
+          t("ba_err_conn")
         );
       }
     } finally {
@@ -123,6 +125,13 @@ export default function EpcBuyingAnalytics() {
     "New EPC": "bg-purple-500/15 text-purple-600 border-purple-400/30",
   };
 
+  const frequencyLabelMap = {
+    "Very Frequent": t("ba_freq_very"),
+    Frequent: t("ba_freq_freq"),
+    Regular: t("ba_freq_reg"),
+    Occasional: t("ba_freq_occ"),
+    "New EPC": t("ba_freq_new"),
+  };
   const BAR_COLORS = [
     "#253880",
     "#F49222",
@@ -140,13 +149,13 @@ export default function EpcBuyingAnalytics() {
         {/* Date Range Selector */}
         <div className="flex items-center gap-1.5 flex-wrap">
           <span className="text-xs font-bold text-text-secondary uppercase tracking-wider mr-1">
-            Period:
+            {t("ba_period")}
           </span>
           {[
-            { id: "all", label: "All Time" },
-            { id: "30d", label: "Last 30 Days" },
-            { id: "90d", label: "Last 90 Days" },
-            { id: "12m", label: "Last 12 Months" },
+            { id: "all", label: t("ba_range_all") },
+            { id: "30d", label: t("ba_range_30d") },
+            { id: "90d", label: t("ba_range_90d") },
+            { id: "12m", label: t("ba_range_12m") },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -165,10 +174,10 @@ export default function EpcBuyingAnalytics() {
         <div className="flex items-center gap-2 flex-wrap justify-between md:justify-end">
           <div className="flex items-center gap-1.5 bg-surface-hover p-1 rounded-xl border border-border">
             {[
-              { id: "all", label: "All Orders" },
-              { id: "loose_order", label: "Loose" },
-              { id: "po_order", label: "PO Orders" },
-              { id: "trial_order", label: "Trial" },
+              { id: "all", label: t("ba_all_orders") },
+              { id: "loose_order", label: t("ba_loose") },
+              { id: "po_order", label: t("ba_po_orders") },
+              { id: "trial_order", label: t("ba_trial") },
             ].map((f) => (
               <button
                 key={f.id}
@@ -185,7 +194,7 @@ export default function EpcBuyingAnalytics() {
 
           <button
             onClick={fetchAnalytics}
-            title="Refresh Analytics"
+            title={t("ba_refresh_title")}
             className="p-2 rounded-xl text-text-secondary hover:text-primary hover:bg-surface-hover border border-border cursor-pointer transition-all"
           >
             <FiRefreshCw
@@ -208,7 +217,7 @@ export default function EpcBuyingAnalytics() {
         <div className="flex items-center gap-2 mb-3">
           <FiActivity className="text-primary text-lg" />
           <h2 className="text-base font-extrabold text-text-primary tracking-tight">
-            Buying Behavior & Purchase Highlights
+            {t("ba_highlights_heading")}
           </h2>
         </div>
 
@@ -218,7 +227,7 @@ export default function EpcBuyingAnalytics() {
             <div>
               <div className="flex items-center justify-between">
                 <span className="text-xs font-extrabold text-text-secondary uppercase tracking-wider">
-                  Most Purchased Kit
+                  {t("ba_most_purchased")}
                 </span>
                 <span className="p-2 rounded-xl bg-primary/10 text-primary">
                   <FiZap size={18} />
@@ -232,38 +241,38 @@ export default function EpcBuyingAnalytics() {
                       {mostPurchased.capacity}
                     </span>
                     <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-accent/15 text-accent border border-accent/20">
-                      Rank #1
+                      {t("ba_rank_1")}
                     </span>
                   </div>
                   <p className="text-xs text-text-muted mt-1">
-                    Solar ComboKit Capacity
+                    {t("ba_combo_capacity")}
                   </p>
 
                   <div className="mt-4 pt-3 border-t border-border/60 grid grid-cols-2 gap-2 text-xs">
                     <div>
-                      <span className="text-text-muted">Order Frequency:</span>
+                      <span className="text-text-muted">{t("ba_order_freq")}</span>
                       <p className="font-extrabold text-text-primary mt-0.5">
-                        {mostPurchased.order_frequency} Orders
+                        {t("ba_n_orders", { count: mostPurchased.order_frequency })}
                       </p>
                     </div>
                     <div>
-                      <span className="text-text-muted">Total Units:</span>
+                      <span className="text-text-muted">{t("ba_total_units")}</span>
                       <p className="font-extrabold text-text-primary mt-0.5">
-                        {mostPurchased.total_quantity} Kits ({mostPurchased.total_kw} kW)
+                        {t("ba_n_kits_kw", { qty: mostPurchased.total_quantity, kw: mostPurchased.total_kw })}
                       </p>
                     </div>
                   </div>
                 </div>
               ) : (
                 <div className="py-6 text-center text-text-muted text-xs">
-                  No kit purchase records found for selected filter.
+                  {t("ba_no_records")}
                 </div>
               )}
             </div>
 
             {capacity_analytics.top_three?.length > 1 && (
               <div className="mt-4 pt-3 border-t border-border flex items-center gap-1.5 text-[11px] text-text-muted">
-                <span>Top Capacities:</span>
+                <span>{t("ba_top_caps")}</span>
                 {capacity_analytics.top_three.map((c, i) => (
                   <span
                     key={c}
@@ -281,7 +290,7 @@ export default function EpcBuyingAnalytics() {
             <div>
               <div className="flex items-center justify-between">
                 <span className="text-xs font-extrabold text-text-secondary uppercase tracking-wider">
-                  Buying Frequency
+                  {t("ba_buying_freq")}
                 </span>
                 <span className="p-2 rounded-xl bg-accent/10 text-accent">
                   <FiTrendingUp size={18} />
@@ -294,22 +303,22 @@ export default function EpcBuyingAnalytics() {
                     "bg-surface-hover text-text-primary border-border"
                     }`}
                 >
-                  {buying_frequency.classification || "New EPC"}
+                  {frequencyLabelMap[buying_frequency.classification] || buying_frequency.classification || t("ba_freq_new")}
                 </span>
                 {buying_frequency.avg_interval_days != null && (
                   <span className="text-xs font-semibold text-text-muted">
-                    ~Every {buying_frequency.avg_interval_days} days
+                    {t("ba_every_days", { days: buying_frequency.avg_interval_days })}
                   </span>
                 )}
               </div>
               <p className="text-xs text-text-muted mt-1.5">
-                Purchasing interval pattern based on consecutive eligible orders
+                {t("ba_freq_desc")}
               </p>
 
               <div className="mt-4 pt-3 border-t border-border/60 grid grid-cols-1 sm:grid-cols-3 gap-2 text-center text-xs">
                 <div className="bg-surface-hover p-2 rounded-xl">
                   <span className="text-[10px] text-text-muted block font-semibold">
-                    Last 30D
+                    {t("ba_last_30d")}
                   </span>
                   <span className="text-sm font-black text-text-primary">
                     {buying_frequency.purchases_last_30d || 0}
@@ -317,7 +326,7 @@ export default function EpcBuyingAnalytics() {
                 </div>
                 <div className="bg-surface-hover p-2 rounded-xl">
                   <span className="text-[10px] text-text-muted block font-semibold">
-                    Last 90D
+                    {t("ba_last_90d")}
                   </span>
                   <span className="text-sm font-black text-text-primary">
                     {buying_frequency.purchases_last_90d || 0}
@@ -325,7 +334,7 @@ export default function EpcBuyingAnalytics() {
                 </div>
                 <div className="bg-surface-hover p-2 rounded-xl">
                   <span className="text-[10px] text-text-muted block font-semibold">
-                    Last 12M
+                    {t("ba_last_12m")}
                   </span>
                   <span className="text-sm font-black text-text-primary">
                     {buying_frequency.purchases_last_12m || 0}
@@ -335,9 +344,9 @@ export default function EpcBuyingAnalytics() {
             </div>
 
             <div className="mt-4 pt-3 border-t border-border flex items-center justify-between text-[11px] text-text-muted">
-              <span>Peak Month:</span>
+              <span>{t("ba_peak_month")}</span>
               <span className="font-extrabold text-text-primary">
-                {buying_frequency.most_active_month || "N/A"}
+                {buying_frequency.most_active_month || t("ba_na")}
               </span>
             </div>
           </div>
@@ -347,7 +356,7 @@ export default function EpcBuyingAnalytics() {
             <div>
               <div className="flex items-center justify-between">
                 <span className="text-xs font-extrabold text-text-secondary uppercase tracking-wider">
-                  Last Purchase
+                  {t("ba_last_purchase")}
                 </span>
                 <span className="p-2 rounded-xl bg-emerald-500/10 text-emerald-600">
                   <FiClock size={18} />
@@ -358,9 +367,11 @@ export default function EpcBuyingAnalytics() {
                 <div className="mt-3">
                   <div className="text-2xl font-black text-text-primary">
                     {last_purchase.days_ago === 0
-                      ? "Today"
-                      : `${last_purchase.days_ago} ${last_purchase.days_ago === 1 ? "day" : "days"
-                      } ago`}
+                      ? t("ba_today")
+                      : t("ba_days_ago", {
+                        count: last_purchase.days_ago,
+                        unit: last_purchase.days_ago === 1 ? t("ba_day_sing") : t("ba_day_plur"),
+                      })}
                   </div>
                   <p className="text-xs text-text-muted mt-1 flex items-center gap-1.5">
                     <FiCalendar size={13} className="text-text-muted" />
@@ -369,14 +380,14 @@ export default function EpcBuyingAnalytics() {
 
                   <div className="mt-4 pt-3 border-t border-border/60 text-xs space-y-1.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-text-muted">Order Number:</span>
+                      <span className="text-text-muted">{t("ba_order_number")}</span>
                       <span className="font-mono font-bold text-text-primary">
-                        {last_purchase.order_number || "N/A"}
+                        {last_purchase.order_number || t("ba_na")}
                       </span>
                     </div>
                     {last_purchase.capacity && (
                       <div className="flex items-center justify-between">
-                        <span className="text-text-muted">Kit Capacity:</span>
+                        <span className="text-text-muted">{t("ba_kit_capacity")}</span>
                         <span className="font-bold text-primary">
                           {last_purchase.capacity}
                         </span>
@@ -387,9 +398,9 @@ export default function EpcBuyingAnalytics() {
               ) : (
                 <div className="py-6 text-center text-text-muted text-xs">
                   <FiShoppingBag className="mx-auto mb-2 text-2xl text-text-muted opacity-50" />
-                  <p className="font-bold">No purchases yet.</p>
+                  <p className="font-bold">{t("ba_no_purchases_title")}</p>
                   <p className="text-[11px] mt-0.5">
-                    Place your first combo kit order to start building your analytics profile.
+                    {t("ba_no_purchases_sub")}
                   </p>
                 </div>
               )}
@@ -400,7 +411,7 @@ export default function EpcBuyingAnalytics() {
                 onClick={() => navigate("/order-status")}
                 className="text-primary hover:text-primary-hover font-bold text-xs flex items-center gap-1 cursor-pointer"
               >
-                <span>Track Orders</span>
+                <span>{t("ba_track_orders")}</span>
                 <FiArrowUpRight size={14} />
               </button>
             </div>
@@ -415,18 +426,17 @@ export default function EpcBuyingAnalytics() {
           <div className="flex items-center justify-between mb-4">
             <div>
               <span className="text-xs font-extrabold text-text-secondary uppercase tracking-wider block">
-                Total Orders Overview
+                {t("ba_total_orders_eyebrow")}
               </span>
               <h3 className="text-lg font-black text-text-primary mt-0.5">
-                {total_orders_summary.total_orders || 0} Orders (
-                {total_orders_summary.total_kw || 0} kW)
+                {t("ba_orders_kw_title", { count: total_orders_summary.total_orders || 0, kw: total_orders_summary.total_kw || 0 })}
               </h3>
             </div>
             <button
               onClick={() => navigate("/order-status")}
               className="text-xs font-bold text-primary hover:underline flex items-center gap-1 cursor-pointer"
             >
-              <span>View All</span>
+              <span>{t("ba_view_all")}</span>
               <FiArrowUpRight size={13} />
             </button>
           </div>
@@ -434,32 +444,32 @@ export default function EpcBuyingAnalytics() {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
             <div className="bg-surface-hover p-3 rounded-xl border border-border/70">
               <span className="text-[11px] text-text-muted font-bold block">
-                Loose Orders
+                {t("ba_loose_orders")}
               </span>
               <span className="text-xl font-black text-text-primary mt-0.5 block">
                 {total_orders_summary.loose_orders || 0}
               </span>
-              <span className="text-[10px] text-text-muted">Standard Kit Runs</span>
+              <span className="text-[10px] text-text-muted">{t("ba_standard_runs")}</span>
             </div>
 
             <div className="bg-surface-hover p-3 rounded-xl border border-border/70">
               <span className="text-[11px] text-text-muted font-bold block">
-                PO Orders
+                {t("ba_po_orders")}
               </span>
               <span className="text-xl font-black text-primary mt-0.5 block">
                 {total_orders_summary.po_orders || 0}
               </span>
-              <span className="text-[10px] text-text-muted">Quota Bookings</span>
+              <span className="text-[10px] text-text-muted">{t("ba_quota_bookings")}</span>
             </div>
 
             <div className="bg-surface-hover p-3 rounded-xl border border-border/70">
               <span className="text-[11px] text-text-muted font-bold block">
-                Trial Orders
+                {t("ba_trial_orders")}
               </span>
               <span className="text-xl font-black text-accent mt-0.5 block">
                 {total_orders_summary.trial_orders || 0}
               </span>
-              <span className="text-[10px] text-text-muted">Pilot Installations</span>
+              <span className="text-[10px] text-text-muted">{t("ba_pilot_inst")}</span>
             </div>
           </div>
 
@@ -467,20 +477,20 @@ export default function EpcBuyingAnalytics() {
             <div className="flex items-center gap-3">
               <span className="flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-blue-500" />
-                Ongoing: <b>{total_orders_summary.ongoing || 0}</b>
+                {t("ba_ongoing")} <b>{total_orders_summary.ongoing || 0}</b>
               </span>
               <span className="flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                Completed: <b>{total_orders_summary.completed || 0}</b>
+                {t("ba_completed")} <b>{total_orders_summary.completed || 0}</b>
               </span>
               <span className="flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-rose-500" />
-                Cancelled: <b>{total_orders_summary.cancelled || 0}</b>
+                {t("ba_cancelled")} <b>{total_orders_summary.cancelled || 0}</b>
               </span>
             </div>
 
             <div className="font-extrabold text-text-primary">
-              Total Spend: {formatINR(total_orders_summary.total_spend_rupees)}
+              {t("ba_total_spend")} {formatINR(total_orders_summary.total_spend_rupees)}
             </div>
           </div>
         </div>
@@ -491,55 +501,55 @@ export default function EpcBuyingAnalytics() {
             <div className="flex items-center justify-between mb-4">
               <div>
                 <span className="text-xs font-extrabold text-text-secondary uppercase tracking-wider block">
-                  Purchase Order (PO) Activity
+                  {t("ba_po_eyebrow")}
                 </span>
                 <h3 className="text-lg font-black text-text-primary mt-0.5">
-                  {po_orders.total_po || 0} PO Commitments
+                  {t("ba_po_commitments", { count: po_orders.total_po || 0 })}
                 </h3>
               </div>
               <button
                 onClick={() => navigate("/po-orders")}
                 className="text-xs font-bold text-accent hover:underline flex items-center gap-1 cursor-pointer"
               >
-                <span>PO History</span>
+                <span>{t("ba_po_history")}</span>
                 <FiArrowUpRight size={13} />
               </button>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
               <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-400/20 text-blue-700 dark:text-blue-300">
-                <span className="text-[11px] font-bold block">Ongoing PO</span>
+                <span className="text-[11px] font-bold block">{t("ba_ongoing_po")}</span>
                 <span className="text-xl font-black mt-0.5 block">
                   {po_orders.ongoing_po || 0}
                 </span>
-                <span className="text-[10px] opacity-80">In Delivery / Milestones</span>
+                <span className="text-[10px] opacity-80">{t("ba_in_delivery")}</span>
               </div>
 
               <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-400/20 text-emerald-700 dark:text-emerald-300">
-                <span className="text-[11px] font-bold block">Completed PO</span>
+                <span className="text-[11px] font-bold block">{t("ba_completed_po")}</span>
                 <span className="text-xl font-black mt-0.5 block">
                   {po_orders.completed_po || 0}
                 </span>
-                <span className="text-[10px] opacity-80">Fully Delivered</span>
+                <span className="text-[10px] opacity-80">{t("ba_fully_delivered")}</span>
               </div>
 
               <div className="p-3 rounded-xl bg-slate-500/10 border border-slate-400/20 text-slate-700 dark:text-slate-300">
-                <span className="text-[11px] font-bold block">Cancelled PO</span>
+                <span className="text-[11px] font-bold block">{t("ba_cancelled_po")}</span>
                 <span className="text-xl font-black mt-0.5 block">
                   {po_orders.cancelled_po || 0}
                 </span>
-                <span className="text-[10px] opacity-80">Archived / Refunded</span>
+                <span className="text-[10px] opacity-80">{t("ba_archived_refunded")}</span>
               </div>
             </div>
           </div>
 
           <div className="pt-3 border-t border-border flex items-center justify-between text-xs text-text-secondary flex-wrap gap-2">
             <div>
-              Total PO Units: <b>{po_orders.total_quantity || 0} Kits</b> (
+              {t("ba_total_po_units")} <b>{t("ba_n_kits", { count: po_orders.total_quantity || 0 })}</b> (
               {po_orders.total_capacity_kw || 0} kW)
             </div>
             <div className="font-extrabold text-primary">
-              PO Value: {formatINR(po_orders.total_value_rupees)}
+              {t("ba_po_value")} {formatINR(po_orders.total_value_rupees)}
             </div>
           </div>
         </div>
@@ -550,17 +560,17 @@ export default function EpcBuyingAnalytics() {
         <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
           <div>
             <span className="text-xs font-extrabold text-text-secondary uppercase tracking-wider block">
-              Quotation Conversion Funnel
+              {t("ba_quote_funnel")}
             </span>
             <h3 className="text-lg font-black text-text-primary mt-0.5">
-              Quotations & Conversion Ratio
+              {t("ba_quotes_ratio")}
             </h3>
           </div>
           <button
             onClick={() => navigate("/my-quotes")}
             className="text-xs font-bold text-primary hover:underline flex items-center gap-1 cursor-pointer"
           >
-            <span>View All Quotations</span>
+            <span>{t("ba_view_all_quotes")}</span>
             <FiArrowUpRight size={13} />
           </button>
         </div>
@@ -568,59 +578,62 @@ export default function EpcBuyingAnalytics() {
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-5">
           <div className="bg-surface-hover p-4 rounded-xl border border-border">
             <span className="text-xs text-text-muted font-bold block">
-              Total Quotes
+              {t("ba_total_quotes")}
             </span>
             <span className="text-2xl font-black text-text-primary mt-1 block">
               {quotations.total_generated || 0}
             </span>
-            <span className="text-[11px] text-text-muted">Issued to this EPC</span>
+            <span className="text-[11px] text-text-muted">{t("ba_issued_epc")}</span>
           </div>
 
           <div className="bg-surface-hover p-4 rounded-xl border border-border">
             <span className="text-xs text-text-muted font-bold block">
-              Converted Quotes
+              {t("ba_converted_quotes")}
             </span>
             <span className="text-2xl font-black text-emerald-600 mt-1 block">
               {quotations.total_converted || 0}
             </span>
             <span className="text-[11px] text-emerald-600/80 font-semibold">
-              Converted into Orders
+              {t("ba_converted_orders")}
             </span>
           </div>
 
           <div className="bg-surface-hover p-4 rounded-xl border border-border">
             <span className="text-xs text-text-muted font-bold block">
-              Conversion Rate
+              {t("ba_conv_rate")}
             </span>
             <span className="text-2xl font-black text-primary mt-1 block">
               {quotations.conversion_rate_pct != null
                 ? `${quotations.conversion_rate_pct}%`
-                : "N/A"}
+                : t("ba_na")}
             </span>
-            <span className="text-[11px] text-text-muted">Converted / Eligible</span>
+            <span className="text-[11px] text-text-muted">{t("ba_conv_eligible")}</span>
           </div>
 
           <div className="bg-surface-hover p-4 rounded-xl border border-border">
             <span className="text-xs text-text-muted font-bold block">
-              Pending / Expired
+              {t("ba_pending_expired")}
             </span>
             <span className="text-2xl font-black text-amber-600 mt-1 block">
               {quotations.pending || 0}{" "}
               <span className="text-xs text-text-muted font-normal">
-                / {quotations.expired || 0} exp
+                {t("ba_exp_short", { count: quotations.expired || 0 })}
               </span>
             </span>
-            <span className="text-[11px] text-text-muted">Active Pipeline</span>
+            <span className="text-[11px] text-text-muted">{t("ba_active_pipeline")}</span>
           </div>
         </div>
 
         {/* Conversion Progress Bar */}
         <div>
           <div className="flex items-center justify-between text-xs text-text-secondary mb-1.5 font-bold">
-            <span>Pipeline Conversion Distribution</span>
+            <span>{t("ba_pipeline_dist")}</span>
             <span>
-              {quotations.total_converted || 0} of {quotations.total_generated || 0}{" "}
-              Converted ({quotations.conversion_rate_pct || 0}%)
+              {t("ba_converted_of", {
+                conv: quotations.total_converted || 0,
+                total: quotations.total_generated || 0,
+                pct: quotations.conversion_rate_pct || 0,
+              })}
             </span>
           </div>
           <div className="w-full h-3 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden flex">
@@ -629,7 +642,7 @@ export default function EpcBuyingAnalytics() {
                 width: `${Math.min(100, quotations.conversion_rate_pct || 0)}%`,
               }}
               className="bg-emerald-500 h-full transition-all duration-500"
-              title={`Converted: ${quotations.total_converted || 0}`}
+              title={t("ba_converted_lbl", { count: quotations.total_converted || 0 })}
             />
             <div
               style={{
@@ -640,7 +653,7 @@ export default function EpcBuyingAnalytics() {
                   }%`,
               }}
               className="bg-blue-400 h-full transition-all duration-500"
-              title={`Pending: ${quotations.pending || 0}`}
+              title={t("ba_pending_neg_lbl", { count: quotations.pending || 0 })}
             />
             <div
               style={{
@@ -651,21 +664,21 @@ export default function EpcBuyingAnalytics() {
                   }%`,
               }}
               className="bg-amber-400 h-full transition-all duration-500"
-              title={`Expired: ${quotations.expired || 0}`}
+              title={t("ba_expired_lbl", { count: quotations.expired || 0 })}
             />
           </div>
           <div className="flex items-center gap-4 text-[11px] text-text-muted mt-2 font-semibold">
             <span className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
-              Converted ({quotations.total_converted || 0})
+              {t("ba_converted_lbl", { count: quotations.total_converted || 0 })}
             </span>
             <span className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-blue-400" />
-              In Negotiation / Pending ({quotations.pending || 0})
+              {t("ba_pending_neg_lbl", { count: quotations.pending || 0 })}
             </span>
             <span className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-amber-400" />
-              Expired ({quotations.expired || 0})
+              {t("ba_expired_lbl", { count: quotations.expired || 0 })}
             </span>
           </div>
         </div>
@@ -676,60 +689,60 @@ export default function EpcBuyingAnalytics() {
         <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
           <div>
             <span className="text-xs font-extrabold text-text-secondary uppercase tracking-wider block">
-              Cart Engagement Tracking
+              {t("ba_cart_tracking")}
             </span>
             <h3 className="text-lg font-black text-text-primary mt-0.5">
-              Add to Cart Activity
+              {t("ba_add_to_cart_act")}
             </h3>
           </div>
           <span className="text-[11px] px-2.5 py-1 rounded-full bg-primary/10 text-primary border border-primary/20 font-bold flex items-center gap-1">
             <FiInfo size={12} />
-            <span>Telemetry Active</span>
+            <span>{t("ba_telemetry_active")}</span>
           </span>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
           <div className="bg-surface-hover p-4 rounded-xl border border-border">
             <span className="text-xs text-text-muted font-bold block">
-              Total Attempts
+              {t("ba_total_attempts")}
             </span>
             <span className="text-2xl font-black text-text-primary mt-1 block">
               {cart_activity.total_attempts || 0}
             </span>
-            <span className="text-[11px] text-text-muted">Total Add Clicks</span>
+            <span className="text-[11px] text-text-muted">{t("ba_total_clicks")}</span>
           </div>
 
           <div className="bg-surface-hover p-4 rounded-xl border border-border">
             <span className="text-xs text-text-muted font-bold block">
-              Successful Adds
+              {t("ba_successful_adds")}
             </span>
             <span className="text-2xl font-black text-emerald-600 mt-1 block">
               {cart_activity.successful_attempts || 0}
             </span>
             <span className="text-[11px] text-emerald-600/80 font-semibold">
-              Stock Reserved in Cart
+              {t("ba_stock_reserved")}
             </span>
           </div>
 
           <div className="bg-surface-hover p-4 rounded-xl border border-border">
             <span className="text-xs text-text-muted font-bold block">
-              Failed Attempts
+              {t("ba_failed_attempts")}
             </span>
             <span className="text-2xl font-black text-rose-500 mt-1 block">
               {cart_activity.failed_attempts || 0}
             </span>
-            <span className="text-[11px] text-text-muted">MOQ / Stock Out</span>
+            <span className="text-[11px] text-text-muted">{t("ba_moq_stock_out")}</span>
           </div>
 
           <div className="bg-surface-hover p-4 rounded-xl border border-border">
             <span className="text-xs text-text-muted font-bold block">
-              Most Added Kit
+              {t("ba_most_added_kit")}
             </span>
             <span className="text-xl font-black text-accent mt-1 block truncate">
-              {cart_activity.most_added_capacity || "N/A"}
+              {cart_activity.most_added_capacity || t("ba_na")}
             </span>
             <span className="text-[11px] text-text-muted">
-              {cart_activity.unique_products || 0} Unique Products
+              {t("ba_unique_prods", { count: cart_activity.unique_products || 0 })}
             </span>
           </div>
         </div>
@@ -742,14 +755,20 @@ export default function EpcBuyingAnalytics() {
           <div className="flex items-center justify-between mb-4">
             <div>
               <span className="text-xs font-extrabold text-text-secondary uppercase tracking-wider block">
-                Kit Capacity Popularity
+                {t("ba_cap_popularity")}
               </span>
               <h3 className="text-base font-extrabold text-text-primary mt-0.5">
-                Purchase Frequency by Capacity (kW)
+                {t("ba_freq_by_cap")}
               </h3>
             </div>
             <span className="text-xs text-text-muted font-semibold">
-              {orderTypeFilter === "all" ? "All Orders" : orderTypeFilter}
+              {orderTypeFilter === "all"
+                ? t("ba_all_orders")
+                : orderTypeFilter === "loose_order"
+                  ? t("ba_loose")
+                  : orderTypeFilter === "po_order"
+                    ? t("ba_po_orders")
+                    : t("ba_trial")}
             </span>
           </div>
 
@@ -782,8 +801,12 @@ export default function EpcBuyingAnalytics() {
                       boxShadow: "0 4px 12px rgba(0,0,0,0.08)",
                     }}
                     formatter={(val, name, item) => [
-                      `${val} Orders (${item.payload.total_quantity} Kits, ${item.payload.total_kw} kW)`,
-                      "Order Frequency",
+                      t("ba_tt_orders_freq", {
+                        val,
+                        qty: item.payload.total_quantity,
+                        kw: item.payload.total_kw,
+                      }),
+                      t("ba_tt_order_freq_lbl"),
                     ]}
                   />
                   <Bar
@@ -804,7 +827,7 @@ export default function EpcBuyingAnalytics() {
           ) : (
             <div className="h-64 flex flex-col items-center justify-center text-text-muted text-xs">
               <FiBox className="text-3xl mb-2 opacity-40" />
-              <span>No kit purchases recorded for this selection.</span>
+              <span>{t("ba_no_kit_sel")}</span>
             </div>
           )}
         </div>
@@ -814,14 +837,14 @@ export default function EpcBuyingAnalytics() {
           <div className="flex items-center justify-between mb-4">
             <div>
               <span className="text-xs font-extrabold text-text-secondary uppercase tracking-wider block">
-                Historical Trends
+                {t("ba_hist_trends")}
               </span>
               <h3 className="text-base font-extrabold text-text-primary mt-0.5">
-                Trailing 12-Month Order Trends
+                {t("ba_trailing_12m")}
               </h3>
             </div>
             <span className="text-xs text-text-muted font-semibold">
-              Monthly Volume
+              {t("ba_monthly_vol")}
             </span>
           </div>
 
@@ -864,8 +887,8 @@ export default function EpcBuyingAnalytics() {
                       boxShadow: "0 4px 12px rgba(0,0,0,0.08)",
                     }}
                     formatter={(val, name) => [
-                      name === "orders" ? `${val} Orders` : `${val} kW`,
-                      name === "orders" ? "Order Count" : "Solar Capacity",
+                      name === "orders" ? t("ba_tt_orders_count", { val }) : `${val} kW`,
+                      name === "orders" ? t("ba_tt_order_count_lbl") : t("ba_tt_solar_cap_lbl"),
                     ]}
                   />
                   <Area
@@ -892,7 +915,7 @@ export default function EpcBuyingAnalytics() {
           ) : (
             <div className="h-64 flex flex-col items-center justify-center text-text-muted text-xs">
               <FiCalendar className="text-3xl mb-2 opacity-40" />
-              <span>No monthly trends available yet.</span>
+              <span>{t("ba_no_trends")}</span>
             </div>
           )}
         </div>
@@ -900,4 +923,3 @@ export default function EpcBuyingAnalytics() {
     </div>
   );
 }
-

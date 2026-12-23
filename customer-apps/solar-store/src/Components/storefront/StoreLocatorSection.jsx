@@ -22,6 +22,7 @@ import {
   FiTruck,
 } from "react-icons/fi";
 import { fetchNearbyStores, calculateDistanceKm, FALLBACK_STORES } from "@/services/storeLocatorService";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 const STATES_LIST = [
   "All States",
@@ -35,6 +36,7 @@ const STATES_LIST = [
 ];
 
 export default function StoreLocatorSection({ onOpenExpertHelp = null }) {
+  const { t } = useLanguage();
   const [stores, setStores] = useState(FALLBACK_STORES);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedState, setSelectedState] = useState("All States");
@@ -52,7 +54,7 @@ export default function StoreLocatorSection({ onOpenExpertHelp = null }) {
   // GPS Location Handler
   const handleDetectLocation = () => {
     if (!navigator.geolocation) {
-      setLocationError("Geolocation is not supported by your browser.");
+      setLocationError(t("sl_geo_unsupported"));
       return;
     }
     setLocationDetecting(true);
@@ -70,7 +72,7 @@ export default function StoreLocatorSection({ onOpenExpertHelp = null }) {
       },
       (err) => {
         setLocationDetecting(false);
-        setLocationError("Could not retrieve your location. Please enter your PIN code or city.");
+        setLocationError(t("sl_geo_failed_sec"));
       },
       { timeout: 10000, enableHighAccuracy: true }
     );
@@ -117,13 +119,13 @@ export default function StoreLocatorSection({ onOpenExpertHelp = null }) {
           <div className="space-y-2 max-w-2xl">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-primary/10 text-primary text-xs font-black tracking-wide uppercase">
               <FiMapPin size={13} className="text-secondary" />
-              <span>SolarKit Store Network</span>
+              <span>{t("sl_sec_badge")}</span>
             </div>
             <h2 className="font-heading font-black text-2xl sm:text-3xl lg:text-4xl text-text-primary tracking-tight">
-              Find a <span className="text-primary">SolarKit Store</span> Near You
+              {t("sl_sec_title_pre")} <span className="text-primary">{t("sl_sec_title_mid")}</span> {t("sl_sec_title_post")}
             </h2>
             <p className="text-xs sm:text-sm text-text-secondary leading-relaxed">
-              Locate authorized solar stores in your city for instant consultation, genuine kits, and local support.
+              {t("sl_sec_sub")}
             </p>
           </div>
 
@@ -135,14 +137,14 @@ export default function StoreLocatorSection({ onOpenExpertHelp = null }) {
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-secondary hover:bg-amber-600 text-white text-xs font-black shadow-md transition-all active:scale-95 cursor-pointer disabled:opacity-75"
             >
               <FiNavigation size={14} className={locationDetecting ? "animate-spin" : ""} />
-              <span>{locationDetecting ? "Locating..." : "Find Near Me"}</span>
+              <span>{locationDetecting ? t("sl_locating") : t("sl_find_near_me")}</span>
             </button>
 
             <Link
               to="/store-locator"
               className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-text-primary text-xs font-bold border border-border shadow-xs transition-all"
             >
-              <span>All Stores Map</span>
+              <span>{t("sl_all_stores_map")}</span>
               <FiArrowRight size={13} />
             </Link>
           </div>
@@ -164,7 +166,7 @@ export default function StoreLocatorSection({ onOpenExpertHelp = null }) {
               <FiSearch size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
-                placeholder="Search by PIN code (e.g. 382110, 110020), City, or Area..."
+                placeholder={t("sl_sec_search_ph")}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="w-full pl-11 pr-4 py-3 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl text-xs font-bold text-text-primary focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all"
@@ -188,7 +190,7 @@ export default function StoreLocatorSection({ onOpenExpertHelp = null }) {
               >
                 {STATES_LIST.map((st) => (
                   <option key={st} value={st}>
-                    {st}
+                    {st === "All States" ? t("sl_all_states") : st}
                   </option>
                 ))}
               </select>
@@ -203,10 +205,10 @@ export default function StoreLocatorSection({ onOpenExpertHelp = null }) {
               <FiMapPin size={28} />
             </div>
             <h3 className="font-heading font-black text-base text-text-primary">
-              No Stores Found for "{searchQuery || selectedState}"
+              {t("sl_empty_title", { query: searchQuery || (selectedState === "All States" ? t("sl_all_states") : selectedState) })}
             </h3>
             <p className="text-xs text-text-secondary max-w-md mx-auto font-medium">
-              We offer pan-India door-to-door delivery with live transit insurance everywhere. Talk to our solar engineers for direct home delivery.
+              {t("sl_empty_desc")}
             </p>
             <div className="pt-2 flex items-center justify-center gap-3">
               <button
@@ -216,14 +218,14 @@ export default function StoreLocatorSection({ onOpenExpertHelp = null }) {
                 }}
                 className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700"
               >
-                Reset Search Filters
+                {t("sl_reset_btn")}
               </button>
               {onOpenExpertHelp && (
                 <button
                   onClick={() => onOpenExpertHelp()}
                   className="px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold shadow-md"
                 >
-                  Request Consultation
+                  {t("sl_consult_btn")}
                 </button>
               )}
             </div>
@@ -255,7 +257,7 @@ export default function StoreLocatorSection({ onOpenExpertHelp = null }) {
                       {store.distance_km ? (
                         <span className="px-2.5 py-1 rounded-xl bg-secondary text-white text-[10px] font-black shadow-md flex items-center gap-1">
                           <FiNavigation size={10} />
-                          <span>{store.distance_km} km away</span>
+                          <span>{t("sl_km_away", { km: store.distance_km })}</span>
                         </span>
                       ) : (
                         <span className="px-2.5 py-1 rounded-xl bg-black/60 backdrop-blur-md text-white text-[10px] font-bold">
@@ -269,7 +271,7 @@ export default function StoreLocatorSection({ onOpenExpertHelp = null }) {
                       <div className="flex items-center gap-1.5 text-amber-400 text-xs font-black">
                         <FiStar className="fill-amber-400" size={12} />
                         <span>{store.rating || 4.9}</span>
-                        <span className="text-white/70 text-[10px] font-medium">({store.reviews_count || 120}+ reviews)</span>
+                        <span className="text-white/70 text-[10px] font-medium">{t("sl_reviews_suffix", { count: store.reviews_count || 120 })}</span>
                       </div>
                     </div>
                   </div>
@@ -305,7 +307,7 @@ export default function StoreLocatorSection({ onOpenExpertHelp = null }) {
                         className="flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-primary hover:bg-primary-hover text-white text-xs font-bold transition-all shadow-xs"
                       >
                         <FiNavigation size={13} />
-                        <span>Directions</span>
+                        <span>{t("sl_directions")}</span>
                       </a>
 
                       {store.phone ? (
@@ -314,14 +316,14 @@ export default function StoreLocatorSection({ onOpenExpertHelp = null }) {
                           className="flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-text-primary text-xs font-bold transition-all shadow-xs"
                         >
                           <FiPhoneCall size={13} className="text-secondary" />
-                          <span>Call Store</span>
+                          <span>{t("sl_call_store")}</span>
                         </a>
                       ) : (
                         <Link
                           to="/shop"
                           className="flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 text-text-primary text-xs font-bold transition-all shadow-xs"
                         >
-                          <span>View Kits</span>
+                          <span>{t("sl_view_kits")}</span>
                         </Link>
                       )}
                     </div>
@@ -340,10 +342,10 @@ export default function StoreLocatorSection({ onOpenExpertHelp = null }) {
             </div>
             <div>
               <h4 className="font-heading font-black text-lg text-white">
-                Don't have a store near your pincode?
+                {t("sl_nation_title")}
               </h4>
               <p className="text-xs text-blue-100 mt-0.5 max-w-xl">
-                We deliver complete solar power kits directly to your doorstep across 19,000+ PIN codes in India with wooden pallet packing and transit insurance.
+                {t("sl_nation_desc")}
               </p>
             </div>
           </div>
@@ -353,7 +355,7 @@ export default function StoreLocatorSection({ onOpenExpertHelp = null }) {
               to="/shop"
               className="inline-flex items-center px-5 py-3 rounded-2xl bg-white text-blue-950 font-black text-xs shadow-md hover:bg-blue-50 transition-all cursor-pointer"
             >
-              Order Complete Kit Online →
+              {t("sl_nation_cta")}
             </Link>
           </div>
         </div>

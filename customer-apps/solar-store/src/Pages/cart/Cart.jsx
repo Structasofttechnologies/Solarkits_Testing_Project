@@ -3,6 +3,7 @@ import { useEffect, useState, useRef, useCallback } from "react";
 import PreConfiguredKitOrderCart from "./PreConfiguredKitOrderCart";
 import { FiShoppingCart, FiClock, FiAlertTriangle, FiX } from "react-icons/fi";
 import { selectCartTotalItems, selectCartExpiryTime, selectCartItems, clearCart, fetchCart, syncCartWithBackend } from "@/features/slice";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 // ── Compact helper: format seconds → MM:SS ────────────────────────
 const formatCountdown = (seconds) => {
@@ -13,6 +14,7 @@ const formatCountdown = (seconds) => {
 };
 
 export default function Cart() {
+  const { t } = useLanguage();
   const dispatch = useDispatch();
   const totalItems = useSelector(selectCartTotalItems);
   const cartItems = useSelector(selectCartItems);
@@ -104,10 +106,10 @@ export default function Cart() {
           <FiAlertTriangle size={22} style={{ flexShrink: 0 }} />
           <div>
             <p style={{ fontWeight: 700, fontSize: "0.9rem", margin: 0 }}>
-              Reservation Expired
+              {t("cart_res_expired_title")}
             </p>
             <p style={{ fontSize: "0.8rem", margin: "0.15rem 0 0", opacity: 0.9 }}>
-              Your solar panel reservation has expired and your cart has been cleared.
+              {t("cart_res_expired_desc")}
             </p>
           </div>
           <button
@@ -125,16 +127,19 @@ export default function Cart() {
           <div>
             <h1 className="text-3xl font-bold gradient-text-primary mb-1 flex items-center gap-2">
               <FiShoppingCart className="text-primary dark:text-info" />
-              Your Cart
+              {t("cart_title")}
             </h1>
             <p className="text-text-secondary">
-              Review and manage your selected solar kits before checkout
+              {t("cart_subtitle")}
             </p>
           </div>
           {totalItems > 0 && (
             <div className="bg-primary/10 dark:bg-info/10 border border-primary/20 dark:border-info/20 px-4 py-2 rounded-xl">
               <span className="text-sm font-semibold text-primary dark:text-info">
-                {totalItems} {totalItems === 1 ? "Kit" : "Kits"} in cart
+                {t("cart_in_cart_count", {
+                  count: totalItems,
+                  unit: totalItems === 1 ? t("kc_kit_singular", { count: totalItems }) : t("kc_kit_plural", { count: totalItems }),
+                })}
               </span>
             </div>
           )}
@@ -183,15 +188,15 @@ export default function Cart() {
               }}
             >
               {isCritical
-                ? "⚠️ Reservation expiring very soon!"
+                ? t("cart_timer_critical_title")
                 : isUrgent
-                ? "⏳ Reservation expiring soon"
-                : "✅ Solar panel inventory reserved for you"}
+                ? t("cart_timer_urgent_title")
+                : t("cart_timer_ok_title")}
             </p>
             <p style={{ margin: "0.1rem 0 0", fontSize: "0.78rem", color: "var(--color-text-secondary)" }}>
               {isCritical
-                ? "Complete checkout now to secure your solar panels before they are released."
-                : "Your solar panels are reserved for this session. Add or remove items to restart the timer."}
+                ? t("cart_timer_critical_desc")
+                : t("cart_timer_ok_desc")}
             </p>
           </div>
           {/* Countdown chip */}

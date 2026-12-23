@@ -29,6 +29,7 @@ import OurBestSellerSection from "@/Components/storefront/OurBestSellerSection";
 import CouponBannerStrip from "@/Components/storefront/CouponBannerStrip";
 import PincodeLocationModal from "@/Components/PincodeLocationModal";
 import GuidedSpotlightTour, { TourTriggerButton } from "@/Components/GuidedSpotlightTour";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 const COMBO_KIT_TOUR_STEPS = [
   {
@@ -72,6 +73,7 @@ const SYSTEM_CAPACITIES = [
 ];
 
 export default function PreconfiguredComboKit({ showBestSellers = true, withSeo = true }) {
+  const { t } = useLanguage();
   const dispatch = useDispatch();
   const rawKits = useSelector((state) => state.slice?.availableKits);
   const availableKits = useMemo(() => (Array.isArray(rawKits) ? rawKits : []), [rawKits]);
@@ -417,53 +419,72 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
     )];
 
     return [
-      { value: "all", text: "All Combo Kit Types", count: detailsBaseKits.length },
+      { value: "all", text: t("store_all_combo_types"), count: detailsBaseKits.length },
       ...types.map(type => ({
         value: type.toLowerCase(),
         text: type,
         count: detailsBaseKits.filter((k) => matchesComboKitType(k, type.toLowerCase())).length,
       }))
     ];
-  }, [detailsBaseKits]);
+  }, [detailsBaseKits, t]);
+
+  const detailOptionLabelMap = {
+    "All Price/kW": "kf_opt_all_price",
+    "Above ₹100,000/kW": "kf_opt_above_1l",
+    "All Kits": "kf_opt_all_kits",
+    "Popular Kits": "kf_opt_popular",
+    "Most Popular": "kf_opt_most_popular",
+    "Trending Kits": "kf_opt_trending",
+    "Top Rated": "kf_opt_top_rated",
+    "All Buyers": "kf_opt_all_buyers",
+    "Frequent Buyer": "kf_opt_freq_buyer",
+    "Regular Buyer": "kf_opt_reg_buyer",
+    "High Volume Buyer": "kf_opt_high_vol",
+    "Bulk / EPC Buyer": "kf_opt_bulk_epc",
+    "Govt. Tender Kits Only": "kf_opt_govt_only",
+    "Regular Kits Only": "kf_opt_reg_only",
+  };
+  const translateDetailOpt = (opt) =>
+    detailOptionLabelMap[opt.text] ? { ...opt, text: t(detailOptionLabelMap[opt.text]) } : opt;
 
   const pricePerKwOptions = useMemo(
     () =>
       (options.pricePerKw || [])
         .map((opt) => ({
-          ...opt,
+          ...translateDetailOpt(opt),
           count:
             opt.value === "all"
               ? detailsBaseKits.length
               : detailsBaseKits.filter((k) => matchesPricePerKw(k, opt.value)).length,
         }))
         .filter((opt) => opt.value === "all" || opt.count > 0 || filters.pricePerKw === opt.value),
-    [detailsBaseKits, filters.pricePerKw]
+    [detailsBaseKits, filters.pricePerKw, t]
   );
 
   const popularKitsOptions = useMemo(
     () =>
       (options.popularKits || [])
         .map((opt) => ({
-          ...opt,
+          ...translateDetailOpt(opt),
           count:
             opt.value === "all"
               ? detailsBaseKits.length
               : detailsBaseKits.filter((k) => matchesPopularKits(k, opt.value)).length,
         }))
         .filter((opt) => opt.value === "all" || opt.count > 0 || filters.popularKits === opt.value),
-    [detailsBaseKits, filters.popularKits]
+    [detailsBaseKits, filters.popularKits, t]
   );
 
   const govtTenderOptions = useMemo(
     () =>
       (options.govtTender || []).map((opt) => ({
-        ...opt,
+        ...translateDetailOpt(opt),
         count:
           opt.value === "all"
             ? detailsBaseKits.length
             : detailsBaseKits.filter((k) => matchesGovtTender(k, opt.value)).length,
       })),
-    [detailsBaseKits]
+    [detailsBaseKits, t]
   );
 
   const industryTypeOptions = useMemo(() => {
@@ -495,10 +516,10 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
     });
 
     return [
-      { value: "all", text: "All Industry Types", count: validKits.length },
+      { value: "all", text: t("store_all_industry_types"), count: validKits.length },
       ...list
     ];
-  }, [shopHierarchy, validKits]);
+  }, [shopHierarchy, validKits, t]);
 
   const categoryOptions = useMemo(() => {
     const catMap = new Map();
@@ -541,10 +562,10 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
     });
 
     return [
-      { value: "all", text: "All Categories", count: baseKits.length },
+      { value: "all", text: t("store_all_categories"), count: baseKits.length },
       ...Array.from(catMap.values())
     ];
-  }, [shopHierarchy, validKits, filters.industryType]);
+  }, [shopHierarchy, validKits, filters.industryType, t]);
 
   const subCategoryOptions = useMemo(() => {
     const subsMap = new Map();
@@ -596,10 +617,10 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
     });
 
     return [
-      { value: "all", text: "All Sub-Categories", count: baseKits.length },
+      { value: "all", text: t("store_all_sub_categories"), count: baseKits.length },
       ...Array.from(subsMap.values())
     ];
-  }, [shopHierarchy, validKits, filters.industryType, filters.category]);
+  }, [shopHierarchy, validKits, filters.industryType, filters.category, t]);
 
   const systemTypeOptions = useMemo(() => {
     const typesMap = new Map();
@@ -656,10 +677,10 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
     });
 
     return [
-      { value: "all", text: "All System Types", count: baseKits.length },
+      { value: "all", text: t("store_all_system_types"), count: baseKits.length },
       ...Array.from(typesMap.values())
     ];
-  }, [shopHierarchy, validKits, filters.industryType, filters.category, filters.subCategory]);
+  }, [shopHierarchy, validKits, filters.industryType, filters.category, filters.subCategory, t]);
 
   const projectRangeOptions = useMemo(() => {
     const rangesMap = new Map();
@@ -729,10 +750,10 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
     const uniqueRanges = Array.from(rangesMap.values()).sort((a, b) => (a.min || 0) - (b.min || 0));
 
     return [
-      { value: "all", text: "All Project Ranges", count: baseKits.length },
+      { value: "all", text: t("store_all_project_ranges"), count: baseKits.length },
       ...uniqueRanges.map(r => ({ value: r.value, text: r.text, count: r.count }))
     ];
-  }, [shopHierarchy, validKits, filters.industryType, filters.category, filters.subCategory, filters.systemType]);
+  }, [shopHierarchy, validKits, filters.industryType, filters.category, filters.subCategory, filters.systemType, t]);
 
   // Filter System Capacity quick pills to match the active Project Range / available kit limits
   const visibleSystemCapacities = useMemo(() => {
@@ -781,7 +802,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
       case "govtTender":
         return govtTenderOptions;
       case "frequencyBuyer":
-        return options.frequencyBuyer || [];
+        return (options.frequencyBuyer || []).map(translateDetailOpt);
       default:
         return options[key] || [];
     }
@@ -830,7 +851,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
         return prev.filter((k) => k.id !== kit.id);
       }
       if (prev.length >= 4) {
-        alert("You can compare up to 4 solar kits at a time.");
+        alert(t("store_compare_max_alert"));
         return prev;
       }
       // When comparing a single kit that has multiple variants, open the Variant Comparison Drawer immediately
@@ -1205,9 +1226,9 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
           <div className="bg-gradient-to-r from-primary to-primary-end px-4 py-3 rounded-t-2xl">
             <div className="flex items-center justify-between">
               <div>
-                <h3 className="font-bold text-lg text-white">All Filters</h3>
+                <h3 className="font-bold text-lg text-white">{t("store_all_filters")}</h3>
                 <p className="text-sm text-white/80">
-                  {activeFiltersCount > 0 ? `${activeFiltersCount} active filters` : 'Adjust your search'}
+                  {activeFiltersCount > 0 ? t("store_active_filters_count", { count: activeFiltersCount }) : t("store_adjust_search")}
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -1218,7 +1239,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
                     size="sm"
                     className="text-white hover:bg-white/20"
                   >
-                    Clear All
+                    {t("store_clear_all")}
                   </Button>
                 )}
                 <IconButton
@@ -1243,7 +1264,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
                   type="text"
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder="Search kits..."
+                  placeholder={t("store_search_kits_short")}
                   className="w-full pl-10 pr-3 py-2.5 text-sm border border-border rounded-xl focus:outline-none focus:ring-2 focus:ring-primary bg-surface-hover"
                 />
                 {searchTerm && (
@@ -1263,15 +1284,15 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <FiPackage className="text-primary dark:text-info" size={16} />
-                    <h4 className="font-semibold text-text-primary dark:text-info">Quick Filters</h4>
+                    <h4 className="font-semibold text-text-primary dark:text-info">{t("store_quick_filters")}</h4>
                   </div>
                   <Button onClick={clearMainFilters} variant="link" size="sm">
-                    Clear
+                    {t("store_clear")}
                   </Button>
                 </div>
                 <div className="grid gap-3">
                   <Dropdown
-                    label="Industry Type"
+                    label={t("store_filter_industry")}
                     options={industryTypeOptions}
                     value={filters.industryType}
                     onChange={(val) => setFilters((prev) => ({
@@ -1285,7 +1306,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
                     className="w-full"
                   />
                   <Dropdown
-                    label="Category"
+                    label={t("store_filter_category")}
                     options={categoryOptions}
                     value={filters.category}
                     onChange={(val) => setFilters((prev) => ({
@@ -1298,7 +1319,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
                     className="w-full"
                   />
                   <Dropdown
-                    label="Sub Category"
+                    label={t("store_filter_sub_category")}
                     options={subCategoryOptions}
                     value={filters.subCategory}
                     disabled={filters.category === "all"}
@@ -1311,7 +1332,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
                     className="w-full"
                   />
                   <Dropdown
-                    label="System Type"
+                    label={t("store_filter_system_type")}
                     options={systemTypeOptions}
                     value={filters.systemType}
                     disabled={filters.category === "all" || filters.subCategory === "all"}
@@ -1323,7 +1344,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
                     className="w-full"
                   />
                   <Dropdown
-                    label="Project Range"
+                    label={t("store_filter_project_range")}
                     options={projectRangeOptions}
                     value={filters.projectRange}
                     disabled={filters.category === "all" || filters.subCategory === "all" || filters.systemType === "all"}
@@ -1341,10 +1362,10 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <FiTrendingUp className="text-primary dark:text-info" size={16} />
-                    <h4 className="font-semibold text-text-primary dark:text-info">Details Filters</h4>
+                    <h4 className="font-semibold text-text-primary dark:text-info">{t("store_details_filters")}</h4>
                   </div>
                   <Button onClick={clearSubFilters} variant="link" size="sm">
-                    Clear
+                    {t("store_clear")}
                   </Button>
                 </div>
                 <div className="grid gap-3">
@@ -1353,15 +1374,15 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
                       key={key}
                       label={
                         key === "comboKitType"
-                          ? "Combo Kit Type"
+                          ? t("store_filter_combo_type")
                           : key === "popularKits"
-                            ? "Popular Kits"
+                            ? t("store_filter_popular")
                             : key === "govtTender"
-                              ? "Govt Tender"
+                              ? t("store_filter_govt_tender")
                               : key === "frequencyBuyer"
-                                ? "Frequency Buyer"
+                                ? t("store_filter_freq_buyer")
                                 : key === "pricePerKw"
-                                  ? "Price Per Kw"
+                                  ? t("store_filter_price_kw")
                                   : key.replace(/([A-Z])/g, " $1").replace(/^./, str => str.toUpperCase())
                       }
                       options={getDropdownOptions(key)}
@@ -1378,10 +1399,10 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
                 <div className="flex items-center justify-between mb-3">
                   <div className="flex items-center gap-2">
                     <FiSliders className="text-primary dark:text-info" size={16} />
-                    <h4 className="font-semibold text-text-primary dark:text-info">Product Filters</h4>
+                    <h4 className="font-semibold text-text-primary dark:text-info">{t("store_product_filters")}</h4>
                   </div>
                   <Button onClick={clearProductFilters} variant="link" size="sm">
-                    Clear All
+                    {t("store_clear_all")}
                   </Button>
                 </div>
                 <KitFilters
@@ -1401,11 +1422,11 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
           <div className="sticky bottom-0 left-0 right-0 bg-surface border-t border-border p-4">
             <div className="flex gap-3">
               <Button onClick={clearAllFilters} variant="secondary" size="lg" fullWidth>
-                Reset All
+                {t("store_reset_all")}
               </Button>
               <Button onClick={() => setShowMobileFilters(false)} variant="primary" size="lg" fullWidth>
                 <span className="flex items-center justify-center gap-2">
-                  Show Results
+                  {t("store_show_results")}
                   <span className="bg-white/20 text-white rounded-full w-6 h-6 text-xs flex items-center justify-center font-bold">
                     {finalKits.length}
                   </span>
@@ -1436,21 +1457,21 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div>
               <h1 className="text-2xl lg:text-3xl font-bold text-white">
-                Pre-Configured Solar Kits
+                {t("store_title")}
               </h1>
               <p className="text-sm lg:text-base text-white/80 mt-1">
-                Browse and compare our expertly curated solar solutions
+                {t("store_subtitle")}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2.5 self-start lg:self-auto">
               <TourTriggerButton
                 onClick={() => setPoTourOpen(true)}
-                label="PO & Trial Guide"
+                label={t("store_tour_btn")}
                 variant="banner"
               />
               <div className="bg-white/10 backdrop-blur-sm px-4 py-2 rounded-xl border border-white/20">
                 <span className="text-white font-semibold text-sm lg:text-base">
-                  {finalKits.length} of {availableKits.length} kits
+                  {t("store_kits_count", { shown: finalKits.length, total: availableKits.length })}
                 </span>
               </div>
             </div>
@@ -1474,24 +1495,24 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
               {bannerOffers.map((offer) => {
                 let bgGradient = "from-slate-900 via-blue-900 to-indigo-900";
                 let icon = "⚡";
-                let badgeText = "FLASH SALE";
+                let badgeText = t("store_offer_flash_sale");
 
                 if (offer.offer_type === 'welcome_offer') {
                   bgGradient = "from-blue-950 via-blue-900 to-orange-600";
                   icon = "🎁";
-                  badgeText = "WELCOME OFFER";
+                  badgeText = t("store_offer_welcome");
                 } else if (offer.offer_type === 'bundle') {
                   bgGradient = "from-blue-900 to-indigo-950";
                   icon = "📦";
-                  badgeText = "BUY PACK OFFER";
+                  badgeText = t("store_offer_bundle");
                 } else if (offer.offer_type === 'coupon') {
                   bgGradient = "from-slate-900 via-blue-900 to-orange-600";
                   icon = "🎟️";
-                  badgeText = "COUPON CODE";
+                  badgeText = t("store_offer_coupon");
                 } else if (offer.offer_type === 'discount') {
                   bgGradient = "from-blue-900 via-indigo-900 to-orange-500";
                   icon = "🏷️";
-                  badgeText = "SPECIAL DISCOUNT";
+                  badgeText = t("store_offer_discount");
                 }
 
                 const formattedValue = offer.discount_type === 'percent'
@@ -1506,12 +1527,12 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
                 const displayTitle = offer.banner_title || offer.offer_name;
                 const displayDesc = offer.banner_description
                   || (offer.offer_type === 'welcome_offer'
-                    ? `Sign in as an EPC & scratch to unlock ${rangeLabel} off on your first solar kit order!`
+                    ? t("store_offer_welcome_desc", { range: rangeLabel })
                     : offer.offer_type === 'bundle'
-                      ? `Save ${formattedValue} per kW on purchasing a minimum of ${offer.max_qty || 5} kits.`
+                      ? t("store_offer_bundle_desc", { val: formattedValue, qty: offer.max_qty || 5 })
                       : offer.offer_type === 'coupon' && offer.coupon_code
-                        ? `Use coupon code "${offer.coupon_code}" to get ${formattedValue} off on your order!`
-                        : `Get ${formattedValue} off on eligible solar shop preconfigured kits.`);
+                        ? t("store_offer_coupon_desc", { code: offer.coupon_code, val: formattedValue })
+                        : t("store_offer_generic_desc", { val: formattedValue }));
 
                 return (
                   <div
@@ -1530,7 +1551,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
                       </p>
                       <div className="flex flex-wrap items-center gap-3 pt-1">
                         <span className="text-xs text-blue-200">
-                          Offer valid until {new Date(offer.end_date).toLocaleDateString("en-IN", { day: 'numeric', month: 'long', year: 'numeric' })}
+                          {t("store_offer_valid_until", { date: new Date(offer.end_date).toLocaleDateString("en-IN", { day: 'numeric', month: 'long', year: 'numeric' }) })}
                         </span>
                         {offer.is_guest_banner && (
                           <button
@@ -1538,7 +1559,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
                             onClick={() => navigate("/auth/login")}
                             className="px-4 py-1.5 rounded-lg bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold shadow-sm transition cursor-pointer"
                           >
-                            Login to Claim Welcome Offer →
+                            {t("store_offer_login_cta")}
                           </button>
                         )}
                       </div>
@@ -1549,7 +1570,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
                           {offer.offer_type === 'welcome_offer' && hasRange ? rangeLabel : formattedValue}
                         </span>
                         <span className="block text-xs uppercase tracking-widest text-orange-300 mt-1 font-bold">
-                          {offer.offer_type === 'welcome_offer' && hasRange ? 'Up To Off' : offer.discount_type === 'percent' ? 'Discount' : 'Off'}
+                          {offer.offer_type === 'welcome_offer' && hasRange ? t("store_offer_up_to_off") : offer.discount_type === 'percent' ? t("store_offer_discount_word") : t("store_offer_off_word")}
                         </span>
                       </div>
                     </div>
@@ -1585,24 +1606,24 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-amber-500/25 text-amber-300 border border-amber-400/30">
-                  Serviceable Delivery Region
+                  {t("store_region_badge")}
                 </span>
                 {selectedPincode && (
                   <span className="text-[11px] font-bold text-blue-200">
-                    PIN: {selectedPincode}
+                    {t("store_region_pin", { pin: selectedPincode })}
                   </span>
                 )}
               </div>
               <h3 className="text-base sm:text-lg font-black text-white mt-0.5">
-                Solar Combo Kits for{" "}
+                {t("store_region_heading_prefix")}{" "}
                 <span className="text-amber-400">
                   {selectedDistrict?.name
                     ? `${selectedDistrict.name}${selectedState?.name ? `, ${selectedState.name}` : ""}`
-                    : "All India"}
+                    : t("store_region_all_india")}
                 </span>
               </h3>
               <p className="text-xs text-blue-200/80 mt-0.5">
-                Showing turnkey kits, real-time warehouse inventory, and region-specific Best Seller rankings.
+                {t("store_region_subtext")}
               </p>
             </div>
           </div>
@@ -1614,7 +1635,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
               className="flex-1 md:flex-none flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs shadow-md transition-all cursor-pointer"
             >
               <FiNavigation size={14} />
-              <span>{selectedPincode ? `Change PIN (${selectedPincode})` : "Enter Delivery Pincode"}</span>
+              <span>{selectedPincode ? t("store_change_pin_btn", { pin: selectedPincode }) : t("store_enter_pin_btn")}</span>
             </button>
           </div>
         </div>
@@ -1629,7 +1650,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Search by kit name, brand, capacity (e.g. 3kW), type..."
+                placeholder={t("store_search_placeholder")}
                 className="w-full h-10 pl-10 pr-10 text-sm border border-border rounded-xl focus:outline-none focus:ring-2 focus:ring-primary bg-surface-hover"
               />
               {searchTerm && (
@@ -1655,7 +1676,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
                   leftIcon={<FiLayers size={16} />}
                   className={comparedKits.length > 0 ? "bg-amber-500 hover:bg-amber-600 text-white font-bold" : "font-bold"}
                 >
-                  <span>Compare {comparedKits.length > 0 ? `(${comparedKits.length}/4)` : "Kits"}</span>
+                  <span>{comparedKits.length > 0 ? t("store_compare_count", { count: comparedKits.length }) : t("store_compare_kits")}</span>
                 </Button>
               )}
 
@@ -1666,7 +1687,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
                   variant={viewMode === "grid" ? "primary" : "ghost"}
                   size="sm"
                   className={`rounded-lg ${viewMode === "grid" ? "shadow-sm" : ""}`}
-                  title="Grid View"
+                  title={t("store_grid_view")}
                 >
                   <FiGrid size={18} />
                 </IconButton>
@@ -1675,7 +1696,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
                   variant={viewMode === "list" ? "primary" : "ghost"}
                   size="sm"
                   className={`rounded-lg ${viewMode === "list" ? "shadow-sm" : ""}`}
-                  title="List View"
+                  title={t("store_list_view")}
                 >
                   <FiList size={18} />
                 </IconButton>
@@ -1689,15 +1710,15 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
                   if (el) el.scrollIntoView({ behavior: "smooth" });
                 }}
                 className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 bg-gradient-to-r from-amber-500/15 to-amber-500/5 hover:from-amber-500/25 hover:to-amber-500/10 text-amber-600 dark:text-amber-400 font-black text-xs rounded-xl border border-amber-500/30 shadow-xs transition-all cursor-pointer"
-                title="Jump to regional Best Seller kits"
+                title={t("store_best_sellers_title")}
               >
-                <span>⭐ Our Best Sellers</span>
+                <span>{t("store_best_sellers_btn")}</span>
               </button>
 
               {/* Reset */}
               {(activeFiltersCount > 0 || searchTerm) && (
                 <Button onClick={clearAllFilters} variant="primary" size="md" leftIcon={<FiRefreshCw size={16} />}>
-                  Reset All
+                  {t("store_reset_all")}
                 </Button>
               )}
             </div>
@@ -1731,7 +1752,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
                   leftIcon={<FiLayers size={15} />}
                   className={`shrink-0 ${comparedKits.length > 0 ? "bg-amber-500 hover:bg-amber-600 text-white font-bold" : ""}`}
                 >
-                  Compare {comparedKits.length > 0 ? `(${comparedKits.length})` : ""}
+                  {t("store_compare_short")} {comparedKits.length > 0 ? `(${comparedKits.length})` : ""}
                 </Button>
               )}
 
@@ -1743,7 +1764,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
                 className="shrink-0"
               >
                 <span className="flex items-center gap-1.5">
-                  Filter
+                  {t("store_filter_btn")}
                   {activeFiltersCount > 0 && (
                     <span className="bg-white/20 text-white rounded-full w-5 h-5 text-xs flex items-center justify-center font-bold">
                       {activeFiltersCount}
@@ -1762,15 +1783,15 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
               <div className="flex items-center justify-between mb-3 pb-2 border-b border-border/60">
                 <div className="flex items-center gap-2">
                   <FiPackage className="text-primary dark:text-info" size={17} />
-                  <h3 className="text-sm font-bold text-text-primary dark:text-info">Quick Filters</h3>
+                  <h3 className="text-sm font-bold text-text-primary dark:text-info">{t("store_quick_filters")}</h3>
                 </div>
                 <Button onClick={clearMainFilters} variant="link" size="sm">
-                  Clear Main
+                  {t("store_clear_main")}
                 </Button>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3.5">
                 <Dropdown
-                  label="Industry Type"
+                  label={t("store_filter_industry")}
                   options={industryTypeOptions}
                   value={filters.industryType}
                   onChange={(val) => setFilters((prev) => ({
@@ -1784,7 +1805,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
                   className="w-full"
                 />
                 <Dropdown
-                  label="Category"
+                  label={t("store_filter_category")}
                   options={categoryOptions}
                   value={filters.category}
                   onChange={(val) => setFilters((prev) => ({
@@ -1797,7 +1818,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
                   className="w-full"
                 />
                 <Dropdown
-                  label="Sub Category"
+                  label={t("store_filter_sub_category")}
                   options={subCategoryOptions}
                   value={filters.subCategory}
                   onChange={(val) => setFilters((prev) => ({
@@ -1809,7 +1830,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
                   className="w-full"
                 />
                 <Dropdown
-                  label="System Type"
+                  label={t("store_filter_system_type")}
                   options={systemTypeOptions}
                   value={filters.systemType}
                   onChange={(val) => setFilters((prev) => ({
@@ -1820,7 +1841,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
                   className="w-full"
                 />
                 <Dropdown
-                  label="Project Range"
+                  label={t("store_filter_project_range")}
                   options={projectRangeOptions}
                   value={filters.projectRange}
                   onChange={(val) => setFilters((prev) => ({
@@ -1837,10 +1858,10 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
               <div className="flex items-center justify-between mb-3 pb-2 border-b border-border/60">
                 <div className="flex items-center gap-2">
                   <FiTrendingUp className="text-primary dark:text-info" size={17} />
-                  <h3 className="text-sm font-bold text-text-primary dark:text-info">Details Filters</h3>
+                  <h3 className="text-sm font-bold text-text-primary dark:text-info">{t("store_details_filters")}</h3>
                 </div>
                 <Button onClick={clearSubFilters} variant="link" size="sm">
-                  Clear Details
+                  {t("store_clear_details")}
                 </Button>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -1849,15 +1870,15 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
                     key={key}
                     label={
                       key === "comboKitType"
-                        ? "Combo Kit Type"
+                        ? t("store_filter_combo_type")
                         : key === "popularKits"
-                          ? "Popular Kits"
+                          ? t("store_filter_popular")
                           : key === "govtTender"
-                            ? "Govt Tender"
+                            ? t("store_filter_govt_tender")
                             : key === "frequencyBuyer"
-                              ? "Frequency Buyer"
+                              ? t("store_filter_freq_buyer")
                               : key === "pricePerKw"
-                                ? "Price Per Kw"
+                                ? t("store_filter_price_kw")
                                 : key.replace(/([A-Z])/g, " $1").replace(/^./, str => str.toUpperCase())
                     }
                     options={getDropdownOptions(key)}
@@ -1880,10 +1901,10 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <FiSliders className="text-white" size={18} />
-                    <h3 className="font-bold text-white">Product Filters</h3>
+                    <h3 className="font-bold text-white">{t("store_product_filters")}</h3>
                   </div>
                   <Button onClick={clearProductFilters} variant="link" size="sm" className="text-white hover:text-white">
-                    Clear All
+                    {t("store_clear_all")}
                   </Button>
                 </div>
               </div>
@@ -1908,7 +1929,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
             <div className="bg-surface rounded-2xl p-3 sm:p-3.5 border border-border mb-5 shadow-sm">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-bold text-text-secondary whitespace-nowrap px-2">
-                  System Capacity:
+                  {t("store_sys_capacity_label")}
                 </span>
                 <button
                   type="button"
@@ -1921,7 +1942,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
                     : "bg-surface-hover text-text-secondary hover:text-text-primary border border-border/60"
                     }`}
                 >
-                  All Capacities
+                  {t("store_all_capacities")}
                 </button>
                 {visibleSystemCapacities.map((cap) => {
                   const isSelected = selectedCapacity === cap.kw || String(filters.capacityKW) === String(cap.kw);
@@ -1961,22 +1982,22 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
                   )}
                 </div>
                 <h3 className="text-2xl font-semibold text-text-primary dark:text-info mb-2">
-                  {availableKits.length === 0 ? "Kits are coming soon" : "No kits found"}
+                  {availableKits.length === 0 ? t("store_empty_soon_title") : t("store_empty_not_found_title")}
                 </h3>
                 <p className="text-text-secondary mb-6 max-w-md mx-auto">
                   {availableKits.length === 0
-                    ? "Yet there are no kits available for this cluster or warehouse. Please check back soon or change your delivery location."
-                    : "Try adjusting your search criteria or filters to find more options."
+                    ? t("store_empty_soon_desc")
+                    : t("store_empty_not_found_desc")
                   }
                 </p>
                 <div className="flex flex-wrap gap-3 justify-center">
                   {availableKits.length === 0 ? (
                     <Button onClick={() => setLocationModalOpen(true)} variant="primary" size="lg">
-                      Change Location
+                      {t("store_change_location_btn")}
                     </Button>
                   ) : (
                     <Button onClick={clearAllFilters} variant="primary" size="lg">
-                      Clear All Filters
+                      {t("store_clear_all")}
                     </Button>
                   )}
                 </div>
@@ -2032,7 +2053,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
       {enableVariantsAndCompare && comparedKits.length > 0 && (
         <div className="fixed bottom-4 sm:bottom-5 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-1.5rem)] sm:w-auto max-w-xl bg-slate-900/95 dark:bg-slate-900/95 backdrop-blur-md text-white px-3.5 sm:px-5 py-2.5 sm:py-3 rounded-2xl shadow-2xl border border-slate-700 flex flex-wrap items-center justify-between sm:justify-start gap-2.5 sm:gap-4 animate-in slide-in-from-bottom-5 duration-200">
           <div className="flex items-center gap-2 min-w-0 flex-wrap">
-            <span className="text-xs font-black uppercase text-amber-400">Comparing:</span>
+            <span className="text-xs font-black uppercase text-amber-400">{t("store_comparing_label")}</span>
             <div className="flex items-center gap-1.5">
               {comparedKits.map((kit) => (
                 <span key={kit.id} className="text-xs bg-white/10 px-2.5 py-1 rounded-lg font-bold border border-white/15">
@@ -2050,7 +2071,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
               leftIcon={<FiLayers size={14} />}
               className="font-bold bg-amber-500 hover:bg-amber-600 text-white rounded-xl shadow-md cursor-pointer"
             >
-              Compare Now ({comparedKits.length})
+              {t("store_compare_now", { count: comparedKits.length })}
             </Button>
             <Button
               onClick={() => setComparedKits([])}
@@ -2058,7 +2079,7 @@ export default function PreconfiguredComboKit({ showBestSellers = true, withSeo 
               size="sm"
               className="text-slate-400 hover:text-white text-xs"
             >
-              Clear
+              {t("store_clear")}
             </Button>
           </div>
         </div>

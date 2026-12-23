@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from "react";
 import axiosInstance from "@/utils/axiosInstance";
 import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
 import { FiMapPin, FiShield, FiAlertTriangle, FiCheckCircle, FiSend } from "react-icons/fi";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 export default function EpcStateWarehouseSelector({
   statesList = [],
@@ -12,6 +13,7 @@ export default function EpcStateWarehouseSelector({
   approvalId = null,
   onValidationResult,
 }) {
+  const { t } = useLanguage();
   const [warehouses, setWarehouses] = useState([]);
   const [selectedWarehouseId, setSelectedWarehouseId] = useState("");
   const [loading, setLoading] = useState(false);
@@ -126,22 +128,22 @@ export default function EpcStateWarehouseSelector({
     <div className="bg-surface p-4 rounded-2xl border border-border space-y-3 mb-4">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-sm font-black text-text-primary flex items-center gap-2">
-          <FiMapPin className="text-primary" /> State-Wise Warehouse Selection (Single-State Checkout)
+          <FiMapPin className="text-primary" /> {t("wh_sel_title")}
         </h3>
         <span className="text-[11px] px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 font-bold">
-          1 State per Checkout
+          {t("wh_sel_badge")}
         </span>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         <div>
-          <label className="block text-[11px] font-bold text-text-secondary mb-1">Delivery State *</label>
+          <label className="block text-[11px] font-bold text-text-secondary mb-1">{t("wh_sel_state_label")}</label>
           <select
             value={selectedStateId}
             onChange={(e) => onStateChange?.(e.target.value)}
             className="w-full px-3 py-2 rounded-xl border border-border bg-background text-xs font-semibold"
           >
-            <option value="">Select Delivery State</option>
+            <option value="">{t("wh_sel_select_state")}</option>
             {statesList.map((s) => (
               <option key={s._id || s.id} value={s._id || s.id}>{s.name}</option>
             ))}
@@ -149,14 +151,14 @@ export default function EpcStateWarehouseSelector({
         </div>
 
         <div>
-          <label className="block text-[11px] font-bold text-text-secondary mb-1">Eligible GST-Verified Warehouse *</label>
+          <label className="block text-[11px] font-bold text-text-secondary mb-1">{t("wh_sel_wh_label")}</label>
           <select
             value={selectedWarehouseId}
             onChange={(e) => setSelectedWarehouseId(e.target.value)}
             disabled={loading || warehouses.length === 0}
             className="w-full px-3 py-2 rounded-xl border border-border bg-background text-xs font-semibold"
           >
-            <option value="">{loading ? "Loading..." : warehouses.length ? "Select Warehouse" : "No verified warehouse in state"}</option>
+            <option value="">{loading ? t("common_loading") : warehouses.length ? t("wh_sel_select_wh") : t("wh_sel_no_wh")}</option>
             {warehouses.map((w) => (
               <option key={w._id} value={w._id}>
                 {w.warehouse_name} ({w.city} - {w.pincode}) {w.gstin ? `• GST: ${w.gstin}` : ""}
@@ -170,10 +172,11 @@ export default function EpcStateWarehouseSelector({
         <div className="flex items-center gap-2 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-semibold">
           <FiCheckCircle size={14} />
           <span>
-            EPC Admin Approval Active — Valid until{" "}
-            {approvalStatusInfo.approval?.expires_at
-              ? new Date(approvalStatusInfo.approval.expires_at).toLocaleString()
-              : "N/A"}
+            {t("wh_sel_approval_active", {
+              dt: approvalStatusInfo.approval?.expires_at
+                ? new Date(approvalStatusInfo.approval.expires_at).toLocaleString()
+                : "N/A",
+            })}
           </span>
         </div>
       )}
@@ -190,7 +193,7 @@ export default function EpcStateWarehouseSelector({
           <div className="flex items-center gap-2 font-semibold">
             <FiCheckCircle size={14} />
             <span>
-              Verified Warehouse: <strong>{validation.snapshot?.warehouse_name}</strong> ({validation.snapshot?.state_name})
+              {t("wh_sel_verified_wh")} <strong>{validation.snapshot?.warehouse_name}</strong> ({validation.snapshot?.state_name})
               {validation.snapshot?.gstin ? ` • GSTIN: ${validation.snapshot.gstin}` : ""}
             </span>
           </div>
@@ -201,7 +204,7 @@ export default function EpcStateWarehouseSelector({
               onClick={handleSubmitApproval}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-600 text-white text-xs font-bold cursor-pointer"
             >
-              <FiSend size={12} /> {submittingApproval ? "Submitting..." : "Submit for EPC Admin Approval"}
+              <FiSend size={12} /> {submittingApproval ? t("pq_submitting") : t("wh_sel_submit_approval")}
             </button>
           )}
         </div>
@@ -209,7 +212,7 @@ export default function EpcStateWarehouseSelector({
 
       {approvalSubmitted && (
         <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 font-semibold flex items-center gap-2">
-          <FiShield size={14} /> Cart submitted to EPC Admin for approval. Once approved, you can complete payment from My Profile &rarr; Cart Approvals.
+          <FiShield size={14} /> {t("wh_sel_approval_done_msg")}
         </div>
       )}
     </div>

@@ -35,47 +35,39 @@ import {
   hasPermission,
   isAdminOrOwner
 } from "@/utils/permissions";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
 const ROLES = [
   {
     id: "admin",
-    name: "EPC Co-Admin",
-    desc: "Full administrative access under your primary EPC account (manage team, offices, orders, cart)",
+    nameKey: "team_role_admin_name",
+    descKey: "team_role_admin_desc",
     color: "bg-purple-500/10 text-purple-600 border-purple-500/20",
     defaultPreset: "all",
     defaultPermissions: ["all"],
   },
   {
     id: "account",
-    name: "Accountant / Finance",
-    desc: "Financial & billing management (track orders, invoices, payment receipts, checkout)",
+    nameKey: "team_role_account_name",
+    descKey: "team_role_account_desc",
     color: "bg-emerald-500/10 text-emerald-600 border-emerald-500/20",
     defaultPreset: "accountant",
     defaultPermissions: ["can_view_catalog", "can_view_orders", "can_checkout"],
   },
   {
     id: "shopper",
-    name: "Shopper / Purchaser",
-    desc: "Store buyer access (browse products, configure kits, add to cart, purchase)",
+    nameKey: "team_role_shopper_name",
+    descKey: "team_role_shopper_desc",
     color: "bg-blue-500/10 text-blue-600 border-blue-500/20",
     defaultPreset: "checkout_and_buy",
     defaultPermissions: ["can_view_catalog", "can_add_to_cart", "can_checkout", "can_view_orders"],
   },
 ];
 
-const getRoleObj = (roleId) => {
-  return (
-    ROLES.find((r) => r.id === roleId) || {
-      id: roleId,
-      name: roleId ? roleId.charAt(0).toUpperCase() + roleId.slice(1) : "Shopper",
-      color: "bg-blue-500/10 text-blue-600 border-blue-500/20",
-    }
-  );
-};
-
 export default function EpcTeamUsers() {
+  const { t } = useLanguage();
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { user: currentAuthUser } = useSelector((state) => state.auth_slice);
@@ -144,7 +136,7 @@ export default function EpcTeamUsers() {
           setAlert({
             type: "error",
             message:
-              err.response?.data?.message || "Failed to load team users.",
+              err.response?.data?.message || t("team_err_load"),
           })
         );
       }
@@ -268,14 +260,14 @@ export default function EpcTeamUsers() {
     e.preventDefault();
     setFormError("");
     if (!form.name || !form.email || !form.password || !form.whatsapp) {
-      const msg = "Please fill in all required fields (Name, Email, WhatsApp, Password).";
+      const msg = t("team_err_required");
       setFormError(msg);
       dispatch(setAlert({ type: "warning", message: msg }));
       return;
     }
 
     if (form.password.trim().length < 6) {
-      const msg = "Password must be at least 6 characters.";
+      const msg = t("team_err_pwd_len");
       setFormError(msg);
       dispatch(setAlert({ type: "warning", message: msg }));
       return;
@@ -302,7 +294,7 @@ export default function EpcTeamUsers() {
         dispatch(
           setAlert({
             type: "success",
-            message: res.data.message || "Team member created successfully!",
+            message: res.data.message || t("team_ok_created"),
           })
         );
         setFormError("");
@@ -312,7 +304,7 @@ export default function EpcTeamUsers() {
       }
     } catch (err) {
       console.error("Create user error:", err);
-      const msg = err.response?.data?.message || err.message || "Failed to create user.";
+      const msg = err.response?.data?.message || err.message || t("team_err_create");
       setFormError(msg);
       dispatch(
         setAlert({
@@ -396,7 +388,7 @@ export default function EpcTeamUsers() {
         dispatch(
           setAlert({
             type: "success",
-            message: "User updated successfully!",
+            message: t("team_ok_updated"),
           })
         );
         setShowEditModal(false);
@@ -410,7 +402,7 @@ export default function EpcTeamUsers() {
         setAlert({
           type: "error",
           message:
-            err.response?.data?.message || "Failed to update user.",
+            err.response?.data?.message || t("team_err_update"),
         })
       );
     } finally {
@@ -420,7 +412,7 @@ export default function EpcTeamUsers() {
 
   // Delete User
   const handleDeleteUser = async (userId, userName) => {
-    if (!window.confirm(`Are you sure you want to remove user "${userName}"?`)) {
+    if (!window.confirm(t("team_confirm_delete", { name: userName }))) {
       return;
     }
 
@@ -434,7 +426,7 @@ export default function EpcTeamUsers() {
         dispatch(
           setAlert({
             type: "success",
-            message: "User removed successfully.",
+            message: t("team_ok_deleted"),
           })
         );
         fetchData();
@@ -445,7 +437,7 @@ export default function EpcTeamUsers() {
         setAlert({
           type: "error",
           message:
-            err.response?.data?.message || "Failed to delete user.",
+            err.response?.data?.message || t("team_err_delete"),
         })
       );
     }
@@ -454,7 +446,7 @@ export default function EpcTeamUsers() {
   if (loading) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[60vh]">
-        <Loader text="Loading Team Users & District Permissions..." />
+        <Loader text={t("team_loading")} />
       </div>
     );
   }
@@ -474,16 +466,14 @@ export default function EpcTeamUsers() {
             <div>
               <div className="flex items-center gap-3 flex-wrap">
                 <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
-                  EPC Team & Sub-Users
+                  {t("team_banner_title")}
                 </h1>
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-white/15 text-white border border-white/20 backdrop-blur-sm">
-                  <FiShield size={13} /> Admin Managed
+                  <FiShield size={13} /> {t("team_admin_managed")}
                 </span>
               </div>
               <p className="text-white/80 text-sm mt-1 max-w-xl leading-relaxed">
-                Create sub-logins for your team to work on your behalf. Grant
-                district-level permissions to ensure staff only access regions
-                where your EPC has activated offices.
+                {t("team_banner_sub")}
               </p>
             </div>
           </div>
@@ -497,7 +487,7 @@ export default function EpcTeamUsers() {
             className="bg-gradient-to-r from-accent to-amber-500 hover:from-amber-500 hover:to-accent text-white font-extrabold px-6 py-3 rounded-xl shadow-lg shadow-accent/25 hover:shadow-accent/40 hover:-translate-y-0.5 transition-all duration-200 border-0 shrink-0 flex items-center gap-2 cursor-pointer text-sm"
           >
             <FiUserPlus size={18} />
-            <span>Create New User</span>
+            <span>{t("team_create_btn")}</span>
           </button>
         </div>
 
@@ -505,33 +495,33 @@ export default function EpcTeamUsers() {
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 mt-8 pt-6 border-t border-white/15">
           <div className="bg-white/10 hover:bg-white/15 backdrop-blur-md rounded-2xl p-4 border border-white/15 transition-all duration-200 text-white">
             <span className="text-xs font-semibold text-white/80 uppercase tracking-wider block">
-              Total Sub-Users
+              {t("team_stat_total")}
             </span>
             <span className="text-2xl font-black text-white mt-1 block">
               {users.length}
             </span>
-            <span className="text-[11px] text-white/70">Created staff accounts</span>
+            <span className="text-[11px] text-white/70">{t("team_stat_total_sub")}</span>
           </div>
 
           <div className="bg-white/10 hover:bg-white/15 backdrop-blur-md rounded-2xl p-4 border border-white/15 transition-all duration-200 text-white">
             <span className="text-xs font-semibold text-white/80 uppercase tracking-wider block">
-              Active Logins
+              {t("team_stat_active")}
             </span>
             <span className="text-2xl font-black text-emerald-300 mt-1 block">
               {users.filter((u) => u.is_active).length}
             </span>
-            <span className="text-[11px] text-white/70">Can access portal</span>
+            <span className="text-[11px] text-white/70">{t("team_stat_active_sub")}</span>
           </div>
 
           <div className="bg-white/10 hover:bg-white/15 backdrop-blur-md rounded-2xl p-4 border border-white/15 transition-all duration-200 text-white col-span-2 sm:col-span-1">
             <span className="text-xs font-semibold text-white/80 uppercase tracking-wider block">
-              Activated EPC Districts
+              {t("team_stat_districts")}
             </span>
             <span className="text-2xl font-black text-amber-300 mt-1 block">
               {activatedDistricts.length}
             </span>
             <span className="text-[11px] text-white/70">
-              Assigned across offices
+              {t("team_stat_districts_sub")}
             </span>
           </div>
         </div>
@@ -542,17 +532,16 @@ export default function EpcTeamUsers() {
         <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-4 flex items-start gap-3 text-xs text-amber-800 dark:text-amber-200">
           <FiAlertCircle size={20} className="text-amber-500 shrink-0 mt-0.5" />
           <div className="flex-1">
-            <p className="font-bold text-sm">No District Offices Activated Yet</p>
+            <p className="font-bold text-sm">{t("team_no_dist_title")}</p>
             <p className="mt-0.5 leading-relaxed">
-              To restrict users to specific operating districts, first add district
-              offices in your{" "}
+              {t("team_no_dist_pre")}
               <button
                 onClick={() => navigate("/profile")}
                 className="underline font-bold hover:text-amber-500 cursor-pointer"
               >
-                EPC Profile
+                {t("team_no_dist_link")}
               </button>
-              . Once added, those districts will appear below for role assignment.
+              {t("team_no_dist_post")}
             </p>
           </div>
         </div>
@@ -561,16 +550,17 @@ export default function EpcTeamUsers() {
           <span className="flex items-center gap-2">
             <FiMapPin className="text-primary font-bold" />
             <span>
-              <strong>{activatedDistricts.length} Districts</strong> activated by your
-              EPC Admin across onboarded states:{" "}
-              {activatedDistricts.map((d) => d.district_name).join(", ")}
+              {t("team_dist_summary", {
+                count: activatedDistricts.length,
+                list: activatedDistricts.map((d) => d.district_name).join(", "),
+              })}
             </span>
           </span>
           <button
             onClick={() => navigate("/profile")}
             className="text-primary hover:text-primary-hover font-bold shrink-0 ml-4 cursor-pointer"
           >
-            Manage Offices in Profile →
+            {t("team_manage_offices")}
           </button>
         </div>
       )}
@@ -581,10 +571,10 @@ export default function EpcTeamUsers() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-black text-text-primary uppercase tracking-wider">
-                EPC Admin Overview — Warehouses, Staff &amp; Kits
+                {t("team_ov_title")}
               </h2>
               <p className="text-xs text-text-secondary mt-0.5">
-                Warehouse-wise staff assignments, auto-scoped states/districts, and active kits available per region.
+                {t("team_ov_sub")}
               </p>
             </div>
             <div className="flex flex-wrap gap-2 text-xs">
@@ -597,7 +587,7 @@ export default function EpcTeamUsers() {
                 }}
                 className="px-2.5 py-1.5 rounded-xl border border-border bg-surface-hover text-text-primary"
               >
-                <option value="">All Warehouses ({epcOverview.warehouses.length})</option>
+                <option value="">{t("team_all_wh", { count: epcOverview.warehouses.length })}</option>
                 {epcOverview.warehouses.map((w) => (
                   <option key={w.id} value={w.id}>
                     {w.warehouse_name} ({w.state_name})
@@ -612,7 +602,7 @@ export default function EpcTeamUsers() {
                 }}
                 className="px-2.5 py-1.5 rounded-xl border border-border bg-surface-hover text-text-primary"
               >
-                <option value="">All States</option>
+                <option value="">{t("team_all_states")}</option>
                 {Array.from(
                   new Map(
                     epcOverview.warehouses
@@ -628,7 +618,7 @@ export default function EpcTeamUsers() {
                 onChange={(e) => setFilterDistrictId(e.target.value)}
                 className="px-2.5 py-1.5 rounded-xl border border-border bg-surface-hover text-text-primary"
               >
-                <option value="">All Districts</option>
+                <option value="">{t("team_all_districts")}</option>
                 {Array.from(
                   new Map(
                     epcOverview.warehouses
@@ -666,12 +656,12 @@ export default function EpcTeamUsers() {
                           : "bg-amber-500/10 text-amber-600 border-amber-500/20"
                       }`}
                     >
-                      {w.status === "active" && w.gst_verification_status === "verified" ? "Active" : "Pending"}
+                      {w.status === "active" && w.gst_verification_status === "verified" ? t("team_status_active") : t("team_status_pending")}
                     </span>
                   </div>
                   <div className="text-xs text-text-secondary flex items-center justify-between border-t border-border/60 pt-2">
-                    <span>Assigned Staff: <strong className="text-text-primary">{w.staff_count}</strong></span>
-                    <span>Active Kits: <strong className="text-primary">{w.kits_count}</strong></span>
+                    <span>{t("team_assigned_staff")} <strong className="text-text-primary">{w.staff_count}</strong></span>
+                    <span>{t("team_active_kits")} <strong className="text-primary">{w.kits_count}</strong></span>
                   </div>
                   {w.assigned_staff.length > 0 ? (
                     <div className="flex flex-wrap gap-1">
@@ -682,12 +672,12 @@ export default function EpcTeamUsers() {
                       ))}
                     </div>
                   ) : (
-                    <p className="text-[11px] text-amber-600 italic">No staff assigned to this warehouse yet</p>
+                    <p className="text-[11px] text-amber-600 italic">{t("team_no_staff_wh")}</p>
                   )}
                   {w.available_kits.length > 0 && (
                     <div className="text-[10px] text-text-muted truncate">
-                      Kits: {w.available_kits.slice(0, 3).map((k) => k.name).join(", ")}
-                      {w.available_kits.length > 3 ? ` +${w.available_kits.length - 3} more` : ""}
+                      {t("team_kits_prefix")} {w.available_kits.slice(0, 3).map((k) => k.name).join(", ")}
+                      {w.available_kits.length > 3 ? ` ${t("team_plus_more", { count: w.available_kits.length - 3 })}` : ""}
                     </div>
                   )}
                 </div>
@@ -703,12 +693,10 @@ export default function EpcTeamUsers() {
             <FiUsers size={28} />
           </div>
           <h3 className="text-base font-bold text-text-primary">
-            No Sub-Users Created Yet
+            {t("team_empty_title")}
           </h3>
           <p className="text-xs text-text-secondary max-w-md mx-auto mt-1 mb-5">
-            Your EPC Owner login is currently the only account. Create logins for
-            project managers, site engineers, or procurement staff to operate on
-            your behalf.
+            {t("team_empty_desc")}
           </p>
           <button
             type="button"
@@ -719,7 +707,7 @@ export default function EpcTeamUsers() {
             className="bg-gradient-to-r from-primary to-primary-end hover:from-primary-600 hover:to-primary text-white font-bold text-xs py-2.5 px-6 rounded-xl shadow-md shadow-primary/20 transition-all inline-flex items-center gap-2 cursor-pointer"
           >
             <FiUserPlus size={15} />
-            <span>Create Your First User</span>
+            <span>{t("team_create_first")}</span>
           </button>
         </div>
       ) : (
@@ -747,7 +735,7 @@ export default function EpcTeamUsers() {
                         <span
                           className={`inline-block text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full border mt-1 ${roleObj.color}`}
                         >
-                          {roleObj.name}
+                          {t(roleObj.nameKey)}
                         </span>
                       </div>
                     </div>
@@ -758,7 +746,7 @@ export default function EpcTeamUsers() {
                           : "bg-surface-hover text-text-muted border border-border"
                         }`}
                     >
-                      {u.is_active ? "Active" : "Suspended"}
+                      {u.is_active ? t("team_status_active") : t("team_suspended")}
                     </span>
                   </div>
 
@@ -780,7 +768,7 @@ export default function EpcTeamUsers() {
                   {u.assigned_warehouses && u.assigned_warehouses.length > 0 && (
                     <div>
                       <span className="text-[11px] font-bold uppercase tracking-wider text-text-muted block mb-1.5">
-                        Assigned Warehouses:
+                        {t("team_assigned_whs")}
                       </span>
                       <div className="flex flex-wrap gap-1.5">
                         {u.assigned_warehouses.map((wh) => (
@@ -798,7 +786,7 @@ export default function EpcTeamUsers() {
                   {/* Assigned Districts */}
                   <div>
                     <span className="text-[11px] font-bold uppercase tracking-wider text-text-muted block mb-1.5">
-                      Assigned District Jurisdiction:
+                      {t("team_assigned_dist")}
                     </span>
                     {u.assigned_districts && u.assigned_districts.length > 0 ? (
                       <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
@@ -814,7 +802,7 @@ export default function EpcTeamUsers() {
                       </div>
                     ) : (
                       <span className="text-xs text-text-muted italic">
-                        All Activated Districts (Unrestricted)
+                        {t("team_all_dist_unres")}
                       </span>
                     )}
                   </div>
@@ -822,11 +810,11 @@ export default function EpcTeamUsers() {
                   {/* Capabilities / Eligibility */}
                   <div className="pt-2 border-t border-border/60">
                     <span className="text-[11px] font-bold uppercase tracking-wider text-text-muted block mb-1.5">
-                      Allowed Capabilities:
+                      {t("team_allowed_caps")}
                     </span>
                     {Array.isArray(u.permissions) && u.permissions.includes("all") ? (
                       <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-purple-500/10 text-purple-600 px-2.5 py-1 rounded-lg border border-purple-500/20">
-                        ⚡ Full Access (All Capabilities)
+                        {t("team_full_access")}
                       </span>
                     ) : (
                       <div className="flex flex-wrap gap-1.5">
@@ -845,7 +833,7 @@ export default function EpcTeamUsers() {
                           })
                         ) : (
                           <span className="text-xs text-text-muted italic">
-                            No capabilities assigned
+                            {t("team_no_caps")}
                           </span>
                         )}
                       </div>
@@ -856,7 +844,7 @@ export default function EpcTeamUsers() {
                 {/* Card Actions Footer */}
                 <div className="px-5 py-3 bg-surface-hover/60 border-t border-border flex items-center justify-between text-xs">
                   <span className="text-[10px] text-text-muted">
-                    Created:{" "}
+                    {t("team_created_on")}{" "}
                     {new Date(u.created_at).toLocaleDateString("en-IN", {
                       day: "numeric",
                       month: "short",
@@ -867,14 +855,14 @@ export default function EpcTeamUsers() {
                     <button
                       onClick={() => handleOpenEdit(u)}
                       className="text-text-secondary hover:text-primary p-1.5 rounded-lg hover:bg-surface transition-colors"
-                      title="Edit Permissions"
+                      title={t("team_edit_title")}
                     >
                       <FiEdit2 size={15} />
                     </button>
                     <button
                       onClick={() => handleDeleteUser(u.id, u.name)}
                       className="text-text-secondary hover:text-danger p-1.5 rounded-lg hover:bg-surface transition-colors"
-                      title="Delete User"
+                      title={t("team_del_title")}
                     >
                       <FiTrash2 size={15} />
                     </button>
@@ -892,7 +880,7 @@ export default function EpcTeamUsers() {
       <Dialog
         isOpen={showAddModal}
         onClose={() => setShowAddModal(false)}
-        title="Create New Team Member / Sub-User"
+        title={t("team_modal_create_title")}
         size="lg"
       >
         <form onSubmit={handleCreateUser} className="space-y-4 py-2">
@@ -905,11 +893,9 @@ export default function EpcTeamUsers() {
           <div className="bg-primary/10 border border-primary/20 rounded-xl p-3.5 text-xs text-primary leading-relaxed flex items-start gap-2.5">
             <FiUserPlus size={18} className="shrink-0 mt-0.5" />
             <div>
-              <p className="font-bold">Sub-Account Credentials & Scoping</p>
+              <p className="font-bold">{t("team_scoping_title")}</p>
               <p className="text-text-secondary mt-0.5">
-                The user can log into the Solar Store with their email and password.
-                They will only be able to place orders or operate in the districts you
-                grant below.
+                {t("team_scoping_desc")}
               </p>
             </div>
           </div>
@@ -918,7 +904,7 @@ export default function EpcTeamUsers() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-1.5">
-                Full Name <span className="text-danger">*</span>
+                {t("team_lbl_fullname")} <span className="text-danger">*</span>
               </label>
               <input
                 type="text"
@@ -926,14 +912,14 @@ export default function EpcTeamUsers() {
                 onChange={(e) =>
                   setForm((prev) => ({ ...prev, name: e.target.value }))
                 }
-                placeholder="e.g. Ramesh Patel"
+                placeholder={t("team_ph_fullname")}
                 required
                 className="w-full px-3.5 py-2.5 bg-surface border border-border rounded-xl text-sm font-bold text-text-primary focus:outline-none focus:border-primary"
               />
             </div>
             <div>
               <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-1.5">
-                Role & Designation <span className="text-danger">*</span>
+                {t("team_lbl_role")} <span className="text-danger">*</span>
               </label>
               <select
                 value={form.role}
@@ -943,12 +929,15 @@ export default function EpcTeamUsers() {
               >
                 {ROLES.map((r) => (
                   <option key={r.id} value={r.id}>
-                    {r.name}
+                    {t(r.nameKey)}
                   </option>
                 ))}
               </select>
               <p className="text-[11px] text-text-muted mt-1">
-                {ROLES.find((r) => r.id === form.role)?.desc}
+                {(() => {
+                  const found = ROLES.find((r) => r.id === form.role);
+                  return found ? t(found.descKey) : "";
+                })()}
               </p>
             </div>
           </div>
@@ -957,7 +946,7 @@ export default function EpcTeamUsers() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-1.5">
-                Login Email Address <span className="text-danger">*</span>
+                {t("team_lbl_email")} <span className="text-danger">*</span>
               </label>
               <input
                 type="email"
@@ -968,14 +957,14 @@ export default function EpcTeamUsers() {
                     email: e.target.value.toLowerCase(),
                   }))
                 }
-                placeholder="user@yourcompany.com"
+                placeholder={t("team_ph_email")}
                 required
                 className="w-full px-3.5 py-2.5 bg-surface border border-border rounded-xl text-sm font-mono text-text-primary focus:outline-none focus:border-primary"
               />
             </div>
             <div>
               <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-1.5">
-                WhatsApp / Phone Number <span className="text-danger">*</span>
+                {t("team_lbl_phone")} <span className="text-danger">*</span>
               </label>
               <input
                 type="tel"
@@ -986,7 +975,7 @@ export default function EpcTeamUsers() {
                     whatsapp: e.target.value.replace(/\D/g, "").slice(0, 10),
                   }))
                 }
-                placeholder="10-digit mobile number"
+                placeholder={t("team_ph_phone")}
                 maxLength={10}
                 required
                 className="w-full px-3.5 py-2.5 bg-surface border border-border rounded-xl text-sm font-bold text-text-primary focus:outline-none focus:border-primary"
@@ -997,7 +986,7 @@ export default function EpcTeamUsers() {
           {/* Password */}
           <div>
             <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-1.5">
-              Login Password <span className="text-danger">*</span>
+              {t("team_lbl_password")} <span className="text-danger">*</span>
             </label>
             <div className="relative">
               <input
@@ -1006,7 +995,7 @@ export default function EpcTeamUsers() {
                 onChange={(e) =>
                   setForm((prev) => ({ ...prev, password: e.target.value }))
                 }
-                placeholder="Minimum 6 characters"
+                placeholder={t("team_ph_password")}
                 minLength={6}
                 required
                 className="w-full px-3.5 py-2.5 pr-10 bg-surface border border-border rounded-xl text-sm font-mono text-text-primary focus:outline-none focus:border-primary"
@@ -1025,10 +1014,10 @@ export default function EpcTeamUsers() {
           <div className="pt-2 border-t border-border">
             <div className="mb-2">
               <label className="text-xs font-black text-text-primary uppercase tracking-wider block">
-                Allowed Capabilities / Eligibility (Authorizations) <span className="text-danger">*</span>
+                {t("team_lbl_caps_auth")} <span className="text-danger">*</span>
               </label>
               <p className="text-[11px] text-text-muted mt-0.5">
-                Limit what actions this sub-user is permitted to perform in the Solar Store.
+                {t("team_caps_sub")}
               </p>
             </div>
 
@@ -1058,7 +1047,7 @@ export default function EpcTeamUsers() {
             {/* Granular Capabilities Checklist */}
             <div className="bg-surface-hover/50 border border-border rounded-xl p-3 space-y-2">
               <div className="text-[11px] font-bold text-text-secondary uppercase tracking-wider mb-1">
-                Granular Capability Switches:
+                {t("team_granular_lbl")}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {CAPABILITIES.map((cap) => {
@@ -1096,10 +1085,10 @@ export default function EpcTeamUsers() {
           {(epcOverview.warehouses || []).length > 0 && (
             <div className="pt-2 border-t border-border">
               <label className="text-xs font-black text-text-primary uppercase tracking-wider block">
-                Assign Warehouses (Auto-Assigns State &amp; District)
+                {t("team_assign_wh_lbl")}
               </label>
               <p className="text-[11px] text-text-muted mt-0.5 mb-2">
-                Selecting a warehouse automatically grants the staff member access to that warehouse&apos;s state and district.
+                {t("team_assign_wh_sub")}
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-40 overflow-y-auto p-1 border border-border rounded-xl bg-surface-hover/40">
                 {epcOverview.warehouses.map((wh) => {
@@ -1137,11 +1126,10 @@ export default function EpcTeamUsers() {
             <div className="flex items-center justify-between mb-2">
               <div>
                 <label className="text-xs font-black text-text-primary uppercase tracking-wider block">
-                  Assign Activated Districts
+                  {t("team_assign_dist_lbl")}
                 </label>
                 <p className="text-[11px] text-text-muted mt-0.5">
-                  Only districts where your Solar EPC has established offices are
-                  available.
+                  {t("team_assign_dist_sub")}
                 </p>
               </div>
 
@@ -1152,16 +1140,15 @@ export default function EpcTeamUsers() {
                   className="text-xs font-bold text-primary hover:text-primary-hover underline underline-offset-2"
                 >
                   {form.assigned_districts.length === activatedDistricts.length
-                    ? "Deselect All"
-                    : "Select All Activated"}
+                    ? t("team_deselect_all")
+                    : t("team_select_all_act")}
                 </button>
               )}
             </div>
 
             {activatedDistricts.length === 0 ? (
               <div className="bg-surface-hover border border-border rounded-xl p-3 text-xs text-text-muted text-center">
-                No district offices configured yet. User will have open access
-                until you tag district offices in your EPC profile.
+                {t("team_no_dist_modal")}
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto p-1 border border-border rounded-xl bg-surface-hover/40">
@@ -1188,7 +1175,7 @@ export default function EpcTeamUsers() {
                           {dist.district_name}
                         </span>
                         <span className="text-[10px] text-text-muted block">
-                          State: {dist.state_name}
+                          {t("team_state_prefix", { name: dist.state_name })}
                         </span>
                       </div>
                     </label>
@@ -1204,14 +1191,14 @@ export default function EpcTeamUsers() {
               onClick={() => setShowAddModal(false)}
               className="px-4 py-2.5 rounded-xl border border-border text-xs font-bold text-text-secondary hover:text-text-primary hover:bg-surface-hover transition-colors cursor-pointer"
             >
-              Cancel
+              {t("team_cancel")}
             </button>
             <button
               type="submit"
               disabled={submitting}
               className="bg-gradient-to-r from-primary to-primary-end hover:from-primary-600 hover:to-primary text-white font-bold text-xs py-2.5 px-6 rounded-xl shadow-md shadow-primary/20 transition-all disabled:opacity-50 cursor-pointer"
             >
-              {submitting ? "Creating User..." : "Create Team Member"}
+              {submitting ? t("team_creating") : t("team_create_member")}
             </button>
           </div>
         </form>
@@ -1226,7 +1213,7 @@ export default function EpcTeamUsers() {
           setShowEditModal(false);
           setEditingUser(null);
         }}
-        title={`Edit User: ${editingUser?.name || ""}`}
+        title={t("team_modal_edit_title", { name: editingUser?.name || "" })}
         size="lg"
       >
         <form onSubmit={handleUpdateUser} className="space-y-4 py-2">
@@ -1234,7 +1221,7 @@ export default function EpcTeamUsers() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-1.5">
-                Full Name <span className="text-danger">*</span>
+                {t("team_lbl_fullname")} <span className="text-danger">*</span>
               </label>
               <input
                 type="text"
@@ -1248,7 +1235,7 @@ export default function EpcTeamUsers() {
             </div>
             <div>
               <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-1.5">
-                Role & Designation <span className="text-danger">*</span>
+                {t("team_lbl_role")} <span className="text-danger">*</span>
               </label>
               <select
                 value={form.role}
@@ -1258,12 +1245,15 @@ export default function EpcTeamUsers() {
               >
                 {ROLES.map((r) => (
                   <option key={r.id} value={r.id}>
-                    {r.name}
+                    {t(r.nameKey)}
                   </option>
                 ))}
               </select>
               <p className="text-[11px] text-text-muted mt-1">
-                {ROLES.find((r) => r.id === form.role)?.desc}
+                {(() => {
+                  const found = ROLES.find((r) => r.id === form.role);
+                  return found ? t(found.descKey) : "";
+                })()}
               </p>
             </div>
           </div>
@@ -1272,7 +1262,7 @@ export default function EpcTeamUsers() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-1.5">
-                Login Email (Fixed)
+                {t("team_lbl_email_fixed")}
               </label>
               <input
                 type="email"
@@ -1283,7 +1273,7 @@ export default function EpcTeamUsers() {
             </div>
             <div>
               <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-1.5">
-                WhatsApp / Phone Number <span className="text-danger">*</span>
+                {t("team_lbl_phone")} <span className="text-danger">*</span>
               </label>
               <input
                 type="tel"
@@ -1304,7 +1294,7 @@ export default function EpcTeamUsers() {
           {/* Optional Password Reset */}
           <div>
             <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-1.5">
-              Reset Password (Optional — leave blank to keep existing)
+              {t("team_lbl_reset_pwd")}
             </label>
             <input
               type="password"
@@ -1312,7 +1302,7 @@ export default function EpcTeamUsers() {
               onChange={(e) =>
                 setForm((prev) => ({ ...prev, password: e.target.value }))
               }
-              placeholder="Enter new password if resetting"
+              placeholder={t("team_ph_reset_pwd")}
               className="w-full px-3.5 py-2.5 bg-surface border border-border rounded-xl text-sm font-mono text-text-primary focus:outline-none focus:border-primary"
             />
           </div>
@@ -1321,10 +1311,10 @@ export default function EpcTeamUsers() {
           <div className="bg-surface-hover border border-border rounded-xl p-3.5 flex items-center justify-between">
             <div>
               <span className="text-xs font-bold text-text-primary block">
-                Account Status
+                {t("team_acc_status")}
               </span>
               <span className="text-[11px] text-text-muted">
-                Suspended accounts cannot log in or make changes.
+                {t("team_acc_status_sub")}
               </span>
             </div>
             <button
@@ -1337,7 +1327,7 @@ export default function EpcTeamUsers() {
                   : "bg-danger/20 text-danger border border-danger/30"
                 }`}
             >
-              {form.is_active ? "Active" : "Suspended"}
+              {form.is_active ? t("team_status_active") : t("team_suspended")}
             </button>
           </div>
 
@@ -1345,10 +1335,10 @@ export default function EpcTeamUsers() {
           <div className="pt-2 border-t border-border">
             <div className="mb-2">
               <label className="text-xs font-black text-text-primary uppercase tracking-wider block">
-                Allowed Capabilities / Eligibility (Authorizations) <span className="text-danger">*</span>
+                {t("team_lbl_caps_auth")} <span className="text-danger">*</span>
               </label>
               <p className="text-[11px] text-text-muted mt-0.5">
-                Limit what actions this sub-user is permitted to perform in the Solar Store.
+                {t("team_caps_sub")}
               </p>
             </div>
 
@@ -1378,7 +1368,7 @@ export default function EpcTeamUsers() {
             {/* Granular Capabilities Checklist */}
             <div className="bg-surface-hover/50 border border-border rounded-xl p-3 space-y-2">
               <div className="text-[11px] font-bold text-text-secondary uppercase tracking-wider mb-1">
-                Granular Capability Switches:
+                {t("team_granular_lbl")}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {CAPABILITIES.map((cap) => {
@@ -1416,7 +1406,7 @@ export default function EpcTeamUsers() {
           {(epcOverview.warehouses || []).length > 0 && (
             <div className="pt-2 border-t border-border">
               <label className="text-xs font-black text-text-primary uppercase tracking-wider block mb-1.5">
-                Assigned Warehouses (Auto-Assigns State &amp; District)
+                {t("team_assign_wh_lbl")}
               </label>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-36 overflow-y-auto p-1 border border-border rounded-xl bg-surface-hover/40">
                 {epcOverview.warehouses.map((wh) => {
@@ -1449,7 +1439,7 @@ export default function EpcTeamUsers() {
           <div className="pt-2 border-t border-border">
             <div className="flex items-center justify-between mb-2">
               <label className="text-xs font-black text-text-primary uppercase tracking-wider block">
-                Assigned Districts
+                {t("team_lbl_assigned_dist_edit")}
               </label>
               {activatedDistricts.length > 0 && (
                 <button
@@ -1458,8 +1448,8 @@ export default function EpcTeamUsers() {
                   className="text-xs font-bold text-primary hover:text-primary-hover underline underline-offset-2"
                 >
                   {form.assigned_districts.length === activatedDistricts.length
-                    ? "Deselect All"
-                    : "Select All"}
+                    ? t("team_deselect_all")
+                    : t("team_select_all")}
                 </button>
               )}
             </div>
@@ -1501,7 +1491,7 @@ export default function EpcTeamUsers() {
                 setEditingUser(null);
               }}
             >
-              Cancel
+              {t("team_cancel")}
             </Button>
             <Button
               type="submit"
@@ -1509,7 +1499,7 @@ export default function EpcTeamUsers() {
               disabled={submitting}
               className="bg-primary hover:bg-primary-hover font-bold px-6"
             >
-              {submitting ? "Updating..." : "Save Changes"}
+              {submitting ? t("team_updating") : t("team_save_changes")}
             </Button>
           </div>
         </form>

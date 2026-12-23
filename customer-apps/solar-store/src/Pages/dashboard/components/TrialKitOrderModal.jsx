@@ -24,6 +24,7 @@ import Button from "@/Components/Button";
 import DistrictPincodeSelect from "@/Components/DistrictPincodeSelect";
 import axiosInstance from "@/utils/axiosInstance";
 import { addToCart, setAlert, setShowAuthDialog } from "@/features/slice";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 export default function TrialKitOrderModal({
   isOpen,
@@ -37,6 +38,7 @@ export default function TrialKitOrderModal({
   trialKitForLoose = null,
   linkedPoQuoteRequestId = null,
 }) {
+  const { t } = useLanguage();
   const navigate = useNavigate();
   const dispatch = useDispatch();
   const { isAuthenticated, user } = useSelector((state) => state.auth_slice);
@@ -450,11 +452,13 @@ export default function TrialKitOrderModal({
 
   if (!isOpen) return null;
 
+  const trialUnitText = trialQty === 1 ? t("kc_kit_singular", { count: trialQty }) : t("kc_kit_plural", { count: trialQty });
+
   return (
     <Dialog
       isOpen={isOpen}
       onClose={onClose}
-      title={`Trial Kit Order (${trialQty} ${trialQty === 1 ? "Kit" : "Kits"}) • ${kit?.kitName || "Solar Kit"}`}
+      title={t("tk_modal_title", { unit: trialUnitText, name: kit?.kitName || "Solar Kit" })}
       size="lg"
     >
       <div className="p-4 sm:p-6 space-y-5 text-text-primary">
@@ -467,16 +471,16 @@ export default function TrialKitOrderModal({
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-black uppercase tracking-wider text-primary bg-primary/10 px-2.5 py-0.5 rounded-full">
-                  Trial Kit Package
+                  {t("tk_badge_package")}
                 </span>
                 {trialSourceOrderType === "po_order" && (
                   <span className="text-[10px] font-black uppercase tracking-wider bg-amber-500 text-white px-2.5 py-0.5 rounded-full shadow-xs">
-                    For PO Order
+                    {t("kc_for_po_order")}
                   </span>
                 )}
                 {trialSourceOrderType === "loose_order" && (
                   <span className="text-[10px] font-black uppercase tracking-wider bg-blue-600 text-white px-2.5 py-0.5 rounded-full shadow-xs">
-                    For Loose Order
+                    {t("kc_for_loose_order")}
                   </span>
                 )}
                 <span className="text-xs font-bold text-text-muted">
@@ -491,12 +495,12 @@ export default function TrialKitOrderModal({
 
           <div className="text-left md:text-right">
             <span className="text-[10px] text-text-muted font-bold uppercase tracking-wider block">
-              Unit Kit Price
+              {t("tk_unit_price_label")}
             </span>
             <span className="text-xl font-extrabold text-primary">
               ₹{unitPrice.toLocaleString("en-IN")}
             </span>
-            <span className="text-[10px] text-text-muted block">per single kit</span>
+            <span className="text-[10px] text-text-muted block">{t("tk_per_single_kit")}</span>
           </div>
         </div>
 
@@ -504,10 +508,10 @@ export default function TrialKitOrderModal({
         <div className="bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-800/40 p-3.5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
           <div className="flex items-center gap-2 text-blue-900 dark:text-blue-300 font-semibold">
             <FaShieldAlt className="text-blue-600 dark:text-blue-400 shrink-0 text-sm" />
-            <span>Policy: Strictly 1 Trial Kit Per Product Per EPC GST Number</span>
+            <span>{t("tk_policy_notice")}</span>
           </div>
           <div className="font-mono text-xs font-bold text-blue-800 dark:text-blue-200 bg-blue-100/80 dark:bg-blue-900/50 px-3 py-1 rounded-xl border border-blue-200 dark:border-blue-800 self-start sm:self-auto">
-            {user?.gstin ? `EPC GSTIN: ${user.gstin}` : "Verified at Order Checkout"}
+            {user?.gstin ? t("tk_epc_gstin", { gstin: user.gstin }) : t("tk_verified_at_checkout")}
           </div>
         </div>
 
@@ -518,15 +522,15 @@ export default function TrialKitOrderModal({
               <FaShieldAlt className="text-amber-600 dark:text-amber-400 shrink-0 text-base" />
               <div>
                 <span className="block font-black text-amber-900 dark:text-amber-200 uppercase tracking-wide">
-                  1 Trial Kit Per Product Limit Reached
+                  {t("tk_limit_title")}
                 </span>
                 <span className="text-[11px] font-medium text-amber-800 dark:text-amber-300">
-                  A trial kit for this product has already been ordered under your registered GST. You cannot place another trial kit order for this product.
+                  {t("tk_limit_desc")}
                 </span>
               </div>
             </div>
             <span className="font-mono text-xs font-black text-amber-800 dark:text-amber-200 bg-amber-100 dark:bg-amber-900/60 px-3 py-1 rounded-xl border border-amber-300 dark:border-amber-700 shrink-0">
-              1/1 Ordered
+              {t("tk_limit_badge")}
             </span>
           </div>
         )}
@@ -536,10 +540,10 @@ export default function TrialKitOrderModal({
           <div className="bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/40 p-3 rounded-2xl flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 text-emerald-800 dark:text-emerald-300 font-semibold">
               <FaCheckCircle className="text-emerald-600 dark:text-emerald-400 shrink-0 text-sm" />
-              <span>Trial Buffer Stock Available: {trialStock} Kits in Warehouse</span>
+              <span>{t("tk_stock_available", { stock: trialStock })}</span>
             </div>
             <span className="font-mono text-xs font-bold text-emerald-800 dark:text-emerald-200 bg-emerald-100 dark:bg-emerald-900/50 px-2.5 py-0.5 rounded-lg border border-emerald-300 dark:border-emerald-700">
-              In Stock
+              {t("tk_in_stock")}
             </span>
           </div>
         ) : (
@@ -547,14 +551,14 @@ export default function TrialKitOrderModal({
             <div className="flex items-center gap-2.5 text-rose-800 dark:text-rose-300 font-semibold">
               <FaExclamationCircle className="text-rose-600 dark:text-rose-400 shrink-0 text-base" />
               <div>
-                <span className="block font-black text-rose-900 dark:text-rose-200">OUT OF STOCK IN WAREHOUSE BUFFER</span>
+                <span className="block font-black text-rose-900 dark:text-rose-200">{t("tk_oos_title")}</span>
                 <span className="text-[11px] font-medium text-rose-700 dark:text-rose-400">
-                  Trial kit stock is 0 Kits. New orders cannot be placed until stock is replenished by Admin.
+                  {t("tk_oos_desc")}
                 </span>
               </div>
             </div>
             <span className="font-mono text-xs font-black text-rose-800 dark:text-rose-200 bg-rose-100 dark:bg-rose-900/60 px-3 py-1 rounded-xl border border-rose-300 dark:border-rose-700 shrink-0">
-              0 Kits Available
+              {t("tk_oos_badge")}
             </span>
           </div>
         )}
@@ -564,28 +568,27 @@ export default function TrialKitOrderModal({
           {/* Trial Quantity Section */}
           <div className="bg-surface-hover/60 border border-border p-4 rounded-2xl">
             <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-2">
-              Configured Trial Order Quantity
+              {t("tk_qty_label")}
             </label>
             <div className="flex items-center gap-3">
               <div className="flex-1 bg-surface border border-border rounded-xl px-4 py-2.5 flex items-center justify-between shadow-xs">
                 <span className="font-extrabold text-lg text-text-primary">
-                  {trialQty} {trialQty === 1 ? "Kit" : "Kits"}
+                  {trialUnitText}
                 </span>
                 <span className="text-[11px] font-bold text-primary bg-primary/10 px-2 py-0.5 rounded-md">
-                  Admin Preset
+                  {t("tk_admin_preset")}
                 </span>
               </div>
             </div>
             <p className="text-[11px] text-text-muted mt-2">
-              This kit is configured for trial orders of{" "}
-              <strong className="text-text-primary">{trialQty} {trialQty === 1 ? "kit" : "kits"}</strong> to test quality and compatibility on field.
+              {t("tk_qty_help", { unit: trialUnitText })}
             </p>
           </div>
 
           {/* Delivery Pincode Selector (Dynamic from Admin Location Setup — same as Checkout) */}
           <div className="bg-surface-hover/60 border border-border p-4 rounded-2xl">
             <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-2">
-              Delivery Pincode {activeDistrictName ? `(${activeDistrictName}${activeStateName ? `, ${activeStateName}` : ""})` : "(District Wise Freight)"}
+              {t("tk_pincode_label")} {activeDistrictName ? `(${activeDistrictName}${activeStateName ? `, ${activeStateName}` : ""})` : t("tk_freight_note")}
             </label>
             <div className="flex flex-col sm:flex-row sm:items-start gap-2">
               <div className="flex-1 min-w-0">
@@ -597,7 +600,7 @@ export default function TrialKitOrderModal({
                   stateId={activeStateId}
                   stateName={activeStateName}
                   compact
-                  placeholder="Select Delivery PIN"
+                  placeholder={t("tk_select_pin_placeholder")}
                 />
               </div>
               <Button
@@ -609,11 +612,11 @@ export default function TrialKitOrderModal({
                 leftIcon={<FaTruck className={loading ? "animate-bounce" : ""} />}
                 className="shrink-0 font-bold px-4"
               >
-                {loading ? "Checking..." : "Check Cost"}
+                {loading ? t("tk_checking") : t("tk_check_cost")}
               </Button>
             </div>
             <p className="text-[11px] text-text-muted mt-2">
-              PIN codes loaded live from Admin Location Setup for your selected State &amp; District.
+              {t("tk_pin_loaded_note")}
             </p>
           </div>
         </div>
@@ -622,7 +625,7 @@ export default function TrialKitOrderModal({
         {loading && (
           <div className="bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800/50 p-3.5 rounded-xl flex items-center gap-2.5 text-blue-700 dark:text-blue-300 text-xs font-semibold">
             <FaTruck className="animate-bounce shrink-0" size={14} />
-            <span>Calculating delivery cost for PIN {pincode}...</span>
+            <span>{t("tk_calculating_freight", { pin: pincode })}</span>
           </div>
         )}
 
@@ -642,16 +645,16 @@ export default function TrialKitOrderModal({
                 <FaCheckCircle className="text-emerald-500 text-lg shrink-0" />
                 <div>
                   <span className="text-xs font-black text-emerald-800 dark:text-emerald-300 block">
-                    Serviceable Location
+                    {t("tk_serviceable_loc")}
                   </span>
                   <span className="text-sm font-bold text-text-primary">
                     {deliveryData.district_name ? `${deliveryData.district_name}, ` : ""}
-                    {deliveryData.state_name || "India"} ({deliveryData.pincode})
+                    {deliveryData.state_name || t("pincode_india_fallback")} ({deliveryData.pincode})
                   </span>
                   {deliveryData.warehouse && (
                     <div className="flex items-center gap-1.5 text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold mt-0.5">
                       <FaWarehouse size={10} className="shrink-0" />
-                      <span>Fulfillment: {deliveryData.warehouse.name}</span>
+                      <span>{t("tk_fulfillment_wh", { wh: deliveryData.warehouse.name })}</span>
                       {deliveryData.distance_km > 0 && (
                         <span className="font-mono text-[10px] bg-emerald-500/20 px-1.5 py-0.2 rounded font-bold">
                           ~{deliveryData.distance_km} km
@@ -664,7 +667,7 @@ export default function TrialKitOrderModal({
 
               <div className="flex items-center gap-2 bg-surface px-3 py-1.5 rounded-xl border border-border text-xs font-bold text-text-secondary shadow-xs self-start sm:self-auto">
                 <FaClock className="text-primary text-xs" />
-                <span>{deliveryData.estimated_timeline || "3 - 5 Business Days"}</span>
+                <span>{deliveryData.estimated_timeline || t("tk_est_timeline_default")}</span>
               </div>
             </div>
 
@@ -672,7 +675,7 @@ export default function TrialKitOrderModal({
             <div className="space-y-2 text-xs">
               <div className="flex justify-between items-center text-text-secondary">
                 <span>
-                  Kits Subtotal ({trialQty} × ₹{unitPrice.toLocaleString("en-IN")})
+                  {t("tk_kits_subtotal", { qty: trialQty, price: unitPrice.toLocaleString("en-IN") })}
                 </span>
                 <span className="font-bold text-text-primary">
                   ₹{kitSubtotal.toLocaleString("en-IN")}
@@ -682,24 +685,24 @@ export default function TrialKitOrderModal({
               <div className="flex justify-between items-center text-text-secondary">
                 <span className="flex items-center gap-1.5">
                   <FaTruck className="text-primary text-xs" />
-                  Delivery Charge ({deliveryData.pincode}):
+                  {t("tk_delivery_charge_pin", { pin: deliveryData.pincode })}
                 </span>
                 <span className="font-extrabold text-emerald-600 dark:text-emerald-400 text-sm">
                   {deliveryFreight > 0
                     ? `+₹${deliveryFreight.toLocaleString("en-IN")}`
-                    : "FREE Delivery"}
+                    : t("tk_free_delivery")}
                 </span>
               </div>
 
               <div className="flex justify-between items-center text-text-secondary pt-1 border-t border-dashed border-border">
-                <span>Estimated GST Included ({gstRate}%):</span>
+                <span>{t("tk_est_gst_incl", { rate: gstRate })}</span>
                 <span className="font-medium text-text-muted">
                   ₹{gstIncludedAmount.toLocaleString("en-IN")}
                 </span>
               </div>
 
               <div className="flex justify-between items-center pt-2 border-t border-emerald-300 dark:border-emerald-800 text-sm">
-                <span className="font-black text-text-primary">Grand Total Landed Cost:</span>
+                <span className="font-black text-text-primary">{t("tk_grand_total")}</span>
                 <span className="text-xl font-black text-primary">
                   ₹{grandTotal.toLocaleString("en-IN")}
                 </span>
@@ -717,22 +720,22 @@ export default function TrialKitOrderModal({
               </span>
               <div className="min-w-0">
                 <h4 className="text-xs sm:text-sm font-black text-text-primary flex flex-wrap items-center gap-2">
-                  <span>Pre-Order Future Purchase Intent</span>
+                  <span>{t("tk_intent_heading")}</span>
                   <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500 text-white uppercase tracking-wider">
-                    Trial Kits Exclusive
+                    {t("tk_intent_badge")}
                   </span>
                 </h4>
                 <p className="text-[11px] text-text-muted mt-0.5">
-                  Which purchase model and quantities do you plan to buy once this trial kit is tested?
+                  {t("tk_intent_sub")}
                 </p>
               </div>
             </div>
             <div className="text-right hidden sm:block">
               <span className="text-[10px] font-bold text-amber-800 dark:text-amber-300 uppercase block">
-                Planned Future Stock
+                {t("tk_planned_stock")}
               </span>
               <span className="text-sm font-black text-amber-600 dark:text-amber-400">
-                {selectedQuantity} Kits
+                {selectedQuantity === 1 ? t("kc_kit_singular", { count: selectedQuantity }) : t("kc_kit_plural", { count: selectedQuantity })}
               </span>
             </div>
           </div>
@@ -742,16 +745,16 @@ export default function TrialKitOrderModal({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 mb-2">
               <label className="text-xs font-black text-text-secondary uppercase tracking-wider flex items-center gap-1.5">
                 <FaLayerGroup className="text-amber-500" />
-                1. Which Purchase Option Will You Choose in the Future? *
+                {t("tk_q1_label")}
               </label>
               {regionalConfig?.feedback_mode === "loose_only" && lockedMode !== "bulk_po" && (
                 <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
-                  Regional Policy: Loose Kits Only ({regionalConfig.district_name || regionalConfig.state_name || "Your Region"})
+                  {t("tk_policy_loose_only", { region: regionalConfig.district_name || regionalConfig.state_name || t("pq_your_state") })}
                 </span>
               )}
               {regionalConfig?.feedback_mode === "po_only" && lockedMode !== "loose" && (
                 <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30">
-                  Regional Policy: Bulk PO Only ({regionalConfig.district_name || regionalConfig.state_name || "Your Region"})
+                  {t("tk_policy_po_only", { region: regionalConfig.district_name || regionalConfig.state_name || t("pq_your_state") })}
                 </span>
               )}
             </div>
@@ -761,13 +764,13 @@ export default function TrialKitOrderModal({
               <div className="p-3.5 rounded-xl border bg-amber-500/15 border-amber-500 text-amber-900 dark:text-amber-200 ring-2 ring-amber-500/20 shadow-xs flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-extrabold text-xs">Loose Kits Model</span>
+                    <span className="font-extrabold text-xs">{t("tk_loose_model")}</span>
                     <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-amber-500 text-white uppercase">
-                      {trialSourceOrderType === "loose_order" ? "Selected Flow" : "Admin Policy"}
+                      {trialSourceOrderType === "loose_order" ? t("tk_selected_flow") : t("tk_admin_policy")}
                     </span>
                   </div>
                   <p className="text-[10px] text-text-muted mt-1">
-                    Flexible on-demand batch order ({looseOrderQuantities[0]} - {looseOrderQuantities[looseOrderQuantities.length - 1]} Kits).
+                    {t("tk_loose_model_desc", { min: looseOrderQuantities[0], max: looseOrderQuantities[looseOrderQuantities.length - 1] })}
                   </p>
                 </div>
                 <FaCheckCircle className="text-amber-600 dark:text-amber-400 text-base shrink-0" />
@@ -777,13 +780,13 @@ export default function TrialKitOrderModal({
               <div className="p-3.5 rounded-xl border bg-blue-500/15 border-blue-500 text-blue-900 dark:text-blue-200 ring-2 ring-blue-500/20 shadow-xs flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-extrabold text-xs">Bulk PO Model</span>
+                    <span className="font-extrabold text-xs">{t("tk_po_model")}</span>
                     <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-blue-600 text-white uppercase">
-                      {trialSourceOrderType === "po_order" ? "For PO Order" : "Admin Policy"}
+                      {trialSourceOrderType === "po_order" ? t("kc_for_po_order") : t("tk_admin_policy")}
                     </span>
                   </div>
                   <p className="text-[10px] text-text-muted mt-1">
-                    Commercial Bulk PO ({poOrderQuantities[0]}+ Kits scheduled factory deliveries &amp; 3-month price lock).
+                    {t("tk_po_model_desc", { min: poOrderQuantities[0] })}
                   </p>
                 </div>
                 <FaCheckCircle className="text-blue-600 dark:text-blue-400 text-base shrink-0" />
@@ -800,11 +803,11 @@ export default function TrialKitOrderModal({
                     }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="font-extrabold text-xs">Loose Kits</span>
+                    <span className="font-extrabold text-xs">{t("tk_loose_kits")}</span>
                     {purchaseMode === "loose" && <FaCheckCircle className="text-amber-600 dark:text-amber-400 text-xs" />}
                   </div>
                   <p className="text-[10px] text-text-muted mt-1">
-                    Flexible on-demand order ({looseOrderQuantities[0]} - {looseOrderQuantities[looseOrderQuantities.length - 1]} Kits)
+                    {t("tk_loose_short_desc", { min: looseOrderQuantities[0], max: looseOrderQuantities[looseOrderQuantities.length - 1] })}
                   </p>
                 </button>
 
@@ -817,11 +820,11 @@ export default function TrialKitOrderModal({
                     }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="font-extrabold text-xs">Bulk PO</span>
+                    <span className="font-extrabold text-xs">{t("tk_bulk_po")}</span>
                     {purchaseMode === "bulk_po" && <FaCheckCircle className="text-amber-600 dark:text-amber-400 text-xs" />}
                   </div>
                   <p className="text-[10px] text-text-muted mt-1">
-                    Commercial Bulk PO ({poOrderQuantities[0]}+ Kits scheduled deliveries)
+                    {t("tk_po_short_desc", { min: poOrderQuantities[0] })}
                   </p>
                 </button>
               </div>
@@ -834,18 +837,23 @@ export default function TrialKitOrderModal({
               <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                 <label className="text-xs font-black text-text-secondary uppercase tracking-wider flex items-center gap-1.5">
                   <FaBoxes className="text-amber-500" />
-                  2. {parsedInitialQty ? "Selected" : "Select"} {purchaseMode === "loose" ? "Loose Order" : "Bulk PO"} Quantity *
+                  {t("tk_q2_label", {
+                    action: parsedInitialQty ? t("tk_selected_word") : t("tk_select_word"),
+                    mode: purchaseMode === "loose" ? t("tk_loose_order_word") : t("tk_bulk_po_word"),
+                  })}
                 </label>
                 <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400">
-                  Selected: {selectedQuantity} {selectedQuantity === 1 ? "Kit" : "Kits"}
+                  {t("tk_selected_colon", {
+                    unit: selectedQuantity === 1 ? t("kc_kit_singular", { count: selectedQuantity }) : t("kc_kit_plural", { count: selectedQuantity }),
+                  })}
                 </span>
               </div>
               {parsedInitialQty ? (
                 <div className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-amber-500 text-white border border-amber-600 ring-2 ring-amber-500/30 shadow-xs">
-                  <span className="font-black text-xs">{selectedQuantity} {selectedQuantity === 1 ? "Kit" : "Kits"}</span>
+                  <span className="font-black text-xs">{selectedQuantity === 1 ? t("kc_kit_singular", { count: selectedQuantity }) : t("kc_kit_plural", { count: selectedQuantity })}</span>
                   <FaCheckCircle className="text-white text-xs" />
                   <span className="text-[10px] font-bold uppercase tracking-wider bg-white/20 px-2 py-0.5 rounded-md">
-                    Locked
+                    {t("tk_locked_badge")}
                   </span>
                 </div>
               ) : (
@@ -862,7 +870,7 @@ export default function TrialKitOrderModal({
                             : "bg-surface hover:bg-surface-hover text-text-primary border-border"
                           }`}
                       >
-                        <span>{qty} {qty === 1 ? "Kit" : "Kits"}</span>
+                        <span>{qty === 1 ? t("kc_kit_singular", { count: qty }) : t("kc_kit_plural", { count: qty })}</span>
                         {isSelected && <FaCheckCircle className="text-white text-xs" />}
                       </button>
                     );
@@ -871,10 +879,10 @@ export default function TrialKitOrderModal({
               )}
               <p className="text-[10px] text-text-muted mt-1.5">
                 {parsedInitialQty
-                  ? "Locked to the exact quantity you selected before opening the Trial Kit."
+                  ? t("tk_locked_qty_note")
                   : purchaseMode === "loose"
-                    ? "Admin-configured loose batch sizes available for instant dispatch."
-                    : "Admin-configured commercial bulk PO volumes for scheduled factory fulfillment."}
+                    ? t("tk_loose_qty_note")
+                    : t("tk_po_qty_note")}
               </p>
             </div>
 
@@ -882,29 +890,29 @@ export default function TrialKitOrderModal({
               <div>
                 <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-1.5 flex items-center gap-1.5">
                   <FaCalendarAlt className="text-amber-500" />
-                  Estimated Purchase Timeline *
+                  {t("tk_timeline_label")}
                 </label>
                 <select
                   value={timeline}
                   onChange={(e) => setTimeline(e.target.value)}
                   className="w-full px-3 py-2 bg-surface border border-border rounded-xl text-xs font-bold text-text-primary focus:outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 transition-all"
                 >
-                  <option value="within_15_days">Within 15 Days after Trial Delivery</option>
-                  <option value="15_to_30_days">15 - 30 Days (Next Month Project)</option>
-                  <option value="1_to_3_months">1 - 3 Months (Quarterly Pipeline)</option>
-                  <option value="3_plus_months">3+ Months (Future Tender/Tied)</option>
+                  <option value="within_15_days">{t("tk_timeline_15")}</option>
+                  <option value="15_to_30_days">{t("tk_timeline_15_30")}</option>
+                  <option value="1_to_3_months">{t("tk_timeline_1_3m")}</option>
+                  <option value="3_plus_months">{t("tk_timeline_3m_plus")}</option>
                 </select>
               </div>
 
               <div>
                 <label className="text-xs font-black text-text-secondary uppercase tracking-wider block mb-1.5">
-                  Remarks / Project Scope (Optional)
+                  {t("tk_remarks_label")}
                 </label>
                 <input
                   type="text"
                   value={remarks}
                   onChange={(e) => setRemarks(e.target.value)}
-                  placeholder="e.g. Residential 50 kW rooftop, EPC tender"
+                  placeholder={t("tk_remarks_placeholder")}
                   className="w-full px-3 py-2 bg-surface border border-border rounded-xl text-xs font-medium text-text-primary focus:outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20 transition-all"
                 />
               </div>
@@ -915,23 +923,23 @@ export default function TrialKitOrderModal({
         {/* Benefits Note */}
         <div className="grid grid-cols-1 min-[380px]:grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2 text-center text-[11px] text-text-muted font-semibold">
           <div className="bg-surface-hover/40 p-2.5 rounded-xl border border-border flex items-center justify-center gap-1.5">
-            <FaShieldAlt className="text-primary" /> Genuine Tier-1 Hardware
+            <FaShieldAlt className="text-primary" /> {t("tk_perk_tier1")}
           </div>
           <div className="bg-surface-hover/40 p-2.5 rounded-xl border border-border flex items-center justify-center gap-1.5">
-            <FaTruck className="text-emerald-500" /> Direct Warehouse Dispatch
+            <FaTruck className="text-emerald-500" /> {t("tk_perk_dispatch")}
           </div>
           <div className="bg-surface-hover/40 p-2.5 rounded-xl border border-border flex items-center justify-center gap-1.5">
-            <FaTag className="text-amber-500" /> B2B EPC Pricing
+            <FaTag className="text-amber-500" /> {t("tk_perk_b2b")}
           </div>
           <div className="bg-emerald-500/10 p-2.5 rounded-xl border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 flex items-center justify-center gap-1.5 font-bold">
-            <FaCheckCircle className="text-emerald-500" /> 100% Full Payment
+            <FaCheckCircle className="text-emerald-500" /> {t("tk_perk_full_pay")}
           </div>
         </div>
 
         {/* Modal Action Buttons */}
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-3 pt-4 border-t border-border">
           <Button variant="ghost" size="md" onClick={onClose} className="font-bold">
-            Cancel
+            {t("auth_cancel")}
           </Button>
           <Button
             variant="outline"
@@ -941,7 +949,7 @@ export default function TrialKitOrderModal({
             leftIcon={<FaShoppingCart />}
             className="font-bold px-4 disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            Add to Cart
+            {t("kit_add_to_cart")}
           </Button>
           <Button
             variant="primary"
@@ -952,10 +960,10 @@ export default function TrialKitOrderModal({
             className="font-black px-6 bg-gradient-to-r from-amber-600 via-amber-500 to-amber-600 hover:from-amber-700 hover:to-amber-600 text-white shadow-md hover:shadow-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {isTrialLimitReached
-              ? "Already Ordered (1/GST Limit)"
+              ? t("tk_btn_already_ordered")
               : !isTrialInStock
-                ? "Out of Stock (Trial Kit)"
-                : "Order Trial Kit (Checkout)"}
+                ? t("tk_btn_oos")
+                : t("tk_btn_checkout")}
           </Button>
         </div>
       </div>

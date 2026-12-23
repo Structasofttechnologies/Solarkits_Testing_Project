@@ -6,6 +6,7 @@ import { Autoplay } from "swiper/modules";
 import { Link } from "react-router-dom";
 import { setSelectedLocation } from "../../features/slice";
 import axiosInstance from "../../utils/axiosInstance";
+import { useLanguage } from "../../i18n/LanguageContext";
 
 import "swiper/css";
 
@@ -104,6 +105,7 @@ const PRODUCTS = [
 ];
 
 function ProductCard({ product, fieldVisibility = {}, onCtaClick, ctaTo = "/auth/login" }) {
+  const { t } = useLanguage();
   const price = Number(product.price) || 0;
   const mrp = Number(product.mrp) || price;
   const savings = mrp > price ? mrp - price : 0;
@@ -143,7 +145,7 @@ function ProductCard({ product, fieldVisibility = {}, onCtaClick, ctaTo = "/auth
               className="flex items-center gap-2 rounded-full bg-white px-5 py-2.5 text-sm font-semibold text-primary-600 shadow-lg transition hover:bg-primary-50"
             >
               <FiEye />
-              Quick View
+              {t("lp_fp_quick_view")}
             </button>
           </div>
         )}
@@ -153,7 +155,7 @@ function ProductCard({ product, fieldVisibility = {}, onCtaClick, ctaTo = "/auth
       <div className="flex flex-1 flex-col p-6">
         {showBrandCategory && (
           <p className="mb-2 text-xs font-bold uppercase tracking-wider text-primary-500">
-            {product.brand ? `${product.brand} • ` : ""}{product.category || "Solar Kit"}
+            {product.brand ? `${product.brand} • ` : ""}{product.category || t("lp_fp_cat_default")}
           </p>
         )}
 
@@ -164,7 +166,7 @@ function ProductCard({ product, fieldVisibility = {}, onCtaClick, ctaTo = "/auth
         {showWatt && (
           <div className="mb-4 flex items-center justify-between">
             <span className="rounded-full bg-primary-50 px-3 py-1 text-xs font-bold text-primary-600">
-              {product.watt || "Complete Kit"}
+              {product.watt || t("lp_fp_complete_kit")}
             </span>
           </div>
         )}
@@ -187,7 +189,7 @@ function ProductCard({ product, fieldVisibility = {}, onCtaClick, ctaTo = "/auth
 
             {showMrp && savings > 0 && (
               <p className="mt-1 text-xs font-medium text-green-600">
-                You save ₹{savings.toLocaleString("en-IN")}
+                {t("lp_fp_you_save", { amount: savings.toLocaleString("en-IN") })}
               </p>
             )}
           </div>
@@ -201,7 +203,7 @@ function ProductCard({ product, fieldVisibility = {}, onCtaClick, ctaTo = "/auth
               className="mt-auto flex w-full items-center justify-center gap-2 rounded-xl bg-primary-500 py-3.5 text-sm font-bold text-white shadow-sm transition-all hover:bg-primary-600 hover:shadow-lg active:scale-[0.98] cursor-pointer"
             >
               <FiShoppingCart className="text-lg" />
-              {product.cta_label || "Buy in Bulk"}
+              {product.cta_label || t("lp_fp_cta_default")}
             </button>
           ) : (
             <Link
@@ -209,7 +211,7 @@ function ProductCard({ product, fieldVisibility = {}, onCtaClick, ctaTo = "/auth
               className="mt-auto flex w-full items-center justify-center gap-2 rounded-xl bg-primary-500 py-3.5 text-sm font-bold text-white shadow-sm transition-all hover:bg-primary-600 hover:shadow-lg active:scale-[0.98] cursor-pointer"
             >
               <FiShoppingCart className="text-lg" />
-              {product.cta_label || "Buy in Bulk"}
+              {product.cta_label || t("lp_fp_cta_default")}
             </Link>
           )
         )}
@@ -219,6 +221,7 @@ function ProductCard({ product, fieldVisibility = {}, onCtaClick, ctaTo = "/auth
 }
 
 export default function FeaturedProducts({ productsConfig }) {
+  const { t } = useLanguage();
   const dispatch = useDispatch();
 
   const selectedState = useSelector((state) => state.slice?.selectedState);
@@ -362,7 +365,7 @@ export default function FeaturedProducts({ productsConfig }) {
     if (e) e.preventDefault();
     const pin = (directPin || pincodeInput || "").trim();
     if (!pin || pin.length !== 6 || !/^\d{6}$/.test(pin)) {
-      setPincodeError("Please enter a valid 6-digit Pincode");
+      setPincodeError(t("lp_fp_err_valid_pin"));
       return;
     }
 
@@ -398,11 +401,11 @@ export default function FeaturedProducts({ productsConfig }) {
         setAreaSearchQuery({ pincode: pin, districtId: distId, stateId: stId });
         setIsAreaSearchActive(true);
       } else {
-        setPincodeError(`No active district found for PIN ${pin}. Please verify.`);
+        setPincodeError(t("lp_fp_err_no_district", { pin }));
       }
     } catch (err) {
       console.error("Pincode lookup error:", err);
-      setPincodeError("Failed to lookup pincode. Please try again.");
+      setPincodeError(t("lp_fp_err_lookup"));
     } finally {
       setIsResolving(false);
     }
@@ -433,7 +436,7 @@ export default function FeaturedProducts({ productsConfig }) {
       }
       const guj = currentStates.find((s) => (s.name || "").toLowerCase().includes("gujarat"));
       if (!guj) {
-        setPincodeError("Gujarat warehouse region is currently unavailable.");
+        setPincodeError(t("lp_fp_err_gujarat_unavail"));
         return;
       }
       const stId = guj.id || guj._id;
@@ -457,7 +460,7 @@ export default function FeaturedProducts({ productsConfig }) {
       setIsAreaSearchActive(true);
     } catch (err) {
       console.warn("Failed to load Gujarat best sellers:", err);
-      setPincodeError("Could not load Gujarat warehouse kits. Please try again.");
+      setPincodeError(t("lp_fp_err_gujarat_load"));
     } finally {
       setIsResolving(false);
     }
@@ -498,12 +501,10 @@ export default function FeaturedProducts({ productsConfig }) {
     handlePincodeSubmit(null, pinVal);
   };
 
-  if (productsConfig && productsConfig.enabled === false) return null;
-
-  const badgeText = productsConfig?.badge_text || "Most Popular";
-  const heading = productsConfig?.heading || "Bestselling Solar Kits";
-  const subtitle = productsConfig?.subtitle || "Explore our most trusted pre-configured solar combo kits selected for high performance, durability and maximum subsidy benefits.";
-  const viewAllText = productsConfig?.view_all_text || "View All Solar Kits";
+  const badgeText = productsConfig?.badge_text || t("lp_fp_badge_default");
+  const heading = productsConfig?.heading || t("lp_fp_title_default");
+  const subtitle = productsConfig?.subtitle || t("lp_fp_sub_default");
+  const viewAllText = productsConfig?.view_all_text || t("lp_fp_view_all_default");
   const viewAllHref = productsConfig?.view_all_href || "/shop";
   const configuredItems = productsConfig?.items && productsConfig.items.length > 0 ? productsConfig.items : PRODUCTS;
   const fieldVisibility = productsConfig?.field_visibility || {};
@@ -512,7 +513,7 @@ export default function FeaturedProducts({ productsConfig }) {
   const displayItems = useMemo(() => {
     // If user explicitly searched by pincode / district in the area finder, never fall back silently to national cards
     if (isAreaSearchActive) {
-      const locLabel = resolvedLoc?.district_name || "your area";
+      const locLabel = resolvedLoc?.district_name || t("lp_fp_your_area");
       return areaKits.map((k, idx) => {
         const v = k.variants?.[0] || {};
         const price = Number(v.ourPrice || k.base_price_cached || k.price || 48000);
@@ -524,18 +525,18 @@ export default function FeaturedProducts({ productsConfig }) {
           id: k.id || k._id,
           name: k.kitName || k.name || `SolarKits ${k.capacityKW || 3}kW Combo Kit`,
           category: k.category || k.category_name || "On-Grid Solar Kit",
-          badge: k.best_seller_badge || (idx === 0 ? `🔥 #1 Best Seller in ${locLabel}` : idx === 1 ? `⚡ High Demand in ${locLabel}` : '⭐ Top Rated'),
+          badge: k.best_seller_badge || (idx === 0 ? `🔥 ${t("lp_fp_bestseller_loc", { loc: locLabel })}` : idx === 1 ? `⚡ ${t("lp_fp_high_demand_loc", { loc: locLabel })}` : `⭐ ${t("lp_fp_top_rated")}`),
           badgeColor: idx === 0 ? "bg-red-500 text-white" : "bg-amber-500 text-white",
           rating: 4.9,
           reviews: 180 + (idx * 24),
           price,
           mrp,
           discount,
-          watt: k.capacityKW ? `${k.capacityKW}kW Kit` : (k.capacity ? `${k.capacity}kW Kit` : "Complete Kit"),
+          watt: k.capacityKW ? `${k.capacityKW}kW Kit` : (k.capacity ? `${k.capacity}kW Kit` : t("lp_fp_complete_kit")),
           brand: k.brand || "SolarKits Prime",
           img: k.kitImage || imgKit,
-          stock_status: "In Stock • Fast Delivery",
-          cta_label: "Buy in Bulk"
+          stock_status: t("lp_fp_in_stock"),
+          cta_label: t("lp_fp_cta_default")
         };
       });
     }
@@ -543,6 +544,8 @@ export default function FeaturedProducts({ productsConfig }) {
     // Default National scope: use configured products from Admin
     return configuredItems;
   }, [isAreaSearchActive, areaKits, resolvedLoc, configuredItems]);
+
+  if (productsConfig && productsConfig.enabled === false) return null;
 
   return (
     <section
@@ -604,13 +607,13 @@ export default function FeaturedProducts({ productsConfig }) {
             <div className="space-y-2 max-w-xl">
               <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/20 text-amber-300 text-xs font-black uppercase tracking-wider border border-amber-400/30">
                 <FiMapPin className="text-amber-400 animate-pulse text-sm" />
-                <span>Regional Best Seller Finder</span>
+                <span>{t("lp_fp_finder_badge")}</span>
               </div>
               <h3 className="text-xl md:text-2xl font-black text-white tracking-tight">
-                Find best selling kits in your area
+                {t("lp_fp_finder_title")}
               </h3>
               <p className="text-xs md:text-sm text-blue-200/80 leading-relaxed">
-                Enter your 6-digit delivery pincode to discover pre-configured solar combo kits actively ordered and highest-rated by EPC contractors in your district.
+                {t("lp_fp_finder_desc")}
               </p>
             </div>
 
@@ -624,7 +627,7 @@ export default function FeaturedProducts({ productsConfig }) {
                     </div>
                     <div>
                       <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300 block">
-                        Area Active
+                        {t("lp_fp_area_active")}
                       </span>
                       <p className="text-sm font-extrabold text-white">
                         {resolvedLoc?.locality ? `${resolvedLoc.locality}, ` : ''}
@@ -648,14 +651,14 @@ export default function FeaturedProducts({ productsConfig }) {
                       }}
                       className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold transition-all cursor-pointer"
                     >
-                      Change PIN
+                      {t("lp_fp_change_pin")}
                     </button>
                     <button
                       type="button"
                       onClick={handleResetToAllIndia}
                       className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black transition-all cursor-pointer"
                     >
-                      All India
+                      {t("lp_fp_all_india")}
                     </button>
                   </div>
                 </div>
@@ -669,7 +672,7 @@ export default function FeaturedProducts({ productsConfig }) {
                       className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${filterMode === "pincode" ? "bg-amber-500 text-slate-950 shadow-xs" : "text-blue-200 hover:text-white"
                         }`}
                     >
-                      📍 By Pincode
+                      📍 {t("lp_fp_tab_pin")}
                     </button>
                     <button
                       type="button"
@@ -677,7 +680,7 @@ export default function FeaturedProducts({ productsConfig }) {
                       className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${filterMode === "dropdown" ? "bg-amber-500 text-slate-950 shadow-xs" : "text-blue-200 hover:text-white"
                         }`}
                     >
-                      🏛️ Select State & District
+                      🏛️ {t("lp_fp_tab_state")}
                     </button>
                   </div>
 
@@ -689,7 +692,7 @@ export default function FeaturedProducts({ productsConfig }) {
                         <input
                           type="text"
                           maxLength={6}
-                          placeholder="Enter 6-digit Pincode"
+                          placeholder={t("lp_fp_enter_pin")}
                           value={pincodeInput}
                           onChange={(e) => {
                             setPincodeInput(e.target.value.replace(/\D/g, ""));
@@ -706,11 +709,11 @@ export default function FeaturedProducts({ productsConfig }) {
                         {isResolving ? (
                           <>
                             <FiRefreshCw className="animate-spin text-sm" />
-                            <span>Checking...</span>
+                            <span>{t("lp_fp_checking")}</span>
                           </>
                         ) : (
                           <>
-                            <span>Find Kits</span>
+                            <span>{t("lp_fp_find_kits")}</span>
                             <FiArrowRight className="text-sm" />
                           </>
                         )}
@@ -725,7 +728,7 @@ export default function FeaturedProducts({ productsConfig }) {
                         onChange={(e) => setSelectedDropdownState(e.target.value)}
                         className="h-11 px-3 rounded-xl bg-slate-900 border border-white/20 text-white text-xs font-bold outline-none focus:border-amber-400 shadow-xs"
                       >
-                        <option value="">-- Select State --</option>
+                        <option value="">{t("lp_fp_select_state")}</option>
                         {statesList.map(s => (
                           <option key={s.id || s._id} value={s.name}>
                             {s.name}
@@ -741,7 +744,7 @@ export default function FeaturedProducts({ productsConfig }) {
                         className="h-11 px-3 rounded-xl bg-slate-900 border border-white/20 text-white text-xs font-bold outline-none focus:border-amber-400 disabled:opacity-50 shadow-xs"
                       >
                         <option value="">
-                          {selectedDropdownState ? (isLoadingDistricts ? "Loading Districts..." : "-- Select District --") : "Select State First"}
+                          {selectedDropdownState ? (isLoadingDistricts ? t("lp_fp_loading_districts") : t("lp_fp_select_district")) : t("lp_fp_select_state_first")}
                         </option>
                         {districtsList.map(d => (
                           <option key={d.id || d._id} value={d.name}>
@@ -758,7 +761,7 @@ export default function FeaturedProducts({ productsConfig }) {
                         className="h-11 px-3 rounded-xl bg-slate-900 border border-white/20 text-white text-xs font-bold outline-none focus:border-amber-400 disabled:opacity-50 shadow-xs"
                       >
                         <option value="">
-                          {selectedDropdownDistrict ? (isLoadingPincodes ? "Loading PINs..." : `-- Select PIN (${pincodesList.length}) --`) : "Select District First"}
+                          {selectedDropdownDistrict ? (isLoadingPincodes ? t("lp_fp_loading_pins") : t("lp_fp_select_pin", { count: pincodesList.length })) : t("lp_fp_select_district_first")}
                         </option>
                         {pincodesList.map(p => (
                           <option key={p.pincode} value={p.pincode}>
@@ -797,13 +800,15 @@ export default function FeaturedProducts({ productsConfig }) {
             </div>
             <h3 className="text-xl font-extrabold text-navy mb-2">
               {areaEmptyReason === "no_warehouse_mapped" || areaEmptyReason === "pincode_not_mapped"
-                ? "No Warehouse Available in Your Area"
-                : "No Live Solar Kits in Your Area"}
+                ? t("lp_fp_empty_wh_title")
+                : t("lp_fp_empty_kits_title")}
             </h3>
             <p className="text-sm text-gray-600 leading-relaxed mb-6">
               {areaEmptyReason === "no_warehouse_mapped" || areaEmptyReason === "pincode_not_mapped"
-                ? `We currently do not have a warehouse mapped in ${resolvedLoc?.district_name || "your area"}${resolvedLoc?.state_name ? `, ${resolvedLoc.state_name}` : ""}${areaSearchQuery.pincode ? ` (PIN: ${areaSearchQuery.pincode})` : ""}. To check available kits, please select our Gujarat warehouse to view live best-selling kits.`
-                : `No solar kits are currently live in ${resolvedLoc?.district_name || "your area"}${resolvedLoc?.state_name ? `, ${resolvedLoc.state_name}` : ""}${areaSearchQuery.pincode ? ` (PIN: ${areaSearchQuery.pincode})` : ""}.`}
+                ? t("lp_fp_empty_wh_desc", {
+                  location: `${resolvedLoc?.district_name || t("lp_fp_your_area")}${resolvedLoc?.state_name ? `, ${resolvedLoc.state_name}` : ""}${areaSearchQuery.pincode ? ` (PIN: ${areaSearchQuery.pincode})` : ""}`,
+                })
+                : `${resolvedLoc?.district_name || t("lp_fp_your_area")}${resolvedLoc?.state_name ? `, ${resolvedLoc.state_name}` : ""}${areaSearchQuery.pincode ? ` (PIN: ${areaSearchQuery.pincode})` : ""} — ${t("lp_fp_empty_kits_title")}.`}
             </p>
             <div className="flex flex-wrap items-center justify-center gap-3">
               <button
@@ -812,67 +817,67 @@ export default function FeaturedProducts({ productsConfig }) {
                 disabled={isResolving}
                 className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs shadow-sm transition-all cursor-pointer"
               >
-                Check Gujarat Best Sellers
+                {t("lp_fp_check_gujarat")}
               </button>
               <button
                 type="button"
                 onClick={handleResetToAllIndia}
                 className="px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs transition-all cursor-pointer"
               >
-                Change PIN
+                {t("lp_fp_change_pin")}
               </button>
               <button
                 type="button"
                 onClick={handleResetToAllIndia}
                 className="px-5 py-2.5 rounded-xl bg-primary-500 hover:bg-primary-600 text-white font-bold text-xs shadow-sm transition-all cursor-pointer"
               >
-                Show All India Kits
+                {t("lp_fp_show_all_india")}
               </button>
             </div>
           </div>
         ) : (
-        <motion.div
-          initial={{ opacity: 0, y: 25 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true, amount: 0.15 }}
-          transition={{ duration: 0.6 }}
-        >
-          <Swiper
-            key={displayItems.map((p, i) => `${p.id || i}-${p.name}-${p.price}`).join('_')}
-            modules={[Autoplay]}
-            autoplay={{
-              delay: 3500,
-              disableOnInteraction: false,
-              pauseOnMouseEnter: true,
-            }}
-            navigation={false}
-            loop={displayItems.length >= 6}
-            grabCursor
-            spaceBetween={24}
-            slidesPerView={1}
-            breakpoints={{
-              640: {
-                slidesPerView: 2,
-                spaceBetween: 22,
-              },
-              1024: {
-                slidesPerView: 3,
-                spaceBetween: 28,
-              },
-            }}
-            className="!overflow-visible pb-8"
+          <motion.div
+            initial={{ opacity: 0, y: 25 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.15 }}
+            transition={{ duration: 0.6 }}
           >
-            {displayItems.map((product, idx) => (
-              <SwiperSlide key={product.id || idx} className="h-auto">
-                <ProductCard
-                  product={product}
-                  fieldVisibility={fieldVisibility}
-                  ctaTo="/auth/login"
-                />
-              </SwiperSlide>
-            ))}
-          </Swiper>
-        </motion.div>
+            <Swiper
+              key={displayItems.map((p, i) => `${p.id || i}-${p.name}-${p.price}`).join('_')}
+              modules={[Autoplay]}
+              autoplay={{
+                delay: 3500,
+                disableOnInteraction: false,
+                pauseOnMouseEnter: true,
+              }}
+              navigation={false}
+              loop={displayItems.length >= 6}
+              grabCursor
+              spaceBetween={24}
+              slidesPerView={1}
+              breakpoints={{
+                640: {
+                  slidesPerView: 2,
+                  spaceBetween: 22,
+                },
+                1024: {
+                  slidesPerView: 3,
+                  spaceBetween: 28,
+                },
+              }}
+              className="!overflow-visible pb-8"
+            >
+              {displayItems.map((product, idx) => (
+                <SwiperSlide key={product.id || idx} className="h-auto">
+                  <ProductCard
+                    product={product}
+                    fieldVisibility={fieldVisibility}
+                    ctaTo="/auth/login"
+                  />
+                </SwiperSlide>
+              ))}
+            </Swiper>
+          </motion.div>
         )}
       </div>
     </section>

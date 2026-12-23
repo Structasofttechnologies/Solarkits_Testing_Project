@@ -11,6 +11,7 @@ import {
   FiLinkedin,
 } from "react-icons/fi";
 import logo from "../../assets/images/logo.png";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 const SHOP_LINKS = [
   "On-Grid Solar Kits",
@@ -20,6 +21,7 @@ const SHOP_LINKS = [
 ];
 
 export default function Footer({ footerConfig }) {
+  const { t } = useLanguage();
   const [newsletterEmail, setNewsletterEmail] = useState("");
   const [newsletterMsg, setNewsletterMsg] = useState(null);
   const [subscribing, setSubscribing] = useState(false);
@@ -36,10 +38,10 @@ export default function Footer({ footerConfig }) {
         email,
         source: "solar_store_footer",
       });
-      setNewsletterMsg({ type: "success", text: res.data?.message || "Subscribed successfully!" });
+      setNewsletterMsg({ type: "success", text: res.data?.message || t("lp_ft_sub_ok") });
       setNewsletterEmail("");
     } catch (err) {
-      setNewsletterMsg({ type: "error", text: err.response?.data?.message || "Subscription failed. Try again." });
+      setNewsletterMsg({ type: "error", text: err.response?.data?.message || t("lp_ft_sub_err") });
     } finally {
       setSubscribing(false);
     }
@@ -55,20 +57,21 @@ export default function Footer({ footerConfig }) {
     return undefined;
   }, []);
 
-  const boxBadge = footerConfig?.consultation_box?.badge || "BULK ORDER & EPC INQUIRY";
-  const boxHeading = footerConfig?.consultation_box?.heading || "Want to Order Bulk Solar Kits? Send Query to Us";
-  const boxSubtitle = footerConfig?.consultation_box?.subtitle || "Direct B2B wholesale pricing, pan-India fast dispatch & dedicated BDE engineer assigned to your account.";
-  const boxBtn = footerConfig?.consultation_box?.button_text || "Send Bulk Query";
+  const boxBadge = footerConfig?.consultation_box?.badge || t("lp_ft_box_badge");
+  const boxHeading = footerConfig?.consultation_box?.heading || t("lp_ft_box_heading");
+  const boxSubtitle = footerConfig?.consultation_box?.subtitle || t("lp_ft_box_sub");
+  const boxBtn = footerConfig?.consultation_box?.button_text || t("lp_ft_box_btn");
 
-  const description = footerConfig?.description || "Quality solar kits, honest guidance and reliable support for homes, farms and businesses across India.";
+  const description = footerConfig?.description || t("lp_ft_desc");
   const phone = footerConfig?.phone || "+91 77779 39842";
   const email = footerConfig?.email || "ravi.s@sunnovative.com";
   const address = footerConfig?.address || "1 Tirupati Ind area, 150 Feet Ring Rd, behind patidar auto consultant, near Umiya chowk, Rajkot, Gujarat 360004";
 
-  const shopLinks = footerConfig?.shop_links && footerConfig.shop_links.length > 0 ? footerConfig.shop_links : SHOP_LINKS;
-  const newsletterHeading = footerConfig?.newsletter_heading || "Solar tips, once a week";
-  const newsletterSubtitle = footerConfig?.newsletter_subtitle || "Useful tips, subsidy updates and offers. No spam.";
-  const copyright = footerConfig?.copyright_text || `© ${new Date().getFullYear()} SolarKits™ Pvt. Ltd. All Rights Reserved.`;
+  const defaultShopLinks = [t("lp_ft_shop_1"), t("lp_ft_shop_2"), t("lp_ft_shop_3"), t("lp_ft_shop_4")];
+  const shopLinks = footerConfig?.shop_links && footerConfig.shop_links.length > 0 ? footerConfig.shop_links : defaultShopLinks;
+  const newsletterHeading = footerConfig?.newsletter_heading || t("lp_ft_nl_head");
+  const newsletterSubtitle = footerConfig?.newsletter_subtitle || t("lp_ft_nl_sub");
+  const copyright = footerConfig?.copyright_text || t("lp_ft_copy", { year: new Date().getFullYear() });
 
   return (
     <footer className="relative overflow-hidden bg-navy text-white">
@@ -142,7 +145,7 @@ export default function Footer({ footerConfig }) {
           </div>
 
           <div className="lg:col-span-3">
-            <h4 className="mb-5 text-xs font-bold uppercase tracking-[0.18em] text-white">Solar kits</h4>
+            <h4 className="mb-5 text-xs font-bold uppercase tracking-[0.18em] text-white">{t("lp_ft_solar_kits")}</h4>
             <nav className="flex flex-col items-start gap-3.5">
               {shopLinks.map((link, idx) => {
                 const label = typeof link === "string" ? link : link.label;
@@ -161,13 +164,13 @@ export default function Footer({ footerConfig }) {
           </div>
 
           <div className="lg:col-span-2">
-            <h4 className="mb-5 text-xs font-bold uppercase tracking-[0.18em] text-white">Legal & Policies</h4>
+            <h4 className="mb-5 text-xs font-bold uppercase tracking-[0.18em] text-white">{t("lp_ft_legal")}</h4>
             <nav className="flex flex-col items-start gap-3.5">
               {[
-                { label: "Privacy Policy", path: "/privacy-policy" },
-                { label: "Terms of Service", path: "/terms-of-service" },
-                { label: "Refund Policy", path: "/refund-policy" },
-                { label: "Shipping Policy", path: "/shipping-policy" },
+                { label: t("lp_ft_privacy"), path: "/privacy-policy" },
+                { label: t("lp_ft_terms"), path: "/terms-of-service" },
+                { label: t("lp_ft_refund"), path: "/refund-policy" },
+                { label: t("lp_ft_shipping"), path: "/shipping-policy" },
               ].map((item) => (
                 <Link
                   key={item.path}
@@ -192,8 +195,8 @@ export default function Footer({ footerConfig }) {
                 required
                 value={newsletterEmail}
                 onChange={(e) => setNewsletterEmail(e.target.value)}
-                aria-label="Email address"
-                placeholder="Email address"
+                aria-label={t("lp_ft_nl_ph")}
+                placeholder={t("lp_ft_nl_ph")}
                 className="min-w-0 flex-1 bg-transparent px-4 py-3.5 text-sm text-white outline-none placeholder:text-white/35"
               />
               <button type="submit" disabled={subscribing} aria-label="Subscribe" className="m-1 grid w-11 place-items-center rounded-lg bg-accent text-white transition-colors hover:bg-accent-500 cursor-pointer disabled:opacity-60">
@@ -220,28 +223,28 @@ export default function Footer({ footerConfig }) {
                 to="/privacy-policy"
                 className="hover:text-white transition-colors cursor-pointer"
               >
-                Privacy Policy
+                {t("lp_ft_privacy")}
               </Link>
               <span className="text-white/20">|</span>
               <Link
                 to="/terms-of-service"
                 className="hover:text-white transition-colors cursor-pointer"
               >
-                Terms of Service
+                {t("lp_ft_terms")}
               </Link>
               <span className="text-white/20">|</span>
               <Link
                 to="/refund-policy"
                 className="hover:text-white transition-colors cursor-pointer"
               >
-                Refund Policy
+                {t("lp_ft_refund")}
               </Link>
               <span className="text-white/20">|</span>
               <Link
                 to="/shipping-policy"
                 className="hover:text-white transition-colors cursor-pointer"
               >
-                Shipping Policy
+                {t("lp_ft_shipping")}
               </Link>
             </div>
           </div>
