@@ -12,6 +12,7 @@ import WebsiteTelemetryTracker from "./Components/WebsiteTelemetryTracker"
 import CookieConsentBanner from "./Components/CookieConsentBanner"
 import BulkLeadEngagementManager from "./Components/BulkLeadEngagementManager"
 import { LanguageProvider } from "./i18n/LanguageContext"
+import { EpcTourProvider } from "./context/EpcTourContext"
 import FirstLoginLanguageModal from "./Components/FirstLoginLanguageModal"
 
 const LandingPage = lazy(() => import("./Pages/LandingPage.jsx"))
@@ -102,9 +103,11 @@ function App() {
   return (
     <Provider store={store}>
       <LanguageProvider>
-        <BrowserRouter>
-          <AppContent />
-        </BrowserRouter>
+        <EpcTourProvider>
+          <BrowserRouter>
+            <AppContent />
+          </BrowserRouter>
+        </EpcTourProvider>
       </LanguageProvider>
     </Provider>
   )

@@ -1,3 +1,5 @@
+import { TOUR_TRANSLATIONS } from './tourTranslations';
+
 export const SUPPORTED_LANGUAGES = [
   { code: 'en', name: 'English', nativeName: 'English', badge: 'EN', regionHint: 'Pan-India Default' },
   { code: 'hi', name: 'Hindi', nativeName: 'हिन्दी', badge: 'HI', regionHint: 'North & Central India' },
@@ -604,3 +606,10 @@ export const TRANSLATIONS = {
     tour_trk_2_body: 'చెల్లింపు నుండి డెలివరీ వరకు ప్రతి దశ ఇక్కడ లైవ్‌లో అప్‌డేట్ అవుతుంది. ట్రయల్ కిట్ అందిన తర్వాత ఇక్కడి నుండే హోల్‌సేల్ PO అడగవచ్చు!',
   },
 };
+
+// Merge extended 5-language guided tour translations into each locale
+for (const langCode of Object.keys(TOUR_TRANSLATIONS)) {
+  if (TRANSLATIONS[langCode]) {
+    Object.assign(TRANSLATIONS[langCode], TOUR_TRANSLATIONS[langCode]);
+  }
+}
