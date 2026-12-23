@@ -32,6 +32,7 @@ import { MdOutlineAccountBalance } from "react-icons/md";
 import { selectCartTotalItems } from "../../features/slice";
 import PincodeLocationModal from "../../Components/PincodeLocationModal";
 import logo from "../../assets/images/logo.png";
+import { useLanguage } from "../../i18n/LanguageContext";
 
 const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:5000").replace(/\/api\/?$/, "");
 const getFranchisePortalUrl = () => {
@@ -47,42 +48,43 @@ const getFranchisePortalUrl = () => {
 };
 const BROWSE_SECTORS = [
   {
-    title: "Browse SolarKits by Industry",
-    desc: "CMS-uploaded industry content grouped by sector",
+    titleKey: "lp_nav_sector_industry_title",
+    descKey: "lp_nav_sector_industry_desc",
     icon: FiGrid,
     href: "/shop",
     appRoute: "/shop",
     color: "blue",
   },
   {
-    title: "Browse by Govt Tender",
-    desc: "PSU & Government tender compliant solar kits",
+    titleKey: "lp_nav_sector_tender_title",
+    descKey: "lp_nav_sector_tender_desc",
     icon: MdOutlineAccountBalance,
     href: "/preconfigured-combo-kit?filter=govt-tender",
     appRoute: "/preconfigured-combo-kit?filter=govt-tender",
-    badge: "New",
+    badgeKey: "lp_nav_badge_new",
     color: "amber",
   },
 ];
 const NAV_LINKS = [
-  { label: "Home", href: "#hero", icon: FiHome },
-  { label: "Why SolarKits", href: "#why-choose", icon: FiCheckCircle },
-  { label: "Customer Reviews", href: "#testimonials", icon: FiStar },
+  { labelKey: "lp_nav_link_home", href: "#hero", icon: FiHome },
+  { labelKey: "lp_nav_link_why", href: "#why-choose", icon: FiCheckCircle },
+  { labelKey: "lp_nav_link_reviews", href: "#testimonials", icon: FiStar },
 ];
 const DEFAULT_ANNOUNCEMENTS = [
-  "⚡ India's #1 Solar Kits & EPC Marketplace",
-  "🎁 Free Pan-India Delivery on Orders Above ₹5,000",
-  "📋 GST Input Tax Invoicing on Every Order",
-  "☀️ PM Surya Ghar Muft Bijli Yojana Subsidy Ready Kits",
-  "🛡️ 25-Year Performance Warranty on Solar Panels",
-  "📞 Solar Helpline: 1800-XXX-XXXX (Mon–Sat, 9AM–6PM)",
-  "🤝 Become a Franchise Partner — High ROI & Territory Exclusivity",
+  { prefix: "⚡ ", key: "lp_nav_ann_1" },
+  { prefix: "🎁 ", key: "lp_nav_ann_2" },
+  { prefix: "📋 ", key: "lp_nav_ann_3" },
+  { prefix: "☀️ ", key: "lp_nav_ann_4" },
+  { prefix: "🛡️ ", key: "lp_nav_ann_5" },
+  { prefix: "📞 ", key: "lp_nav_ann_6" },
+  { prefix: "🤝 ", key: "lp_nav_ann_7" },
 ];
 
 const MotionLink = motion.create(Link);
 const toPath = (href) => (href === "#hero" ? "/" : href.startsWith("#") ? `/${href}` : href);
 
 export default function Navbar({ headerConfig }) {
+  const { t } = useLanguage();
   const [scrolled, setScrolled] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [eshopDropdownOpen, setEshopDropdownOpen] = useState(false);
@@ -220,7 +222,7 @@ export default function Navbar({ headerConfig }) {
                   key={i}
                   className="whitespace-nowrap px-4 inline-flex items-center gap-2 text-white/90 font-medium hover:text-white transition-colors"
                 >
-                  {text}
+                  {typeof text === "string" ? text : `${text.prefix || ""}${t(text.key)}`}
                 </span>
               ))}
             </div>
@@ -256,7 +258,7 @@ export default function Navbar({ headerConfig }) {
                 className="whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 px-2.5 xl:px-3.5 py-2 text-gray-700 text-xs xl:text-sm font-semibold rounded-xl hover:text-primary-600 hover:bg-primary-50/80 transition-all duration-150 cursor-pointer"
               >
                 <FiHome className="text-sm xl:text-base text-gray-500 shrink-0" />
-                <span className="whitespace-nowrap">Home</span>
+                <span className="whitespace-nowrap">{t("lp_nav_link_home")}</span>
               </Link>
 
               {/* ── E-Shop Dropdown (Restored with all kit options + sector options) ── */}
@@ -276,9 +278,9 @@ export default function Navbar({ headerConfig }) {
                   aria-expanded={eshopDropdownOpen}
                 >
                   <FiShoppingBag className="text-sm xl:text-base text-primary-500 shrink-0" />
-                  <span className="whitespace-nowrap">E-Shop</span>
+                  <span className="whitespace-nowrap">{t("lp_nav_eshop")}</span>
                   <span className="whitespace-nowrap bg-primary-500 text-white text-[9px] xl:text-[10px] font-extrabold px-1.5 py-0.5 rounded leading-none ml-0.5">
-                    Kits
+                    {t("lp_nav_kits")}
                   </span>
                   <FiChevronDown
                     onClick={(e) => {
@@ -303,10 +305,10 @@ export default function Navbar({ headerConfig }) {
                         <div>
                           <h4 className="text-xs font-extrabold text-navy flex items-center gap-2">
                             <span className="w-2 h-2 rounded-full bg-primary-500 animate-pulse"></span>
-                            SolarKits E-Shop & Applications
+                            {t("lp_nav_eshop_title")}
                           </h4>
                           <p className="text-[11px] text-gray-500">
-                            Explore certified complete solar combos, bespoke builders & B2B procurement
+                            {t("lp_nav_eshop_sub")}
                           </p>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
@@ -315,14 +317,14 @@ export default function Navbar({ headerConfig }) {
                             onClick={(e) => handleNavClick(e, "/shop")}
                             className="whitespace-nowrap text-xs font-bold text-primary-600 hover:text-primary-800 hover:underline flex items-center gap-1 cursor-pointer"
                           >
-                            View Full Catalog <FiArrowRight className="shrink-0" />
+                            {t("lp_nav_view_full_catalog")} <FiArrowRight className="shrink-0" />
                           </Link>
                         </div>
                       </div>
 
                       {/* Photo Section: BROWSE BY SECTOR & APPLICATIONS */}
                       <div className="text-[11px] font-bold uppercase tracking-wider text-gray-400 px-1 mb-2.5">
-                        Browse by Sector & Applications
+                        {t("lp_nav_browse_sector")}
                       </div>
                       <div className="grid grid-cols-2 gap-3">
                         {BROWSE_SECTORS.map((sector) => {
@@ -331,7 +333,7 @@ export default function Navbar({ headerConfig }) {
                           const targetPath = sector.href || sector.appRoute || "/shop";
                           return (
                             <Link
-                              key={sector.title}
+                              key={sector.titleKey}
                               to={targetPath}
                               onClick={(e) => handleNavClick(e, targetPath)}
                               className={`flex items-center gap-3 p-3 rounded-2xl border transition-all cursor-pointer group shadow-2xs ${isBlue
@@ -354,11 +356,11 @@ export default function Navbar({ headerConfig }) {
                                         : "text-amber-900 group-hover:text-amber-700"
                                         }`}
                                     >
-                                      {sector.title}
+                                      {t(sector.titleKey)}
                                     </p>
-                                    {sector.badge && (
+                                    {sector.badgeKey && (
                                       <span className="bg-amber-500 text-white text-[9px] font-bold px-1.5 py-0.2 rounded">
-                                        {sector.badge}
+                                        {t(sector.badgeKey)}
                                       </span>
                                     )}
                                   </div>
@@ -367,7 +369,7 @@ export default function Navbar({ headerConfig }) {
                                       }`}
                                   />
                                 </div>
-                                <p className="text-[10px] text-gray-500 mt-0.5">{sector.desc}</p>
+                                <p className="text-[10px] text-gray-500 mt-0.5">{t(sector.descKey)}</p>
                               </div>
                             </Link>
                           );
@@ -394,7 +396,7 @@ export default function Navbar({ headerConfig }) {
                     }`}
                 >
                   <FiFileText className="text-sm xl:text-base text-primary-500 shrink-0" />
-                  <span className="whitespace-nowrap">Industry Brochure</span>
+                  <span className="whitespace-nowrap">{t("lp_nav_industry_brochure")}</span>
                   <FiChevronDown
                     onClick={(e) => {
                       e.preventDefault();
@@ -418,10 +420,10 @@ export default function Navbar({ headerConfig }) {
                         <div>
                           <h4 className="text-xs font-extrabold text-navy flex items-center gap-2">
                             <FiFileText className="text-primary-500" size={15} />
-                            SolarKits Industry & Tender Brochures
+                            {t("lp_nav_brochure_title")}
                           </h4>
                           <p className="text-[11px] text-gray-500">
-                            Explore sector-specific solar brochures, specs & tender configurations
+                            {t("lp_nav_brochure_sub")}
                           </p>
                         </div>
                       </div>
@@ -435,21 +437,21 @@ export default function Navbar({ headerConfig }) {
                                 <FiGrid size={13} />
                               </div>
                               <div>
-                                <h5 className="text-xs font-bold text-gray-800">Browse by Industry</h5>
-                                <p className="text-[10px] text-gray-500">CMS Industry Content</p>
+                                <h5 className="text-xs font-bold text-gray-800">{t("lp_nav_browse_by_industry")}</h5>
+                                <p className="text-[10px] text-gray-500">{t("lp_nav_cms_industry")}</p>
                               </div>
                             </div>
                             <p className="text-[11px] text-gray-600 leading-relaxed mb-3">
-                              Explore solutions tailored for residential, commercial, industrial and agricultural sectors.
+                              {t("lp_nav_cms_industry_desc")}
                             </p>
                             <div className="space-y-1 mb-3 max-h-40 overflow-y-auto">
                               {!showIndustriesInStore ? (
                                 <p className="text-[11px] text-gray-400 italic px-2 py-1">
-                                  Industry catalog is currently hidden by admin.
+                                  {t("lp_nav_industry_hidden")}
                                 </p>
                               ) : activeIndustries.length === 0 ? (
                                 <p className="text-[11px] text-gray-400 italic px-2 py-1">
-                                  No active industries configured.
+                                  {t("lp_nav_no_industries")}
                                 </p>
                               ) : (
                                 activeIndustries.map((ind) => {
@@ -484,7 +486,7 @@ export default function Navbar({ headerConfig }) {
                             onClick={(e) => handleNavClick(e, "/browse/industry")}
                             className="w-full py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer"
                           >
-                            <span>Open Industry Catalog</span>
+                            <span>{t("lp_nav_open_industry_catalog")}</span>
                             <FiArrowRight size={12} />
                           </Link>
                         </div>
@@ -498,19 +500,19 @@ export default function Navbar({ headerConfig }) {
                               </div>
                               <div>
                                 <div className="flex items-center gap-1.5">
-                                  <h5 className="text-xs font-bold text-gray-800">Browse by Govt Tender</h5>
+                                  <h5 className="text-xs font-bold text-gray-800">{t("lp_nav_sector_tender_title")}</h5>
                                   <span className="bg-amber-500 text-white text-[9px] font-bold px-1.5 py-0.2 rounded">
-                                    New
+                                    {t("lp_nav_badge_new")}
                                   </span>
                                 </div>
-                                <p className="text-[10px] text-gray-500">Government & PSU Tenders</p>
+                                <p className="text-[10px] text-gray-500">{t("lp_nav_govt_psu_tenders")}</p>
                               </div>
                             </div>
                             <p className="text-[11px] text-gray-600 leading-relaxed mb-3">
-                              Solar kits configured for government tenders, PSU procurement, MNRE schemes and public projects.
+                              {t("lp_nav_govt_psu_desc")}
                             </p>
                             <div className="flex flex-wrap gap-1.5 mb-3">
-                              {["MNRE Approved", "GeM Ready", "PSU Compliant", "Subsidy Ready"].map((tag) => (
+                              {[t("lp_nav_tag_mnre"), t("lp_nav_tag_gem"), t("lp_nav_tag_psu"), t("lp_nav_tag_subsidy")].map((tag) => (
                                 <span key={tag} className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-amber-100/80 border border-amber-200 text-amber-800">
                                   {tag}
                                 </span>
@@ -522,7 +524,7 @@ export default function Navbar({ headerConfig }) {
                             onClick={(e) => handleNavClick(e, "/preconfigured-combo-kit?filter=govt-tender")}
                             className="w-full py-2 bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer"
                           >
-                            <span>Explore Tender Kits</span>
+                            <span>{t("lp_nav_explore_tender_kits")}</span>
                             <FiArrowRight size={12} />
                           </Link>
                         </div>
@@ -538,7 +540,7 @@ export default function Navbar({ headerConfig }) {
                 onClick={(e) => handleNavClick(e, "#why-choose")}
                 className="whitespace-nowrap shrink-0 inline-flex items-center px-2.5 xl:px-3.5 py-2 text-gray-700 text-xs xl:text-sm font-semibold rounded-xl hover:text-primary-600 hover:bg-primary-50/80 transition-all duration-150 cursor-pointer"
               >
-                <span className="whitespace-nowrap">Why SolarKits</span>
+                <span className="whitespace-nowrap">{t("lp_nav_link_why")}</span>
               </Link>
 
 
@@ -549,13 +551,13 @@ export default function Navbar({ headerConfig }) {
                 type="button"
                 onClick={() => setLocationModalOpen(true)}
                 className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1 sm:py-1.5 rounded-full bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 text-[11px] sm:text-xs font-bold transition-all shadow-xs cursor-pointer shrink-0"
-                title="Enter Pincode to view local Best Sellers & Stock"
+                title={t("lp_nav_pin_tooltip")}
               >
                 <FiMapPin className="text-amber-600 text-xs sm:text-sm shrink-0" />
                 <span className="truncate max-w-[68px] sm:max-w-[150px]">
                   {selectedDistrict?.name
                     ? `${selectedPincode ? `${selectedPincode} • ` : ""}${selectedDistrict.name}`
-                    : "Set Location"}
+                    : t("lp_nav_set_location")}
                 </span>
               </button>
 
@@ -566,8 +568,8 @@ export default function Navbar({ headerConfig }) {
                     whileHover={{ scale: 1.05 }}
                     whileTap={{ scale: 0.95 }}
                     className="relative p-2 rounded-xl bg-primary-50 hover:bg-primary-100 text-primary-700 transition-all border border-primary-200/80 cursor-pointer shrink-0 inline-flex items-center justify-center"
-                    title="View Shopping Cart"
-                    aria-label="View Shopping Cart"
+                    title={t("lp_nav_view_cart")}
+                    aria-label={t("lp_nav_view_cart")}
                   >
                     <FiShoppingCart className="text-base" />
                     {totalCartItems > 0 && (
@@ -583,7 +585,7 @@ export default function Navbar({ headerConfig }) {
                     className="whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 px-3.5 xl:px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white text-xs xl:text-sm font-bold rounded-xl transition-all shadow-sm cursor-pointer"
                   >
                     <FiShoppingBag className="text-sm shrink-0" />
-                    <span className="whitespace-nowrap">Go to Store</span>
+                    <span className="whitespace-nowrap">{t("lp_nav_go_store")}</span>
                   </MotionLink>
                 </>
               )}
@@ -596,7 +598,7 @@ export default function Navbar({ headerConfig }) {
                     className="whitespace-nowrap shrink-0 inline-flex items-center gap-1 px-2 sm:px-4 py-1.5 sm:py-2 bg-white hover:bg-blue-50/80 text-[#132a68] border border-blue-300 text-[11px] sm:text-sm font-bold rounded-full transition-all shadow-2xs cursor-pointer"
                   >
                     <FiUserPlus className="hidden sm:block text-sm shrink-0 text-[#132a68]" />
-                    <span className="whitespace-nowrap">Sign Up</span>
+                    <span className="whitespace-nowrap">{t("lp_nav_sign_up")}</span>
                   </MotionLink>
                   <MotionLink
                     to="/auth/login"
@@ -605,7 +607,7 @@ export default function Navbar({ headerConfig }) {
                     className="whitespace-nowrap shrink-0 inline-flex items-center gap-1 px-2 sm:px-4 py-1.5 sm:py-2 bg-[#132a68] hover:bg-[#0c1d4a] text-white text-[11px] sm:text-sm font-bold rounded-full transition-all shadow-sm cursor-pointer"
                   >
                     <FiUser className="hidden sm:block text-sm shrink-0" />
-                    <span className="whitespace-nowrap">Login</span>
+                    <span className="whitespace-nowrap">{t("lp_nav_login")}</span>
                   </MotionLink>
                 </div>
               )}
@@ -613,7 +615,7 @@ export default function Navbar({ headerConfig }) {
                 onClick={() => setMenuOpen(!menuOpen)}
                 whileTap={{ scale: 0.92 }}
                 className="lg:hidden p-1.5 sm:p-2 text-gray-700 hover:bg-gray-100 rounded-xl transition-all border border-gray-200 shrink-0"
-                aria-label="Toggle menu"
+                aria-label={t("lp_nav_toggle_menu")}
                 aria-expanded={menuOpen}
                 aria-controls="mobile-navigation"
               >
@@ -649,7 +651,7 @@ export default function Navbar({ headerConfig }) {
                 <img src={logo} alt="SolarKits" className="h-8 w-auto" />
                 <button
                   onClick={() => setMenuOpen(false)}
-                  aria-label="Close menu"
+                  aria-label={t("lp_nav_close_menu")}
                   className="p-2 text-gray-500 hover:text-gray-800 hover:bg-gray-100 rounded-lg transition-colors cursor-pointer"
                 >
                   <FiX className="text-xl" />
@@ -663,7 +665,7 @@ export default function Navbar({ headerConfig }) {
                 >
                   <span className="flex items-center gap-2.5 whitespace-nowrap">
                     <FiHome className="text-primary-500 text-base shrink-0" />
-                    Home
+                    {t("lp_nav_link_home")}
                   </span>
                   <FiChevronRight className="text-gray-400 text-sm shrink-0" />
                 </Link>
@@ -675,9 +677,9 @@ export default function Navbar({ headerConfig }) {
                   >
                     <span className="flex items-center gap-2 whitespace-nowrap">
                       <FiShoppingBag className="text-primary-600 text-base shrink-0" />
-                      E-Shop & Solar Kits
+                      {t("lp_nav_mob_eshop")}
                       <span className="bg-primary-600 text-white text-[10px] font-bold px-1.5 py-0.2 rounded-md">
-                        All Kits
+                        {t("lp_nav_mob_all_kits")}
                       </span>
                     </span>
                     <FiChevronDown
@@ -695,8 +697,8 @@ export default function Navbar({ headerConfig }) {
                         <div className="flex items-center gap-2.5 min-w-0">
                           <FiShoppingBag className="text-primary-600 text-base shrink-0" />
                           <div>
-                            <p className="text-xs font-bold text-gray-800">Visit E-Shop Catalog</p>
-                            <p className="text-[10px] text-gray-500">Explore complete solar combo kits</p>
+                            <p className="text-xs font-bold text-gray-800">{t("lp_nav_mob_visit_eshop")}</p>
+                            <p className="text-[10px] text-gray-500">{t("lp_nav_mob_visit_sub")}</p>
                           </div>
                         </div>
                         <FiChevronRight className="text-primary-400 shrink-0" size={14} />
@@ -710,8 +712,8 @@ export default function Navbar({ headerConfig }) {
                         <div className="flex items-center gap-2.5 min-w-0">
                           <FiGrid className="text-blue-600 text-base shrink-0" />
                           <div>
-                            <p className="text-xs font-bold text-gray-800">Browse SolarKits by Industry</p>
-                            <p className="text-[10px] text-gray-500">CMS Industry Content</p>
+                            <p className="text-xs font-bold text-gray-800">{t("lp_nav_sector_industry_title")}</p>
+                            <p className="text-[10px] text-gray-500">{t("lp_nav_cms_industry")}</p>
                           </div>
                         </div>
                         <FiChevronRight className="text-blue-400 shrink-0" size={14} />
@@ -725,12 +727,12 @@ export default function Navbar({ headerConfig }) {
                         <div className="flex items-center gap-2.5 min-w-0">
                           <MdOutlineAccountBalance className="text-amber-500 text-base shrink-0" />
                           <div>
-                            <p className="text-xs font-bold text-gray-800">Browse by Govt Tender</p>
-                            <p className="text-[10px] text-gray-500">PSU & Scheme Tenders</p>
+                            <p className="text-xs font-bold text-gray-800">{t("lp_nav_sector_tender_title")}</p>
+                            <p className="text-[10px] text-gray-500">{t("lp_nav_mob_psu_sub")}</p>
                           </div>
                         </div>
                         <span className="bg-amber-500 text-white text-[9px] font-bold px-1.5 py-0.5 rounded">
-                          New
+                          {t("lp_nav_badge_new")}
                         </span>
                       </Link>
                     </div>
@@ -745,7 +747,7 @@ export default function Navbar({ headerConfig }) {
                   >
                     <span className="flex items-center gap-2 whitespace-nowrap">
                       <FiFileText className="text-blue-600 text-base shrink-0" />
-                      Industry Brochure
+                      {t("lp_nav_industry_brochure")}
                     </span>
                     <FiChevronDown
                       className={`text-gray-500 transition-transform duration-200 shrink-0 ${mobileBrochureExpanded ? "rotate-180" : ""
@@ -762,8 +764,8 @@ export default function Navbar({ headerConfig }) {
                         <div className="flex items-center gap-2.5 min-w-0">
                           <FiGrid className="text-blue-600 text-base shrink-0" />
                           <div>
-                            <p className="text-xs font-bold text-gray-800">Browse SolarKits by Industry</p>
-                            <p className="text-[10px] text-gray-400">Residential, Commercial, Industrial, Agri</p>
+                            <p className="text-xs font-bold text-gray-800">{t("lp_nav_sector_industry_title")}</p>
+                            <p className="text-[10px] text-gray-400">{t("lp_nav_mob_sector_sub")}</p>
                           </div>
                         </div>
                         <FiChevronRight className="text-gray-400 shrink-0" size={13} />
@@ -776,12 +778,12 @@ export default function Navbar({ headerConfig }) {
                         <div className="flex items-center gap-2.5 min-w-0">
                           <MdOutlineAccountBalance className="text-amber-500 text-base shrink-0" />
                           <div>
-                            <p className="text-xs font-bold text-gray-800">Browse by Govt Tender</p>
-                            <p className="text-[10px] text-gray-400">PSU, MNRE & GeM tender kits</p>
+                            <p className="text-xs font-bold text-gray-800">{t("lp_nav_sector_tender_title")}</p>
+                            <p className="text-[10px] text-gray-400">{t("lp_nav_mob_psu_sub")}</p>
                           </div>
                         </div>
                         <span className="bg-amber-500 text-white text-[9px] font-bold px-1.5 py-0.5 rounded">
-                          New
+                          {t("lp_nav_badge_new")}
                         </span>
                       </Link>
                     </div>
@@ -792,14 +794,14 @@ export default function Navbar({ headerConfig }) {
                     const Icon = item.icon;
                     return (
                       <Link
-                        key={item.label}
+                        key={item.labelKey}
                         to={toPath(item.href)}
                         onClick={(e) => handleNavClick(e, item.href)}
                         className="w-full flex items-center justify-between p-3 text-gray-700 font-semibold text-sm hover:bg-primary-50 hover:text-primary-600 rounded-xl transition-all cursor-pointer"
                       >
                         <span className="flex items-center gap-2.5 whitespace-nowrap">
                           <Icon className="text-gray-400 text-base shrink-0" />
-                          {item.label}
+                          {t(item.labelKey)}
                         </span>
                         <FiChevronRight className="text-gray-400 text-sm shrink-0" />
                       </Link>
@@ -809,10 +811,10 @@ export default function Navbar({ headerConfig }) {
                 <div className="p-3.5 rounded-2xl bg-gradient-to-br from-amber-50 via-orange-50 to-amber-100/60 border border-amber-300 shadow-xs">
                   <div className="flex items-center gap-2 text-amber-900 font-bold text-xs mb-1">
                     <FiBriefcase className="text-amber-600 text-base shrink-0" />
-                    <span className="whitespace-nowrap">Franchisee & Reseller Network</span>
+                    <span className="whitespace-nowrap">{t("lp_nav_mob_franchise_title")}</span>
                   </div>
                   <p className="text-[11px] text-amber-800/80 mb-3 leading-relaxed">
-                    Earn high profit margins with exclusive territory rights and Tier-1 brand supply.
+                    {t("lp_nav_mob_franchise_desc")}
                   </p>
                   <a
                     href={getFranchisePortalUrl()}
@@ -821,7 +823,7 @@ export default function Navbar({ headerConfig }) {
                     onClick={() => setMenuOpen(false)}
                     className="w-full py-2.5 px-3 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-bold text-xs rounded-xl shadow-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                   >
-                    <span>Become Franchise Partner</span>
+                    <span>{t("lp_nav_mob_franchise_cta")}</span>
                     <FiExternalLink className="text-xs shrink-0" />
                   </a>
                 </div>
@@ -834,7 +836,7 @@ export default function Navbar({ headerConfig }) {
                     className="w-full py-3 bg-primary-600 hover:bg-primary-700 text-white font-bold rounded-xl text-sm transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
                   >
                     <FiShoppingBag className="shrink-0" />
-                    <span>Open Store Dashboard</span>
+                    <span>{t("lp_nav_mob_open_dashboard")}</span>
                   </Link>
                 ) : (
                   <div className="grid grid-cols-2 gap-2">
@@ -844,7 +846,7 @@ export default function Navbar({ headerConfig }) {
                       className="w-full py-2.5 bg-white hover:bg-blue-50/80 text-[#132a68] border border-blue-300 font-bold rounded-full text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                     >
                       <FiUserPlus className="shrink-0 text-[#132a68]" />
-                      <span>Sign Up</span>
+                      <span>{t("lp_nav_sign_up")}</span>
                     </Link>
                     <Link
                       to="/auth/login"
@@ -852,7 +854,7 @@ export default function Navbar({ headerConfig }) {
                       className="w-full py-2.5 bg-[#132a68] hover:bg-[#0c1d4a] text-white font-bold rounded-full text-xs transition-all shadow-sm flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                     >
                       <FiUser className="shrink-0" />
-                      <span>Login</span>
+                      <span>{t("lp_nav_login")}</span>
                     </Link>
                   </div>
                 )}
@@ -862,7 +864,7 @@ export default function Navbar({ headerConfig }) {
                     className="inline-flex items-center gap-1.5 text-xs font-bold text-gray-600 hover:text-primary-600 whitespace-nowrap"
                   >
                     <FiPhone className="text-primary-500 shrink-0" />
-                    Helpline: 7777939842
+                    {t("lp_nav_helpline")}
                   </a>
                 </div>
               </div>

@@ -2,6 +2,7 @@ import { useEffect, useState, useMemo } from "react";
 import Dropdown from "@/Components/Dropdown";
 import Button from "@/Components/Button";
 import { FiChevronDown, FiChevronUp, FiFilter } from "react-icons/fi";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 const options = {
   pricePerKw: [
@@ -45,6 +46,7 @@ export default function KitFilters({
   expandedSections = { capacity: true, panel: true, inverter: false, battery: false },
   onToggleSection,
 }) {
+  const { t } = useLanguage();
   const [localSearch, setLocalSearch] = useState(searchTerm);
 
   const dynamicOptions = useMemo(() => {
@@ -178,58 +180,58 @@ export default function KitFilters({
 
     const sysCapSorted = Array.from(systemCapacitiesSet).sort((a, b) => a - b);
     const dynamicSystemCapacities = [
-      { text: "All Capacities", value: "all" },
+      { text: t("kf_opt_all_caps"), value: "all" },
       ...sysCapSorted.map((c) => ({ text: `${c} kW`, value: String(c) }))
     ];
 
     const wattSorted = Array.from(panelWattagesSet).sort((a, b) => a - b);
     const dynamicWatts = [
-      { text: "All Wattages", value: "all" },
+      { text: t("kf_opt_all_watt"), value: "all" },
       ...wattSorted.map((w) => ({ text: `${w}W`, value: String(w) }))
     ];
 
     const warrantySorted = Array.from(panelWarrantiesSet).sort((a, b) => a - b);
     const dynamicPanelWarranties = [
-      { text: "All Warranties", value: "all" },
-      ...warrantySorted.map((w) => ({ text: `${w} Years`, value: String(w) }))
+      { text: t("kf_opt_all_warranty"), value: "all" },
+      ...warrantySorted.map((w) => ({ text: t("kf_years_unit", { val: w }), value: String(w) }))
     ];
 
     const panelEffSorted = Array.from(panelEfficienciesSet).sort((a, b) => a - b);
     const dynamicPanelEfficiencies = [
-      { text: "All Efficiency", value: "all" },
+      { text: t("kf_opt_all_eff"), value: "all" },
       ...panelEffSorted.map((e) => ({ text: `${e}%`, value: String(e) }))
     ];
 
     const capSorted = Array.from(inverterCapacitiesSet).sort((a, b) => a - b);
     const dynamicInverterCapacities = [
-      { text: "All Capacities", value: "all" },
+      { text: t("kf_opt_all_caps"), value: "all" },
       ...capSorted.map((c) => ({ text: `${c} kW`, value: String(c) }))
     ];
 
     const invWarrantySorted = Array.from(inverterWarrantiesSet).sort((a, b) => a - b);
     const dynamicInverterWarranties = [
-      { text: "All Warranties", value: "all" },
-      ...invWarrantySorted.map((w) => ({ text: `${w} Years`, value: String(w) }))
+      { text: t("kf_opt_all_warranty"), value: "all" },
+      ...invWarrantySorted.map((w) => ({ text: t("kf_years_unit", { val: w }), value: String(w) }))
     ];
 
     const invEffSorted = Array.from(inverterEfficienciesSet).sort((a, b) => a - b);
     const dynamicInverterEfficiencies = [
-      { text: "All Efficiency", value: "all" },
+      { text: t("kf_opt_all_eff"), value: "all" },
       ...invEffSorted.map((e) => ({ text: `${e}%`, value: String(e) }))
     ];
 
     return {
       systemCapacities: dynamicSystemCapacities,
-      panelTechnologies: [{ text: "All Technologies", value: "all" }, ...makeUnique(panelTechnologies)],
+      panelTechnologies: [{ text: t("kf_opt_all_tech"), value: "all" }, ...makeUnique(panelTechnologies)],
       panelWattages: dynamicWatts,
       panelWarranties: dynamicPanelWarranties,
       panelEfficiencies: dynamicPanelEfficiencies,
-      inverterTypes: [{ text: "All Types", value: "all" }, ...makeUnique(inverterTypes)],
+      inverterTypes: [{ text: t("kf_opt_all_types"), value: "all" }, ...makeUnique(inverterTypes)],
       inverterCapacities: dynamicInverterCapacities,
       inverterWarranties: dynamicInverterWarranties,
       inverterEfficiencies: dynamicInverterEfficiencies,
     };
-  }, [availableKits]);
+  }, [availableKits, t]);
 
   const getActiveFiltersCount = useMemo(() => {
     const sectionFilters = {
@@ -257,30 +259,30 @@ export default function KitFilters({
 
   const filterSections = [
     {
-      title: "Capacity",
+      title: t("kf_section_capacity"),
       key: "capacity",
       filters: [
-        { label: "System Capacity (kW)", key: "capacityKW", options: dynamicOptions.systemCapacities },
+        { label: t("kf_lbl_sys_cap"), key: "capacityKW", options: dynamicOptions.systemCapacities },
       ],
     },
     {
-      title: "Solar Panel",
+      title: t("kf_section_panel"),
       key: "panel",
       filters: [
-        { label: "Technology", key: "panelTechnology", options: dynamicOptions.panelTechnologies },
-        { label: "Watt per Panel", key: "panelWattage", options: dynamicOptions.panelWattages },
-        { label: "Panel Warranty", key: "panelWarranty", options: dynamicOptions.panelWarranties },
-        { label: "Efficiency", key: "panelEfficiency", options: dynamicOptions.panelEfficiencies },
+        { label: t("kf_lbl_tech"), key: "panelTechnology", options: dynamicOptions.panelTechnologies },
+        { label: t("kf_lbl_watt"), key: "panelWattage", options: dynamicOptions.panelWattages },
+        { label: t("kf_lbl_warranty"), key: "panelWarranty", options: dynamicOptions.panelWarranties },
+        { label: t("kf_lbl_eff"), key: "panelEfficiency", options: dynamicOptions.panelEfficiencies },
       ],
     },
     {
-      title: "Inverter",
+      title: t("kf_section_inverter"),
       key: "inverter",
       filters: [
-        { label: "Type", key: "inverterType", options: dynamicOptions.inverterTypes },
-        { label: "Capacity", key: "inverterCapacity", options: dynamicOptions.inverterCapacities },
-        { label: "Warranty", key: "inverterWarranty", options: dynamicOptions.inverterWarranties },
-        { label: "Efficiency", key: "inverterEfficiency", options: dynamicOptions.inverterEfficiencies },
+        { label: t("kf_lbl_inv_type"), key: "inverterType", options: dynamicOptions.inverterTypes },
+        { label: t("kf_lbl_inv_cap"), key: "inverterCapacity", options: dynamicOptions.inverterCapacities },
+        { label: t("kf_lbl_inv_warranty"), key: "inverterWarranty", options: dynamicOptions.inverterWarranties },
+        { label: t("kf_lbl_eff"), key: "inverterEfficiency", options: dynamicOptions.inverterEfficiencies },
       ],
     },
   ];
@@ -334,7 +336,7 @@ export default function KitFilters({
       {clearFilters && (
         <div className="p-4 border-t border-border mt-2">
           <Button onClick={clearFilters} variant="primary" size="md" fullWidth>
-            Clear All Filters
+            {t("store_clear_all")} {t("store_filter_btn")}
           </Button>
         </div>
       )}

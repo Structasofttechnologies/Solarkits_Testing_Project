@@ -8,6 +8,7 @@ import "swiper/css/effect-fade";
 import { Link } from "react-router-dom";
 import { FiArrowRight, FiSun, FiZap } from "react-icons/fi";
 import heroImg from "../../assets/images/hero_solar_house.png";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 const SLIDES = [
   {
@@ -40,13 +41,43 @@ const SLIDES = [
 ];
 
 export default function HeroSection({ heroConfig }) {
+  const { t } = useLanguage();
   if (heroConfig && heroConfig.enabled === false) return null;
 
-  const slides = heroConfig?.slides && heroConfig.slides.length > 0 ? heroConfig.slides : SLIDES;
-  const trustBadges = heroConfig?.trust_badges && heroConfig.trust_badges.length > 0 ? heroConfig.trust_badges : ["✅ BIS Certified", "📋 GST Invoice", "🚚 Free Delivery", "⭐ 4.8 Rating"];
+  const defaultSlides = [
+    {
+      id: 1,
+      tag: t("lp_hero_s1_tag"),
+      title: t("lp_hero_s1_title"),
+      subtitle: t("lp_hero_s1_sub"),
+      cta1: { label: t("lp_hero_s1_cta"), href: "/shop" },
+      bg: "from-navy via-primary-700 to-primary-500",
+      image: heroImg,
+    },
+    {
+      id: 2,
+      tag: t("lp_hero_s2_tag"),
+      title: t("lp_hero_s2_title"),
+      subtitle: t("lp_hero_s2_sub"),
+      cta1: { label: t("lp_hero_s2_cta"), href: "/shop" },
+      bg: "from-[#0D3B6E] via-[#1565C0] to-[#29ABE2]",
+      image: heroImg,
+    },
+    {
+      id: 3,
+      tag: t("lp_hero_s3_tag"),
+      title: t("lp_hero_s3_title"),
+      subtitle: t("lp_hero_s3_sub"),
+      cta1: { label: t("lp_hero_s3_cta"), href: "/shop" },
+      bg: "from-[#0D3B6E] to-primary-600",
+      image: heroImg,
+    },
+  ];
+  const slides = heroConfig?.slides && heroConfig.slides.length > 0 ? heroConfig.slides : defaultSlides;
+  const trustBadges = heroConfig?.trust_badges && heroConfig.trust_badges.length > 0 ? heroConfig.trust_badges : [t("lp_hero_badge1"), t("lp_hero_badge2"), t("lp_hero_badge3"), t("lp_hero_badge4")];
   const stats = heroConfig?.stats && heroConfig.stats.length > 0 ? heroConfig.stats : [
-    { val: "10,000+", label: "Happy Customers" },
-    { val: "50 MW+", label: "Installed Capacity" },
+    { val: "10,000+", label: t("lp_hero_stat1") },
+    { val: "50 MW+", label: t("lp_hero_stat2") },
   ];
 
   const resolveCtaTarget = (href, label) => {
@@ -89,7 +120,7 @@ export default function HeroSection({ heroConfig }) {
   return (
     <section id="hero" className="relative w-full">
             <h1 className="sr-only">
-        SolarKits: Complete Solar Kits for EPCs
+        {t("lp_hero_sr_title")}
       </h1>
       <Swiper
         key={slides.map((s, i) => `${s.id || i}-${s.title}-${s.image || ''}-${s.image_opacity || ''}`).join('_')}

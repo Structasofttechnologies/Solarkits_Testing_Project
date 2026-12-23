@@ -5,6 +5,7 @@ import {
   fetchCookieConsentConfig,
   submitGoogleOneTapToken
 } from '../utils/websiteTelemetry';
+import { useLanguage } from '../i18n/LanguageContext';
 
 const FALLBACK_POLICY = {
   gate_enabled: true,
@@ -26,6 +27,7 @@ const FALLBACK_POLICY = {
 };
 
 export default function CookieConsentBanner({ privacyHref = '/privacy-policy' }) {
+  const { t } = useLanguage();
   const [consent, setConsent] = useState(() => getCookieConsent());
   const [policy, setPolicy] = useState(null);
   const [isOpen, setIsOpen] = useState(() => !getCookieConsent().hasSaved);
@@ -60,6 +62,11 @@ export default function CookieConsentBanner({ privacyHref = '/privacy-policy' })
 
   const cfg = policy || FALLBACK_POLICY;
   const isGateModal = isOpen && cfg.gate_enabled !== false;
+
+  const translateIfDefault = (val, defaultEn, key) => {
+    if (!val || val === defaultEn) return t(key);
+    return val;
+  };
 
   useEffect(() => {
     if (typeof document === 'undefined') return undefined;
@@ -120,11 +127,11 @@ export default function CookieConsentBanner({ privacyHref = '/privacy-policy' })
       <button
         type="button"
         onClick={() => setIsOpen(true)}
-        title="Manage Cookie Preferences"
+        title={t('cookie_reopen_title')}
         className="fixed bottom-4 left-4 z-40 px-3 py-1.5 rounded-full bg-slate-900/90 hover:bg-slate-800 text-white text-[11px] font-semibold shadow-lg border border-white/15 backdrop-blur-xs flex items-center gap-1.5 cursor-pointer transition-all"
       >
         <span aria-hidden="true">🍪</span>
-        <span>{cfg.reopen_pill_label || 'Cookies'}</span>
+        <span>{translateIfDefault(cfg.reopen_pill_label, FALLBACK_POLICY.reopen_pill_label, 'cookie_reopen_pill')}</span>
       </button>
     );
   }
@@ -133,7 +140,7 @@ export default function CookieConsentBanner({ privacyHref = '/privacy-policy' })
     <div
       role="dialog"
       aria-modal={isGateModal ? 'true' : 'false'}
-      aria-label="SolarKits Cookie Preferences"
+      aria-label={t('cookie_dialog_aria')}
       className="w-full bg-white text-slate-800 border-t-4 border-[#1E3A8A] shadow-[0_-16px_50px_rgba(15,23,42,0.32)]"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-8 py-5 sm:py-6">
@@ -148,20 +155,20 @@ export default function CookieConsentBanner({ privacyHref = '/privacy-policy' })
             </div>
             <div>
               <div className="inline-block text-[10px] font-extrabold tracking-widest uppercase text-amber-600 bg-amber-50 border border-amber-200/80 px-2 py-0.5 rounded-full mb-1">
-                {cfg.badge_text}
+                {translateIfDefault(cfg.badge_text, FALLBACK_POLICY.badge_text, 'cookie_badge')}
               </div>
               <h2 className="text-base sm:text-lg font-extrabold text-slate-900 leading-snug">
-                {cfg.title}
+                {translateIfDefault(cfg.title, FALLBACK_POLICY.title, 'cookie_title')}
               </h2>
               <p className="text-xs sm:text-[13px] text-slate-600 mt-1 leading-relaxed">
-                {cfg.description}{' '}
+                {translateIfDefault(cfg.description, FALLBACK_POLICY.description, 'cookie_desc')}{' '}
                 <a
                   href={cfg.privacy_policy_url || privacyHref}
                   target={String(cfg.privacy_policy_url || privacyHref).startsWith('http') ? '_blank' : undefined}
                   rel={String(cfg.privacy_policy_url || privacyHref).startsWith('http') ? 'noreferrer' : undefined}
                   className="text-blue-600 font-bold underline hover:text-blue-700"
                 >
-                  Privacy Policy
+                  {t('cookie_privacy_policy')}
                 </a>
               </p>
             </div>
@@ -174,7 +181,9 @@ export default function CookieConsentBanner({ privacyHref = '/privacy-policy' })
               onClick={() => setShowPrefs((p) => !p)}
               className="px-4 py-2.5 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer transition-colors"
             >
-              {showPrefs ? 'Hide Options' : cfg.customize_button_label}
+              {showPrefs
+                ? t('cookie_hide_options')
+                : translateIfDefault(cfg.customize_button_label, FALLBACK_POLICY.customize_button_label, 'cookie_customize_btn')}
             </button>
 
             {!cfg.require_accept_all_to_enter && (
@@ -183,7 +192,7 @@ export default function CookieConsentBanner({ privacyHref = '/privacy-policy' })
                 onClick={() => persistChoice(false, false)}
                 className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold cursor-pointer transition-colors"
               >
-                {cfg.essential_button_label}
+                {translateIfDefault(cfg.essential_button_label, FALLBACK_POLICY.essential_button_label, 'cookie_essential_btn')}
               </button>
             )}
 
@@ -198,7 +207,7 @@ export default function CookieConsentBanner({ privacyHref = '/privacy-policy' })
                 }
                 className="px-6 py-2.5 rounded-xl bg-[#1E3A8A] hover:bg-blue-800 text-white text-xs sm:text-sm font-extrabold cursor-pointer shadow-lg shadow-blue-900/20 transition-all"
               >
-                Save &amp; Enter Website
+                {t('cookie_save_enter_btn')}
               </button>
             ) : (
               <button
@@ -206,7 +215,7 @@ export default function CookieConsentBanner({ privacyHref = '/privacy-policy' })
                 onClick={() => persistChoice(true, true)}
                 className="px-6 py-2.5 rounded-xl bg-[#1E3A8A] hover:bg-blue-800 text-white text-xs sm:text-sm font-extrabold cursor-pointer shadow-lg shadow-blue-900/20 transition-all"
               >
-                {cfg.accept_button_label}
+                {translateIfDefault(cfg.accept_button_label, FALLBACK_POLICY.accept_button_label, 'cookie_accept_btn')}
               </button>
             )}
 
@@ -214,7 +223,7 @@ export default function CookieConsentBanner({ privacyHref = '/privacy-policy' })
               <button
                 type="button"
                 onClick={() => setIsOpen(false)}
-                title="Close"
+                title={t('cookie_close_title')}
                 className="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold flex items-center justify-center cursor-pointer"
               >
                 ✕
@@ -233,18 +242,25 @@ export default function CookieConsentBanner({ privacyHref = '/privacy-policy' })
                 if (cat.key === 'analytics') setAnalytics(val);
                 if (cat.key === 'marketing') setMarketing(val);
               };
+              const fallbackCat = FALLBACK_POLICY.categories.find((fc) => fc.key === cat.key);
+              const catLabel = fallbackCat
+                ? translateIfDefault(cat.label, fallbackCat.label, `cookie_cat_${cat.key}_label`)
+                : cat.label;
+              const catDesc = fallbackCat
+                ? translateIfDefault(cat.description, fallbackCat.description, `cookie_cat_${cat.key}_desc`)
+                : cat.description;
               return (
                 <label
                   key={cat.key}
                   className={`flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200 ${isLocked ? '' : 'cursor-pointer hover:border-blue-300'}`}
                 >
                   <div>
-                    <div className="font-bold text-slate-900">{cat.label}</div>
-                    <div className="text-[11px] text-slate-500 mt-0.5">{cat.description}</div>
+                    <div className="font-bold text-slate-900">{catLabel}</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">{catDesc}</div>
                   </div>
                   {isLocked ? (
                     <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 shrink-0">
-                      Always On
+                      {t('cookie_always_on')}
                     </span>
                   ) : (
                     <input

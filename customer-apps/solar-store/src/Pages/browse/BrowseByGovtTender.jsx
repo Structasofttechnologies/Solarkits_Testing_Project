@@ -32,6 +32,7 @@ import Navbar from "../landingPage/Navbar";
 import Footer from "../landingPage/Footer";
 import MediaLightbox from "../../Components/MediaLightbox";
 import Seo from "../../Components/Seo";
+import { useLanguage } from "../../i18n/LanguageContext";
 
 const rawApiUrl = import.meta.env.VITE_API_URL || "http://localhost:5000";
 const API_BASE = rawApiUrl.replace(/\/api\/?$/, "");
@@ -79,7 +80,7 @@ const INDIAN_STATES_FALLBACK = [
 ];
 
 // ─── Content Card ─────────────────────────────────────────────────────────────
-function TenderContentCard({ item, palette, onOpen, onExploreKits }) {
+function TenderContentCard({ item, palette, onOpen, onExploreKits, t }) {
   const [imgErr, setImgErr] = useState(false);
   const primaryMedia = item.media?.find((m) => m.is_primary) || item.media?.[0];
   const thumb = !imgErr && (primaryMedia?.thumbnail_url || primaryMedia?.url || item.thumbnail);
@@ -96,10 +97,10 @@ function TenderContentCard({ item, palette, onOpen, onExploreKits }) {
 
   const isPanIndia = item.is_all_states !== false && (!item.applicable_states || item.applicable_states.length === 0);
   const locationLabel = isPanIndia
-    ? "Pan-India"
+    ? t("br_gov_pan_india")
     : item.applicable_states?.length > 1
       ? `${item.applicable_states[0]} +${item.applicable_states.length - 1}`
-      : item.applicable_states?.[0] || "Pan-India";
+      : item.applicable_states?.[0] || t("br_gov_pan_india");
 
   return (
     <motion.div
@@ -122,7 +123,7 @@ function TenderContentCard({ item, palette, onOpen, onExploreKits }) {
         ) : (
           <div className={`w-full h-full flex flex-col items-center justify-center gap-2 ${palette.bg}`}>
             {isVideo ? <FiVideo size={28} className={palette.icon} /> : <FiImage size={28} className={palette.icon} />}
-            <span className="text-[10px] font-bold text-text-muted uppercase tracking-wider">No Preview</span>
+            <span className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{t("br_no_preview")}</span>
           </div>
         )}
         <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-black/10 group-hover:from-black/90 transition-colors" />
@@ -134,7 +135,7 @@ function TenderContentCard({ item, palette, onOpen, onExploreKits }) {
               <FiPlay size={20} className="text-white ml-0.5 fill-white" />
             </div>
             <span className="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded-md bg-black/70 backdrop-blur-sm text-white text-[10px] font-bold flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-              <FiPlay size={10} className="fill-white" /> Play Video
+              <FiPlay size={10} className="fill-white" /> {t("br_play_video")}
             </span>
           </div>
         )}
@@ -144,7 +145,7 @@ function TenderContentCard({ item, palette, onOpen, onExploreKits }) {
           <div className="absolute top-2.5 left-2.5">
             <span className="px-2 py-0.5 rounded-md bg-black/70 backdrop-blur-sm text-white text-[9px] font-bold flex items-center gap-1">
               <FiLayers size={10} />
-              {item.media?.length > 1 ? `${item.media.length} Slides` : "Slider"}
+              {item.media?.length > 1 ? t("br_slides_count", { count: item.media.length }) : t("br_slider")}
             </span>
           </div>
         )}
@@ -157,7 +158,7 @@ function TenderContentCard({ item, palette, onOpen, onExploreKits }) {
           </span>
           {item.is_featured && (
             <span className="px-2.5 py-0.5 rounded-full bg-amber-500 text-white text-[9px] font-black shadow-sm">
-              ★ Featured
+              {t("br_featured")}
             </span>
           )}
         </div>
@@ -168,7 +169,7 @@ function TenderContentCard({ item, palette, onOpen, onExploreKits }) {
             {item.content_type?.replace(/_/g, " ")}
           </span>
           <span className="px-2.5 py-0.5 rounded-md bg-amber-500/90 backdrop-blur-sm text-white text-[9px] font-black uppercase tracking-wider">
-            Govt Tender
+            {t("br_gov_badge")}
           </span>
         </div>
       </div>
@@ -207,10 +208,10 @@ function TenderContentCard({ item, palette, onOpen, onExploreKits }) {
                 onExploreKits(item);
               }}
               className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-600 hover:to-orange-700 text-white text-xs font-black shadow-xs hover:shadow-md transition-all group/btn cursor-pointer"
-              title="Explore kits pre-configured for this tender & start procurement"
+              title={t("br_gov_explore_title")}
             >
               <FiPackage size={13} className="shrink-0" />
-              <span>Explore This Tender Kits</span>
+              <span>{t("br_gov_explore_btn")}</span>
               <FiArrowRight size={12} className="group-hover/btn:translate-x-0.5 transition-transform shrink-0" />
             </button>
 
@@ -218,7 +219,7 @@ function TenderContentCard({ item, palette, onOpen, onExploreKits }) {
               type="button"
               onClick={onOpen}
               className="p-2 rounded-xl bg-surface-hover hover:bg-border/60 text-text-secondary hover:text-text-primary text-xs font-bold transition-all shrink-0 cursor-pointer"
-              title={isVideo ? "Play Video" : isSlider ? "View Slides" : "View Details"}
+              title={isVideo ? t("br_play_video") : isSlider ? t("br_view_slides") : t("br_gov_view_details")}
             >
               {isVideo ? <FiPlay size={13} /> : <FiEye size={13} />}
             </button>
@@ -231,6 +232,7 @@ function TenderContentCard({ item, palette, onOpen, onExploreKits }) {
 
 // ─── Main Page ────────────────────────────────────────────────────────────────
 export default function BrowseByGovtTender() {
+  const { t } = useLanguage();
   const navigate = useNavigate();
 
   const [industries, setIndustries] = useState([]);
@@ -267,7 +269,7 @@ export default function BrowseByGovtTender() {
         const data = res.data?.data || res.data || [];
         setIndustries(Array.isArray(data) ? data.filter((i) => i.is_active !== false) : []);
       })
-      .catch(() => setError("Failed to load categories."))
+      .catch(() => setError(t("br_gov_err_cats")))
       .finally(() => setLoadingIndustries(false));
   }, []);
 
@@ -334,7 +336,7 @@ export default function BrowseByGovtTender() {
         const data = res.data?.data || [];
         setContent(Array.isArray(data) ? data : []);
       })
-      .catch(() => setError("Failed to load tender content."))
+      .catch(() => setError(t("br_gov_err_content")))
       .finally(() => setLoadingContent(false));
   }, []);
 
@@ -431,8 +433,8 @@ export default function BrowseByGovtTender() {
   return (
     <div className="min-h-screen bg-bg text-text-primary flex flex-col">
             <Seo
-        title="Solar Kits for Government Tenders | SolarKits"
-        description="Explore solar kits configured for government tenders, PSU procurement and MNRE schemes. Filter by state, district and sector."
+        title={t("br_gov_seo_title")}
+        description={t("br_gov_seo_desc")}
         path="/browse/govt-tender"
       />
       <Navbar />
@@ -445,17 +447,17 @@ export default function BrowseByGovtTender() {
             <div className="w-9 h-9 rounded-xl bg-white/20 flex items-center justify-center">
               <MdOutlineAccountBalance size={18} className="text-white" />
             </div>
-            <span className="text-xs font-bold text-white/70 uppercase tracking-widest">Government Procurement</span>
+            <span className="text-xs font-bold text-white/70 uppercase tracking-widest">{t("br_gov_eyebrow")}</span>
           </div>
           <h1 className="text-2xl sm:text-3xl lg:text-4xl font-black text-white leading-tight mb-3">
-            Browse SolarKits by Government Tender
+            {t("br_gov_hero_title")}
           </h1>
           <p className="text-sm sm:text-base text-white/80 max-w-2xl leading-relaxed">
-            Explore solar kits and solutions specifically configured for government tenders, PSU procurement, MNRE schemes, and public sector projects across India.
+            {t("br_gov_hero_desc")}
           </p>
           {/* Info chips */}
           <div className="flex flex-wrap gap-2 mt-5">
-            {["MNRE Approved", "GeM Portal Ready", "PSU Compliant", "Govt. Subsidy Eligible", "Pan-India Supply"].map((tag) => (
+            {[t("br_gov_chip_1"), t("br_gov_chip_2"), t("br_gov_chip_3"), t("br_gov_chip_4"), t("br_gov_chip_5")].map((tag) => (
               <span key={tag} className="px-3 py-1 rounded-full bg-white/15 backdrop-blur-sm text-white text-[11px] font-bold border border-white/20">
                 {tag}
               </span>
@@ -475,10 +477,10 @@ export default function BrowseByGovtTender() {
               </div>
               <div>
                 <h3 className="text-xs sm:text-sm font-black text-text-primary tracking-wide">
-                  Tender State & District Geo-Filters
+                  {t("br_gov_filter_title")}
                 </h3>
                 <p className="text-[11px] text-text-muted">
-                  Filter government tenders and configured kits by your target state and district
+                  {t("br_gov_filter_sub")}
                 </p>
               </div>
             </div>
@@ -490,7 +492,7 @@ export default function BrowseByGovtTender() {
                 className="flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 hover:bg-amber-100 dark:hover:bg-amber-900/40 transition-colors self-start sm:self-auto cursor-pointer"
               >
                 <FiRotateCcw size={12} />
-                <span>Reset Filters</span>
+                <span>{t("br_gov_reset_filters")}</span>
               </button>
             )}
           </div>
@@ -500,7 +502,7 @@ export default function BrowseByGovtTender() {
             <div className="space-y-1.5">
               <label className="text-[11px] font-bold text-text-secondary flex items-center gap-1.5">
                 <FiMapPin size={12} className="text-amber-500" />
-                Select State / UT
+                {t("br_gov_select_state")}
               </label>
               <div className="relative">
                 <select
@@ -508,7 +510,7 @@ export default function BrowseByGovtTender() {
                   onChange={(e) => setSelectedState(e.target.value)}
                   className="w-full px-3.5 py-2.5 bg-surface-hover border border-border rounded-xl text-xs font-semibold text-text-primary outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500/20 cursor-pointer appearance-none transition-all pr-8"
                 >
-                  <option value="all">All States & UTs (Pan-India)</option>
+                  <option value="all">{t("br_gov_all_states")}</option>
                   {statesList.map((st) => {
                     const stName = st.name || st.text || st;
                     return (
@@ -528,8 +530,8 @@ export default function BrowseByGovtTender() {
             <div className="space-y-1.5">
               <label className="text-[11px] font-bold text-text-secondary flex items-center gap-1.5">
                 <FiNavigation size={12} className="text-amber-500" />
-                Select District
-                {loadingDistricts && <span className="text-[10px] text-amber-500 font-normal">(Loading...)</span>}
+                {t("br_gov_select_district")}
+                {loadingDistricts && <span className="text-[10px] text-amber-500 font-normal">({t("common_loading")})</span>}
               </label>
               <div className="relative">
                 <select
@@ -542,8 +544,8 @@ export default function BrowseByGovtTender() {
                 >
                   <option value="all">
                     {selectedState === "all"
-                      ? "All Districts (Select state to filter)"
-                      : `All Districts in ${selectedState}`}
+                      ? t("br_gov_all_districts_prompt")
+                      : t("br_gov_all_districts_in", { state: selectedState })}
                   </option>
                   {districtsList.map((dst) => {
                     const dName = dst.name || dst.text || dst;
@@ -564,14 +566,14 @@ export default function BrowseByGovtTender() {
             <div className="space-y-1.5">
               <label className="text-[11px] font-bold text-text-secondary flex items-center gap-1.5">
                 <FiSearch size={12} className="text-amber-500" />
-                Scheme Name or Keywords
+                {t("br_gov_scheme_label")}
               </label>
               <div className="relative">
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="e.g. PM Surya Ghar, KUSUM, SECI..."
+                  placeholder={t("br_gov_scheme_placeholder")}
                   className="w-full pl-9 pr-8 py-2.5 bg-surface-hover border border-border rounded-xl text-xs font-semibold text-text-primary placeholder:text-text-muted outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500/20 transition-all"
                 />
                 <FiSearch size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
@@ -589,22 +591,24 @@ export default function BrowseByGovtTender() {
 
           {/* Active Filters Summary Chips */}
           <div className="flex flex-wrap items-center gap-2 pt-3 mt-3 border-t border-border/40 text-[11px]">
-            <span className="font-bold text-text-muted">Active Scope:</span>
+            <span className="font-bold text-text-muted">{t("br_gov_active_scope")}</span>
             <span className="px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 font-bold border border-amber-200/50">
-              State: {selectedState === "all" ? "Pan-India" : selectedState}
+              {t("br_gov_scope_state", { state: selectedState === "all" ? t("br_gov_pan_india") : selectedState })}
             </span>
             {selectedDistrict !== "all" && (
               <span className="px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 font-bold border border-amber-200/50">
-                District: {selectedDistrict}
+                {t("br_gov_scope_district", { district: selectedDistrict })}
               </span>
             )}
             {selectedIndustryId !== "all" && (
               <span className="px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 font-bold border border-blue-200/50">
-                Sector: {activeIndustry?.name || "Selected"}
+                {t("br_gov_scope_sector", { sector: activeIndustry?.name || t("br_gov_selected") })}
               </span>
             )}
             <span className="ml-auto text-text-muted font-bold">
-              {displayedContent.length} Tender Solution{displayedContent.length !== 1 ? "s" : ""} Available
+              {displayedContent.length === 1
+                ? t("br_gov_solutions_avail_one", { count: displayedContent.length })
+                : t("br_gov_solutions_avail_other", { count: displayedContent.length })}
             </span>
           </div>
         </div>
@@ -617,7 +621,7 @@ export default function BrowseByGovtTender() {
             <div className="bg-surface rounded-2xl border border-border shadow-xs p-4 lg:sticky lg:top-24">
               <h2 className="text-[11px] font-black uppercase tracking-widest text-text-muted mb-3 flex items-center gap-2">
                 <FiFileText size={12} className="text-amber-500" />
-                Filter by Sector
+                {t("br_gov_filter_sector")}
               </h2>
 
               <div className="space-y-1">
@@ -630,7 +634,7 @@ export default function BrowseByGovtTender() {
                   }`}
                 >
                   <FiGrid size={14} className={selectedIndustryId === "all" ? "text-white" : "text-amber-500"} />
-                  <span>All Sectors</span>
+                  <span>{t("br_gov_all_sectors")}</span>
                   <span
                     className={`ml-auto text-[10px] font-black px-1.5 py-0.5 rounded-full ${
                       selectedIndustryId === "all" ? "bg-white/20 text-white" : "bg-surface-hover text-text-muted"
@@ -675,13 +679,15 @@ export default function BrowseByGovtTender() {
               <div>
                 <h2 className="text-base sm:text-lg font-black text-text-primary">
                   {selectedIndustryId === "all"
-                    ? "Government Tender Solar Solutions"
-                    : `${activeIndustry?.name || "Sector"} — Tender Solar Solutions`}
+                    ? t("br_gov_heading_all")
+                    : t("br_gov_heading_sector", { name: activeIndustry?.name || t("br_gov_sector_fallback") })}
                 </h2>
                 <p className="text-xs text-text-muted mt-0.5">
                   {loadingContent
-                    ? "Loading tender solutions..."
-                    : `${displayedContent.length} item${displayedContent.length !== 1 ? "s" : ""} found`}
+                    ? t("br_gov_loading_solutions")
+                    : displayedContent.length === 1
+                    ? t("br_gov_items_found_one", { count: displayedContent.length })
+                    : t("br_gov_items_found_other", { count: displayedContent.length })}
                 </p>
               </div>
             </div>
@@ -710,11 +716,11 @@ export default function BrowseByGovtTender() {
                 <div className="w-14 h-14 rounded-2xl bg-amber-50 dark:bg-amber-900/20 flex items-center justify-center mx-auto">
                   <MdOutlineAccountBalance size={26} className="text-amber-500" />
                 </div>
-                <h3 className="font-bold text-sm text-text-primary">No Matching Tender Content Found</h3>
+                <h3 className="font-bold text-sm text-text-primary">{t("br_gov_empty_title")}</h3>
                 <p className="text-xs text-text-muted max-w-sm mx-auto">
                   {hasActiveFilters
-                    ? "No tender packages match the selected state, district, or sector filters. Try adjusting your filter settings."
-                    : "No government tender content has been published yet."}
+                    ? t("br_gov_empty_filtered")
+                    : t("br_gov_empty_none")}
                 </p>
                 {hasActiveFilters && (
                   <button
@@ -722,7 +728,7 @@ export default function BrowseByGovtTender() {
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold transition-all shadow-xs"
                   >
                     <FiRotateCcw size={12} />
-                    <span>Reset All Filters</span>
+                    <span>{t("br_gov_reset_all")}</span>
                   </button>
                 )}
               </div>
@@ -744,6 +750,7 @@ export default function BrowseByGovtTender() {
                           setLightboxOpen(true);
                         }}
                         onExploreKits={handleExploreKits}
+                        t={t}
                       />
                     );
                   })}

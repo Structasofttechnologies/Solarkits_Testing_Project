@@ -26,6 +26,7 @@ import Navbar from "../landingPage/Navbar";
 import Footer from "../landingPage/Footer";
 import MediaLightbox from "../../Components/MediaLightbox";
 import Seo from "../../Components/Seo";
+import { useLanguage } from "../../i18n/LanguageContext";
 
 const rawApiUrl = import.meta.env.VITE_API_URL || "http://localhost:5000";
 const API_BASE = rawApiUrl.replace(/\/api\/?$/, "");
@@ -61,7 +62,7 @@ function getPalette(index) {
 }
 
 // ─── Content Card ─────────────────────────────────────────────────────────────
-function ContentCard({ item, palette, onOpen }) {
+function ContentCard({ item, palette, onOpen, t }) {
   const [imgErr, setImgErr] = useState(false);
   const primaryMedia = item.media?.find((m) => m.is_primary) || item.media?.[0];
   const thumb = !imgErr && (primaryMedia?.thumbnail_url || primaryMedia?.url || item.thumbnail);
@@ -97,7 +98,7 @@ function ContentCard({ item, palette, onOpen }) {
         ) : (
           <div className={`w-full h-full flex flex-col items-center justify-center gap-2 ${palette.bg}`}>
             {isVideo ? <FiVideo size={28} className={palette.icon} /> : <FiImage size={28} className={palette.icon} />}
-            <span className="text-[10px] font-bold text-text-muted uppercase tracking-wider">No Preview</span>
+            <span className="text-[10px] font-bold text-text-muted uppercase tracking-wider">{t("br_no_preview")}</span>
           </div>
         )}
         <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-black/10 group-hover:from-black/85 transition-colors" />
@@ -109,7 +110,7 @@ function ContentCard({ item, palette, onOpen }) {
               <FiPlay size={20} className="text-white ml-0.5 fill-white" />
             </div>
             <span className="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded-md bg-black/70 backdrop-blur-sm text-white text-[10px] font-bold flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-              <FiPlay size={10} className="fill-white" /> Play Video
+              <FiPlay size={10} className="fill-white" /> {t("br_play_video")}
             </span>
           </div>
         )}
@@ -119,7 +120,7 @@ function ContentCard({ item, palette, onOpen }) {
           <div className="absolute top-2.5 left-2.5">
             <span className="px-2 py-0.5 rounded-md bg-black/70 backdrop-blur-sm text-white text-[9px] font-bold flex items-center gap-1">
               <FiLayers size={10} />
-              {item.media?.length > 1 ? `${item.media.length} Slides` : "Slider"}
+              {item.media?.length > 1 ? t("br_slides_count", { count: item.media.length }) : t("br_slider")}
             </span>
           </div>
         )}
@@ -135,7 +136,7 @@ function ContentCard({ item, palette, onOpen }) {
         {item.is_featured && (
           <div className="absolute top-2.5 right-2.5">
             <span className="px-2.5 py-0.5 rounded-full bg-amber-500 text-white text-[9px] font-black shadow-sm">
-              ★ Featured
+              {t("br_featured")}
             </span>
           </div>
         )}
@@ -166,7 +167,7 @@ function ContentCard({ item, palette, onOpen }) {
           ) : <div />}
 
           <span className="text-[11px] font-bold text-primary group-hover:translate-x-0.5 transition-transform flex items-center gap-1 shrink-0">
-            {isVideo ? "Play Video" : isSlider ? "View Slides" : "View"}
+            {isVideo ? t("br_play_video") : isSlider ? t("br_view_slides") : t("br_view")}
             <FiChevronRight size={13} />
           </span>
         </div>
@@ -177,6 +178,7 @@ function ContentCard({ item, palette, onOpen }) {
 
 // ─── Main Page ────────────────────────────────────────────────────────────────
 export default function BrowseByIndustry() {
+  const { t } = useLanguage();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const [industries, setIndustries] = useState([]);
@@ -220,7 +222,7 @@ export default function BrowseByIndustry() {
           if (matched) setSelectedIndustryId(matched.id || matched._id);
         }
       })
-      .catch(() => setError("Failed to load industry types."))
+      .catch(() => setError(t("br_ind_err_types")))
       .finally(() => setLoadingIndustries(false));
   }, [searchParams]);
 
@@ -238,7 +240,7 @@ export default function BrowseByIndustry() {
           setAllCount(list.length);
         }
       })
-      .catch(() => setError("Failed to load content."))
+      .catch(() => setError(t("br_ind_err_content")))
       .finally(() => setLoadingContent(false));
   }, []);
 
@@ -366,8 +368,8 @@ export default function BrowseByIndustry() {
   return (
     <div className="min-h-screen bg-bg text-text-primary flex flex-col">
             <Seo
-        title="Solar Kits by Industry | SolarKits"
-        description="Explore solar kits for residential, commercial, industrial and agricultural projects. Browse kits by industry."
+        title={t("br_ind_seo_title")}
+        description={t("br_ind_seo_desc")}
         path="/browse/industry"
       />
       <Navbar />
@@ -380,13 +382,13 @@ export default function BrowseByIndustry() {
             <div className="w-9 h-9 rounded-xl bg-white/20 flex items-center justify-center">
               <FiGrid size={18} className="text-white" />
             </div>
-            <span className="text-xs font-bold text-white/70 uppercase tracking-widest">Solar Store</span>
+            <span className="text-xs font-bold text-white/70 uppercase tracking-widest">{t("br_ind_eyebrow")}</span>
           </div>
           <h1 className="text-2xl sm:text-3xl lg:text-4xl font-black text-white leading-tight mb-3">
-            Browse SolarKits by Industry
+            {t("br_ind_hero_title")}
           </h1>
           <p className="text-sm sm:text-base text-white/80 max-w-2xl leading-relaxed">
-            Explore solar solutions tailored for every sector — residential, commercial, industrial, agricultural and more.
+            {t("br_ind_hero_desc")}
           </p>
         </div>
       </div>
@@ -399,7 +401,7 @@ export default function BrowseByIndustry() {
             <div className="bg-surface rounded-2xl border border-border shadow-xs p-4 lg:sticky lg:top-24">
               <h2 className="text-[11px] font-black uppercase tracking-widest text-text-muted mb-3 flex items-center gap-2">
                 <FiLayers size={12} className="text-primary" />
-                Select Industry
+                {t("br_ind_select_industry")}
               </h2>
               <div className="relative mb-3">
                 <FiSearch size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" />
@@ -407,7 +409,7 @@ export default function BrowseByIndustry() {
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search content..."
+                  placeholder={t("br_ind_search_placeholder")}
                   className="w-full pl-8 pr-8 py-2 bg-surface-hover border border-border rounded-xl text-xs text-text-primary placeholder:text-text-muted outline-none focus:border-primary focus:ring-1 focus:ring-primary/20 transition-all"
                 />
                 {searchQuery && (
@@ -425,7 +427,7 @@ export default function BrowseByIndustry() {
                   className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${selectedIndustryId === "all" ? "bg-primary text-white shadow-xs" : "text-text-secondary hover:text-primary hover:bg-primary-soft"}`}
                 >
                   <FiGrid size={14} className={selectedIndustryId === "all" ? "text-white" : "text-primary/60"} />
-                  <span>All Industries</span>
+                  <span>{t("br_ind_all_industries")}</span>
                   <span className={`ml-auto text-[10px] font-black px-1.5 py-0.5 rounded-full ${selectedIndustryId === "all" ? "bg-white/20 text-white" : "bg-surface-hover text-text-muted"}`}>
                     {totalAllItems}
                   </span>
@@ -460,12 +462,20 @@ export default function BrowseByIndustry() {
             <div className="flex items-center justify-between mb-5">
               <div>
                 <h2 className="text-base sm:text-lg font-black text-text-primary">
-                  {selectedIndustryId === "all" ? "All Industry Solar Content" : `${activeIndustry?.name || "Industry"} Solar Solutions`}
+                  {selectedIndustryId === "all"
+                    ? t("br_ind_all_content")
+                    : t("br_ind_sector_solutions", { name: activeIndustry?.name || t("br_ind_default_name") })}
                 </h2>
                 <p className="text-xs text-text-muted mt-0.5">
                   {loadingContent || loadingCatalog
-                    ? "Loading..."
-                    : `${filteredCategories.length} categor${filteredCategories.length === 1 ? "y" : "ies"} • ${filteredKits.length} kit${filteredKits.length === 1 ? "" : "s"} • ${displayedContent.length} media`}
+                    ? t("common_loading")
+                    : t("br_ind_stats", {
+                        cats: filteredCategories.length,
+                        catWord: filteredCategories.length === 1 ? t("br_ind_cat_one") : t("br_ind_cat_other"),
+                        kits: filteredKits.length,
+                        kitWord: filteredKits.length === 1 ? t("br_ind_kit_one") : t("br_ind_kit_other"),
+                        media: displayedContent.length,
+                      })}
                 </p>
               </div>
             </div>
@@ -494,11 +504,11 @@ export default function BrowseByIndustry() {
                 <div className="w-14 h-14 rounded-2xl bg-surface-hover flex items-center justify-center mx-auto">
                   <FiImage size={26} className="text-text-muted" />
                 </div>
-                <h3 className="font-bold text-sm text-text-primary">No Content Yet</h3>
+                <h3 className="font-bold text-sm text-text-primary">{t("br_ind_empty_title")}</h3>
                 <p className="text-xs text-text-muted max-w-xs mx-auto">
                   {selectedIndustryId === "all"
-                    ? "No industry solar categories, kits, or content have been published yet."
-                    : `No categories, kits, or content published for ${activeIndustry?.name || "this industry"} yet.`}
+                    ? t("br_ind_empty_all")
+                    : t("br_ind_empty_sector", { name: activeIndustry?.name || t("br_ind_this_industry") })}
                 </p>
               </div>
             ) : (
@@ -509,7 +519,7 @@ export default function BrowseByIndustry() {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className="text-sm font-black uppercase tracking-wider text-text-primary flex items-center gap-2">
                         <FiLayers size={14} className="text-primary" />
-                        Categories &amp; Sub-Categories
+                        {t("br_ind_cats_subcats")}
                       </h3>
                       {linkedCategories.length > 1 && (
                         <div className="flex flex-wrap gap-1.5">
@@ -518,7 +528,7 @@ export default function BrowseByIndustry() {
                             onClick={() => setSelectedCategoryId("all")}
                             className={`px-3 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer ${selectedCategoryId === "all" ? "bg-primary text-white" : "bg-surface border border-border text-text-secondary hover:border-primary/50"}`}
                           >
-                            All Categories ({linkedCategories.length})
+                            {t("br_ind_all_cats", { count: linkedCategories.length })}
                           </button>
                           {linkedCategories.map((cat) => (
                             <button
@@ -558,7 +568,7 @@ export default function BrowseByIndustry() {
                             </div>
                             <div className="flex items-center gap-2 shrink-0">
                               <span className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-surface-hover text-text-muted">
-                                {cat.subcategories?.length || 0} Sub-Categories
+                                {t("br_ind_subcats_count", { count: cat.subcategories?.length || 0 })}
                               </span>
                               <span className="w-7 h-7 rounded-lg bg-surface-hover flex items-center justify-center text-text-secondary">
                                 {isExpanded ? <FiChevronDown size={14} /> : <FiChevronRight size={14} />}
@@ -607,7 +617,7 @@ export default function BrowseByIndustry() {
                                   ))}
                                 </div>
                               ) : (
-                                <p className="text-[11px] text-text-muted italic pt-2">No sub-categories linked yet.</p>
+                                <p className="text-[11px] text-text-muted italic pt-2">{t("br_ind_no_subcats")}</p>
                               )}
                             </div>
                           )}
@@ -624,14 +634,14 @@ export default function BrowseByIndustry() {
                     <div className="flex items-center justify-between">
                       <h3 className="text-sm font-black uppercase tracking-wider text-text-primary flex items-center gap-2">
                         <FiShoppingBag size={14} className="text-primary" />
-                        Mapped Solar Kits ({filteredKits.length})
+                        {t("br_ind_mapped_kits", { count: filteredKits.length })}
                       </h3>
                       <button
                         type="button"
                         onClick={() => navigate("/preconfigured-combo-kit")}
                         className="text-xs font-bold text-primary hover:underline flex items-center gap-1 cursor-pointer"
                       >
-                        Explore All Kits <FiChevronRight size={13} />
+                        {t("br_ind_explore_all_kits")} <FiChevronRight size={13} />
                       </button>
                     </div>
 
@@ -652,7 +662,7 @@ export default function BrowseByIndustry() {
                             ) : (
                               <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 text-text-muted">
                                 <FiSun size={26} className="text-primary/60" />
-                                <span className="text-[10px] font-bold uppercase tracking-wider">Solar Kit</span>
+                                <span className="text-[10px] font-bold uppercase tracking-wider">{t("br_ind_solar_kit")}</span>
                               </div>
                             )}
                             {kit.kit_capacity > 0 && (
@@ -672,10 +682,10 @@ export default function BrowseByIndustry() {
                             </div>
                             <div className="flex items-center justify-between pt-2 border-t border-border/60">
                               <span className="text-xs font-extrabold text-text-primary">
-                                {kit.selling_price_cached ? `₹${Number(kit.selling_price_cached).toLocaleString("en-IN")}` : "View Pricing"}
+                                {kit.selling_price_cached ? `₹${Number(kit.selling_price_cached).toLocaleString("en-IN")}` : t("br_ind_view_pricing")}
                               </span>
                               <span className="text-[11px] font-bold text-primary flex items-center gap-1">
-                                View in Store <FiChevronRight size={13} />
+                                {t("br_ind_view_in_store")} <FiChevronRight size={13} />
                               </span>
                             </div>
                           </div>
@@ -690,7 +700,7 @@ export default function BrowseByIndustry() {
                   <section className="space-y-4">
                     <h3 className="text-sm font-black uppercase tracking-wider text-text-primary flex items-center gap-2">
                       <FiImage size={14} className="text-primary" />
-                      Industry Media &amp; Showcase ({displayedContent.length})
+                      {t("br_ind_media_showcase", { count: displayedContent.length })}
                     </h3>
                     <AnimatePresence mode="popLayout">
                       <motion.div layout className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
@@ -702,6 +712,7 @@ export default function BrowseByIndustry() {
                               key={item.id || item._id}
                               item={item}
                               palette={getPalette(industryIdx >= 0 ? industryIdx : idx)}
+                              t={t}
                               onOpen={() => {
                                 setLightboxIndex(idx);
                                 setLightboxOpen(true);

@@ -13,6 +13,7 @@ import {
 import { addToCart, setShowAuthDialog } from "@/features/slice";
 import Button from "../Button";
 import IconButton from "../IconButton";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 export default function KitComparisonDrawer({
   comparedKits = [],
@@ -21,6 +22,7 @@ export default function KitComparisonDrawer({
   onRemoveKit,
   onClearAll,
 }) {
+  const { t } = useLanguage();
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { isAuthenticated } = useSelector((state) => state.auth_slice);
@@ -136,13 +138,13 @@ export default function KitComparisonDrawer({
             <div>
               <h3 className="text-sm sm:text-lg font-black text-text-primary">
                 {isSingleKitVariantMode
-                  ? `${comparedKits[0].kitName} — Variant Comparison (${comparisonColumns.length})`
-                  : `Solar Kit Comparison (${comparisonColumns.length} of 4)`}
+                  ? t("kcd_variant_title", { name: comparedKits[0].kitName, count: comparisonColumns.length })
+                  : t("kcd_kit_title", { count: comparisonColumns.length })}
               </h3>
               <p className="text-[11px] sm:text-xs text-text-secondary">
                 {isSingleKitVariantMode
-                  ? "Compare variants, cluster rates, included BOS items & optional add-ons side-by-side"
-                  : "Side-by-side technical, BOS, and price comparison of selected solar kits"}
+                  ? t("kcd_variant_sub")
+                  : t("kcd_kit_sub")}
               </p>
             </div>
           </div>
@@ -155,7 +157,7 @@ export default function KitComparisonDrawer({
                 onClick={onClearAll}
                 className="text-text-muted hover:text-danger text-xs"
               >
-                Clear All
+                {t("kcd_clear_all")}
               </Button>
             )}
             <IconButton
@@ -163,7 +165,7 @@ export default function KitComparisonDrawer({
               size="md"
               onClick={onClose}
               className="text-text-muted hover:text-text-primary rounded-full hover:bg-slate-200 dark:hover:bg-slate-800"
-              aria-label="Close Comparison"
+              aria-label={t("kcd_close_aria")}
             >
               <FiX size={20} />
             </IconButton>
@@ -175,9 +177,9 @@ export default function KitComparisonDrawer({
           {comparisonColumns.length === 0 ? (
             <div className="p-10 sm:p-12 text-center">
               <FiLayers className="text-text-muted mx-auto mb-3 opacity-30" size={48} />
-              <h4 className="text-base font-bold text-text-primary">No solar kits or variants selected</h4>
+              <h4 className="text-base font-bold text-text-primary">{t("kcd_empty_title")}</h4>
               <p className="text-xs text-text-secondary mt-1 max-w-md mx-auto">
-                Click &quot;Compare&quot; on any solar kit in the shop to compare its variants, rates, and BOS components side-by-side.
+                {t("kcd_empty_desc")}
               </p>
             </div>
           ) : (
@@ -187,7 +189,7 @@ export default function KitComparisonDrawer({
                   {/* Overview & Pricing Header Row */}
                   <tr className="border-b border-border">
                     <td className="p-3.5 font-extrabold text-text-secondary uppercase text-[10px] w-40 sm:w-48 shrink-0 bg-slate-50 dark:bg-slate-900/30 sticky left-0 z-10">
-                      Variant / Kit
+                      {t("kcd_col_variant_kit")}
                     </td>
                     {comparisonColumns.map((col) => {
                       const bosItems = getNormalizedBos(col.kit, col.variant);
@@ -203,7 +205,7 @@ export default function KitComparisonDrawer({
                               <button
                                 onClick={() => onRemoveKit(col.kit.id)}
                                 className="absolute -top-1 right-0 text-text-muted hover:text-danger p-1 cursor-pointer"
-                                title="Remove from comparison"
+                                title={t("kcd_remove_title")}
                               >
                                 <FiTrash2 size={13} />
                               </button>
@@ -224,7 +226,7 @@ export default function KitComparisonDrawer({
                                 className="px-2 py-0.5 rounded-full text-[10px] font-black text-white"
                                 style={{ backgroundColor: col.variant?.tierColor || "#2f4cbd" }}
                               >
-                                {col.variant?.productTier || "Standard"}
+                                {col.variant?.productTier || t("kcd_standard_tier")}
                               </span>
                               {col.variant?.variantCode && (
                                 <span className="text-[10px] font-mono text-text-muted">
@@ -238,12 +240,12 @@ export default function KitComparisonDrawer({
                             <div>
                               {col.variant?.priceMissingForCluster ? (
                                 <p className="text-xs font-bold text-danger">
-                                  Price Not Configured for Cluster
+                                  {t("kcd_price_missing")}
                                 </p>
                               ) : (
                                 <>
                                   <p className="text-base font-black text-text-primary">
-                                    {finalPrice > 0 ? `₹${finalPrice.toLocaleString("en-IN")}` : "Request Quote"}
+                                    {finalPrice > 0 ? `₹${finalPrice.toLocaleString("en-IN")}` : t("kcd_request_quote")}
                                   </p>
                                   {marketPrice > basePrice && (
                                     <p className="text-[11px] text-text-muted line-through">
@@ -252,7 +254,7 @@ export default function KitComparisonDrawer({
                                   )}
                                   {extraBos > 0 && (
                                     <p className="text-[10px] font-semibold text-amber-600">
-                                      Includes +₹{extraBos.toLocaleString("en-IN")} optional BOS
+                                      {t("kcd_extra_bos_note", { amt: extraBos.toLocaleString("en-IN") })}
                                     </p>
                                   )}
                                 </>
@@ -269,17 +271,17 @@ export default function KitComparisonDrawer({
                                 className="font-bold rounded-lg shadow-xs"
                               >
                                 {col.variant?.priceMissingForCluster
-                                  ? "Unavailable in Cluster"
+                                  ? t("kcd_unavail_cluster")
                                   : col.variant?.inStock === false
-                                    ? "Out of Stock"
-                                    : "Add to Cart"}
+                                    ? t("kcd_out_of_stock")
+                                    : t("kcd_add_to_cart")}
                               </Button>
                               <button
                                 type="button"
                                 onClick={() => handleRequestQuote(col)}
                                 className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg border border-border text-[11px] font-bold text-text-secondary hover:text-primary hover:border-primary transition cursor-pointer"
                               >
-                                <FiFileText size={12} /> Request Quotation
+                                <FiFileText size={12} /> {t("kcd_request_quotation")}
                               </button>
                             </div>
                           </div>
@@ -291,11 +293,11 @@ export default function KitComparisonDrawer({
                   {/* Kit Capacity */}
                   <tr className="border-b border-border">
                     <td className="p-3.5 font-bold text-text-secondary bg-slate-50 dark:bg-slate-900/30 sticky left-0">
-                      Kit Capacity
+                      {t("kcd_col_capacity")}
                     </td>
                     {comparisonColumns.map((col) => (
                       <td key={col.colKey} className="p-3.5 font-extrabold text-primary text-sm">
-                        {col.variant?.capacityKw || col.kit.capacityKW || "Custom"} kW
+                        {col.variant?.capacityKw || col.kit.capacityKW || t("kcd_custom_kw")} kW
                       </td>
                     ))}
                   </tr>
@@ -303,7 +305,7 @@ export default function KitComparisonDrawer({
                   {/* BOS Group & Included BOS Items */}
                   <tr className="border-b border-border">
                     <td className="p-3.5 font-bold text-text-secondary bg-slate-50 dark:bg-slate-900/30 sticky left-0 align-top">
-                      BOS Included
+                      {t("kcd_col_bos_included")}
                     </td>
                     {comparisonColumns.map((col) => {
                       const bosItems = getNormalizedBos(col.kit, col.variant);
@@ -312,7 +314,7 @@ export default function KitComparisonDrawer({
                         <td key={col.colKey} className="p-3.5 text-text-secondary align-top">
                           {col.variant?.bosGroupName && (
                             <p className="font-extrabold text-text-primary text-[11px] mb-1.5">
-                              Group: {col.variant.bosGroupName}
+                              {t("kcd_bos_group_prefix", { group: col.variant.bosGroupName })}
                             </p>
                           )}
                           {included.length > 0 ? (
@@ -328,7 +330,7 @@ export default function KitComparisonDrawer({
                               ))}
                             </ul>
                           ) : (
-                            <span className="text-[11px] text-text-muted">Standard kit BOS</span>
+                            <span className="text-[11px] text-text-muted">{t("kcd_standard_bos")}</span>
                           )}
                         </td>
                       );
@@ -338,7 +340,7 @@ export default function KitComparisonDrawer({
                   {/* Optional / Extra Charge BOS Components */}
                   <tr className="border-b border-border">
                     <td className="p-3.5 font-bold text-text-secondary bg-slate-50 dark:bg-slate-900/30 sticky left-0 align-top">
-                      Extra / Optional BOS
+                      {t("kcd_col_extra_bos")}
                     </td>
                     {comparisonColumns.map((col) => {
                       const bosItems = getNormalizedBos(col.kit, col.variant);
@@ -372,7 +374,7 @@ export default function KitComparisonDrawer({
                                         (+₹{Number(item.price || 0).toLocaleString("en-IN")})
                                       </span>
                                       {!item.isAvailable && (
-                                        <span className="block text-[10px] text-danger">Currently unavailable</span>
+                                        <span className="block text-[10px] text-danger">{t("kcd_currently_unavail")}</span>
                                       )}
                                     </div>
                                   </label>
@@ -380,12 +382,12 @@ export default function KitComparisonDrawer({
                               })}
                             </div>
                           ) : (
-                            <span className="text-[11px] text-text-muted">No optional paid add-ons</span>
+                            <span className="text-[11px] text-text-muted">{t("kcd_no_optional_bos")}</span>
                           )}
                           {Array.isArray(col.variant?.bosExclusions) && col.variant.bosExclusions.length > 0 && (
                             <div className="mt-2 text-[10px] text-amber-700 dark:text-amber-400 flex items-start gap-1">
                               <FiAlertCircle className="mt-0.5 shrink-0" />
-                              <span>Exclusions: {col.variant.bosExclusions.join(", ")}</span>
+                              <span>{t("kcd_exclusions_prefix", { list: col.variant.bosExclusions.join(", ") })}</span>
                             </div>
                           )}
                         </td>
@@ -396,7 +398,7 @@ export default function KitComparisonDrawer({
                   {/* Variant Benefits / Extra Features */}
                   <tr className="border-b border-border">
                     <td className="p-3.5 font-bold text-text-secondary bg-slate-50 dark:bg-slate-900/30 sticky left-0 align-top">
-                      Extra Components / Benefits
+                      {t("kcd_col_benefits")}
                     </td>
                     {comparisonColumns.map((col) => (
                       <td key={col.colKey} className="p-3.5 text-text-secondary align-top">
@@ -410,7 +412,7 @@ export default function KitComparisonDrawer({
                             ))}
                           </ul>
                         ) : (
-                          <span className="text-[11px] text-text-muted">Base kit configuration</span>
+                          <span className="text-[11px] text-text-muted">{t("kcd_base_kit_config")}</span>
                         )}
                       </td>
                     ))}
@@ -419,11 +421,11 @@ export default function KitComparisonDrawer({
                   {/* Warranty */}
                   <tr className="border-b border-border">
                     <td className="p-3.5 font-bold text-text-secondary bg-slate-50 dark:bg-slate-900/30 sticky left-0">
-                      Warranty
+                      {t("kcd_col_warranty")}
                     </td>
                     {comparisonColumns.map((col) => (
                       <td key={col.colKey} className="p-3.5 font-bold text-emerald-600">
-                        {col.variant?.warranty || (col.kit.warrantyYears ? `${col.kit.warrantyYears} Years Performance Warranty` : "Standard Manufacturer Warranty")}
+                        {col.variant?.warranty || (col.kit.warrantyYears ? t("kcd_perf_warranty", { years: col.kit.warrantyYears }) : t("kcd_std_warranty"))}
                       </td>
                     ))}
                   </tr>
@@ -431,17 +433,17 @@ export default function KitComparisonDrawer({
                   {/* Availability */}
                   <tr className="border-b border-border">
                     <td className="p-3.5 font-bold text-text-secondary bg-slate-50 dark:bg-slate-900/30 sticky left-0">
-                      Availability
+                      {t("kcd_col_availability")}
                     </td>
                     {comparisonColumns.map((col) => (
                       <td key={col.colKey} className="p-3.5">
                         {col.variant?.inStock === false ? (
                           <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-100 text-red-700">
-                            Out of Stock
+                            {t("kcd_out_of_stock")}
                           </span>
                         ) : (
                           <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-700">
-                            In Stock ({col.variant?.availableStock ?? "Ready"})
+                            {t("kcd_in_stock", { qty: col.variant?.availableStock ?? t("kcd_ready") })}
                           </span>
                         )}
                       </td>

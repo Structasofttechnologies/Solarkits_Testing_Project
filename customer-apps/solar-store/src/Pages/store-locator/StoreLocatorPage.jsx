@@ -11,6 +11,7 @@ import {
 } from "react-icons/fi";
 import { fetchNearbyStores, calculateDistanceKm, FALLBACK_STORES } from "@/services/storeLocatorService";
 import Seo from "../../Components/Seo";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 const STATES_LIST = [
   "All States",
@@ -24,6 +25,7 @@ const STATES_LIST = [
 ];
 
 export default function StoreLocatorPage() {
+  const { t } = useLanguage();
   const [stores, setStores] = useState(FALLBACK_STORES);
   const [selectedStore, setSelectedStore] = useState(FALLBACK_STORES[0]);
   const [searchQuery, setSearchQuery] = useState("");
@@ -44,7 +46,7 @@ export default function StoreLocatorPage() {
 
   const handleDetectLocation = () => {
     if (!navigator.geolocation) {
-      setLocationError("Geolocation is not supported by your browser.");
+      setLocationError(t("sl_geo_unsupported"));
       return;
     }
     setLocationDetecting(true);
@@ -65,7 +67,7 @@ export default function StoreLocatorPage() {
       },
       (err) => {
         setLocationDetecting(false);
-        setLocationError("Could not retrieve your location. Please search by PIN code or city.");
+        setLocationError(t("sl_geo_failed"));
       },
       { timeout: 10000, enableHighAccuracy: true }
     );
@@ -114,13 +116,13 @@ export default function StoreLocatorPage() {
         <div>
           <span className="text-xs font-bold uppercase tracking-wider text-blue-200 flex items-center gap-1.5">
             <FiMapPin size={14} />
-            <span>SOLARKITS Fulfillment & Partner Network</span>
+            <span>{t("sl_page_badge")}</span>
           </span>
           <h1 className="text-2xl sm:text-3xl font-black mt-1">
-            Find Nearby Solar Stores
+            {t("sl_page_title")}
           </h1>
           <p className="text-xs sm:text-sm text-blue-100 mt-1">
-            Locate authorized experience centers, regional warehouses, and certified EPC partner hubs.
+            {t("sl_page_sub")}
           </p>
         </div>
 
@@ -130,7 +132,7 @@ export default function StoreLocatorPage() {
           className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold shadow-md flex items-center gap-2 transition-all cursor-pointer disabled:opacity-75 shrink-0 self-start md:self-auto"
         >
           <FiNavigation size={14} className={locationDetecting ? "animate-spin" : ""} />
-          <span>{locationDetecting ? "Detecting GPS..." : "📍 Locate Stores Near Me"}</span>
+          <span>{locationDetecting ? t("sl_detecting_gps") : t("sl_locate_btn")}</span>
         </button>
       </div>
 
@@ -148,7 +150,7 @@ export default function StoreLocatorPage() {
             <FiSearch size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
-              placeholder="Search by PIN code, city (e.g. Ahmedabad, Mumbai, Delhi, Bengaluru), or area..."
+              placeholder={t("sl_search_ph")}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full pl-11 pr-4 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-text-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
@@ -162,7 +164,7 @@ export default function StoreLocatorPage() {
             >
               {STATES_LIST.map((st) => (
                 <option key={st} value={st}>
-                  {st}
+                  {st === "All States" ? t("sl_all_states") : st}
                 </option>
               ))}
             </select>
@@ -176,8 +178,8 @@ export default function StoreLocatorPage() {
         {/* Left: Store Cards List (5 cols) */}
         <div className="lg:col-span-5 space-y-3 max-h-[700px] overflow-y-auto pr-1">
           <div className="flex items-center justify-between text-xs font-bold text-slate-500 px-1">
-            <span>Found {filteredStores.length} Stores</span>
-            {userLocation && <span className="text-secondary font-bold">Sorted by Nearest</span>}
+            <span>{t("sl_found_count", { count: filteredStores.length })}</span>
+            {userLocation && <span className="text-secondary font-bold">{t("sl_sorted_nearest")}</span>}
           </div>
 
           {filteredStores.map((store) => {
@@ -219,10 +221,10 @@ export default function StoreLocatorPage() {
                       <span>{store.phone}</span>
                     </span>
                   ) : (
-                    <span className="text-[11px] text-slate-400">Authorized Partner</span>
+                    <span className="text-[11px] text-slate-400">{t("sl_auth_partner")}</span>
                   )}
                   <span className="text-primary font-bold text-xs">
-                    {isSelected ? "● Selected" : "View Map →"}
+                    {isSelected ? t("sl_selected_dot") : t("sl_view_map")}
                   </span>
                 </div>
               </div>
@@ -237,7 +239,7 @@ export default function StoreLocatorPage() {
               {/* Store Header Banner */}
               <div className="pb-3 border-b border-border">
                 <span className="text-[11px] font-black uppercase tracking-wider text-amber-600 dark:text-amber-400">
-                  ✓ SOLARKITS AUTHORIZED TOUCHPOINT
+                  {t("sl_auth_touchpoint")}
                 </span>
                 <h2 className="font-heading font-black text-lg text-text-primary mt-0.5">
                   {selectedStore.name}
@@ -272,7 +274,7 @@ export default function StoreLocatorPage() {
                 <div className="space-y-0.5">
                   <h4 className="text-[11px] font-black uppercase text-text-primary tracking-wider flex items-center gap-1.5">
                     <FiPhoneCall size={13} className="text-primary" />
-                    <span>Direct Store Contact</span>
+                    <span>{t("sl_direct_contact")}</span>
                   </h4>
                   <p className="text-xs text-text-primary font-bold">
                     {selectedStore.phone}
@@ -288,7 +290,7 @@ export default function StoreLocatorPage() {
                     className="px-3.5 py-1.5 rounded-lg bg-primary text-white hover:bg-primary-hover text-xs font-bold transition-colors flex items-center gap-1.5 shadow-xs"
                   >
                     <FiPhoneCall size={12} />
-                    <span>Call Now</span>
+                    <span>{t("sl_call_now")}</span>
                   </a>
                 </div>
               </div>
@@ -304,7 +306,7 @@ export default function StoreLocatorPage() {
                   className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold shadow-xs flex items-center gap-2 transition-all cursor-pointer"
                 >
                   <FiNavigation size={13} />
-                  <span>Get Directions on Google Maps</span>
+                  <span>{t("sl_get_directions")}</span>
                 </a>
               </div>
 

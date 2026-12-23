@@ -5,6 +5,7 @@ import { setSelectedLocation, setAlert, getAvailableKitData, fetchLiveInventory,
 import Dialog from "./Dialog";
 import Button from "./Button";
 import DropdownWithSearchInput from "./DropdownWithSearchInput";
+import { useLanguage } from "../i18n/LanguageContext";
 import {
   FiMapPin,
   FiSearch,
@@ -43,6 +44,7 @@ const dedupeGeoItems = (items = []) => {
 
 export default function PincodeLocationModal({ isOpen, onClose }) {
   const dispatch = useDispatch();
+  const { t } = useLanguage();
   const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
   const { selectedState, selectedDistrict, selectedPincode, locationSource } = useSelector(
@@ -178,14 +180,16 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
         dispatch(
           setAlert({
             type: "success",
-            message: `IP Location detected: ${pin ? `${pin} - ` : ""}${dtObj.name}, ${stObj.name}`,
+            message: t("pincode_alert_ip_detected", {
+              location: `${pin ? `${pin} - ` : ""}${dtObj.name}, ${stObj.name}`,
+            }),
           })
         );
       } else {
-        setPincodeError("Could not auto-detect location from IP. Please enter Pincode or select State & District.");
+        setPincodeError(t("pincode_err_ip_detect"));
       }
     } catch {
-      setPincodeError("IP location detection failed. Please enter Pincode or select State & District.");
+      setPincodeError(t("pincode_err_ip_failed"));
     } finally {
       setDetectingIp(false);
     }
@@ -240,7 +244,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
     const pin = (pinToTest || pincodeInput || "").trim();
     if (!pin || pin.length < 3) {
       if (!opts.silentIfMissing) {
-        setPincodeError("Please enter at least 3 digits of your pincode.");
+        setPincodeError(t("pincode_err_min_digits"));
       }
       return;
     }
@@ -266,7 +270,13 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
           );
           if (!isAllowedState) {
             const allowedNames = epcStates.map((s) => s.name).filter(Boolean).join(", ");
-            setPincodeError(`PIN ${pin} belongs to ${res.data.state?.name || "another state"}. EPC orders are restricted to your GST-registered state(s): ${allowedNames || "Registered State"}.`);
+            setPincodeError(
+              t("pincode_err_state_restricted", {
+                pin,
+                state: res.data.state?.name || t("pincode_another_state"),
+                allowed: allowedNames || t("pincode_registered_state"),
+              })
+            );
             return;
           }
         }
@@ -277,13 +287,13 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
         if (stId) setManualState(stId);
         if (dtId) setManualDistrict(dtId);
       } else if (!opts.silentIfMissing) {
-        setPincodeError(res.data?.message || `Pincode ${pin} not found in database.`);
+        setPincodeError(res.data?.message || t("pincode_err_not_found", { pin }));
       }
     } catch (err) {
       console.warn("Pincode lookup failed:", err);
       if (!opts.silentIfMissing) {
         setPincodeError(
-          err.response?.data?.message || `Pincode ${pin} is not in our direct database. Please pick your State & District manually.`
+          err.response?.data?.message || t("pincode_err_lookup_failed", { pin })
         );
       }
     } finally {
@@ -339,7 +349,9 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
     dispatch(
       setAlert({
         type: "success",
-        message: `Location set to ${r.pincode ? `${r.pincode} - ` : ""}${distObj.name}, ${stateObj.name}. Best Seller kits updated!`,
+        message: t("pincode_alert_set_pin", {
+          location: `${r.pincode ? `${r.pincode} - ` : ""}${distObj.name}, ${stateObj.name}`,
+        }),
       })
     );
 
@@ -356,7 +368,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
     );
 
     if (!foundState || !foundDist) {
-      setPincodeError("Please select both a State and a District.");
+      setPincodeError(t("pincode_err_select_both"));
       return;
     }
 
@@ -385,7 +397,10 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
     dispatch(
       setAlert({
         type: "success",
-        message: `Location set to ${foundDist.name}, ${foundState.name}. Kits filtered!`,
+        message: t("pincode_alert_set_manual", {
+          district: foundDist.name,
+          state: foundState.name,
+        }),
       })
     );
 
@@ -404,7 +419,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
     <Dialog
       isOpen={isOpen}
       onClose={handleDismiss}
-      title="Select Your Delivery Region / Pincode"
+      title={t("pincode_modal_title")}
       size="md"
     >
       <div className="space-y-5">
@@ -413,7 +428,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
           <div className="flex items-start gap-2.5">
             <FiMapPin className="text-primary-600 dark:text-primary-400 mt-0.5 shrink-0 text-base" />
             <p className="text-xs text-text-secondary leading-relaxed">
-              Enter your <strong>6-digit Pincode</strong> or auto-detect from IP to auto-select your <strong>District &amp; State</strong>.
+              {t("pincode_intro_notice")}
             </p>
           </div>
           <button
@@ -423,7 +438,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
             className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-primary text-white text-[11px] font-bold hover:bg-primary-600 disabled:opacity-60 cursor-pointer"
           >
             <FiNavigation size={12} />
-            {detectingIp ? "Detecting..." : "Auto-Fetch IP"}
+            {detectingIp ? t("pincode_detecting") : t("pincode_auto_fetch")}
           </button>
         </div>
 
@@ -438,7 +453,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
                 : "text-text-muted hover:text-text-primary"
             }`}
           >
-            Enter 6-Digit Pincode
+            {t("pincode_tab_pin")}
           </button>
           <button
             type="button"
@@ -449,7 +464,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
                 : "text-text-muted hover:text-text-primary"
             }`}
           >
-            Select State & District
+            {t("pincode_tab_manual")}
           </button>
         </div>
 
@@ -458,7 +473,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
           <div className="space-y-4">
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-text-primary block">
-                Delivery Pincode
+                {t("pincode_label")}
               </label>
               <div className="flex gap-2">
                 <div className="relative flex-1">
@@ -466,7 +481,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
                   <input
                     type="text"
                     inputMode="numeric"
-                    placeholder="Enter 6-digit Pincode"
+                    placeholder={t("pincode_placeholder")}
                     value={pincodeInput}
                     onChange={handlePincodeChange}
                     onKeyDown={(e) => {
@@ -486,7 +501,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
                   disabled={checkingPin || !pincodeInput}
                   className="font-bold shrink-0 px-5"
                 >
-                  {checkingPin ? "Checking..." : "Verify PIN"}
+                  {checkingPin ? t("pincode_checking") : t("pincode_verify_btn")}
                 </Button>
               </div>
             </div>
@@ -509,7 +524,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
                     </div>
                     <div>
                       <h4 className="font-black text-sm text-text-primary">
-                        PIN: {pincodeResult.pincode} Serviceable
+                        {t("pincode_serviceable_title", { pin: pincodeResult.pincode })}
                       </h4>
                       <p className="text-xs text-emerald-700 dark:text-emerald-300 font-bold mt-0.5">
                         {pincodeResult.district?.name}, {pincodeResult.state?.name}
@@ -517,16 +532,16 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
                     </div>
                   </div>
                   <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
-                    Active Delivery Hub
+                    {t("pincode_active_hub")}
                   </span>
                 </div>
 
                 <div className="flex items-center gap-4 text-[11px] text-text-secondary pt-1 border-t border-emerald-200 dark:border-emerald-800/50">
                   <span className="flex items-center gap-1">
-                    <FiTruck className="text-emerald-600 dark:text-emerald-400" /> Direct Delivery
+                    <FiTruck className="text-emerald-600 dark:text-emerald-400" /> {t("pincode_direct_delivery")}
                   </span>
                   <span className="flex items-center gap-1">
-                    <FiAward className="text-amber-500" /> Regional Best Sellers Active
+                    <FiAward className="text-amber-500" /> {t("pincode_regional_bestsellers")}
                   </span>
                 </div>
 
@@ -537,7 +552,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
                   onClick={() => handleApplyPincodeResult(pincodeResult)}
                   className="w-full font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-md cursor-pointer"
                 >
-                  Deliver to {pincodeResult.district?.name} &rarr;
+                  {t("pincode_deliver_to", { district: pincodeResult.district?.name })} &rarr;
                 </Button>
               </div>
             )}
@@ -547,10 +562,10 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
               <div className="p-3 rounded-xl bg-surface-hover/60 border border-border space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-bold text-text-primary">
-                    Pincodes in {activeDistrictNameForPins} ({districtPincodes.length})
+                    {t("pincode_in_district", { district: activeDistrictNameForPins, count: districtPincodes.length })}
                   </span>
                   {loadingDistrictPincodes && (
-                    <span className="text-[10px] text-text-muted">Loading...</span>
+                    <span className="text-[10px] text-text-muted">{t("pincode_loading")}</span>
                   )}
                 </div>
                 <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
@@ -584,7 +599,7 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
             {/* State Select */}
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-text-primary block">
-                Select State
+                {t("pincode_select_state")}
               </label>
               <DropdownWithSearchInput
                 value={manualState}
@@ -598,19 +613,19 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
                   value: (s.id || s._id).toString(),
                   text: s.name,
                 }))}
-                placeholder="-- Choose State --"
-                searchPlaceholder="Search state..."
+                placeholder={t("pincode_choose_state")}
+                searchPlaceholder={t("pincode_search_state")}
                 className="w-full"
                 triggerClassName="h-11 text-xs font-semibold"
                 mobileBottomSheet
-                sheetTitle="Select State"
+                sheetTitle={t("pincode_select_state")}
               />
             </div>
 
             {/* District Select */}
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-text-primary block">
-                Select District
+                {t("pincode_select_district")}
               </label>
               <DropdownWithSearchInput
                 value={manualDistrict}
@@ -620,12 +635,12 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
                   value: (d.id || d._id).toString(),
                   text: d.name,
                 }))}
-                placeholder="-- Choose District --"
-                searchPlaceholder="Search district..."
+                placeholder={t("pincode_choose_district")}
+                searchPlaceholder={t("pincode_search_district")}
                 className="w-full"
                 triggerClassName="h-11 text-xs font-semibold"
                 mobileBottomSheet
-                sheetTitle="Select District"
+                sheetTitle={t("pincode_select_district")}
               />
             </div>
 
@@ -637,17 +652,17 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
               disabled={!manualState || !manualDistrict}
               className="w-full font-bold mt-2"
             >
-              Set Location & Filter Kits
+              {t("pincode_apply_manual_btn")}
             </Button>
             {/* District-Scoped Pincodes (e.g., only Rajkot pincodes when Rajkot is detected/selected) */}
             {activeDistrictNameForPins && (loadingDistrictPincodes || districtPincodes.length > 0) && (
               <div className="p-3 rounded-xl bg-surface-hover/60 border border-border space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-bold text-text-primary">
-                    Pincodes in {activeDistrictNameForPins} ({districtPincodes.length})
+                    {t("pincode_in_district", { district: activeDistrictNameForPins, count: districtPincodes.length })}
                   </span>
                   {loadingDistrictPincodes && (
-                    <span className="text-[10px] text-text-muted">Loading...</span>
+                    <span className="text-[10px] text-text-muted">{t("pincode_loading")}</span>
                   )}
                 </div>
                 <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
@@ -677,12 +692,12 @@ export default function PincodeLocationModal({ isOpen, onClose }) {
 
         {/* Current Active Location Display */}
         <div className="pt-2 border-t border-border flex items-center justify-between text-xs text-text-secondary">
-          <span>Current active location:</span>
+          <span>{t("pincode_current_label")}</span>
           <span className="font-bold text-text-primary flex items-center gap-1">
             <FiMapPin className="text-primary-500" />
             {selectedDistrict?.name
-              ? `${selectedPincode ? `${selectedPincode} - ` : ""}${selectedDistrict.name}, ${selectedState?.name || "India"}`
-              : "All India (Not Selected)"}
+              ? `${selectedPincode ? `${selectedPincode} - ` : ""}${selectedDistrict.name}, ${selectedState?.name || t("pincode_india_fallback")}`
+              : t("pincode_all_india")}
           </span>
         </div>
       </div>

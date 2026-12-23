@@ -12,9 +12,10 @@ import {
 } from "react-icons/fi";
 import Dropdown from "@/Components/Dropdown";
 import Button from "@/Components/Button";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 const SYSTEM_CAPACITIES = [
-  { id: "all", label: "All Capacities" },
+  { id: "all", labelKey: "kmm_s4_cap_all" },
   { id: "small", label: "≤ 5 kW", min: 0, max: 5 },
   { id: "medium", label: "5 - 15 kW", min: 5.01, max: 15 },
   { id: "large", label: "> 15 kW", min: 15.01, max: 999 },
@@ -28,6 +29,7 @@ export default function Step4Solutions({
   onAddToCompare,
   compareList = [],
 }) {
+  const { t } = useLanguage();
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCapacity, setSelectedCapacity] = useState("all");
   const [selectedTierMap, setSelectedTierMap] = useState({});
@@ -61,12 +63,12 @@ export default function Step4Solutions({
       }
     });
 
-    return [{ value: "all", text: "All Industry Types" }, ...list];
-  }, [shopHierarchy, solutions]);
+    return [{ value: "all", text: t("kmm_s4_all_industries") }, ...list];
+  }, [shopHierarchy, solutions, t]);
 
   const categoryOptions = useMemo(() => {
     if (!filters.industryType || filters.industryType === "all") {
-      return [{ value: "all", text: "Select Industry Type First" }];
+      return [{ value: "all", text: t("kmm_s4_sel_ind_first") }];
     }
     const catMap = new Map();
 
@@ -90,8 +92,8 @@ export default function Step4Solutions({
       }
     }
 
-    return [{ value: "all", text: "All Categories" }, ...Array.from(catMap.values())];
-  }, [shopHierarchy, filters.industryType]);
+    return [{ value: "all", text: t("kmm_s4_all_cats") }, ...Array.from(catMap.values())];
+  }, [shopHierarchy, filters.industryType, t]);
 
   const subCategoryOptions = useMemo(() => {
     if (
@@ -100,7 +102,7 @@ export default function Step4Solutions({
       !filters.category ||
       filters.category === "all"
     ) {
-      return [{ value: "all", text: "Select Category First" }];
+      return [{ value: "all", text: t("kmm_s4_sel_cat_first") }];
     }
     const subsMap = new Map();
 
@@ -131,8 +133,8 @@ export default function Step4Solutions({
       }
     }
 
-    return [{ value: "all", text: "All Sub-Categories" }, ...Array.from(subsMap.values())];
-  }, [shopHierarchy, filters.industryType, filters.category]);
+    return [{ value: "all", text: t("kmm_s4_all_subs") }, ...Array.from(subsMap.values())];
+  }, [shopHierarchy, filters.industryType, filters.category, t]);
 
   const systemTypeOptions = useMemo(() => {
     if (
@@ -141,7 +143,7 @@ export default function Step4Solutions({
       !filters.subCategory ||
       filters.subCategory === "all"
     ) {
-      return [{ value: "all", text: "Select Sub-Category First" }];
+      return [{ value: "all", text: t("kmm_s4_sel_sub_first") }];
     }
     const typesMap = new Map();
 
@@ -178,8 +180,8 @@ export default function Step4Solutions({
       }
     }
 
-    return [{ value: "all", text: "All System Types" }, ...Array.from(typesMap.values())];
-  }, [shopHierarchy, filters.industryType, filters.category, filters.subCategory]);
+    return [{ value: "all", text: t("kmm_s4_all_sys") }, ...Array.from(typesMap.values())];
+  }, [shopHierarchy, filters.industryType, filters.category, filters.subCategory, t]);
 
   const projectRangeOptions = useMemo(() => {
     if (
@@ -188,7 +190,7 @@ export default function Step4Solutions({
       !filters.systemType ||
       filters.systemType === "all"
     ) {
-      return [{ value: "all", text: "Select System Type First" }];
+      return [{ value: "all", text: t("kmm_s4_sel_sys_first") }];
     }
     const rangesMap = new Map();
 
@@ -239,7 +241,7 @@ export default function Step4Solutions({
     );
 
     return [
-      { value: "all", text: "All Project Ranges" },
+      { value: "all", text: t("kmm_s4_all_ranges") },
       ...uniqueRanges.map((r) => ({ value: r.value, text: r.text, min: r.min, max: r.max })),
     ];
   }, [
@@ -248,6 +250,7 @@ export default function Step4Solutions({
     filters.category,
     filters.subCategory,
     filters.systemType,
+    t,
   ]);
 
   const clearMainFilters = () => {
@@ -422,16 +425,16 @@ export default function Step4Solutions({
             <span className="w-8 h-8 rounded-xl bg-primary text-white flex items-center justify-center text-sm font-bold shadow-md shadow-primary/25">
               1
             </span>
-            Select Solar Kit / Solution
+            {t("kmm_s4_title")}
           </h2>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Choose any engineered ComboKit to calculate your custom EPC margins, BOM additions, and customer selling price.
+            {t("kmm_s4_sub")}
           </p>
         </div>
 
         <div className="flex items-center gap-2">
           <span className="text-xs font-semibold px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-            {filtered.length} of {solutions.length} kits available
+            {t("kmm_s4_avail_count", { shown: filtered.length, total: solutions.length })}
           </span>
         </div>
       </div>
@@ -442,19 +445,19 @@ export default function Step4Solutions({
           <div className="flex items-center gap-2">
             <FiPackage className="text-primary dark:text-blue-400" size={18} />
             <h3 className="font-semibold text-text-primary dark:text-info text-slate-800 dark:text-slate-200">
-              Quick Filters
+              {t("kmm_s4_quick_filters")}
             </h3>
           </div>
           {hasActiveFilters && (
             <Button onClick={clearMainFilters} variant="link" size="sm" className="text-primary hover:text-primary-hover dark:text-blue-400 font-semibold">
-              Clear Main
+              {t("kmm_s4_clear_main")}
             </Button>
           )}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
           <Dropdown
-            label="Industry Type"
+            label={t("kmm_s4_industry_type")}
             options={industryTypeOptions}
             value={filters.industryType}
             onChange={(val) =>
@@ -470,7 +473,7 @@ export default function Step4Solutions({
             className="w-full"
           />
           <Dropdown
-            label="Category"
+            label={t("kmm_s4_category")}
             disabled={filters.industryType === "all"}
             options={categoryOptions}
             value={filters.category}
@@ -486,7 +489,7 @@ export default function Step4Solutions({
             className="w-full"
           />
           <Dropdown
-            label="Sub Category"
+            label={t("kmm_s4_sub_category")}
             disabled={filters.category === "all"}
             options={subCategoryOptions}
             value={filters.subCategory}
@@ -501,7 +504,7 @@ export default function Step4Solutions({
             className="w-full"
           />
           <Dropdown
-            label="System Type"
+            label={t("kmm_s4_system_type")}
             disabled={filters.subCategory === "all"}
             options={systemTypeOptions}
             value={filters.systemType}
@@ -515,7 +518,7 @@ export default function Step4Solutions({
             className="w-full"
           />
           <Dropdown
-            label="Project Range"
+            label={t("kmm_s4_project_range")}
             disabled={filters.systemType === "all"}
             options={projectRangeOptions}
             value={filters.projectRange}
@@ -536,7 +539,7 @@ export default function Step4Solutions({
           <FiSearch className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4" />
           <input
             type="text"
-            placeholder="Search by kit name, brand, capacity or SKU..."
+            placeholder={t("kmm_s4_search_placeholder")}
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             className="w-full pl-10 pr-4 py-2 text-xs sm:text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-primary"
@@ -544,7 +547,7 @@ export default function Step4Solutions({
         </div>
 
         <div className="flex items-center gap-2 overflow-x-auto pb-1 md:pb-0 scrollbar-none">
-          <span className="text-[11px] uppercase font-black text-slate-400 shrink-0">Capacity:</span>
+          <span className="text-[11px] uppercase font-black text-slate-400 shrink-0">{t("kmm_s4_cap_label")}</span>
           <div className="flex items-center gap-1.5">
             {SYSTEM_CAPACITIES.map((c) => (
               <button
@@ -556,7 +559,7 @@ export default function Step4Solutions({
                   : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
                   }`}
               >
-                {c.label}
+                {c.labelKey ? t(c.labelKey) : c.label}
               </button>
             ))}
           </div>
@@ -570,17 +573,17 @@ export default function Step4Solutions({
             <FiSun className="w-7 h-7" />
           </div>
           <h3 className="text-lg font-bold text-slate-800 dark:text-slate-200">
-            No solar kits found matching your filters
+            {t("kmm_s4_empty_title")}
           </h3>
           <p className="text-xs text-slate-500 max-w-sm">
-            Try adjusting your search query, capacity range, or Quick Filters to display available kits.
+            {t("kmm_s4_empty_desc")}
           </p>
           <button
             type="button"
             onClick={clearMainFilters}
             className="mt-2 inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold bg-primary hover:bg-primary-hover text-white transition shadow-sm cursor-pointer"
           >
-            <FiRefreshCw className="w-3.5 h-3.5" /> Reset All Filters
+            <FiRefreshCw className="w-3.5 h-3.5" /> {t("kmm_s4_reset_all")}
           </button>
         </div>
       ) : (
@@ -612,7 +615,7 @@ export default function Step4Solutions({
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-2">
                     <span className="px-3 py-1 rounded-full text-xs font-black bg-gradient-to-r from-primary to-primary-end text-white shadow-xs">
-                      {capKw} kW System
+                      {t("kmm_kw_system", { kw: capKw })}
                     </span>
                     <span className="text-[11px] font-mono font-bold text-slate-400 uppercase tracking-wide">
                       {sol.sku || `SK-${solId.slice(-6).toUpperCase()}`}
@@ -625,7 +628,7 @@ export default function Step4Solutions({
                     </h3>
                     <div className="flex items-center gap-2 mt-1">
                       <span className="text-xs font-bold text-primary dark:text-blue-400">
-                        {sol.brand_name || sol.brand || "Solarkits Certified"}
+                        {sol.brand_name || sol.brand || t("kmm_default_brand")}
                       </span>
                       {(sol.industryType || sol.category) && (
                         <span className="text-[11px] text-slate-400">
@@ -639,7 +642,7 @@ export default function Step4Solutions({
                   {variants.length > 1 && (
                     <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
                       <div className="text-[10px] uppercase font-black text-slate-400 mb-1.5">
-                        Select Tier:
+                        {t("kmm_select_tier")}
                       </div>
                       <div className="flex items-center gap-1.5 flex-wrap">
                         {variants.map((v) => {
@@ -671,11 +674,11 @@ export default function Step4Solutions({
                   {Array.isArray(sol.base_components) && sol.base_components.length > 0 ? (
                     <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-1">
                       <div className="text-[10px] uppercase font-black text-slate-400">
-                        Hardware Breakdown:
+                        {t("kmm_hw_breakdown")}
                       </div>
                       <div className="text-xs text-slate-600 dark:text-slate-400 line-clamp-2">
                         {sol.base_components
-                          .map((c, i) => c.product_name || c.name || `Item ${i + 1}`)
+                          .map((c, i) => c.product_name || c.name || t("kmm_item_fallback", { num: i + 1 }))
                           .join(" • ")}
                       </div>
                     </div>
@@ -690,7 +693,7 @@ export default function Step4Solutions({
                 <div className="mt-6 pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
                   <div className="flex items-baseline justify-between">
                     <div>
-                      <div className="text-[10px] uppercase font-bold text-slate-400">Kit Base Cost</div>
+                      <div className="text-[10px] uppercase font-bold text-slate-400">{t("kmm_kit_base_cost")}</div>
                       <div className="text-xl font-black text-slate-900 dark:text-slate-100 font-mono">
                         ₹{currentPrice.toLocaleString("en-IN")}
                       </div>
@@ -699,7 +702,7 @@ export default function Step4Solutions({
                     {Number(sol.max_margin || 0) > 0 && (
                       <div className="text-right">
                         <div className="text-[10px] uppercase font-bold text-emerald-600 dark:text-emerald-400">
-                          Max Margin Cap
+                          {t("kmm_max_margin_cap")}
                         </div>
                         <div className="text-sm font-black text-emerald-700 dark:text-emerald-300 font-mono">
                           ₹{Number(sol.max_margin).toLocaleString("en-IN")}
@@ -717,7 +720,7 @@ export default function Step4Solutions({
                         : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-primary"
                         }`}
                     >
-                      {inCompare ? "In Compare ✓" : "+ Compare"}
+                      {inCompare ? t("kmm_in_compare") : t("kmm_add_compare_short")}
                     </button>
 
                     <button
@@ -728,7 +731,7 @@ export default function Step4Solutions({
                         : "bg-primary hover:bg-primary-hover text-white shadow-primary/25"
                         }`}
                     >
-                      {isSelected ? "Selected ✓" : "Select Kit →"}
+                      {isSelected ? t("kmm_selected_check") : t("kmm_select_kit_arrow")}
                     </button>
                   </div>
                 </div>

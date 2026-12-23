@@ -14,14 +14,16 @@ import { fetchShopHierarchy, getAvailableKitData } from "../../features/slice";
 import Step4Solutions from "./steps/Step4Solutions";
 import Step5Quantity from "./steps/Step5Quantity";
 import MarginEstimatorPanel from "./MarginEstimatorPanel";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 const STEPS = [
-  { step: 1, title: "Solution Kit" },
-  { step: 2, title: "Quantity" },
-  { step: 3, title: "Calculator" },
+  { step: 1, titleKey: "kmm_step_kit" },
+  { step: 2, titleKey: "kmm_step_qty" },
+  { step: 3, titleKey: "kmm_step_calc" },
 ];
 
 export default function EstimatorWizard({ onEstimateSaved, onQuoteGenerated }) {
+  const { t } = useLanguage();
   const dispatch = useDispatch();
 
   const {
@@ -188,7 +190,7 @@ export default function EstimatorWizard({ onEstimateSaved, onQuoteGenerated }) {
                           : "text-slate-400"
                       }`}
                   >
-                    {s.title}
+                    {t(s.titleKey)}
                   </span>
                 </div>
 

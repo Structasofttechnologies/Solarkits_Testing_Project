@@ -12,6 +12,7 @@ import {
   FiTrendingDown,
 } from "react-icons/fi";
 import { RiDoubleQuotesL } from "react-icons/ri";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 const TESTIMONIALS = [
   {
@@ -128,6 +129,7 @@ function StarRating({ rating, size = "text-sm" }) {
 }
 
 function TestimonialCard({ testimonial }) {
+  const { t } = useLanguage();
   return (
     <motion.article
       initial={{ opacity: 0, y: 25 }}
@@ -143,7 +145,7 @@ function TestimonialCard({ testimonial }) {
       <div className="relative z-10 mb-6 flex items-center justify-end">
         <span className="flex items-center gap-1 rounded-full bg-green-50 px-3 py-1.5 text-[11px] font-bold text-green-600">
           <FiCheckCircle />
-          Verified
+          {t("lp_test_verified")}
         </span>
       </div>
 
@@ -156,7 +158,7 @@ function TestimonialCard({ testimonial }) {
       <div className="mb-6 space-y-2">
         <div className="flex items-center justify-between gap-3 rounded-xl bg-primary-50 px-3.5 py-2.5">
           <span className="text-xs font-semibold text-gray-500">
-            Installed system
+            {t("lp_test_installed")}
           </span>
 
           <span className="text-right text-xs font-bold text-primary-600">
@@ -209,11 +211,12 @@ function TestimonialCard({ testimonial }) {
 }
 
 export default function TestimonialsSection({ testimonialsConfig }) {
+  const { t } = useLanguage();
   if (testimonialsConfig && testimonialsConfig.enabled === false) return null;
 
-  const badgeText = testimonialsConfig?.badge_text || "Customer Stories";
-  const heading = testimonialsConfig?.heading || "Loved by Solar Customers";
-  const subtitle = testimonialsConfig?.subtitle || "Real experiences from families and businesses that switched to clean, affordable solar energy.";
+  const badgeText = testimonialsConfig?.badge_text || t("lp_test_badge");
+  const heading = testimonialsConfig?.heading || t("lp_test_heading");
+  const subtitle = testimonialsConfig?.subtitle || t("lp_test_sub");
   const overallRating = testimonialsConfig?.overall_rating || "4.8";
   const reviewCount = testimonialsConfig?.review_count || "Based on 2,400+ reviews";
   const platforms = testimonialsConfig?.platforms && testimonialsConfig.platforms.length > 0 ? testimonialsConfig.platforms : PLATFORM_RATINGS;

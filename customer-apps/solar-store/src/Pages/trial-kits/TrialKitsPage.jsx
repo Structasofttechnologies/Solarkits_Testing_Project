@@ -17,6 +17,7 @@ import {
   FiCalendar
 } from "react-icons/fi";
 import { FaBoxes, FaSolarPanel } from "react-icons/fa";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:5000";
 
@@ -28,6 +29,7 @@ const resolveImageUrl = (url) => {
 };
 
 export default function TrialKitsPage() {
+  const { t } = useLanguage();
   const { user } = useSelector((state) => state.auth_slice);
   const [loading, setLoading] = useState(true);
   const [kits, setKits] = useState([]);
@@ -165,11 +167,11 @@ export default function TrialKitsPage() {
   const handlePlaceOrder = async (e) => {
     e.preventDefault();
     if (!shippingForm.gst_number?.trim()) {
-      setOrderError("GSTIN is mandatory to place a trial kit order.");
+      setOrderError(t("tkp_err_gstin"));
       return;
     }
     if (!shippingForm.address || !shippingForm.pincode || !shippingForm.phone) {
-      setOrderError("Please fill address, pincode, and contact phone.");
+      setOrderError(t("tkp_err_fields"));
       return;
     }
 
@@ -192,7 +194,7 @@ export default function TrialKitsPage() {
       };
       const res = await axiosInstance.post("/india/v1/shop/trial-kits/order", payload);
       if (res.data?.success) {
-        setOrderSuccess(res.data.message || "Trial kit order confirmed!");
+        setOrderSuccess(res.data.message || t("tkp_ok_order"));
         setTimeout(() => {
           setIsOrderModalOpen(false);
           fetchAvailability();
@@ -201,7 +203,7 @@ export default function TrialKitsPage() {
         }, 1500);
       }
     } catch (err) {
-      setOrderError(err.response?.data?.message || "Failed to place trial kit order.");
+      setOrderError(err.response?.data?.message || t("tkp_err_order"));
     } finally {
       setSubmittingOrder(false);
     }
@@ -238,14 +240,14 @@ export default function TrialKitsPage() {
         feedbackForm
       );
       if (res.data?.success) {
-        setFeedbackSuccess("Feedback submitted successfully. Thank you!");
+        setFeedbackSuccess(t("tkp_ok_feedback"));
         setTimeout(() => {
           setIsFeedbackModalOpen(false);
           fetchMyOrders();
         }, 1500);
       }
     } catch (err) {
-      setFeedbackError(err.response?.data?.message || "Failed to submit feedback.");
+      setFeedbackError(err.response?.data?.message || t("tkp_err_feedback"));
     } finally {
       setSubmittingFeedback(false);
     }
@@ -258,10 +260,10 @@ export default function TrialKitsPage() {
         <div>
           <h1 className="text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
             <FaBoxes className="text-blue-600 dark:text-blue-400" />
-            SolarKits Trial Kit Management
+            {t("tkp_title")}
           </h1>
           <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-            Test high-efficiency solar kits before commercial orders. One trial kit per EPC GST number.
+            {t("tkp_sub")}
           </p>
         </div>
 
@@ -269,7 +271,7 @@ export default function TrialKitsPage() {
         {epcGstin && (
           <div className="flex items-center gap-2 bg-blue-50 dark:bg-blue-900/30 border border-blue-200 dark:border-blue-800 px-3 py-1.5 rounded-lg text-xs font-semibold text-blue-800 dark:text-blue-300">
             <FiLock className="w-3.5 h-3.5" />
-            <span>EPC GSTIN: {epcGstin}</span>
+            <span>{t("tkp_epc_gstin", { gstin: epcGstin })}</span>
           </div>
         )}
       </div>
@@ -283,7 +285,7 @@ export default function TrialKitsPage() {
             : "border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400"
             }`}
         >
-          Trial Kit Availability
+          {t("tkp_tab_avail")}
         </button>
         <button
           onClick={() => setActiveTab("orders")}
@@ -292,7 +294,7 @@ export default function TrialKitsPage() {
             : "border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400"
             }`}
         >
-          My Trial Orders
+          {t("tkp_tab_orders")}
           {myOrders.length > 0 && (
             <span className="bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300 text-xs px-2 py-0.5 rounded-full">
               {myOrders.length}
@@ -305,7 +307,7 @@ export default function TrialKitsPage() {
       {activeTab === "available" && (
         <div className="mt-6">
           {loading ? (
-            <div className="py-20 text-center text-gray-500">Loading trial kit availability...</div>
+            <div className="py-20 text-center text-gray-500">{t("tkp_loading_avail")}</div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {kits.map((kit) => {
@@ -343,21 +345,21 @@ export default function TrialKitsPage() {
 
                         <div className="text-right">
                           <span className="text-xs font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400 block">
-                            {kit.capacity} System
+                            {t("tkp_system_cap", { cap: kit.capacity })}
                           </span>
                           {isAvailable && (
                             <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 mt-1">
-                              <FiCheckCircle className="w-3 h-3" /> Available
+                              <FiCheckCircle className="w-3 h-3" /> {t("tkp_avail")}
                             </span>
                           )}
                           {isAlreadyOrdered && (
                             <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-gray-200 text-gray-700 dark:bg-gray-700 dark:text-gray-300 mt-1">
-                              <FiLock className="w-3 h-3" /> Already Ordered
+                              <FiLock className="w-3 h-3" /> {t("tkp_already_ordered")}
                             </span>
                           )}
                           {isOutOfStock && (
                             <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 mt-1">
-                              <FiAlertCircle className="w-3 h-3" /> Out of Stock
+                              <FiAlertCircle className="w-3 h-3" /> {t("tkp_out_stock")}
                             </span>
                           )}
                         </div>
@@ -381,7 +383,7 @@ export default function TrialKitsPage() {
                       {/* Trial MOQ Tag & Configured Brands */}
                       <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
                         <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-300">
-                          ✓ TRIAL: {kit.trial_moq || 1} KITS
+                          {t("tkp_trial_badge", { qty: kit.trial_moq || 1 })}
                         </span>
                         {kit.configured_brands?.map((b) => (
                           <span
@@ -398,11 +400,11 @@ export default function TrialKitsPage() {
                         {isAvailable && (
                           <div>
                             <div className="text-emerald-700 dark:text-emerald-400 font-bold">
-                              Stock Available: {kit.available_stock} Units
+                              {t("tkp_stock_avail", { qty: kit.available_stock })}
                             </div>
                             {kit.eligible_warehouses && kit.eligible_warehouses.length > 0 && (
                               <div className="text-[11px] text-gray-500 mt-1 flex flex-wrap gap-1">
-                                <span>Warehouses:</span>
+                                <span>{t("tkp_warehouses")}</span>
                                 {kit.eligible_warehouses.map(w => (
                                   <span key={w.warehouse_id} className="font-semibold text-gray-700 dark:text-gray-300">
                                     {w.warehouse_name} ({w.available_stock})
@@ -433,7 +435,7 @@ export default function TrialKitsPage() {
                           className="w-full py-2.5 px-4 rounded-xl font-semibold text-sm bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition-all flex items-center justify-center gap-2 cursor-pointer"
                         >
                           <FiPackage className="w-4 h-4" />
-                          Order Trial Kit
+                          {t("tkp_order_btn")}
                         </button>
                       )}
                       {isAlreadyOrdered && (
@@ -442,7 +444,7 @@ export default function TrialKitsPage() {
                           className="w-full py-2.5 px-4 rounded-xl font-semibold text-sm bg-gray-200 text-gray-500 dark:bg-gray-700 dark:text-gray-400 cursor-not-allowed flex items-center justify-center gap-2"
                         >
                           <FiLock className="w-4 h-4" />
-                          Already Ordered
+                          {t("tkp_already_ordered")}
                         </button>
                       )}
                       {isOutOfStock && (
@@ -450,7 +452,7 @@ export default function TrialKitsPage() {
                           disabled
                           className="w-full py-2.5 px-4 rounded-xl font-semibold text-sm bg-gray-100 text-gray-400 dark:bg-gray-800 dark:text-gray-500 border border-gray-200 dark:border-gray-700 cursor-not-allowed"
                         >
-                          OUT OF STOCK
+                          {t("tkp_oos_btn")}
                         </button>
                       )}
                     </div>
@@ -468,8 +470,8 @@ export default function TrialKitsPage() {
           {myOrders.length === 0 ? (
             <div className="text-center py-16 bg-white dark:bg-gray-900 rounded-2xl border border-gray-200 dark:border-gray-800">
               <FiPackage className="w-12 h-12 text-gray-300 mx-auto mb-3" />
-              <h3 className="text-base font-semibold text-gray-900 dark:text-white">No Trial Orders Yet</h3>
-              <p className="text-sm text-gray-500 mt-1">Order your eligible trial kit to test our technology.</p>
+              <h3 className="text-base font-semibold text-gray-900 dark:text-white">{t("tkp_empty_orders_title")}</h3>
+              <p className="text-sm text-gray-500 mt-1">{t("tkp_empty_orders_sub")}</p>
             </div>
           ) : (
             myOrders.map((order) => {
@@ -504,7 +506,7 @@ export default function TrialKitsPage() {
                         </span>
                       </div>
                       <p className="text-xs text-gray-500 mt-1">
-                        Ordered on {new Date(order.order_date).toLocaleDateString()} &bull; GSTIN: {order.gst_number}
+                        {t("tkp_ordered_on", { date: new Date(order.order_date).toLocaleDateString(), gstin: order.gst_number })}
                       </p>
                     </div>
 
@@ -516,12 +518,12 @@ export default function TrialKitsPage() {
                           className="px-4 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm flex items-center gap-1.5"
                         >
                           <FiStar className="w-3.5 h-3.5" />
-                          Submit Feedback
+                          {t("tkp_submit_feedback")}
                         </button>
                       )}
                       {isDelivered && !feedbackPending && (
                         <span className="text-xs text-emerald-600 dark:text-emerald-400 font-medium flex items-center gap-1">
-                          <FiCheckCircle /> Feedback Submitted
+                          <FiCheckCircle /> {t("tkp_feedback_submitted")}
                         </span>
                       )}
                     </div>
@@ -530,15 +532,15 @@ export default function TrialKitsPage() {
                   {/* Order Details Body */}
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-4 text-xs">
                     <div>
-                      <span className="text-gray-400 uppercase font-semibold">Kit Type</span>
+                      <span className="text-gray-400 uppercase font-semibold">{t("tkp_col_kit_type")}</span>
                       <p className="font-medium text-gray-800 dark:text-gray-200 mt-0.5">{order.kit_type}</p>
                     </div>
                     <div>
-                      <span className="text-gray-400 uppercase font-semibold">Allocated Warehouse</span>
-                      <p className="font-medium text-gray-800 dark:text-gray-200 mt-0.5">{order.warehouse_name || "Central Warehouse"}</p>
+                      <span className="text-gray-400 uppercase font-semibold">{t("tkp_col_warehouse")}</span>
+                      <p className="font-medium text-gray-800 dark:text-gray-200 mt-0.5">{order.warehouse_name || t("tkp_central_wh")}</p>
                     </div>
                     <div>
-                      <span className="text-gray-400 uppercase font-semibold">Shipping Address</span>
+                      <span className="text-gray-400 uppercase font-semibold">{t("tkp_col_shipping")}</span>
                       <p className="font-medium text-gray-800 dark:text-gray-200 mt-0.5 truncate">
                         {order.delivery_details?.shipping_address?.address}, {order.delivery_details?.shipping_address?.district} ({order.delivery_details?.shipping_address?.pincode})
                       </p>
@@ -551,7 +553,7 @@ export default function TrialKitsPage() {
                       <div className="flex items-center gap-2">
                         <FiTruck className="w-4 h-4" />
                         <span>
-                          Courier: <strong>{order.delivery_details.courier_name || "Logistics"}</strong> &bull; Tracking: <strong>{order.delivery_details.tracking_number}</strong>
+                          {t("tkp_courier")} <strong>{order.delivery_details.courier_name || t("tkp_logistics_fallback")}</strong> &bull; {t("tkp_tracking")} <strong>{order.delivery_details.tracking_number}</strong>
                         </span>
                       </div>
                       {order.delivery_details.tracking_url && (
@@ -561,7 +563,7 @@ export default function TrialKitsPage() {
                           rel="noopener noreferrer"
                           className="font-semibold underline hover:text-blue-700"
                         >
-                          Track Shipment &rarr;
+                          {t("tkp_track_shipment")}
                         </a>
                       )}
                     </div>
@@ -580,7 +582,7 @@ export default function TrialKitsPage() {
             <div className="flex items-center justify-between pb-4 border-b border-gray-100 dark:border-gray-800">
               <h2 className="text-lg font-bold text-gray-900 dark:text-white flex items-center gap-2">
                 <FiPackage className="text-blue-600" />
-                Confirm Trial Kit Order
+                {t("tkp_modal_confirm_title")}
               </h2>
               <button
                 onClick={() => setIsOrderModalOpen(false)}
@@ -608,13 +610,13 @@ export default function TrialKitsPage() {
                   <p className="text-xs text-blue-700 dark:text-blue-400 mt-0.5">{selectedKit.blueprint_name}</p>
                 )}
                 <p className="mt-1">
-                  <strong>Notice:</strong> Once confirmed, this kit type will be permanently locked for GSTIN <strong>{shippingForm.gst_number}</strong>.
+                  <strong>{t("tkp_notice_lbl")}</strong> {t("tkp_notice_body", { gstin: shippingForm.gst_number })}
                 </p>
               </div>
 
               <div>
                 <label className="block text-gray-700 dark:text-gray-300 font-semibold mb-1">
-                  EPC GSTIN Number (Mandatory)
+                  {t("tkp_lbl_gstin")}
                 </label>
                 <input
                   type="text"
@@ -628,7 +630,7 @@ export default function TrialKitsPage() {
 
               <div>
                 <label className="block text-gray-700 dark:text-gray-300 font-semibold mb-1">
-                  Delivery Site / Warehouse Address
+                  {t("tkp_lbl_address")}
                 </label>
                 <input
                   type="text"
@@ -636,14 +638,14 @@ export default function TrialKitsPage() {
                   value={shippingForm.address}
                   onChange={(e) => setShippingForm({ ...shippingForm, address: e.target.value })}
                   className="w-full px-3 py-2 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-white"
-                  placeholder="Street / Industrial Area address"
+                  placeholder={t("tkp_ph_address")}
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-gray-700 dark:text-gray-300 font-semibold mb-1">
-                    District
+                    {t("tkp_lbl_district")}
                   </label>
                   <input
                     type="text"
@@ -655,7 +657,7 @@ export default function TrialKitsPage() {
                 </div>
                 <div>
                   <label className="block text-gray-700 dark:text-gray-300 font-semibold mb-1">
-                    Pincode
+                    {t("tkp_lbl_pincode")}
                   </label>
                   <input
                     type="text"
@@ -671,7 +673,7 @@ export default function TrialKitsPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-gray-700 dark:text-gray-300 font-semibold mb-1">
-                    Site Contact Person
+                    {t("tkp_lbl_contact")}
                   </label>
                   <input
                     type="text"
@@ -683,7 +685,7 @@ export default function TrialKitsPage() {
                 </div>
                 <div>
                   <label className="block text-gray-700 dark:text-gray-300 font-semibold mb-1">
-                    Contact Phone (WhatsApp)
+                    {t("tkp_lbl_phone")}
                   </label>
                   <input
                     type="text"
@@ -698,11 +700,11 @@ export default function TrialKitsPage() {
               {/* Future Purchase Intent Questionnaire */}
               <div className="p-3 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 rounded-2xl space-y-2.5">
                 <span className="font-bold text-amber-900 dark:text-amber-200 block">
-                  Future Purchase Intent (Post-Trial Plan)
+                  {t("tkp_intent_title")}
                 </span>
                 <div>
                   <label className="block text-gray-700 dark:text-gray-300 font-semibold mb-1">
-                    Future Purchase Model *
+                    {t("tkp_intent_model")}
                   </label>
                   <div className="grid grid-cols-2 gap-2">
                     {['loose', 'bulk_po'].map((m) => (
@@ -719,7 +721,7 @@ export default function TrialKitsPage() {
                             : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 border-gray-200 dark:border-gray-700 hover:bg-gray-50'
                         }`}
                       >
-                        <span>{m === 'loose' ? 'Loose Kits' : 'Bulk PO'}</span>
+                        <span>{m === 'loose' ? t("tkp_loose_kits") : t("tkp_bulk_po")}</span>
                         {futureIntentForm.future_purchase_mode === m && <FiCheckCircle className="text-white text-xs" />}
                       </button>
                     ))}
@@ -729,10 +731,10 @@ export default function TrialKitsPage() {
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
                     <label className="block text-gray-700 dark:text-gray-300 font-semibold text-xs">
-                      Select Expected {futureIntentForm.future_purchase_mode === 'loose' ? 'Loose Kits' : 'Bulk PO'} Quantity *
+                      {t("tkp_select_qty_lbl", { mode: futureIntentForm.future_purchase_mode === 'loose' ? t("tkp_loose_kits") : t("tkp_bulk_po") })}
                     </label>
                     <span className="text-amber-600 dark:text-amber-400 font-bold text-xs">
-                      {futureIntentForm.selected_quantity || (futureIntentForm.future_purchase_mode === 'loose' ? looseOrderQuantities[0] : poOrderQuantities[0])} Kits
+                      {t("tkp_kits_badge", { qty: futureIntentForm.selected_quantity || (futureIntentForm.future_purchase_mode === 'loose' ? looseOrderQuantities[0] : poOrderQuantities[0]) })}
                     </span>
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -749,7 +751,7 @@ export default function TrialKitsPage() {
                               : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700'
                           }`}
                         >
-                          <span>{qty} Kits</span>
+                          <span>{t("tkp_kits_badge", { qty })}</span>
                           {isSelected && <FiCheckCircle className="text-white text-xs" />}
                         </button>
                       );
@@ -759,17 +761,17 @@ export default function TrialKitsPage() {
 
                 <div>
                   <label className="block text-gray-700 dark:text-gray-300 font-semibold mb-1">
-                    Timeline
+                    {t("tkp_timeline_lbl")}
                   </label>
                   <select
                     value={futureIntentForm.estimated_timeline}
                     onChange={(e) => setFutureIntentForm({ ...futureIntentForm, estimated_timeline: e.target.value })}
                     className="w-full px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-white"
                   >
-                    <option value="Within 15 Days">Within 15 Days</option>
-                    <option value="15 - 30 Days">15 - 30 Days</option>
-                    <option value="1 - 3 Months">1 - 3 Months</option>
-                    <option value="3+ Months">3+ Months</option>
+                    <option value="Within 15 Days">{t("tkp_tl_15d")}</option>
+                    <option value="15 - 30 Days">{t("tkp_tl_30d")}</option>
+                    <option value="1 - 3 Months">{t("tkp_tl_3m")}</option>
+                    <option value="3+ Months">{t("tkp_tl_3m_plus")}</option>
                   </select>
                 </div>
               </div>
@@ -780,14 +782,14 @@ export default function TrialKitsPage() {
                   onClick={() => setIsOrderModalOpen(false)}
                   className="px-4 py-2 rounded-xl text-gray-700 dark:text-gray-300 font-semibold hover:bg-gray-100 dark:hover:bg-gray-800"
                 >
-                  Cancel
+                  {t("tkp_cancel")}
                 </button>
                 <button
                   type="submit"
                   disabled={submittingOrder}
                   className="px-5 py-2 rounded-xl text-white font-semibold bg-blue-600 hover:bg-blue-700 disabled:opacity-50"
                 >
-                  {submittingOrder ? "Confirming..." : "Confirm Trial Kit Order"}
+                  {submittingOrder ? t("tkp_confirming") : t("tkp_confirm_btn")}
                 </button>
               </div>
             </form>
@@ -802,7 +804,7 @@ export default function TrialKitsPage() {
             <div className="flex items-center justify-between pb-4 border-b border-gray-100 dark:border-gray-800">
               <h2 className="text-lg font-bold text-gray-900 dark:text-white flex items-center gap-2">
                 <FiStar className="text-amber-500" />
-                Trial Kit Performance Feedback
+                {t("tkp_fb_title")}
               </h2>
               <button
                 onClick={() => setIsFeedbackModalOpen(false)}
@@ -834,14 +836,14 @@ export default function TrialKitsPage() {
                   className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
                 />
                 <label htmlFor="rcv" className="text-gray-700 dark:text-gray-300 font-semibold">
-                  Trial kit received in good condition
+                  {t("tkp_fb_received")}
                 </label>
               </div>
 
               {/* Field 2: Product Quality Rating */}
               <div>
                 <label className="block text-gray-700 dark:text-gray-300 font-semibold mb-1">
-                  Product Quality Rating (1 - 5 Stars)
+                  {t("tkp_fb_rating")}
                 </label>
                 <div className="flex gap-2">
                   {[1, 2, 3, 4, 5].map((star) => (
@@ -863,14 +865,14 @@ export default function TrialKitsPage() {
               {/* Field 3: Installation & Testing Experience */}
               <div>
                 <label className="block text-gray-700 dark:text-gray-300 font-semibold mb-1">
-                  Installation / Testing Experience
+                  {t("tkp_fb_install")}
                 </label>
                 <textarea
                   rows={2}
                   required
                   value={feedbackForm.installation_testing_experience}
                   onChange={(e) => setFeedbackForm({ ...feedbackForm, installation_testing_experience: e.target.value })}
-                  placeholder="How was the assembly, plug-and-play wiring, and testing process?"
+                  placeholder={t("tkp_fb_install_ph")}
                   className="w-full px-3 py-2 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-white"
                 />
               </div>
@@ -878,14 +880,14 @@ export default function TrialKitsPage() {
               {/* Field 4: Inverter & Module Performance */}
               <div>
                 <label className="block text-gray-700 dark:text-gray-300 font-semibold mb-1">
-                  Inverter and Module Performance Feedback
+                  {t("tkp_fb_perf")}
                 </label>
                 <textarea
                   rows={2}
                   required
                   value={feedbackForm.inverter_module_performance}
                   onChange={(e) => setFeedbackForm({ ...feedbackForm, inverter_module_performance: e.target.value })}
-                  placeholder="Output generation, grid synchronization, temperature coefficient, etc."
+                  placeholder={t("tkp_fb_perf_ph")}
                   className="w-full px-3 py-2 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-white"
                 />
               </div>
@@ -893,13 +895,13 @@ export default function TrialKitsPage() {
               {/* Field 5: Technical Issues / Complaints */}
               <div>
                 <label className="block text-gray-700 dark:text-gray-300 font-semibold mb-1">
-                  Any Technical Issue or Complaint
+                  {t("tkp_fb_issues")}
                 </label>
                 <input
                   type="text"
                   value={feedbackForm.technical_issue_complaint}
                   onChange={(e) => setFeedbackForm({ ...feedbackForm, technical_issue_complaint: e.target.value })}
-                  placeholder="None / specify if any component was missing or damaged"
+                  placeholder={t("tkp_fb_issues_ph")}
                   className="w-full px-3 py-2 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-white"
                 />
               </div>
@@ -907,24 +909,24 @@ export default function TrialKitsPage() {
               {/* Field 6: Future Purchase Requirement */}
               <div>
                 <label className="block text-gray-700 dark:text-gray-300 font-semibold mb-1">
-                  Future Purchase Requirement
+                  {t("tkp_fb_future_req")}
                 </label>
                 <select
                   value={feedbackForm.future_purchase_requirement}
                   onChange={(e) => setFeedbackForm({ ...feedbackForm, future_purchase_requirement: e.target.value })}
                   className="w-full px-3 py-2 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-white"
                 >
-                  <option value="immediate">Immediate (Ready for Commercial Quote)</option>
-                  <option value="within_1_month">Within 1 Month</option>
-                  <option value="within_3_months">Within 3 Months</option>
-                  <option value="none">Not at this time</option>
+                  <option value="immediate">{t("tkp_fb_req_imm")}</option>
+                  <option value="within_1_month">{t("tkp_fb_req_1m")}</option>
+                  <option value="within_3_months">{t("tkp_fb_req_3m")}</option>
+                  <option value="none">{t("tkp_fb_req_none")}</option>
                 </select>
               </div>
 
               {/* Field 7: Expected Monthly Purchase Quantity */}
               <div>
                 <label className="block text-gray-700 dark:text-gray-300 font-semibold mb-1">
-                  Expected Monthly Kit Purchase Quantity
+                  {t("tkp_fb_monthly_qty")}
                 </label>
                 <input
                   type="number"
@@ -939,7 +941,7 @@ export default function TrialKitsPage() {
               {/* Field 8: Next Follow-up Date */}
               <div>
                 <label className="block text-gray-700 dark:text-gray-300 font-semibold mb-1">
-                  Preferred Next Follow-up Date
+                  {t("tkp_fb_followup")}
                 </label>
                 <input
                   type="date"
@@ -955,14 +957,14 @@ export default function TrialKitsPage() {
                   onClick={() => setIsFeedbackModalOpen(false)}
                   className="px-4 py-2 rounded-xl text-gray-700 dark:text-gray-300 font-semibold hover:bg-gray-100 dark:hover:bg-gray-800"
                 >
-                  Cancel
+                  {t("tkp_cancel")}
                 </button>
                 <button
                   type="submit"
                   disabled={submittingFeedback}
                   className="px-5 py-2 rounded-xl text-white font-semibold bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50"
                 >
-                  {submittingFeedback ? "Submitting..." : "Submit Feedback"}
+                  {submittingFeedback ? t("tkp_fb_submitting") : t("tkp_submit_feedback")}
                 </button>
               </div>
             </form>

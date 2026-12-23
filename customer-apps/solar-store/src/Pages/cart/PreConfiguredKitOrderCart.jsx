@@ -24,6 +24,7 @@ import IconButton from "@/Components/IconButton";
 import Dropdown from "@/Components/Dropdown";
 import CustomInput from "@/Components/CustomInput";
 import { useNavigate } from "react-router-dom";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 const resolveImageUrl = (url) => {
     if (!url) return null;
@@ -37,6 +38,7 @@ const resolveImageUrl = (url) => {
 };
 
 export default function PreConfiguredKitOrderCart() {
+    const { t } = useLanguage();
     const navigate = useNavigate();
     const dispatch = useDispatch();
     const cart = useSelector((state) => state.slice.cart);
@@ -115,7 +117,7 @@ export default function PreConfiguredKitOrderCart() {
     const handleSubmitCartForApproval = async () => {
         const stateId = activeApprovalStateId;
         if (!stateId) {
-            dispatch(setAlert({ type: "error", message: "Please select your delivery state first." }));
+            dispatch(setAlert({ type: "error", message: t("pkc_err_select_state_first") }));
             return;
         }
         setSubmittingApproval(true);
@@ -124,7 +126,7 @@ export default function PreConfiguredKitOrderCart() {
             const whList = eligRes.data?.warehouses || [];
             const targetWh = whList.find((w) => w.is_default) || whList[0];
             if (!targetWh?._id) {
-                dispatch(setAlert({ type: "error", message: "No verified & active warehouse found in your assigned state." }));
+                dispatch(setAlert({ type: "error", message: t("pkc_err_no_wh_state") }));
                 return;
             }
             const grandTotal = Number(cartTotals?.total || 0) || cart.reduce((acc, item) => {
@@ -152,13 +154,13 @@ export default function PreConfiguredKitOrderCart() {
             });
             if (res.data?.success) {
                 setLatestApproval(res.data.approval || null);
-                dispatch(setAlert({ type: "success", message: "Cart submitted to EPC Admin for approval!" }));
+                dispatch(setAlert({ type: "success", message: t("pkc_alert_approval_sent") }));
             }
         } catch (err) {
             if (err.response?.status === 409 && err.response?.data?.existing_approval) {
                 setLatestApproval(err.response.data.existing_approval);
             }
-            dispatch(setAlert({ type: "error", message: err.response?.data?.message || "Failed to submit cart for approval." }));
+            dispatch(setAlert({ type: "error", message: err.response?.data?.message || t("pkc_err_approval_fail") }));
         } finally {
             setSubmittingApproval(false);
         }
@@ -185,7 +187,7 @@ export default function PreConfiguredKitOrderCart() {
         if (!canCheckout) {
             dispatch(setAlert({
                 type: 'error',
-                message: 'Your account does not have permission to checkout orders. Please contact your primary EPC administrator.'
+                message: t("pkc_err_no_checkout_perm")
             }));
             return;
         }
@@ -261,7 +263,7 @@ export default function PreConfiguredKitOrderCart() {
                         if (knownPersonalIdsRef.current.size > 0 || personalList.length > 0) {
                             dispatch(setAlert({
                                 type: "success",
-                                message: `Special Personal Offer unlocked for you: ${newPersonal.coupon_code}!`
+                                message: t("pkc_alert_personal_offer", { code: newPersonal.coupon_code })
                             }));
                         }
                     }
@@ -290,16 +292,16 @@ export default function PreConfiguredKitOrderCart() {
     const [showSummary, setShowSummary] = useState(true);
 
     // Sort options for dropdown
-    const sortOptions = [
-        { value: "default", text: "Default Sorting" },
-        { value: "price-low", text: "Price: Low to High" },
-        { value: "price-high", text: "Price: High to Low" },
-        { value: "capacity", text: "Capacity: High to Low" },
-        { value: "discount", text: "Discount: High to Low" },
-        { value: "savings", text: "Savings: High to Low" },
-        { value: "name-asc", text: "Name: A to Z" },
+    const sortOptions = useMemo(() => [
+        { value: "default", text: t("pkc_sort_default") },
+        { value: "price-low", text: t("pkc_sort_price_low") },
+        { value: "price-high", text: t("pkc_sort_price_high") },
+        { value: "capacity", text: t("pkc_sort_capacity") },
+        { value: "discount", text: t("pkc_sort_discount") },
+        { value: "savings", text: t("pkc_sort_savings") },
+        { value: "name-asc", text: t("pkc_sort_name_asc") },
         { value: "name-desc", text: "Name: Z to A" },
-    ];
+    ], [t]);
 
     const finalKits = useMemo(() => {
         let result = [...cart];
@@ -530,11 +532,11 @@ export default function PreConfiguredKitOrderCart() {
                                     <FaSolarPanel className="text-white text-2xl" />
                                 </div>
                                 <h1 className="text-2xl sm:text-3xl lg:text-4xl font-black text-white tracking-tight">
-                                    Solar Kit Cart
+                                    {t("pkc_hero_title")}
                                 </h1>
                             </div>
                             <p className="text-white/85 text-sm sm:text-base max-w-2xl font-normal leading-relaxed">
-                                Review and manage your selected pre-configured solar solutions
+                                {t("pkc_hero_subtitle")}
                             </p>
 
                             {/* Quick Stats Cards */}
@@ -544,7 +546,7 @@ export default function PreConfiguredKitOrderCart() {
                                         <div className="w-6 h-6 rounded-lg bg-white/20 flex items-center justify-center shrink-0">
                                             <FiPackage className="text-white text-xs" />
                                         </div>
-                                        <span className="text-white/80 text-[11px] font-semibold uppercase tracking-wider">Total Kits</span>
+                                        <span className="text-white/80 text-[11px] font-semibold uppercase tracking-wider">{t("pkc_stat_total_kits")}</span>
                                     </div>
                                     <p className="text-white font-black text-xl sm:text-2xl tracking-tight leading-tight pl-0.5">
                                         {cartTotals.totalKits}
@@ -556,7 +558,7 @@ export default function PreConfiguredKitOrderCart() {
                                         <div className="w-6 h-6 rounded-lg bg-white/20 flex items-center justify-center shrink-0">
                                             <FiShoppingCart className="text-white text-xs" />
                                         </div>
-                                        <span className="text-white/80 text-[11px] font-semibold uppercase tracking-wider">Total Items</span>
+                                        <span className="text-white/80 text-[11px] font-semibold uppercase tracking-wider">{t("pkc_stat_total_items")}</span>
                                     </div>
                                     <p className="text-white font-black text-xl sm:text-2xl tracking-tight leading-tight pl-0.5">
                                         {cartTotals.totalItems}
@@ -568,7 +570,7 @@ export default function PreConfiguredKitOrderCart() {
                                         <div className="w-6 h-6 rounded-lg bg-white/20 flex items-center justify-center shrink-0">
                                             <FiDollarSign className="text-white text-xs" />
                                         </div>
-                                        <span className="text-white/80 text-[11px] font-semibold uppercase tracking-wider">Cart Value</span>
+                                        <span className="text-white/80 text-[11px] font-semibold uppercase tracking-wider">{t("pkc_stat_cart_value")}</span>
                                     </div>
                                     <p className="text-white font-black text-lg sm:text-xl xl:text-2xl tracking-tight leading-tight truncate pl-0.5" title={`₹${cartTotals.total.toLocaleString("en-IN")}`}>
                                         ₹{cartTotals.total.toLocaleString("en-IN")}
@@ -581,7 +583,7 @@ export default function PreConfiguredKitOrderCart() {
                                             <div className="w-6 h-6 rounded-lg bg-emerald-400/25 flex items-center justify-center shrink-0">
                                                 <FiPercent className="text-emerald-200 text-xs" />
                                             </div>
-                                            <span className="text-emerald-100 text-[11px] font-semibold uppercase tracking-wider">You Save</span>
+                                            <span className="text-emerald-100 text-[11px] font-semibold uppercase tracking-wider">{t("pkc_stat_you_save")}</span>
                                         </div>
                                         <p className="text-white font-black text-lg sm:text-xl xl:text-2xl tracking-tight leading-tight truncate pl-0.5" title={`₹${cartTotals.totalSavings.toLocaleString("en-IN")}`}>
                                             ₹{cartTotals.totalSavings.toLocaleString("en-IN")}
@@ -593,10 +595,10 @@ export default function PreConfiguredKitOrderCart() {
                                             <div className="w-6 h-6 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
                                                 <FiPercent className="text-white/60 text-xs" />
                                             </div>
-                                            <span className="text-white/60 text-[11px] font-semibold uppercase tracking-wider">Savings</span>
+                                            <span className="text-white/60 text-[11px] font-semibold uppercase tracking-wider">{t("pkc_stat_savings")}</span>
                                         </div>
                                         <p className="text-white/80 font-bold text-sm sm:text-base tracking-tight leading-tight pl-0.5">
-                                            Standard Pricing
+                                            {t("pkc_standard_pricing")}
                                         </p>
                                     </div>
                                 )}
@@ -611,15 +613,14 @@ export default function PreConfiguredKitOrderCart() {
                 {/* Results Count and Quick Summary */}
                 <div className="mb-4 flex items-center justify-between">
                     <p className="text-text-secondary">
-                        Showing <span className="font-semibold text-text-primary dark:text-info">{finalKits.length}</span> of{' '}
-                        <span className="font-semibold text-text-primary dark:text-info">{cart.length}</span> kits in your cart
+                        {t("pkc_showing_count", { shown: finalKits.length, total: cart.length })}
                     </p>
 
                     {/* Quick Summary Badge */}
                     {cartTotals.totalSavings > 0 && (
                         <div className="bg-success-soft text-success px-4 py-2 rounded-full text-sm font-semibold border border-success/30 flex items-center gap-2">
                             <FiTag size={14} />
-                            <span>You save ₹{cartTotals.totalSavings.toLocaleString("en-IN")} ({cartTotals.avgDiscount}%)</span>
+                            <span>{t("pkc_quick_save_badge", { amt: cartTotals.totalSavings.toLocaleString("en-IN"), pct: cartTotals.avgDiscount })}</span>
                         </div>
                     )}
                 </div>
@@ -629,7 +630,7 @@ export default function PreConfiguredKitOrderCart() {
                         <CustomInput
                             type="text"
                             name="search"
-                            placeholder="Search by kit name, type, tier, capacity..."
+                            placeholder={t("pkc_search_placeholder")}
                             value={searchTerm}
                             onChange={(e) => setSearchTerm(e.target.value)}
                             className="w-full"
@@ -654,7 +655,7 @@ export default function PreConfiguredKitOrderCart() {
                             variant={viewMode === "grid" ? "primary" : "ghost"}
                             size="sm"
                             className={`rounded-lg ${viewMode === "grid" ? "bg-surface shadow-sm text-primary dark:text-info" : "text-text-secondary"}`}
-                            title="Grid View"
+                            title={t("store_grid_view")}
                         >
                             <FiGrid size={20} />
                         </IconButton>
@@ -663,7 +664,7 @@ export default function PreConfiguredKitOrderCart() {
                             variant={viewMode === "list" ? "primary" : "ghost"}
                             size="sm"
                             className={`rounded-lg ${viewMode === "list" ? "bg-surface shadow-sm text-primary dark:text-info" : "text-text-secondary"}`}
-                            title="List View"
+                            title={t("store_list_view")}
                         >
                             <FiList size={20} />
                         </IconButton>
@@ -675,7 +676,7 @@ export default function PreConfiguredKitOrderCart() {
                             value={sortBy}
                             onChange={setSortBy}
                             options={sortOptions}
-                            placeholder="Sort by..."
+                            placeholder={t("pkc_sort_placeholder")}
                             className="w-full"
                         />
                     </div>
@@ -688,14 +689,14 @@ export default function PreConfiguredKitOrderCart() {
                         leftIcon={<FiPieChart size={18} />}
                         className="text-text-secondary hover:text-text-primary dark:text-info"
                     >
-                        {showSummary ? "Hide" : "Show"} Summary
+                        {showSummary ? t("pkc_hide_summary") : t("pkc_show_summary")}
                     </Button>
                 </div>
 
                 {/* Active Filters */}
                 {(searchTerm || sortBy !== "default") && (
                     <div className="flex flex-wrap items-center gap-2 mt-4 pt-4 border-t border-border">
-                        <span className="text-sm text-text-muted">Active filters:</span>
+                        <span className="text-sm text-text-muted">{t("pkc_active_filters")}</span>
                         {searchTerm && (
                             <span className="inline-flex items-center gap-1 px-3 py-1.5 bg-primary/10 text-primary dark:text-info rounded-full text-sm border border-primary/20">
                                 <FiSearch size={14} />"{searchTerm}"
@@ -706,7 +707,7 @@ export default function PreConfiguredKitOrderCart() {
                         )}
                         {sortBy !== "default" && (
                             <span className="inline-flex items-center gap-1 px-3 py-1.5 bg-surface-hover text-text-primary dark:text-info rounded-full text-sm border border-border">
-                                Sort: {sortOptions.find(opt => opt.value === sortBy)?.text}
+                                {t("pkc_sort_chip", { label: sortOptions.find(opt => opt.value === sortBy)?.text })}
                                 <button onClick={() => setSortBy("default")} className="ml-1 hover:text-text-secondary">
                                     <FiX size={14} />
                                 </button>
@@ -718,7 +719,7 @@ export default function PreConfiguredKitOrderCart() {
                             size="sm"
                             className="text-text-secondary hover:text-text-primary dark:text-info"
                         >
-                            Clear all
+                            {t("pkc_clear_all")}
                         </Button>
                     </div>
                 )}
@@ -729,7 +730,7 @@ export default function PreConfiguredKitOrderCart() {
                 <div className="bg-surface rounded-xl shadow-sm border border-border p-6 mb-6">
                     <h3 className="text-lg font-bold text-text-primary dark:text-info mb-4 flex items-center gap-2">
                         <FiTrendingUp className="text-primary dark:text-info" size={20} />
-                        Order Summary
+                        {t("pkc_order_summary")}
                     </h3>
 
                     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -737,7 +738,7 @@ export default function PreConfiguredKitOrderCart() {
                         <div className="bg-surface-hover rounded-xl p-4 border border-border">
                             <h4 className="font-semibold text-text-primary dark:text-info mb-3 flex items-center gap-2">
                                 <FiPackage className="text-primary dark:text-info" size={16} />
-                                By Solar Kit
+                                {t("pkc_by_solar_kit")}
                             </h4>
                             <div className="space-y-3">
                                 {Object.entries(cartTotals.kitBreakdown || {}).map(([key, data]) => {
@@ -777,11 +778,11 @@ export default function PreConfiguredKitOrderCart() {
                                                             )}
                                                             {data.tier && (
                                                                 <span className="capitalize px-1.5 py-0.5 bg-surface rounded text-[10px] border border-border/70 font-semibold">
-                                                                    {data.tier} Tier
+                                                                    {t("pkc_tier_badge", { tier: data.tier })}
                                                                 </span>
                                                             )}
                                                             {data.unitPrice > 0 && (
-                                                                <span className="text-text-muted">₹{data.unitPrice.toLocaleString("en-IN")}/unit</span>
+                                                                <span className="text-text-muted">{t("pkc_per_unit", { price: data.unitPrice.toLocaleString("en-IN") })}</span>
                                                             )}
                                                         </div>
                                                     </div>
@@ -790,23 +791,23 @@ export default function PreConfiguredKitOrderCart() {
                                                     className="text-xs font-bold bg-surface px-2.5 py-1 rounded-full shrink-0 border border-border text-text-primary dark:text-info"
                                                     style={hasCustomColor ? { color: data.tierColor, borderColor: `${data.tierColor}30`, borderWidth: '1px' } : undefined}
                                                 >
-                                                    {data.count} {data.count === 1 ? 'Kit' : 'Kits'}
+                                                    {data.count === 1 ? t("kc_kit_singular", { count: data.count }) : t("kc_kit_plural", { count: data.count })}
                                                 </span>
                                             </div>
                                             <div className="grid grid-cols-2 gap-2 text-xs pt-2 border-t border-border/40">
                                                 <div>
-                                                    <span className="text-text-secondary">Value:</span>
+                                                    <span className="text-text-secondary">{t("pkc_value_label")}</span>
                                                     <span className="font-bold ml-1 text-text-primary dark:text-info">₹{data.total.toLocaleString("en-IN")}</span>
                                                 </div>
                                                 {data.savings > 0 ? (
                                                     <div>
-                                                        <span className="text-text-secondary">Save:</span>
+                                                        <span className="text-text-secondary">{t("pkc_save_label")}</span>
                                                         <span className="font-bold ml-1 text-success">₹{data.savings.toLocaleString("en-IN")}</span>
                                                     </div>
                                                 ) : (
                                                     <div>
-                                                        <span className="text-text-secondary">Pricing:</span>
-                                                        <span className="font-medium ml-1 text-text-muted">Special Price</span>
+                                                        <span className="text-text-secondary">{t("pkc_pricing_label")}</span>
+                                                        <span className="font-medium ml-1 text-text-muted">{t("pkc_special_price")}</span>
                                                     </div>
                                                 )}
                                             </div>
@@ -821,7 +822,7 @@ export default function PreConfiguredKitOrderCart() {
                             <div className="bg-surface-hover rounded-xl p-4 border border-border">
                                 <h4 className="font-semibold text-text-primary dark:text-info mb-3 flex items-center gap-2">
                                     <FiZap className="text-primary dark:text-info" size={16} />
-                                    By Category
+                                    {t("pkc_by_category")}
                                 </h4>
                                 <div className="space-y-3">
                                     {Object.entries(cartTotals.usageBreakdown).map(([type, data]) => (
@@ -829,17 +830,17 @@ export default function PreConfiguredKitOrderCart() {
                                             <div className="flex items-center justify-between mb-2">
                                                 <span className="font-semibold capitalize">{type}</span>
                                                 <span className="text-sm font-bold bg-surface px-2 py-1 rounded-full">
-                                                    {data.count} items
+                                                    {t("pkc_items_count", { count: data.count })}
                                                 </span>
                                             </div>
                                             <div className="grid grid-cols-2 gap-2 text-sm">
                                                 <div>
-                                                    <span className="text-text-secondary">Value:</span>
+                                                    <span className="text-text-secondary">{t("pkc_value_label")}</span>
                                                     <span className="font-medium ml-1 text-text-primary dark:text-info">₹{data.total.toLocaleString("en-IN")}</span>
                                                 </div>
                                                 {data.savings > 0 && (
                                                     <div>
-                                                        <span className="text-text-secondary">Save:</span>
+                                                        <span className="text-text-secondary">{t("pkc_save_label")}</span>
                                                         <span className="font-medium ml-1 text-success">₹{data.savings.toLocaleString("en-IN")}</span>
                                                     </div>
                                                 )}
@@ -855,34 +856,34 @@ export default function PreConfiguredKitOrderCart() {
                             <div>
                                 <h4 className="font-semibold text-text-primary dark:text-info mb-3 flex items-center gap-2">
                                     <FiAward className="text-primary dark:text-info" size={16} />
-                                    Order Value Breakdown
+                                    {t("pkc_breakdown_title")}
                                 </h4>
                                 <div className="space-y-2.5 text-xs sm:text-sm">
                                     {cartTotals.totalMarketPrice > cartTotals.total && (
                                         <div className="flex justify-between items-center text-xs">
-                                            <span className="text-text-secondary">Market Value (Incl. GST):</span>
+                                            <span className="text-text-secondary">{t("pkc_market_val")}</span>
                                             <span className="font-medium line-through text-text-muted">₹{cartTotals.totalMarketPrice.toLocaleString("en-IN")}</span>
                                         </div>
                                     )}
                                     <div className="flex justify-between items-center">
-                                        <span className="text-text-secondary">Items Subtotal (Excl. GST):</span>
+                                        <span className="text-text-secondary">{t("pkc_subtotal_excl_gst")}</span>
                                         <span className="font-semibold text-text-primary dark:text-info">₹{cartTotals.subtotalExcludingGst.toLocaleString("en-IN")}</span>
                                     </div>
                                     <div className="flex justify-between items-center">
-                                        <span className="text-text-secondary">GST ({cartTotals.gstRate}%):</span>
+                                        <span className="text-text-secondary">{t("pkc_gst_row", { rate: cartTotals.gstRate })}</span>
                                         <span className="font-semibold text-text-primary dark:text-info">₹{cartTotals.gstAmount.toLocaleString("en-IN")}</span>
                                     </div>
                                     {cartTotals.totalDeliveryFreight > 0 && (
                                         <div className="flex justify-between items-center border-t border-border/50 pt-1.5">
                                             <span className="text-text-secondary flex items-center gap-1.5">
                                                 <FiTruck className="text-primary dark:text-info" size={14} />
-                                                <span>Delivery Charge {cart.find(k => k.delivery_pincode)?.delivery_pincode ? `(PIN ${cart.find(k => k.delivery_pincode).delivery_pincode})` : ''}:</span>
+                                                <span>{t("pkc_delivery_charge")} {cart.find(k => k.delivery_pincode)?.delivery_pincode ? `(PIN ${cart.find(k => k.delivery_pincode).delivery_pincode})` : ''}:</span>
                                             </span>
                                             <span className="font-semibold text-primary dark:text-info">₹{cartTotals.totalDeliveryFreight.toLocaleString("en-IN")}</span>
                                         </div>
                                     )}
                                     <div className="flex justify-between items-center border-t border-border pt-2 text-sm font-bold">
-                                        <span className="text-text-primary dark:text-info">Total Payable (Incl. GST):</span>
+                                        <span className="text-text-primary dark:text-info">{t("pkc_total_payable")}</span>
                                         <span className="font-black text-primary dark:text-info text-base sm:text-lg">₹{cartTotals.total.toLocaleString("en-IN")}</span>
                                     </div>
                                 </div>
@@ -891,14 +892,14 @@ export default function PreConfiguredKitOrderCart() {
                             {cartTotals.totalSavings > 0 ? (
                                 <div className="mt-3 pt-2.5 border-t border-success/30 bg-emerald-500/10 p-2.5 rounded-lg flex items-center justify-between text-xs">
                                     <span className="font-bold text-success flex items-center gap-1">
-                                        <FiPercent size={14} /> Direct Savings:
+                                        <FiPercent size={14} /> {t("pkc_direct_savings")}
                                     </span>
                                     <span className="font-black text-success text-sm">₹{cartTotals.totalSavings.toLocaleString("en-IN")}</span>
                                 </div>
                             ) : (
                                 <div className="mt-3 pt-2 border-t border-border/50 text-[11px] text-text-muted flex items-center gap-1.5">
                                     <FiShield className="text-primary" size={13} />
-                                    <span>All kits include standard warranty & verified Tier-1 equipment</span>
+                                    <span>{t("pkc_warranty_note")}</span>
                                 </div>
                             )}
                         </div>
@@ -915,14 +916,14 @@ export default function PreConfiguredKitOrderCart() {
                     <div className="flex-1">
                         <div className="flex items-center gap-2 flex-wrap">
                             <h4 className="font-black text-sm sm:text-base text-gray-900 dark:text-gray-100">
-                                Different Payment Milestone Policies in Cart
+                                {t("pkc_multi_milestone_title")}
                             </h4>
                             <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-amber-500 text-white uppercase tracking-wider">
-                                {milestoneGroups.length} Separate Checkout Cards
+                                {t("pkc_separate_cards_badge", { count: milestoneGroups.length })}
                             </span>
                         </div>
                         <p className="text-xs sm:text-sm text-text-secondary mt-1.5 leading-relaxed">
-                            Your selected ComboKits have distinct payment schedules (e.g. 20% Advance vs 50% Advance). To ensure exact payment collection, separate accounts verification, and milestone-linked warehouse dispatch, each policy is organized into its own **Checkout Card** below.
+                            {t("pkc_multi_milestone_desc")}
                         </p>
                     </div>
                 </div>
@@ -944,19 +945,19 @@ export default function PreConfiguredKitOrderCart() {
                                         <div className="space-y-2">
                                             <div className="flex items-center gap-2 flex-wrap">
                                                 <span className="px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider bg-primary text-white shadow-xs">
-                                                    Checkout Card {gIndex + 1} of {milestoneGroups.length}
+                                                    {t("pkc_checkout_card_num", { idx: gIndex + 1, total: milestoneGroups.length })}
                                                 </span>
                                                 <span className="text-xs font-bold text-emerald-700 bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-300 px-2.5 py-0.5 rounded-full border border-emerald-300 dark:border-emerald-700/60">
-                                                    {grp.is_trial_order ? "100% Upfront Trial Order" : `${grp.advance_percentage}% Advance + ${grp.remaining_percentage}% Before Dispatch`}
+                                                    {grp.is_trial_order ? t("pkc_trial_100_upfront") : t("pkc_adv_rem_policy", { adv: grp.advance_percentage, rem: grp.remaining_percentage })}
                                                 </span>
                                                 {grp.is_trial_order && grp.items?.some(it => it.trial_source_order_type === "po_order") && (
                                                     <span className="text-[10px] font-black uppercase bg-amber-500 text-white px-2.5 py-0.5 rounded-full">
-                                                        For PO Order
+                                                        {t("kc_for_po_order")}
                                                     </span>
                                                 )}
                                                 {grp.is_trial_order && grp.items?.some(it => it.trial_source_order_type === "loose_order") && (
                                                     <span className="text-[10px] font-black uppercase bg-blue-600 text-white px-2.5 py-0.5 rounded-full">
-                                                        For Loose Order
+                                                        {t("kc_for_loose_order")}
                                                     </span>
                                                 )}
                                             </div>
@@ -965,8 +966,8 @@ export default function PreConfiguredKitOrderCart() {
                                             </h3>
                                             <p className="text-xs text-text-secondary max-w-xl leading-relaxed">
                                                 {grp.is_trial_order
-                                                    ? "Trial kit orders are paid 100% upfront at order placement."
-                                                    : `Pay ${grp.advance_percentage}% Advance now to reserve factory inventory & generate PI. Final ${grp.remaining_percentage}% clears before logistics dispatch.`
+                                                    ? t("pkc_trial_pay_desc")
+                                                    : t("pkc_milestone_pay_desc", { adv: grp.advance_percentage, rem: grp.remaining_percentage })
                                                 }
                                             </p>
                                         </div>
@@ -974,16 +975,16 @@ export default function PreConfiguredKitOrderCart() {
                                         {/* Visual Progress Bar */}
                                         <div className="w-full md:w-72 bg-surface p-3.5 rounded-xl border border-border shadow-xs shrink-0">
                                             <div className="flex items-center justify-between text-xs font-bold mb-1.5">
-                                                <span className="text-amber-600 dark:text-amber-400">Advance: {grp.advance_percentage}%</span>
-                                                <span className="text-primary dark:text-info">Balance: {grp.remaining_percentage}%</span>
+                                                <span className="text-amber-600 dark:text-amber-400">{t("pkc_advance_short", { pct: grp.advance_percentage })}</span>
+                                                <span className="text-primary dark:text-info">{t("pkc_balance_short", { pct: grp.remaining_percentage })}</span>
                                             </div>
                                             <div className="w-full bg-slate-200 dark:bg-slate-700 h-2.5 rounded-full overflow-hidden flex">
                                                 <div className="bg-amber-500 h-full transition-all duration-300" style={{ width: `${grp.advance_percentage}%` }} />
                                                 <div className="bg-primary dark:bg-info h-full transition-all duration-300" style={{ width: `${grp.remaining_percentage}%` }} />
                                             </div>
                                             <div className="flex items-center justify-between text-[10px] text-text-muted mt-1">
-                                                <span>At Order Placement</span>
-                                                <span>Before Dispatch</span>
+                                                <span>{t("pkc_at_placement")}</span>
+                                                <span>{t("kc_before_dispatch")}</span>
                                             </div>
                                         </div>
                                     </div>
@@ -1008,31 +1009,36 @@ export default function PreConfiguredKitOrderCart() {
                                     <div className="p-5 sm:p-6 bg-surface-hover/80 border-t border-border flex flex-col lg:flex-row lg:items-center justify-between gap-5">
                                         <div className="flex items-center gap-6 sm:gap-8 flex-wrap">
                                             <div>
-                                                <span className="text-xs text-text-muted font-medium">Card Value (Incl. GST)</span>
+                                                <span className="text-xs text-text-muted font-medium">{t("pkc_card_value")}</span>
                                                 <p className="text-xl sm:text-2xl font-black text-text-primary">
                                                     ₹{grp.grandTotal.toLocaleString("en-IN")}
                                                 </p>
-                                                <span className="text-[11px] text-text-secondary">{grp.totalItems} {grp.totalItems === 1 ? 'kit' : 'kits'} in this card</span>
+                                                <span className="text-[11px] text-text-secondary">
+                                                    {t("pkc_kits_in_card", {
+                                                        count: grp.totalItems,
+                                                        unit: grp.totalItems === 1 ? t("kc_kit_singular", { count: grp.totalItems }) : t("kc_kit_plural", { count: grp.totalItems }),
+                                                    })}
+                                                </span>
                                             </div>
                                             <div className="h-10 w-px bg-border hidden sm:block" />
                                             <div>
                                                 <span className="text-xs font-bold text-amber-600 dark:text-amber-400">
-                                                    Advance Due Today ({grp.advance_percentage}%)
+                                                    {t("pkc_adv_due_today", { pct: grp.advance_percentage })}
                                                 </span>
                                                 <p className="text-xl sm:text-2xl font-black text-amber-600 dark:text-amber-400">
                                                     ₹{grp.advanceAmount.toLocaleString("en-IN")}
                                                 </p>
-                                                <span className="text-[11px] text-text-muted">Payable at Checkout</span>
+                                                <span className="text-[11px] text-text-muted">{t("pkc_payable_at_checkout")}</span>
                                             </div>
                                             <div className="h-10 w-px bg-border hidden sm:block" />
                                             <div>
                                                 <span className="text-xs text-text-secondary font-medium">
-                                                    Remaining on Dispatch ({grp.remaining_percentage}%)
+                                                    {t("pkc_rem_on_dispatch", { pct: grp.remaining_percentage })}
                                                 </span>
                                                 <p className="text-lg sm:text-xl font-bold text-text-primary">
                                                     ₹{grp.remainingAmount.toLocaleString("en-IN")}
                                                 </p>
-                                                <span className="text-[11px] text-text-muted">Before Warehouse Dispatch</span>
+                                                <span className="text-[11px] text-text-muted">{t("pkc_before_wh_dispatch")}</span>
                                             </div>
                                         </div>
 
@@ -1045,7 +1051,7 @@ export default function PreConfiguredKitOrderCart() {
                                                 rightIcon={<FiChevronRight size={20} />}
                                                 className="shadow-lg px-8 py-3.5 shrink-0 text-sm font-bold"
                                             >
-                                                {canCheckout ? `Proceed to Checkout Card ${gIndex + 1}` : "Checkout Restricted"}
+                                                {canCheckout ? t("pkc_proceed_card_n", { n: gIndex + 1 }) : t("pkc_checkout_restricted")}
                                             </Button>
                                             {!canCheckout && (
                                                 matchedApproval?.status === "converted" ? (
@@ -1054,8 +1060,10 @@ export default function PreConfiguredKitOrderCart() {
                                                         disabled
                                                         className="px-4 py-2 rounded-xl text-xs font-extrabold bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 cursor-not-allowed"
                                                     >
-                                                        ✓ Payment Done by {matchedApproval.converted_by_role === "epc_admin" ? "EPC Admin" : "Staff"}
-                                                        {matchedApproval.converted_by_name ? ` (${matchedApproval.converted_by_name})` : ""}
+                                                        {t("pkc_payment_done_by", {
+                                                            role: matchedApproval.converted_by_role === "epc_admin" ? t("pkc_epc_admin") : t("pkc_staff"),
+                                                            name: matchedApproval.converted_by_name ? ` (${matchedApproval.converted_by_name})` : "",
+                                                        })}
                                                     </button>
                                                 ) : matchedApproval?.status === "approved" && (!matchedApproval.expires_at || new Date(matchedApproval.expires_at) > new Date()) ? (
                                                     <button
@@ -1063,7 +1071,7 @@ export default function PreConfiguredKitOrderCart() {
                                                         onClick={() => navigate(`/checkout?approval_id=${matchedApproval._id}`)}
                                                         className="px-4 py-2 rounded-xl text-xs font-extrabold shadow-md bg-emerald-600 hover:bg-emerald-700 text-white transition cursor-pointer"
                                                     >
-                                                        ✓ Approved — Proceed to Payment →
+                                                        {t("pkc_approved_proceed")}
                                                     </button>
                                                 ) : (
                                                     <button
@@ -1076,12 +1084,12 @@ export default function PreConfiguredKitOrderCart() {
                                                             }`}
                                                     >
                                                         {submittingApproval
-                                                            ? "Submitting..."
+                                                            ? t("pq_submitting")
                                                             : matchedApproval?.status === "pending"
-                                                                ? "⏳ Pending EPC Admin Approval"
+                                                                ? t("pkc_pending_approval")
                                                                 : matchedApproval?.status === "rejected"
-                                                                    ? "Re-Submit Cart for Approval →"
-                                                                    : "Submit Cart for EPC Admin Approval →"}
+                                                                    ? t("pkc_resubmit_approval")
+                                                                    : t("pkc_submit_approval")}
                                                     </button>
                                                 )
                                             )}
@@ -1101,11 +1109,11 @@ export default function PreConfiguredKitOrderCart() {
                                     <div className="w-24 h-24 gradient-primary-soft rounded-full flex items-center justify-center mx-auto mb-6">
                                         <FiSearch size={40} className="text-primary dark:text-info" />
                                     </div>
-                                    <h3 className="text-2xl font-semibold text-text-primary dark:text-info mb-3">No kits found</h3>
+                                    <h3 className="text-2xl font-semibold text-text-primary dark:text-info mb-3">{t("store_empty_not_found_title")}</h3>
                                     <p className="text-text-secondary mb-8 max-w-md mx-auto text-lg">
                                         {searchTerm || sortBy !== "default"
-                                            ? "No kits match your current filters. Try adjusting your search criteria."
-                                            : "Your cart is empty. Browse our collection to add some solar kits!"
+                                            ? t("pkc_empty_filter_desc")
+                                            : t("pkc_empty_cart_desc")
                                         }
                                     </p>
                                     {(searchTerm || sortBy !== "default") && (
@@ -1115,7 +1123,7 @@ export default function PreConfiguredKitOrderCart() {
                                             size="lg"
                                             className="px-8"
                                         >
-                                            Clear Filters
+                                            {t("pkc_clear_filters")}
                                         </Button>
                                     )}
                                 </div>
@@ -1155,11 +1163,11 @@ export default function PreConfiguredKitOrderCart() {
                                     <div className="w-16 h-16 gradient-primary-soft rounded-full flex items-center justify-center mx-auto mb-4">
                                         <FiSearch size={24} className="text-primary dark:text-info" />
                                     </div>
-                                    <h3 className="text-xl font-semibold text-text-primary dark:text-info mb-2">No kits found</h3>
+                                    <h3 className="text-xl font-semibold text-text-primary dark:text-info mb-2">{t("store_empty_not_found_title")}</h3>
                                     <p className="text-text-secondary text-sm mb-6">
                                         {searchTerm || sortBy !== "default"
-                                            ? "No kits match your current filters."
-                                            : "Your cart is empty."
+                                            ? t("pkc_empty_filter_short")
+                                            : t("pkc_empty_cart_short")
                                         }
                                     </p>
                                     {(searchTerm || sortBy !== "default") && (
@@ -1169,7 +1177,7 @@ export default function PreConfiguredKitOrderCart() {
                                             size="md"
                                             fullWidth
                                         >
-                                            Clear Filters
+                                            {t("pkc_clear_filters")}
                                         </Button>
                                     )}
                                 </div>
@@ -1207,7 +1215,7 @@ export default function PreConfiguredKitOrderCart() {
                         {/* Offers & Personal Coupons Panel (disabled when cart contains only Trial Kits) */}
                         {cart.length > 0 && cart.every((it) => Boolean(it?.is_trial_kit)) ? (
                             <div className="mt-4 px-4 py-3 rounded-xl border border-amber-300/70 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 text-xs font-bold text-amber-800 dark:text-amber-300">
-                                Coupons are not applicable on Trial Kit orders.
+                                {t("pkc_coupons_trial_na")}
                             </div>
                         ) : (
                             <CartCouponsPanel
@@ -1230,11 +1238,11 @@ export default function PreConfiguredKitOrderCart() {
                                 {bundleOffer && (
                                     <div className="pb-2 border-b border-border">
                                         <div className="flex justify-between items-center text-[11px] font-semibold mb-1">
-                                            <span className="text-text-primary dark:text-info">Bundle: {totalKitsQuantity}/{bundleOffer.max_qty || 5} Kits</span>
+                                            <span className="text-text-primary dark:text-info">{t("pkc_bundle_short", { cur: totalKitsQuantity, target: bundleOffer.max_qty || 5 })}</span>
                                             <span className={totalKitsQuantity >= (bundleOffer.max_qty || 5) ? "text-success" : "text-primary dark:text-info"}>
                                                 {totalKitsQuantity >= (bundleOffer.max_qty || 5)
-                                                    ? `₹${bundleOffer.discount_value || 500}/KW Active`
-                                                    : `+${(bundleOffer.max_qty || 5) - totalKitsQuantity} for bulk`}
+                                                    ? t("pkc_bundle_active_short", { val: bundleOffer.discount_value || 500 })
+                                                    : t("pkc_bundle_more_short", { rem: (bundleOffer.max_qty || 5) - totalKitsQuantity })}
                                             </span>
                                         </div>
                                         <div className="w-full bg-border rounded-full h-1.5 overflow-hidden">
@@ -1247,15 +1255,15 @@ export default function PreConfiguredKitOrderCart() {
                                 )}
 
                                 <div className="flex items-center justify-between text-xs bg-surface-hover px-3 py-2 rounded-xl">
-                                    <span className="text-text-muted">Cart Summary</span>
+                                    <span className="text-text-muted">{t("pkc_cart_summary")}</span>
                                     <span className="font-semibold text-text-primary dark:text-info">
-                                        {cartTotals.totalKits} kits • {cartTotals.totalItems} items
+                                        {t("pkc_summary_stats", { kits: cartTotals.totalKits, items: cartTotals.totalItems })}
                                     </span>
                                 </div>
 
                                 {cartTotals.totalSavings > 0 && (
                                     <div className="flex items-center justify-between text-xs bg-success-soft px-3 py-2 rounded-xl border border-success/20">
-                                        <span className="text-success font-medium">Total Savings ({cartTotals.avgDiscount}%)</span>
+                                        <span className="text-success font-medium">{t("pkc_total_savings_pct", { pct: cartTotals.avgDiscount })}</span>
                                         <span className="font-bold text-success">
                                             ₹{cartTotals.totalSavings.toLocaleString("en-IN")}
                                         </span>
@@ -1264,7 +1272,7 @@ export default function PreConfiguredKitOrderCart() {
 
                                 {!canCheckout && (
                                     <p className="text-[11px] text-amber-500 font-bold text-center">
-                                        Admin authorization required to place orders
+                                        {t("pkc_admin_auth_required")}
                                     </p>
                                 )}
                             </div>
@@ -1279,7 +1287,7 @@ export default function PreConfiguredKitOrderCart() {
                                 aria-expanded={mobileFooterExpanded}
                             >
                                 <span className="text-[11px] text-text-muted flex items-center gap-1 leading-tight">
-                                    <span>{cartTotals.totalKits} kits • {cartTotals.totalItems} items</span>
+                                    <span>{t("pkc_summary_stats", { kits: cartTotals.totalKits, items: cartTotals.totalItems })}</span>
                                     {mobileFooterExpanded ? <FiChevronDown size={13} /> : <FiChevronUp size={13} />}
                                 </span>
                                 <span className="text-lg font-extrabold gradient-text-primary dark:text-info leading-tight truncate">
@@ -1299,8 +1307,8 @@ export default function PreConfiguredKitOrderCart() {
                                     }`}
                             >
                                 {canCheckout
-                                    ? (hasMultipleMilestones ? `Checkout (${milestoneGroups[0]?.advance_percentage}% Adv)` : "Proceed to Checkout")
-                                    : "Restricted"}
+                                    ? (hasMultipleMilestones ? t("pkc_checkout_adv_short", { pct: milestoneGroups[0]?.advance_percentage }) : t("proceed_to_checkout"))
+                                    : t("pkc_restricted_short")}
                             </Button>
                         </div>
                     </div>
@@ -1313,11 +1321,11 @@ export default function PreConfiguredKitOrderCart() {
                                 {/* Progress Bar */}
                                 <div className="flex-1">
                                     <div className="flex justify-between items-center text-xs font-semibold mb-1">
-                                        <span className="text-text-primary dark:text-info">Bundle Progress: {totalKitsQuantity}/{bundleOffer.max_qty || 5} Kits Added</span>
+                                        <span className="text-text-primary dark:text-info">{t("pkc_bundle_progress", { cur: totalKitsQuantity, target: bundleOffer.max_qty || 5 })}</span>
                                         <span className={totalKitsQuantity >= (bundleOffer.max_qty || 5) ? "text-success" : "text-primary dark:text-info"}>
                                             {totalKitsQuantity >= (bundleOffer.max_qty || 5)
-                                                ? `Bulk Discount Active (₹${bundleOffer.discount_value || 500}/KW)`
-                                                : `Add ${(bundleOffer.max_qty || 5) - totalKitsQuantity} more to unlock bulk discount`}
+                                                ? t("pkc_bundle_active_long", { val: bundleOffer.discount_value || 500 })
+                                                : t("pkc_bundle_more_long", { rem: (bundleOffer.max_qty || 5) - totalKitsQuantity })}
                                         </span>
                                     </div>
                                     <div className="w-full bg-border rounded-full h-2 overflow-hidden">
@@ -1340,7 +1348,7 @@ export default function PreConfiguredKitOrderCart() {
                                         <FiDollarSign className="text-text-inverse" size={24} />
                                     </div>
                                     <div>
-                                        <p className="text-text-muted text-sm">Total Amount (Incl. GST)</p>
+                                        <p className="text-text-muted text-sm">{t("pkc_total_amount_incl")}</p>
                                         <div className="flex items-baseline gap-3">
                                             {cartTotals.totalSavings > 0 && (
                                                 <del className="text-text-secondary text-lg font-medium">
@@ -1361,12 +1369,12 @@ export default function PreConfiguredKitOrderCart() {
                                             <FiTag className="text-text-inverse" size={24} />
                                         </div>
                                         <div>
-                                            <p className="text-text-muted text-sm">Total Savings</p>
+                                            <p className="text-text-muted text-sm">{t("pkc_total_savings")}</p>
                                             <p className="text-2xl font-bold text-success">
                                                 ₹{cartTotals.totalSavings.toLocaleString("en-IN")}
                                             </p>
                                             <p className="text-xs text-success/70">
-                                                Includes ₹{cartTotals.totalDeliverySavings.toLocaleString("en-IN")} delivery savings
+                                                {t("pkc_incl_delivery_savings", { amt: cartTotals.totalDeliverySavings.toLocaleString("en-IN") })}
                                             </p>
                                         </div>
                                     </div>
@@ -1377,14 +1385,14 @@ export default function PreConfiguredKitOrderCart() {
                             <div className="flex flex-col sm:flex-row sm:items-center gap-4">
                                 {/* Cart Stats */}
                                 <div className="text-center sm:text-right bg-surface-hover p-3 rounded-xl">
-                                    <p className="text-text-muted text-sm">Cart Summary</p>
+                                    <p className="text-text-muted text-sm">{t("pkc_cart_summary")}</p>
                                     <div className="flex items-center gap-3 justify-center sm:justify-end">
                                         <span className="text-text-primary dark:text-info font-semibold">
-                                            {cartTotals.totalKits} kits
+                                            {cartTotals.totalKits === 1 ? t("kc_kit_singular", { count: cartTotals.totalKits }) : t("kc_kit_plural", { count: cartTotals.totalKits })}
                                         </span>
                                         <span className="text-border">•</span>
                                         <span className="text-text-primary dark:text-info font-semibold">
-                                            {cartTotals.totalItems} items
+                                            {t("pkc_items_count", { count: cartTotals.totalItems })}
                                         </span>
                                     </div>
                                 </div>
@@ -1402,8 +1410,8 @@ export default function PreConfiguredKitOrderCart() {
                                             }`}
                                     >
                                         {canCheckout
-                                            ? (hasMultipleMilestones ? `Checkout Card 1 (${milestoneGroups[0]?.advance_percentage}% Adv)` : "Proceed to Checkout")
-                                            : "Checkout Restricted"}
+                                            ? (hasMultipleMilestones ? t("pkc_checkout_card1_adv", { pct: milestoneGroups[0]?.advance_percentage }) : t("proceed_to_checkout"))
+                                            : t("pkc_checkout_restricted")}
                                     </Button>
                                     {!canCheckout && (
                                         <div className="flex flex-col items-center sm:items-end gap-1.5 mt-1">
@@ -1414,12 +1422,14 @@ export default function PreConfiguredKitOrderCart() {
                                                         disabled
                                                         className="px-5 py-2.5 rounded-xl text-xs font-extrabold bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 cursor-not-allowed"
                                                     >
-                                                        ✓ Payment Done by {matchedApproval.converted_by_role === "epc_admin" ? "EPC Admin" : "Staff"}
-                                                        {matchedApproval.converted_by_name ? ` (${matchedApproval.converted_by_name})` : ""}
+                                                        {t("pkc_payment_done_by", {
+                                                            role: matchedApproval.converted_by_role === "epc_admin" ? t("pkc_epc_admin") : t("pkc_staff"),
+                                                            name: matchedApproval.converted_by_name ? ` (${matchedApproval.converted_by_name})` : "",
+                                                        })}
                                                     </button>
                                                     {matchedApproval.converted_order_number && (
                                                         <span className="text-[11px] text-indigo-600 dark:text-indigo-300 font-bold">
-                                                            Order #{matchedApproval.converted_order_number}
+                                                            {t("pkc_order_num_chip", { num: matchedApproval.converted_order_number })}
                                                         </span>
                                                     )}
                                                 </>
@@ -1430,10 +1440,10 @@ export default function PreConfiguredKitOrderCart() {
                                                         onClick={() => navigate(`/checkout?approval_id=${matchedApproval._id}`)}
                                                         className="px-5 py-2.5 rounded-xl text-xs font-extrabold shadow-md bg-emerald-600 hover:bg-emerald-700 text-white transition cursor-pointer"
                                                     >
-                                                        ✓ Approved by EPC Admin — Proceed to Payment →
+                                                        {t("pkc_approved_by_admin")}
                                                     </button>
                                                     <span className="text-[11px] text-emerald-500 font-bold">
-                                                        Valid until {matchedApproval.expires_at ? new Date(matchedApproval.expires_at).toLocaleString("en-IN") : "48 hrs"}
+                                                        {t("pkc_valid_until_dt", { dt: matchedApproval.expires_at ? new Date(matchedApproval.expires_at).toLocaleString("en-IN") : t("pkc_hrs_48") })}
                                                     </span>
                                                 </>
                                             ) : (
@@ -1448,22 +1458,22 @@ export default function PreConfiguredKitOrderCart() {
                                                             }`}
                                                     >
                                                         {submittingApproval
-                                                            ? "Submitting..."
+                                                            ? t("pq_submitting")
                                                             : matchedApproval?.status === "pending"
-                                                                ? "⏳ Pending EPC Admin Approval"
+                                                                ? t("pkc_pending_approval")
                                                                 : matchedApproval?.status === "rejected"
-                                                                    ? "Re-Submit Cart for EPC Admin Approval →"
-                                                                    : "Submit Cart for EPC Admin Approval →"}
+                                                                    ? t("pkc_resubmit_approval")
+                                                                    : t("pkc_submit_approval")}
                                                     </button>
                                                     {matchedApproval?.status === "rejected" ? (
                                                         <span className="text-[11px] text-red-500 font-bold">
-                                                            Rejected: {matchedApproval.admin_remarks || "Please review cart & resubmit"}
+                                                            {t("pkc_rejected_reason", { reason: matchedApproval.admin_remarks || t("pkc_review_resubmit") })}
                                                         </span>
                                                     ) : (
                                                         <span className="text-[11px] text-amber-500 font-bold">
                                                             {matchedApproval?.status === "pending"
-                                                                ? "Waiting for EPC Admin to review & approve"
-                                                                : "Admin authorization required to place orders"}
+                                                                ? t("pkc_waiting_admin_review")
+                                                                : t("pkc_admin_auth_required")}
                                                         </span>
                                                     )}
                                                 </>
@@ -1479,15 +1489,15 @@ export default function PreConfiguredKitOrderCart() {
                             <div className="mt-4 pt-4 border-t border-border flex flex-wrap items-center justify-center gap-3">
                                 <div className="bg-success-soft text-success text-sm font-semibold px-4 py-2 rounded-full border border-success/30 flex items-center gap-2">
                                     <FiPercent className="text-success" size={16} />
-                                    You save {cartTotals.avgDiscount}% on your entire order
+                                    {t("pkc_save_pct_entire", { pct: cartTotals.avgDiscount })}
                                 </div>
                                 <div className="bg-primary/10 text-primary dark:text-info text-sm font-semibold px-4 py-2 rounded-full border border-primary/30 flex items-center gap-2">
                                     <FiTruck className="text-primary dark:text-info" size={16} />
-                                    Free delivery on {cart.filter(k => k.includedDeliveryCharge > 0).length} kits
+                                    {t("pkc_free_del_kits", { count: cart.filter(k => k.includedDeliveryCharge > 0).length })}
                                 </div>
                                 <div className="bg-amber-50 text-amber-500 text-sm font-semibold px-4 py-2 rounded-full border border-amber-200 flex items-center gap-2">
                                     <FiShield className="text-amber-500" size={16} />
-                                    {cartTotals.totalKits} kits with warranty
+                                    {t("pkc_warranty_kits", { count: cartTotals.totalKits })}
                                 </div>
                             </div>
                         )}

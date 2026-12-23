@@ -19,8 +19,10 @@ import {
   setActiveStep,
 } from "../../features/estimator.slice";
 import Seo from "../../Components/Seo";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 export default function KnowMyMargin() {
+  const { t } = useLanguage();
   const dispatch = useDispatch();
   const [activeTab, setActiveTab] = useState("wizard"); // 'wizard' | 'saved' | 'compare'
 
@@ -51,13 +53,13 @@ export default function KnowMyMargin() {
       <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6 pb-6 border-b border-slate-200 dark:border-slate-800">
         <div className="space-y-1">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-primary/10 text-primary dark:text-blue-400 border border-primary/20">
-            <FiTrendingUp className="w-3.5 h-3.5" /> Know My Margin Calculator
+            <FiTrendingUp className="w-3.5 h-3.5" /> {t("kmm_badge")}
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-slate-100">
-            Solar Project Margin & Cost Estimator
+            {t("kmm_title")}
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 max-w-2xl">
-            Configure engineered ComboKits, add admin-defined project structures & balance of systems, set your profit margin, and generate authoritative customer quotes.
+            {t("kmm_subtitle")}
           </p>
         </div>
 
@@ -77,42 +79,42 @@ export default function KnowMyMargin() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
         <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-2">
           <span className="text-[11px] font-bold uppercase text-slate-400 tracking-wider">
-            Total Estimates
+            {t("kmm_stat_total_title")}
           </span>
           <div className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-slate-100 font-mono">
             {estimatesStats.total_estimates || 0}
           </div>
-          <p className="text-[11px] text-slate-500">Configured project deployments</p>
+          <p className="text-[11px] text-slate-500">{t("kmm_stat_total_desc")}</p>
         </div>
 
         <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-2">
           <span className="text-[11px] font-bold uppercase text-slate-400 tracking-wider">
-            Active Saved
+            {t("kmm_stat_saved_title")}
           </span>
           <div className="text-2xl sm:text-3xl font-black text-primary dark:text-blue-400 font-mono">
             {estimatesStats.active_saved || 0}
           </div>
-          <p className="text-[11px] text-slate-500">Ready for quote conversion</p>
+          <p className="text-[11px] text-slate-500">{t("kmm_stat_saved_desc")}</p>
         </div>
 
         <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-2">
           <span className="text-[11px] font-bold uppercase text-slate-400 tracking-wider">
-            Quotes Generated
+            {t("kmm_stat_quotes_title")}
           </span>
           <div className="text-2xl sm:text-3xl font-black text-emerald-600 dark:text-emerald-400 font-mono">
             {estimatesStats.quotes_generated || 0}
           </div>
-          <p className="text-[11px] text-slate-500">Converted to formal EPC quotes</p>
+          <p className="text-[11px] text-slate-500">{t("kmm_stat_quotes_desc")}</p>
         </div>
 
         <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-2">
           <span className="text-[11px] font-bold uppercase text-slate-400 tracking-wider">
-            Pipeline Value
+            {t("kmm_stat_pipeline_title")}
           </span>
           <div className="text-2xl sm:text-3xl font-black text-primary dark:text-blue-400 font-mono">
             ₹{((estimatesStats.total_estimated_value || 0) / 100000).toFixed(1)}L
           </div>
-          <p className="text-[11px] text-slate-500">Estimated customer billing</p>
+          <p className="text-[11px] text-slate-500">{t("kmm_stat_pipeline_desc")}</p>
         </div>
       </div>
 
@@ -127,7 +129,7 @@ export default function KnowMyMargin() {
             }`}
         >
           <FiSliders className="w-4 h-4" />
-          <span>Estimator Wizard</span>
+          <span>{t("kmm_tab_wizard")}</span>
         </button>
 
         <button
@@ -139,7 +141,7 @@ export default function KnowMyMargin() {
             }`}
         >
           <FiFileText className="w-4 h-4" />
-          <span>Saved Estimates</span>
+          <span>{t("kmm_tab_saved")}</span>
           {estimatesStats.active_saved > 0 && (
             <span className="ml-1 px-1.5 py-0.5 text-[10px] rounded-full bg-primary/10 dark:bg-blue-900/40 text-primary dark:text-blue-300 font-bold">
               {estimatesStats.active_saved}
@@ -156,7 +158,7 @@ export default function KnowMyMargin() {
             }`}
         >
           <FiColumns className="w-4 h-4" />
-          <span>Compare Solutions</span>
+          <span>{t("kmm_tab_compare")}</span>
           {comparisonSolutions.length > 0 && (
             <span className="ml-1 px-1.5 py-0.5 text-[10px] rounded-full bg-primary/10 dark:bg-blue-900/40 text-primary dark:text-blue-300 font-bold">
               {comparisonSolutions.length}

@@ -8,6 +8,7 @@ import axiosInstance from "@/utils/axiosInstance";
 import { trackEvent } from "@/utils/ga4";
 
 import useSmartAutoRefresh from "@/hooks/useSmartAutoRefresh";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 export default function PoQuoteRequestModal({
   isOpen,
@@ -17,6 +18,7 @@ export default function PoQuoteRequestModal({
   trialKitInfo = null,
   onOrderTrialKit = null,
 }) {
+  const { t } = useLanguage();
   const navigate = useNavigate();
   const { user } = useSelector((state) => state.auth_slice);
   const selectedState = useSelector((state) => state.slice.selectedState);
@@ -41,7 +43,7 @@ export default function PoQuoteRequestModal({
   });
 
   const trialQty = Math.max(1, Number(trialKitInfo?.trialKitQty || kit?.trial_kit_quantity || 1));
-  const trialUnitLabel = `${trialQty} ${trialQty === 1 ? "Kit" : "Kits"}`;
+  const trialUnitLabel = trialQty === 1 ? t("kc_kit_singular", { count: trialQty }) : t("kc_kit_plural", { count: trialQty });
   const trialEnabledForPo = Boolean(trialKitInfo?.enabledForPo);
   const canOrderTrialNow = Boolean(trialEnabledForPo && trialKitInfo?.canOrder);
   const isTrialOutOfStock = Boolean(trialEnabledForPo && trialKitInfo?.outOfStock);
@@ -194,7 +196,7 @@ export default function PoQuoteRequestModal({
           <div className="min-w-0">
             <h3 className="text-sm sm:text-base font-black flex items-center gap-2">
               <FiLock className="shrink-0" />
-              <span className="break-words">Request PO Order Quotation</span>
+              <span className="break-words">{t("pq_modal_title")}</span>
             </h3>
             <p className="text-xs text-amber-100 mt-0.5 break-words">
               {kitName} {kitKw ? `(${kitKw} kW)` : ""}
@@ -204,7 +206,7 @@ export default function PoQuoteRequestModal({
             type="button"
             onClick={onClose}
             className="text-white/80 hover:text-white cursor-pointer text-lg p-1 rounded-lg hover:bg-white/10 shrink-0"
-            aria-label="Close modal"
+            aria-label={t("pq_close")}
           >
             <FiX />
           </button>
@@ -218,54 +220,54 @@ export default function PoQuoteRequestModal({
                 <div className="flex items-start gap-2">
                   <span className="w-5 h-5 rounded-full bg-amber-500 text-white text-[10px] font-black flex items-center justify-center shrink-0">1</span>
                   <span className="text-text-secondary leading-snug">
-                    <strong className="text-text-primary block">Quote / Trial Kit</strong>
-                    Submit the form or order a Trial Kit first.
+                    <strong className="text-text-primary block">{t("pq_step1_title")}</strong>
+                    {t("pq_step1_desc")}
                   </span>
                 </div>
                 <div className="flex items-start gap-2">
                   <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-black flex items-center justify-center shrink-0">2</span>
                   <span className="text-text-secondary leading-snug">
-                    <strong className="text-text-primary block">Accept Locked Rate</strong>
-                    Review &amp; accept the rate in the Quotations tab.
+                    <strong className="text-text-primary block">{t("pq_step2_title")}</strong>
+                    {t("pq_step2_desc")}
                   </span>
                 </div>
                 <div className="flex items-start gap-2">
                   <span className="w-5 h-5 rounded-full bg-emerald-600 text-white text-[10px] font-black flex items-center justify-center shrink-0">3</span>
                   <span className="text-text-secondary leading-snug">
-                    <strong className="text-text-primary block">Token → PO Active</strong>
-                    Token verify ke baad parts me delivery lein.
+                    <strong className="text-text-primary block">{t("pq_step3_title")}</strong>
+                    {t("pq_step3_desc")}
                   </span>
                 </div>
               </div>
 
               <div className="p-3.5 sm:p-4 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 space-y-2 text-xs">
                 <div className="font-black text-amber-900 dark:text-amber-200 flex items-center gap-2">
-                  <FiShield className="shrink-0" /> Clearance & Price-Lock Terms Preview
+                  <FiShield className="shrink-0" /> {t("pq_terms_preview")}
                 </div>
                 {termsLoading ? (
-                  <p className="text-amber-800 dark:text-amber-300">Loading live PO terms...</p>
+                  <p className="text-amber-800 dark:text-amber-300">{t("pq_terms_loading")}</p>
                 ) : (
                   <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-3 pt-1 text-text-primary">
                     <div>
-                      <span className="text-[10px] uppercase text-slate-500 block">Price Lock Validity</span>
-                      <strong>{terms?.po_lock_days ? `${terms.po_lock_days} Days` : "Configured by Admin"}</strong>
+                      <span className="text-[10px] uppercase text-slate-500 block">{t("pq_lock_validity")}</span>
+                      <strong>{terms?.po_lock_days ? t("pq_lock_days", { days: terms.po_lock_days }) : t("pq_configured_admin")}</strong>
                     </div>
                     <div>
-                      <span className="text-[10px] uppercase text-slate-500 block">Min Bulk PO Qty</span>
-                      <strong>{terms?.min_po_quantity ? `${terms.min_po_quantity} Kits` : "As per tier"}</strong>
+                      <span className="text-[10px] uppercase text-slate-500 block">{t("pq_min_po_qty")}</span>
+                      <strong>{terms?.min_po_quantity ? t("kc_kit_plural", { count: terms.min_po_quantity }) : t("pq_as_per_tier")}</strong>
                     </div>
                     <div>
-                      <span className="text-[10px] uppercase text-slate-500 block">Token Settlement</span>
+                      <span className="text-[10px] uppercase text-slate-500 block">{t("pq_token_settlement")}</span>
                       <strong>{terms?.token_settlement_rule || "PRO_RATA"}</strong>
                     </div>
                     <div>
-                      <span className="text-[10px] uppercase text-slate-500 block">Token Booking</span>
+                      <span className="text-[10px] uppercase text-slate-500 block">{t("pq_token_booking")}</span>
                       <strong>
                         {terms?.token_booking_enabled === false
-                          ? "Not Required"
+                          ? t("pq_not_required")
                           : terms?.token_value
                           ? `${terms.token_value}${terms.token_type === "PERCENTAGE" ? "%" : " ₹"}`
-                          : "Configured in Quote"}
+                          : t("pq_configured_quote")}
                       </strong>
                     </div>
                   </div>
@@ -273,13 +275,15 @@ export default function PoQuoteRequestModal({
               </div>
 
               <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2 text-xs text-slate-700 dark:text-slate-300">
-                <p className="font-black text-slate-900 dark:text-white">How Bulk PO Quote & Price Lock Works:</p>
+                <p className="font-black text-slate-900 dark:text-white">{t("pq_how_works_title")}</p>
                 <ul className="list-disc pl-4 space-y-1.5 leading-relaxed">
                   <li>
-                    <strong>Fixed Rate & Partial Deliveries:</strong> If you like the PO rates for this kit, you can place a bulk order and take deliveries in smaller parts at the same <strong>fixed rate for {terms?.po_lock_days ? `${terms.po_lock_days} days` : "the quote validity period"}</strong> — you don&apos;t have to take the entire quantity all at once.
+                    {t("pq_how_point_1", {
+                      validity: terms?.po_lock_days ? t("pq_lock_days", { days: terms.po_lock_days }) : t("pq_quote_validity_period"),
+                    })}
                   </li>
                   <li>
-                    <strong>Token to Direct PO Order:</strong> After you accept the quote and submit your token payment (UTR / bank proof), Admin verifies it and your <strong>PO Order automatically starts in PO Orders</strong>, where you can place drawdown deliveries anytime within the lock period.
+                    {t("pq_how_point_2")}
                   </li>
                 </ul>
               </div>
@@ -291,10 +295,10 @@ export default function PoQuoteRequestModal({
                     <div className="p-4 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="text-xs text-amber-900 dark:text-amber-200">
                         <span className="font-black block">
-                          Not ready for a Quote yet? Test quality first
+                          {t("pq_trial_test_title")}
                         </span>
                         <span className="text-[11px] opacity-90">
-                          Order a Trial Kit ({trialUnitLabel}) first — tagged <strong>For PO Order</strong> ({form.expected_quantity} Kits pre-selected). Request your quote later from Track Order Status after testing.
+                          {t("pq_trial_test_desc", { unit: trialUnitLabel, expected: form.expected_quantity })}
                         </span>
                       </div>
                       <button
@@ -302,21 +306,21 @@ export default function PoQuoteRequestModal({
                         onClick={() => onOrderTrialKit({ linkedPoQuoteRequestId: null })}
                         className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-black whitespace-nowrap cursor-pointer shadow-xs transition shrink-0"
                       >
-                        Order Trial Kit ({trialUnitLabel}) First
+                        {t("pq_order_trial_first", { unit: trialUnitLabel })}
                       </button>
                     </div>
                   )}
 
                   {isTrialOutOfStock && (
                     <div className="p-3 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-500">
-                      Trial Kit ({trialUnitLabel}) is currently out of stock in warehouse buffer.
+                      {t("pq_trial_oos_msg", { unit: trialUnitLabel })}
                     </div>
                   )}
 
                   {isTrialAlreadyOrdered && (
                     <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-700 dark:text-emerald-300 flex flex-wrap items-center justify-between gap-2">
                       <span className="font-bold">
-                        ✓ Trial Kit Already Ordered ({trialKitInfo?.purchasedCount || 1}/{trialKitInfo?.trialLimit || 1})
+                        ✓ {t("kc_trial_already_ordered", { done: trialKitInfo?.purchasedCount || 1, limit: trialKitInfo?.trialLimit || 1 })}
                       </span>
                       <button
                         type="button"
@@ -326,7 +330,7 @@ export default function PoQuoteRequestModal({
                         }}
                         className="font-black underline cursor-pointer"
                       >
-                        Track Status →
+                        {t("kc_track_status_cta")}
                       </button>
                     </div>
                   )}
@@ -339,14 +343,14 @@ export default function PoQuoteRequestModal({
                   onClick={onClose}
                   className="px-4 py-2 rounded-xl border border-border bg-bg hover:bg-surface-hover text-xs font-bold text-text-primary cursor-pointer"
                 >
-                  Cancel
+                  {t("auth_cancel")}
                 </button>
                 <button
                   type="button"
                   onClick={() => setStep(2)}
                   className="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  Continue to Project Details <FiArrowRight />
+                  {t("pq_continue_project")} <FiArrowRight />
                 </button>
               </div>
             </div>
@@ -355,7 +359,7 @@ export default function PoQuoteRequestModal({
           {step === 2 && (
             <form onSubmit={handleSubmit} className="space-y-4 text-xs">
               <div>
-                <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Expected Bulk Quantity (Kits) *</label>
+                <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">{t("pq_expected_qty_label")}</label>
                 <input
                   type="number"
                   min={1}
@@ -367,7 +371,7 @@ export default function PoQuoteRequestModal({
               </div>
 
               <div className="space-y-2">
-                <label className="font-bold text-slate-700 dark:text-slate-300 block">Project / Tender Name *</label>
+                <label className="font-bold text-slate-700 dark:text-slate-300 block">{t("pq_project_tender_label")}</label>
                 <select
                   required={selectedTenderOption !== "__OTHER__"}
                   value={selectedTenderOption}
@@ -376,32 +380,35 @@ export default function PoQuoteRequestModal({
                 >
                   <option value="">
                     {tendersLoading
-                      ? "Loading matching tenders..."
+                      ? t("pq_loading_tenders")
                       : govtTenders.length > 0
-                        ? "Select Govt Tender / Selected Kit..."
-                        : "Select Project / Selected Kit..."}
+                        ? t("pq_select_govt_tender")
+                        : t("pq_select_project_kit")}
                   </option>
-                  {govtTenders.map((t) => (
-                    <option key={t.id} value={t.name}>
-                      {t.name}{t.state_name ? ` (${t.state_name})` : ""}
+                  {govtTenders.map((gt) => (
+                    <option key={gt.id} value={gt.name}>
+                      {gt.name}{gt.state_name ? ` (${gt.state_name})` : ""}
                     </option>
                   ))}
-                  {!govtTenders.some((t) => String(t.name).toLowerCase() === String(kitName).toLowerCase()) && (
+                  {!govtTenders.some((gt) => String(gt.name).toLowerCase() === String(kitName).toLowerCase()) && (
                     <option value={kitName}>
                       {kitName} ({selectedKitCategoryLabel})
                     </option>
                   )}
-                  <option value="__OTHER__">Other (Enter Custom Project / Tender Name)</option>
+                  <option value="__OTHER__">{t("pq_other_project_opt")}</option>
                 </select>
                 {!tendersLoading && govtTenders.length === 0 && (
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    No active Govt Tender found for {kitKw > 0 ? `${kitKw} kW` : "this kit"} in {selectedState?.name || user?.state_name || "your state"} — choose your selected kit above or select Other.
+                    {t("pq_no_tender_note", {
+                      kw: kitKw > 0 ? `${kitKw} kW` : t("pq_this_kit"),
+                      state: selectedState?.name || user?.state_name || t("pq_your_state"),
+                    })}
                   </p>
                 )}
                 {selectedTenderOption === "__OTHER__" && (
                   <input
                     required
-                    placeholder="Enter your Project / Tender Name"
+                    placeholder={t("pq_custom_project_placeholder")}
                     value={form.project_name}
                     onChange={(e) => setForm({ ...form, project_name: e.target.value })}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
@@ -410,9 +417,9 @@ export default function PoQuoteRequestModal({
               </div>
 
               <div>
-                <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Tender Reference Number</label>
+                <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">{t("pq_tender_ref_label")}</label>
                 <input
-                  placeholder="Optional"
+                  placeholder={t("pq_optional")}
                   value={form.tender_reference}
                   onChange={(e) => setForm({ ...form, tender_reference: e.target.value })}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
@@ -421,25 +428,25 @@ export default function PoQuoteRequestModal({
 
               <div>
                 <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">
-                  When would you like to place order if you like the PO order rate?
+                  {t("pq_order_timeline_label")}
                 </label>
                 <select
                   value={form.required_delivery_timeline}
                   onChange={(e) => setForm({ ...form, required_delivery_timeline: e.target.value })}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
                 >
-                  <option value="">Select timeline...</option>
-                  <option value="Within 7 days">Within 7 days</option>
-                  <option value="Within 15 days">Within 15 days</option>
-                  <option value="Within 30 days">Within 30 days</option>
+                  <option value="">{t("pq_select_timeline")}</option>
+                  <option value="Within 7 days">{t("pq_within_7")}</option>
+                  <option value="Within 15 days">{t("pq_within_15")}</option>
+                  <option value="Within 30 days">{t("pq_within_30")}</option>
                 </select>
               </div>
 
               <div>
-                <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">Additional Requirements</label>
+                <label className="font-bold text-slate-700 dark:text-slate-300 block mb-1">{t("pq_additional_req_label")}</label>
                 <textarea
                   rows={2}
-                  placeholder="Any specific inverter/panel brand or delivery notes..."
+                  placeholder={t("pq_additional_req_placeholder")}
                   value={form.additional_requirements}
                   onChange={(e) => setForm({ ...form, additional_requirements: e.target.value })}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
@@ -455,9 +462,9 @@ export default function PoQuoteRequestModal({
                     className="mt-0.5 w-4 h-4 accent-amber-600 cursor-pointer shrink-0"
                   />
                   <span className="text-xs text-amber-950 dark:text-amber-200 leading-snug">
-                    <strong>Also order a Trial Kit ({trialUnitLabel}) linked to this PO Quote</strong>
+                    <strong>{t("pq_also_trial_title", { unit: trialUnitLabel })}</strong>
                     <span className="block text-[11px] opacity-85 mt-0.5">
-                      Optional — leave unchecked if you only want the bulk rate quote. If checked, you can complete the linked Trial Kit order on the next screen.
+                      {t("pq_also_trial_desc")}
                     </span>
                   </span>
                 </label>
@@ -469,14 +476,14 @@ export default function PoQuoteRequestModal({
                   onClick={() => setStep(1)}
                   className="px-4 py-2 rounded-xl border border-border bg-bg hover:bg-surface-hover text-text-primary text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  <FiArrowLeft /> Back
+                  <FiArrowLeft /> {t("guide_back")}
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
                   className="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
                 >
-                  {submitting ? "Submitting..." : "Submit PO Quote Request"}
+                  {submitting ? t("pq_submitting") : t("pq_submit_btn")}
                 </button>
               </div>
             </form>
@@ -488,28 +495,30 @@ export default function PoQuoteRequestModal({
                 <FiCheckCircle size={28} />
               </div>
               <div>
-                <h4 className="text-base font-black text-text-primary">PO Quote Request Submitted!</h4>
+                <h4 className="text-base font-black text-text-primary">{t("pq_submitted_title")}</h4>
                 <p className="text-xs text-text-secondary mt-1">
-                  Request ID: <strong className="font-mono text-text-primary">{createdRequest?.request_id}</strong>
+                  {t("pq_request_id_label")} <strong className="font-mono text-text-primary">{createdRequest?.request_id}</strong>
                 </p>
                 <p className="text-xs text-text-secondary mt-1">
-                  Our team will review your bulk quantity and share a locked-price PO quotation shortly.
+                  {t("pq_submitted_desc")}
                 </p>
               </div>
 
               {canOrderTrialNow && onOrderTrialKit && form.wants_trial_kit && (
                 <div className="max-w-md mx-auto p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 space-y-2 text-xs">
                   <p className="font-bold text-amber-900 dark:text-amber-200">
-                    Complete your Trial Kit ({trialUnitLabel}) order linked to{" "}
-                    <span className="font-mono">{createdRequest?.request_id || "this PO Quote"}</span>:
+                    {t("pq_complete_trial_prefix", {
+                      unit: trialUnitLabel,
+                      ref: createdRequest?.request_id || t("pq_this_po_quote"),
+                    })}
                   </p>
                   <button
                     type="button"
                     onClick={() => onOrderTrialKit({ linkedPoQuoteRequestId: createdRequest?.request_id || null })}
                     className="w-full py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-black cursor-pointer shadow-xs transition"
                   >
-                    Complete Trial Kit ({trialUnitLabel}) Order
-                    {createdRequest?.request_id ? ` for ${createdRequest.request_id}` : ""} →
+                    {t("pq_complete_trial_cta", { unit: trialUnitLabel })}
+                    {createdRequest?.request_id ? t("pq_for_ref", { ref: createdRequest.request_id }) : ""} →
                   </button>
                 </div>
               )}
@@ -523,14 +532,14 @@ export default function PoQuoteRequestModal({
                   }}
                   className="px-4 py-2 rounded-xl bg-orange-600 text-white text-xs font-bold hover:bg-orange-700 cursor-pointer"
                 >
-                  View in Quotations
+                  {t("pq_view_quotations")}
                 </button>
                 <button
                   type="button"
                   onClick={onClose}
                   className="px-4 py-2 rounded-xl border border-border bg-bg hover:bg-surface-hover text-text-primary text-xs font-bold cursor-pointer"
                 >
-                  Close
+                  {t("pq_close")}
                 </button>
               </div>
             </div>
