@@ -5,6 +5,13 @@ import phase3cTe from './phase3c/te.js';
 import phase3dTe from './phase3d/te.js';
 import phase3eTe from './phase3e/te.js';
 import phase3fTe from './phase3f/te.js';
+import phase4aTe from './phase4a/te.js';
+import phase4bTe from './phase4b/te.js';
+import phase4cTe from './phase4c/te.js';
+import phase4dTe from './phase4d/te.js';
+import phase4eTe from './phase4e/te.js';
+import phase4fTe from './phase4f/te.js';
+import phase4gTe from './phase4g/te.js';
 
 const te = {
   choose_language_title: 'మీకు నచ్చిన భాషను ఎంచుకోండి',
@@ -348,6 +355,13 @@ const te = {
   ...phase3dTe,
   ...phase3eTe,
   ...phase3fTe,
+  ...phase4aTe,
+  ...phase4bTe,
+  ...phase4cTe,
+  ...phase4dTe,
+  ...phase4eTe,
+  ...phase4fTe,
+  ...phase4gTe,
 };
 
 export default te;

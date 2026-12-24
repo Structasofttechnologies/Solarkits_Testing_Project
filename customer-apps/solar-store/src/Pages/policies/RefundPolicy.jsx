@@ -5,32 +5,11 @@ import Navbar from "../landingPage/Navbar";
 import Footer from "../landingPage/Footer";
 import { getStorePolicies } from "../../services/storeLandingService";
 import Seo from "../../Components/Seo";
-
-const DEFAULT_SECTIONS = [
-  {
-    id: 1,
-    heading: "1. Order Cancellation Window",
-    content: "You may cancel your order for a 100% full refund at any time before your shipment leaves our regional logistics warehouse (typically within 24 hours of order placement). Once dispatched and handed to heavy freight carriers, cancellations incur nominal two-way freight charges.",
-  },
-  {
-    id: 2,
-    heading: "2. Transit Damage & Dead On Arrival (DOA)",
-    content: "All shipments carry comprehensive transit insurance. If you receive crates or panels with visible transit damage, note the damage on the carrier POD and notify our support desk with photos within 48 hours. We will immediately dispatch free unit replacements.",
-  },
-  {
-    id: 3,
-    heading: "3. Return Eligibility",
-    content: "Unopened components in their original factory packaging can be returned within 7 days of delivery. Custom-cut DC solar cables or specially fabricated mounting structures are non-returnable once dispatched.",
-  },
-  {
-    id: 4,
-    heading: "4. Refund Processing Timelines",
-    content: "Approved refunds are processed to your original payment method (bank account, credit card, or UPI) within 5 to 7 business days following inspection of returned items at our central hub.",
-  },
-];
+import { useLanguage } from "../../i18n/LanguageContext";
 
 export default function RefundPolicy() {
   const navigate = useNavigate();
+  const { t } = useLanguage();
   const [policyData, setPolicyData] = useState(null);
 
   useEffect(() => {
@@ -45,10 +24,17 @@ export default function RefundPolicy() {
       .catch((err) => console.warn("Could not load dynamic refund policy:", err));
   }, []);
 
-  const title = policyData?.title || "Refund & Cancellation Policy";
-  const lastUpdated = policyData?.last_updated || "August 2026";
-  const noticeBox = policyData?.notice_box || "Cancellation & Transit Inspection Notice: Orders can be cancelled free of charge prior to warehouse pallet dispatch. Due to heavy freight logistics, please inspect all pallets and crated solar panels upon arrival before signing the transporter proof of delivery (POD).";
-  const sections = policyData?.sections && policyData.sections.length > 0 ? policyData.sections : DEFAULT_SECTIONS;
+  const defaultSections = [
+    { id: 1, heading: t("rp_s1_h"), content: t("rp_s1_c") },
+    { id: 2, heading: t("rp_s2_h"), content: t("rp_s2_c") },
+    { id: 3, heading: t("rp_s3_h"), content: t("rp_s3_c") },
+    { id: 4, heading: t("rp_s4_h"), content: t("rp_s4_c") },
+  ];
+
+  const title = policyData?.title || t("rp_title_def");
+  const lastUpdated = policyData?.last_updated || t("pol_def_date");
+  const noticeBox = policyData?.notice_box || t("rp_notice_def");
+  const sections = policyData?.sections && policyData.sections.length > 0 ? policyData.sections : defaultSections;
 
   return (
     <div style={{ background: "#f8fafc", color: "#0f172a", minHeight: "100vh", fontFamily: "'Inter', sans-serif" }}>
@@ -80,16 +66,16 @@ export default function RefundPolicy() {
             boxShadow: "0 2px 8px rgba(0,0,0,0.04)",
           }}
         >
-          <FiArrowLeft /> Back to Home
+          <FiArrowLeft /> {t("pol_back_home")}
         </button>
 
         {/* Policy Quick Switch Tabs */}
         <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "28px" }}>
           {[
-            { label: "Privacy Policy", path: "/privacy-policy", icon: <FiShield /> },
-            { label: "Terms of Service & User Policy", path: "/terms-of-service", icon: <FiFileText /> },
-            { label: "Refund & Cancellation", path: "/refund-policy", icon: <FiDollarSign /> },
-            { label: "Shipping & Delivery", path: "/shipping-policy", icon: <FiTruck /> },
+            { label: t("pol_tab_privacy"), path: "/privacy-policy", icon: <FiShield /> },
+            { label: t("pol_tab_terms"), path: "/terms-of-service", icon: <FiFileText /> },
+            { label: t("pol_tab_refund"), path: "/refund-policy", icon: <FiDollarSign /> },
+            { label: t("pol_tab_shipping"), path: "/shipping-policy", icon: <FiTruck /> },
           ].map((item) => {
             const isActive = item.path === "/refund-policy";
             return (
@@ -123,13 +109,13 @@ export default function RefundPolicy() {
         {/* Header Title */}
         <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: "20px", padding: "36px 40px", marginBottom: "32px", boxShadow: "0 4px 20px rgba(0,0,0,0.03)" }}>
           <div style={{ display: "inline-flex", alignItems: "center", gap: "8px", color: "#2563eb", background: "#eff6ff", padding: "6px 14px", borderRadius: "50px", fontSize: "0.82rem", fontWeight: 700, marginBottom: "16px" }}>
-            <FiDollarSign /> RETURNS, REFUNDS & REPLACEMENTS
+            <FiDollarSign /> {t("rp_badge")}
           </div>
           <h1 style={{ fontSize: "2.4rem", fontWeight: 800, color: "#0f172a", marginBottom: "12px", fontFamily: "'Outfit', sans-serif" }}>
             {title}
           </h1>
           <p style={{ color: "#64748b", fontSize: "0.95rem" }}>
-            Last Updated: {lastUpdated} • Transit Insurance, DOA Replacement, & Cancellation Terms.
+            {t("rp_sub", { date: lastUpdated })}
           </p>
         </div>
 

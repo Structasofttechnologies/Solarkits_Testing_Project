@@ -13,12 +13,15 @@ import {
   FiUserCheck,
   FiX,
 } from "react-icons/fi";
+import { useLanguage } from "../i18n/LanguageContext";
 
 export default function EpcBulkLeadForm({
   formKey = "store_bulk_banner",
   source = "solar-store-bulk-banner",
-  buttonText = "Send Bulk Query",
+  buttonText,
 }) {
+  const { t } = useLanguage();
+  const resolvedButtonText = buttonText || t("eblf_btn_default");
   const navigate = useNavigate();
   const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
@@ -77,24 +80,22 @@ export default function EpcBulkLeadForm({
     setErrorMsg("");
 
     if (!formData.name.trim()) {
-      setErrorMsg("Please enter your contractor or EPC company name.");
+      setErrorMsg(t("eblf_err_name"));
       return;
     }
     const cleanPhone = formData.phone.replace(/\D/g, "");
     if (!cleanPhone || cleanPhone.length < 10) {
-      setErrorMsg("Please enter a valid 10-digit mobile number.");
+      setErrorMsg(t("eblf_err_phone"));
       return;
     }
     if (!formData.state_name) {
-      setErrorMsg("Please select your state from the dropdown.");
+      setErrorMsg(t("eblf_err_state"));
       return;
     }
 
     const cleanGst = (formData.gstin || "").trim().toUpperCase();
     if (cleanGst && cleanGst.length > 0 && cleanGst.length !== 15) {
-      setErrorMsg(
-        "If providing a GSTIN, it must be 15 characters (e.g. 24AAAAA0000A1Z5), or leave this field blank."
-      );
+      setErrorMsg(t("eblf_err_gstin"));
       return;
     }
 
@@ -172,7 +173,7 @@ export default function EpcBulkLeadForm({
           quantity: "",
         });
       } else {
-        setErrorMsg(res.data?.message || "Failed to submit inquiry.");
+        setErrorMsg(res.data?.message || t("eblf_err_submit"));
       }
     } catch (err) {
       console.error("Lead submission error:", err);
@@ -188,14 +189,14 @@ export default function EpcBulkLeadForm({
           reason: respData.reason || "lead_exists",
           message:
             respData.message ||
-            "Your account or inquiry already exists in our system.",
+            t("eblf_err_dup_fallback"),
         });
-        setErrorMsg(respData.message || "Duplicate lead / account exists.");
+        setErrorMsg(respData.message || t("eblf_err_dup_short"));
       } else {
         const msg =
           respData?.message ||
           err.message ||
-          "Failed to submit inquiry. Please ensure server is running.";
+          t("eblf_err_server");
         setErrorMsg(msg);
       }
     } finally {
@@ -219,43 +220,42 @@ export default function EpcBulkLeadForm({
               </div>
               <div>
                 <h4 className="font-bold text-lg text-emerald-300">
-                  Bulk Inquiry Received!
+                  {t("eblf_succ_title")}
                 </h4>
                 <p className="mt-1 text-xs text-white/85 leading-relaxed">
-                  Thank you,{" "}
-                  <span className="font-semibold text-white">{successData.name}</span>!
-                  Your bulk request for{" "}
+                  {t("eblf_succ_thank_you")}
+                  <span className="font-semibold text-white">{successData.name}</span>
+                  {t("eblf_succ_logged_for")}
                   <span className="font-semibold text-white">
                     {successData.state_name}
                   </span>{" "}
                   {successData.gst_number && (
                     <>
-                      with GSTIN{" "}
+                      {t("eblf_succ_with_gstin")}
                       <span className="font-mono font-semibold text-white">
                         {successData.gst_number}
                       </span>{" "}
                     </>
                   )}
-                  has been logged under ID{" "}
+                  {t("eblf_succ_logged_id")}
                   <span className="font-mono font-bold text-accent">
                     {successData.lead_id}
                   </span>
                   .
                 </p>
                 <p className="mt-2 text-[11px] text-white/70">
-                  Our Regional Business Development Executive (BDE) will contact you
-                  shortly on{" "}
+                  {t("eblf_succ_bde_contact")}
                   <span className="font-mono text-white font-medium">
                     +91 {successData.phone}
-                  </span>{" "}
-                  with wholesale pricing &amp; kit availability.
+                  </span>
+                  {t("eblf_succ_pricing_avail")}
                 </p>
                 <button
                   type="button"
                   onClick={() => setSuccessData(null)}
                   className="mt-3.5 inline-flex items-center gap-1.5 text-xs font-semibold text-accent hover:underline cursor-pointer"
                 >
-                  Done <FiArrowRight />
+                  {t("eblf_done")} <FiArrowRight />
                 </button>
               </div>
             </div>
@@ -275,21 +275,21 @@ export default function EpcBulkLeadForm({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
                 <label className="block text-[11px] font-semibold uppercase tracking-wider text-white/70 mb-1">
-                  Contractor / EPC Name *
+                  {t("eblf_lbl_name")}
                 </label>
                 <input
                   type="text"
                   name="name"
                   value={formData.name}
                   onChange={handleInputChange}
-                  placeholder="e.g. Ramesh Patel / Solar Solutions"
+                  placeholder={t("eblf_ph_name")}
                   className="w-full rounded-xl border border-white/25 bg-white px-3.5 py-2.5 text-xs text-navy outline-none placeholder:text-slate-400 focus:ring-2 focus:ring-accent"
                 />
               </div>
 
               <div>
                 <label className="block text-[11px] font-semibold uppercase tracking-wider text-white/70 mb-1">
-                  Mobile Number *
+                  {t("eblf_lbl_phone")}
                 </label>
                 <div className="relative">
                   <span className="absolute left-3 top-2.5 text-xs font-bold text-slate-500">
@@ -301,7 +301,7 @@ export default function EpcBulkLeadForm({
                     maxLength={10}
                     value={formData.phone}
                     onChange={handleInputChange}
-                    placeholder="10-digit number"
+                    placeholder={t("eblf_ph_phone")}
                     className="w-full rounded-xl border border-white/25 bg-white pl-11 pr-3 py-2.5 text-xs text-navy outline-none placeholder:text-slate-400 focus:ring-2 focus:ring-accent"
                   />
                 </div>
@@ -309,7 +309,7 @@ export default function EpcBulkLeadForm({
 
               <div>
                 <label className="block text-[11px] font-semibold uppercase tracking-wider text-white/70 mb-1">
-                  Delivery State *
+                  {t("eblf_lbl_state")}
                 </label>
                 <select
                   name="state_name"
@@ -317,7 +317,7 @@ export default function EpcBulkLeadForm({
                   onChange={handleInputChange}
                   className="w-full rounded-xl border border-white/25 bg-white px-3 py-2.5 text-xs text-navy outline-none focus:ring-2 focus:ring-accent cursor-pointer"
                 >
-                  <option value="">-- Choose State --</option>
+                  <option value="">{t("eblf_opt_state")}</option>
                   {statesList.map((st) => {
                     const name = typeof st === "string" ? st : st.name;
                     return (
@@ -332,10 +332,10 @@ export default function EpcBulkLeadForm({
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
                   <label className="block text-[11px] font-semibold uppercase tracking-wider text-white/90">
-                    GSTIN (15-Digit GST Number)
+                    {t("eblf_lbl_gstin")}
                   </label>
                   <span className="text-[10px] font-bold text-amber-300 normal-case bg-amber-400/20 px-1.5 py-0.5 rounded border border-amber-300/30">
-                    Highly Recommended
+                    {t("eblf_badge_rec")}
                   </span>
                 </div>
                 <input
@@ -344,18 +344,17 @@ export default function EpcBulkLeadForm({
                   maxLength={15}
                   value={formData.gstin}
                   onChange={handleInputChange}
-                  placeholder="e.g. 24AAAAA0000A1Z5 (Optional)"
+                  placeholder={t("eblf_ph_gstin")}
                   className="w-full rounded-xl border border-white/25 bg-white px-3.5 py-2.5 text-xs text-navy outline-none placeholder:text-slate-400 focus:ring-2 focus:ring-accent font-mono uppercase"
                 />
                 <p className="mt-1.5 text-[10px] leading-relaxed text-white/75">
-                  Providing your GSTIN enables instant account verification and direct 5% GST
-                  tax invoice credit (leave blank if you do not have a GSTIN).
+                  {t("eblf_gstin_hint")}
                 </p>
               </div>
 
               <div>
                 <label className="block text-[11px] font-semibold uppercase tracking-wider text-white/70 mb-1">
-                  Select Solar Kit
+                  {t("eblf_lbl_kit")}
                 </label>
                 <select
                   name="kit_name"
@@ -363,7 +362,7 @@ export default function EpcBulkLeadForm({
                   onChange={handleInputChange}
                   className="w-full rounded-xl border border-white/25 bg-white px-3 py-2.5 text-xs text-navy outline-none focus:ring-2 focus:ring-accent cursor-pointer"
                 >
-                  <option value="">-- Choose Solar Kit --</option>
+                  <option value="">{t("eblf_opt_kit")}</option>
                   {Array.from(
                     new Set(kitsList.map((k) => k.kit_type || "Combo Kits"))
                   ).map((groupType) => (
@@ -387,7 +386,7 @@ export default function EpcBulkLeadForm({
 
               <div>
                 <label className="block text-[11px] font-semibold uppercase tracking-wider text-white/70 mb-1">
-                  Quantity Required (Kits)
+                  {t("eblf_lbl_qty")}
                 </label>
                 <input
                   type="number"
@@ -395,7 +394,7 @@ export default function EpcBulkLeadForm({
                   min="1"
                   value={formData.quantity}
                   onChange={handleInputChange}
-                  placeholder="e.g. 5, 10, 25..."
+                  placeholder={t("eblf_ph_qty")}
                   className="w-full rounded-xl border border-white/25 bg-white px-3.5 py-2.5 text-xs text-navy outline-none placeholder:text-slate-400 focus:ring-2 focus:ring-accent"
                 />
               </div>
@@ -403,7 +402,7 @@ export default function EpcBulkLeadForm({
 
             <div className="mt-3.5 flex items-center justify-between gap-3 pt-1 border-t border-white/10">
               <span className="text-[11px] text-white/60 hidden sm:inline">
-                ⚡ Pan-India B2B Dispatch &amp; MNRE Empanelled Kits
+                {t("eblf_footer_note")}
               </span>
               <motion.button
                 type="submit"
@@ -415,11 +414,11 @@ export default function EpcBulkLeadForm({
                 {loading ? (
                   <>
                     <span className="h-3 w-3 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                    Submitting...
+                    {t("eblf_submitting")}
                   </>
                 ) : (
                   <>
-                    {buttonText} <FiSend className="text-xs" />
+                    {resolvedButtonText} <FiSend className="text-xs" />
                   </>
                 )}
               </motion.button>
@@ -436,7 +435,7 @@ export default function EpcBulkLeadForm({
               type="button"
               onClick={() => setAlreadyExistsModal(null)}
               className="absolute right-4 top-4 text-slate-400 hover:text-slate-700 cursor-pointer"
-              aria-label="Close"
+              aria-label={t("eblf_aria_close")}
             >
               <FiX className="text-lg" />
             </button>
@@ -448,8 +447,8 @@ export default function EpcBulkLeadForm({
                 <h4 className="text-base font-extrabold text-slate-900">
                   {alreadyExistsModal.reason === "account_exists" ||
                   alreadyExistsModal.reason === "signup_exists"
-                    ? "Your Account Already Exists!"
-                    : "Lead Already Registered!"}
+                    ? t("eblf_dup_acct_title")
+                    : t("eblf_dup_lead_title")}
                 </h4>
                 <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
                   {alreadyExistsModal.message}
@@ -465,7 +464,7 @@ export default function EpcBulkLeadForm({
                       }}
                       className="px-4 py-2 rounded-xl bg-primary-600 hover:bg-primary-700 text-white text-xs font-bold cursor-pointer"
                     >
-                      Login to Your Account
+                      {t("eblf_login_btn")}
                     </button>
                   )}
                   <button
@@ -473,7 +472,7 @@ export default function EpcBulkLeadForm({
                     onClick={() => setAlreadyExistsModal(null)}
                     className="px-4 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
                   >
-                    Okay, Got It
+                    {t("eblf_ok_btn")}
                   </button>
                 </div>
               </div>

@@ -2,39 +2,43 @@ import { useEffect, useState, useMemo } from "react";
 import Dropdown from "@/Components/Dropdown";
 import Button from "@/Components/Button";
 import { FiChevronDown, FiChevronUp, FiFilter } from "react-icons/fi";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 const options = {
   category: [
-    { text: "All Categories", value: "all" },
-    { text: "Rooftop", value: "rooftop" },
-    { text: "Ground Mounted", value: "ground-mounted" },
+    { text: "All Categories", textKey: "bk_opt_all_cats", value: "all" },
+    { text: "Rooftop", textKey: "bk_opt_rooftop", value: "rooftop" },
+    { text: "Ground Mounted", textKey: "bk_opt_ground", value: "ground-mounted" },
   ],
   subCategory: [
-    { text: "All Sub-Categories", value: "all" },
-    { text: "Residential", value: "residential" },
-    { text: "Commercial", value: "commercial" },
-    { text: "Industrial", value: "industrial" },
+    { text: "All Sub-Categories", textKey: "bk_opt_all_subcats", value: "all" },
+    { text: "Residential", textKey: "bk_opt_res", value: "residential" },
+    { text: "Commercial", textKey: "bk_opt_com", value: "commercial" },
+    { text: "Industrial", textKey: "bk_opt_ind", value: "industrial" },
   ],
   projectType: [
-    { text: "All Project Types", value: "all" },
-    { text: "On-Grid", value: "on-grid" },
-    { text: "Off-Grid", value: "off-grid" },
-    { text: "Hybrid", value: "hybrid" },
+    { text: "All Project Types", textKey: "bk_opt_all_ptypes", value: "all" },
+    { text: "On-Grid", textKey: "bk_opt_ongrid", value: "on-grid" },
+    { text: "Off-Grid", textKey: "bk_opt_offgrid", value: "off-grid" },
+    { text: "Hybrid", textKey: "bk_opt_hybrid", value: "hybrid" },
   ],
   subProjectType: [
-    { text: "All Sub-Project Types", value: "all" },
-    { text: "Residential Net Metering", value: "res-net" },
-    { text: "Commercial Net Metering", value: "com-net" },
+    { text: "All Sub-Project Types", textKey: "bk_opt_all_subptypes", value: "all" },
+    { text: "Residential Net Metering", textKey: "bk_opt_res_net", value: "res-net" },
+    { text: "Commercial Net Metering", textKey: "bk_opt_com_net", value: "com-net" },
   ],
   pricePerKw: [
-    { text: "All Price/kW", value: "all" },
-    { text: "₹0-25,000/kW", value: "0-25000" },
-    { text: "₹25,000-50,000/kW", value: "25000-60000" },
-    { text: "₹50,000-75,000/kW", value: "50000-75000" },
-    { text: "₹75,000-100,000/kW", value: "75000-100000" },
-    { text: "Above ₹100,000/kW", value: "100000+" },
+    { text: "All Price/kW", textKey: "bk_opt_all_price", value: "all" },
+    { text: "₹0-25,000/kW", textKey: "bk_opt_price_0_25", value: "0-25000" },
+    { text: "₹25,000-50,000/kW", textKey: "bk_opt_price_25_50", value: "25000-60000" },
+    { text: "₹50,000-75,000/kW", textKey: "bk_opt_price_50_75", value: "50000-75000" },
+    { text: "₹75,000-100,000/kW", textKey: "bk_opt_price_75_100", value: "75000-100000" },
+    { text: "Above ₹100,000/kW", textKey: "bk_opt_price_100p", value: "100000+" },
   ],
 };
+
+export const localizeOptions = (opts = [], t) =>
+  opts.map((opt) => (opt.textKey ? { ...opt, text: t(opt.textKey) } : opt));
 
 export default function BulkKitFilters({
   bulkKits,
@@ -48,6 +52,7 @@ export default function BulkKitFilters({
   expandedSections = { capacity: true, panel: true, inverter: false, battery: false },
   onToggleSection,
 }) {
+  const { t } = useLanguage();
   const [localSearch, setLocalSearch] = useState(searchTerm);
 
   // Build dynamic options from bulk kits
@@ -182,58 +187,58 @@ export default function BulkKitFilters({
 
     const sysCapSorted = Array.from(systemCapacitiesSet).sort((a, b) => a - b);
     const dynamicSystemCapacities = [
-      { text: "All Capacities", value: "all" },
+      { text: t("bk_all_caps"), value: "all" },
       ...sysCapSorted.map((c) => ({ text: `${c} kW`, value: String(c) }))
     ];
 
     const wattSorted = Array.from(panelWattagesSet).sort((a, b) => a - b);
     const dynamicWatts = [
-      { text: "All Wattages", value: "all" },
+      { text: t("bk_all_watts"), value: "all" },
       ...wattSorted.map((w) => ({ text: `${w}W`, value: String(w) }))
     ];
 
     const warrantySorted = Array.from(panelWarrantiesSet).sort((a, b) => a - b);
     const dynamicPanelWarranties = [
-      { text: "All Warranties", value: "all" },
-      ...warrantySorted.map((w) => ({ text: `${w} Years`, value: String(w) }))
+      { text: t("bk_all_war"), value: "all" },
+      ...warrantySorted.map((w) => ({ text: t("bk_years_unit", { val: w }), value: String(w) }))
     ];
 
     const panelEffSorted = Array.from(panelEfficienciesSet).sort((a, b) => a - b);
     const dynamicPanelEfficiencies = [
-      { text: "All Efficiency", value: "all" },
+      { text: t("bk_all_eff"), value: "all" },
       ...panelEffSorted.map((e) => ({ text: `${e}%`, value: String(e) }))
     ];
 
     const capSorted = Array.from(inverterCapacitiesSet).sort((a, b) => a - b);
     const dynamicInverterCapacities = [
-      { text: "All Capacities", value: "all" },
+      { text: t("bk_all_caps"), value: "all" },
       ...capSorted.map((c) => ({ text: `${c} kW`, value: String(c) }))
     ];
 
     const invWarrantySorted = Array.from(inverterWarrantiesSet).sort((a, b) => a - b);
     const dynamicInverterWarranties = [
-      { text: "All Warranties", value: "all" },
-      ...invWarrantySorted.map((w) => ({ text: `${w} Years`, value: String(w) }))
+      { text: t("bk_all_war"), value: "all" },
+      ...invWarrantySorted.map((w) => ({ text: t("bk_years_unit", { val: w }), value: String(w) }))
     ];
 
     const invEffSorted = Array.from(inverterEfficienciesSet).sort((a, b) => a - b);
     const dynamicInverterEfficiencies = [
-      { text: "All Efficiency", value: "all" },
+      { text: t("bk_all_eff"), value: "all" },
       ...invEffSorted.map((e) => ({ text: `${e}%`, value: String(e) }))
     ];
 
     return {
       systemCapacities: dynamicSystemCapacities,
-      panelTechnologies: [{ text: "All Technologies", value: "all" }, ...makeUnique(panelTechnologies)],
+      panelTechnologies: [{ text: t("bk_all_tech"), value: "all" }, ...makeUnique(panelTechnologies)],
       panelWattages: dynamicWatts,
       panelWarranties: dynamicPanelWarranties,
       panelEfficiencies: dynamicPanelEfficiencies,
-      inverterTypes: [{ text: "All Types", value: "all" }, ...makeUnique(inverterTypes)],
+      inverterTypes: [{ text: t("bk_all_types"), value: "all" }, ...makeUnique(inverterTypes)],
       inverterCapacities: dynamicInverterCapacities,
       inverterWarranties: dynamicInverterWarranties,
       inverterEfficiencies: dynamicInverterEfficiencies,
     };
-  }, [bulkKits]);
+  }, [bulkKits, t]);
 
   // Calculate active filters count for each section
   const getActiveFiltersCount = useMemo(() => {
@@ -264,30 +269,30 @@ export default function BulkKitFilters({
 
   const filterSections = [
     {
-      title: "Capacity",
+      title: t("bk_sec_cap"),
       key: "capacity",
       filters: [
-        { label: "System Capacity (kW)", key: "capacityKW", options: dynamicOptions.systemCapacities },
+        { label: t("bk_lbl_syscap"), key: "capacityKW", options: dynamicOptions.systemCapacities },
       ],
     },
     {
-      title: "Solar Panel",
+      title: t("bk_sec_panel"),
       key: "panel",
       filters: [
-        { label: "Technology", key: "panelTechnology", options: dynamicOptions.panelTechnologies },
-        { label: "Watt per Panel", key: "panelWattage", options: dynamicOptions.panelWattages },
-        { label: "Panel Warranty", key: "panelWarranty", options: dynamicOptions.panelWarranties },
-        { label: "Efficiency", key: "panelEfficiency", options: dynamicOptions.panelEfficiencies },
+        { label: t("bk_lbl_tech"), key: "panelTechnology", options: dynamicOptions.panelTechnologies },
+        { label: t("bk_lbl_watt_panel"), key: "panelWattage", options: dynamicOptions.panelWattages },
+        { label: t("bk_lbl_panel_war"), key: "panelWarranty", options: dynamicOptions.panelWarranties },
+        { label: t("bk_lbl_eff"), key: "panelEfficiency", options: dynamicOptions.panelEfficiencies },
       ],
     },
     {
-      title: "Inverter",
+      title: t("bk_sec_inv"),
       key: "inverter",
       filters: [
-        { label: "Type", key: "inverterType", options: dynamicOptions.inverterTypes },
-        { label: "Capacity", key: "inverterCapacity", options: dynamicOptions.inverterCapacities },
-        { label: "Warranty", key: "inverterWarranty", options: dynamicOptions.inverterWarranties },
-        { label: "Efficiency", key: "inverterEfficiency", options: dynamicOptions.inverterEfficiencies },
+        { label: t("bk_lbl_type"), key: "inverterType", options: dynamicOptions.inverterTypes },
+        { label: t("bk_lbl_cap"), key: "inverterCapacity", options: dynamicOptions.inverterCapacities },
+        { label: t("bk_lbl_war"), key: "inverterWarranty", options: dynamicOptions.inverterWarranties },
+        { label: t("bk_lbl_eff"), key: "inverterEfficiency", options: dynamicOptions.inverterEfficiencies },
       ],
     },
   ];
@@ -357,7 +362,7 @@ export default function BulkKitFilters({
           <div className="flex items-center justify-between mb-3">
             <span className="text-sm font-medium text-text-primary dark:text-info flex items-center gap-2">
               <FiFilter className="text-primary dark:text-info" />
-              Total Active Filters
+              {t("bk_total_active_flt")}
             </span>
             <span className="bg-gradient-to-r from-primary to-primary-end text-white rounded-full w-6 h-6 text-xs flex items-center justify-center font-bold">
               {Object.values(getActiveFiltersCount).reduce((sum, count) => sum + count, 0)}
@@ -369,7 +374,7 @@ export default function BulkKitFilters({
             size="md"
             fullWidth
           >
-            Clear All Product Filters
+            {t("bk_clear_all_prod_flt")}
           </Button>
         </div>
       )}

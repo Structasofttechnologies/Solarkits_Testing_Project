@@ -27,6 +27,7 @@ import {
 } from "@/features/slice";
 import Button from "../Button";
 import IconButton from "../IconButton";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 const DEFAULT_KIT_IMAGE = null;
 
@@ -59,11 +60,12 @@ export default function KitProductCard({
   viewMode = "grid"
 }) {
   const dispatch = useDispatch();
+  const { t } = useLanguage();
   const cart = useSelector((state) => state.slice.cart);
   const liveStock = useSelector(selectLiveStock);
   const { isAuthenticated } = useSelector((state) => state.auth_slice);
   const selectedDistrict = useSelector((state) => state.slice.selectedDistrict);
-  const districtName = selectedDistrict?.name || "Local Warehouse";
+  const districtName = selectedDistrict?.name || t("kpc_local_wh");
 
   const [selectedVariantIndex, setSelectedVariantIndex] = useState(0);
   const [showDatasheetModal, setShowDatasheetModal] = useState(false);
@@ -144,7 +146,7 @@ export default function KitProductCard({
           {/* Capacity kW Pill */}
           <span className="inline-flex items-center gap-1 bg-primary text-white text-[10px] sm:text-[11px] font-extrabold px-2 sm:px-2.5 py-0.5 rounded-full shadow-xs">
             <FiZap size={11} />
-            <span>{kit.capacityKW} kW Kit</span>
+            <span>{t("kpc_kw_kit", { kw: kit.capacityKW })}</span>
           </span>
 
           {/* Application Badge */}
@@ -156,7 +158,7 @@ export default function KitProductCard({
           {kit.is_govt_tender && (
             <span className="inline-flex items-center gap-1 text-[9px] sm:text-[10px] font-black bg-gradient-to-r from-blue-700 to-indigo-800 text-white px-2 py-0.5 rounded-md shadow-2xs uppercase tracking-wider">
               <FaLandmark size={8} className="text-amber-300" />
-              <span>{kit.govt_tender_badge || "Govt. Tender"}</span>
+              <span>{kit.govt_tender_badge || t("kpc_govt_tender")}</span>
             </span>
           )}
 
@@ -168,11 +170,11 @@ export default function KitProductCard({
                 e.stopPropagation();
                 setShowDatasheetModal(true);
               }}
-              title="View Manufacturer Datasheets"
+              title={t("kpc_view_ds_title")}
               className="inline-flex items-center gap-1 text-[9px] sm:text-[10px] font-bold bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/20 px-1.5 sm:px-2 py-0.5 rounded-md hover:bg-red-500/20 transition-colors"
             >
               <FiFileText size={10} />
-              <span>Datasheets</span>
+              <span>{t("kpc_datasheets")}</span>
             </button>
           )}
         </div>
@@ -189,7 +191,7 @@ export default function KitProductCard({
               onChange={() => onToggleCompare(kit)}
               className="rounded text-primary focus:ring-primary h-3 w-3"
             />
-            <span className="hidden sm:inline">Compare</span>
+            <span className="hidden sm:inline">{t("kpc_compare")}</span>
           </label>
         )}
       </div>
@@ -222,13 +224,13 @@ export default function KitProductCard({
           className="absolute bottom-3 inset-x-8 py-2 bg-slate-900/85 hover:bg-slate-950 text-white text-xs font-bold rounded-xl backdrop-blur-sm opacity-0 group-hover:opacity-100 transition-all duration-200 flex items-center justify-center gap-1.5 shadow-lg"
         >
           <FiEye size={14} />
-          <span>Quick View</span>
+          <span>{t("kpc_quick_view")}</span>
         </button>
 
         {/* Discount Badge */}
         {discountPercent > 0 && (
           <div className="absolute top-2 left-2 bg-secondary text-white text-[10px] font-black px-2 py-0.5 rounded-lg shadow-sm">
-            Save {discountPercent}%
+            {t("kpc_save_pct", { pct: discountPercent })}
           </div>
         )}
       </div>
@@ -239,7 +241,7 @@ export default function KitProductCard({
           {/* Kit Brand & Name */}
           <div className="mb-1.5">
             <span className="text-[10px] uppercase font-extrabold text-primary tracking-wider">
-              {brandLabel ? `${brandLabel} Solar Kit` : "Complete Solar System"}
+              {brandLabel ? t("kpc_brand_kit", { brand: brandLabel }) : t("kpc_complete_sys")}
             </span>
             <h3
               onClick={() => onQuickView && onQuickView(kit, selectedVariantIndex)}
@@ -252,26 +254,26 @@ export default function KitProductCard({
 
           {/* Suitable for use case */}
           <p className="text-xs text-text-secondary line-clamp-1 mb-3">
-            Suitable for: <span className="font-semibold text-text-primary">{usageLabel}</span>
+            {t("kpc_suitable_for")} <span className="font-semibold text-text-primary">{usageLabel}</span>
           </p>
 
           {/* "What's Included" Thumbnails Preview Strip */}
           <div className="bg-slate-50 dark:bg-slate-800/40 p-2 rounded-xl border border-border mb-3.5">
             <p className="text-[10px] font-bold text-text-secondary uppercase tracking-wider mb-1 flex items-center gap-1">
-              <FiCheck className="text-emerald-500" /> What's Included in Kit:
+              <FiCheck className="text-emerald-500" /> {t("kpc_whats_incl")}
             </p>
             <div className="flex items-center gap-2 text-[10px] font-medium text-text-primary flex-wrap">
               <span className="inline-flex items-center gap-1 bg-surface px-1.5 py-0.5 rounded border border-border">
                 <FaSolarPanel className="text-primary" size={10} />
-                {kit.panel?.wattPerPanel ? `${kit.panel.wattPerPanel}W Panels` : "PV Panels"}
+                {kit.panel?.wattPerPanel ? t("kpc_watt_panels", { watt: kit.panel.wattPerPanel }) : t("kpc_pv_panels")}
               </span>
               <span className="inline-flex items-center gap-1 bg-surface px-1.5 py-0.5 rounded border border-border">
                 <FaBolt className="text-amber-500" size={10} />
-                {safeString(kit.inverter?.type) ? `${safeString(kit.inverter?.type)} Inverter` : "Solar Inverter"}
+                {safeString(kit.inverter?.type) ? t("kpc_inv_type", { type: safeString(kit.inverter?.type) }) : t("kpc_solar_inv")}
               </span>
               <span className="inline-flex items-center gap-1 bg-surface px-1.5 py-0.5 rounded border border-border">
                 <FiShield className="text-emerald-600" size={10} />
-                Mounting & Safety Box
+                {t("kpc_mount_safety")}
               </span>
             </div>
           </div>
@@ -280,7 +282,7 @@ export default function KitProductCard({
           {variants.length > 1 && (
             <div className="mb-3.5">
               <div className="flex items-center justify-between text-[10px] font-bold text-text-secondary mb-1">
-                <span>Select Quality Tier:</span>
+                <span>{t("kpc_sel_tier")}</span>
                 <span className="text-primary font-extrabold">{safeString(currentVariant.productTier)}</span>
               </div>
               <div className="grid grid-cols-3 gap-1.5">
@@ -310,7 +312,7 @@ export default function KitProductCard({
         <div className="border-t border-border pt-3 mt-auto">
           <div className="flex items-baseline justify-between mb-1">
             <div>
-              <span className="text-[10px] text-text-muted font-bold uppercase tracking-wider block">Special Price</span>
+              <span className="text-[10px] text-text-muted font-bold uppercase tracking-wider block">{t("kpc_spec_price")}</span>
               <div className="flex items-baseline gap-2">
                 <span className="text-lg font-black text-text-primary">
                   ₹{currentVariant.ourPrice ? currentVariant.ourPrice.toLocaleString("en-IN") : "N/A"}
@@ -331,14 +333,14 @@ export default function KitProductCard({
                   : "bg-red-500/10 text-red-600 border border-red-500/20"
               }`}
             >
-              {inStock ? "In Stock" : "Out of Stock"}
+              {inStock ? t("kpc_in_stock") : t("kpc_out_stock")}
             </span>
           </div>
 
           {/* GST info */}
           {gstAmount > 0 && (
             <p className="text-[10px] text-emerald-600 font-semibold mb-3">
-              Includes ₹{gstAmount.toLocaleString("en-IN")} GST @ {gstRate}%
+              {t("kpc_incl_gst", { amt: gstAmount.toLocaleString("en-IN"), rate: gstRate })}
             </p>
           )}
 
@@ -351,19 +353,19 @@ export default function KitProductCard({
                   size="sm"
                   onClick={handleDecreaseQty}
                   className="text-white hover:bg-white/20 h-7 w-7 rounded-lg"
-                  aria-label="Decrease quantity"
+                  aria-label={t("kpc_dec_aria")}
                 >
                   <FiMinus size={12} />
                 </IconButton>
                 <span className="text-xs font-bold px-2">
-                  {cartItem.qty} in Cart
+                  {t("kpc_in_cart_cnt", { qty: cartItem.qty })}
                 </span>
                 <IconButton
                   variant="ghost"
                   size="sm"
                   onClick={handleIncreaseQty}
                   className="text-white hover:bg-white/20 h-7 w-7 rounded-lg"
-                  aria-label="Increase quantity"
+                  aria-label={t("kpc_inc_aria")}
                 >
                   <FiPlus size={12} />
                 </IconButton>
@@ -378,7 +380,7 @@ export default function KitProductCard({
                 leftIcon={<FiShoppingCart size={15} />}
                 className="font-bold rounded-xl shadow-xs"
               >
-                Add to Cart
+                {t("kpc_add_cart")}
               </Button>
             )}
 
@@ -387,9 +389,9 @@ export default function KitProductCard({
               size="md"
               onClick={() => onQuickView && onQuickView(kit, selectedVariantIndex)}
               className="px-3 rounded-xl font-bold"
-              title="View Complete Kit Inclusions & Specs"
+              title={t("kpc_details_title")}
             >
-              Details
+              {t("kpc_details")}
             </Button>
 
             {hasDatasheets && (
@@ -401,7 +403,7 @@ export default function KitProductCard({
                   setShowDatasheetModal(true);
                 }}
                 className="px-2.5 rounded-xl font-bold text-text-secondary hover:text-red-600 hover:bg-red-500/10 border border-border/60"
-                title="View Technical Datasheets"
+                title={t("kpc_tech_ds_title")}
               >
                 <FiFileText size={15} />
               </Button>

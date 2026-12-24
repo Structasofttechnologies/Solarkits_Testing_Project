@@ -5,6 +5,13 @@ import phase3cEn from './phase3c/en.js';
 import phase3dEn from './phase3d/en.js';
 import phase3eEn from './phase3e/en.js';
 import phase3fEn from './phase3f/en.js';
+import phase4aEn from './phase4a/en.js';
+import phase4bEn from './phase4b/en.js';
+import phase4cEn from './phase4c/en.js';
+import phase4dEn from './phase4d/en.js';
+import phase4eEn from './phase4e/en.js';
+import phase4fEn from './phase4f/en.js';
+import phase4gEn from './phase4g/en.js';
 
 const en = {
   choose_language_title: 'Choose Your Preferred Language',
@@ -352,6 +359,13 @@ const en = {
   ...phase3dEn,
   ...phase3eEn,
   ...phase3fEn,
+  ...phase4aEn,
+  ...phase4bEn,
+  ...phase4cEn,
+  ...phase4dEn,
+  ...phase4eEn,
+  ...phase4fEn,
+  ...phase4gEn,
 };
 
 export default en;

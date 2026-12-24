@@ -29,6 +29,7 @@ import {
 import { useTheme } from "@/hooks/useTheme";
 import logo from "@/assets/images/logo.png";
 import IconButton from "../IconButton";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 export default function StoreHeader({
   onOpenMobileMenu,
@@ -36,6 +37,7 @@ export default function StoreHeader({
   onOpenCompare,
   onOpenExpertHelp
 }) {
+  const { t } = useLanguage();
   const navigate = useNavigate();
   const location = useLocation();
   const dispatch = useDispatch();
@@ -105,10 +107,10 @@ export default function StoreHeader({
       sessionStorage.removeItem("user");
       sessionStorage.removeItem("access_token");
       sessionStorage.removeItem("refresh_token");
-      dispatch(setAlert({ type: "success", message: "Logged out successfully" }));
+      dispatch(setAlert({ type: "success", message: t("sh_logout_ok") }));
       navigate("/auth/login");
     } catch (err) {
-      dispatch(setAlert({ type: "error", message: "Logout failed. Please try again." }));
+      dispatch(setAlert({ type: "error", message: t("sh_logout_err") }));
     }
   };
 
@@ -125,17 +127,17 @@ export default function StoreHeader({
                 size="md"
                 onClick={onOpenMobileMenu}
                 className="lg:hidden text-text-primary hover:bg-surface-hover p-1.5 sm:p-2 rounded-xl"
-                aria-label="Open Mobile Menu"
+                aria-label={t("sh_menu_aria")}
               >
                 <FiMenu size={22} />
               </IconButton>
             )}
 
             {/* Official SOLARKITS Logo */}
-            <Link to="/" className="flex items-center group py-0.5 shrink-0" title="SOLARKITS - A Solar Marketplace">
+            <Link to="/" className="flex items-center group py-0.5 shrink-0" title={t("sh_logo_title")}>
               <img
                 src={logo}
-                alt="SOLARKITS - A Solar Marketplace"
+                alt={t("sh_logo_title")}
                 className="h-7 sm:h-8 md:h-10 w-auto object-contain transition-transform duration-200 group-hover:scale-102"
               />
             </Link>
@@ -152,7 +154,7 @@ export default function StoreHeader({
                   setShowSearchSuggestions(true);
                 }}
                 onFocus={() => setShowSearchSuggestions(true)}
-                placeholder="Search by kit size (e.g. 3kW, 5kW), application, or technology..."
+                placeholder={t("sh_search_ph")}
                 className="w-full pl-10 pr-24 py-2 sm:py-2.5 bg-surface-hover hover:bg-slate-100/80 dark:hover:bg-slate-800/80 border border-border focus:border-primary focus:ring-2 focus:ring-primary/20 rounded-full text-xs sm:text-sm text-text-primary placeholder:text-text-muted outline-none transition-all"
               />
               <FiSearch
@@ -172,7 +174,7 @@ export default function StoreHeader({
                 type="submit"
                 className="absolute right-1 top-1 bottom-1 px-4 bg-primary hover:bg-primary-hover text-white text-xs font-bold rounded-full shadow-xs transition-all flex items-center gap-1 cursor-pointer"
               >
-                <span>Search</span>
+                <span>{t("sh_search_btn")}</span>
               </button>
             </form>
 
@@ -182,7 +184,7 @@ export default function StoreHeader({
                 {filteredSuggestions.length > 0 ? (
                   <div className="py-2">
                     <div className="px-4 py-1 text-[10px] uppercase font-bold text-text-muted tracking-wider">
-                      Recommended Solar Kits
+                      {t("sh_rec_kits")}
                     </div>
                     {filteredSuggestions.map((kit) => (
                       <Link
@@ -212,13 +214,13 @@ export default function StoreHeader({
                         onClick={handleSearchSubmit}
                         className="text-xs text-primary font-bold hover:underline"
                       >
-                        View all results for "{searchQuery}" →
+                        {t("sh_view_all_res", { query: searchQuery })}
                       </button>
                     </div>
                   </div>
                 ) : (
                   <div className="p-4 text-center text-xs text-text-secondary">
-                    No complete solar kits found matching "{searchQuery}".
+                    {t("sh_no_search_res", { query: searchQuery })}
                   </div>
                 )}
               </div>
@@ -232,10 +234,10 @@ export default function StoreHeader({
             <Link
               to="/store-locator"
               className="relative hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-text-secondary hover:text-primary hover:bg-primary-soft transition-colors"
-              title="Find Nearby SolarKit Store"
+              title={t("sh_find_store_title")}
             >
               <FiMapPin size={16} className="text-secondary" />
-              <span className="hidden lg:inline">Find Store</span>
+              <span className="hidden lg:inline">{t("sh_find_store")}</span>
             </Link>
 
             {/* Compare Kits trigger (Desktop) */}
@@ -243,10 +245,10 @@ export default function StoreHeader({
               <button
                 onClick={onOpenCompare}
                 className="relative hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-text-secondary hover:text-primary hover:bg-primary-soft transition-colors cursor-pointer"
-                title="Compare Solar Kits"
+                title={t("sh_compare_title")}
               >
                 <FiLayers size={16} className="text-primary" />
-                <span className="hidden lg:inline">Compare</span>
+                <span className="hidden lg:inline">{t("sh_compare")}</span>
                 {compareCount > 0 && (
                   <span className="bg-secondary text-white text-[10px] font-bold rounded-full w-4 h-4 flex items-center justify-center">
                     {compareCount}
@@ -262,7 +264,7 @@ export default function StoreHeader({
               size="md"
               onClick={toggleTheme}
               className="text-text-secondary hover:text-primary hover:bg-surface-hover transition-colors"
-              title={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
+              title={isDark ? t("sh_theme_light") : t("sh_theme_dark")}
             >
               {isDark ? <FiSun className="text-amber-400" size={18} /> : <FiMoon size={18} />}
             </IconButton>
@@ -278,7 +280,7 @@ export default function StoreHeader({
                   }
                 }}
                 className="relative flex items-center justify-center p-2 rounded-xl text-text-primary hover:bg-primary-soft transition-colors group cursor-pointer"
-                aria-label="View Shopping Cart"
+                aria-label={t("sh_view_cart_aria")}
               >
                 <FiShoppingCart size={21} className="text-text-primary group-hover:text-primary transition-colors" />
                 {totalCartItems > 0 && (
@@ -295,7 +297,7 @@ export default function StoreHeader({
                     <div className="flex items-center gap-2">
                       <FiShoppingCart className="text-primary" size={17} />
                       <span className="font-bold text-sm text-text-primary">
-                        Your Cart ({totalCartItems} {totalCartItems === 1 ? "Kit" : "Kits"})
+                        {t("sh_your_cart", { count: totalCartItems, unit: totalCartItems === 1 ? t("sh_kit_s") : t("sh_kit_p") })}
                       </span>
                     </div>
                     <Link
@@ -303,21 +305,21 @@ export default function StoreHeader({
                       onClick={() => setShowCartDropdown(false)}
                       className="text-xs text-primary font-bold hover:underline"
                     >
-                      View Full Cart
+                      {t("sh_view_full_cart")}
                     </Link>
                   </div>
 
                   {cart.length === 0 ? (
                     <div className="p-8 text-center">
                       <FiShoppingCart className="text-text-muted mx-auto mb-2 opacity-40" size={36} />
-                      <p className="text-sm font-semibold text-text-primary">Your cart is empty</p>
-                      <p className="text-xs text-text-muted mt-1">Explore our complete solar power kits to get started</p>
+                      <p className="text-sm font-semibold text-text-primary">{t("sh_cart_empty")}</p>
+                      <p className="text-xs text-text-muted mt-1">{t("sh_cart_empty_sub")}</p>
                       <Link
                         to="/shop"
                         onClick={() => setShowCartDropdown(false)}
                         className="inline-flex items-center justify-center font-medium rounded-lg transition-all duration-300 px-3 py-1.5 text-xs btn-primary mt-4"
                       >
-                        Explore Solar Kits
+                        {t("sh_explore_kits")}
                       </Link>
                     </div>
                   ) : (
@@ -338,7 +340,7 @@ export default function StoreHeader({
                                 <span className="text-[10px] bg-primary-soft text-primary font-bold px-1.5 py-0.5 rounded">
                                   {item.productTier}
                                 </span>
-                                <span className="text-[10px] text-text-secondary">Qty: {item.qty}</span>
+                                <span className="text-[10px] text-text-secondary">{t("sh_qty_colon", { qty: item.qty })}</span>
                               </div>
                               <p className="text-xs font-bold text-primary mt-1">
                                 ₹{(item.ourPrice * item.qty).toLocaleString("en-IN")}
@@ -347,7 +349,7 @@ export default function StoreHeader({
                             <button
                               onClick={() => dispatch(removeFromCart(item.cartItemId))}
                               className="text-text-muted hover:text-danger p-1 opacity-0 group-hover:opacity-100 transition-opacity"
-                              title="Remove"
+                              title={t("sh_remove")}
                             >
                               <FiTrash2 size={14} />
                             </button>
@@ -357,7 +359,7 @@ export default function StoreHeader({
 
                       <div className="p-4 bg-surface-hover border-t border-border space-y-3">
                         <div className="flex justify-between items-center text-sm font-bold">
-                          <span className="text-text-secondary">Subtotal (Incl. GST):</span>
+                          <span className="text-text-secondary">{t("sh_subtotal_gst")}</span>
                           <span className="text-primary text-base font-extrabold">
                             ₹{cartTotalAmount.toLocaleString("en-IN")}
                           </span>
@@ -368,14 +370,14 @@ export default function StoreHeader({
                             onClick={() => setShowCartDropdown(false)}
                             className="inline-flex items-center justify-center font-medium rounded-lg transition-all duration-300 px-4 py-2 text-sm bg-surface-hover hover:bg-surface text-text-primary border-1 border-border w-full"
                           >
-                            View Cart
+                            {t("sh_view_cart")}
                           </Link>
                           <Link
                             to="/checkout"
                             onClick={() => setShowCartDropdown(false)}
                             className="inline-flex items-center justify-center font-medium rounded-lg transition-all duration-300 px-4 py-2 text-sm btn-primary w-full"
                           >
-                            <span className="relative z-10">Checkout</span>
+                            <span className="relative z-10">{t("sh_checkout")}</span>
                             <span className="ml-2"><FiChevronRight size={14} /></span>
                           </Link>
                         </div>
@@ -400,7 +402,7 @@ export default function StoreHeader({
                   />
                   <div className="hidden md:block text-left">
                     <p className="text-xs font-bold text-text-primary truncate max-w-[120px]">{user.name}</p>
-                    <p className="text-[10px] text-text-muted">Account</p>
+                    <p className="text-[10px] text-text-muted">{t("sh_account")}</p>
                   </div>
                 </button>
 
@@ -418,7 +420,7 @@ export default function StoreHeader({
                           className="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-text-secondary hover:text-primary hover:bg-primary-soft transition-colors"
                         >
                           <MdShoppingBag size={16} className="text-primary" />
-                          <span>My Orders & Tracking</span>
+                          <span>{t("sh_my_orders")}</span>
                         </Link>
                       </li>
                       <li>
@@ -428,7 +430,7 @@ export default function StoreHeader({
                           className="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-text-secondary hover:text-primary hover:bg-primary-soft transition-colors"
                         >
                           <FiUser size={16} className="text-primary" />
-                          <span>Account Settings</span>
+                          <span>{t("sh_acc_settings")}</span>
                         </Link>
                       </li>
                       <li>
@@ -438,7 +440,7 @@ export default function StoreHeader({
                           className="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-text-secondary hover:text-primary hover:bg-primary-soft transition-colors"
                         >
                           <FiLayers size={16} className="text-primary" />
-                          <span>Saved Comparisons</span>
+                          <span>{t("sh_saved_comp")}</span>
                         </Link>
                       </li>
                     </ul>
@@ -448,7 +450,7 @@ export default function StoreHeader({
                         className="w-full flex items-center gap-2.5 px-4 py-2 text-xs font-bold text-danger hover:bg-danger-soft transition-colors"
                       >
                         <MdLogout size={16} />
-                        <span>Sign Out</span>
+                        <span>{t("sh_sign_out")}</span>
                       </button>
                     </div>
                   </div>
@@ -460,7 +462,7 @@ export default function StoreHeader({
                 className="inline-flex items-center justify-center transition-all duration-300 btn-primary font-bold rounded-xl text-xs py-1.5 px-3"
               >
                 <span className="mr-2"><MdLogin size={15} /></span>
-                <span className="relative z-10">Sign In</span>
+                <span className="relative z-10">{t("sh_sign_in")}</span>
               </Link>
             )}
 
@@ -478,7 +480,7 @@ export default function StoreHeader({
                 setShowSearchSuggestions(true);
               }}
               onFocus={() => setShowSearchSuggestions(true)}
-              placeholder="Search solar kits (e.g. 3kW, 5kW, On-Grid)..."
+              placeholder={t("sh_search_mob_ph")}
               className="w-full pl-9 pr-20 py-2 bg-surface-hover hover:bg-slate-100 dark:hover:bg-slate-800 border border-border focus:border-primary focus:ring-2 focus:ring-primary/20 rounded-xl text-xs text-text-primary placeholder:text-text-muted outline-none transition-all"
             />
             <FiSearch
@@ -498,7 +500,7 @@ export default function StoreHeader({
               type="submit"
               className="absolute right-1 top-1 bottom-1 px-3 bg-primary hover:bg-primary-hover text-white text-[11px] font-bold rounded-lg shadow-xs transition-all flex items-center cursor-pointer"
             >
-              <span>Search</span>
+              <span>{t("sh_search_btn")}</span>
             </button>
           </form>
 
@@ -508,7 +510,7 @@ export default function StoreHeader({
               {filteredSuggestions.length > 0 ? (
                 <div className="py-1.5">
                   <div className="px-3 py-1 text-[9px] uppercase font-bold text-text-muted tracking-wider">
-                    Recommended Solar Kits
+                    {t("sh_rec_kits")}
                   </div>
                   {filteredSuggestions.map((kit) => (
                     <Link
@@ -538,13 +540,13 @@ export default function StoreHeader({
                       onClick={handleSearchSubmit}
                       className="text-xs text-primary font-bold hover:underline"
                     >
-                      View all results for "{searchQuery}" →
+                      {t("sh_view_all_res", { query: searchQuery })}
                     </button>
                   </div>
                 </div>
               ) : (
                 <div className="p-3 text-center text-xs text-text-secondary">
-                  No complete solar kits found matching "{searchQuery}".
+                  {t("sh_no_search_res", { query: searchQuery })}
                 </div>
               )}
             </div>

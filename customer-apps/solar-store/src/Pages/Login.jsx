@@ -25,6 +25,7 @@ import { setAlert } from "../features/alert.slice";
 import { setUser } from "../features/auth.slice";
 import { setSelectedLocation } from "../features/slice";
 import Seo from "../Components/Seo";
+import { useLanguage } from "../i18n/LanguageContext";
 
 // Configure axios defaults for cookie-based auth
 axios.defaults.withCredentials = true;
@@ -35,6 +36,7 @@ const isLocalhost =
   window.location.hostname === "127.0.0.1";
 
 export default function Login() {
+  const { t } = useLanguage();
   const navigate = useNavigate();
   const dispatch = useDispatch();
   const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
@@ -183,7 +185,7 @@ export default function Login() {
     dispatch(
       setAlert({
         type: "success",
-        message: data.message || "Login successful! Welcome to SolarKits EPC Portal.",
+        message: data.message || t("login_ok"),
       })
     );
 
@@ -197,11 +199,11 @@ export default function Login() {
 
     const cleanId = identifier.trim();
     if (!cleanId) {
-      setError("Please enter your registered Business Email or Mobile Number.");
+      setError(t("login_err_id"));
       return;
     }
     if (!password) {
-      setError("Please enter your account password.");
+      setError(t("login_err_pwd"));
       return;
     }
 
@@ -226,17 +228,17 @@ export default function Login() {
       if (res.data?.success) {
         handleAuthSuccess(res.data);
       } else {
-        setError(res.data?.message || "Login failed. Please check credentials.");
+        setError(res.data?.message || t("login_err_failed"));
       }
     } catch (err) {
       if (err.name === "CanceledError" || err.code === "ERR_CANCELED") return;
       if (err.code === "ECONNABORTED" || !err.response) {
         setError(
-          "Backend server connection timeout or unreachable. Please verify backend is running on port 5000."
+          t("login_err_timeout")
         );
       } else {
         setError(
-          err.response?.data?.message || "Invalid credentials or account under verification."
+          err.response?.data?.message || t("login_err_invalid")
         );
       }
     } finally {
@@ -252,7 +254,7 @@ export default function Login() {
     const pinStr = pinDigits.join("");
 
     if (pinStr.length !== 4) {
-      setError("Please enter your complete 4-digit Security PIN.");
+      setError(t("login_err_pin_4"));
       const firstEmptyIdx = pinDigits.findIndex((d) => !d);
       pinRefs[firstEmptyIdx === -1 ? 0 : firstEmptyIdx]?.current?.focus();
       return;
@@ -276,18 +278,18 @@ export default function Login() {
       if (res.data?.success) {
         handleAuthSuccess(res.data);
       } else {
-        setError(res.data?.message || "PIN verification failed.");
+        setError(res.data?.message || t("login_err_pin_fail"));
       }
     } catch (err) {
       if (err.name === "CanceledError" || err.code === "ERR_CANCELED") return;
       if (err.code === "ECONNABORTED" || !err.response) {
         setError(
-          "Backend server connection timeout or unreachable. Please verify backend is running on port 5000."
+          t("login_err_timeout")
         );
       } else {
         setError(
           err.response?.data?.message ||
-            "Incorrect 4-digit PIN. If you haven't configured your unique PIN yet, please sign in with password."
+            t("login_err_pin_wrong")
         );
       }
     } finally {
@@ -356,10 +358,10 @@ export default function Login() {
     } catch (err) {
       if (err.code === "ECONNABORTED" || !err.response) {
         setError(
-          "Backend server connection timeout or unreachable. Please verify backend is running on port 5000."
+          t("login_err_timeout")
         );
       } else {
-        setError(err.response?.data?.message || "Direct Login failed.");
+        setError(err.response?.data?.message || t("login_err_direct"));
       }
     } finally {
       setLoading(false);
@@ -374,7 +376,7 @@ export default function Login() {
       dispatch(
         setAlert({
           type: "error",
-          message: "Please enter your registered Email or 10-digit Mobile number",
+          message: t("login_err_otp_id"),
         })
       );
       return;
@@ -393,11 +395,11 @@ export default function Login() {
         dispatch(
           setAlert({
             type: "success",
-            title: "OTP Sent",
+            title: t("login_otp_sent_title"),
             message:
               res.data.message ||
-              `OTP sent to registered email ${res.data.masked_email || ""}`,
-            hint: "Can't find the email OTP in your Inbox? Your OTP email may also go to your Spam / Junk folder — please check there as well.",
+              t("login_otp_sent_msg", { email: res.data.masked_email || "" }),
+            hint: t("login_otp_hint"),
             duration: 8000,
           })
         );
@@ -408,7 +410,7 @@ export default function Login() {
           type: "error",
           message:
             err.response?.data?.message ||
-            "Failed to send OTP. Please check your registered Email or Mobile.",
+            t("login_otp_send_err"),
         })
       );
     } finally {
@@ -423,7 +425,7 @@ export default function Login() {
       dispatch(
         setAlert({
           type: "error",
-          message: "Please enter your Email or 10-digit Mobile number",
+          message: t("login_err_id_req"),
         })
       );
       return;
@@ -432,7 +434,7 @@ export default function Login() {
       dispatch(
         setAlert({
           type: "error",
-          message: "Please enter the OTP sent to your registered email",
+          message: t("login_err_otp_req"),
         })
       );
       return;
@@ -441,14 +443,14 @@ export default function Login() {
       dispatch(
         setAlert({
           type: "error",
-          message: "PIN must be exactly 4 numeric digits (e.g. 1234)",
+          message: t("login_err_pin_digits"),
         })
       );
       return;
     }
     if (resetPinData.pin.trim() !== resetPinData.confirmPin.trim()) {
       dispatch(
-        setAlert({ type: "error", message: "PIN and Confirm PIN do not match" })
+        setAlert({ type: "error", message: t("login_err_pin_match") })
       );
       return;
     }
@@ -467,7 +469,7 @@ export default function Login() {
             type: "success",
             message:
               res.data.message ||
-              "Unique 4-Digit PIN reset successfully! You can now log in directly using this PIN.",
+              t("login_pin_reset_ok"),
           })
         );
         setIdentifier(resetPinData.identifier.trim());
@@ -482,7 +484,7 @@ export default function Login() {
       dispatch(
         setAlert({
           type: "error",
-          message: err.response?.data?.message || "Failed to set PIN",
+          message: err.response?.data?.message || t("login_pin_reset_err"),
         })
       );
     } finally {
@@ -531,10 +533,10 @@ export default function Login() {
           </div>
           <div>
             <h1 className="text-xl sm:text-[22px] font-extrabold text-slate-900 leading-tight">
-              EPC Business Portal
+              {t("login_title")}
             </h1>
             <p className="text-[11px] font-medium text-slate-500 mt-0.5 leading-tight">
-              Sign in to manage your solar projects, wholesale orders &amp; kits
+              {t("login_subtitle")}
             </p>
           </div>
         </div>
@@ -557,7 +559,7 @@ export default function Login() {
               size={13}
               className={authMode === "password" ? "text-blue-600" : ""}
             />
-            <span>Password Login</span>
+            <span>{t("login_tab_pwd")}</span>
           </button>
 
           <button
@@ -576,7 +578,7 @@ export default function Login() {
               size={13}
               className={authMode === "pin" ? "text-amber-300" : "text-amber-500"}
             />
-            <span>Quick 4-Digit PIN</span>
+            <span>{t("login_tab_pin")}</span>
           </button>
         </div>
 
@@ -598,7 +600,7 @@ export default function Login() {
             {/* Email / Mobile */}
             <div>
               <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1">
-                REGISTERED BUSINESS EMAIL / MOBILE
+                {t("login_id_lbl")}
               </label>
               <div className="relative">
                 <FiMail
@@ -608,7 +610,7 @@ export default function Login() {
                 <input
                   type="text"
                   required
-                  placeholder="epc@example.com or mobile"
+                  placeholder={t("login_id_ph")}
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
                   className="w-full pl-9 pr-3.5 py-2 rounded-xl text-xs sm:text-sm bg-slate-50 border border-slate-200 text-slate-900 transition-all outline-none focus:border-blue-700 focus:bg-white"
@@ -619,7 +621,7 @@ export default function Login() {
             {/* Password */}
             <div>
               <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1">
-                Password
+                {t("login_pwd_lbl")}
               </label>
               <div className="relative">
                 <FiLock
@@ -653,7 +655,7 @@ export default function Login() {
                   onChange={(e) => setRememberId(e.target.checked)}
                   className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                 />
-                <span>Remember my ID</span>
+                <span>{t("login_remember_id")}</span>
               </label>
 
               <button
@@ -662,7 +664,7 @@ export default function Login() {
                 className="font-bold text-blue-700 hover:underline cursor-pointer flex items-center gap-1 text-[11px]"
               >
                 <FiZap size={11} className="text-amber-500" />
-                Login with 4-Digit PIN
+                {t("login_with_pin")}
               </button>
             </div>
 
@@ -675,7 +677,7 @@ export default function Login() {
               {loading ? (
                 <FiLoader className="animate-spin" size={16} />
               ) : (
-                "Sign In with Password"
+                t("login_signin_pwd")
               )}
             </button>
           </form>
@@ -688,7 +690,7 @@ export default function Login() {
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700">
-                  ENTER 4-DIGIT SECURITY PIN
+                  {t("login_enter_pin_lbl")}
                 </label>
                 <button
                   type="button"
@@ -697,11 +699,11 @@ export default function Login() {
                 >
                   {showPin ? (
                     <>
-                      <FiEyeOff size={12} /> Hide Digits
+                      <FiEyeOff size={12} /> {t("login_hide_digits")}
                     </>
                   ) : (
                     <>
-                      <FiEye size={12} /> Show Digits
+                      <FiEye size={12} /> {t("login_show_digits")}
                     </>
                   )}
                 </button>
@@ -734,7 +736,7 @@ export default function Login() {
                   onChange={(e) => setRememberId(e.target.checked)}
                   className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                 />
-                <span>Remember on this device</span>
+                <span>{t("login_remember_device")}</span>
               </label>
 
               <button
@@ -748,7 +750,7 @@ export default function Login() {
                 }}
                 className="font-bold text-blue-700 hover:underline cursor-pointer text-[11px]"
               >
-                First time user? Set PIN / Forgot PIN
+                {t("login_first_time_pin")}
               </button>
             </div>
 
@@ -763,7 +765,7 @@ export default function Login() {
               ) : (
                 <>
                   <FiZap className="text-amber-400" size={15} />
-                  <span>Instant PIN Sign In</span>
+                  <span>{t("login_instant_pin")}</span>
                 </>
               )}
             </button>
@@ -832,12 +834,12 @@ export default function Login() {
         )}
 
         <div className="text-center pt-0.5 text-[11px] font-medium text-slate-500">
-          Don't have an EPC Partner Account?{" "}
+          {t("login_no_account")}{" "}
           <Link
             to="/auth/signup"
             className="font-bold hover:underline underline-offset-2 text-[#253880]"
           >
-            Apply Now
+            {t("login_apply_now")}
           </Link>
         </div>
       </motion.div>
@@ -849,12 +851,12 @@ export default function Login() {
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
-                  Set / Reset Unique 4-Digit PIN
+                  {t("login_modal_title")}
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
                   {resetPinStep === "identifier"
-                    ? "Enter registered details to receive an Email OTP via Brevo"
-                    : "Enter OTP code sent to your email to authorize new PIN"}
+                    ? t("login_modal_sub1")
+                    : t("login_modal_sub2")}
                 </p>
               </div>
               <button
@@ -875,11 +877,11 @@ export default function Login() {
               <form onSubmit={handleSendResetPinOtp} className="mt-4 space-y-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Registered Email or 10-Digit Mobile Number
+                    {t("login_modal_id_lbl")}
                   </label>
                   <input
                     type="text"
-                    placeholder="e.g. ravi.s@sunnovative.com or 7777939842"
+                    placeholder={t("login_modal_id_ph")}
                     value={resetPinData.identifier}
                     onChange={(e) =>
                       setResetPinData((prev) => ({
@@ -891,7 +893,7 @@ export default function Login() {
                     required
                   />
                   <p className="text-[11px] text-slate-500 mt-1.5 flex items-center gap-1">
-                    <span className="text-blue-600 font-bold">ℹ</span> An OTP code will be sent to your registered email address via Brevo.
+                    <span className="text-blue-600 font-bold">ℹ</span> {t("login_modal_otp_info")}
                   </p>
                 </div>
 
@@ -904,7 +906,7 @@ export default function Login() {
                     }}
                     className="text-blue-700 font-bold hover:underline cursor-pointer"
                   >
-                    Or Sign In Using Password →
+                    {t("login_or_pwd")}
                   </button>
                 </div>
 
@@ -914,7 +916,7 @@ export default function Login() {
                     onClick={() => setShowResetPinModal(false)}
                     className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-700 font-semibold text-xs hover:bg-slate-50 cursor-pointer"
                   >
-                    Cancel
+                    {t("login_cancel")}
                   </button>
                   <button
                     type="submit"
@@ -924,10 +926,10 @@ export default function Login() {
                     {resetOtpLoading ? (
                       <>
                         <FiLoader className="animate-spin" size={14} />
-                        <span>Sending OTP...</span>
+                        <span>{t("login_sending_otp")}</span>
                       </>
                     ) : (
-                      "Send OTP to Email →"
+                      t("login_send_otp_btn")
                     )}
                   </button>
                 </div>
@@ -938,9 +940,9 @@ export default function Login() {
                 {/* Email Confirmation Notice */}
                 <div className="p-3 bg-blue-50/80 border border-blue-200 rounded-xl text-xs text-blue-900 flex items-start justify-between gap-2">
                   <div>
-                    <span className="font-bold text-blue-800">OTP Sent via Brevo</span>
+                    <span className="font-bold text-blue-800">{t("login_otp_brevo_title")}</span>
                     <p className="text-[11px] text-blue-700 mt-0.5">
-                      Sent to: <strong>{resetPinMaskedEmail}</strong>
+                      {t("login_sent_to")} <strong>{resetPinMaskedEmail}</strong>
                     </p>
                   </div>
                   <button
@@ -948,7 +950,7 @@ export default function Login() {
                     onClick={() => setResetPinStep("identifier")}
                     className="text-[11px] text-blue-600 font-bold hover:underline cursor-pointer"
                   >
-                    Change
+                    {t("login_change")}
                   </button>
                 </div>
 
@@ -956,7 +958,7 @@ export default function Login() {
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <label className="block text-xs font-semibold text-slate-700">
-                      Enter Verification OTP Code *
+                      {t("login_enter_otp_lbl")}
                     </label>
                     <button
                       type="button"
@@ -964,14 +966,14 @@ export default function Login() {
                       onClick={() => handleSendResetPinOtp()}
                       className="text-[11px] text-blue-600 hover:text-blue-800 font-bold disabled:text-slate-400 cursor-pointer"
                     >
-                      {resetOtpTimer > 0 ? `Resend in ${resetOtpTimer}s` : "Resend OTP"}
+                      {resetOtpTimer > 0 ? t("login_resend_in", { sec: resetOtpTimer }) : t("login_resend_otp")}
                     </button>
                   </div>
                   <input
                     type="text"
                     maxLength={6}
                     inputMode="numeric"
-                    placeholder="Enter 6-digit OTP from email"
+                    placeholder={t("login_otp_ph")}
                     value={resetPinOtp}
                     onChange={(e) => setResetPinOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-900 text-sm font-mono tracking-widest text-center focus:ring-2 focus:ring-blue-600 focus:outline-none"
@@ -982,7 +984,7 @@ export default function Login() {
                 {/* New PIN */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Choose New Unique 4-Digit PIN
+                    {t("login_choose_pin_lbl")}
                   </label>
                   <input
                     type="password"
@@ -1002,7 +1004,7 @@ export default function Login() {
                 {/* Confirm PIN */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Confirm 4-Digit Security PIN
+                    {t("login_confirm_pin_lbl")}
                   </label>
                   <input
                     type="password"
@@ -1025,7 +1027,7 @@ export default function Login() {
                     onClick={() => setResetPinStep("identifier")}
                     className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-700 font-semibold text-xs hover:bg-slate-50 cursor-pointer"
                   >
-                    ← Back
+                    {t("login_back")}
                   </button>
                   <button
                     type="submit"
@@ -1035,10 +1037,10 @@ export default function Login() {
                     {resetPinLoading ? (
                       <>
                         <FiLoader className="animate-spin" size={14} />
-                        <span>Verifying...</span>
+                        <span>{t("login_verifying")}</span>
                       </>
                     ) : (
-                      "Verify OTP & Save PIN"
+                      t("login_verify_save_pin")
                     )}
                   </button>
                 </div>

@@ -19,8 +19,10 @@ import {
 } from "react-icons/fi";
 import { FaSolarPanel } from "react-icons/fa";
 import { setAlert } from "../features/alert.slice";
+import { useLanguage } from "../i18n/LanguageContext";
 
 export default function NewKitIntroductionModal({ isOpen, newKits = [], onClose, onAdded }) {
+  const { t } = useLanguage();
   const navigate = useNavigate();
   const dispatch = useDispatch();
   const { user } = useSelector((state) => state.auth_slice);
@@ -54,7 +56,7 @@ export default function NewKitIntroductionModal({ isOpen, newKits = [], onClose,
         dispatch(
           setAlert({
             type: "success",
-            message: `"${currentKit.name}" has been added to your kit preferences!`
+            message: t("nkit_added_toast", { name: currentKit.name })
           })
         );
         if (onAdded) onAdded(currentKit);
@@ -75,7 +77,7 @@ export default function NewKitIntroductionModal({ isOpen, newKits = [], onClose,
       dispatch(
         setAlert({
           type: "error",
-          message: err.response?.data?.message || "Failed to add kit to preferences."
+          message: err.response?.data?.message || t("nkit_add_err")
         })
       );
     } finally {
@@ -137,10 +139,10 @@ export default function NewKitIntroductionModal({ isOpen, newKits = [], onClose,
           <div className="flex items-center gap-3">
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400 text-slate-950 text-xs font-black uppercase tracking-wider shadow-sm">
               <FiZap className="w-3.5 h-3.5 fill-slate-950" />
-              New Kit Launch
+              {t("nkit_launch_badge")}
             </span>
             <span className="hidden sm:inline-block text-xs text-blue-200 font-semibold">
-              Exclusive wholesale opportunity for registered solar EPCs
+              {t("nkit_launch_sub")}
             </span>
           </div>
 
@@ -170,7 +172,7 @@ export default function NewKitIntroductionModal({ isOpen, newKits = [], onClose,
             <button
               onClick={handleDismiss}
               className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer transition-colors"
-              title="Close"
+              title={t("nkit_close")}
             >
               <FiX className="w-5 h-5" />
             </button>
@@ -185,15 +187,15 @@ export default function NewKitIntroductionModal({ isOpen, newKits = [], onClose,
             <div className="flex items-center gap-2 flex-wrap">
               <span className="px-2.5 py-1 rounded-lg text-xs font-black bg-blue-950 text-blue-300 border border-blue-800 flex items-center gap-1">
                 <FiLayers className="w-3.5 h-3.5" />
-                Industry: {currentKit.industry_name || "Solar PV"}
+                {t("nkit_ind_lbl", { val: currentKit.industry_name || "Solar PV" })}
               </span>
               <span className="px-2.5 py-1 rounded-lg text-xs font-black bg-amber-950 text-amber-300 border border-amber-800 flex items-center gap-1">
                 <FiTag className="w-3.5 h-3.5" />
-                Category: {currentKit.category_name || "Residential Solar"}
+                {t("nkit_cat_lbl", { val: currentKit.category_name || "Residential Solar" })}
               </span>
               <span className="px-2.5 py-1 rounded-lg text-xs font-black bg-purple-950 text-purple-300 border border-purple-800 flex items-center gap-1">
                 <FiTag className="w-3.5 h-3.5" />
-                Sub-Category: {currentKit.subcategory_name || "Individual Home"}
+                {t("nkit_subcat_lbl", { val: currentKit.subcategory_name || "Individual Home" })}
               </span>
             </div>
 
@@ -208,20 +210,20 @@ export default function NewKitIntroductionModal({ isOpen, newKits = [], onClose,
               ) : (
                 <div className="flex flex-col items-center justify-center p-8 text-blue-400">
                   <FaSolarPanel className="w-20 h-20 mb-3" />
-                  <span className="text-xl font-black">{currentKit.capacity || "KW"} kW Kit</span>
+                  <span className="text-xl font-black">{t("nkit_kw_kit", { kw: currentKit.capacity || "KW" })}</span>
                 </div>
               )}
 
               {/* Floating Capacity Ribbon on Image */}
               <div className="absolute top-3 left-3 px-3 py-1.5 rounded-xl bg-slate-900/90 text-white backdrop-blur-md text-xs font-black flex items-center gap-1.5 border border-white/20 shadow-lg">
                 <FiZap className="text-amber-400" />
-                <span>{currentKit.capacity} kW System</span>
+                <span>{t("nkit_kw_sys", { kw: currentKit.capacity })}</span>
               </div>
             </div>
 
             {/* Blueprint / System Type Spec */}
             <div className="bg-slate-900 p-3 rounded-xl border border-slate-800 text-xs text-slate-300 flex items-center justify-between">
-              <span className="font-semibold text-slate-400">System Blueprint:</span>
+              <span className="font-semibold text-slate-400">{t("nkit_blueprint")}</span>
               <span className="font-black text-white truncate max-w-[200px]">
                 {currentKit.blueprint_name || currentKit.name}
               </span>
@@ -237,8 +239,7 @@ export default function NewKitIntroductionModal({ isOpen, newKits = [], onClose,
                   {currentKit.name}
                 </h3>
                 <p className="text-xs sm:text-sm text-slate-300 mt-2 leading-relaxed">
-                  {currentKit.description ||
-                    "Complete pre-engineered solar combo kit including DCR-certified panels, high-efficiency grid-tied inverter, structure, and essential BOS electrical hardware."}
+                  {currentKit.description || t("nkit_default_desc")}
                 </p>
               </div>
 
@@ -246,22 +247,22 @@ export default function NewKitIntroductionModal({ isOpen, newKits = [], onClose,
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 <div className="bg-blue-950/60 p-3.5 rounded-xl border border-blue-800">
                   <span className="text-[10px] font-black text-blue-300 uppercase tracking-wider block">
-                    Capacity
+                    {t("nkit_cap_lbl")}
                   </span>
                   <div className="text-xl font-black text-white mt-0.5">
                     {currentKit.capacity} kW
                   </div>
                   <span className="text-[10px] font-bold text-blue-400">
-                    {currentKit.system_type || "On-Grid / DCR"}
+                    {currentKit.system_type || t("nkit_sys_type")}
                   </span>
                 </div>
 
                 <div className="bg-emerald-950/60 p-3.5 rounded-xl border border-emerald-800">
                   <span className="text-[10px] font-black text-emerald-300 uppercase tracking-wider block">
-                    Wholesale Price
+                    {t("nkit_wh_price")}
                   </span>
                   <div className="text-xl font-black text-white mt-0.5">
-                    {currentKit.selling_price ? `₹${Math.round(Number(currentKit.selling_price)).toLocaleString("en-IN")}` : "On Quotation"}
+                    {currentKit.selling_price ? `₹${Math.round(Number(currentKit.selling_price)).toLocaleString("en-IN")}` : t("nkit_on_quote")}
                   </div>
                   {currentKit.rate_per_kw > 0 && (
                     <span className="text-[10px] font-bold text-emerald-400">
@@ -272,13 +273,13 @@ export default function NewKitIntroductionModal({ isOpen, newKits = [], onClose,
 
                 <div className="bg-amber-950/60 p-3.5 rounded-xl border border-amber-800 col-span-2 sm:col-span-1">
                   <span className="text-[10px] font-black text-amber-300 uppercase tracking-wider block">
-                    PO Order MOQ
+                    {t("nkit_po_moq")}
                   </span>
                   <div className="text-xl font-black text-white mt-0.5">
-                    {currentKit.moq || 200} Kits
+                    {t("nkit_kits_unit", { count: currentKit.moq || 200 })}
                   </div>
                   <span className="text-[10px] font-bold text-amber-400">
-                    Loose MOQ: {currentKit.loose_moq || 25} Kits
+                    {t("nkit_loose_moq", { count: currentKit.loose_moq || 25 })}
                   </span>
                 </div>
               </div>
@@ -288,15 +289,14 @@ export default function NewKitIntroductionModal({ isOpen, newKits = [], onClose,
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-bold text-white flex items-center gap-1.5">
                     <FiAward className="text-amber-400" />
-                    Trial Kits Available:
+                    {t("nkit_trial_avail")}
                   </span>
                   <span className="font-black text-emerald-300 bg-emerald-950 border border-emerald-800 px-2.5 py-0.5 rounded-md text-[11px]">
-                    ✓ Trial Limit: 10x per EPC Buyer
+                    {t("nkit_trial_limit")}
                   </span>
                 </div>
                 <div className="text-xs text-slate-300 leading-relaxed">
-                  Bulk dispatch available directly from Surat / Bhiwandi regional fulfillment warehouses. 
-                  Pre-configured brands include Solarkits, Polycab, L&T, and Reputed Tier-1 ALMM modules.
+                  {t("nkit_dispatch_note")}
                 </div>
               </div>
 
@@ -304,7 +304,7 @@ export default function NewKitIntroductionModal({ isOpen, newKits = [], onClose,
               <div className="bg-blue-950/40 p-3.5 rounded-xl border border-blue-900 text-xs text-slate-200 flex items-start gap-2.5">
                 <FiInfo className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
                 <p className="text-xs leading-relaxed text-slate-200">
-                  <strong className="text-white">Add to preferences:</strong> Saving this kit registers your interest in this category so you receive instant promotional discounts and regional depot allocations first.
+                  <strong className="text-white">{t("nkit_sync_title")}</strong> {t("nkit_sync_desc")}
                 </p>
               </div>
             </div>
@@ -316,7 +316,7 @@ export default function NewKitIntroductionModal({ isOpen, newKits = [], onClose,
                 onClick={handleDismiss}
                 className="w-full sm:w-auto px-4 py-2.5 text-xs font-bold text-slate-400 hover:text-white hover:bg-slate-800 rounded-xl cursor-pointer order-3 sm:order-1 transition-colors text-center"
               >
-                Dismiss / Maybe Later
+                {t("nkit_dismiss")}
               </button>
 
               <div className="w-full sm:w-auto flex flex-col sm:flex-row items-center gap-2.5 order-1 sm:order-2">
@@ -334,17 +334,17 @@ export default function NewKitIntroductionModal({ isOpen, newKits = [], onClose,
                   {adding ? (
                     <>
                       <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                      <span>Adding to Preferences...</span>
+                      <span>{t("nkit_adding")}</span>
                     </>
                   ) : isAdded ? (
                     <>
                       <FiCheck className="w-4 h-4 stroke-[3]" />
-                      <span>Added to Preferences!</span>
+                      <span>{t("nkit_added_btn")}</span>
                     </>
                   ) : (
                     <>
                       <FiPlusCircle className="w-4 h-4" />
-                      <span>Add to preferences</span>
+                      <span>{t("nkit_add_btn")}</span>
                     </>
                   )}
                 </button>
@@ -356,7 +356,7 @@ export default function NewKitIntroductionModal({ isOpen, newKits = [], onClose,
                   className="w-full sm:w-auto px-5 py-3 rounded-xl font-black text-xs bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-white shadow-md shadow-amber-500/30 flex items-center justify-center gap-2 transition-transform active:scale-95 cursor-pointer"
                 >
                   <FiShoppingCart className="w-4 h-4" />
-                  <span>Buy This Kit Now →</span>
+                  <span>{t("nkit_buy_now")}</span>
                 </button>
               </div>
             </div>

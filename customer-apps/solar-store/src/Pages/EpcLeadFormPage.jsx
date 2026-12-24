@@ -2,8 +2,10 @@ import Navbar from "./landingPage/Navbar";
 import EpcBulkLeadForm from "../Components/EpcBulkLeadForm";
 import Seo from "../Components/Seo";
 import { FiLayers, FiShield, FiTruck, FiPhoneCall } from "react-icons/fi";
+import { useLanguage } from "../i18n/LanguageContext";
 
 export default function EpcLeadFormPage() {
+  const { t } = useLanguage();
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col">
       <Seo
@@ -19,29 +21,27 @@ export default function EpcLeadFormPage() {
               <div className="inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1 backdrop-blur-sm">
                 <FiLayers className="text-accent text-xs" />
                 <span className="text-[11px] font-extrabold uppercase tracking-[0.2em]">
-                  EPC Onboarding &amp; Bulk Order
+                  {t("elfp_badge")}
                 </span>
               </div>
               <h1 className="font-heading text-2xl sm:text-3xl font-bold tracking-tight">
-                Fill EPC Onboarding &amp; Bulk Solar Kit Form
+                {t("elfp_title")}
               </h1>
               <p className="text-sm text-white/80 leading-relaxed">
-                Share your contractor details and solar kit requirement. Our regional
-                BDE engineer will connect with verified wholesale pricing &amp; dispatch
-                availability.
+                {t("elfp_desc")}
               </p>
               <div className="space-y-2 pt-2 text-xs text-white/85">
                 <div className="flex items-center gap-2">
                   <FiShield className="text-accent shrink-0" />
-                  <span>Instant GSTIN verification &amp; 5% GST tax invoice credit</span>
+                  <span>{t("elfp_feat_1")}</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <FiTruck className="text-accent shrink-0" />
-                  <span>Pan-India warehouse dispatch &amp; MNRE empanelled kits</span>
+                  <span>{t("elfp_feat_2")}</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <FiPhoneCall className="text-accent shrink-0" />
-                  <span>Dedicated BDE support (+91 77779 39842)</span>
+                  <span>{t("elfp_feat_3")}</span>
                 </div>
               </div>
             </div>
@@ -50,7 +50,7 @@ export default function EpcLeadFormPage() {
               <EpcBulkLeadForm
                 formKey="campaign_fill_form"
                 source="marketing-campaign-lead-form"
-                buttonText="Submit EPC Lead"
+                buttonText={t("elfp_btn")}
               />
             </div>
           </div>

@@ -5,6 +5,13 @@ import phase3cMr from './phase3c/mr.js';
 import phase3dMr from './phase3d/mr.js';
 import phase3eMr from './phase3e/mr.js';
 import phase3fMr from './phase3f/mr.js';
+import phase4aMr from './phase4a/mr.js';
+import phase4bMr from './phase4b/mr.js';
+import phase4cMr from './phase4c/mr.js';
+import phase4dMr from './phase4d/mr.js';
+import phase4eMr from './phase4e/mr.js';
+import phase4fMr from './phase4f/mr.js';
+import phase4gMr from './phase4g/mr.js';
 
 const mr = {
   choose_language_title: 'तुमची पसंतीची भाषा निवडा',
@@ -348,6 +355,13 @@ const mr = {
   ...phase3dMr,
   ...phase3eMr,
   ...phase3fMr,
+  ...phase4aMr,
+  ...phase4bMr,
+  ...phase4cMr,
+  ...phase4dMr,
+  ...phase4eMr,
+  ...phase4fMr,
+  ...phase4gMr,
 };
 
 export default mr;

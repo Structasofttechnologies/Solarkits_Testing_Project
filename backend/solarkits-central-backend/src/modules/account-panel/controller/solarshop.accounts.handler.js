@@ -1508,7 +1508,7 @@ const update_commission_status = async (req, res) => {
         order.cancellation_reason = notes || 'Commission payout failed';
       }
       await order.save();
-      try { require('../../../utils/syncVersion.util').bump(['orders', 'notifications']); } catch {}
+      try { require('../../../utils/syncVersion.util').bump(['orders', 'notifications']); } catch { }
 
       // Check or update ResellerWalletLedger
       if (order.reseller_id && commission_status === 'Paid') {
@@ -2379,7 +2379,7 @@ const verify_epc_order_payment = async (req, res) => {
         action_path: '/po-orders',
         metadata: { order_id: updatedOrder._id, order_number: ordNum, decision, milestone_number },
         sendWhatsapp: true,
-      }).catch(() => {});
+      }).catch(() => { });
     }
 
     return res.status(200).json({
@@ -4103,6 +4103,52 @@ const check_duplicate_utr = async (req, res) => {
 };
 
 /**
+ * Sync linked Warehouse DeliveryOrder.epcs[].payment_second_half.status = 'done'
+ * when a customer's 2nd half / balance (or full) payment is approved.
+ */
+async function syncLinkedDeliveryOrderSecondHalf(order, verifiedBy = 'Admin Approved') {
+  if (!order) return;
+  try {
+    const { DeliveryOrder } = require('../../warehouse-panel/models/company_warehouse_db');
+    if (!DeliveryOrder) return;
+
+    const ordNum = order.order_number || order.po_number || null;
+    const ordIdStr = order._id ? String(order._id) : null;
+    const orClauses = [];
+    if (ordNum) orClauses.push({ order_number: ordNum }, { 'epcs.epc_id': ordNum });
+    if (ordIdStr) orClauses.push({ order_id: ordIdStr }, { 'epcs.epc_id': ordIdStr });
+    if (orClauses.length === 0) return;
+
+    const doOrders = await DeliveryOrder.find({ $or: orClauses });
+    for (const doOrder of doOrders) {
+      if (!Array.isArray(doOrder.epcs) || doOrder.epcs.length === 0) continue;
+      const hasSpecificEpcMatch = doOrder.epcs.some(
+        (e) => (ordIdStr && String(e.epc_id) === ordIdStr) || (ordNum && e.epc_id === ordNum)
+      );
+      let changed = false;
+      doOrder.epcs.forEach((epc) => {
+        const isTarget =
+          (ordIdStr && String(epc.epc_id) === ordIdStr) ||
+          (ordNum && epc.epc_id === ordNum) ||
+          !hasSpecificEpcMatch;
+        if (!isTarget) return;
+        if (!epc.payment_second_half) epc.payment_second_half = {};
+        epc.payment_second_half.status = 'done';
+        epc.payment_second_half.paid_at = epc.payment_second_half.paid_at || new Date();
+        epc.payment_second_half.verified_by = verifiedBy;
+        changed = true;
+      });
+      if (changed) {
+        doOrder.markModified('epcs');
+        await doOrder.save();
+      }
+    }
+  } catch (doSyncErr) {
+    console.warn('[solarshop.accounts] DeliveryOrder 2nd half sync warning:', doSyncErr.message);
+  }
+}
+
+/**
  * Accounts verifies offline payment and submits for Admin approval
  * Supports both EpcOrder and FpoOrder (PO repeat orders)
  */
@@ -4331,6 +4377,9 @@ const accounts_verify_epc_payment = async (req, res) => {
     order.markModified('payment_tracking');
     order.markModified('audit_trail');
     await order.save();
+    if (decision === 'submitted_for_approval' && isOnline && !isFpo && order.payment_status === 'captured') {
+      await syncLinkedDeliveryOrderSecondHalf(order, 'Accounts (Online ICICI Auto-Approved)');
+    }
     return res.status(200).json({
       status: 'success',
       message: decision === 'submitted_for_approval'
@@ -4393,43 +4442,77 @@ const admin_approve_epc_payment = async (req, res) => {
       order.offline_payment.admin_approval_status = 'approved';
       order.offline_payment.verification_status = 'approved';
       order.is_official_order_generated = true;
+      let approvedMilestoneNum = Number(milestone_number) || null;
+      let shouldSyncDeliveryOrder = false;
 
       if (isFpo) {
+        const fpoM2 = order.payment_milestones?.milestones?.find(m => m.milestone_number === 2);
+        const isFpoFullPay = order.pay_full_amount === true || order.payment_milestones?.advance_percentage === 100;
+        const isFpoM2Pending =
+          approvedMilestoneNum === 2 ||
+          order.status === 'FINAL_PAYMENT_SUBMITTED' ||
+          order.payment_milestones?.milestone_verification_status === 'final_payment_pending_verification' ||
+          ['pending_verification', 'submitted_for_approval'].includes(String(fpoM2?.payment_status || '').toLowerCase()) ||
+          order.offline_payment_m2?.verification_status === 'submitted_for_approval';
+        approvedMilestoneNum = isFpoM2Pending ? 2 : 1;
+
         try {
           const { confirmPayment } = require('../../admin-panel/services/franchisee.po.service');
           const updatedPo = await confirmPayment({
             po_id: order._id,
-            payment_reference: order.offline_payment?.utr_number || 'ADMIN_APPROVED',
+            payment_reference: (isFpoM2Pending ? order.offline_payment_m2?.utr_number : null) || order.offline_payment?.utr_number || 'ADMIN_APPROVED',
             admin_id: userId,
-            milestone_number: 1,
-            utr: order.offline_payment?.utr_number,
-            payment_date: order.offline_payment?.payment_date,
-            amount_paid: order.offline_payment?.amount_paid,
+            milestone_number: approvedMilestoneNum,
+            utr: (isFpoM2Pending ? order.offline_payment_m2?.utr_number : null) || order.offline_payment?.utr_number,
+            payment_date: (isFpoM2Pending ? order.offline_payment_m2?.payment_date : null) || order.offline_payment?.payment_date,
+            amount_paid: (isFpoM2Pending ? order.offline_payment_m2?.amount_paid : null) || order.offline_payment?.amount_paid,
             sender_bank_name: order.offline_payment?.sender_bank_name,
-            receipt_url: order.offline_payment?.receipt_url,
+            receipt_url: (isFpoM2Pending ? order.offline_payment_m2?.receipt_url : null) || order.offline_payment?.receipt_url,
             req,
           });
           order = updatedPo || order;
           order.is_official_order_generated = true;
-          order.status = 'CONFIRMED';
-          order.payment_status = 'advance_paid';
           if (!order.order_number && order.po_number) {
             order.order_number = order.po_number;
           }
+          if (approvedMilestoneNum === 2 || isFpoFullPay) {
+            order.status = 'PAID';
+            order.payment_status = 'paid';
+            shouldSyncDeliveryOrder = true;
+          } else {
+            order.status = 'CONFIRMED';
+            order.payment_status = 'advance_paid';
+          }
         } catch (fpoApproveErr) {
           console.warn("Fpo confirmPayment warning:", fpoApproveErr.message);
-          order.status = 'CONFIRMED';
-          order.payment_status = 'advance_paid';
-          if (order.payment_milestones?.milestones?.length > 0) {
-            const m1 = order.payment_milestones.milestones.find(m => m.milestone_number === 1);
-            if (m1) {
-              m1.payment_status = 'verified';
-              m1.verified_at = new Date();
-              m1.verified_by = userId;
+          if (approvedMilestoneNum === 2 || isFpoFullPay) {
+            order.status = 'PAID';
+            order.payment_status = 'paid';
+            shouldSyncDeliveryOrder = true;
+            if (order.payment_milestones?.milestones?.length > 0) {
+              const m2 = order.payment_milestones.milestones.find(m => m.milestone_number === 2);
+              if (m2) {
+                m2.payment_status = 'verified';
+                m2.verified_at = new Date();
+                m2.verified_by = userId;
+              }
+              order.payment_milestones.milestone_verification_status = 'fully_paid';
+              order.markModified('payment_milestones');
             }
-            order.payment_milestones.milestone_verification_status = 'advance_verified';
-            order.payment_milestones.current_milestone_due = 2;
-            order.markModified('payment_milestones');
+          } else {
+            order.status = 'CONFIRMED';
+            order.payment_status = 'advance_paid';
+            if (order.payment_milestones?.milestones?.length > 0) {
+              const m1 = order.payment_milestones.milestones.find(m => m.milestone_number === 1);
+              if (m1) {
+                m1.payment_status = 'verified';
+                m1.verified_at = new Date();
+                m1.verified_by = userId;
+              }
+              order.payment_milestones.milestone_verification_status = 'advance_verified';
+              order.payment_milestones.current_milestone_due = 2;
+              order.markModified('payment_milestones');
+            }
           }
         }
 
@@ -4441,13 +4524,24 @@ const admin_approve_epc_payment = async (req, res) => {
         order.offline_payment.admin_remarks = admin_remarks;
 
         order.payment_tracking = order.payment_tracking || {};
-        order.payment_tracking.customer_payment_status = 'Partially Paid';
-        order.payment_tracking.current_stage = 'production_milestone';
-        order.payment_tracking.stage_entered_at = new Date();
-        order.payment_tracking.delay_signal = 'green';
-        if (order.payment_milestones?.advance_amount) {
-          order.payment_tracking.total_verified_amount = order.payment_milestones.advance_amount;
-          order.payment_tracking.outstanding_amount = order.payment_milestones.remaining_amount;
+        if (approvedMilestoneNum === 2 || isFpoFullPay) {
+          const totalAmt = order.payment_milestones?.total_order_amount || Number(order.total_amount) || ((order.net_payable_paise || order.grand_total_paise || 0) / 100) || 0;
+          order.payment_tracking.customer_payment_status = 'Paid';
+          order.payment_tracking.current_stage = 'delivery_milestone';
+          order.payment_tracking.stage_entered_at = new Date();
+          order.payment_tracking.delay_signal = 'green';
+          order.payment_tracking.total_verified_amount = totalAmt;
+          order.payment_tracking.outstanding_amount = 0;
+          shouldSyncDeliveryOrder = true;
+        } else {
+          order.payment_tracking.customer_payment_status = 'Partially Paid';
+          order.payment_tracking.current_stage = 'production_milestone';
+          order.payment_tracking.stage_entered_at = new Date();
+          order.payment_tracking.delay_signal = 'green';
+          if (order.payment_milestones?.advance_amount) {
+            order.payment_tracking.total_verified_amount = order.payment_milestones.advance_amount;
+            order.payment_tracking.outstanding_amount = order.payment_milestones.remaining_amount;
+          }
         }
       } else {
         if (!order.order_request_id) {
@@ -4465,6 +4559,7 @@ const admin_approve_epc_payment = async (req, res) => {
             targetMilestoneNum = 1;
           }
         }
+        approvedMilestoneNum = targetMilestoneNum || 1;
 
         if (hasMilestones && targetMilestoneNum === 1) {
           const curStatus2 = String(order.order_status || '').toLowerCase();
@@ -4503,6 +4598,7 @@ const admin_approve_epc_payment = async (req, res) => {
           order.payment_tracking.outstanding_amount = order.payment_milestones.remaining_amount;
         } else {
           order.payment_status = 'captured';
+          shouldSyncDeliveryOrder = true;
           if (['pending', 'confirmed', 'processing'].includes(order.order_status)) {
             order.order_status = 'ready_for_dispatch';
           }
@@ -4517,6 +4613,13 @@ const admin_approve_epc_payment = async (req, res) => {
             order.payment_milestones.milestone_verification_status = 'fully_paid';
             order.markModified('payment_milestones');
           }
+          const totalVerifiedAmt = order.payment_milestones?.total_order_amount || ((order.grand_total_paise || 0) / 100) || order.offline_payment?.amount_paid || 0;
+          order.payment_tracking.customer_payment_status = 'Paid';
+          order.payment_tracking.current_stage = 'delivery_milestone';
+          order.payment_tracking.stage_entered_at = new Date();
+          order.payment_tracking.delay_signal = 'green';
+          order.payment_tracking.total_verified_amount = totalVerifiedAmt;
+          order.payment_tracking.outstanding_amount = 0;
         }
       }
 
@@ -4531,13 +4634,18 @@ const admin_approve_epc_payment = async (req, res) => {
           official_order_number: order.order_number || order.po_number,
           order_request_id: order.order_request_id,
           invoice_number: order.invoice?.invoice_number,
-          milestone: 1,
+          milestone: approvedMilestoneNum || 1,
         },
       });
       order.markModified('offline_payment');
       order.markModified('payment_tracking');
       order.markModified('audit_trail');
       await order.save();
+
+      if (shouldSyncDeliveryOrder) {
+        await syncLinkedDeliveryOrderSecondHalf(order, `Admin Approved (${userName})`);
+      }
+      try { require('../../../utils/syncVersion.util').bump(['orders', 'notifications']); } catch {}
     } else if (decision === 'returned') {
       order.offline_payment.admin_approval_status = 'returned';
       order.offline_payment.verification_status = 'returned';
@@ -4602,7 +4710,7 @@ const admin_approve_epc_payment = async (req, res) => {
         action_path: '/po-orders',
         metadata: { order_id: order._id, order_number: ordNum, decision },
         sendWhatsapp: true,
-      }).catch(() => {});
+      }).catch(() => { });
     }
 
     return res.status(200).json({
@@ -5526,6 +5634,8 @@ const record_milestone_two_payment = async (req, res) => {
       order.markModified('follow_up');
       order.markModified('invoice');
       await order.save();
+
+      await syncLinkedDeliveryOrderSecondHalf(order, 'Accounts (Milestone 2 UTR Approved)');
     }
 
     const epcM2TargetId = order?.epc_id || order?.po_origin?.epc_id || null;
@@ -5543,7 +5653,7 @@ const record_milestone_two_payment = async (req, res) => {
         action_path: '/po-orders',
         metadata: { order_id: order._id, order_number: ordNum, utr: cleanUtr, amount_paid: paidAmt, milestone_number: 2 },
         sendWhatsapp: true,
-      }).catch(() => {});
+      }).catch(() => { });
     }
 
     return res.status(200).json({
