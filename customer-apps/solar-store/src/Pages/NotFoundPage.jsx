@@ -9,35 +9,36 @@ import {
   FiSun,
 } from "react-icons/fi";
 import Seo from "../Components/Seo";
-
-const QUICK_LINKS = [
-  {
-    title: "Solar Kits Catalog",
-    desc: "Compare On-Grid, Off-Grid & Hybrid solar kits",
-    to: "/shop",
-    icon: FiShoppingBag,
-  },
-  {
-    title: "Preconfigured Kits",
-    desc: "Ready-to-order B2B solar combo packages",
-    to: "/preconfigured-combo-kit",
-    icon: FiSun,
-  },
-  {
-    title: "Industry Solutions",
-    desc: "Explore sector-wise solar kit brochures",
-    to: "/browse/industry",
-    icon: FiGrid,
-  },
-  {
-    title: "Store Locator",
-    desc: "Find nearby SolarKits hubs & regional stores",
-    to: "/store-locator",
-    icon: FiMapPin,
-  },
-];
+import { useLanguage } from "../i18n/LanguageContext";
 
 export default function NotFoundPage() {
+  const { t } = useLanguage();
+  const QUICK_LINKS = [
+    {
+      title: t("nf_l1_t"),
+      desc: t("nf_l1_d"),
+      to: "/shop",
+      icon: FiShoppingBag,
+    },
+    {
+      title: t("nf_l2_t"),
+      desc: t("nf_l2_d"),
+      to: "/preconfigured-combo-kit",
+      icon: FiSun,
+    },
+    {
+      title: t("nf_l3_t"),
+      desc: t("nf_l3_d"),
+      to: "/browse/industry",
+      icon: FiGrid,
+    },
+    {
+      title: t("nf_l4_t"),
+      desc: t("nf_l4_d"),
+      to: "/store-locator",
+      icon: FiMapPin,
+    },
+  ];
   useEffect(() => {
     window.scrollTo(0, 0);
   }, []);
@@ -54,7 +55,7 @@ export default function NotFoundPage() {
       <div className="w-full max-w-3xl bg-surface rounded-3xl border border-border shadow-lg p-6 sm:p-10 text-center">
         <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-accent-50 border border-accent-200 text-accent-600 text-xs font-extrabold tracking-wider uppercase mb-5">
           <FiSun className="w-4 h-4" />
-          <span>Error 404 • Page Not Found</span>
+          <span>{t("nf_badge")}</span>
         </div>
 
         <div
@@ -69,11 +70,11 @@ export default function NotFoundPage() {
         </div>
 
         <h1 className="text-2xl sm:text-3xl font-extrabold text-text-primary mb-3">
-          Oops! We couldn&apos;t find that store page
+          {t("nf_heading")}
         </h1>
 
         <p className="text-sm sm:text-base text-text-secondary max-w-xl mx-auto leading-relaxed mb-8">
-          The link you followed may be outdated or moved. Use the links below to jump back to our B2B solar kits store.
+          {t("nf_desc")}
         </p>
 
         <div className="flex flex-col sm:flex-row items-center justify-center gap-3 mb-9">
@@ -82,7 +83,7 @@ export default function NotFoundPage() {
             className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl text-sm font-bold text-white bg-primary hover:bg-primary-hover shadow-md transition-all"
           >
             <FiShoppingBag className="w-4 h-4" />
-            <span>Browse Solar Store</span>
+            <span>{t("nf_browse_store")}</span>
             <FiArrowRight className="w-4 h-4" />
           </Link>
 
@@ -91,13 +92,13 @@ export default function NotFoundPage() {
             className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl text-sm font-bold text-white bg-accent hover:bg-accent-500 shadow-md transition-all"
           >
             <FiHome className="w-4 h-4" />
-            <span>Go to Home</span>
+            <span>{t("nf_go_home")}</span>
           </Link>
         </div>
 
         <div className="pt-7 border-t border-border">
           <p className="text-xs font-bold uppercase tracking-wider text-text-muted mb-4">
-            Quick Store Links
+            {t("nf_quick_links")}
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-left">
             {QUICK_LINKS.map((item) => {

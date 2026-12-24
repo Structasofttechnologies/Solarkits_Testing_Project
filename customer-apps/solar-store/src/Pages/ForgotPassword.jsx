@@ -11,10 +11,12 @@ import { setAlert } from"../features/alert.slice";
 import axios from"axios";
 import { useTheme } from"../hooks/useTheme";
 import Seo from "../Components/Seo";
+import { useLanguage } from "../i18n/LanguageContext";
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
 export default function ForgotPassword() {
+  const { t } = useLanguage();
   const { toggleTheme, isDark } = useTheme();
   const navigate = useNavigate();
   const dispatch = useDispatch();
@@ -55,18 +57,18 @@ export default function ForgotPassword() {
 
     if (resetMethod ==="email") {
       if (!formData.email.trim()) {
-        dispatch(setAlert({ type:"error", message:"Email is required" }));
+        dispatch(setAlert({ type:"error", message:t("fp_err_email_req") }));
         hasError = true;
       } else if (!/\S+@\S+\.\S+/.test(formData.email)) {
-        dispatch(setAlert({ type:"error", message:"Please enter a valid email" }));
+        dispatch(setAlert({ type:"error", message:t("fp_err_email_inv") }));
         hasError = true;
       }
     } else {
       if (!formData.phoneNumber.trim()) {
-        dispatch(setAlert({ type:"error", message:"Phone number is required" }));
+        dispatch(setAlert({ type:"error", message:t("fp_err_phone_req") }));
         hasError = true;
       } else if (!/^\d{10}$/.test(formData.phoneNumber.replace(/[\s-]/g, ''))) {
-        dispatch(setAlert({ type:"error", message:"Please enter a valid 10-digit phone number" }));
+        dispatch(setAlert({ type:"error", message:t("fp_err_phone_inv") }));
         hasError = true;
       }
     }
@@ -78,15 +80,15 @@ export default function ForgotPassword() {
     let hasError = false;
 
     if (!formData.newPassword) {
-      dispatch(setAlert({ type:"error", message:"New password is required" }));
+      dispatch(setAlert({ type:"error", message:t("fp_err_pwd_req") }));
       hasError = true;
     } else if (formData.newPassword.length < 8) {
-      dispatch(setAlert({ type:"error", message:"Password must be at least 8 characters" }));
+      dispatch(setAlert({ type:"error", message:t("fp_err_pwd_len") }));
       hasError = true;
     }
 
     if (formData.newPassword !== formData.confirmPassword) {
-      dispatch(setAlert({ type:"error", message:"Passwords do not match" }));
+      dispatch(setAlert({ type:"error", message:t("fp_err_pwd_match") }));
       hasError = true;
     }
 
@@ -118,17 +120,17 @@ export default function ForgotPassword() {
       
       dispatch(setAlert({
         type: "success",
-        title: "OTP Sent",
-        message: `Verification code sent to ${identifier}`,
+        title: t("login_otp_sent_title"),
+        message: t("fp_otp_sent_msg", { target: identifier }),
         ...(resetMethod === "email" ? {
-          hint: "Can't find the email OTP in your Inbox? Your OTP email may also go to your Spam / Junk folder — please check there as well.",
+          hint: t("login_otp_hint"),
           duration: 8000,
         } : {}),
       }));
       
     } catch (error) {
       setLoading(false);
-      const errorMessage = error.response?.data?.message ||"Failed to send verification code. Please try again.";
+      const errorMessage = error.response?.data?.message ||t("fp_otp_send_err");
       dispatch(setAlert({ type:"error", message: errorMessage }));
     }
   };
@@ -137,7 +139,7 @@ export default function ForgotPassword() {
     e?.preventDefault();
 
     if (!formData.otp || formData.otp.length < 6) {
-      dispatch(setAlert({ type:"error", message:"Please enter complete OTP" }));
+      dispatch(setAlert({ type:"error", message:t("fp_otp_incomplete") }));
       return;
     }
 
@@ -157,12 +159,12 @@ export default function ForgotPassword() {
       
       dispatch(setAlert({
         type:"success",
-        message:"OTP verified successfully! You can now reset your password."
+        message:t("fp_otp_ok")
       }));
       
     } catch (error) {
       setLoading(false);
-      const errorMessage = error.response?.data?.message ||"Invalid OTP. Please try again.";
+      const errorMessage = error.response?.data?.message ||t("fp_otp_inv");
       dispatch(setAlert({ type:"error", message: errorMessage }));
     }
   };
@@ -186,14 +188,14 @@ export default function ForgotPassword() {
       
       dispatch(setAlert({
         type:"success",
-        message:"Password reset successfully! Please login with your new password."
+        message:t("fp_reset_ok")
       }));
       
       navigate("/auth/login");
       
     } catch (error) {
       setLoading(false);
-      const errorMessage = error.response?.data?.message ||"Failed to reset password. Please try again.";
+      const errorMessage = error.response?.data?.message ||t("fp_reset_err");
       dispatch(setAlert({ type:"error", message: errorMessage }));
     }
   };
@@ -218,7 +220,7 @@ export default function ForgotPassword() {
     if (!canResend) {
       dispatch(setAlert({
         type:"warning",
-        message:`Please wait ${timer} seconds before resending`
+        message:t("fp_wait_resend", { sec: timer })
       }));
       return;
     }
@@ -244,17 +246,17 @@ export default function ForgotPassword() {
       
       dispatch(setAlert({
         type: "info",
-        title: "OTP Resent",
-        message: `New verification code sent to ${identifier}`,
+        title: t("fp_otp_resent_title"),
+        message: t("fp_otp_resent_msg", { target: identifier }),
         ...(resetMethod === "email" ? {
-          hint: "Can't find the email OTP in your Inbox? Your OTP email may also go to your Spam / Junk folder — please check there as well.",
+          hint: t("login_otp_hint"),
           duration: 8000,
         } : {}),
       }));
       
     } catch (error) {
       setLoading(false);
-      const errorMessage = error.response?.data?.message ||"Failed to resend code. Please try again.";
+      const errorMessage = error.response?.data?.message ||t("fp_otp_resend_err");
       dispatch(setAlert({ type:"error", message: errorMessage }));
     }
   };
@@ -307,14 +309,14 @@ export default function ForgotPassword() {
         <div className="max-w-7xl mx-auto px-4 py-8">
           <div className="text-center">
             <h1 className="text-3xl lg:text-4xl font-bold text-white mb-2">
-              {currentStep === 1 &&"Forgot Password"}
-              {currentStep === 2 &&"Verify OTP"}
-              {currentStep === 3 &&"Create New Password"}
+              {currentStep === 1 && t("fp_h1_step1")}
+              {currentStep === 2 && t("fp_h1_step2")}
+              {currentStep === 3 && t("fp_h1_step3")}
             </h1>
             <p className="text-white/90 text-lg">
-              {currentStep === 1 &&"We'll send you a verification code"}
-              {currentStep === 2 &&`Enter the code sent to ${getIdentifier()}`}
-              {currentStep === 3 &&"Choose a strong password for your account"}
+              {currentStep === 1 && t("fp_sub_step1")}
+              {currentStep === 2 && t("fp_sub_step2", { target: getIdentifier() })}
+              {currentStep === 3 && t("fp_sub_step3")}
             </p>
           </div>
         </div>
@@ -326,7 +328,7 @@ export default function ForgotPassword() {
           <div className="lg:w-1/3">
             <div className="bg-surface rounded-2xl shadow-lg border border-border p-6 sticky top-4">
               <h2 className="text-xl font-bold text-text-primary dark:text-info mb-4">
-                Need Help?
+                {t("fp_need_help")}
               </h2>
 
               <div className="space-y-4">
@@ -335,8 +337,8 @@ export default function ForgotPassword() {
                     <FiShield className="text-primary dark:text-info" size={20} />
                   </div>
                   <div>
-                    <h3 className="font-semibold text-text-primary dark:text-info">Secure Recovery</h3>
-                    <p className="text-sm text-text-secondary">Your account security is our top priority</p>
+                    <h3 className="font-semibold text-text-primary dark:text-info">{t("fp_b1_t")}</h3>
+                    <p className="text-sm text-text-secondary">{t("fp_b1_d")}</p>
                   </div>
                 </div>
 
@@ -345,8 +347,8 @@ export default function ForgotPassword() {
                     <FiClock className="text-success" size={20} />
                   </div>
                   <div>
-                    <h3 className="font-semibold text-text-primary dark:text-info">Quick Process</h3>
-                    <p className="text-sm text-text-secondary">Reset your password in minutes</p>
+                    <h3 className="font-semibold text-text-primary dark:text-info">{t("fp_b2_t")}</h3>
+                    <p className="text-sm text-text-secondary">{t("fp_b2_d")}</p>
                   </div>
                 </div>
 
@@ -355,8 +357,8 @@ export default function ForgotPassword() {
                     <FiCheckCircle className="text-warning" size={20} />
                   </div>
                   <div>
-                    <h3 className="font-semibold text-text-primary dark:text-info">24/7 Support</h3>
-                    <p className="text-sm text-text-secondary">Contact us if you need assistance</p>
+                    <h3 className="font-semibold text-text-primary dark:text-info">{t("fp_b3_t")}</h3>
+                    <p className="text-sm text-text-secondary">{t("fp_b3_d")}</p>
                   </div>
                 </div>
               </div>
@@ -364,11 +366,11 @@ export default function ForgotPassword() {
               {/* Progress Steps */}
               <div className="mt-6 p-4 bg-surface-hover rounded-xl border border-border">
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs text-text-secondary">Step {currentStep} of 3</span>
+                  <span className="text-xs text-text-secondary">{t("fp_step_of", { step: currentStep })}</span>
                   <span className="text-xs font-medium text-primary dark:text-info">
-                    {currentStep === 1 &&"Request"}
-                    {currentStep === 2 &&"Verify"}
-                    {currentStep === 3 &&"Reset"}
+                    {currentStep === 1 && t("fp_step_req")}
+                    {currentStep === 2 && t("fp_step_ver")}
+                    {currentStep === 3 && t("fp_step_rst")}
                   </span>
                 </div>
                 <div className="w-full bg-border rounded-full h-1.5">
@@ -382,7 +384,7 @@ export default function ForgotPassword() {
               {/* Help Text */}
               <div className="mt-6 p-4 bg-primary/5 rounded-xl border border-primary/20">
                 <p className="text-xs text-text-secondary">
-                  Having trouble? Contact our support team at{""}
+                  {t("fp_help_trouble")}
                   <a href="mailto:support@solarkits.in" className="text-primary dark:text-info hover:underline">
                     support@solarkits.in
                   </a>
@@ -407,14 +409,14 @@ export default function ForgotPassword() {
                 </IconButton>
                 <div>
                   <h2 className="text-xl font-bold text-text-primary dark:text-info">
-                    {currentStep === 1 &&"Reset Password"}
-                    {currentStep === 2 &&"Enter Verification Code"}
-                    {currentStep === 3 &&"Set New Password"}
+                    {currentStep === 1 && t("fp_fh_step1")}
+                    {currentStep === 2 && t("fp_fh_step2")}
+                    {currentStep === 3 && t("fp_fh_step3")}
                   </h2>
                   <p className="text-sm text-text-secondary">
-                    {currentStep === 1 &&"Choose how you want to reset your password"}
-                    {currentStep === 2 &&`We've sent a 6-digit code to your ${resetMethod}`}
-                    {currentStep === 3 &&"Your new password must be different from previous ones"}
+                    {currentStep === 1 && t("fp_fs_step1")}
+                    {currentStep === 2 && (resetMethod === "email" ? t("fp_fs_step2_email") : t("fp_fs_step2_phone"))}
+                    {currentStep === 3 && t("fp_fs_step3")}
                   </p>
                 </div>
               </div>
@@ -429,7 +431,7 @@ export default function ForgotPassword() {
                     {/* Method Toggle */}
                     <div className="mb-6">
                       <label className="block text-text-primary dark:text-info font-medium mb-2">
-                        Reset via
+                        {t("fp_reset_via")}
                       </label>
                       <div className="flex gap-3">
                         <Button
@@ -440,7 +442,7 @@ export default function ForgotPassword() {
                           leftIcon={<FiMail size={16} />}
                           className={`flex-1 ${resetMethod ==="email" ?"" :"border-border"}`}
                         >
-                          Email
+                          {t("fp_via_email")}
                         </Button>
                         <Button
                           type="button"
@@ -450,7 +452,7 @@ export default function ForgotPassword() {
                           leftIcon={<FiPhone size={16} />}
                           className={`flex-1 ${resetMethod ==="phone" ?"" :"border-border"}`}
                         >
-                          Phone
+                          {t("fp_via_phone")}
                         </Button>
                       </div>
                     </div>
@@ -459,8 +461,8 @@ export default function ForgotPassword() {
                     {resetMethod ==="email" ? (
                       <CustomInput
                         name="email"
-                        label="Email Address"
-                        placeholder="Enter your registered email"
+                        label={t("fp_email_lbl")}
+                        placeholder={t("fp_email_ph")}
                         value={formData.email}
                         onChange={handleInputChange}
                         type="email"
@@ -469,8 +471,8 @@ export default function ForgotPassword() {
                     ) : (
                       <CustomInput
                         name="phoneNumber"
-                        label="Phone Number"
-                        placeholder="Enter 10-digit phone number"
+                        label={t("fp_phone_lbl")}
+                        placeholder={t("fp_phone_ph")}
                         value={formData.phoneNumber}
                         onChange={handleInputChange}
                         type="tel"
@@ -489,7 +491,7 @@ export default function ForgotPassword() {
                         fullWidth
                         rightIcon={<FiArrowRight size={18} />}
                       >
-                        Send Reset Code
+                        {t("fp_send_code")}
                       </Button>
                     </div>
                   </div>
@@ -500,7 +502,7 @@ export default function ForgotPassword() {
                     {/* OTP Input */}
                     <div>
                       <label className="block text-text-primary dark:text-info font-medium mb-3">
-                        Enter 6-digit Code
+                        {t("fp_enter_6")}
                       </label>
                       <OTPInput length={6} onChange={handleOTPChange} />
                     </div>
@@ -508,7 +510,7 @@ export default function ForgotPassword() {
                     {/* Resend Timer */}
                     <div className="flex items-center justify-between">
                       <p className="text-sm text-text-secondary">
-                        Didn't receive the code?
+                        {t("fp_didnt_recv")}
                       </p>
                       {canResend ? (
                         <Button
@@ -518,11 +520,11 @@ export default function ForgotPassword() {
                           size="sm"
                           className="text-primary dark:text-info font-medium"
                         >
-                          Resend Code
+                          {t("fp_resend_code")}
                         </Button>
                       ) : (
                         <span className="text-sm text-text-secondary">
-                          Resend in {timer}s
+                          {t("fp_resend_in", { sec: timer })}
                         </span>
                       )}
                     </div>
@@ -537,7 +539,7 @@ export default function ForgotPassword() {
                         fullWidth
                         rightIcon={<FiArrowRight size={18} />}
                       >
-                        Verify Code
+                        {t("fp_verify_code")}
                       </Button>
                     </div>
                   </div>
@@ -549,8 +551,8 @@ export default function ForgotPassword() {
                     <div className="relative">
                       <CustomInput
                         name="newPassword"
-                        label="New Password"
-                        placeholder="Enter new password"
+                        label={t("fp_new_pwd_lbl")}
+                        placeholder={t("fp_new_pwd_ph")}
                         value={formData.newPassword}
                         onChange={handleInputChange}
                         type={showNewPassword ?"text" :"password"}
@@ -569,8 +571,8 @@ export default function ForgotPassword() {
                     <div className="relative">
                       <CustomInput
                         name="confirmPassword"
-                        label="Confirm Password"
-                        placeholder="Re-enter new password"
+                        label={t("fp_conf_pwd_lbl")}
+                        placeholder={t("fp_conf_pwd_ph")}
                         value={formData.confirmPassword}
                         onChange={handleInputChange}
                         type={showConfirmPassword ?"text" :"password"}
@@ -587,23 +589,23 @@ export default function ForgotPassword() {
 
                     {/* Password Strength Indicator */}
                     <div className="bg-surface-hover p-3 rounded-lg border border-border">
-                      <p className="text-xs text-text-secondary mb-2">Password must contain:</p>
+                      <p className="text-xs text-text-secondary mb-2">{t("fp_pwd_must")}</p>
                       <div className="grid grid-cols-2 gap-2">
                         <div className="flex items-center gap-1">
                           <div className={`w-2 h-2 rounded-full ${formData.newPassword.length >= 8 ?"bg-success" :"bg-gray-300"}`}></div>
-                          <span className="text-xs text-text-secondary">8+ characters</span>
+                          <span className="text-xs text-text-secondary">{t("fp_rule_8")}</span>
                         </div>
                         <div className="flex items-center gap-1">
                           <div className={`w-2 h-2 rounded-full ${/[A-Z]/.test(formData.newPassword) ?"bg-success" :"bg-gray-300"}`}></div>
-                          <span className="text-xs text-text-secondary">Uppercase letter</span>
+                          <span className="text-xs text-text-secondary">{t("fp_rule_upper")}</span>
                         </div>
                         <div className="flex items-center gap-1">
                           <div className={`w-2 h-2 rounded-full ${/[0-9]/.test(formData.newPassword) ?"bg-success" :"bg-gray-300"}`}></div>
-                          <span className="text-xs text-text-secondary">Number</span>
+                          <span className="text-xs text-text-secondary">{t("fp_rule_num")}</span>
                         </div>
                         <div className="flex items-center gap-1">
                           <div className={`w-2 h-2 rounded-full ${/[!@#$%^&*]/.test(formData.newPassword) ?"bg-success" :"bg-gray-300"}`}></div>
-                          <span className="text-xs text-text-secondary">Special character</span>
+                          <span className="text-xs text-text-secondary">{t("fp_rule_spec")}</span>
                         </div>
                       </div>
                     </div>
@@ -618,7 +620,7 @@ export default function ForgotPassword() {
                         fullWidth
                         rightIcon={<FiArrowRight size={18} />}
                       >
-                        Reset Password
+                        {t("fp_reset_btn")}
                       </Button>
                     </div>
                   </div>
@@ -626,9 +628,9 @@ export default function ForgotPassword() {
 
                 {/* Back to Login Link */}
                 <p className="mt-6 text-center text-sm text-text-secondary">
-                  Remember your password?{""}
+                  {t("fp_remember_pwd")}
                   <Link to="/auth/login" className="text-primary dark:text-info hover:underline font-medium">
-                    Sign in
+                    {t("fp_sign_in")}
                   </Link>
                 </p>
               </form>

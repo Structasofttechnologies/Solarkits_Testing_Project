@@ -2,7 +2,7 @@ import { useEffect, useState, useMemo, useRef } from "react";
 import { useSelector, useDispatch } from "react-redux";
 import BulkKitCard from "./components/BulkKitCard";
 import SelectedBulkKitCard from "./components/SelectedBulkKitCard";
-import BulkKitFilters, { options } from "./components/BulkKitFilters";
+import BulkKitFilters, { options, localizeOptions } from "./components/BulkKitFilters";
 import Dialog from "@/Components/Dialog";
 import Button from "@/Components/Button";
 import IconButton from "@/Components/IconButton";
@@ -21,8 +21,10 @@ import {
 } from "react-icons/fi";
 import Dropdown from "@/Components/Dropdown";
 import { fetchShopHierarchy } from "../../features/slice";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 export default function BulkKits() {
+    const { t } = useLanguage();
     const dispatch = useDispatch();
     const { bulkKits = [], shopHierarchy = [] } = useSelector((state) => state.slice);
     const [selected, setSelected] = useState(null);
@@ -98,13 +100,13 @@ export default function BulkKits() {
         ).filter(Boolean))];
 
         return [
-            { value: "all", text: "All Combo Kit Types" },
+            { value: "all", text: t("bk_all_combo_types") },
             ...types.map(type => ({
                 value: type.toLowerCase(),
                 text: type
             }))
         ];
-    }, [bulkKits, filters.category, filters.subCategory, filters.systemType, filters.projectRange]);
+    }, [bulkKits, filters.category, filters.subCategory, filters.systemType, filters.projectRange, t]);
 
     const industryTypeOptions = useMemo(() => {
         const list = [];
@@ -126,10 +128,10 @@ export default function BulkKits() {
         });
 
         return [
-            { value: "all", text: "All Industry Types" },
+            { value: "all", text: t("bk_all_ind_types") },
             ...list
         ];
-    }, [shopHierarchy, bulkKits]);
+    }, [shopHierarchy, bulkKits, t]);
 
     const categoryOptions = useMemo(() => {
         const catMap = new Map();
@@ -167,10 +169,10 @@ export default function BulkKits() {
         });
 
         return [
-            { value: "all", text: "All Categories" },
+            { value: "all", text: t("bk_opt_all_cats") },
             ...Array.from(catMap.values())
         ];
-    }, [shopHierarchy, bulkKits, filters.industryType]);
+    }, [shopHierarchy, bulkKits, filters.industryType, t]);
 
     const subCategoryOptions = useMemo(() => {
         const subsMap = new Map();
@@ -224,10 +226,10 @@ export default function BulkKits() {
         });
 
         return [
-            { value: "all", text: "All Sub-Categories" },
+            { value: "all", text: t("bk_opt_all_subcats") },
             ...Array.from(subsMap.values())
         ];
-    }, [shopHierarchy, bulkKits, filters.industryType, filters.category]);
+    }, [shopHierarchy, bulkKits, filters.industryType, filters.category, t]);
 
     const systemTypeOptions = useMemo(() => {
         const typesMap = new Map();
@@ -283,10 +285,10 @@ export default function BulkKits() {
         });
 
         return [
-            { value: "all", text: "All System Types" },
+            { value: "all", text: t("bk_all_sys_types") },
             ...Array.from(typesMap.values())
         ];
-    }, [shopHierarchy, bulkKits, filters.industryType, filters.category, filters.subCategory]);
+    }, [shopHierarchy, bulkKits, filters.industryType, filters.category, filters.subCategory, t]);
 
     const projectRangeOptions = useMemo(() => {
         const rangesMap = new Map();
@@ -358,10 +360,10 @@ export default function BulkKits() {
         const uniqueRanges = Array.from(rangesMap.values()).sort((a, b) => (a.min || 0) - (b.min || 0));
 
         return [
-            { value: "all", text: "All Project Ranges" },
+            { value: "all", text: t("bk_all_proj_ranges") },
             ...uniqueRanges.map(r => ({ value: r.value, text: r.text }))
         ];
-    }, [shopHierarchy, bulkKits, filters.industryType, filters.category, filters.subCategory, filters.systemType]);
+    }, [shopHierarchy, bulkKits, filters.industryType, filters.category, filters.subCategory, filters.systemType, t]);
 
     const getDropdownOptions = (key) => {
         switch (key) {
@@ -778,9 +780,9 @@ export default function BulkKits() {
                     <div className="bg-gradient-to-r from-primary to-primary-end px-4 py-3 rounded-t-2xl">
                         <div className="flex items-center justify-between">
                             <div>
-                                <h3 className="font-bold text-lg text-white">All Filters</h3>
+                                <h3 className="font-bold text-lg text-white">{t("bk_all_filters")}</h3>
                                 <p className="text-sm text-white/80">
-                                    {activeFiltersCount > 0 ? `${activeFiltersCount} active filters` : 'Adjust your search'}
+                                    {activeFiltersCount > 0 ? t("bk_active_flt_cnt", { count: activeFiltersCount }) : t("bk_adjust_search")}
                                 </p>
                             </div>
                             <div className="flex items-center gap-2">
@@ -791,7 +793,7 @@ export default function BulkKits() {
                                         size="sm"
                                         className="text-white hover:bg-white/20"
                                     >
-                                        Clear All
+                                        {t("bk_clear_all")}
                                     </Button>
                                 )}
                                 <IconButton
@@ -816,7 +818,7 @@ export default function BulkKits() {
                                     type="text"
                                     value={searchTerm}
                                     onChange={(e) => setSearchTerm(e.target.value)}
-                                    placeholder="Search bulk kits..."
+                                    placeholder={t("bk_search_bulk_ph")}
                                     className="w-full pl-10 pr-3 py-2.5 text-sm border border-border rounded-xl focus:outline-none focus:ring-2 focus:ring-primary bg-surface-hover"
                                 />
                                 {searchTerm && (
@@ -848,10 +850,10 @@ export default function BulkKits() {
                                     </div>
                                     <div className="flex-1">
                                         <span className={`font-medium ${showInStockOnly ? 'text-primary dark:text-info ' : 'text-text-primary dark:text-info '}`}>
-                                            Show In Stock Only
+                                            {t("bk_show_instock_only")}
                                         </span>
                                         <p className="text-xs text-text-secondary mt-1">
-                                            {inStockKitsCount} of {bulkKits.length} kits available
+                                            {t("bk_avail_count", { inStock: inStockKitsCount, total: bulkKits.length })}
                                         </p>
                                     </div>
                                 </label>
@@ -862,15 +864,15 @@ export default function BulkKits() {
                                 <div className="flex items-center justify-between">
                                     <div className="flex items-center gap-2">
                                         <FiPackage className="text-primary dark:text-info" size={16} />
-                                        <h4 className="font-semibold text-text-primary dark:text-info">Quick Filters</h4>
+                                        <h4 className="font-semibold text-text-primary dark:text-info">{t("bk_quick_flt")}</h4>
                                     </div>
                                     <Button onClick={clearMainFilters} variant="link" size="sm">
-                                        Clear
+                                        {t("bk_clear")}
                                     </Button>
                                 </div>
                                 <div className="grid gap-3">
                                     <Dropdown
-                                        label="Industry Type"
+                                        label={t("bk_lbl_ind_type")}
                                         options={industryTypeOptions}
                                         value={filters.industryType}
                                         onChange={(val) => setFilters((prev) => ({
@@ -884,7 +886,7 @@ export default function BulkKits() {
                                         className="w-full"
                                     />
                                     <Dropdown
-                                        label="Category"
+                                        label={t("bk_lbl_cat")}
                                         options={categoryOptions}
                                         value={filters.category}
                                         onChange={(val) => setFilters((prev) => ({
@@ -897,7 +899,7 @@ export default function BulkKits() {
                                         className="w-full"
                                     />
                                     <Dropdown
-                                        label="Sub Category"
+                                        label={t("bk_lbl_subcat")}
                                         options={subCategoryOptions}
                                         value={filters.subCategory}
                                         disabled={filters.category === "all"}
@@ -910,7 +912,7 @@ export default function BulkKits() {
                                         className="w-full"
                                     />
                                     <Dropdown
-                                        label="System Type"
+                                        label={t("bk_lbl_systype")}
                                         options={systemTypeOptions}
                                         value={filters.systemType}
                                         disabled={filters.category === "all" || filters.subCategory === "all"}
@@ -922,7 +924,7 @@ export default function BulkKits() {
                                         className="w-full"
                                     />
                                     <Dropdown
-                                        label="Project Range"
+                                        label={t("bk_lbl_projrange")}
                                         options={projectRangeOptions}
                                         value={filters.projectRange}
                                         disabled={filters.category === "all" || filters.subCategory === "all" || filters.systemType === "all"}
@@ -940,18 +942,18 @@ export default function BulkKits() {
                                 <div className="flex items-center justify-between">
                                     <div className="flex items-center gap-2">
                                         <FiTrendingUp className="text-primary dark:text-info" size={16} />
-                                        <h4 className="font-semibold text-text-primary dark:text-info">Details Filters</h4>
+                                        <h4 className="font-semibold text-text-primary dark:text-info">{t("bk_details_flt")}</h4>
                                     </div>
                                     <Button onClick={clearSubFilters} variant="link" size="sm">
-                                        Clear
+                                        {t("bk_clear")}
                                     </Button>
                                 </div>
                                 <div className="grid gap-3">
                                     {subFilterKeys.map((key) => (
                                         <Dropdown
                                             key={key}
-                                            label={key === "comboKitType" ? "Combo Kit Type" : key.replace(/([A-Z])/g, " $1").replace(/^./, str => str.toUpperCase())}
-                                            options={key === "comboKitType" ? getDropdownOptions(key) : options[key]}
+                                            label={key === "comboKitType" ? t("bk_lbl_combokittype") : key === "pricePerKw" ? t("bk_lbl_priceperkw") : key.replace(/([A-Z])/g, " $1").replace(/^./, str => str.toUpperCase())}
+                                            options={key === "comboKitType" ? getDropdownOptions(key) : localizeOptions(options[key] || [], t)}
                                             value={filters[key]}
                                             onChange={(val) => setFilters((prev) => ({ ...prev, [key]: val }))}
                                             className="w-full"
@@ -965,10 +967,10 @@ export default function BulkKits() {
                                 <div className="flex items-center justify-between mb-3">
                                     <div className="flex items-center gap-2">
                                         <FiSliders className="text-primary dark:text-info" size={16} />
-                                        <h4 className="font-semibold text-text-primary dark:text-info">Product Filters</h4>
+                                        <h4 className="font-semibold text-text-primary dark:text-info">{t("bk_prod_flt")}</h4>
                                     </div>
                                     <Button onClick={clearProductFilters} variant="link" size="sm">
-                                        Clear All
+                                        {t("bk_clear_all")}
                                     </Button>
                                 </div>
                                 <BulkKitFilters
@@ -988,11 +990,11 @@ export default function BulkKits() {
                     <div className="sticky bottom-0 left-0 right-0 bg-surface border-t border-border p-4">
                         <div className="flex gap-3">
                             <Button onClick={clearAllFilters} variant="secondary" size="lg" fullWidth>
-                                Reset All
+                                {t("bk_reset_all")}
                             </Button>
                             <Button onClick={() => setShowMobileFilters(false)} variant="primary" size="lg" fullWidth>
                                 <span className="flex items-center justify-center gap-2">
-                                    Show Results
+                                    {t("bk_show_results")}
                                     <span className="bg-white/20 text-white rounded-full w-6 h-6 text-xs flex items-center justify-center font-bold">
                                         {finalKits.length}
                                     </span>
@@ -1013,16 +1015,16 @@ export default function BulkKits() {
                     <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                         <div>
                             <h1 className="text-2xl lg:text-3xl font-bold text-white">
-                                Bulk Solar Kits
+                                {t("bk_title")}
                             </h1>
                             <p className="text-sm lg:text-base text-white/80 mt-1">
-                                Browse our large-scale solar kits for commercial & industrial projects
+                                {t("bk_subtitle")}
                             </p>
                         </div>
                         <div className="bg-white/10 backdrop-blur-sm px-4 py-2 rounded-xl border border-white/20">
                             <span className="text-white font-semibold text-sm lg:text-base">
-                                {finalKits.length} of {bulkKits.length} kits
-                                {showInStockOnly && ` (${inStockKitsCount} in stock)`}
+                                {t("bk_kits_of", { shown: finalKits.length, total: bulkKits.length })}
+                                {showInStockOnly && t("bk_in_stock_paren", { count: inStockKitsCount })}
                             </span>
                         </div>
                     </div>
@@ -1040,7 +1042,7 @@ export default function BulkKits() {
                                 type="text"
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
-                                placeholder="Search by kit name, brand, type..."
+                                placeholder={t("bk_search_main_ph")}
                                 className="w-full pl-10 pr-10 py-3 text-sm border border-border rounded-xl focus:outline-none focus:ring-2 focus:ring-primary bg-surface-hover"
                             />
                             {searchTerm && (
@@ -1064,7 +1066,7 @@ export default function BulkKits() {
                                     variant={viewMode === "grid" ? "primary" : "ghost"}
                                     size="sm"
                                     className={`rounded-lg ${viewMode === "grid" ? "shadow-sm" : ""}`}
-                                    title="Grid View"
+                                    title={t("bk_grid_view")}
                                 >
                                     <FiGrid size={18} />
                                 </IconButton>
@@ -1073,7 +1075,7 @@ export default function BulkKits() {
                                     variant={viewMode === "list" ? "primary" : "ghost"}
                                     size="sm"
                                     className={`rounded-lg ${viewMode === "list" ? "shadow-sm" : ""}`}
-                                    title="List View"
+                                    title={t("bk_list_view")}
                                 >
                                     <FiList size={18} />
                                 </IconButton>
@@ -1087,7 +1089,7 @@ export default function BulkKits() {
                                 leftIcon={showInStockOnly ? <FiCheckSquare size={18} /> : <FiSquare size={18} />}
                                 className={showInStockOnly ? "bg-green-50 border-green-200 text-green-700" : ""}
                             >
-                                <span className="flex">In Stock Only
+                                <span className="flex">{t("bk_in_stock_only")}
                                     {showInStockOnly && (
                                         <span className="ml-2 bg-surface text-green-700 rounded-full w-5 h-5 text-xs flex items-center justify-center font-bold">
                                             {inStockKitsCount}
@@ -1099,7 +1101,7 @@ export default function BulkKits() {
                             {/* Reset */}
                             {(activeFiltersCount > 0 || searchTerm) && (
                                 <Button onClick={clearAllFilters} variant="primary" size="md" leftIcon={<FiRefreshCw size={16} />}>
-                                    Reset All
+                                    {t("bk_reset_all")}
                                 </Button>
                             )}
                         </div>
@@ -1133,7 +1135,7 @@ export default function BulkKits() {
                                 leftIcon={showInStockOnly ? <FiCheckSquare size={16} /> : <FiSquare size={16} />}
                                 className={showInStockOnly ? "bg-green-50 border-green-200 text-green-700" : ""}
                             >
-                                In Stock
+                                {t("bk_in_stock")}
                             </Button>
 
                             <Button
@@ -1143,7 +1145,7 @@ export default function BulkKits() {
                                 leftIcon={<FiFilter size={16} />}
                             >
                                 <span className="flex items-center gap-2">
-                                    Filter
+                                    {t("bk_filter")}
                                     {activeFiltersCount > 0 && (
                                         <span className="bg-white/20 text-white rounded-full w-5 h-5 text-xs flex items-center justify-center font-bold">
                                             {activeFiltersCount}
@@ -1161,15 +1163,15 @@ export default function BulkKits() {
                             <div className="flex items-center justify-between mb-3">
                                 <div className="flex items-center gap-2">
                                     <FiPackage className="text-primary dark:text-info" size={18} />
-                                    <h3 className="font-semibold text-text-primary dark:text-info">Quick Filters</h3>
+                                    <h3 className="font-semibold text-text-primary dark:text-info">{t("bk_quick_flt")}</h3>
                                 </div>
                                 <Button onClick={clearMainFilters} variant="link" size="sm">
-                                    Clear Main
+                                    {t("bk_clear_main")}
                                 </Button>
                             </div>
                             <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4">
                                 <Dropdown
-                                    label="Industry Type"
+                                    label={t("bk_lbl_ind_type")}
                                     options={industryTypeOptions}
                                     value={filters.industryType}
                                     onChange={(val) => setFilters((prev) => ({
@@ -1183,7 +1185,7 @@ export default function BulkKits() {
                                     className="w-full"
                                 />
                                 <Dropdown
-                                    label="Category"
+                                    label={t("bk_lbl_cat")}
                                     options={categoryOptions}
                                     value={filters.category}
                                     onChange={(val) => setFilters((prev) => ({
@@ -1196,7 +1198,7 @@ export default function BulkKits() {
                                     className="w-full"
                                 />
                                 <Dropdown
-                                    label="Sub Category"
+                                    label={t("bk_lbl_subcat")}
                                     options={subCategoryOptions}
                                     value={filters.subCategory}
                                     onChange={(val) => setFilters((prev) => ({
@@ -1206,7 +1208,7 @@ export default function BulkKits() {
                                     className="w-full"
                                 />
                                 <Dropdown
-                                    label="System Type"
+                                    label={t("bk_lbl_systype")}
                                     options={systemTypeOptions}
                                     value={filters.systemType}
                                     onChange={(val) => setFilters((prev) => ({
@@ -1216,7 +1218,7 @@ export default function BulkKits() {
                                     className="w-full"
                                 />
                                 <Dropdown
-                                    label="Project Range"
+                                    label={t("bk_lbl_projrange")}
                                     options={projectRangeOptions}
                                     value={filters.projectRange}
                                     onChange={(val) => setFilters((prev) => ({
@@ -1233,18 +1235,18 @@ export default function BulkKits() {
                             <div className="flex items-center justify-between mb-3">
                                 <div className="flex items-center gap-2">
                                     <FiTrendingUp className="text-primary dark:text-info" size={18} />
-                                    <h3 className="font-semibold text-text-primary dark:text-info">Details Filters</h3>
+                                    <h3 className="font-semibold text-text-primary dark:text-info">{t("bk_details_flt")}</h3>
                                 </div>
                                 <Button onClick={clearSubFilters} variant="link" size="sm">
-                                    Clear Details
+                                    {t("bk_clear_details")}
                                 </Button>
                             </div>
                             <div className="grid grid-cols-2 gap-4">
                                 {subFilterKeys.map((key) => (
                                     <Dropdown
                                         key={key}
-                                        label={key === "comboKitType" ? "Combo Kit Type" : key.replace(/([A-Z])/g, " $1").replace(/^./, str => str.toUpperCase())}
-                                        options={key === "comboKitType" ? getDropdownOptions(key) : options[key]}
+                                        label={key === "comboKitType" ? t("bk_lbl_combokittype") : key === "pricePerKw" ? t("bk_lbl_priceperkw") : key.replace(/([A-Z])/g, " $1").replace(/^./, str => str.toUpperCase())}
+                                        options={key === "comboKitType" ? getDropdownOptions(key) : localizeOptions(options[key] || [], t)}
                                         value={filters[key]}
                                         onChange={(val) => setFilters((prev) => ({ ...prev, [key]: val }))}
                                         className="w-full"
@@ -1264,10 +1266,10 @@ export default function BulkKits() {
                                 <div className="flex items-center justify-between">
                                     <div className="flex items-center gap-2">
                                         <FiSliders className="text-white" size={18} />
-                                        <h3 className="font-bold text-white">Product Filters</h3>
+                                        <h3 className="font-bold text-white">{t("bk_prod_flt")}</h3>
                                     </div>
                                     <Button onClick={clearProductFilters} variant="link" size="sm" className="text-white hover:text-white">
-                                        Clear All
+                                        {t("bk_clear_all")}
                                     </Button>
                                 </div>
                             </div>
@@ -1293,20 +1295,20 @@ export default function BulkKits() {
                                 <div className="w-20 h-20 bg-primary/10 rounded-full flex items-center justify-center mx-auto mb-4">
                                     <FiSearch size={32} className="text-primary dark:text-info" />
                                 </div>
-                                <h3 className="text-xl sm:text-2xl font-semibold text-text-primary dark:text-info mb-2">No bulk kits found</h3>
+                                <h3 className="text-xl sm:text-2xl font-semibold text-text-primary dark:text-info mb-2">{t("bk_none_found")}</h3>
                                 <p className="text-text-secondary mb-6 max-w-md mx-auto">
                                     {showInStockOnly
-                                        ? "No in-stock bulk kits match your search criteria. Try adjusting your filters or showing all items."
-                                        : "Try adjusting your search criteria or filters to find more options."
+                                        ? t("bk_none_instock_msg")
+                                        : t("bk_none_msg")
                                     }
                                 </p>
                                 <div className="flex flex-wrap gap-3 justify-center">
                                     <Button onClick={clearAllFilters} variant="primary" size="lg">
-                                        Clear All Filters
+                                        {t("bk_clear_all_flt")}
                                     </Button>
                                     {showInStockOnly && (
                                         <Button onClick={() => setShowInStockOnly(false)} variant="secondary" size="lg">
-                                            Show All Items
+                                            {t("bk_show_all_items")}
                                         </Button>
                                     )}
                                 </div>

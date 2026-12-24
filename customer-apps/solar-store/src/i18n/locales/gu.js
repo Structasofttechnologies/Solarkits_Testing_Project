@@ -5,6 +5,13 @@ import phase3cGu from './phase3c/gu.js';
 import phase3dGu from './phase3d/gu.js';
 import phase3eGu from './phase3e/gu.js';
 import phase3fGu from './phase3f/gu.js';
+import phase4aGu from './phase4a/gu.js';
+import phase4bGu from './phase4b/gu.js';
+import phase4cGu from './phase4c/gu.js';
+import phase4dGu from './phase4d/gu.js';
+import phase4eGu from './phase4e/gu.js';
+import phase4fGu from './phase4f/gu.js';
+import phase4gGu from './phase4g/gu.js';
 
 const gu = {
   choose_language_title: 'તમારી પસંદગીની ભાષા પસંદ કરો',
@@ -348,6 +355,13 @@ const gu = {
   ...phase3dGu,
   ...phase3eGu,
   ...phase3fGu,
+  ...phase4aGu,
+  ...phase4bGu,
+  ...phase4cGu,
+  ...phase4dGu,
+  ...phase4eGu,
+  ...phase4fGu,
+  ...phase4gGu,
 };
 
 export default gu;

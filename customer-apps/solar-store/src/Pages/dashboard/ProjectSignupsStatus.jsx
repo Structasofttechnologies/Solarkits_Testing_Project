@@ -33,8 +33,10 @@ import {
 import DropdownWithSearchInput from "@/Components/DropdownWithSearchInput";
 import CustomInput from "@/Components/CustomInput";
 import Button from "@/Components/Button";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 const ProjectSignupsStatus = () => {
+  const { t } = useLanguage();
   const [fromDate, setFromDate] = useState('2025-01-01');
   const [toDate, setToDate] = useState('2025-12-31');
   const [selectedCategory, setSelectedCategory] = useState('All');
@@ -51,45 +53,45 @@ const ProjectSignupsStatus = () => {
   const statsData = [
     {
       id: 1,
-      title: 'Total Leads',
+      title: t('ps_st_leads'),
       value: 15,
-      subtitle: 'This month',
+      subtitle: t('ps_st_leads_sub'),
       percentage: 75,
       icon: <FaBuilding />,
       color: 'blue',
     },
     {
       id: 2,
-      title: 'Project Quote',
+      title: t('ps_st_quote'),
       value: 8,
-      subtitle: 'Generated',
+      subtitle: t('ps_st_quote_sub'),
       percentage: 60,
       icon: <FaFileAlt />,
       color: 'purple',
     },
     {
       id: 3,
-      title: 'Project Signup',
+      title: t('ps_st_signup'),
       value: 4,
-      subtitle: 'Completed',
+      subtitle: t('ps_st_signup_sub'),
       percentage: 45,
       icon: <FaCheckCircle />,
       color: 'green',
     },
     {
       id: 4,
-      title: 'In Progress',
+      title: t('ps_st_prog'),
       value: 2,
-      subtitle: 'Pending Signup',
+      subtitle: t('ps_st_prog_sub'),
       percentage: 25,
       icon: <MdPendingActions />,
       color: 'orange',
     },
     {
       id: 5,
-      title: 'Overdue',
+      title: t('ps_st_over'),
       value: 1,
-      subtitle: 'Need attention',
+      subtitle: t('ps_st_over_sub'),
       percentage: 25,
       icon: <FaClock />,
       color: 'red',
@@ -186,66 +188,68 @@ const ProjectSignupsStatus = () => {
   // Find selected location coordinates
   const selectedLocationData = locations.find(loc => loc.name === selectedLocation);
 
+  const formatOpt = (c) => ({ value: c, text: c === 'All' ? t('ps_all') : c });
+
   return (
     <div className="min-h-screen">
       {/* Header with Title */}
       <div className="bg-surface p-4 rounded-lg shadow-sm mb-6 border border-border">
-        <h1 className="text-2xl font-bold text-text-primary">Project Signups Dashboard</h1>
+        <h1 className="text-2xl font-bold text-text-primary">{t('ps_title')}</h1>
       </div>
 
       {/* Filter Section - All filters from image 1 */}
       <div className="bg-surface p-4 rounded-lg shadow-sm mb-6 border border-border">
         <div className="flex items-center gap-2 mb-3">
           <FaFilter className="text-text-secondary" />
-          <h3 className="font-semibold text-text-primary">Filter Options</h3>
+          <h3 className="font-semibold text-text-primary">{t('ps_filter_opts')}</h3>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
           <DropdownWithSearchInput
-            label="Category"
+            label={t('ps_cat_lbl')}
             value={selectedCategory}
             onChange={setSelectedCategory}
-            options={categories.map((c) => ({ value: c, text: c }))}
-            placeholder="Select category"
+            options={categories.map(formatOpt)}
+            placeholder={t('ps_cat_ph')}
             className="w-full"
           />
           <DropdownWithSearchInput
-            label="Sub-Category"
+            label={t('ps_subcat_lbl')}
             value={selectedSubCategory}
             onChange={setSelectedSubCategory}
-            options={subCategories.map((c) => ({ value: c, text: c }))}
-            placeholder="Select sub-category"
+            options={subCategories.map(formatOpt)}
+            placeholder={t('ps_subcat_ph')}
             className="w-full"
           />
           <DropdownWithSearchInput
-            label="Project Type"
+            label={t('ps_ptype_lbl')}
             value={selectedProjectType}
             onChange={setSelectedProjectType}
-            options={projectTypes.map((c) => ({ value: c, text: c }))}
-            placeholder="Select project type"
+            options={projectTypes.map(formatOpt)}
+            placeholder={t('ps_ptype_ph')}
             className="w-full"
           />
           <DropdownWithSearchInput
-            label="Project Sub-Type"
+            label={t('ps_psubtype_lbl')}
             value={selectedProjectSubType}
             onChange={setSelectedProjectSubType}
-            options={projectSubTypes.map((c) => ({ value: c, text: c }))}
-            placeholder="Select project sub-type"
+            options={projectSubTypes.map(formatOpt)}
+            placeholder={t('ps_psubtype_ph')}
             className="w-full"
           />
           <DropdownWithSearchInput
-            label="District"
+            label={t('ps_dist_lbl')}
             value={selectedDistrict}
             onChange={setSelectedDistrict}
-            options={districts.map((c) => ({ value: c, text: c }))}
-            placeholder="Select district"
+            options={districts.map(formatOpt)}
+            placeholder={t('ps_dist_ph')}
             className="w-full"
           />
           <DropdownWithSearchInput
-            label="SubUsers Name"
+            label={t('ps_user_lbl')}
             value={selectedSubUser}
             onChange={setSelectedSubUser}
-            options={subUsers.map((c) => ({ value: c, text: c }))}
-            placeholder="Select user"
+            options={subUsers.map(formatOpt)}
+            placeholder={t('ps_user_ph')}
             className="w-full"
           />
         </div>
@@ -253,7 +257,7 @@ const ProjectSignupsStatus = () => {
 
       {/* Project Performance Row with Animated Circles */}
       <div className="bg-surface p-4 rounded-lg shadow-sm mb-4 border border-border">
-        <h3 className="font-semibold text-text-primary">Project Performance</h3>
+        <h3 className="font-semibold text-text-primary">{t('ps_perf_title')}</h3>
         {/* Stats Cards */}
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3 mb-6">
@@ -334,7 +338,7 @@ const ProjectSignupsStatus = () => {
       {/* Date Filter Bar */}
       <div className="bg-surface p-4 rounded-lg shadow-sm mb-6 border border-border">
         <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
-          <h2 className="text-lg font-semibold text-text-primary">Monthly Project Signups</h2>
+          <h2 className="text-lg font-semibold text-text-primary">{t('ps_monthly_title')}</h2>
           <div className="flex flex-wrap gap-3 items-center">
             <div className="flex items-center gap-2">
               <FaCalendarAlt className="text-text-muted" />
@@ -355,7 +359,7 @@ const ProjectSignupsStatus = () => {
               />
             </div>
             <Button variant="success" size="sm">
-              Apply Filter
+              {t('ps_apply_filter')}
             </Button>
           </div>
         </div>
@@ -365,15 +369,15 @@ const ProjectSignupsStatus = () => {
       <div className="mb-6 bg-surface p-4 rounded-lg shadow-sm border border-border">
         <div className="flex flex-wrap gap-6 mb-6">
           <div className="flex items-center gap-2">
-            <span className="text-text-secondary">Total Residential:</span>
+            <span className="text-text-secondary">{t('ps_tot_res')}</span>
             <span className="font-bold text-green-600">248</span>
           </div>
           <div className="flex items-center gap-2">
-            <span className="text-text-secondary">Total Commercial:</span>
+            <span className="text-text-secondary">{t('ps_tot_com')}</span>
             <span className="font-bold text-blue-600">245</span>
           </div>
           <div className="flex items-center gap-2">
-            <span className="text-text-secondary">Total Industrial:</span>
+            <span className="text-text-secondary">{t('ps_tot_ind')}</span>
             <span className="font-bold text-purple-600">120</span>
           </div>
         </div>
@@ -382,7 +386,7 @@ const ProjectSignupsStatus = () => {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6 divide-x-1 divide-border">
           {/* Bar Chart - Monthly Signups */}
           <div className="pr-4">
-            <h3 className="text-md font-semibold mb-4 text-text-primary">Monthly Project Signups</h3>
+            <h3 className="text-md font-semibold mb-4 text-text-primary">{t('ps_monthly_title')}</h3>
             <ResponsiveContainer width="100%" height={300}>
               <BarChart data={monthlyData}>
                 <CartesianGrid strokeDasharray="3 3" />
@@ -390,23 +394,23 @@ const ProjectSignupsStatus = () => {
                 <YAxis />
                 <Tooltip />
                 <Legend />
-                <Bar dataKey="residential" fill="#22c55e" name="Residential" />
-                <Bar dataKey="commercial" fill="#3b82f6" name="Commercial" />
-                <Bar dataKey="industrial" fill="#9333ea" name="Industrial" />
+                <Bar dataKey="residential" fill="#22c55e" name={t('ps_res_lbl')} />
+                <Bar dataKey="commercial" fill="#3b82f6" name={t('ps_com_lbl')} />
+                <Bar dataKey="industrial" fill="#9333ea" name={t('ps_ind_lbl')} />
               </BarChart>
             </ResponsiveContainer>
           </div>
 
           {/* Project Types Pie */}
           <div className="">
-            <h3 className="text-md font-semibold mb-4 text-text-primary">Project Distribution</h3>
+            <h3 className="text-md font-semibold mb-4 text-text-primary">{t('ps_proj_dist')}</h3>
             <ResponsiveContainer width="100%" height={300}>
               <PieChart>
                 <Pie
                   data={[
-                    { name: 'Residential', value: 248, color: '#22c55e' },
-                    { name: 'Commercial', value: 245, color: '#3b82f6' },
-                    { name: 'Industrial', value: 120, color: '#9333ea' },
+                    { name: t('ps_res_lbl'), value: 248, color: '#22c55e' },
+                    { name: t('ps_com_lbl'), value: 245, color: '#3b82f6' },
+                    { name: t('ps_ind_lbl'), value: 120, color: '#9333ea' },
                   ]}
                   cx="50%"
                   cy="50%"
@@ -415,9 +419,9 @@ const ProjectSignupsStatus = () => {
                   label
                 >
                   {[
-                    { name: 'Residential', value: 248, color: '#22c55e' },
-                    { name: 'Commercial', value: 245, color: '#3b82f6' },
-                    { name: 'Industrial', value: 120, color: '#9333ea' },
+                    { name: t('ps_res_lbl'), value: 248, color: '#22c55e' },
+                    { name: t('ps_com_lbl'), value: 245, color: '#3b82f6' },
+                    { name: t('ps_ind_lbl'), value: 120, color: '#9333ea' },
                   ].map((entry, index) => (
                     <Cell key={`cell-${index}`} fill={entry.color} />
                   ))}
@@ -428,15 +432,15 @@ const ProjectSignupsStatus = () => {
             <div className="flex justify-center gap-4 mt-2">
               <div className="flex items-center gap-1">
                 <div className="w-3 h-3 rounded-full bg-green-600" />
-                <span className="text-xs text-text-secondary">Residential (248)</span>
+                <span className="text-xs text-text-secondary">{t('ps_res_cnt', { count: 248 })}</span>
               </div>
               <div className="flex items-center gap-1">
                 <div className="w-3 h-3 rounded-full bg-blue-600" />
-                <span className="text-xs text-text-secondary">Commercial (245)</span>
+                <span className="text-xs text-text-secondary">{t('ps_com_cnt', { count: 245 })}</span>
               </div>
               <div className="flex items-center gap-1">
                 <div className="w-3 h-3 rounded-full bg-purple-600" />
-                <span className="text-xs text-text-secondary">Industrial (120)</span>
+                <span className="text-xs text-text-secondary">{t('ps_ind_cnt', { count: 120 })}</span>
               </div>
             </div>
           </div>
@@ -448,7 +452,7 @@ const ProjectSignupsStatus = () => {
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-4 gap-3">
           <h3 className="text-md font-semibold flex items-center gap-2 text-text-primary">
             <FaMapMarkerAlt className="text-green-600" />
-            Project Location Map
+            {t('ps_map_title')}
           </h3>
           <div className="flex items-center gap-2">
             <Button
@@ -458,7 +462,7 @@ const ProjectSignupsStatus = () => {
               className="flex items-center gap-1"
             >
               <FaGlobe className="text-sm" />
-              {mapView === 'standard' ? 'Satellite' : 'Standard'}
+              {mapView === 'standard' ? t('ps_map_sat') : t('ps_map_std')}
             </Button>
             <div className="flex items-center gap-1 bg-surface-hover rounded-lg p-1">
               <Button
@@ -490,7 +494,7 @@ const ProjectSignupsStatus = () => {
               className="flex items-center gap-1"
             >
               <MdMyLocation className="text-sm" />
-              Center
+              {t('ps_map_center')}
             </Button>
           </div>
         </div>
@@ -579,8 +583,8 @@ const ProjectSignupsStatus = () => {
                     {/* Tooltip */}
                     <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-2 px-3 py-2 bg-gray-800 text-white text-xs rounded-lg opacity-0 group-hover:opacity-50 transition-opacity whitespace-nowrap z-40 pointer-events-none shadow-lg min-w-[150px]">
                       <div className="font-bold">{location.name}</div>
-                      <div className="text-gray-300">{location.projects} projects • {location.type}</div>
-                      <div className="text-text-secondary text-[10px] mt-1">Status: {location.status}</div>
+                      <div className="text-gray-300">{t('ps_proj_type_tip', { count: location.projects, type: location.type })}</div>
+                      <div className="text-text-secondary text-[10px] mt-1">{t('ps_status_tip', { status: location.status })}</div>
                       <div className="absolute top-full left-1/2 transform -translate-x-1/2 -mt-1 border-4 border-transparent border-t-gray-800" />
                     </div>
                   </div>
@@ -595,7 +599,7 @@ const ProjectSignupsStatus = () => {
               <FaSearch className="text-text-secondary" />
               <input
                 type="text"
-                placeholder="Search location..."
+                placeholder={t('ps_search_loc_ph')}
                 className="flex-1 outline-none text-sm"
                 value={selectedLocation}
                 onChange={(e) => setSelectedLocation(e.target.value)}
@@ -622,15 +626,15 @@ const ProjectSignupsStatus = () => {
             <div className="flex items-center gap-2">
               <div className="flex items-center gap-1">
                 <MdLocationOn className="text-blue-600 text-lg" />
-                <span className="text-text-primary">Active</span>
+                <span className="text-text-primary">{t('ps_leg_active')}</span>
               </div>
               <div className="flex items-center gap-1">
                 <MdLocationOn className="text-text-secondary text-lg" />
-                <span className="text-text-primary">Planning</span>
+                <span className="text-text-primary">{t('ps_leg_planning')}</span>
               </div>
               <div className="flex items-center gap-1">
                 <MdLocationOn className="text-green-600 text-lg" />
-                <span className="text-text-primary">Selected</span>
+                <span className="text-text-primary">{t('ps_leg_selected')}</span>
               </div>
             </div>
           </div>
@@ -639,32 +643,32 @@ const ProjectSignupsStatus = () => {
         {/* Location Stats */}
         <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-surface-hover rounded-lg p-3 border border-border">
-            <div className="text-sm text-text-secondary">Total Locations</div>
+            <div className="text-sm text-text-secondary">{t('ps_loc_total')}</div>
             <div className="text-xl font-bold text-text-primary">{locations.length}</div>
           </div>
           <div className="bg-surface-hover rounded-lg p-3 border border-border">
-            <div className="text-sm text-text-secondary">Active Projects</div>
+            <div className="text-sm text-text-secondary">{t('ps_loc_active_proj')}</div>
             <div className="text-xl font-bold text-green-600">
               {locations.reduce((sum, loc) => sum + loc.projects, 0)}
             </div>
           </div>
           <div className="bg-surface-hover rounded-lg p-3 border border-border">
-            <div className="text-sm text-text-secondary">Top Location</div>
+            <div className="text-sm text-text-secondary">{t('ps_loc_top')}</div>
             <div className="text-xl font-bold text-text-primary">
               {locations.reduce((max, loc) => (loc.projects > max.projects ? loc : max)).name}
             </div>
           </div>
           <div className="bg-surface-hover rounded-lg p-3 border border-border">
-            <div className="text-sm text-text-secondary">Selected</div>
+            <div className="text-sm text-text-secondary">{t('ps_loc_selected')}</div>
             <div className="text-xl font-bold text-green-600">
-              {selectedLocation || 'None'}
+              {selectedLocation || t('ps_loc_none')}
             </div>
           </div>
         </div>
 
         {/* Popular Locations List */}
         <div className="mt-4">
-          <h4 className="text-sm font-medium text-text-primary mb-3">Popular Locations</h4>
+          <h4 className="text-sm font-medium text-text-primary mb-3">{t('ps_pop_locs')}</h4>
           <div className="flex flex-wrap gap-2 max-h-24 overflow-y-auto p-2 bg-surface-hover rounded-lg">
             {locations.sort((a, b) => b.projects - a.projects).map((location, index) => (
               <button
@@ -687,9 +691,9 @@ const ProjectSignupsStatus = () => {
         {/* Project Signups Table */}
         <div className="lg:col-span-2 bg-surface rounded-lg shadow-sm p-4 border border-border">
           <div className="flex items-center justify-between mb-4">
-            <h3 className="text-md font-semibold text-text-primary">Project Signups</h3>
+            <h3 className="text-md font-semibold text-text-primary">{t('ps_tbl_title')}</h3>
             <Button variant="link" size="sm" className="text-green-600 hover:underline">
-              View All
+              {t('ps_view_all')}
             </Button>
           </div>
           <div className="overflow-x-auto">
@@ -697,16 +701,16 @@ const ProjectSignupsStatus = () => {
               <thead className="bg-bg">
                 <tr>
                   <th className="px-3 py-2 text-left text-xs font-medium text-text-secondary uppercase">
-                    Customer
+                    {t('ps_col_cust')}
                   </th>
                   <th className="px-3 py-2 text-left text-xs font-medium text-text-secondary uppercase">
-                    Type
+                    {t('ps_col_type')}
                   </th>
                   <th className="px-3 py-2 text-left text-xs font-medium text-text-secondary uppercase">
-                    Date
+                    {t('ps_col_date')}
                   </th>
                   <th className="px-3 py-2 text-center text-xs font-medium text-text-secondary uppercase">
-                    Actions
+                    {t('ps_col_actions')}
                   </th>
                 </tr>
               </thead>
@@ -719,7 +723,7 @@ const ProjectSignupsStatus = () => {
                         className={`px-2 py-1 rounded-full text-xs font-medium ${typeColors[item.type]
                           }`}
                       >
-                        {item.type}
+                        {item.type === 'Residential' ? t('ps_res_lbl') : item.type === 'Commercial' ? t('ps_com_lbl') : item.type === 'Industrial' ? t('ps_ind_lbl') : item.type}
                       </span>
                     </td>
                     <td className="px-3 py-2 text-sm text-text-secondary">{item.date}</td>
@@ -741,7 +745,7 @@ const ProjectSignupsStatus = () => {
           <div className="bg-surface rounded-lg shadow-sm p-4 border border-border">
             <h3 className="text-md font-semibold mb-3 flex items-center gap-2 text-text-primary">
               <FaBell className="text-orange-600" />
-              Recent Activities
+              {t('ps_recent_act')}
             </h3>
             <div className="space-y-3 max-h-48 overflow-y-auto">
               {recentActivities.slice(0, 6).map((activity, index) => (
@@ -761,7 +765,7 @@ const ProjectSignupsStatus = () => {
               <div className="flex-1">
                 <div className="text-sm opacity-90">Bhavik Davda</div>
                 <div className="text-2xl font-bold">60,000</div>
-                <div className="text-xs opacity-90">Total Points • Epic Level</div>
+                <div className="text-xs opacity-90">{t('ps_points_sub')}</div>
               </div>
               <div className="text-4xl"><FaStar /></div>
             </div>

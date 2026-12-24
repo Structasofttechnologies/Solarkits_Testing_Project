@@ -14,8 +14,10 @@ import {
   FiLinkedin
 } from "react-icons/fi";
 import logo from "@/assets/images/logo.png";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 export default function StoreFooter() {
+  const { t } = useLanguage();
   return (
     <footer className="bg-white text-slate-600 border-t border-slate-200 transition-colors">
       
@@ -29,8 +31,8 @@ export default function StoreFooter() {
                 <FiTruck size={22} className="text-secondary" />
               </div>
               <div>
-                <h4 className="text-sm font-bold text-slate-900">Pan-India Delivery</h4>
-                <p className="text-xs text-slate-500 mt-0.5">Direct from certified regional solar warehouses to your site</p>
+                <h4 className="text-sm font-bold text-slate-900">{t("sf_v1_t")}</h4>
+                <p className="text-xs text-slate-500 mt-0.5">{t("sf_v1_d")}</p>
               </div>
             </div>
 
@@ -39,8 +41,8 @@ export default function StoreFooter() {
                 <FiShield size={22} className="text-primary" />
               </div>
               <div>
-                <h4 className="text-sm font-bold text-slate-900">25-Year Panel Warranty</h4>
-                <p className="text-xs text-slate-500 mt-0.5">Tier-1 certified modules with manufacturer performance backing</p>
+                <h4 className="text-sm font-bold text-slate-900">{t("sf_v2_t")}</h4>
+                <p className="text-xs text-slate-500 mt-0.5">{t("sf_v2_d")}</p>
               </div>
             </div>
 
@@ -49,8 +51,8 @@ export default function StoreFooter() {
                 <FiFileText size={22} className="text-emerald-600" />
               </div>
               <div>
-                <h4 className="text-sm font-bold text-slate-900">GST Invoiced & Turnkey</h4>
-                <p className="text-xs text-slate-500 mt-0.5">Complete kits with panels, inverter, mounting rails & safety boxes</p>
+                <h4 className="text-sm font-bold text-slate-900">{t("sf_v3_t")}</h4>
+                <p className="text-xs text-slate-500 mt-0.5">{t("sf_v3_d")}</p>
               </div>
             </div>
 
@@ -59,8 +61,8 @@ export default function StoreFooter() {
                 <FiLock size={22} className="text-amber-600" />
               </div>
               <div>
-                <h4 className="text-sm font-bold text-slate-900">100% Secure Payments</h4>
-                <p className="text-xs text-slate-500 mt-0.5">Protected with encrypted Razorpay UPI, Cards & NetBanking</p>
+                <h4 className="text-sm font-bold text-slate-900">{t("sf_v4_t")}</h4>
+                <p className="text-xs text-slate-500 mt-0.5">{t("sf_v4_d")}</p>
               </div>
             </div>
 
@@ -82,16 +84,16 @@ export default function StoreFooter() {
               />
             </Link>
             <p className="text-xs text-slate-500 leading-relaxed max-w-sm">
-              SOLARKITS is India's dedicated online marketplace for complete solar power kits. We engineer, bundle, and deliver turnkey on-grid, off-grid, and hybrid solar packages for homes and commercial businesses.
+              {t("sf_about")}
             </p>
             <div className="pt-2 text-xs text-slate-700 space-y-2">
               <p className="flex items-center gap-2">
                 <FiPhoneCall className="text-secondary" />
-                <span>Solar Consultation: <strong>1800-SOLAR-KIT</strong></span>
+                <span>{t("sf_consult")} <strong>1800-SOLAR-KIT</strong></span>
               </p>
               <p className="flex items-center gap-2">
                 <FiMail className="text-primary" />
-                <span>Email: <strong>support@solarkits.in</strong></span>
+                <span>{t("sf_email_lbl")} <strong>support@solarkits.in</strong></span>
               </p>
               <div className="pt-1">
                 <a
@@ -111,37 +113,37 @@ export default function StoreFooter() {
           {/* Column 1: Complete Solar Kits */}
           <div>
             <h4 className="text-xs font-black uppercase text-slate-900 tracking-wider mb-3.5">
-              Complete Solar Kits
+              {t("sf_col1_t")}
             </h4>
             <ul className="space-y-2 text-xs text-slate-600">
               <li>
                 <Link to="/shop" className="hover:text-primary transition-colors font-medium">
-                  Shop All Solar Kits
+                  {t("sf_col1_1")}
                 </Link>
               </li>
               <li>
                 <Link to="/shop?type=on-grid" className="hover:text-primary transition-colors font-medium">
-                  On-Grid Solar Kits
+                  {t("sf_col1_2")}
                 </Link>
               </li>
               <li>
                 <Link to="/shop?type=off-grid" className="hover:text-primary transition-colors font-medium">
-                  Off-Grid Solar Kits
+                  {t("sf_col1_3")}
                 </Link>
               </li>
               <li>
                 <Link to="/shop?type=hybrid" className="hover:text-primary transition-colors font-medium">
-                  Hybrid Solar Systems
+                  {t("sf_col1_4")}
                 </Link>
               </li>
               <li>
                 <Link to="/shop?application=residential" className="hover:text-primary transition-colors font-medium">
-                  Residential Rooftop Kits
+                  {t("sf_col1_5")}
                 </Link>
               </li>
               <li>
                 <Link to="/shop?application=commercial" className="hover:text-primary transition-colors font-medium">
-                  Commercial 10kW+ Kits
+                  {t("sf_col1_6")}
                 </Link>
               </li>
             </ul>
@@ -150,12 +152,12 @@ export default function StoreFooter() {
           {/* Column 2: Customer Assistance */}
           <div>
             <h4 className="text-xs font-black uppercase text-slate-900 tracking-wider mb-3.5">
-              Customer Support
+              {t("sf_col2_t")}
             </h4>
             <ul className="space-y-2 text-xs text-slate-600">
               <li>
                 <Link to="/store-locator" className="hover:text-primary transition-colors font-bold text-primary flex items-center gap-1">
-                  <span>📍 Find Nearby Store</span>
+                  <span>{t("sf_col2_1")}</span>
                 </Link>
               </li>
             </ul>
@@ -164,27 +166,27 @@ export default function StoreFooter() {
           {/* Column 3: Legal & Policies */}
           <div>
             <h4 className="text-xs font-black uppercase text-slate-900 tracking-wider mb-3.5">
-              Compliance & Legal
+              {t("sf_col3_t")}
             </h4>
             <ul className="space-y-2 text-xs text-slate-600">
               <li>
                 <Link to="/privacy-policy" className="hover:text-primary transition-colors font-medium">
-                  Privacy Policy
+                  {t("sf_col3_1")}
                 </Link>
               </li>
               <li>
                 <Link to="/terms-of-service" className="hover:text-primary transition-colors font-medium">
-                  Terms of Service
+                  {t("sf_col3_2")}
                 </Link>
               </li>
               <li>
                 <Link to="/shipping-policy" className="hover:text-primary transition-colors font-medium">
-                  GST Invoicing Terms
+                  {t("sf_col3_3")}
                 </Link>
               </li>
               <li>
                 <Link to="/refund-policy" className="hover:text-primary transition-colors font-medium">
-                  Warranty Claim Support
+                  {t("sf_col3_4")}
                 </Link>
               </li>
             </ul>
@@ -194,11 +196,11 @@ export default function StoreFooter() {
 
         {/* Bottom Bar */}
         <div className="mt-8 sm:mt-10 pt-6 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500 text-center sm:text-left">
-          <p>© {new Date().getFullYear()} SOLARKITS India. All rights reserved. A Solar Marketplace.</p>
+          <p>© {new Date().getFullYear()} {t("sf_rights")}</p>
           <div className="flex flex-wrap items-center justify-center gap-4">
             <span className="flex items-center gap-1.5 text-slate-600 font-semibold">
               <FiCheckCircle className="text-emerald-600" size={14} />
-              <span>Certified Complete Solar Power Kits</span>
+              <span>{t("ab_certified")}</span>
             </span>
           </div>
         </div>

@@ -16,8 +16,10 @@ import axiosInstance from "@/utils/axiosInstance";
 import { getTelemetryContext, trackFormSubmission } from "@/utils/websiteTelemetry";
 import Button from "../Button";
 import IconButton from "../IconButton";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 export default function ExpertHelpModal({ isOpen, onClose, preselectedKit = null }) {
+  const { t } = useLanguage();
   const dispatch = useDispatch();
   const { user } = useSelector((state) => state.auth_slice);
   const selectedState = useSelector((state) => state.slice.selectedState);
@@ -30,7 +32,7 @@ export default function ExpertHelpModal({ isOpen, onClose, preselectedKit = null
     pincode: "",
     propertyType: "Residential Rooftop",
     requiredCapacity: preselectedKit?.capacityKW ? `${preselectedKit.capacityKW} kW` : "3 kW",
-    notes: preselectedKit ? `Inquiry regarding ${preselectedKit.kitName}` : ""
+    notes: preselectedKit ? t("ehm_inq_prefix", { name: preselectedKit.kitName }) : ""
   });
 
   const [submitted, setSubmitted] = useState(false);
@@ -42,7 +44,7 @@ export default function ExpertHelpModal({ isOpen, onClose, preselectedKit = null
     e.preventDefault();
     const cleanPhone = formData.phone.replace(/\D/g, "");
     if (!formData.name.trim() || cleanPhone.length < 10) {
-      dispatch(setAlert({ type: "error", message: "Please provide your name and a valid 10-digit mobile number." }));
+      dispatch(setAlert({ type: "error", message: t("ehm_err_valid") }));
       return;
     }
 
@@ -65,7 +67,7 @@ export default function ExpertHelpModal({ isOpen, onClose, preselectedKit = null
       await axiosInstance.post("/india/v1/website-leads/submit", payload).catch(() => { });
       trackFormSubmission("store_expert_help");
       setSubmitted(true);
-      dispatch(setAlert({ type: "success", message: "Your solar consultation request has been submitted. A solar specialist will call you shortly!" }));
+      dispatch(setAlert({ type: "success", message: t("ehm_succ_alert") }));
     } finally {
       setLoading(false);
     }
@@ -87,8 +89,8 @@ export default function ExpertHelpModal({ isOpen, onClose, preselectedKit = null
               <FiPhoneCall size={16} />
             </div>
             <div>
-              <h3 className="text-base font-black text-text-primary">Talk to a Solar Expert</h3>
-              <p className="text-[11px] text-text-secondary">Free engineering consultation & solar feasibility advice</p>
+              <h3 className="text-base font-black text-text-primary">{t("ehm_title")}</h3>
+              <p className="text-[11px] text-text-secondary">{t("ehm_sub")}</p>
             </div>
           </div>
           <IconButton
@@ -96,7 +98,7 @@ export default function ExpertHelpModal({ isOpen, onClose, preselectedKit = null
             size="md"
             onClick={onClose}
             className="text-text-muted hover:text-text-primary rounded-full hover:bg-slate-200 dark:hover:bg-slate-800"
-            aria-label="Close"
+            aria-label={t("ehm_aria_close")}
           >
             <FiX size={18} />
           </IconButton>
@@ -109,9 +111,9 @@ export default function ExpertHelpModal({ isOpen, onClose, preselectedKit = null
               <div className="w-16 h-16 bg-emerald-500/10 text-emerald-600 rounded-full flex items-center justify-center mx-auto">
                 <FiCheckCircle size={36} />
               </div>
-              <h4 className="text-xl font-bold text-text-primary">Consultation Request Received!</h4>
+              <h4 className="text-xl font-bold text-text-primary">{t("ehm_rec_title")}</h4>
               <p className="text-xs text-text-secondary max-w-sm mx-auto leading-relaxed">
-                Thank you, <strong>{formData.name}</strong>. Our certified solar engineering team has received your request and will call you on <strong>{formData.phone}</strong> within 2 business hours.
+                {t("ehm_rec_thank")}<strong>{formData.name}</strong>{t("ehm_rec_mid")}<strong>{formData.phone}</strong>{t("ehm_rec_end")}
               </p>
               <Button
                 variant="primary"
@@ -122,19 +124,19 @@ export default function ExpertHelpModal({ isOpen, onClose, preselectedKit = null
                 }}
                 className="mt-4 font-bold"
               >
-                Done
+                {t("ehm_done")}
               </Button>
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4 text-xs">
               <div>
-                <label className="block font-bold text-text-secondary uppercase mb-1">Your Full Name *</label>
+                <label className="block font-bold text-text-secondary uppercase mb-1">{t("ehm_lbl_name")}</label>
                 <div className="relative">
                   <FiUser className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" size={14} />
                   <input
                     type="text"
                     required
-                    placeholder="Enter your name"
+                    placeholder={t("ehm_ph_name")}
                     value={formData.name}
                     onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                     className="w-full pl-9 pr-3 py-2 bg-surface border border-border rounded-xl focus:outline-none focus:border-primary text-text-primary"
@@ -144,13 +146,13 @@ export default function ExpertHelpModal({ isOpen, onClose, preselectedKit = null
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-bold text-text-secondary uppercase mb-1">Mobile Number *</label>
+                  <label className="block font-bold text-text-secondary uppercase mb-1">{t("ehm_lbl_phone")}</label>
                   <div className="relative">
                     <FiPhone className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" size={14} />
                     <input
                       type="tel"
                       required
-                      placeholder="10-digit mobile"
+                      placeholder={t("ehm_ph_phone")}
                       value={formData.phone}
                       onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
                       className="w-full pl-9 pr-3 py-2 bg-surface border border-border rounded-xl focus:outline-none focus:border-primary text-text-primary"
@@ -159,7 +161,7 @@ export default function ExpertHelpModal({ isOpen, onClose, preselectedKit = null
                 </div>
 
                 <div>
-                  <label className="block font-bold text-text-secondary uppercase mb-1">Email Address</label>
+                  <label className="block font-bold text-text-secondary uppercase mb-1">{t("ehm_lbl_email")}</label>
                   <div className="relative">
                     <FiMail className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" size={14} />
                     <input
@@ -175,28 +177,28 @@ export default function ExpertHelpModal({ isOpen, onClose, preselectedKit = null
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-bold text-text-secondary uppercase mb-1">Target Capacity (kW)</label>
+                  <label className="block font-bold text-text-secondary uppercase mb-1">{t("ehm_lbl_cap")}</label>
                   <select
                     value={formData.requiredCapacity}
                     onChange={(e) => setFormData({ ...formData, requiredCapacity: e.target.value })}
                     className="w-full px-3 py-2 bg-surface border border-border rounded-xl focus:outline-none focus:border-primary text-text-primary"
                   >
-                    <option value="1 kW">1 kW Complete Kit</option>
-                    <option value="2 kW">2 kW Complete Kit</option>
-                    <option value="3 kW">3 kW Complete Kit</option>
-                    <option value="5 kW">5 kW Complete Kit</option>
-                    <option value="10 kW">10 kW Complete Kit</option>
-                    <option value="15 kW+">15 kW+ Commercial System</option>
+                    <option value="1 kW">{t("ehm_cap_1")}</option>
+                    <option value="2 kW">{t("ehm_cap_2")}</option>
+                    <option value="3 kW">{t("ehm_cap_3")}</option>
+                    <option value="5 kW">{t("ehm_cap_5")}</option>
+                    <option value="10 kW">{t("ehm_cap_10")}</option>
+                    <option value="15 kW+">{t("ehm_cap_15")}</option>
                   </select>
                 </div>
 
                 <div>
-                  <label className="block font-bold text-text-secondary uppercase mb-1">Installation District / PIN</label>
+                  <label className="block font-bold text-text-secondary uppercase mb-1">{t("ehm_lbl_pin")}</label>
                   <div className="relative">
                     <FiMapPin className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" size={14} />
                     <input
                       type="text"
-                      placeholder={selectedDistrict?.name ? `${selectedDistrict.name}` : "Enter PIN / District"}
+                      placeholder={selectedDistrict?.name ? `${selectedDistrict.name}` : t("ehm_ph_pin")}
                       value={formData.pincode}
                       onChange={(e) => setFormData({ ...formData, pincode: e.target.value })}
                       className="w-full pl-9 pr-3 py-2 bg-surface border border-border rounded-xl focus:outline-none focus:border-primary text-text-primary"
@@ -206,10 +208,10 @@ export default function ExpertHelpModal({ isOpen, onClose, preselectedKit = null
               </div>
 
               <div>
-                <label className="block font-bold text-text-secondary uppercase mb-1">Your Requirements / Questions</label>
+                <label className="block font-bold text-text-secondary uppercase mb-1">{t("ehm_lbl_notes")}</label>
                 <textarea
                   rows={3}
-                  placeholder="E.g., Which kit is best for 2 ACs? Can I get net-metering assistance in Maharashtra?"
+                  placeholder={t("ehm_ph_notes")}
                   value={formData.notes}
                   onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
                   className="w-full p-3 bg-surface border border-border rounded-xl focus:outline-none focus:border-primary text-text-primary resize-none"
@@ -226,7 +228,7 @@ export default function ExpertHelpModal({ isOpen, onClose, preselectedKit = null
                   rightIcon={<FiSend size={15} />}
                   className="font-bold py-3 rounded-xl shadow-md"
                 >
-                  Submit Consultation Request
+                  {t("ehm_submit")}
                 </Button>
               </div>
             </form>

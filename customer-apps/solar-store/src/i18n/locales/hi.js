@@ -5,6 +5,13 @@ import phase3cHi from './phase3c/hi.js';
 import phase3dHi from './phase3d/hi.js';
 import phase3eHi from './phase3e/hi.js';
 import phase3fHi from './phase3f/hi.js';
+import phase4aHi from './phase4a/hi.js';
+import phase4bHi from './phase4b/hi.js';
+import phase4cHi from './phase4c/hi.js';
+import phase4dHi from './phase4d/hi.js';
+import phase4eHi from './phase4e/hi.js';
+import phase4fHi from './phase4f/hi.js';
+import phase4gHi from './phase4g/hi.js';
 
 const hi = {
   choose_language_title: 'अपनी पसंदीदा भाषा चुनें',
@@ -351,6 +358,13 @@ const hi = {
   ...phase3dHi,
   ...phase3eHi,
   ...phase3fHi,
+  ...phase4aHi,
+  ...phase4bHi,
+  ...phase4cHi,
+  ...phase4dHi,
+  ...phase4eHi,
+  ...phase4fHi,
+  ...phase4gHi,
 };
 
 export default hi;

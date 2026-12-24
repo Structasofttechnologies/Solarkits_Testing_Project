@@ -5,37 +5,11 @@ import Navbar from "../landingPage/Navbar";
 import Footer from "../landingPage/Footer";
 import { getStorePolicies } from "../../services/storeLandingService";
 import Seo from "../../Components/Seo";
-
-const DEFAULT_SECTIONS = [
-  {
-    id: 1,
-    heading: "1. Information We Collect",
-    content: "We collect information you provide directly to us when placing an order, requesting technical single line diagrams, registering for an account, or communicating with our support desk. This includes your name, delivery address, pincode, billing details, GSTIN (for B2B buyers), email address, and phone number.",
-  },
-  {
-    id: 2,
-    heading: "2. How We Use Your Information",
-    content: "We use the collected information to process and dispatch equipment shipments, provide real-time transit insurance tracking, generate official GST tax invoices, assist with PM Surya Ghar ALMM documentation, and provide product warranty replacement support.",
-  },
-  {
-    id: 3,
-    heading: "3. Data Security & Protection",
-    content: "We implement industry-standard 256-bit SSL encryption, tokenized payment processing through certified PCI-DSS gateways, and strict access controls. We never sell or rent your personal information to third-party advertisers.",
-  },
-  {
-    id: 4,
-    heading: "4. Cookies, Analytics (GA4) & DPDP Consent",
-    content: "In accordance with India's Digital Personal Data Protection (DPDP) Act, 2023, non-essential analytics and marketing cookies stay disabled by default until you explicitly opt in. When you consent to Analytics, we use Google Analytics 4 (Google LLC) to measure traffic and optimize kit loading speeds and user experience. You can change or withdraw your consent anytime via the 'Cookies' button at the bottom-left of the screen.",
-  },
-  {
-    id: 5,
-    heading: "5. Your Rights & Grievance Officer (DPDP Compliance)",
-    content: "Under the DPDP Act, 2023, you may request access, correction, or erasure of your personal data, or withdraw consent at any time. For privacy requests or grievances, please contact our Data Protection / Grievance Officer at privacy@solarkits.in or support@solarkits.in (SolarKits Tech Hub, Pune).",
-  },
-];
+import { useLanguage } from "../../i18n/LanguageContext";
 
 export default function PrivacyPolicy() {
   const navigate = useNavigate();
+  const { t } = useLanguage();
   const [policyData, setPolicyData] = useState(null);
 
   useEffect(() => {
@@ -50,10 +24,18 @@ export default function PrivacyPolicy() {
       .catch((err) => console.warn("Could not load dynamic privacy policy:", err));
   }, []);
 
-  const title = policyData?.title || "Privacy Policy";
-  const lastUpdated = policyData?.last_updated || "August 2026";
-  const noticeBox = policyData?.notice_box || "Important Platform Note: Solarkits.in operates strictly as an E-Commerce Supply Marketplace for solar panels, combo kits, BOS equipment, and solar products. We DO NOT provide on-site installation, EPC engineering, or labor services. All products are supplied directly to your delivery address for independent assembly or local installation.";
-  const sections = policyData?.sections && policyData.sections.length > 0 ? policyData.sections : DEFAULT_SECTIONS;
+  const defaultSections = [
+    { id: 1, heading: t("pp_s1_h"), content: t("pp_s1_c") },
+    { id: 2, heading: t("pp_s2_h"), content: t("pp_s2_c") },
+    { id: 3, heading: t("pp_s3_h"), content: t("pp_s3_c") },
+    { id: 4, heading: t("pp_s4_h"), content: t("pp_s4_c") },
+    { id: 5, heading: t("pp_s5_h"), content: t("pp_s5_c") },
+  ];
+
+  const title = policyData?.title || t("pp_title_def");
+  const lastUpdated = policyData?.last_updated || t("pol_def_date");
+  const noticeBox = policyData?.notice_box || t("pp_notice_def");
+  const sections = policyData?.sections && policyData.sections.length > 0 ? policyData.sections : defaultSections;
 
   return (
     <div style={{ background: "#f8fafc", color: "#0f172a", minHeight: "100vh", fontFamily: "'Inter', sans-serif" }}>
@@ -85,16 +67,16 @@ export default function PrivacyPolicy() {
             boxShadow: "0 2px 8px rgba(0,0,0,0.04)",
           }}
         >
-          <FiArrowLeft /> Back to Home
+          <FiArrowLeft /> {t("pol_back_home")}
         </button>
 
         {/* Policy Quick Switch Tabs */}
         <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "28px" }}>
           {[
-            { label: "Privacy Policy", path: "/privacy-policy", icon: <FiShield /> },
-            { label: "Terms of Service & User Policy", path: "/terms-of-service", icon: <FiFileText /> },
-            { label: "Refund & Cancellation", path: "/refund-policy", icon: <FiDollarSign /> },
-            { label: "Shipping & Delivery", path: "/shipping-policy", icon: <FiTruck /> },
+            { label: t("pol_tab_privacy"), path: "/privacy-policy", icon: <FiShield /> },
+            { label: t("pol_tab_terms"), path: "/terms-of-service", icon: <FiFileText /> },
+            { label: t("pol_tab_refund"), path: "/refund-policy", icon: <FiDollarSign /> },
+            { label: t("pol_tab_shipping"), path: "/shipping-policy", icon: <FiTruck /> },
           ].map((item) => {
             const isActive = item.path === "/privacy-policy";
             return (
@@ -128,13 +110,13 @@ export default function PrivacyPolicy() {
         {/* Header Title */}
         <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: "20px", padding: "36px 40px", marginBottom: "32px", boxShadow: "0 4px 20px rgba(0,0,0,0.03)" }}>
           <div style={{ display: "inline-flex", alignItems: "center", gap: "8px", color: "#2563eb", background: "#eff6ff", padding: "6px 14px", borderRadius: "50px", fontSize: "0.82rem", fontWeight: 700, marginBottom: "16px" }}>
-            <FiShield /> LEGAL & COMPLIANCE
+            <FiShield /> {t("pp_badge")}
           </div>
           <h1 style={{ fontSize: "2.4rem", fontWeight: 800, color: "#0f172a", marginBottom: "12px", fontFamily: "'Outfit', sans-serif" }}>
             {title}
           </h1>
           <p style={{ color: "#64748b", fontSize: "0.95rem" }}>
-            Last Updated: {lastUpdated} • Applies to all buyers, customers, and EPC partners on Solarkits.in.
+            {t("pp_sub", { date: lastUpdated })}
           </p>
         </div>
 

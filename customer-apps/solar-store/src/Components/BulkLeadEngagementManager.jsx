@@ -6,10 +6,12 @@ import { FiCheckCircle, FiLayers, FiX } from "react-icons/fi";
 import EpcBulkLeadForm from "./EpcBulkLeadForm";
 import solarkitsLogo from "../assets/images/logo.png";
 import solarHeroImg from "../assets/images/hero_solar_house.png";
+import { useLanguage } from "../i18n/LanguageContext";
 
 const PUBLIC_ENGAGEMENT_PATHS = new Set(["/", "/shop", "/browse/industry", "/browse/govt-tender", "/industry-brochure"]);
 
 export default function BulkLeadEngagementManager() {
+  const { t } = useLanguage();
   const location = useLocation();
   const { isAuthenticated } = useSelector((state) => state.auth_slice || {});
   const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
@@ -109,7 +111,7 @@ export default function BulkLeadEngagementManager() {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Bulk Order and EPC Inquiry"
+      aria-label={t("blem_aria_dialog")}
       data-bulk-lead-popup="true"
       className="fixed inset-0 z-[9998] flex items-center justify-center bg-navy/75 backdrop-blur-sm p-3 sm:p-6 overflow-y-auto"
     >
@@ -118,7 +120,7 @@ export default function BulkLeadEngagementManager() {
           type="button"
           onClick={() => setShowPopup(false)}
           className="absolute right-4 top-4 z-20 rounded-full bg-white/15 p-2 text-white/85 hover:bg-white/25 hover:text-white cursor-pointer transition-colors"
-          aria-label="Close popup"
+          aria-label={t("blem_aria_close")}
         >
           <FiX className="text-lg" />
         </button>
@@ -145,27 +147,27 @@ export default function BulkLeadEngagementManager() {
               <div className="inline-flex items-center gap-2 rounded-full bg-white/10 border border-white/20 px-3.5 py-1.5">
                 <FiLayers className="text-accent text-xs" />
                 <span className="text-[10px] font-extrabold uppercase tracking-widest text-accent-200">
-                  Bulk Order &amp; EPC Inquiry
+                  {t("blem_badge")}
                 </span>
               </div>
 
               <h3 className="text-2xl sm:text-3xl font-extrabold leading-tight text-white">
-                Want to Order Bulk Solar Kits? Send Query to Us
+                {t("blem_title")}
               </h3>
 
               <p className="text-xs sm:text-sm text-slate-200/90 leading-relaxed">
-                Direct wholesale B2B pricing, pan-India fast dispatch &amp; dedicated BDE engineer assigned to your account.
+                {t("blem_desc")}
               </p>
             </div>
 
             <div className="relative z-10 mt-6 pt-5 border-t border-white/15 space-y-2.5 text-xs text-slate-100">
               <div className="flex items-center gap-2.5">
                 <FiCheckCircle className="text-emerald-400 shrink-0 text-sm" />
-                <span>Direct 5% GST tax invoice credit with GSTIN</span>
+                <span>{t("blem_feat_1")}</span>
               </div>
               <div className="flex items-center gap-2.5">
                 <FiCheckCircle className="text-emerald-400 shrink-0 text-sm" />
-                <span>Pan-India B2B Dispatch &amp; MNRE Empanelled Kits</span>
+                <span>{t("blem_feat_2")}</span>
               </div>
             </div>
           </div>
@@ -176,7 +178,7 @@ export default function BulkLeadEngagementManager() {
               <EpcBulkLeadForm
                 formKey="store_bulk_popup"
                 source="solar-store-bulk-popup"
-                buttonText="Send Bulk Query"
+                buttonText={t("eblf_btn_default")}
               />
             </div>
           </div>

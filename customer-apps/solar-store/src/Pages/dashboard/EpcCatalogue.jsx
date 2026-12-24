@@ -27,13 +27,15 @@ import {
 } from "react-icons/fi";
 import { MdSolarPower, MdOutlineInventory2 } from "react-icons/md";
 import IndustryDashboardBanner from "@/Components/IndustryDashboardBanner";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 /* ─── Stock badge ─────────────────────────────────────────────────────────── */
 function StockBadge({ label }) {
+  const { t } = useLanguage();
   const map = {
-    in_stock: { text: "In Stock", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" },
-    low_stock: { text: "Low Stock", cls: "bg-amber-50 text-amber-700 border-amber-200" },
-    out_of_stock: { text: "Out of Stock", cls: "bg-red-50 text-red-700 border-red-200" },
+    in_stock: { text: t("cat_in_stock"), cls: "bg-emerald-50 text-emerald-700 border-emerald-200" },
+    low_stock: { text: t("cat_low_stock"), cls: "bg-amber-50 text-amber-700 border-amber-200" },
+    out_of_stock: { text: t("cat_out_stock"), cls: "bg-red-50 text-red-700 border-red-200" },
   };
   const config = map[label] || map.in_stock;
   return (
@@ -45,6 +47,7 @@ function StockBadge({ label }) {
 
 /* ─── Price display (Clean Light Mode) ────────────────────────────────────── */
 function PriceCard({ item, selectedQty, activeTierPrice }) {
+  const { t } = useLanguage();
   const priceINR = activeTierPrice > 0 ? activeTierPrice : parseFloat(item.selling_price_inr || 0);
   const gstRate = Number(item.gst_rate_pct || 18);
   const baseINR = priceINR > 0 ? Math.round(priceINR / (1 + (gstRate / 100))) : 0;
@@ -54,23 +57,23 @@ function PriceCard({ item, selectedQty, activeTierPrice }) {
   return (
     <div className="mt-4 rounded-xl border border-slate-200/80 bg-slate-50/80 p-3.5 space-y-1.5">
       <div className="flex items-center justify-between text-xs text-slate-500">
-        <span>Unit Price (excl. GST)</span>
+        <span>{t("cat_unit_excl")}</span>
         <span className="font-medium text-slate-700">₹{baseINR.toLocaleString("en-IN")}</span>
       </div>
       <div className="flex items-center justify-between text-xs text-slate-500">
-        <span>GST ({gstRate}%)</span>
+        <span>{t("cat_gst_pct", { pct: gstRate })}</span>
         <span className="font-medium text-slate-700">+ ₹{taxINR.toLocaleString("en-IN")}</span>
       </div>
       <div className="h-px bg-slate-200/80 my-1" />
       <div className="flex items-center justify-between">
-        <span className="text-xs font-semibold text-slate-900">Total Price / Kit</span>
+        <span className="text-xs font-semibold text-slate-900">{t("cat_total_kit")}</span>
         <span className="text-lg font-bold text-emerald-600">
           ₹{priceINR.toLocaleString("en-IN")}
         </span>
       </div>
       {totalBatchValue && (
         <div className="pt-1 mt-1 border-t border-slate-200 flex items-center justify-between text-xs font-black text-indigo-700">
-          <span>Batch Total ({selectedQty} kits)</span>
+          <span>{t("cat_batch_total", { qty: selectedQty })}</span>
           <span>₹{totalBatchValue.toLocaleString("en-IN")}</span>
         </div>
       )}
@@ -80,6 +83,7 @@ function PriceCard({ item, selectedQty, activeTierPrice }) {
 
 /* ─── Specs accordion ─────────────────────────────────────────────────────── */
 function SpecsAccordion({ specs }) {
+  const { t } = useLanguage();
   const [open, setOpen] = useState(false);
   if (!specs || Object.keys(specs).length === 0) return null;
 
@@ -92,7 +96,7 @@ function SpecsAccordion({ specs }) {
         className="flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800 transition-colors"
       >
         {open ? <FiChevronUp size={14} /> : <FiChevronDown size={14} />}
-        {open ? "Hide" : "View"} Specifications ({entries.length})
+        {open ? t("cat_hide_specs", { count: entries.length }) : t("cat_view_specs", { count: entries.length })}
       </button>
       {open && (
         <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs border border-slate-200 rounded-lg p-3 bg-white shadow-xs">
@@ -110,6 +114,7 @@ function SpecsAccordion({ specs }) {
 
 /* ─── Product Card (Bright Theme) ─────────────────────────────────────────── */
 function ProductCard({ item, onAddToCart }) {
+  const { t } = useLanguage();
   const defaultImg = null;
 
   // ── Order quantities (Loose vs PO) ─────────────────────────────────
@@ -254,7 +259,7 @@ function ProductCard({ item, onAddToCart }) {
           <div className="mt-3">
             <p className="text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1.5 flex items-center gap-1.5">
               <FiPackage size={11} />
-              Order Quantity Options
+              {t("cat_order_opts")}
             </p>
             {hasLooseQuantities && hasPoQuantities && (
               <div className="flex rounded-lg bg-slate-100 p-0.5 border border-slate-200 text-[10px] font-bold mb-2">
@@ -267,7 +272,7 @@ function ProductCard({ item, onAddToCart }) {
                       : "text-slate-500 hover:text-slate-700"
                   }`}
                 >
-                  Loose Orders
+                  {t("cat_loose_orders")}
                 </button>
                 <button
                   type="button"
@@ -278,7 +283,7 @@ function ProductCard({ item, onAddToCart }) {
                       : "text-slate-500 hover:text-slate-700"
                   }`}
                 >
-                  Bulk PO Orders
+                  {t("cat_po_orders")}
                 </button>
               </div>
             )}
@@ -292,13 +297,13 @@ function ProductCard({ item, onAddToCart }) {
                       : "bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100 hover:border-amber-300"
                     }`}
                 >
-                  {qty} {qty === 1 ? "KIT" : "KITS"}
+                  {qty} {qty === 1 ? t("cat_kit_upper_s") : t("cat_kit_upper_p")}
                 </button>
               ))}
             </div>
             {selectedQty && (
               <p className="text-[10px] text-indigo-600 font-semibold mt-1.5">
-                Selected: <span className="font-black">{selectedQty} kit{selectedQty !== 1 ? "s" : ""}</span>
+                {t("cat_selected")} <span className="font-black">{selectedQty} {selectedQty === 1 ? t("cat_kit_upper_s").toLowerCase() : t("cat_kit_upper_p").toLowerCase()}</span>
                 {activeTierPrice ? ` • ₹${activeTierPrice.toLocaleString("en-IN")}/kit` : ""}
               </p>
             )}
@@ -308,14 +313,14 @@ function ProductCard({ item, onAddToCart }) {
         {/* Stock quantity */}
         <div className="mt-3 flex items-center gap-1.5 text-xs text-slate-500">
           <MdOutlineInventory2 size={14} className="text-slate-400" />
-          <span>{item.stock_quantity} units available</span>
+          <span>{t("cat_units_avail", { count: item.stock_quantity })}</span>
         </div>
 
         {/* Reseller tag */}
         {item.reseller_name && (
           <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
             <FiTag size={12} className="text-slate-400" />
-            <span>Sold by <span className="text-slate-700 font-semibold">{item.reseller_name}</span></span>
+            <span>{t("cat_sold_by")}<span className="text-slate-700 font-semibold">{item.reseller_name}</span></span>
           </div>
         )}
 
@@ -331,10 +336,10 @@ function ProductCard({ item, onAddToCart }) {
         >
           <FiShoppingBag size={15} />
           {item.availability_label === "out_of_stock"
-            ? "Out of Stock"
+            ? t("cat_out_stock")
             : hasQtyVariants && selectedQty
-              ? `Add ${selectedQty} Kits to Cart${activeTierPrice ? ` • ₹${(activeTierPrice * selectedQty).toLocaleString("en-IN")}` : ""}`
-              : "Request Quote / Add to Cart"}
+              ? `${t("cat_add_qty_cart", { qty: selectedQty })}${activeTierPrice ? ` • ₹${(activeTierPrice * selectedQty).toLocaleString("en-IN")}` : ""}`
+              : t("cat_req_quote_cart")}
         </button>
       </div>
     </article>
@@ -344,36 +349,37 @@ function ProductCard({ item, onAddToCart }) {
 
 /* ─── Empty & Error States (Bright Theme) ─────────────────────────────────── */
 function EmptyState({ code, resellerName, onRefresh }) {
+  const { t } = useLanguage();
   const states = {
     NO_RESELLER_ASSIGNED: {
       icon: <FiAlertTriangle className="text-amber-500" size={40} />,
-      title: "No Franchisee Partner Assigned",
-      message: "Your EPC account is not linked to a franchisee partner yet. Please contact your administrator.",
+      title: t("cat_no_reseller_t"),
+      message: t("cat_no_reseller_m"),
     },
     RESELLER_INACTIVE: {
       icon: <FiAlertTriangle className="text-amber-500" size={40} />,
-      title: "Franchisee Partner Inactive",
-      message: `Your channel partner (${resellerName || "assigned franchisee"}) is currently inactive. Please contact them directly.`,
+      title: t("cat_res_inactive_t"),
+      message: t("cat_res_inactive_m", { name: resellerName || t("cat_assigned_fallback") }),
     },
     EPC_PENDING_APPROVAL: {
       icon: <FiInfo className="text-blue-500" size={40} />,
-      title: "Account Pending Approval",
-      message: "Your EPC account is under review by administrator. Products will be visible here once approved.",
+      title: t("cat_pending_t"),
+      message: t("cat_pending_m"),
     },
     EPC_REJECTED: {
       icon: <FiAlertTriangle className="text-red-500" size={40} />,
-      title: "Account Application Rejected",
-      message: "Your EPC account has been rejected. Please contact support or your franchisee.",
+      title: t("cat_rejected_t"),
+      message: t("cat_rejected_m"),
     },
     NO_PUBLISHED_PRODUCTS: {
       icon: <MdSolarPower className="text-slate-400" size={48} />,
-      title: "No Products Published Yet",
-      message: `${resellerName || "Your franchisee partner"} has not published any products to your catalogue yet.`,
+      title: t("cat_nopub_t"),
+      message: t("cat_nopub_m", { name: resellerName || t("cat_partner_fallback") }),
     },
     default: {
       icon: <FiPackage className="text-slate-400" size={40} />,
-      title: "No Matching Products",
-      message: "No products matched your search or filters. Try clearing your search parameters.",
+      title: t("cat_nomatch_t"),
+      message: t("cat_nomatch_m"),
     },
   };
 
@@ -389,7 +395,7 @@ function EmptyState({ code, resellerName, onRefresh }) {
         className="flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium transition-colors shadow-xs"
       >
         <FiRefreshCw size={14} />
-        Refresh Catalogue
+        {t("cat_refresh")}
       </button>
     </div>
   );
@@ -416,6 +422,7 @@ function SkeletonCard() {
    EpcCatalogue — Bright Light Theme Component
 ═══════════════════════════════════════════════════════════════════════════ */
 export default function EpcCatalogue() {
+  const { t } = useLanguage();
   const user = useSelector((s) => s.auth_slice?.user);
   const dispatch = useDispatch();
 
@@ -501,14 +508,14 @@ export default function EpcCatalogue() {
       if (!silent) {
         setProducts([]);
         const code = err.response?.data?.code || null;
-        const msg = err.response?.data?.message || "Failed to load catalogue";
+        const msg = err.response?.data?.message || t("cat_err_load");
         setErrorCode(code || "default");
         setErrorMsg(msg);
       }
     } finally {
       if (!silent) setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   /* ── Debounced Search Trigger ───────────────────────────────────────────── */
   const triggerFetch = useCallback((silent = false) => {
@@ -545,25 +552,25 @@ export default function EpcCatalogue() {
           <div>
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 text-white text-xs font-semibold backdrop-blur-md mb-2">
               <MdSolarPower size={15} />
-              <span>Franchisee Catalogue</span>
+              <span>{t("cat_badge")}</span>
             </div>
             <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight">
-              Product Catalogue
+              {t("cat_title")}
             </h1>
             <p className="mt-1 text-blue-100 text-sm">
-              Published by <span className="font-bold text-white">{resellerName || "Partner Franchisee"}</span>
-              {user?.name && <> · Account: <span className="font-medium text-white">{user.name}</span></>}
+              {t("cat_pub_by")}<span className="font-bold text-white">{resellerName || t("cat_partner_def")}</span>
+              {user?.name && <> · {t("cat_account_lbl")} <span className="font-medium text-white">{user.name}</span></>}
             </p>
           </div>
           <div className="flex items-center gap-3">
             <div className="bg-white/10 backdrop-blur-md border border-white/20 px-4 py-2.5 rounded-xl text-right">
               <div className="text-2xl font-black">{totalItems}</div>
-              <div className="text-[11px] text-blue-100 font-medium">Products Available</div>
+              <div className="text-[11px] text-blue-100 font-medium">{t("cat_avail_lbl")}</div>
             </div>
             <button
               onClick={triggerFetch}
               className="p-3 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors border border-white/20 active:scale-95"
-              title="Refresh catalogue"
+              title={t("cat_refresh")}
             >
               <FiRefreshCw size={18} />
             </button>
@@ -585,7 +592,7 @@ export default function EpcCatalogue() {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search products, brands, or SKUs…"
+              placeholder={t("cat_search_ph")}
               className="w-full pl-10 pr-9 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 focus:bg-white transition-all"
             />
             {search && (
@@ -604,7 +611,7 @@ export default function EpcCatalogue() {
               }`}
           >
             <FiFilter size={15} />
-            Filter & Sort
+            {t("cat_filter_sort")}
             {hasActiveFilters && (
               <span className="w-2 h-2 rounded-full bg-indigo-600" />
             )}
@@ -615,7 +622,7 @@ export default function EpcCatalogue() {
         {showFilters && (
           <div className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="text-xs font-medium text-slate-600 mb-1 block">Min Price (₹)</label>
+              <label className="text-xs font-medium text-slate-600 mb-1 block">{t("cat_min_price")}</label>
               <input
                 type="number"
                 placeholder="0"
@@ -625,27 +632,27 @@ export default function EpcCatalogue() {
               />
             </div>
             <div>
-              <label className="text-xs font-medium text-slate-600 mb-1 block">Max Price (₹)</label>
+              <label className="text-xs font-medium text-slate-600 mb-1 block">{t("cat_max_price")}</label>
               <input
                 type="number"
-                placeholder="Unlimited"
+                placeholder={t("cat_unlimited")}
                 value={maxPrice}
                 onChange={(e) => setMaxPrice(e.target.value)}
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500"
               />
             </div>
             <div>
-              <label className="text-xs font-medium text-slate-600 mb-1 block">Sort Order</label>
+              <label className="text-xs font-medium text-slate-600 mb-1 block">{t("cat_sort_order")}</label>
               <select
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value)}
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-800 focus:outline-none focus:border-indigo-500"
               >
-                <option value="newest">Newest First</option>
-                <option value="price_asc">Price: Low to High</option>
-                <option value="price_desc">Price: High to Low</option>
-                <option value="title_asc">Name: A to Z</option>
-                <option value="title_desc">Name: Z to A</option>
+                <option value="newest">{t("cat_sort_newest")}</option>
+                <option value="price_asc">{t("cat_sort_low")}</option>
+                <option value="price_desc">{t("cat_sort_high")}</option>
+                <option value="title_asc">{t("cat_sort_az")}</option>
+                <option value="title_desc">{t("cat_sort_za")}</option>
               </select>
             </div>
           </div>
@@ -665,11 +672,11 @@ export default function EpcCatalogue() {
         <>
           <div className="flex items-center justify-between">
             <p className="text-sm font-medium text-slate-600">
-              Showing <span className="text-slate-900 font-bold">{products.length}</span> published item{products.length !== 1 ? "s" : ""}
+              {t("cat_showing_pre")}<span className="text-slate-900 font-bold">{products.length}</span>{products.length !== 1 ? t("cat_pub_items_p") : t("cat_pub_items_s")}
             </p>
             {hasActiveFilters && (
               <button onClick={clearFilters} className="text-xs font-medium text-indigo-600 hover:text-indigo-800">
-                Clear filters
+                {t("cat_clear_filters")}
               </button>
             )}
           </div>

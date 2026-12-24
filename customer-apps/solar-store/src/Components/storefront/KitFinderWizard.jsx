@@ -17,9 +17,11 @@ import {
 import { FaSolarPanel, FaBolt, FaLeaf } from "react-icons/fa";
 import { addToCart, setShowAuthDialog } from "@/features/slice";
 import Button from "../Button";
+import { useLanguage } from "@/i18n/LanguageContext";
 
 export default function KitFinderWizard({ onSelectKit }) {
   const dispatch = useDispatch();
+  const { t } = useLanguage();
   const availableKits = useSelector((state) => state.slice.availableKits || []);
   const { isAuthenticated } = useSelector((state) => state.auth_slice);
 
@@ -97,15 +99,15 @@ export default function KitFinderWizard({ onSelectKit }) {
             </div>
             <div>
               <h3 className="text-lg sm:text-xl font-black text-text-primary">
-                Find Your Perfect Solar Kit
+                {t("kfw_title")}
               </h3>
               <p className="text-xs text-text-secondary">
-                Answer 4 simple questions to receive an engineered solar kit recommendation
+                {t("kfw_sub")}
               </p>
             </div>
           </div>
           <span className="text-xs font-bold text-primary bg-primary-soft px-3 py-1 rounded-full">
-            Step {step} of 5
+            {t("kfw_step_of", { step })}
           </span>
         </div>
 
@@ -122,16 +124,16 @@ export default function KitFinderWizard({ onSelectKit }) {
       {step === 1 && (
         <div className="space-y-6 animate-in fade-in slide-in-from-right-3 duration-200">
           <div>
-            <h4 className="text-base font-bold text-text-primary">1. Where will the solar kit be installed?</h4>
-            <p className="text-xs text-text-secondary mt-0.5">Select the premises type for rooftop sizing.</p>
+            <h4 className="text-base font-bold text-text-primary">{t("kfw_q1_t")}</h4>
+            <p className="text-xs text-text-secondary mt-0.5">{t("kfw_q1_s")}</p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {[
-              { id: "residential", title: "Independent Home / Villa", desc: "Residential rooftop with single or 3-phase connection", icon: FiHome },
-              { id: "apartment", title: "Residential Apartment Rooftop", desc: "Dedicated or shared society rooftop space", icon: FiHome },
-              { id: "commercial", title: "Commercial Office / Clinic", desc: "Daytime high energy usage (ACs, lights, computers)", icon: FiBriefcase },
-              { id: "industrial", title: "Factory / Warehouse / Farm", desc: "Heavy commercial 3-phase machinery or agriculture", icon: FiZap }
+              { id: "residential", title: t("kfw_p1_t"), desc: t("kfw_p1_d"), icon: FiHome },
+              { id: "apartment", title: t("kfw_p2_t"), desc: t("kfw_p2_d"), icon: FiHome },
+              { id: "commercial", title: t("kfw_p3_t"), desc: t("kfw_p3_d"), icon: FiBriefcase },
+              { id: "industrial", title: t("kfw_p4_t"), desc: t("kfw_p4_d"), icon: FiZap }
             ].map((opt) => (
               <button
                 key={opt.id}
@@ -162,15 +164,15 @@ export default function KitFinderWizard({ onSelectKit }) {
       {step === 2 && (
         <div className="space-y-6 animate-in fade-in slide-in-from-right-3 duration-200">
           <div>
-            <h4 className="text-base font-bold text-text-primary">2. How is your power grid connection?</h4>
-            <p className="text-xs text-text-secondary mt-0.5">Helps determine On-Grid vs Hybrid vs Off-Grid inverter configuration.</p>
+            <h4 className="text-base font-bold text-text-primary">{t("kfw_q2_t")}</h4>
+            <p className="text-xs text-text-secondary mt-0.5">{t("kfw_q2_s")}</p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {[
-              { id: "reliable", title: "Reliable Grid", desc: "Rare power cuts (< 1 hour/week). Maximum net-metering savings.", icon: FiSun },
-              { id: "frequent_cuts", title: "Frequent Power Cuts", desc: "Regular outages (2-4 hours/day). Needs battery storage.", icon: FiBatteryCharging },
-              { id: "no_grid", title: "No Grid Access / Remote", desc: "Completely off-grid farmhouse, petrol pump, or shed.", icon: FiZap }
+              { id: "reliable", title: t("kfw_g1_t"), desc: t("kfw_g1_d"), icon: FiSun },
+              { id: "frequent_cuts", title: t("kfw_g2_t"), desc: t("kfw_g2_d"), icon: FiBatteryCharging },
+              { id: "no_grid", title: t("kfw_g3_t"), desc: t("kfw_g3_d"), icon: FiZap }
             ].map((opt) => (
               <button
                 key={opt.id}
@@ -201,15 +203,15 @@ export default function KitFinderWizard({ onSelectKit }) {
       {step === 3 && (
         <div className="space-y-6 animate-in fade-in slide-in-from-right-3 duration-200">
           <div>
-            <h4 className="text-base font-bold text-text-primary">3. Do you require battery power backup?</h4>
-            <p className="text-xs text-text-secondary mt-0.5">On-grid systems export power to the grid, while hybrid systems keep emergency power.</p>
+            <h4 className="text-base font-bold text-text-primary">{t("kfw_q3_t")}</h4>
+            <p className="text-xs text-text-secondary mt-0.5">{t("kfw_q3_s")}</p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {[
-              { id: "none", title: "No Backup Needed", desc: "Standard On-Grid kit with highest ROI and net-metering exports." },
-              { id: "essential", title: "Essential Home Backup", desc: "Run fans, lights, WiFi, and refrigerator during power outages." },
-              { id: "heavy", title: "Heavy Hybrid Backup", desc: "Run air conditioners, water pumps, and critical office loads." }
+              { id: "none", title: t("kfw_b1_t"), desc: t("kfw_b1_d") },
+              { id: "essential", title: t("kfw_b2_t"), desc: t("kfw_b2_d") },
+              { id: "heavy", title: t("kfw_b3_t"), desc: t("kfw_b3_d") }
             ].map((opt) => (
               <button
                 key={opt.id}
@@ -235,16 +237,16 @@ export default function KitFinderWizard({ onSelectKit }) {
       {step === 4 && (
         <div className="space-y-6 animate-in fade-in slide-in-from-right-3 duration-200">
           <div>
-            <h4 className="text-base font-bold text-text-primary">4. What is your approximate monthly electricity bill?</h4>
-            <p className="text-xs text-text-secondary mt-0.5">Used to compute the exact solar generation capacity (kW) to offset your bill.</p>
+            <h4 className="text-base font-bold text-text-primary">{t("kfw_q4_t")}</h4>
+            <p className="text-xs text-text-secondary mt-0.5">{t("kfw_q4_s")}</p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {[
-              { id: "small", bill: "Under ₹2,500 / mo", cap: "1 - 2 kW Kit", desc: "Small homes, lights, fans, TV" },
-              { id: "medium", bill: "₹2,500 - ₹6,000 / mo", cap: "3 kW Kit (Most Popular)", desc: "2-3 BHK, 1 AC, refrigerator, washing machine" },
-              { id: "high", bill: "₹6,000 - ₹12,000 / mo", cap: "5 kW Kit", desc: "Large homes/villas, 2-3 ACs, geysers" },
-              { id: "very_high", bill: "₹12,000+ / mo", cap: "10 kW+ Commercial Kit", desc: "Offices, schools, commercial buildings" }
+              { id: "small", bill: t("kfw_bill1_b"), cap: t("kfw_bill1_c"), desc: t("kfw_bill1_d") },
+              { id: "medium", bill: t("kfw_bill2_b"), cap: t("kfw_bill2_c"), desc: t("kfw_bill2_d") },
+              { id: "high", bill: t("kfw_bill3_b"), cap: t("kfw_bill3_c"), desc: t("kfw_bill3_d") },
+              { id: "very_high", bill: t("kfw_bill4_b"), cap: t("kfw_bill4_c"), desc: t("kfw_bill4_d") }
             ].map((opt) => (
               <button
                 key={opt.id}
@@ -278,10 +280,10 @@ export default function KitFinderWizard({ onSelectKit }) {
             <FiCheckCircle className="text-emerald-600 shrink-0" size={24} />
             <div>
               <h4 className="text-sm font-bold text-emerald-800 dark:text-emerald-200">
-                Engineered Match Found: {matchingKit.capacityKW} kW Solar Kit
+                {t("kfw_match_t", { kw: matchingKit.capacityKW })}
               </h4>
               <p className="text-xs text-emerald-700 dark:text-emerald-300 mt-0.5">
-                Based on your {propertyType} selection and ~₹{billRange === 'medium' ? '4,500' : '8,000'} monthly energy bill.
+                {t("kfw_match_s", { type: propertyType, bill: billRange === "medium" ? "4,500" : "8,000" })}
               </p>
             </div>
           </div>
@@ -300,7 +302,7 @@ export default function KitFinderWizard({ onSelectKit }) {
             <div className="md:col-span-2 space-y-3">
               <div>
                 <span className="text-[10px] font-extrabold uppercase tracking-wider text-primary">
-                  Recommended Complete Solar Kit
+                  {t("kfw_rec_badge")}
                 </span>
                 <h3 className="text-lg font-black text-text-primary mt-0.5 leading-snug">
                   {matchingKit.kitName}
@@ -309,16 +311,16 @@ export default function KitFinderWizard({ onSelectKit }) {
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
                 <div className="p-2 rounded-lg bg-surface border border-border">
-                  <p className="text-text-muted text-[10px]">Capacity</p>
+                  <p className="text-text-muted text-[10px]">{t("kfw_cap_lbl")}</p>
                   <p className="font-bold text-text-primary">{matchingKit.capacityKW} kW</p>
                 </div>
                 <div className="p-2 rounded-lg bg-surface border border-border">
-                  <p className="text-text-muted text-[10px]">Est. Generation</p>
+                  <p className="text-text-muted text-[10px]">{t("kfw_est_gen")}</p>
                   <p className="font-bold text-primary">~{(matchingKit.capacityKW * 1450).toLocaleString("en-IN")} kWh/Yr</p>
                 </div>
                 <div className="p-2 rounded-lg bg-surface border border-border">
-                  <p className="text-text-muted text-[10px]">Warranty</p>
-                  <p className="font-bold text-emerald-600">{matchingKit.warrantyYears || 25} Years</p>
+                  <p className="text-text-muted text-[10px]">{t("kfw_war_lbl")}</p>
+                  <p className="font-bold text-emerald-600">{t("kfw_yrs_val", { years: matchingKit.warrantyYears || 25 })}</p>
                 </div>
               </div>
 
@@ -327,7 +329,7 @@ export default function KitFinderWizard({ onSelectKit }) {
                   ₹{matchingKit.variants?.[0]?.ourPrice?.toLocaleString("en-IN") || "1,45,000"}
                 </span>
                 <span className="text-xs text-emerald-600 font-bold">
-                  Includes All Panels, Inverter, Structure & Safety Boxes
+                  {t("kfw_incl_all")}
                 </span>
               </div>
             </div>
@@ -345,7 +347,7 @@ export default function KitFinderWizard({ onSelectKit }) {
             leftIcon={<FiArrowLeft size={16} />}
             className="font-bold"
           >
-            Back
+            {t("kfw_back")}
           </Button>
         ) : (
           <div />
@@ -360,7 +362,7 @@ export default function KitFinderWizard({ onSelectKit }) {
                 onClick={handleReset}
                 leftIcon={<FiRefreshCw size={14} />}
               >
-                Restart
+                {t("kfw_restart")}
               </Button>
               <Button
                 variant="primary"
@@ -369,7 +371,7 @@ export default function KitFinderWizard({ onSelectKit }) {
                 leftIcon={<FiShoppingCart size={16} />}
                 className="font-bold px-6 shadow-md"
               >
-                Add Recommended Kit to Cart
+                {t("kfw_add_rec")}
               </Button>
             </>
           ) : (
@@ -380,7 +382,7 @@ export default function KitFinderWizard({ onSelectKit }) {
               rightIcon={<FiArrowRight size={16} />}
               className="font-bold px-6 shadow-md"
             >
-              Continue
+              {t("kfw_continue")}
             </Button>
           )}
         </div>
