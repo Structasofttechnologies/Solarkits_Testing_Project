@@ -52,7 +52,7 @@ const phase4aHi = {
   login_err_pin_match: 'PIN और कन्फर्म PIN मेल नहीं खाते',
   login_pin_reset_ok: 'आपका 4-अंकीय PIN सफलतापूर्वक रीसेट हो गया है! अब आप सीधे इस PIN से लॉगिन कर सकते हैं।',
   login_pin_reset_err: 'PIN सेट करने में विफल',
-  login_title: 'EPC बिज़नेस पोर्टल',
+  login_title: 'EPC पार्टनर पोर्टल',
   login_subtitle: 'अपने सोलर प्रोजेक्ट्स, थोक ऑर्डर और किट्स प्रबंधित करने के लिए साइन इन करें',
   login_tab_pwd: 'पासवर्ड लॉगिन',
   login_tab_pin: 'त्वरित 4-अंकीय PIN',
