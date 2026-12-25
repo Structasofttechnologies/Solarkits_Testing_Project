@@ -26,11 +26,19 @@ import { fetchMarketingAutomations, saveMarketingAutomations } from './services/
 import { marketingHttp } from './services/marketingApi';
 import useSmartAutoRefresh from '../../../../hooks/useSmartAutoRefresh';
 
-export default function AutomationsPage() {
+export default function AutomationsPage({ panelMode = 'epc_marketing' }) {
   const navigate = useNavigate();
-  const panelPrefix = window.location.pathname.startsWith('/admin-panel')
-    ? '/admin-panel/marketing'
-    : '/marketing-panel';
+  const isLeadMode =
+    panelMode === 'lead_marketing' ||
+    (typeof window !== 'undefined' && window.location.pathname.startsWith('/lead-marketing-panel'));
+  const resolvedPanel = isLeadMode ? 'lead_marketing' : 'epc_marketing';
+  const entityLabel = isLeadMode ? 'Lead' : 'EPC';
+  const entityLabelPlural = isLeadMode ? 'Leads' : 'EPCs';
+  const panelPrefix = isLeadMode
+    ? '/lead-marketing-panel'
+    : (window.location.pathname.startsWith('/admin-panel')
+        ? '/admin-panel/marketing'
+        : '/marketing-panel');
   const [automations, setAutomations] = useState([]);
   const [automationCampaigns, setAutomationCampaigns] = useState([]);
   const [expandedCampId, setExpandedCampId] = useState(null);
@@ -53,10 +61,11 @@ export default function AutomationsPage() {
     setLoadingEpcs(true);
     try {
       const stepOrd = stage.stage_order || 1;
-      const res = await marketingHttp.get(`/automations/pipelines/${campaignId}/step/${stepOrd}/epcs`);
+      const qs = isLeadMode ? '?panel=lead_marketing' : '?panel=epc_marketing';
+      const res = await marketingHttp.get(`/automations/pipelines/${campaignId}/step/${stepOrd}/epcs${qs}`);
       setStageEpcs(res?.data?.data || []);
     } catch (err) {
-      console.error('Failed to fetch stage EPCs:', err);
+      console.error(`Failed to fetch stage ${entityLabelPlural}:`, err);
       setStageEpcs([]);
     } finally {
       setLoadingEpcs(false);
@@ -65,9 +74,10 @@ export default function AutomationsPage() {
 
   const loadAll = async () => {
     try {
+      const pipeQs = isLeadMode ? '?panel=lead_marketing' : '?panel=epc_marketing';
       const [res, pipeRes] = await Promise.all([
-        fetchMarketingAutomations(),
-        marketingHttp.get('/automations/pipelines').catch(() => ({ data: { data: [] } }))
+        fetchMarketingAutomations(resolvedPanel),
+        marketingHttp.get(`/automations/pipelines${pipeQs}`).catch(() => ({ data: { data: [] } }))
       ]);
       const rules = Array.isArray(res) ? res : (res?.rules || res?.data || []);
       setAutomations(rules);
@@ -85,7 +95,7 @@ export default function AutomationsPage() {
 
   useEffect(() => {
     loadAll();
-  }, []);
+  }, [resolvedPanel]);
 
   useSmartAutoRefresh(['campaigns'], loadAll);
 
@@ -101,7 +111,7 @@ export default function AutomationsPage() {
     setAutomations(next);
     setSaving(true);
     try {
-      await saveMarketingAutomations(next);
+      await saveMarketingAutomations(next, resolvedPanel);
     } catch (err) {
       console.error('Failed to save automation toggle:', err);
     } finally {
@@ -173,7 +183,7 @@ export default function AutomationsPage() {
           <div className="text-2xl font-black">
             {loading ? '...' : `${totalDispatchedAll.toLocaleString('en-IN')} / ${totalAudienceAll.toLocaleString('en-IN')}`}
           </div>
-          <span className="text-[11px] text-slate-500">Sent vs enrolled EPCs</span>
+          <span className="text-[11px] text-slate-500">Sent vs enrolled {entityLabelPlural}</span>
         </div>
 
         <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700/60 shadow-xs">
@@ -354,7 +364,7 @@ export default function AutomationsPage() {
                         {/* Left Column: Interactive SVG Funnel */}
                         <div className="lg:col-span-5 bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 rounded-2xl p-4">
                           <div className="text-[11px] font-bold text-slate-500 mb-3">
-                            Click any funnel stage to view EPCs at that step
+                            Click any funnel stage to view {entityLabelPlural} at that step
                           </div>
                           <div className="space-y-1.5">
                             {stages.map((st, sIdx) => {
@@ -389,7 +399,7 @@ export default function AutomationsPage() {
                                         {st.conversion_pct ?? 0}%
                                       </text>
                                       <text x="100" y="35" textAnchor="middle" fill="#e2e8f0" fontSize="9.5" fontWeight="600">
-                                        {st.entered || 0} EPCs
+                                        {st.entered || 0} {entityLabelPlural}
                                       </text>
                                     </svg>
                                   </div>
@@ -416,10 +426,10 @@ export default function AutomationsPage() {
                               <div className="flex items-center justify-between gap-2">
                                 <div>
                                   <div className="text-xs font-extrabold text-slate-800 dark:text-white">
-                                    EPCs at: {selectedStageInfo.stage.stage_name}
+                                    {entityLabelPlural} at: {selectedStageInfo.stage.stage_name}
                                   </div>
                                   <div className="text-[11px] text-slate-500">
-                                    Showing {stageEpcs.length} EPC(s) • Entered: {selectedStageInfo.stage.entered || 0} • Conv: {selectedStageInfo.stage.conversion_pct ?? 0}%
+                                    Showing {stageEpcs.length} {entityLabel}(s) • Entered: {selectedStageInfo.stage.entered || 0} • Conv: {selectedStageInfo.stage.conversion_pct ?? 0}%
                                   </div>
                                 </div>
                                 <button
@@ -432,9 +442,9 @@ export default function AutomationsPage() {
                               </div>
 
                               {loadingEpcs ? (
-                                <div className="py-6 text-center text-xs text-slate-500">Loading EPC list...</div>
+                                <div className="py-6 text-center text-xs text-slate-500">Loading {entityLabel} list...</div>
                               ) : stageEpcs.length === 0 ? (
-                                <div className="py-6 text-center text-xs text-slate-500">No EPCs recorded at this stage yet.</div>
+                                <div className="py-6 text-center text-xs text-slate-500">No {entityLabelPlural} recorded at this stage yet.</div>
                               ) : (
                                 <div className="max-h-72 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-700 bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700">
                                   {stageEpcs.map((epc, eIdx) => (
@@ -538,7 +548,7 @@ export default function AutomationsPage() {
                 disabled={saving}
                 onClick={async () => {
                   setSaving(true);
-                  try { await saveMarketingAutomations(automations); } finally { setSaving(false); }
+                  try { await saveMarketingAutomations(automations, resolvedPanel); } finally { setSaving(false); }
                 }}
                 className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-2 cursor-pointer disabled:opacity-50"
               >
@@ -608,7 +618,7 @@ export default function AutomationsPage() {
                                       });
                                       setAutomations(next);
                                       setSaving(true);
-                                      try { await saveMarketingAutomations(next); } finally { setSaving(false); }
+                                      try { await saveMarketingAutomations(next, resolvedPanel); } finally { setSaving(false); }
                                     }}
                                     className="accent-emerald-600"
                                   />
@@ -669,7 +679,7 @@ export default function AutomationsPage() {
                           const next = automations.filter((a) => getRuleId(a) !== ruleId);
                           setAutomations(next);
                           setSaving(true);
-                          try { await saveMarketingAutomations(next); } finally { setSaving(false); }
+                          try { await saveMarketingAutomations(next, resolvedPanel); } finally { setSaving(false); }
                         }}
                         className="p-2 rounded-lg bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 text-rose-600 text-xs cursor-pointer"
                         title="Delete Journey"
@@ -908,7 +918,7 @@ export default function AutomationsPage() {
                   setAutomations(next);
                   setEditingRule(null);
                   setSaving(true);
-                  try { await saveMarketingAutomations(next); } finally { setSaving(false); }
+                  try { await saveMarketingAutomations(next, resolvedPanel); } finally { setSaving(false); }
                 }}
                 className="px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-bold cursor-pointer"
               >

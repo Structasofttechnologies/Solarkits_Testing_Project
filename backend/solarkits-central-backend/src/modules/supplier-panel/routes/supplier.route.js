@@ -5,6 +5,7 @@ const warehouses = require('../controller/warehouse.handler');
 const supplier = require('../controller/supplier.handler');
 const catalog = require('../controller/catalog.handler');
 const orders = require('../controller/orders.handler');
+const portal = require('../controller/supplier_portal.handler');
 
 const multer = require('multer');
 const path = require('path');
@@ -55,6 +56,29 @@ router.post('/warehouses/:warehouseId/prices',         check_auth, catalog.updat
 // Purchase Orders (POs)
 router.get('/orders', check_auth, orders.get_supplier_orders);
 router.post('/orders/:id/accept-invoice', check_auth, upload.single('invoice_pdf'), orders.accept_and_invoice);
+
+// Plan A v3: Supplier / OEM Portal (strictly scoped & profit/benchmark-stripped)
+router.get('/portal/dashboard',     check_auth, portal.getDashboard);
+router.get('/portal/orders',        check_auth, portal.getOrders);
+router.get('/portal/rates',         check_auth, portal.getRates);
+router.post('/portal/rates',        check_auth, portal.submitRate);
+router.get('/portal/payment-terms', check_auth, portal.getPaymentTerms);
+router.get('/portal/product-catalog', check_auth, portal.getProductCatalog);
+
+// Supplier Staff (per-warehouse RBAC) & Live Notifications
+router.get('/portal/staff',                   check_auth, portal.getStaff);
+router.post('/portal/staff',                  check_auth, portal.addStaff);
+router.delete('/portal/staff/:id',            check_auth, portal.deleteStaff);
+router.get('/portal/notifications',           check_auth, portal.getNotifications);
+router.post('/portal/notifications/mark-read', check_auth, portal.markNotificationsRead);
+
+// Explicit guard: Suppliers can NEVER change their own partner_type (Boss SS 3)
+router.patch('/portal/partner-type', check_auth, (_req, res) => {
+    return res.status(403).json({
+        success: false,
+        message: 'Only SOLARKITS Admin can assign or change supplier/OEM partner type.'
+    });
+});
 
 module.exports = router;
 

@@ -74,6 +74,82 @@ const supplierSchema = new mongoose.Schema({
     // ── Legacy / misc ─────────────────────────────────────────────────────
     modules_access: [String],
 
+    // ── Plan A v3: Admin-ONLY Supplier / OEM Classification ───────────────
+    // Strict rule: ONLY SOLARKITS Admin can write partner_type / supplier_types.
+    // Supplier Panel must treat these as strictly read-only.
+    partner_type: {
+        type: String,
+        enum: ['oem_partner', 'supplier', 'both'],
+        default: 'supplier',
+        index: true
+    },
+    supplier_types: [{
+        type: String,
+        enum: [
+            'solarkits_oem_supplier',
+            'brand_authorized_supplier',
+            'multi_brand_supplier',
+            'kit_assembly_supplier',
+            'component_supplier',
+            'other'
+        ]
+    }],
+    lifecycle_status: {
+        type: String,
+        enum: ['pending', 'approved', 'active', 'suspended'],
+        default: 'pending',
+        index: true
+    },
+    service_responsibility: {
+        type: String,
+        enum: ['front_end', 'back_end', 'both', 'solarkits_internal'],
+        default: 'front_end'
+    },
+    contact_person: {
+        name:  { type: String, trim: true, default: null },
+        phone: { type: String, trim: true, default: null },
+        email: { type: String, trim: true, lowercase: true, default: null }
+    },
+    product_categories: [{
+        type: String,
+        enum: ['inverter', 'solar_panel', 'battery', 'bos', 'other']
+    }],
+    brand_ids: [{ type: mongoose.Schema.Types.ObjectId, ref: 'brands' }],
+    bank_details: {
+        account_holder:      { type: String, trim: true, default: null },
+        bank_name:           { type: String, trim: true, default: null },
+        account_number:      { type: String, trim: true, default: null },
+        ifsc:                { type: String, trim: true, uppercase: true, default: null },
+        branch:              { type: String, trim: true, default: null },
+        cancelled_cheque_url:{ type: String, default: null }
+    },
+    agreements: [{
+        title:       { type: String, trim: true, default: null },
+        file_url:    { type: String, default: null },
+        valid_from:  { type: Date, default: null },
+        valid_to:    { type: Date, default: null },
+        uploaded_by: { type: mongoose.Schema.Types.ObjectId, default: null },
+        uploaded_at: { type: Date, default: Date.now }
+    }],
+    supply_capacity: { type: Number, default: 0, min: 0 },
+    lead_time_days:  { type: Number, default: 0, min: 0 },
+    moq:             { type: Number, default: 0, min: 0 },
+    commercial_approval_status: {
+        type: String,
+        enum: ['pending', 'approved', 'rejected'],
+        default: 'pending'
+    },
+    partner_type_audit: [{
+        old_partner_type:   { type: String, default: null },
+        new_partner_type:   { type: String, default: null },
+        old_supplier_types: [String],
+        new_supplier_types: [String],
+        changed_by:         { type: mongoose.Schema.Types.ObjectId, default: null },
+        changed_by_name:    { type: String, default: null },
+        reason:             { type: String, default: null },
+        changed_at:         { type: Date, default: Date.now }
+    }],
+
     state_requests: [{
         state: { type: String, required: true },
         office_location: {

@@ -31,7 +31,8 @@ import {
   FaUsers,
   FaBullhorn,
   FaGift,
-  FaChartBar
+  FaChartBar,
+  FaBolt
 } from "react-icons/fa";
 
 const LeadOverviewPage = lazy(() => import("../pages/LeadOverviewPage"));
@@ -52,6 +53,7 @@ const LeadReportsExportPage = lazy(() => import("../pages/LeadReportsExportPage"
 const LeadMarketingSettingsPage = lazy(() => import("../pages/LeadMarketingSettingsPage"));
 const EmailQuotaOverviewPage = lazy(() => import("../../admin/pages/email-management/EmailQuotaOverviewPage"));
 const WhatsAppQuotaPage = lazy(() => import("../../admin/pages/marketing/WhatsAppQuotaPage"));
+const AutomationsPage = lazy(() => import("../../admin/pages/marketing/AutomationsPage"));
 
 /* Complete Lead Marketing Admin Sidebar Menu (Parity with EPC Marketing Panel) */
 const menus = [
@@ -181,6 +183,12 @@ const menus = [
       icon: <FaMapMarkedAlt />,
       path: "/lead-marketing-panel/geo-analytics",
       unique_id: "LM_GEO_ANALYTICS"
+    },
+    {
+      name: "Automation & Follow-ups",
+      icon: <FaBolt />,
+      path: "/lead-marketing-panel/automations",
+      unique_id: "LM_AUTO"
     },
     {
       name: "BDE Follow-up Tracking",
@@ -418,6 +426,14 @@ export default function LeadMarketingDashboardPortal() {
                   <Route
                     path="/whatsapp-templates"
                     element={<Suspense fallback={<Loader text="Loading WhatsApp Templates..." />}><WhatsAppTemplatesPage /></Suspense>}
+                  />
+                  <Route
+                    path="/automations"
+                    element={
+                      <Suspense fallback={<Loader text="Loading Automation Rules..." />}>
+                        <AutomationsPage panelMode="lead_marketing" />
+                      </Suspense>
+                    }
                   />
                   <Route path="*" element={<Navigate to="/lead-marketing-panel/dashboard" replace />} />
                 </Routes>

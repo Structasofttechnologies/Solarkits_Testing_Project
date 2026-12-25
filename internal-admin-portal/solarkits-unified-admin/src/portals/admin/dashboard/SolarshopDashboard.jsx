@@ -82,6 +82,7 @@ const DeliveryCostSettings = lazy(() => import("../pages/solar-shop/delivery-man
 const DeliveryApprovalQueue = lazy(() => import("../pages/solar-shop/delivery-management/DeliveryApprovalQueue"));
 const ClusterWarehouseRouting = lazy(() => import("../pages/solar-shop/order-management-settings/ClusterWarehouseRouting"));
 const AdminSupplierSettings = lazy(() => import("../pages/solar-shop/order-management-settings/AdminSupplierSettings"));
+const SupplierOemManagementHub = lazy(() => import("../pages/solar-shop/order-management-settings/SupplierOemManagementHub"));
 const KitDisplayChecklist = lazy(() => import("../pages/solar-shop/order-management-settings/KitDisplayChecklist"));
 const OrderOverdueSettings = lazy(() => import("../pages/solar-shop/order-management-settings/OrderOverdueSettings"));
 const OrderJourneyDashboard = lazy(() => import("../pages/solar-shop/order-management-settings/OrderJourneyDashboard"));
@@ -438,6 +439,12 @@ const menus = [
                     name: "Admin Supplier Settings",
                     icon: <FaHandshake />,
                     path: "/admin-panel/solar-shop/order-management-settings/admin-supplier-settings",
+                    unique_id: "ADM_ORDER_SETTINGS"
+                },
+                {
+                    name: "Supplier & OEM Hub",
+                    icon: <FaHandshake />,
+                    path: "/admin-panel/solar-shop/order-management-settings/supplier-oem-management",
                     unique_id: "ADM_ORDER_SETTINGS"
                 },
                 // {
@@ -1494,6 +1501,16 @@ export default function SolarShopDashboard() {
                                         }
                                     />
                                     <Route
+                                        path="/order-management-settings/supplier-oem-management"
+                                        element={
+                                            <PermissionGuard requiredUniqueId="ADM_ORDER_SETTINGS">
+                                                <Suspense fallback={<Loader text="Loading Supplier & OEM Hub..." />}>
+                                                    <SupplierOemManagementHub />
+                                                </Suspense>
+                                            </PermissionGuard>
+                                        }
+                                    />
+                                    <Route
                                         path="/order-management-settings/kit-checklist"
                                         element={
                                             <PermissionGuard requiredUniqueId="ADM_ORDER_SETTINGS">
@@ -1599,6 +1616,16 @@ export default function SolarShopDashboard() {
                                             <PermissionGuard requiredUniqueId="ADM_ORDER_SETTINGS">
                                                 <Suspense fallback={<Loader text="Loading Supplier Settings..." />}>
                                                     <AdminSupplierSettings />
+                                                </Suspense>
+                                            </PermissionGuard>
+                                        }
+                                    />
+                                    <Route
+                                        path="/:countryName/order-management-settings/supplier-oem-management"
+                                        element={
+                                            <PermissionGuard requiredUniqueId="ADM_ORDER_SETTINGS">
+                                                <Suspense fallback={<Loader text="Loading Supplier & OEM Hub..." />}>
+                                                    <SupplierOemManagementHub />
                                                 </Suspense>
                                             </PermissionGuard>
                                         }

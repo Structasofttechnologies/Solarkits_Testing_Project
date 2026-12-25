@@ -29,7 +29,9 @@ const check_auth = async (req, res, next) => {
             return res.status(401).json({ status: 'error', message: 'Supplier not found.', auth: false });
         }
 
-        if (supplier.token_version !== decoded.supplier.token_version) {
+        const dbTokenVersion = Number(supplier.token_version || 0);
+        const jwtTokenVersion = Number(decoded.supplier.token_version || 0);
+        if (dbTokenVersion !== jwtTokenVersion) {
             return res.status(401).json({ status: 'error', message: 'Session expired. Please log in again.', auth: false });
         }
 

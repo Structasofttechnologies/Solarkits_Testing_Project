@@ -18,6 +18,7 @@ const versions = {
   orders: 1,
   clusters: 1,
   warehouses: 1,
+  suppliers: 1,
   epcs: 1,
   leads: 1,
   accounts: 1,

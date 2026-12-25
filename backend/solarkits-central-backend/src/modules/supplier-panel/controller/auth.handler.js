@@ -1,5 +1,27 @@
 const bcrypt = require('bcrypt');
 const Supplier = require('../models/supplier.schema');
+const SupplierAuthSettings = require('../models/management/supplier_auth_settings.schema');
+
+const readAuthSettings = async () => {
+    const doc = await SupplierAuthSettings.findOne({ config_key: 'GLOBAL' }).lean();
+    return {
+        apply_email_otp_enabled: doc?.apply_email_otp_enabled ?? true,
+        apply_phone_otp_enabled: doc?.apply_phone_otp_enabled ?? false,
+        login_email_enabled:     doc?.login_email_enabled ?? true,
+        login_phone_enabled:     doc?.login_phone_enabled ?? false
+    };
+};
+
+// ─── GET /auth/settings (Public — drives dynamic login/apply UI toggles) ─────
+const get_auth_settings = async (_req, res) => {
+    try {
+        const data = await readAuthSettings();
+        return res.status(200).json({ status: 'success', data });
+    } catch (err) {
+        console.error('get_auth_settings:', err);
+        return res.status(500).json({ status: 'error', message: 'Failed to load auth settings.' });
+    }
+};
 const SupplierOtp = require('../models/supplier_otp.schema');
 const GeoLevel0 = require('../models/geolocation_db/geolocation_level_0.schema');
 const GeoLevel1 = require('../models/geolocation_db/geolocation_level_1.schema');
@@ -155,35 +177,42 @@ const register = async (req, res) => {
             return res.status(400).json({ status: 'error', message: 'Email, phone, company name, and brand name are required.' });
         }
 
-        // Validate email verification token signature
-        if (!email_verification_token) {
+        // Read live Admin-controlled OTP settings (Email ON / Phone OFF by default)
+        const authSettings = await readAuthSettings();
+
+        // Validate email verification token signature (when enabled by Admin)
+        if (authSettings.apply_email_otp_enabled && !email_verification_token) {
             return res.status(400).json({ status: 'error', message: 'Email must be verified via OTP first.' });
         }
-        try {
-            const decodedEmail = jwt.verify_supplier_token(email_verification_token);
-            if (decodedEmail.type !== 'verified_email_sig' || decodedEmail.email !== email.trim().toLowerCase() || !decodedEmail.verified) {
-                return res.status(400).json({ status: 'error', message: 'Email verification token is invalid or mismatched.' });
+        if (email_verification_token) {
+            try {
+                const decodedEmail = jwt.verify_supplier_token(email_verification_token);
+                if (decodedEmail.type !== 'verified_email_sig' || decodedEmail.email !== email.trim().toLowerCase() || !decodedEmail.verified) {
+                    return res.status(400).json({ status: 'error', message: 'Email verification token is invalid or mismatched.' });
+                }
+            } catch (err) {
+                return res.status(400).json({ status: 'error', message: 'Email verification session has expired. Please verify again.' });
             }
-        } catch (err) {
-            return res.status(400).json({ status: 'error', message: 'Email verification session has expired. Please verify again.' });
         }
 
-        // Validate phone verification token signature
-        if (!phone_verification_token) {
+        // Validate phone verification token signature (when enabled by Admin)
+        if (authSettings.apply_phone_otp_enabled && !phone_verification_token) {
             return res.status(400).json({ status: 'error', message: 'Phone number must be verified via OTP first.' });
         }
-        try {
-            const decodedPhone = jwt.verify_supplier_token(phone_verification_token);
-            if (
-                decodedPhone.type !== 'verified_phone_sig' ||
-                decodedPhone.phone !== phone.trim() ||
-                decodedPhone.phone_code !== phone_code.trim() ||
-                !decodedPhone.verified
-            ) {
-                return res.status(400).json({ status: 'error', message: 'Phone verification token is invalid or mismatched.' });
+        if (phone_verification_token) {
+            try {
+                const decodedPhone = jwt.verify_supplier_token(phone_verification_token);
+                if (
+                    decodedPhone.type !== 'verified_phone_sig' ||
+                    decodedPhone.phone !== phone.trim() ||
+                    decodedPhone.phone_code !== phone_code.trim() ||
+                    !decodedPhone.verified
+                ) {
+                    return res.status(400).json({ status: 'error', message: 'Phone verification token is invalid or mismatched.' });
+                }
+            } catch (err) {
+                return res.status(400).json({ status: 'error', message: 'Phone verification session has expired. Please verify again.' });
             }
-        } catch (err) {
-            return res.status(400).json({ status: 'error', message: 'Phone verification session has expired. Please verify again.' });
         }
 
         // Re-check email and phone duplicates at register time (closes OTP-to-register race window)
@@ -276,6 +305,12 @@ const register = async (req, res) => {
             }
         }
 
+        const cleanPasscode = passcode ? String(passcode).trim() : null;
+        if (cleanPasscode && cleanPasscode.length < 4) {
+            return res.status(400).json({ status: 'error', message: 'Passcode must be at least 4 characters.' });
+        }
+        const hashedPasscode = cleanPasscode ? await bcrypt.hash(cleanPasscode, 10) : null;
+
         const supplier = new Supplier({
             email: email.trim().toLowerCase(),
             phone: phone.trim(),
@@ -292,8 +327,8 @@ const register = async (req, res) => {
             states: Array.isArray(states) ? states : [],
             gst_list: Array.isArray(gst_list) ? gst_list : [],
             supply_districts: Array.isArray(supply_districts) ? supply_districts : [],
-            passcode: null,
-            is_verified: false,
+            passcode: hashedPasscode,
+            is_verified: Boolean(email_verification_token),
             status: 'pending',
         });
 
@@ -330,10 +365,13 @@ const send_register_email_otp = async (req, res) => {
             const result = await sendOTP(emailLower, 'Verify Your SolarKits Business Email', 'Your email verification OTP code is:');
             otp = result.otp;
             sent = true;
+            if (process.env.NODE_ENV !== 'production') {
+                console.log(`[SUPPLIER EMAIL OTP] To ${emailLower}: ${otp}`);
+            }
         } catch (mailErr) {
             console.warn(`[Nodemailer] Failed to send email to ${emailLower} due to SMTP credentials. Operating in MOCK mode.`);
             otp = Math.floor(100000 + Math.random() * 900000).toString();
-            console.log(`[EMAIL OTP MOCK] To ${emailLower}: ${otp}`);
+            console.log(`[SUPPLIER EMAIL OTP MOCK] To ${emailLower}: ${otp}`);
         }
 
         const hashed = await bcrypt.hash(otp, 10);
@@ -730,9 +768,18 @@ const set_passcode = async (req, res) => {
 
 const login = async (req, res) => {
     try {
-        const { email, phone, phone_code, passcode, supplier_id } = req.body;
+        const { email, phone, phone_code = '+91', passcode, supplier_id } = req.body;
         if (!passcode) return res.status(400).json({ status: 'error', message: 'Passcode is required.' });
         if (!email && !phone && !supplier_id) return res.status(400).json({ status: 'error', message: 'Email, phone, or supplier_id is required.' });
+
+        // Enforce Admin-controlled login method toggles
+        const authSettings = await readAuthSettings();
+        if (email && !supplier_id && !authSettings.login_email_enabled) {
+            return res.status(403).json({ status: 'error', message: 'Email login is currently disabled by Admin.' });
+        }
+        if (phone && !email && !supplier_id && !authSettings.login_phone_enabled) {
+            return res.status(403).json({ status: 'error', message: 'Mobile number login is currently disabled by Admin. Please sign in with your registered email.' });
+        }
 
         let matchingSuppliers = [];
 
@@ -741,8 +788,8 @@ const login = async (req, res) => {
             if (supplier) matchingSuppliers.push(supplier);
         } else if (email) {
             matchingSuppliers = await Supplier.find({ email: email.trim().toLowerCase(), is_deleted: { $ne: true } });
-        } else if (phone && phone_code) {
-            matchingSuppliers = await Supplier.find({ phone: phone.trim(), phone_code: phone_code.trim(), is_deleted: { $ne: true } });
+        } else if (phone) {
+            matchingSuppliers = await Supplier.find({ phone: phone.trim(), phone_code: String(phone_code).trim(), is_deleted: { $ne: true } });
         }
 
         if (matchingSuppliers.length === 0) {
@@ -806,8 +853,18 @@ const login = async (req, res) => {
 
         supplier.failed_login_attempts = 0;
         supplier.last_failed_login_at = null;
-        supplier.token_version = (supplier.token_version || 0) + 1;
-        await supplier.save();
+        const nextTokenVersion = (supplier.token_version || 0) + 1;
+        supplier.token_version = nextTokenVersion;
+        await Supplier.collection.updateOne(
+            { _id: supplier._id },
+            {
+                $set: {
+                    failed_login_attempts: 0,
+                    last_failed_login_at: null,
+                    token_version: nextTokenVersion
+                }
+            }
+        );
 
         const refresh_token = jwt.sign_supplier_token(
             { supplier: { id: supplier._id.toString(), token_version: supplier.token_version, token_type: 'refresh', is_supplier: true } },
@@ -1193,6 +1250,7 @@ module.exports = {
     get_active_countries,
     get_active_states,
     get_active_districts,
+    get_auth_settings,
     register,
     request_verify_account_otp,
     request_forgot_password_otp,

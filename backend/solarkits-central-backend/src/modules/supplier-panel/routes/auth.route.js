@@ -4,6 +4,7 @@ const auth = require('../controller/auth.handler');
 const check_auth = require('../middlewares/check.auth');
 
 // Public routes
+router.get('/settings',                      auth.get_auth_settings);
 router.get('/countries',                     auth.get_active_countries);
 router.get('/states',                        auth.get_active_states);
 router.get('/districts',                     auth.get_active_districts);
