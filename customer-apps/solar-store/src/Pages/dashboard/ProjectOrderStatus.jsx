@@ -1311,7 +1311,7 @@ export default function ProjectOrderStatus() {
                           {(() => {
                             const STAGE_ORDER = [
                               { key: "confirmed", label: "1. Confirmed", sub: "Payment verified" },
-                              { key: "processing", label: "2. Processing", sub: "Warehouse picking" },
+                              { key: "in_production", label: "2. In Production", sub: "In production" },
                               { key: "vehicle_assigned", label: "3. Fleet Assigned", sub: "Vehicle & Driver" },
                               { key: "ready_for_dispatch", label: "4. Ready", sub: "Staged at gate" },
                               { key: "dispatched", label: "5. Dispatched", sub: "Out for delivery" },
@@ -1328,7 +1328,7 @@ export default function ProjectOrderStatus() {
                             else if (rawStatus === "dispatched" || Boolean(order.dispatch_tracking?.tracking_number)) stageIndex = 4;
                             else if (rawStatus === "ready_for_dispatch") stageIndex = 3;
                             else if (rawStatus === "vehicle_assigned" || Boolean(order.assigned_vehicle?.vehicle_id || order.assigned_vehicle?.vehicle_name)) stageIndex = 2;
-                            else if (rawStatus === "processing") stageIndex = 1;
+                            else if (rawStatus === "in_production" || rawStatus === "processing") stageIndex = 1;
                             else if (rawStatus === "confirmed" || order.payment_status === "captured" || order.payment_status === "paid") stageIndex = 0;
                             else stageIndex = 0;
 
@@ -1342,7 +1342,10 @@ export default function ProjectOrderStatus() {
                             let runningDays = 0;
                             const enrichedStages = STAGE_ORDER.map((st, sIdx) => {
                               const matchConfig = stagesConfig.find(
-                                (cfg) => (cfg.stage_key || "").toUpperCase() === st.key.toUpperCase()
+                                (cfg) => {
+                                  const cfgKey = (cfg.stage_key || "").toUpperCase();
+                                  return cfgKey === st.key.toUpperCase() || (st.key === "in_production" && cfgKey === "PROCESSING");
+                                }
                               );
 
                               const fallbackDays = [1, 2, 1, 2, 1, 3, 1, 1][sIdx];
@@ -1352,6 +1355,9 @@ export default function ProjectOrderStatus() {
 
                               runningDays += stepDays;
                               const targetDate = new Date(orderStartTime + runningDays * 86400000);
+                              const rawDisplayName = matchConfig?.stage_name
+                                ? (st.key === "in_production" ? matchConfig.stage_name.replace(/^Processing\b/i, "In Production") : matchConfig.stage_name)
+                                : st.sub;
 
                               return {
                                 ...st,
@@ -1359,7 +1365,7 @@ export default function ProjectOrderStatus() {
                                 stepDays,
                                 targetDate,
                                 runningDays,
-                                displayName: matchConfig?.stage_name || st.sub,
+                                displayName: rawDisplayName,
                               };
                             });
 
@@ -1413,8 +1419,9 @@ export default function ProjectOrderStatus() {
 
                                           <div className="grid grid-cols-8 gap-2 relative z-10">
                                             {enrichedStages.map((st, sIdx) => {
-                                              const isCompleted = sIdx < stageIndex;
-                                              const isCurrent = sIdx === stageIndex;
+                                              const isFinalDelivered = isDelivered || rawStatus === "delivered" || rawStatus === "completed";
+                                              const isCompleted = sIdx < stageIndex || (sIdx === stageIndex && sIdx === STAGE_ORDER.length - 1 && isFinalDelivered);
+                                              const isCurrent = sIdx === stageIndex && !isCompleted;
                                               const isBlurredStage = lockFutureStages && sIdx >= 4;
 
                                               return (
@@ -1874,7 +1881,7 @@ export default function ProjectOrderStatus() {
                                       order.payment_status === "paid" ||
                                       order.payment_milestones?.milestone_verification_status === "fully_paid" ||
                                       order.offline_payment?.verification_status === "approved" ||
-                                      ["processing", "vehicle_assigned", "ready_for_dispatch", "dispatched", "in_transit", "reached_destination", "delivered"].includes(order.order_status || order.status) ? (
+                                      ["in_production", "processing", "vehicle_assigned", "ready_for_dispatch", "dispatched", "in_transit", "reached_destination", "delivered"].includes(order.order_status || order.status) ? (
                                       <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
                                         <FaCheckCircle size={10} /> 100% Full Payment Verified
                                       </span>

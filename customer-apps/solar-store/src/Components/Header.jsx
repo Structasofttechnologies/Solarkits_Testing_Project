@@ -681,19 +681,21 @@ export default function Header({ isOpen, setIsOpen, isMobile }) {
         >
           <div
             onClick={() => setPincodeModalOpen(true)}
-            className="flex items-center space-x-1 md:space-x-1.5 text-text-secondary cursor-pointer hover:opacity-80 min-w-0"
+            className="flex items-center space-x-1 md:space-x-1.5 text-text-secondary cursor-pointer hover:opacity-80 shrink-0"
             title={t("header_click_enter_pin")}
           >
             <FiMapPin size={13} className="text-primary dark:text-info shrink-0" />
-            <span className="hidden md:inline text-xs font-semibold uppercase tracking-wider opacity-90 shrink-0">
-              {selectedPincode ? t("header_pin_prefix", { pin: selectedPincode }) : t("header_location_label")}
-            </span>
+            {!selectedPincode && (
+              <span className="hidden xl:inline text-xs font-semibold uppercase tracking-wider opacity-90 whitespace-nowrap">
+                {t("header_location_label")}
+              </span>
+            )}
             <span className="md:hidden text-[11px] font-semibold truncate max-w-[95px]">
               {selectedPincode ? t("header_pin_badge", { pin: selectedPincode }) : (selectedDistrict?.name || selectedState?.name || t("header_enter_pin"))}
             </span>
           </div>
 
-          <div className="hidden md:flex items-center space-x-2.5">
+          <div className="hidden md:flex items-center space-x-2.5 min-w-0">
             {/* State Dropdown */}
             <DropdownWithSearchInput
               value={selectedState?.id || selectedState?._id || ""}

@@ -538,8 +538,7 @@ export default function EpcPoAllocations() {
     loading: false,
   });
 
-  // Step 2: Payment Milestones & State-wise Online/Offline Option
-  const [reorderPayFull, setReorderPayFull] = useState(false); // false = 30% Advance, true = 100% Full Order
+  // Step 2: Payment Milestones & State-wise Online/Offline Option (2nd payment locked until Ready for Dispatch)
   const [reorderPaymentMethod, setReorderPaymentMethod] = useState("offline"); // 'offline' | 'online'
   const [reorderEffectiveMode, setReorderEffectiveMode] = useState("offline"); // 'offline' | 'online' | 'both'
   const [reorderBankDetails, setReorderBankDetails] = useState({
@@ -950,7 +949,6 @@ export default function EpcPoAllocations() {
     setReorderSlipPreview(null);
     setReorderError("");
     setReorderSuccess(null);
-    setReorderPayFull(false);
     setReorderFulfillmentMode(order.fulfillment_mode || "direct_site");
 
     // Pre-populate Delivery Site Address from previous order or logged-in EPC profile
@@ -1123,9 +1121,11 @@ export default function EpcPoAllocations() {
 
     const netPayable = Math.max(0, grossTotal - tokenAdjusted);
     const advPct = Number(reorderOrder?.payment_milestone_config?.advance_percentage || 30);
+    const remPct = Math.max(0, 100 - advPct);
     const advanceAmount = Math.round((netPayable * advPct) / 100);
     const remainingAmount = Math.max(0, netPayable - advanceAmount);
-    const amountDueToday = reorderPayFull ? netPayable : advanceAmount;
+    const effectivePayFull = remPct === 0;
+    const amountDueToday = effectivePayFull ? netPayable : advanceAmount;
 
     setReorderSubmitting(true);
     try {
@@ -1160,7 +1160,7 @@ export default function EpcPoAllocations() {
           contact_name: reorderAddress.contact_name.trim(),
           contact_phone: reorderAddress.contact_phone.trim(),
         },
-        pay_full_amount: reorderPayFull,
+        pay_full_amount: effectivePayFull,
         is_online_order: isOnline,
         payment_method: isOnline ? "icici_ecollection" : "offline_bank_transfer",
         offline_payment: {
@@ -1184,7 +1184,7 @@ export default function EpcPoAllocations() {
           payable: res.data.data?.token_adjustment?.net_payable_inr || netPayable,
           paidToday: amountDueToday,
           advancePct: advPct,
-          isFull: reorderPayFull,
+          isFull: effectivePayFull,
           isOnline: isOnline
         });
         fetchDirectOrders();
@@ -2770,7 +2770,8 @@ export default function EpcPoAllocations() {
                     const remPct = Math.max(0, 100 - advPct);
                     const advanceAmount = Math.round((netPayable * advPct) / 100);
                     const remainingAmount = Math.max(0, netPayable - advanceAmount);
-                    const amountDueToday = reorderPayFull ? netPayable : advanceAmount;
+                    const effectivePayFull = remPct === 0;
+                    const amountDueToday = effectivePayFull ? netPayable : advanceAmount;
 
                     const parsedKwFromName = (() => {
                       const m = String(it.item_name || "").match(/(\d+(?:\.\d+)?)\s*k\s*\.?\s*w/i);
@@ -3298,17 +3299,17 @@ export default function EpcPoAllocations() {
                                 </span>
                               </div>
 
-                              {/* Milestone Stepper (Dynamic M1 Advance & M2 Final) */}
+                              {/* Milestone Stepper (Dynamic M1 Advance & Locked M2 Final) */}
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                                 {/* Milestone 1 (Advance) */}
-                                <div className={`p-3.5 rounded-xl border-2 transition-all ${!reorderPayFull ? "bg-amber-500/10 border-amber-500 ring-2 ring-amber-500/20 shadow-xs" : "bg-surface border-border"}`}>
+                                <div className="p-3.5 rounded-xl border-2 transition-all bg-amber-500/10 border-amber-500 ring-2 ring-amber-500/20 shadow-xs">
                                   <div className="flex items-center justify-between mb-1.5">
                                     <span className="font-extrabold uppercase tracking-wider text-[11px] text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
                                       <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
                                       Milestone 1 — Advance Payment ({advPct}%)
                                     </span>
                                     <span className="font-black text-amber-800 dark:text-amber-200 text-sm">
-                                      ₹{advanceAmount.toLocaleString("en-IN")}
+                                      ₹{(effectivePayFull ? netPayable : advanceAmount).toLocaleString("en-IN")}
                                     </span>
                                   </div>
                                   <p className="text-[11px] text-text-secondary leading-relaxed">
@@ -3319,61 +3320,67 @@ export default function EpcPoAllocations() {
                                   </div>
                                 </div>
 
-                                {/* Milestone 2 (Before Dispatch) */}
-                                <div className={`p-3.5 rounded-xl border transition-all ${reorderPayFull ? "bg-blue-500/10 border-blue-500 ring-2 ring-blue-500/20 shadow-xs" : "bg-surface border-border"}`}>
-                                  <div className="flex items-center justify-between mb-1.5">
-                                    <span className="font-extrabold uppercase tracking-wider text-[11px] text-blue-700 dark:text-blue-300 flex items-center gap-1.5">
-                                      <span className="w-2 h-2 rounded-full bg-blue-500" />
-                                      Milestone 2 — Final Payment ({remPct}%)
-                                    </span>
-                                    <span className="font-black text-blue-800 dark:text-blue-200 text-sm">
-                                      ₹{remainingAmount.toLocaleString("en-IN")}
-                                    </span>
+                                {/* Milestone 2 (Before Dispatch — Strictly locked until order reaches Ready for Dispatch) */}
+                                <div className="relative select-none pointer-events-none">
+                                  <div className="p-3.5 rounded-xl border transition-all bg-surface border-border blur-[2.5px] opacity-55">
+                                    <div className="flex items-center justify-between mb-1.5">
+                                      <span className="font-extrabold uppercase tracking-wider text-[11px] text-blue-700 dark:text-blue-300 flex items-center gap-1.5">
+                                        <span className="w-2 h-2 rounded-full bg-blue-500" />
+                                        Milestone 2 — Final Payment ({remPct}%)
+                                      </span>
+                                      <span className="font-black text-blue-800 dark:text-blue-200 text-sm">
+                                        ₹{remainingAmount.toLocaleString("en-IN")}
+                                      </span>
+                                    </div>
+                                    <p className="text-[11px] text-text-secondary leading-relaxed">
+                                      Remaining balance payable before warehouse dispatch clearance.
+                                    </p>
+                                    <div className="mt-2 text-[10px] font-bold text-blue-700 dark:text-blue-400">
+                                      ○ Status: Due Before Warehouse Dispatch
+                                    </div>
                                   </div>
-                                  <p className="text-[11px] text-text-secondary leading-relaxed">
-                                    Remaining balance payable before warehouse dispatch clearance.
-                                  </p>
-                                  <div className="mt-2 text-[10px] font-bold text-blue-700 dark:text-blue-400">
-                                    ○ Status: Due Before Warehouse Dispatch
+                                  <div className="absolute inset-0 flex items-center justify-center">
+                                    <span className="px-3 py-1.5 rounded-full bg-slate-900/85 text-white text-[11px] font-bold shadow-md flex items-center gap-1.5">
+                                      <FiLock size={12} className="text-amber-400 shrink-0" />
+                                      Unlocks for 2nd Payment (Before Dispatch)
+                                    </span>
                                   </div>
                                 </div>
                               </div>
 
-                              {/* Milestone Selection Radio Options */}
+                              {/* Milestone Payment Policy Summary (2nd Payment Locked Until Dispatch) */}
                               <div className="pt-2 border-t border-border/60 flex flex-col sm:flex-row gap-3">
-                                <label
-                                  onClick={() => setReorderPayFull(false)}
-                                  className={`flex-1 flex items-center gap-2.5 p-3 rounded-xl border cursor-pointer transition-all ${!reorderPayFull ? "border-amber-500 bg-amber-500/5 font-bold text-amber-900 dark:text-amber-200 shadow-xs" : "border-border bg-surface text-text-secondary"}`}
-                                >
-                                  <input
-                                    type="radio"
-                                    name="reorder_payment_plan"
-                                    checked={!reorderPayFull}
-                                    onChange={() => setReorderPayFull(false)}
-                                    className="text-amber-600 focus:ring-amber-500"
-                                  />
+                                <div className="flex-1 flex items-center gap-2.5 p-3 rounded-xl border border-amber-500 bg-amber-500/5 font-bold text-amber-900 dark:text-amber-200 shadow-xs">
+                                  <span className="w-4 h-4 rounded-full bg-amber-500 text-white flex items-center justify-center shrink-0">
+                                    <FiCheck size={10} />
+                                  </span>
                                   <div className="text-xs">
-                                    <span className="block font-bold">Pay {advPct}% Advance (₹{advanceAmount.toLocaleString("en-IN")})</span>
-                                    <span className="text-[10px] font-normal opacity-80">Remaining ₹{remainingAmount.toLocaleString("en-IN")} payable before dispatch</span>
+                                    <span className="block font-bold">Pay {advPct}% Advance Now (₹{(effectivePayFull ? netPayable : advanceAmount).toLocaleString("en-IN")})</span>
+                                    <span className="text-[10px] font-normal opacity-80">
+                                      {remPct > 0
+                                        ? `Remaining ₹${remainingAmount.toLocaleString("en-IN")} payable only after Ready for Dispatch`
+                                        : "Full order payment at placement"}
+                                    </span>
                                   </div>
-                                </label>
+                                </div>
 
-                                <label
-                                  onClick={() => setReorderPayFull(true)}
-                                  className={`flex-1 flex items-center gap-2.5 p-3 rounded-xl border cursor-pointer transition-all ${reorderPayFull ? "border-blue-500 bg-blue-500/5 font-bold text-blue-900 dark:text-blue-200 shadow-xs" : "border-border bg-surface text-text-secondary"}`}
-                                >
-                                  <input
-                                    type="radio"
-                                    name="reorder_payment_plan"
-                                    checked={reorderPayFull}
-                                    onChange={() => setReorderPayFull(true)}
-                                    className="text-blue-600 focus:ring-blue-500"
-                                  />
-                                  <div className="text-xs">
-                                    <span className="block font-bold">Pay 100% Full Order (₹{netPayable.toLocaleString("en-IN")})</span>
-                                    <span className="text-[10px] font-normal opacity-80">Clear full payment now for direct express dispatch</span>
+                                {remPct > 0 && (
+                                  <div
+                                    aria-disabled="true"
+                                    className="flex-1 flex items-center gap-2.5 p-3 rounded-xl border border-border bg-surface-hover/70 text-text-muted cursor-not-allowed opacity-80 select-none"
+                                    title="2nd payment unlocks only when 1st payment is verified & order reaches Ready for Dispatch"
+                                  >
+                                    <FiLock size={15} className="text-amber-500 shrink-0" />
+                                    <div className="text-xs">
+                                      <span className="block font-bold text-text-secondary">
+                                        2nd Payment ({remPct}% — ₹{remainingAmount.toLocaleString("en-IN")}) Locked
+                                      </span>
+                                      <span className="text-[10px] font-normal opacity-85">
+                                        Unlocks in Track Order Status after 1st payment &amp; Ready for Dispatch
+                                      </span>
+                                    </div>
                                   </div>
-                                </label>
+                                )}
                               </div>
                             </div>
 
@@ -3448,7 +3455,7 @@ export default function EpcPoAllocations() {
                                       className="w-full px-3 py-2 rounded-xl border border-border bg-surface-hover text-text-primary font-mono font-bold text-xs outline-none cursor-not-allowed"
                                     />
                                     <p className="text-[10px] text-text-muted mt-1">
-                                      Amount locked based on preference ({!reorderPayFull ? `${advPct}% Advance` : "100% Full Payment"}).
+                                      Amount locked based on preference ({!effectivePayFull ? `${advPct}% Advance` : "100% Full Payment"}).
                                     </p>
                                   </div>
 
@@ -3599,14 +3606,14 @@ export default function EpcPoAllocations() {
                               {/* Large Amount Due Today Card */}
                               <div className="p-3.5 rounded-2xl bg-primary/10 border-2 border-primary/30 text-center space-y-1 mt-3">
                                 <span className="text-[10px] font-black uppercase tracking-wider text-primary block">
-                                  Amount Due Today ({!reorderPayFull ? `${advPct}% Advance` : "100% Full Order"})
+                                  Amount Due Today ({!effectivePayFull ? `${advPct}% Advance` : "100% Full Order"})
                                 </span>
                                 <div className="text-xl sm:text-2xl font-black text-primary font-mono">
                                   ₹{amountDueToday.toLocaleString("en-IN")}
                                 </div>
                                 <span className="text-[10px] text-text-muted block">
-                                  {!reorderPayFull
-                                    ? `Balance ₹${remainingAmount.toLocaleString("en-IN")} due before dispatch`
+                                  {!effectivePayFull
+                                    ? `Balance ₹${remainingAmount.toLocaleString("en-IN")} locked until Ready for Dispatch`
                                     : "Zero balance due. Cleared for priority dispatch."}
                                 </span>
                               </div>
