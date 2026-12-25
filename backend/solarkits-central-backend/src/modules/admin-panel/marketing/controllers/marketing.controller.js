@@ -3293,16 +3293,23 @@ const updatePlatformConfig = async (req, res) => {
   }
 };
 
-const getAutomations = async (_req, res) => {
+const getAutomations = async (req, res) => {
   try {
+    const isLeadPanel = String(req.query?.panel || '').trim() === 'lead_marketing';
     const [config, sentLogsCount, formSubmissionsCount] = await Promise.all([
       purposeConfigService.getPlatformConfig(),
       MarketingDeliveryLog.countDocuments({}).catch(() => 0),
       WebsiteEpcLead.countDocuments({ deleted_at: null }).catch(() => 0)
     ]);
+    const rules = isLeadPanel
+      ? (Array.isArray(config?.lead_automation_rules) && config.lead_automation_rules.length > 0
+          ? config.lead_automation_rules
+          : (config?.automation_rules || []))
+      : (config?.automation_rules || []);
     res.json({
       success: true,
-      data: config?.automation_rules || [],
+      panel: isLeadPanel ? 'lead_marketing' : 'epc_marketing',
+      data: rules,
       telemetry: { total_dispatches: sentLogsCount, website_form_leads: formSubmissionsCount }
     });
   } catch (error) {
@@ -3312,9 +3319,18 @@ const getAutomations = async (_req, res) => {
 
 const updateAutomations = async (req, res) => {
   try {
+    const isLeadPanel = String(req.body?.panel || req.query?.panel || '').trim() === 'lead_marketing';
     const rules = Array.isArray(req.body?.rules) ? req.body.rules : [];
-    const updated = await purposeConfigService.upsertPlatformConfig({ automation_rules: rules }, req.user?.id || null);
-    res.json({ success: true, data: updated.automation_rules || [], message: 'Automation rules saved to MongoDB.' });
+    const payload = isLeadPanel ? { lead_automation_rules: rules } : { automation_rules: rules };
+    const updated = await purposeConfigService.upsertPlatformConfig(payload, req.user?.id || null);
+    res.json({
+      success: true,
+      panel: isLeadPanel ? 'lead_marketing' : 'epc_marketing',
+      data: isLeadPanel ? (updated.lead_automation_rules || []) : (updated.automation_rules || []),
+      message: isLeadPanel
+        ? 'Lead Marketing automation rules saved to MongoDB.'
+        : 'Automation rules saved to MongoDB.'
+    });
   } catch (error) {
     res.status(400).json({ success: false, message: error.message });
   }
@@ -4132,12 +4148,20 @@ const deleteTrackingLink = async (req, res) => {
 const getAutomationStepEpcs = async (req, res) => {
   try {
     const { campaignId, stepOrder } = req.params;
+    const panelParam = String(req.query?.panel || '').trim();
+    const isLeadPanel = panelParam === 'lead_marketing';
     const stageNum = Number(stepOrder || 1);
     const camp = await MarketingCampaign.findById(campaignId)
-      .select('campaign_name campaign_code recipients')
+      .select('campaign_name campaign_code panel recipients')
       .lean();
     if (!camp) {
       return res.status(404).json({ success: false, message: 'Campaign not found.' });
+    }
+    if (panelParam === 'lead_marketing' && camp.panel !== 'lead_marketing') {
+      return res.status(404).json({ success: false, message: 'Lead Marketing campaign not found.' });
+    }
+    if (panelParam === 'epc_marketing' && camp.panel === 'lead_marketing') {
+      return res.status(404).json({ success: false, message: 'EPC Marketing campaign not found.' });
     }
     const recs = Array.isArray(camp.recipients) ? camp.recipients : [];
     const matched = recs.filter((r) => {
@@ -4150,7 +4174,8 @@ const getAutomationStepEpcs = async (req, res) => {
     const list = matched.map((r) => ({
       _id: r._id,
       epc_id: r.epc_id || r.account_id || null,
-      name: r.name || r.epc_name || r.company_name || 'EPC Partner',
+      lead_id: r.lead_id || null,
+      name: r.name || r.epc_name || r.company_name || (isLeadPanel ? 'Lead' : 'EPC Partner'),
       company_name: r.company_name || r.epc_name || '',
       email: r.email || '',
       phone: r.phone || r.whatsapp || '',
@@ -4171,7 +4196,8 @@ const getAutomationStepEpcs = async (req, res) => {
 
 const getAutomationPipelines = async (req, res) => {
   try {
-    const { status, goal_event, channel, search } = req.query;
+    const { status, goal_event, channel, search, panel } = req.query;
+    const panelFilter = String(panel || '').trim();
     const filter = {
       $or: [
         { goal_event: { $nin: [null, '', 'none'] } },
@@ -4179,6 +4205,11 @@ const getAutomationPipelines = async (req, res) => {
         { 'followup_rules.0': { $exists: true } }
       ]
     };
+    if (panelFilter === 'lead_marketing') {
+      filter.panel = 'lead_marketing';
+    } else if (panelFilter === 'epc_marketing') {
+      filter.panel = { $ne: 'lead_marketing' };
+    }
     if (status && status !== 'all') filter.status = status;
     if (goal_event && goal_event !== 'all') filter.goal_event = goal_event;
     if (channel && channel !== 'all') filter.campaign_type = channel.toLowerCase();
@@ -4195,7 +4226,7 @@ const getAutomationPipelines = async (req, res) => {
     }
 
     const ver = syncVersion.getSnapshot().campaigns || 0;
-    const pipeCacheKey = `${ver}:${status || 'all'}:${goal_event || 'all'}:${channel || 'all'}:${(search || '').trim()}`;
+    const pipeCacheKey = `${ver}:${panelFilter || 'all'}:${status || 'all'}:${goal_event || 'all'}:${channel || 'all'}:${(search || '').trim()}`;
     const cachedPipes = automationPipelinesCache.get(pipeCacheKey);
     if (cachedPipes) {
       return res.json({ success: true, count: cachedPipes.length, data: cachedPipes });

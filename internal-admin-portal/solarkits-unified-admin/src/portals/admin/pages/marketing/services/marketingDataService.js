@@ -112,13 +112,15 @@ export async function savePlatformConfig(payload) {
   return res.data?.data || null;
 }
 
-export async function fetchMarketingAutomations() {
-  const res = await marketingHttp.get('/automations');
+export async function fetchMarketingAutomations(panelMode = 'epc_marketing') {
+  const qs = panelMode === 'lead_marketing' ? '?panel=lead_marketing' : '';
+  const res = await marketingHttp.get(`/automations${qs}`);
   return res.data?.data || [];
 }
 
-export async function saveMarketingAutomations(rules) {
-  const res = await marketingHttp.put('/automations', { rules });
+export async function saveMarketingAutomations(rules, panelMode = 'epc_marketing') {
+  const payload = panelMode === 'lead_marketing' ? { rules, panel: 'lead_marketing' } : { rules };
+  const res = await marketingHttp.put('/automations', payload);
   return res.data?.data || [];
 }
 

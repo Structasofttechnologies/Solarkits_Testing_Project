@@ -111,6 +111,7 @@ const schema = new mongoose.Schema(
     banner_assets: { type: [bannerAssetSchema], default: [] },
     trust_metrics: { type: [trustMetricSchema], default: [] },
     automation_rules: { type: [automationRuleSchema], default: [] },
+    lead_automation_rules: { type: [automationRuleSchema], default: [] },
     notification_configs: { type: [notificationConfigSchema], default: [] },
     wa_controls: {
       daily_promotional_cap: { type: Number, default: 0, min: 0 },

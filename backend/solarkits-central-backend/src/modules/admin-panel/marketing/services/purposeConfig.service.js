@@ -1145,6 +1145,68 @@ let seededPlatformOnce = false;
 let ensureDefaultsInFlight = null;
 let ensurePlatformInFlight = null;
 
+const DEFAULT_AUTOMATION_RULES = [
+  {
+    rule_id: 'journey_epc_onboarding',
+    title: '1. EPC Onboarding & GSTIN Drive',
+    description: 'New EPC lead ko Sign-Up invite bhejein, 48h me incomplete GSTIN reminder aur Day 5 par support desk follow-up.',
+    trigger_event: 'Campaign Launch / New EPC Lead',
+    channel: 'Email + WhatsApp',
+    action: 'Auto-stops as soon as EPC Sign-Up & GSTIN completes',
+    delay: 'Day 0 → 48h → Day 5',
+    goal_event: 'epc_signup',
+    is_active: true,
+    steps: [
+      { step_order: 2, step_name: 'Incomplete Profile / GSTIN Reminder', required_previous_step_event: 'cta_clicked', channel: 'both', delay_value: 48, delay_unit: 'hours', delay_minutes: 2880, is_enabled: true },
+      { step_order: 3, step_name: 'EPC Onboarding Support Desk', required_previous_step_event: 'epc_signup', channel: 'whatsapp', delay_value: 5, delay_unit: 'days', delay_minutes: 7200, is_enabled: true }
+    ]
+  },
+  {
+    rule_id: 'journey_welcome_first_order',
+    title: '2. Welcome → First-Order Conversion',
+    description: 'Registered EPC ko Store welcome, 72h baad 1/2/3kW kit suggestion aur Day 5 par first-order encouragement.',
+    trigger_event: 'EPC Registration Completed',
+    channel: 'Email + WhatsApp',
+    action: 'Auto-stops when first order is placed',
+    delay: 'Instant → 72h → Day 5',
+    goal_event: 'order_completed',
+    is_active: true,
+    steps: [
+      { step_order: 2, step_name: '1kW / 2kW / 3kW Kit Recommendation', required_previous_step_event: 'store_visit', channel: 'both', delay_value: 72, delay_unit: 'hours', delay_minutes: 4320, is_enabled: true },
+      { step_order: 3, step_name: 'First-Order Encouragement Nudge', required_previous_step_event: 'add_to_cart', channel: 'whatsapp', delay_value: 5, delay_unit: 'days', delay_minutes: 7200, is_enabled: true }
+    ]
+  },
+  {
+    rule_id: 'journey_cart_recovery',
+    title: '3. Kit Sales → Pending Cart Recovery',
+    description: '1/2/3kW Kit promo ke baad 24h me cart reminder aur 72h me special coupon offer nudge.',
+    trigger_event: 'Cart Abandoned for 24 Hours',
+    channel: 'WhatsApp + Email',
+    action: 'Auto-stops when checkout completes',
+    delay: 'Day 0 → 24h → 72h',
+    goal_event: 'order_completed',
+    is_active: true,
+    steps: [
+      { step_order: 2, step_name: 'Pending Cart Reminder (24h)', required_previous_step_event: 'add_to_cart', channel: 'both', delay_value: 24, delay_unit: 'hours', delay_minutes: 1440, is_enabled: true },
+      { step_order: 3, step_name: 'Special Coupon Closing Nudge (72h)', required_previous_step_event: 'add_to_cart', channel: 'whatsapp', delay_value: 72, delay_unit: 'hours', delay_minutes: 4320, is_enabled: true }
+    ]
+  },
+  {
+    rule_id: 'journey_pm_surya_ghar',
+    title: '4. PM Surya Ghar & Govt Tender Follow-Up',
+    description: 'MNRE DCR & ALMM kit promo ke baad 48h me BDE call aur regional warehouse stock follow-up.',
+    trigger_event: 'PM Surya Ghar / Tender Click',
+    channel: 'Email + WhatsApp',
+    action: 'Auto-stops on order or tender confirmation',
+    delay: 'Day 0 → 48h',
+    goal_event: 'order_completed',
+    is_active: true,
+    steps: [
+      { step_order: 2, step_name: 'MNRE DCR Stock & BDE Follow-Up', required_previous_step_event: 'cta_clicked', channel: 'both', delay_value: 48, delay_unit: 'hours', delay_minutes: 2880, is_enabled: true }
+    ]
+  }
+];
+
 const ensureDefaultPlatformConfig = async () => {
   if (seededPlatformOnce) return;
   if (ensurePlatformInFlight) return ensurePlatformInFlight;
@@ -1164,67 +1226,8 @@ const ensureDefaultPlatformConfig = async () => {
           platform_links: STARTER_PLATFORM_LINKS,
           banner_assets: STARTER_BANNER_ASSETS,
           trust_metrics: [],
-          automation_rules: [
-            {
-              rule_id: 'journey_epc_onboarding',
-              title: '1. EPC Onboarding & GSTIN Drive',
-              description: 'New EPC lead ko Sign-Up invite bhejein, 48h me incomplete GSTIN reminder aur Day 5 par support desk follow-up.',
-              trigger_event: 'Campaign Launch / New EPC Lead',
-              channel: 'Email + WhatsApp',
-              action: 'Auto-stops as soon as EPC Sign-Up & GSTIN completes',
-              delay: 'Day 0 → 48h → Day 5',
-              goal_event: 'epc_signup',
-              is_active: true,
-              steps: [
-                { step_order: 2, step_name: 'Incomplete Profile / GSTIN Reminder', required_previous_step_event: 'cta_clicked', channel: 'both', delay_value: 48, delay_unit: 'hours', delay_minutes: 2880, is_enabled: true },
-                { step_order: 3, step_name: 'EPC Onboarding Support Desk', required_previous_step_event: 'epc_signup', channel: 'whatsapp', delay_value: 5, delay_unit: 'days', delay_minutes: 7200, is_enabled: true }
-              ]
-            },
-            {
-              rule_id: 'journey_welcome_first_order',
-              title: '2. Welcome → First-Order Conversion',
-              description: 'Registered EPC ko Store welcome, 72h baad 1/2/3kW kit suggestion aur Day 5 par first-order encouragement.',
-              trigger_event: 'EPC Registration Completed',
-              channel: 'Email + WhatsApp',
-              action: 'Auto-stops when first order is placed',
-              delay: 'Instant → 72h → Day 5',
-              goal_event: 'order_completed',
-              is_active: true,
-              steps: [
-                { step_order: 2, step_name: '1kW / 2kW / 3kW Kit Recommendation', required_previous_step_event: 'store_visit', channel: 'both', delay_value: 72, delay_unit: 'hours', delay_minutes: 4320, is_enabled: true },
-                { step_order: 3, step_name: 'First-Order Encouragement Nudge', required_previous_step_event: 'add_to_cart', channel: 'whatsapp', delay_value: 5, delay_unit: 'days', delay_minutes: 7200, is_enabled: true }
-              ]
-            },
-            {
-              rule_id: 'journey_cart_recovery',
-              title: '3. Kit Sales → Pending Cart Recovery',
-              description: '1/2/3kW Kit promo ke baad 24h me cart reminder aur 72h me special coupon offer nudge.',
-              trigger_event: 'Cart Abandoned for 24 Hours',
-              channel: 'WhatsApp + Email',
-              action: 'Auto-stops when checkout completes',
-              delay: 'Day 0 → 24h → 72h',
-              goal_event: 'order_completed',
-              is_active: true,
-              steps: [
-                { step_order: 2, step_name: 'Pending Cart Reminder (24h)', required_previous_step_event: 'add_to_cart', channel: 'both', delay_value: 24, delay_unit: 'hours', delay_minutes: 1440, is_enabled: true },
-                { step_order: 3, step_name: 'Special Coupon Closing Nudge (72h)', required_previous_step_event: 'add_to_cart', channel: 'whatsapp', delay_value: 72, delay_unit: 'hours', delay_minutes: 4320, is_enabled: true }
-              ]
-            },
-            {
-              rule_id: 'journey_pm_surya_ghar',
-              title: '4. PM Surya Ghar & Govt Tender Follow-Up',
-              description: 'MNRE DCR & ALMM kit promo ke baad 48h me BDE call aur regional warehouse stock follow-up.',
-              trigger_event: 'PM Surya Ghar / Tender Click',
-              channel: 'Email + WhatsApp',
-              action: 'Auto-stops on order or tender confirmation',
-              delay: 'Day 0 → 48h',
-              goal_event: 'order_completed',
-              is_active: true,
-              steps: [
-                { step_order: 2, step_name: 'MNRE DCR Stock & BDE Follow-Up', required_previous_step_event: 'cta_clicked', channel: 'both', delay_value: 48, delay_unit: 'hours', delay_minutes: 2880, is_enabled: true }
-              ]
-            }
-          ],
+          automation_rules: DEFAULT_AUTOMATION_RULES,
+          lead_automation_rules: DEFAULT_AUTOMATION_RULES,
           notification_configs: [
             {
               notif_id: 'notif_launch',
@@ -1266,10 +1269,21 @@ const ensureDefaultPlatformConfig = async () => {
         const existingLinks = Array.isArray(existing.platform_links) ? existing.platform_links : [];
         const existingKeys = new Set(existingLinks.map((l) => l.link_key));
         const missingLinks = STARTER_PLATFORM_LINKS.filter((l) => !existingKeys.has(l.link_key));
+        const patch = {};
         if (missingLinks.length > 0) {
+          patch.platform_links = [...existingLinks, ...missingLinks];
+        }
+        // Non-destructively seed the 4 Lead Marketing automation series if not yet initialized
+        if (!Array.isArray(existing.lead_automation_rules) || existing.lead_automation_rules.length === 0) {
+          const sourceRules = Array.isArray(existing.automation_rules) && existing.automation_rules.length > 0
+            ? existing.automation_rules
+            : DEFAULT_AUTOMATION_RULES;
+          patch.lead_automation_rules = sourceRules;
+        }
+        if (Object.keys(patch).length > 0) {
           await MarketingPlatformConfig.updateOne(
             { _id: existing._id },
-            { $set: { platform_links: [...existingLinks, ...missingLinks] } }
+            { $set: patch }
           ).catch(() => { });
         }
       }

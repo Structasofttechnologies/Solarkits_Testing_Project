@@ -297,7 +297,7 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
           })
           .catch(() => {});
 
-        fetchMarketingAutomations()
+        fetchMarketingAutomations(isLeadMarketingPanel ? 'lead_marketing' : 'epc_marketing')
           .then((autoRes) => {
             if (!mounted) return;
             const rules = Array.isArray(autoRes) ? autoRes : (autoRes?.rules || autoRes?.data || []);
@@ -2321,7 +2321,7 @@ export default function CreateCampaignWizard({ panelMode = '' }) {
                       };
 
                       // Step 1 (Initial) auto-match
-                      const step1Hint = j.rule_id === 'epc_onboarding_gstin_drive'
+                      const step1Hint = (j.rule_id === 'epc_onboarding_gstin_drive' || j.rule_id === 'journey_epc_onboarding')
                         ? '1. EPC Sign Up GSTIN Invitation'
                         : (j.title || '');
                       const step1PurposeDoc = findBestPurpose(step1Hint, j.goal_event);

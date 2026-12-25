@@ -331,6 +331,12 @@ app.use((req, res, next) => {
       scopes.add('leads');
       scopes.add('accounts');
     }
+    if (url.includes('/supplier-api/')) {
+      scopes.add('suppliers');
+      scopes.add('orders');
+      scopes.add('warehouses');
+      scopes.add('feature_flags');
+    }
     // Catch-all for any other Admin Panel / Solar Shop mutation so no new route is ever missed
     if (scopes.size === 0 && (url.includes('/admin-api/') || url.includes('/api/admin/') || url.includes('/solarshop/'))) {
       scopes.add('kits');
@@ -638,6 +644,7 @@ supplierRouter.use('/auth', require('./modules/supplier-panel/routes/auth.route'
 supplierRouter.use('/supplier', require('./modules/supplier-panel/routes/supplier.route'));
 supplierRouter.use('/plans', require('./modules/supplier-panel/routes/plans.route'));
 supplierRouter.use('/admin', require('./modules/supplier-panel/routes/admin.route'));
+supplierRouter.use('/admin/mgmt', require('./modules/supplier-panel/routes/supplier_mgmt.route'));
 app.use('/supplier-api', supplierRouter);
 
 
